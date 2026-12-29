@@ -5,7 +5,7 @@ use moddil_mir::{Body, Const, Local, Operand, Place, Projection, Statement, Term
 use moddil_sema::{Db, ItemTree, Program, Src, Ty};
 use moddil_syntax::TextRange;
 
-use crate::cmem::{CMEM, CMem};
+use crate::cmem::{CMEM, CMem, Pinned};
 use crate::value::{Path, Pointer, Value};
 
 /// Where a call's result goes.
@@ -107,6 +107,9 @@ pub(crate) struct Stack<'a> {
     /// What the run has given C, and the places in C's memory it reads and writes
     /// (`ffi.native.2`).
     cmem: CMem,
+    /// Whether a place has held a value as its bytes ([`Value::Pinned`]): until one does, no
+    /// value read needs looking through for one.
+    pins: bool,
     /// The values of the const items borrowed so far: static data, which a [`Pointer`] with
     /// [`STATIC`] for its frame points into.
     statics: std::collections::HashMap<u32, Value>,
@@ -139,6 +142,7 @@ impl<'a> Stack<'a> {
             program,
             items: moddil_sema::item_tree(db, program),
             cmem: CMem::default(),
+            pins: false,
             statics: std::collections::HashMap::new(),
             heap: std::collections::HashMap::new(),
             heap_owners: std::collections::HashMap::new(),
@@ -180,7 +184,7 @@ impl<'a> Stack<'a> {
             .heap
             .remove(&p.local)
             .expect("`from_raw` of a pointer already given back");
-        (v, self.heap_owners.remove(&p.local))
+        (self.plain(v), self.heap_owners.remove(&p.local))
     }
 
     /// The record of the allocator that gave the memory of the heap value `p` points into, if
@@ -277,7 +281,10 @@ impl<'a> Stack<'a> {
         if let Some(ptr) = frame.write_back {
             let captures = match &frame.locals[1] {
                 Value::Unit => Some(Vec::new()),
-                Value::Tuple(xs) => Some(xs.clone()),
+                Value::Tuple(xs) => match self.plain(Value::Tuple(xs.clone())) {
+                    Value::Tuple(xs) => Some(xs),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(xs) = captures
@@ -330,6 +337,19 @@ impl<'a> Stack<'a> {
     /// A local of the top frame.
     pub(crate) fn local(&self, l: Local) -> &Value {
         &self.top().locals[l.index()]
+    }
+
+    /// The value the running frame returns.
+    pub(crate) fn result(&self) -> Value {
+        self.plain(self.local(Local::RETURN).clone())
+    }
+
+    /// The `int` local `l` of the running frame holds.
+    fn int_of(&self, l: Local) -> i64 {
+        match self.local(l) {
+            Value::Pinned(b) => b.value(&self.cmem, self.items).as_int(),
+            v => v.as_int(),
+        }
     }
 
     /// The span of the top frame's current terminator.
@@ -480,7 +500,7 @@ impl<'a> Stack<'a> {
                     ptr = self.cmem.field_of(self.items, &ptr, *i);
                 }
                 Projection::Index(l) if ptr.frame == CMEM => {
-                    let i = self.local(*l).as_int();
+                    let i = self.int_of(*l);
                     ptr = self.cmem.element_of(self.items, &ptr, i);
                 }
                 Projection::Deref if ptr.frame == CMEM => {
@@ -493,24 +513,29 @@ impl<'a> Stack<'a> {
                 Projection::Field(i) => ptr.path.push(*i),
                 Projection::Downcast(_) => {}
                 // The borrow is read where it is: only where it points is copied.
-                Projection::Deref => match untyped(self.at(&ptr)) {
-                    Value::Ref(target, _) | Value::Dyn(target, _, _) => ptr = target.clone(),
-                    Value::Foreign(addr) => ptr = self.c_place(place, k, *addr),
-                    other => unreachable!("dereferencing {other:?}"),
-                },
-                // An index into part of an array is one into the array.
-                Projection::Index(l) => match self.local(*l) {
-                    Value::Int(i) => {
-                        let start = ptr.span.take().map_or(0, |(s, _)| s);
-                        ptr.path.push(start + *i as u32);
+                Projection::Deref => {
+                    let held;
+                    let v = match self.find(&ptr) {
+                        Found::Here(v) if !matches!(untyped(v), Value::Pinned(_)) => untyped(v),
+                        _ => {
+                            held = self.load(&ptr);
+                            &held
+                        }
+                    };
+                    match v {
+                        Value::Ref(target, _) | Value::Dyn(target, _, _) => ptr = target.clone(),
+                        Value::Foreign(addr) => ptr = self.c_place(place, k, *addr),
+                        other => unreachable!("dereferencing {other:?}"),
                     }
-                    other => unreachable!("an index: {other:?}"),
-                },
+                }
+                // An index into part of an array is one into the array.
+                Projection::Index(l) => {
+                    let i = self.int_of(*l);
+                    let start = ptr.span.take().map_or(0, |(s, _)| s);
+                    ptr.path.push(start + i as u32);
+                }
                 Projection::Subslice(a, b) => {
-                    let (a, b) = (
-                        self.local(*a).as_int() as u32,
-                        self.local(*b).as_int() as u32,
-                    );
+                    let (a, b) = (self.int_of(*a) as u32, self.int_of(*b) as u32);
                     if ptr.frame == CMEM {
                         ptr = self.cmem.part_of(self.items, &ptr, a, b - a);
                         continue;
@@ -524,6 +549,14 @@ impl<'a> Stack<'a> {
     }
 }
 
+/// Where a pointer leads.
+enum Found<'v> {
+    /// To a value, in place.
+    Here(&'v Value),
+    /// Into the bytes of a value kept as them: the place there.
+    InC(Pointer),
+}
+
 /// `v` without its [`Value::Typed`] wrapping, if it has one.
 fn untyped(v: &Value) -> &Value {
     match v {
@@ -533,8 +566,9 @@ fn untyped(v: &Value) -> &Value {
 }
 
 impl<'a> Stack<'a> {
-    /// The value `ptr` points to, in place: not C's memory, and its span (if any) not applied.
-    fn at(&self, ptr: &Pointer) -> &Value {
+    /// Where `ptr` (not into C's memory) leads: the value in place, its span (if any) not
+    /// applied, or, through a value kept as its bytes, the place in them.
+    fn find(&self, ptr: &Pointer) -> Found<'_> {
         let mut v = if ptr.frame == STATIC {
             &self.statics[&ptr.local]
         } else if ptr.frame == HEAP {
@@ -542,7 +576,7 @@ impl<'a> Stack<'a> {
         } else {
             &self.tasks[ptr.task][ptr.frame].locals[ptr.local as usize]
         };
-        for &i in &ptr.path {
+        for (k, &i) in ptr.path.iter().enumerate() {
             while let Value::Typed(o) = v {
                 v = &o.0;
             }
@@ -552,10 +586,125 @@ impl<'a> Stack<'a> {
                 | Value::Buf(_, xs)
                 | Value::Adt { fields: xs, .. } => &xs[i as usize],
                 Value::Owned(o) => &o.0,
+                Value::Pinned(b) => return Found::InC(self.within(b, &ptr.path[k..], ptr.span)),
                 other => unreachable!("a field of {other:?}"),
             };
         }
-        v
+        match (untyped(v), ptr.span) {
+            (Value::Pinned(b), Some(_)) => Found::InC(self.within(b, &[], ptr.span)),
+            _ => Found::Here(v),
+        }
+    }
+
+    /// The place `path` (and then `span`) leads to in the bytes of `b`.
+    fn within(&self, b: &Pinned, path: &[u32], span: Option<(u32, u32)>) -> Pointer {
+        let mut p = self.cmem.place(b.addr(), b.ty());
+        for &i in path {
+            p = match self.cmem.at(&p).1 {
+                Ty::Array(..) => self.cmem.element_of(self.items, &p, i64::from(i)),
+                _ => self.cmem.field_of(self.items, &p, i),
+            };
+        }
+        match span {
+            Some((s, n)) => self.cmem.part_of(self.items, &p, s, n),
+            None => p,
+        }
+    }
+
+    /// `v` as a value read from a place is: with what it keeps as bytes read from them.
+    pub(crate) fn plain(&self, v: Value) -> Value {
+        if !self.pins {
+            return v;
+        }
+        let all = |xs: Vec<Value>| xs.into_iter().map(|x| self.plain(x)).collect();
+        match v {
+            Value::Pinned(b) => b.value(&self.cmem, self.items),
+            Value::Tuple(xs) => Value::Tuple(all(xs)),
+            Value::Array(xs) => Value::Array(all(xs)),
+            Value::Buf(cap, xs) => Value::Buf(cap, all(xs)),
+            Value::Closure(xs) => Value::Closure(all(xs)),
+            Value::Adt {
+                adt,
+                variant,
+                fields,
+            } => Value::Adt {
+                adt,
+                variant,
+                fields: all(fields),
+            },
+            Value::Owned(o) => Value::Owned(Box::new((self.plain(o.0), o.1))),
+            Value::Typed(o) => Value::Typed(Box::new((self.plain(o.0), o.1))),
+            v => v,
+        }
+    }
+
+    /// Keeps the value `p` points to as its bytes, a `ty` in C's layout, from now on: their
+    /// address, for C (`ffi.native.1`). If `p` points into an array or a `Buf`, all of it is
+    /// kept so, and C reaches the values after it. `None` if it cannot be (a static, part of
+    /// a slice, a value C cannot read).
+    pub(crate) fn pin(&mut self, p: &Pointer, ty: &Ty) -> Option<u64> {
+        if p.frame == CMEM {
+            return Some(self.cmem.at(p).0);
+        }
+        if p.frame == STATIC || p.span.is_some() {
+            return None;
+        }
+        match self.find(p) {
+            Found::InC(c) => return Some(self.cmem.at(&c).0),
+            Found::Here(v) => {
+                if let Value::Pinned(b) = untyped(v) {
+                    return Some(b.addr());
+                }
+            }
+        }
+        // An element's array.
+        if let Some((&last, rest)) = p.path.split_last() {
+            let parent = Pointer {
+                path: rest.into(),
+                ..p.clone()
+            };
+            if matches!(self.at_ref(&parent), Some(Value::Array(_) | Value::Buf(..))) {
+                let base = self.pin_whole(&parent, ty, true)?;
+                let (size, align) = crate::cmem::size_align(self.items, ty).ok()?;
+                return Some(base + u64::from(last) * (size.div_ceil(align) * align) as u64);
+            }
+        }
+        self.pin_whole(p, ty, false)
+    }
+
+    /// Keeps the array or `Buf` slice `p` borrows as its bytes, its elements `elem`s: the
+    /// address of the slice's first.
+    pub(crate) fn pin_slice(&mut self, p: &Pointer, elem: &Ty) -> Option<u64> {
+        if p.frame == CMEM {
+            return Some(self.cmem.at(p).0);
+        }
+        if p.frame == STATIC {
+            return None;
+        }
+        let whole = Pointer {
+            span: None,
+            ..p.clone()
+        };
+        let base = match self.find(&whole) {
+            Found::InC(c) => self.cmem.at(&c).0,
+            Found::Here(v) => match untyped(v) {
+                Value::Pinned(b) => b.addr(),
+                _ => self.pin_whole(&whole, elem, true)?,
+            },
+        };
+        let (size, align) = crate::cmem::size_align(self.items, elem).ok()?;
+        let start = p.span.map_or(0, |(s, _)| u64::from(s));
+        Some(base + start * (size.div_ceil(align) * align) as u64)
+    }
+
+    /// Replaces the value at `p` by its bytes: their address.
+    fn pin_whole(&mut self, p: &Pointer, ty: &Ty, elems: bool) -> Option<u64> {
+        let v = self.plain(self.at_ref(p)?.clone());
+        let pinned = Pinned::new(&mut self.cmem, self.items, &v, ty, elems)?;
+        let addr = pinned.addr();
+        *self.at_mut(p)? = Value::Pinned(Box::new(pinned));
+        self.pins = true;
+        Some(addr)
     }
 
     /// The value `ptr` points to as it is kept, a [`Value::Typed`] one with its type: what a
@@ -564,7 +713,10 @@ impl<'a> Stack<'a> {
         if ptr.frame == CMEM || ptr.span.is_some() {
             return self.load(ptr);
         }
-        self.at(ptr).clone()
+        match self.find(ptr) {
+            Found::Here(v) => self.plain(v.clone()),
+            Found::InC(c) => self.cmem.load_at(self.items, &c),
+        }
     }
 
     /// How many elements the array, `Buf` or slice at `place` has, without copying them.
@@ -591,11 +743,13 @@ impl<'a> Stack<'a> {
                 _ => len(&self.load(ptr)),
             };
         }
-        let mut v = self.at(ptr);
-        while let Value::Typed(o) = v {
-            v = &o.0;
+        match self.find(ptr) {
+            Found::Here(v) => match untyped(v) {
+                Value::Pinned(b) => len(&b.value(&self.cmem, self.items)),
+                v => len(v),
+            },
+            Found::InC(c) => self.len_at(&c),
         }
-        len(v)
     }
 
     /// The struct or enum and the variant of the value at `place`, if it is one of those,
@@ -609,27 +763,30 @@ impl<'a> Stack<'a> {
         if ptr.frame == CMEM {
             return tag(&self.load(&ptr));
         }
-        tag(self.at(&ptr))
+        match self.find(&ptr) {
+            Found::Here(v) if !matches!(untyped(v), Value::Pinned(_)) => tag(v),
+            _ => tag(&self.load(&ptr)),
+        }
     }
 
     pub(crate) fn load(&self, ptr: &Pointer) -> Value {
         if ptr.frame == CMEM {
             return self.cmem.load_at(self.items, ptr);
         }
-        let v = self.at(ptr);
+        let v = match self.find(ptr) {
+            Found::Here(v) => v,
+            Found::InC(c) => return self.cmem.load_at(self.items, &c),
+        };
         // Part of an array (`expr.slice.1`).
         if let Some((s, n)) = ptr.span {
-            return match v {
+            return match untyped(v) {
                 Value::Array(xs) | Value::Buf(_, xs) => {
-                    Value::Array(xs[s as usize..(s + n) as usize].to_vec())
+                    self.plain(Value::Array(xs[s as usize..(s + n) as usize].to_vec()))
                 }
                 other => unreachable!("part of {other:?}"),
             };
         }
-        match v {
-            Value::Typed(o) => o.0.clone(),
-            v => v.clone(),
-        }
+        self.plain(untyped(v).clone())
     }
 
     /// The value `ptr` points to, in place and without its [`Value::Typed`] wrapping: `None` for
@@ -638,11 +795,16 @@ impl<'a> Stack<'a> {
         if ptr.frame == CMEM || ptr.frame == STATIC || ptr.span.is_some() {
             return None;
         }
-        let mut v = self.at(ptr);
-        while let Value::Typed(o) = v {
-            v = &o.0;
+        match self.find(ptr) {
+            Found::Here(v) if !matches!(untyped(v), Value::Pinned(_)) => {
+                let mut v = v;
+                while let Value::Typed(o) = v {
+                    v = &o.0;
+                }
+                Some(v)
+            }
+            _ => None,
         }
-        Some(v)
     }
 
     /// The value `ptr` points to, in place to be changed, as [`Stack::at_ref`] finds it: a
@@ -666,18 +828,25 @@ impl<'a> Stack<'a> {
                 | Value::Buf(_, xs)
                 | Value::Adt { fields: xs, .. } => &mut xs[i as usize],
                 Value::Owned(o) => &mut o.0,
+                Value::Pinned(_) => return None,
                 other => unreachable!("a field of {other:?}"),
             };
         }
         while let Value::Typed(o) = v {
             v = &mut o.0;
         }
-        Some(v)
+        (!matches!(v, Value::Pinned(_))).then_some(v)
     }
 
     pub(crate) fn store(&mut self, ptr: &Pointer, value: Value) {
         if ptr.frame == CMEM {
             self.cmem.store_at(self.items, ptr, &value);
+            return;
+        }
+        if self.pins
+            && let Found::InC(c) = self.find(ptr)
+        {
+            self.cmem.store_at(self.items, &c, &value);
             return;
         }
         let mut v = if ptr.frame == HEAP {
@@ -709,20 +878,30 @@ impl<'a> Stack<'a> {
             }
             return;
         }
-        *v = value;
+        // A value kept as its bytes stays where it is, if they can hold the new one.
+        let slot = match v {
+            Value::Typed(o) if matches!(o.0, Value::Pinned(_)) => &mut o.0,
+            v => v,
+        };
+        if let Value::Pinned(b) = slot
+            && b.set(&mut self.cmem, self.items, &value)
+        {
+            return;
+        }
+        *slot = value;
     }
 
     pub(crate) fn read(&self, place: &Place) -> Value {
         // A whole local of the running frame, as most operands are, needs no pointer.
         if place.projection.is_empty() {
-            return untyped(self.local(place.local)).clone();
+            return self.plain(untyped(self.local(place.local)).clone());
         }
         self.load(&self.resolve(place))
     }
 
     /// Stores `value` at `place` of the top frame.
     pub(crate) fn write(&mut self, place: &Place, value: Value) {
-        if place.projection.is_empty() {
+        if place.projection.is_empty() && !matches!(self.local(place.local), Value::Pinned(_)) {
             self.top_mut().locals[place.local.index()] = value;
             return;
         }
@@ -755,10 +934,11 @@ impl<'a> Stack<'a> {
             && p.projection.is_empty()
         {
             let slot = &mut self.top_mut().locals[p.local.index()];
-            return match std::mem::replace(slot, Value::Empty) {
+            let v = match std::mem::replace(slot, Value::Empty) {
                 Value::Typed(o) => o.0,
                 v => v,
             };
+            return self.plain(v);
         }
         let v = self.operand(o);
         if let Operand::Move(p) = o

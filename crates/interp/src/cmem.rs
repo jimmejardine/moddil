@@ -23,7 +23,7 @@ use moddil_layout::c_abi::{CLayout, Part};
 use moddil_layout::{Layouts, NATIVE_WORD, Scalar, Shape};
 use moddil_sema::{ItemTree, Num, Ty};
 
-use crate::value::{Path, Pointer, Value};
+use crate::value::{Cap, Path, Pointer, Value};
 
 /// The frame of a pointer into C's memory: its local is the place's index in [`CMem`].
 pub(crate) const CMEM: usize = usize::MAX - 2;
@@ -460,5 +460,164 @@ pub(crate) fn raw_move(dst: u64, src: u64, n: i64) {
     if n > 0 {
         // SAFETY: the caller gives memory with room for `n` bytes at both.
         unsafe { std::ptr::copy(src as *const u8, dst as *mut u8, n) }
+    }
+}
+
+/// A value kept as its bytes in C's layout, where C reads and writes it (`ffi.native.1`): what
+/// a place holds once C has been given a pointer into it. Its address is its own until the
+/// place's value is moved or the place ends, when its bytes are zeroed (`secret.zero.1`).
+pub struct Pinned {
+    addr: u64,
+    size: usize,
+    /// The value's type; for a `Buf`, its elements'.
+    ty: Ty,
+    /// For a `Buf`: its capacity, and how many elements it holds.
+    buf: Option<(Cap, usize)>,
+}
+
+impl Pinned {
+    /// `v` as its bytes: a `ty`, or, if `v` is an array or a `Buf` and `elems` is set, one of
+    /// `ty`s. `None` if C cannot read it.
+    pub(crate) fn new(
+        cmem: &mut CMem,
+        items: &ItemTree,
+        v: &Value,
+        ty: &Ty,
+        elems: bool,
+    ) -> Option<Pinned> {
+        let (ty, buf, room) = match v {
+            Value::Buf(cap, xs) if elems => {
+                let room = cap.n.max(xs.len()) * stride(items, ty).ok()?;
+                (ty.clone(), Some((cap.clone(), xs.len())), room)
+            }
+            Value::Array(xs) if elems => {
+                let whole = Ty::array(ty.clone(), Ty::Len(xs.len() as i64));
+                let room = xs.len() * stride(items, ty).ok()?;
+                (whole, None, room)
+            }
+            _ if elems => return None,
+            _ => (ty.clone(), None, size_align(items, ty).ok()?.0),
+        };
+        let size = room.max(8);
+        let addr = raw_alloc(size as i64, 16);
+        if addr == 0 {
+            return None;
+        }
+        // SAFETY: `size` bytes just allocated.
+        unsafe { std::ptr::write_bytes(addr as *mut u8, 0, size) };
+        let mut pinned = Pinned {
+            addr,
+            size,
+            ty,
+            buf,
+        };
+        pinned.set(cmem, items, v).then_some(pinned)
+    }
+
+    /// Where its bytes are.
+    pub(crate) fn addr(&self) -> u64 {
+        self.addr
+    }
+
+    /// The type of the value its bytes hold: for a `Buf`, the array of its elements.
+    pub(crate) fn ty(&self) -> Ty {
+        match &self.buf {
+            Some((_, len)) => Ty::array(self.ty.clone(), Ty::Len(*len as i64)),
+            None => self.ty.clone(),
+        }
+    }
+
+    /// The value its bytes hold.
+    pub(crate) fn value(&self, cmem: &CMem, items: &ItemTree) -> Value {
+        // SAFETY: its own bytes, which hold a value of its type.
+        let v = unsafe { cmem.load(items, self.addr, &self.ty()) }
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        match (&self.buf, v) {
+            (Some((cap, _)), Value::Array(xs)) => Value::Buf(cap.clone(), xs),
+            (_, v) => v,
+        }
+    }
+
+    /// Writes `v` into its bytes, if it is a value they can hold: a `Buf`'s must have the
+    /// same room.
+    pub(crate) fn set(&mut self, cmem: &mut CMem, items: &ItemTree, v: &Value) -> bool {
+        let whole = match (&mut self.buf, v) {
+            (Some((cap, len)), Value::Buf(c, xs)) => {
+                let Ok(step) = stride(items, &self.ty) else {
+                    return false;
+                };
+                if c.n != cap.n || xs.len() * step > self.size {
+                    return false;
+                }
+                *cap = c.clone();
+                *len = xs.len();
+                Ty::array(self.ty.clone(), Ty::Len(xs.len() as i64))
+            }
+            (Some(_), _) | (None, Value::Buf(..)) => return false,
+            (None, _) => self.ty.clone(),
+        };
+        let as_array;
+        let v = match v {
+            Value::Buf(_, xs) => {
+                as_array = Value::Array(xs.clone());
+                &as_array
+            }
+            v => v,
+        };
+        // SAFETY: its own bytes, with room for a value of its type.
+        unsafe { cmem.store(items, self.addr, &whole, v) }.is_ok()
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: its own bytes.
+        unsafe { std::slice::from_raw_parts(self.addr as *const u8, self.size) }
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        for k in 0..self.size {
+            // SAFETY: its own bytes, zeroed with writes the compiler may not leave out.
+            unsafe { std::ptr::write_volatile((self.addr as *mut u8).add(k), 0) };
+        }
+        raw_free(self.addr, self.size as i64, 16);
+    }
+}
+
+// A copy is a value of its own, at another address.
+impl Clone for Pinned {
+    fn clone(&self) -> Pinned {
+        let addr = raw_alloc(self.size as i64, 16);
+        assert!(addr != 0, "out of memory");
+        // SAFETY: both have `size` bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.addr as *const u8, addr as *mut u8, self.size);
+        };
+        Pinned {
+            addr,
+            size: self.size,
+            ty: self.ty.clone(),
+            buf: self.buf.clone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Pinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pinned({} at {:#x})", self.ty(), self.addr)
+    }
+}
+
+impl PartialEq for Pinned {
+    fn eq(&self, other: &Pinned) -> bool {
+        self.ty() == other.ty() && self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Pinned {}
+
+impl std::hash::Hash for Pinned {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.bytes().hash(h);
     }
 }

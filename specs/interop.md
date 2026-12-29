@@ -179,7 +179,8 @@ The first slice of the C ABI (slice M3a; reference `interop.md`):
   callbacks came in M3c, below; variadic calls after it, `ffi.variadic.1`).
 - **Exports:** `#[export]` functions, a generated header, and `moddil build --lib` for a shared
   library (`--static` for a static one). The generated Rust crate comes later.
-- **Runners:** native code and the MIR interpreter (marshalling pointer arguments); not WASM.
+- **Runners:** native code and the MIR interpreter (which keeps a value C is given a pointer to as
+  its bytes in C's layout); not WASM.
 
 ## As built (M3c)
 
@@ -193,8 +194,8 @@ The C ABI's completions (slice M3c; reference `interop.md`):
   `void *` user data.
 - **C's memory** (`core.ptr.2`, `ffi.core.2`, `ffi.native.2`): null pointers, pointer
   arithmetic, casts, and C strings; the MIR interpreter reads and writes through C's pointers.
-- **Not yet:** Moddil's own strings or arrays given to C on the interpreter other than as copies
-  (C's memory is borrowed where it is).
+- **Not yet:** on the interpreter, a `Vec`'s or a `Box`'s values keeping their address when it is
+  moved, and text given to C other than as a copy.
 
 ## Fit check against the reference examples
 

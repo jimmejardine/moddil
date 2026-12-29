@@ -193,3 +193,16 @@ void shape_keep(int64_t (*f)(int64_t, int64_t)) {
 int64_t shape_kept(int64_t a, int64_t b) {
     return shape_hook(a, b);
 }
+
+static int64_t *shape_held;
+
+/* Keeps `p`, which `shape_held_add` reads and writes through later. */
+void shape_hold(int64_t *p) {
+    shape_held = p;
+}
+
+/* Adds `n` to the value `k` after the one `shape_hold` was given: what it is then. */
+int64_t shape_held_add(int64_t k, int64_t n) {
+    shape_held[k] += n;
+    return shape_held[k];
+}

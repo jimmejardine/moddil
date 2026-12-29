@@ -152,26 +152,31 @@ tables is an error (E0704). A mod's C code is fetched and built only when the pr
 of its C functions from its `main`, its tests or its exports: a program that uses only a mod's
 Moddil code needs none of its C.
 
-**ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
-pointer argument's value (and the rest of the array it points into) is copied into C's layout for
-the call and back after it, and the copy zeroed (**secret.zero.1**); a pointer C gives is kept as
-its address (**ffi.native.2**). WASM does
+**ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter the
+value a pointer argument points to (and the array, `Vec` or `Box` it is in) is kept from then on as
+its bytes in C's layout, which C reads and writes where they are, during the call and after it: the
+address is the value's until it is moved (a `Vec`'s or a `Box`'s contents move with it there) or its
+place ends, when the bytes are zeroed (**secret.zero.1**). A const item's value, which nothing
+changes, is given as a copy made for the call. A pointer C gives is kept as its address
+(**ffi.native.2**). WASM does
 not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
 its exports may reach a call of a C function, as compiled for WASM (one its mods only declare, or
 one in an `if const` branch for another target, **comptime.target.1**, does not stop it).
 
 **ffi.native.2** On the MIR interpreter, a pointer C gives is read and written through as in
 native code, in C's layout: what it points to, its fields, and the values after it. A Moddil
-pointer given C as `void *` is copied as **ffi.native.1** copies other pointers' values if C can
+pointer given C as `void *` is given as **ffi.native.1** gives other pointers if C can
 read its value (a number, a `bool`, a `#[repr(C)]` struct, or an array of those), and otherwise
 crosses as a handle, which C does not read through and which is the pointer again when C gives it
 back. A Moddil function given as a `fn` value crosses as a C function the interpreter makes, which
 runs it when C calls it, during that C call or a later one of the run's (a hook C keeps); a trap in
-it is raised when the C call returns, C getting zeros from it meanwhile. There `core::ffi`'s
+it ends the process there, as in native code (**type.fnptr.1**), with the exit code 70 (in
+compile-time evaluation, which has no process of its own to end, C gets zeros from it and the trap
+is raised when the C call returns). There `core::ffi`'s
 `slice` and `slice_mut` of C's memory borrow it where it is, as in native code, and a pointer into
 it (a part of such a borrow, or `ptr_of` one) is given C as its address; `text` and `c_text` of C's
-memory borrow a copy of it, and `ptr_of` and `text_ptr` of Moddil's values give the address of a
-copy kept until the run ends.
+memory borrow a copy of it, `ptr_of` of a Moddil slice gives the address of its values, kept as
+**ffi.native.1** says, and `text_ptr` the address of a copy of the text kept until the run ends.
 
 ## Diagnostics
 

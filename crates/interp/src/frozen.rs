@@ -143,7 +143,7 @@ impl Freezer<'_, '_> {
             Value::Closure(_) => return Err("a closure".to_string()),
             Value::Foreign(_) => return Err("a pointer C gave".to_string()),
             Value::FnPtr(f) => Frozen::Fn(*f),
-            Value::Borrowed(..) | Value::Empty => {
+            Value::Borrowed(..) | Value::Empty | Value::Pinned(_) => {
                 return Err("a value moved out of".to_string());
             }
         })

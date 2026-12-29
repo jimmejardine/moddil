@@ -59,6 +59,9 @@ pub enum Value {
     /// A Moddil function as a C function pointer (`type.fnptr.1`): it crosses to C as a
     /// callback.
     FnPtr(u32),
+    /// A value kept as its bytes in C's layout, once C has been given a pointer into it
+    /// (`ffi.native.1`). Only a place holds one: a value read from a place is never this.
+    Pinned(Box<crate::cmem::Pinned>),
 }
 
 /// A `Buf`'s capacity, and, if it was made where `with Alloc` installed an allocator
@@ -203,6 +206,7 @@ impl Value {
             Value::Closure(_) => "{closure}".to_string(),
             Value::Owned(o) | Value::Typed(o) => o.0.render(items),
             Value::Empty => "<moved>".to_string(),
+            Value::Pinned(p) => format!("{p:?}"),
         }
     }
 }

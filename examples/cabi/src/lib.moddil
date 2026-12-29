@@ -171,6 +171,8 @@ extern "C" {
     fn shape_cells() -> *mut int;
     fn shape_double(p: *mut int, n: int) -> int;
     fn shape_keep(f: fn(int, int) -> int);
+    fn shape_hold(p: *mut int);
+    fn shape_held_add(k: int, n: int) -> int;
     fn shape_kept(a: int, b: int) -> int;
     fn shape_sum(n: i32, ...) -> int;
     fn shape_total(scale: f64, n: i32, ...) -> f64;
@@ -272,6 +274,41 @@ test "C keeps a function it is given" {
         shape_keep(add);
         assert(shape_kept(40, 2) == 42);
     }
+}
+
+test "C keeps a pointer it is given" {
+    let mut cells: [int; 3] = [1, 2, 3];
+    let mut more: Vec<int> = [10, 20];
+    let mut boxed = Box::new(5);
+    unsafe("shape_held_add reads and writes what shape_hold was given, which lives until the test ends") {
+        shape_hold(&mut cells[0]);
+        // What Moddil writes after the call, C reads, and what C writes, Moddil reads.
+        cells[1] = 40;
+        assert(shape_held_add(1, 2) == 42);
+        assert(cells[1] == 42);
+        cells = [7, 8, 9];
+        assert(shape_held_add(2, 1) == 10);
+        assert(cells[2] == 10);
+        // A `Vec`'s values, and a `Box`'s.
+        shape_hold(&mut more[0]);
+        more[1] += 1;
+        assert(shape_held_add(1, 1) == 22);
+        assert(more[1] == 22 && more.len() == 2);
+        shape_hold(&mut *boxed);
+        *boxed += 1;
+        assert(shape_held_add(0, 1) == 7);
+        assert(*boxed == 7);
+    }
+    // The values are Moddil's still: they grow, and move.
+    more.push(30);
+    more.push(40);
+    assert(more[1] == 22 && more[3] == 40 && more.len() == 4);
+    let moved = cells;
+    let mut sum = moved[2];
+    for x in more {
+        sum += x;
+    }
+    assert(sum == 10 + 10 + 22 + 30 + 40);
 }
 
 test "Moddil calls variadic C functions" {

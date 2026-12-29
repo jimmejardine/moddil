@@ -1,11 +1,13 @@
 //! Calls of C functions (`ffi.extern.1`) from the MIR interpreter, through `moddil-ffi`'s
 //! trampolines, and the callbacks C makes into it meanwhile (`ffi.native.2`).
 //!
-//! The interpreter's memory is its own (a borrow is a path into a frame, not an address), so a
-//! pointer argument is **marshalled**: what it points to, and the rest of the array it points
-//! into, is written in C's layout into real memory for the call, and read back after it. A
-//! struct argument is written so too, and a struct result read back. What crosses otherwise is
-//! [`crate::cmem`]'s: C's addresses, handles, and callbacks.
+//! The interpreter's memory is its own (a borrow is a path into a frame, not an address), so
+//! the value a pointer argument points to (and the array or `Buf` it is in) is **pinned**: kept
+//! from then on as its bytes in C's layout ([`crate::cmem::Pinned`]), which C reads and writes
+//! where they are. One that cannot be (a static's, part of a slice) is **marshalled**: written
+//! in C's layout into real memory for the call, and read back after it. A struct argument is
+//! written so too, and a struct result read back. What crosses otherwise is [`crate::cmem`]'s:
+//! C's addresses, handles, and callbacks.
 
 #![allow(unsafe_code)]
 
@@ -161,6 +163,13 @@ impl Machine<'_> {
                 continue;
             }
             if let (Some(inner), Value::Ref(p, _)) = (pointee, v) {
+                // The value is kept as its bytes from now on, where C reads and writes it
+                // (`ffi.native.1`); one that cannot be is copied for the call.
+                if let Some(addr) = self.stack.pin(p, &inner) {
+                    words.push(addr);
+                    types.push(ct);
+                    continue;
+                }
                 let m = self.marshal(p, &inner)?;
                 words.push(m.words.0.as_ptr() as u64);
                 marshalled.push(m);
@@ -258,6 +267,20 @@ impl Machine<'_> {
                 }
             }
             Ok(v) => out[0] = self.stack.cmem().word(items, &ret, &v).unwrap_or(0),
+            // A trap has no value to give C, and C's frames cannot be left: the process ends,
+            // as in native code (`type.fnptr.1`).
+            Err(Stop::Trap(t)) if self.callbacks_end => {
+                let src = self.dispatch.items().fns[f as usize].name.clone();
+                eprintln!(
+                    "moddil: a trap ({}) in `{src}`, a Moddil function called from C; the process \
+                     ends",
+                    match &t.reason {
+                        Some(r) => format!("{}: {r}", t.class),
+                        None => t.class.to_string(),
+                    }
+                );
+                std::process::exit(70);
+            }
             Err(stop) => *stopped = Some(stop),
         }
     }

@@ -173,6 +173,7 @@ pub fn run_main(
         Run {
             os: Some(argv),
             hash_seed: None,
+            callbacks_end: true,
             ..Run::default()
         },
     )
@@ -309,6 +310,7 @@ pub fn run_test(
             seed: options.seed,
             hash_seed: Some(options.hash_seed),
             deadline: options.timeout.map(|t| std::time::Instant::now() + t),
+            callbacks_end: true,
             ..Run::default()
         },
     )

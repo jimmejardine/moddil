@@ -2,8 +2,8 @@
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
 use moddil_mir::{
-    AggregateKind, Body, CatchOp, FnKind, Intrinsic, Local, MemOp, Place, Projection, PtrOp,
-    Rvalue, Statement, Terminator, TrapClass,
+    AggregateKind, Body, CatchOp, FnKind, Intrinsic, MemOp, Place, Projection, PtrOp, Rvalue,
+    Statement, Terminator, TrapClass,
 };
 use moddil_sema::Lang;
 use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
@@ -40,6 +40,8 @@ struct Machine<'a> {
     /// Whether the run's result is given as it is, its borrows not yet shown: for a const
     /// frozen when compiling (`comptime.static.1`).
     raw_result: bool,
+    /// Whether a trap in a callback C made ends the process (`ffi.native.2`).
+    callbacks_end: bool,
     /// The run's hash seed (`coll.hash.2`), or `None` until a hash draws one from the OS.
     hash_seed: Option<u64>,
     /// The tasks `os::task_tree_len` kept, until `os::task_tree_copy` (one task runs at a
@@ -125,6 +127,10 @@ pub(crate) struct Run {
     /// Whether its result is given as it is, its borrows not yet shown: for a const frozen
     /// when compiling (`comptime.static.1`).
     pub(crate) raw_result: bool,
+    /// Whether a trap in a Moddil function C calls ends the process where it happens, as in
+    /// native code (`ffi.native.2`): for a program's or a test's run. Otherwise C goes on,
+    /// given zeros, and the trap is raised when the C call returns.
+    pub(crate) callbacks_end: bool,
 }
 
 impl Default for Run {
@@ -137,6 +143,7 @@ impl Default for Run {
             seed: 0,
             hash_seed: Some(0),
             raw_result: false,
+            callbacks_end: false,
         }
     }
 }
@@ -185,6 +192,7 @@ impl<'a> Machine<'a> {
             seed,
             hash_seed,
             raw_result,
+            callbacks_end,
         } = how;
         let items = moddil_sema::item_tree(db, program);
         let first = Frame::new(
@@ -210,6 +218,7 @@ impl<'a> Machine<'a> {
             sched,
             pending: std::collections::HashMap::new(),
             raw_result,
+            callbacks_end,
             hash_seed,
             tree: None,
             allocs: std::collections::HashMap::new(),
@@ -637,7 +646,7 @@ impl<'a> Machine<'a> {
                 self.stack.start_drops(calls, target.index());
             }
             Terminator::Return => {
-                let value = self.stack.local(Local::RETURN).clone();
+                let value = self.stack.result();
                 // A callback's result goes back to C (`ffi.native.2`).
                 if self.stack.at_callback() {
                     self.stack.pop();

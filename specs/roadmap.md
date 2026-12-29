@@ -64,14 +64,12 @@ Python teams and backend teams come before the browser
 - A program that only shows its frames checks for traps every 30th dispatch, now a readback
   of one word per tile.
 
-**P22. C interop, the next steps** (`crates/ffi`, `crates/native`, `crates/interp`; L)
-- On the MIR interpreter, a trap in a callback raised where it happens: today C goes on, given
-  zeros, and the trap is raised when the C call returns (`ffi.native.2`). C's frames cannot be
-  unwound through, so it means ending the run there as native code ends the process, which a
-  process that runs many programs (the tests, a language server) has no way to do yet.
-- On the MIR interpreter, Moddil's values given to C without copies: a borrow is a path into a
-  frame, not an address, so a pointer argument's value is copied into C's layout and back (the
-  copy is zeroed after the call). It needs values C can read kept as their bytes.
+**P22. C interop, the next steps** (`crates/interp`; M)
+- On the MIR interpreter, a `Vec`'s or a `Box`'s values keeping their address when it is moved,
+  as in native code: a value C was given a pointer to is kept as its bytes only where it is
+  (`Value::Pinned`, which no value read from a place is), so a move reads them back.
+- A trap in a callback during compile-time evaluation, and in a `moddil test` run, which ends
+  with the trap (as natively) without saying which test it was in.
 
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
 - `moddil doc`'s pages as the site's fragments (`web.md`: Astro includes them): today it writes

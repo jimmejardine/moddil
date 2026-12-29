@@ -226,7 +226,15 @@ impl Natives<'_> {
                 Ok(Value::Foreign(stack.cmem().at(p).0))
             }
             FfiOp::PtrOf | FfiOp::TextPtr => {
-                // A copy in C's memory, kept for the run, which C reads.
+                // An array's or a `Buf`'s values are kept as their bytes from now on
+                // (`ffi.native.1`).
+                if op == FfiOp::PtrOf
+                    && let Value::Ref(p, _) = &args[0]
+                    && let Some(addr) = stack.pin_slice(p, &elem())
+                {
+                    return Ok(Value::Foreign(addr));
+                }
+                // Otherwise a copy in C's memory, kept for the run, which C reads.
                 let (t, values) = match stack.deref(&args[0]) {
                     Value::Str(s) => (
                         Ty::Num(Num::U8),

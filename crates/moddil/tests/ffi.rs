@@ -501,3 +501,39 @@ test "the C part for the host" {
         );
     }
 }
+
+/// A trap in a Moddil function C calls through a function pointer ends the process where it
+/// happens (`type.fnptr.1`, `ffi.native.2`), natively and on the MIR interpreter: C's `qsort`
+/// has no value to go on with.
+#[test]
+fn a_trap_in_a_callback_ends_the_process() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("callback-trap"));
+    std::fs::create_dir_all(dir.join("src")).expect("the project's folder");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"trap\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
+         [[exe]]\nmain = \"src/main.moddil\"\n",
+    )
+    .expect("the manifest");
+    std::fs::write(
+        dir.join("src/main.moddil"),
+        "extern \"C\" {\n    fn qsort(base: *mut (), n: usize, size: usize, cmp: fn(*const (), \
+         *const ()) -> i32);\n}\n\nfn never(a: *const (), b: *const ()) -> i32 {\n    let xs: \
+         [i32; 1] = [0];\n    let mut k = 1;\n    k += 1;\n    xs[k]\n}\n\nfn main() {\n    let \
+         mut xs: [i32; 3] = [3, 1, 2];\n    unsafe(\"qsort calls `never` with pointers to two \
+         of the `i32`s\") {\n        qsort(core::ptr::cast_mut_to(&mut xs[0]), 3, 4, never);\n    \
+         }\n}\n",
+    )
+    .expect("the program");
+    for runner in [None, Some("--interp")] {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        run.arg("run").args(runner).arg(&dir);
+        let out = run.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(70), "{runner:?}: {stderr}");
+        assert!(
+            stderr.contains("a Moddil function called from C; the process ends"),
+            "{runner:?}: {stderr}"
+        );
+    }
+}
