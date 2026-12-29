@@ -678,10 +678,14 @@ pub fn last_trapped() -> Option<Trapped> {
 /// task waits for, for a deadlock.
 pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8 {
     let stack = crate::frames::call_sites();
+    // The kernel instance it is in, if it is in one: no longer, as the trap leaves it.
+    let note = INSTANCE.with(Cell::take).map(|(x, y)| instance_note(x, y));
+    let waits = waits.or_else(|| note.clone());
     let t = Trapped {
         site,
         tracked,
         stack,
+        note: note.map(String::into_boxed_str),
     };
     let me = me();
     with(|s| {
@@ -902,6 +906,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
                 site: Trapped::NOWHERE,
                 tracked: false,
                 stack: Vec::new(),
+                note: None,
             });
             s.waits = Some(s.sched.deadlock_report());
         }
@@ -1493,6 +1498,41 @@ pub unsafe extern "C" fn gpu_collect(launch: u64, op: *mut u32, on: u64) -> u64 
     // SAFETY: as the caller promises.
     let out = unsafe { std::slice::from_raw_parts_mut(op, on as usize) };
     u64::from(crate::os::gpu_collect(launch as u32, out))
+}
+
+/// `core::gpu::trap_tile` (`gpu.trap.2`): which tile's instance launch `launch` trapped in,
+/// counted row by row, or -1.
+#[unsafe(export_name = "moddil_rt_gpu_trap_tile")]
+pub extern "C" fn gpu_trap_tile(launch: u64) -> u64 {
+    if !with_os(|os| os.is_some()) {
+        return -1i64 as u64;
+    }
+    i64::from(crate::os::gpu_trap_tile(launch as u32)) as u64
+}
+
+thread_local! {
+    /// The kernel instance this thread runs, by its tile's place in the image (`gpu.trap.2`):
+    /// a kernel does not suspend, so the thread is in it until it ends, or traps.
+    static INSTANCE: Cell<Option<(i64, i64)>> = const { Cell::new(None) };
+}
+
+/// What a trap in the kernel instance for the tile at (`x`, `y`) says of it (`gpu.trap.2`), as
+/// the interpreter says it.
+fn instance_note(x: i64, y: i64) -> String {
+    format!("in the kernel instance of the tile at ({x}, {y})")
+}
+
+/// `core::gpu::instance` (`gpu.trap.2`): the code that follows, until `instance_end`, is the
+/// kernel instance for the tile at (`x`, `y`), which a trap in it names.
+#[unsafe(export_name = "moddil_rt_gpu_instance")]
+pub extern "C" fn gpu_instance(x: u64, y: u64) {
+    INSTANCE.with(|i| i.set(Some((x as i64, y as i64))));
+}
+
+/// `core::gpu::instance_end` (`gpu.trap.2`): the kernel instance has ended.
+#[unsafe(export_name = "moddil_rt_gpu_instance_end")]
+pub extern "C" fn gpu_instance_end() {
+    INSTANCE.with(|i| i.set(None));
 }
 
 /// `core::gpu::release` (`gpu.launch.1`): launch `launch` is given up.

@@ -1,7 +1,5 @@
 //! What a kernel's module shares with its host, and what each of its threads keeps for itself.
 
-use std::num::NonZeroU32;
-
 use naga::{
     AddressSpace, GlobalVariable, Handle, Module, ResourceBinding, Scalar, StorageAccess, Type,
 };
@@ -18,8 +16,11 @@ pub(crate) struct Bindings {
     pub(crate) pixels: Handle<GlobalVariable>,
     /// The image's width and height: `@binding(2)`.
     pub(crate) size: Handle<GlobalVariable>,
-    /// The trap word, `@binding(3)`: the site of a check that failed, plus one.
+    /// The trap words, `@binding(3)`, one a tile, row by row (`gpu.trap.2`): the site of a
+    /// check that failed in the tile's instance, plus one.
     pub(crate) trap: Handle<GlobalVariable>,
+    /// Which tile of the image this thread's instance draws, counted row by row: its trap word.
+    pub(crate) tile: Handle<GlobalVariable>,
     /// The pixel of its tile this thread draws (for `Tile::each`).
     pub(crate) px: Handle<GlobalVariable>,
     pub(crate) py: Handle<GlobalVariable>,
@@ -39,8 +40,10 @@ impl Bindings {
         let i32t = types.scalar(Scalar::I32);
         let px = private(module, "px", i32t);
         let py = private(module, "py", i32t);
-        let atomics = types.atomic_words(NonZeroU32::new(4).expect("4"));
+        let atomics = types.atomic_words();
         let trap = buffer(module, "trap", 3, write, atomics);
+        let u32t = types.scalar(Scalar::U32);
+        let tile = private(module, "tile_index", u32t);
         let bool_ = types.scalar(Scalar::BOOL);
         let trapped = private(module, "trapped", bool_);
         Bindings {
@@ -48,6 +51,7 @@ impl Bindings {
             pixels,
             size,
             trap,
+            tile,
             px,
             py,
             trapped,

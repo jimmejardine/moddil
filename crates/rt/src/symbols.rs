@@ -13,13 +13,14 @@ use crate::host::{convert, log, text, trapped};
 use crate::run::{
     TaskSpec, call_begin, call_end, callback_trapped, channel, clone_sender, detach, drop_in,
     drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
-    export_begin, export_trapped, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start,
-    install_runtime, join, join_now, os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close,
-    os_connect, os_file_at, os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths,
-    os_file_read, os_file_set, os_file_write, os_listen, os_random, os_send, os_take,
-    os_task_tree_copy, os_task_tree_len, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr,
-    parallel, park, recv, recv_now, safe_point, scope_open, scope_run, select, send, send_now,
-    spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
+    export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance, gpu_instance_end,
+    gpu_release, gpu_show, gpu_start, gpu_trap_tile, install_runtime, join, join_now, os_arg_copy,
+    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at, os_file_close,
+    os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read, os_file_set,
+    os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
+    os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now,
+    safe_point, scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested,
+    task_id, timer, unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -283,6 +284,9 @@ runtime_fns! {
     GpuStart = gpu_start(*const u8, u64, *const u8, u64, u64, u64, u64, u64, u64) -> u64;
     GpuCollect = gpu_collect(u64, *mut u32, u64) -> u64;
     GpuRelease = gpu_release(u64);
+    GpuTrapTile = gpu_trap_tile(u64) -> u64;
+    GpuInstance = gpu_instance(u64, u64);
+    GpuInstanceEnd = gpu_instance_end();
     GpuFrame = gpu_frame(*mut i64);
     GpuShow = gpu_show(*const u32, u64, u64, u64);
 }

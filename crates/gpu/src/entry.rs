@@ -42,6 +42,7 @@ impl Lowering<'_> {
         let workgroup = built_in(&mut w, "tile", BuiltIn::WorkGroupId);
         let thread = built_in(&mut w, "pixel", BuiltIn::LocalInvocationId);
         let (x, y) = tile_origin(&mut w, workgroup, tw, th);
+        self.note_tile(&mut w, workgroup, tw);
         self.note_pixel(&mut w, thread, each);
         let tile = self.types.ty(&tile_ty)?.expect("a tile type");
         let wide = self.types.wide()?;
@@ -110,7 +111,23 @@ impl Lowering<'_> {
         }
     }
 
-    /// Reads the trap word once: so every kernel's layout has it, used or not.
+    /// Notes which tile of the image workgroup `workgroup` draws, counted row by row, the tiles
+    /// `tw` pixels wide: its trap word (`gpu.trap.2`).
+    fn note_tile(&mut self, w: &mut Writer, workgroup: Handle<Expression>, tw: u32) {
+        let width = w.word(self.bindings.size, 0);
+        let tile_width = w.lit(Literal::U32(tw));
+        let most = w.lit(Literal::U32(tw - 1));
+        let padded = w.bin(BinaryOperator::Add, width, most);
+        let across = w.bin(BinaryOperator::Divide, padded, tile_width);
+        let wx = w.member(workgroup, 0);
+        let wy = w.member(workgroup, 1);
+        let rows = w.bin(BinaryOperator::Multiply, wy, across);
+        let tile = w.bin(BinaryOperator::Add, rows, wx);
+        let p = w.global(self.bindings.tile);
+        w.store(p, tile);
+    }
+
+    /// Reads a trap word once: so every kernel's layout has them, used or not.
     fn read_trap_word(&mut self, w: &mut Writer) {
         let base = w.global(self.bindings.trap);
         let word = w.member(base, 0);

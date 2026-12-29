@@ -65,8 +65,10 @@ destructor run by no unwinding is any trap's ([Ownership](ownership.md), **own.d
 
 **task.isolate.1** `scope(body, isolate: true)` is **isolated**: a trap in one of its tasks, or in
 the tasks of the scopes inside it that are not isolated themselves, does not end the program but
-fails the scope, cancelling it, with the prelude's `Trapped { class, at }`: the trap's kind
-(`overflow`) and its `file:line:column`, the file as messages show it. The task that trapped unwinds from where it trapped
+fails the scope, cancelling it, with the prelude's `Trapped { class, at, note }`: the trap's kind
+(`overflow`), its `file:line:column`, the file as messages show it, and what was noted of it when
+it happened (**trap.note.1**), empty for most traps; shown, it is `overflow at file:4:5`, then `, `
+and the note if there is one. The task that trapped unwinds from where it trapped
 (**task.cancel.1**). Only an isolated scope's call can fail with `Trapped`: one whose `isolate` is
 left out, or known to be `false` when compiling, cannot. Known are `true` and `false`, `!`, `&&`
 and `||` of known values, and `bool` const items of them; any other `isolate` is taken as one

@@ -1,6 +1,6 @@
-//! Traps (`gpu.trap.1`): a check that fails writes its site to the trap word, and the instance
-//! stops, each function returning to its caller, which returns in turn. The host reads the word
-//! back and traps there, on the CPU.
+//! Traps (`gpu.trap.1`): a check that fails writes its site to its tile's trap word
+//! (`gpu.trap.2`), and the instance stops, each function returning to its caller, which returns
+//! in turn. The host reads the words back and traps there, on the CPU, naming the tile.
 
 use moddil_mir::{Operand, TrapClass};
 use moddil_syntax::TextRange;
@@ -41,14 +41,15 @@ impl FnLowering<'_, '_, '_> {
         Exit::Abort(self.var_value(0))
     }
 
-    /// A trap of kind `class` at `range`: its site in the trap word (the greatest, if several
-    /// instances trap), and this instance has trapped.
+    /// A trap of kind `class` at `range`: its site in the tile's trap word (the greatest, if
+    /// several of the tile's threads trap), and this instance has trapped.
     fn trap_here(&mut self, class: TrapClass, range: TextRange) {
         let g = self.l.bindings;
         let site = self.l.sites.len() as u32;
         self.l.sites.push((class, self.body.src, range));
         let base = self.w.global(g.trap);
-        let word = self.w.member(base, 0);
+        let tile = self.w.global_value(g.tile);
+        let word = self.w.emit(Expression::Access { base, index: tile });
         let value = self.w.lit(Literal::U32(site + 1));
         self.w.push(S::Atomic {
             pointer: word,

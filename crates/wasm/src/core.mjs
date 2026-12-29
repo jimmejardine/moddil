@@ -1348,8 +1348,9 @@ function gpuImports(ctx) {
   // Runs the kernel `source` over a `width` x `height` image, in `launch`'s own buffers: a
   // workgroup of `tw` x `th` invocations per tile of that size, the kernel's. `mode` 1 shows
   // the image, 2 reads its pixels back, which the launch keeps for `collect`. 0 if it could
-  // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`): read back
-  // with the pixels, or (showing only) at the frames whose GPU time is measured.
+  // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`), in the
+  // tile the launch then keeps (`gpu.trap.2`): read back with the pixels, or (showing only) at
+  // the frames whose GPU time is measured.
   const run = async (launch, source, params, width, height, tw, th, mode) => {
     const d = await deviceOf(screen);
     if (!d) return 0;
@@ -1359,9 +1360,11 @@ function gpuImports(ctx) {
       const pipeline = pipelineOf(screen, d, source);
       d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
       const { pixels, size } = imageBuffers(set, d, width, height);
-      // The trap word, cleared: the site of a check that failed, plus one.
-      const trap = bufferOf(set, d, 'trap', 16, STORAGE() | GPUBufferUsage.COPY_SRC);
-      d.queue.writeBuffer(trap, 0, new Uint32Array(4));
+      // The trap words, cleared: a tile each, row by row, the site of a check that failed in
+      // the tile's instance, plus one (`gpu.trap.2`).
+      const tiles = Math.ceil(width / tw) * Math.ceil(height / th);
+      const trap = bufferOf(set, d, 'trap', tiles * 4, STORAGE() | GPUBufferUsage.COPY_SRC);
+      d.queue.writeBuffer(trap, 0, new Uint32Array(tiles));
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
@@ -1379,8 +1382,8 @@ function gpuImports(ctx) {
       const timed = screen.dispatches++ % 30 === 0;
       let trapped = null;
       if (read || timed) {
-        trapped = bufferOf(set, d, 'trapped', 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-        enc.copyBufferToBuffer(trap, 0, trapped, 0, 16);
+        trapped = bufferOf(set, d, 'trapped', tiles * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        enc.copyBufferToBuffer(trap, 0, trapped, 0, tiles * 4);
       }
       const t0 = performance.now();
       d.queue.submit([enc.finish()]);
@@ -1390,7 +1393,13 @@ function gpuImports(ctx) {
         await d.queue.onSubmittedWorkDone();
         screen.gpuMs = performance.now() - t0;
       }
-      const site = trapped ? (await readWords(trapped, 16))[0] : 0;
+      // The first tile that trapped, row by row, and its site (plus one).
+      let site = 0;
+      if (trapped) {
+        const sites = await readWords(trapped, tiles * 4);
+        launch.tile = sites.findIndex((w) => w !== 0);
+        if (launch.tile >= 0) site = sites[launch.tile];
+      }
       if (read) launch.pixels = await readWords(read, words * 4);
       // For a test (and anyone curious): the GPU drew a frame.
       document.body.dataset.gpu = 'used';
@@ -1419,7 +1428,7 @@ function gpuImports(ctx) {
     const n = pn >>> 0;
     const params = new Uint8Array(Math.ceil(n / 4) * 4);
     params.set(bytes(pp >>> 0, n));
-    const launch = { set: null, pixels: null, done: false, released: false };
+    const launch = { set: null, pixels: null, tile: -1, done: false, released: false };
     screen.launches.set(id, launch);
     screen.flying += 1;
     screen.most = Math.max(screen.most, screen.flying);
@@ -1441,6 +1450,8 @@ function gpuImports(ctx) {
     new Uint32Array(memory.buffer, out >>> 0, words).set(got.subarray(0, words));
     return words;
   };
+  // Which tile's instance launch `id` trapped in, counted row by row: -1 if none did.
+  const trapTile = (id) => screen.launches.get(id)?.tile ?? -1;
   // Launch `id` is given up: its buffers are free once the GPU is done with them.
   const release = (id) => {
     const launch = screen.launches.get(id);
@@ -1476,6 +1487,7 @@ function gpuImports(ctx) {
   return {
     moddil_host_gpu_start: start,
     moddil_host_gpu_collect: collect,
+    moddil_host_gpu_trap_tile: trapTile,
     moddil_host_gpu_release: release,
     moddil_host_gpu_show: show,
     moddil_host_gpu_frame: suspending(frame),

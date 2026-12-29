@@ -34,6 +34,11 @@ pub fn completion(launch: int) -> Receiver<int>;
 #[intrinsic]
 pub fn collect(launch: int, out: &mut [u32]) -> int;
 
+// Which tile's instance of launch `launch` a check failed in (`gpu.trap.2`), the tiles counted
+// row by row from 0: the first that trapped, in that order. -1 if none did.
+#[intrinsic]
+pub fn trap_tile(launch: int) -> int;
+
 // Gives launch `launch` up: its buffers are free for another. One the GPU has not run yet still
 // runs, and its completion goes nowhere.
 #[intrinsic]
@@ -51,30 +56,59 @@ impl Drop for Flight {
     }
 }
 
+// What became of a launch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ran {
+    // There is no GPU, or it could not run the kernel: nothing ran.
+    No,
+    // Every instance ran: the image is drawn.
+    Yes,
+    // A check of the kernel failed (`gpu.trap.1`), its site `site`, in the instance for the tile
+    // at (`x`, `y`) of the image (`gpu.trap.2`). The image is as the instances that ran drew it.
+    Trapped { site: int, x: int, y: int },
+}
+
 // Runs kernel `source` on the GPU, as `start` starts it, and waits for it: only the task that
 // called suspends, until the scheduler brings the launch's completion. With mode 2, the pixels
-// are then read back into `out`. 0 where there is no GPU, and then nothing ran; 1 if it ran; and
-// `k + 2` if a check of the kernel failed there, its site `k` (`gpu.trap.1`).
-pub fn dispatch(source: &str, params: &[u8], width: int, height: int, tile_width: int, tile_height: int, out: &mut [u32], mode: int) -> int with suspend {
+// are then read back into `out`.
+pub fn dispatch(source: &str, params: &[u8], width: int, height: int, tile_width: int, tile_height: int, out: &mut [u32], mode: int) -> Ran with suspend {
     let launch = start(source, params, width, height, tile_width, tile_height, mode);
     if launch == 0 {
-        return 0;
+        return Ran::No;
     }
     let flight = Flight { launch };
     let code = match completion(flight.launch).recv() {
         Some(code) => code,
         None       => 0,
     };
-    if code != 0 {
-        collect(flight.launch, out);
+    if code == 0 {
+        return Ran::No;
     }
-    code
+    collect(flight.launch, out);
+    if code == 1 {
+        return Ran::Yes;
+    }
+    // The tiles are counted row by row, so many across.
+    let tile = trap_tile(flight.launch);
+    let across = (width + tile_width - 1) / tile_width;
+    Ran::Trapped { site: code - 2, x: tile % across * tile_width, y: tile / across * tile_height }
 }
 
-// Traps as kernel `k`'s check at site `site` (a `dispatch`'s code less 2) does: at that check, in
-// the kernel's source, with its kind (`gpu.trap.1`).
+// Traps as kernel `k`'s check at site `site` does: at that check, in the kernel's source, with
+// its kind (`gpu.trap.1`), in the instance for the tile at (`x`, `y`), which the trap names
+// (`gpu.trap.2`).
 #[intrinsic]
-pub fn trap<K>(k: &K, site: int) -> !;
+pub fn trap<K>(k: &K, site: int, x: int, y: int) -> !;
+
+// What follows, until `instance_end`, is the kernel instance for the tile at (`x`, `y`) of its
+// image: a trap in it names the tile (`gpu.trap.2`). A kernel does not suspend, so no other
+// task runs in between.
+#[intrinsic]
+pub fn instance(x: int, y: int);
+
+// The kernel instance `instance` began has ended.
+#[intrinsic]
+pub fn instance_end();
 
 // Shows `pixels` (packed RGBA8, row by row), a `width` x `height` image drawn on the CPU, in the
 // page's canvas. Nothing outside a page.
@@ -145,10 +179,8 @@ impl Image {
 // `present` run the kernel on the CPU, tile by tile).
 pub trait Gpu {
     // Runs kernel `source` (WGSL) with `params` over an image the size of `image`, in tiles of
-    // `tile`: shows it on the screen if `show`, and reads its pixels back into `image` if `read`:
-    // 0 if it could not (and nothing ran), 1 if it ran, and `k + 2` if a check of the kernel
-    // failed there, its site `k` (`gpu.trap.1`).
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend;
+    // `tile`: shows it on the screen if `show`, and reads its pixels back into `image` if `read`.
+    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend;
 
     // Shows `image`, drawn on the CPU, on the screen, where there is one.
     fn show(&self, image: &Image) with suspend;
@@ -158,8 +190,8 @@ pub trait Gpu {
 pub struct Simulator {}
 
 impl Gpu for Simulator {
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend {
-        0
+    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend {
+        Ran::No
     }
 
     fn show(&self, image: &Image) with suspend {}
@@ -170,12 +202,10 @@ impl Gpu for Simulator {
 // instance has run: the image is drawn. A check that fails in an instance on the GPU traps here,
 // as the same check does on the CPU (`gpu.trap.1`).
 pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
-    let ran = gpu.run(source(&kernel), bytes(params), image, (W, H), false, true);
-    if ran >= 2 {
-        trap(&kernel, ran - 2);
-    }
-    if ran == 1 {
-        return;
+    match gpu.run(source(&kernel), bytes(params), image, (W, H), false, true) {
+        Ran::Trapped { site, x, y } => trap(&kernel, site, x, y),
+        Ran::Yes                    => return,
+        Ran::No                     => {}
     }
     simulate(kernel, params, image);
 }
@@ -184,12 +214,10 @@ pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W,
 // straight to the screen, with no copy back (`image` is left as it was); without one, drawn on
 // the CPU into `image`, then shown.
 pub fn present<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
-    let ran = gpu.run(source(&kernel), bytes(params), image, (W, H), true, false);
-    if ran >= 2 {
-        trap(&kernel, ran - 2);
-    }
-    if ran == 1 {
-        return;
+    match gpu.run(source(&kernel), bytes(params), image, (W, H), true, false) {
+        Ran::Trapped { site, x, y } => trap(&kernel, site, x, y),
+        Ran::Yes                    => return,
+        Ran::No                     => {}
     }
     simulate(kernel, params, image);
     gpu.show(image);
@@ -202,7 +230,10 @@ fn simulate<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H
         let mut tx = 0;
         while tx < image.width {
             let mut tile: Tile<X, W, H> = Tile::at(tx, ty);
+            // A trap in the kernel names its tile, as one on the GPU does (`gpu.trap.2`).
+            instance(tx, ty);
             kernel(params, &mut tile);
+            instance_end();
             let mut py = 0;
             while py < H && ty + py < image.height {
                 let mut px = 0;

@@ -1,4 +1,4 @@
-// covers: gpu.launch.2
+// covers: gpu.launch.2, gpu.trap.2, trap.note.1
 //
 // A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU, as one on a
 // machine with no GPU does: the same code a launch on a GPU falls back to.
@@ -69,15 +69,16 @@ struct Past {
     big: int,
 }
 
-// `big` times 2 or more: past `int` for a `big` of 2^62.
+// `big` times 2 in the tile at (8, 16), and times 0 in the others: past `int` for a `big` of
+// 2^62.
 #[kernel]
 fn overflows(p: &Past, out: &mut Tile) {
-    let v = p.big * (out.x + 2);
+    let v = p.big * (if out.x == 8 && out.y == 16 { 2 } else { 0 });
     out.each(|_, _| Rgba8::grey(if v > 0 { 1.0 } else { 0.0 }));
 }
 
-test "a launch that traps fails an isolated scope, at the kernel's check" {
-    let mut image = Image::new(8, 8);
+test "a launch that traps fails an isolated scope, at the kernel's check, naming its tile" {
+    let mut image = Image::new(24, 24);
     let p = Past { big: 4611686018427387904 };
     let r = with Gpu = (Simulator {}) {
         try {
@@ -90,5 +91,5 @@ test "a launch that traps fails an isolated scope, at the kernel's check" {
         Ok(_)  => fmt"drawn",
         Err(t) => fmt"{t}",
     };
-    shown  // => "overflow at conformance/2027/gpu/launch.moddil:75:13"
+    shown  // => "overflow at conformance/2027/gpu/launch.moddil:76:13, in the kernel instance of the tile at (8, 16)"
 }

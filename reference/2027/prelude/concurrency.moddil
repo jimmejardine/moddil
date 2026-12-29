@@ -169,12 +169,14 @@ fn __drop_in<V>(owner: int, v: V);
 #[intrinsic]
 fn stop_requested() with suspend;
 
-// What an isolated scope fails with when a trap ends it: the trap's kind (`overflow`) and where
-// it was, as `line:column` in its file.
+// What an isolated scope fails with when a trap ends it: the trap's kind (`overflow`), where it
+// was, as `line:column` in its file, and what was noted of it when it happened, which its place
+// does not say: the kernel instance it was in (`gpu.trap.2`), and for most traps nothing.
 #[derive(Debug, Clone, PartialEq)]
 struct Trapped {
     class: String,
     at: String,
+    note: String,
 }
 
 impl Display for Trapped {
@@ -182,6 +184,10 @@ impl Display for Trapped {
         out.write_str(&self.class);
         out.write_str(" at ");
         out.write_str(&self.at);
+        if self.note.len() > 0 {
+            out.write_str(", ");
+            out.write_str(&self.note);
+        }
     }
 }
 

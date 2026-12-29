@@ -248,14 +248,15 @@ impl<'a> Natives<'a> {
         }
     }
 
-    /// The prelude's `Trapped { class, at }`.
-    pub(crate) fn trapped(&self, class: &str, at: &str) -> Value {
+    /// The prelude's `Trapped { class, at, note }`.
+    pub(crate) fn trapped(&self, class: &str, at: &str, note: &str) -> Value {
         Value::Adt {
             adt: self.prelude_adt(Lang::Trapped),
             variant: 0,
             fields: vec![
                 crate::value::make_string(self.items, class),
                 crate::value::make_string(self.items, at),
+                crate::value::make_string(self.items, note),
             ],
         }
     }

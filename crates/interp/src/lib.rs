@@ -76,7 +76,7 @@ pub struct Trap {
     /// evaluated (`comptime.error.1`).
     pub at: Option<(i64, i64)>,
     /// For a deadlock: the tasks waiting for each other, if some do, and what each task waits
-    /// for.
+    /// for. For a trap in a kernel instance: which (`gpu.trap.2`).
     pub waits: Option<Box<str>>,
 }
 

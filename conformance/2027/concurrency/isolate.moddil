@@ -44,8 +44,8 @@ test "an isolate known to be false when compiling passes no `Trapped` either" {
 test "the body's trap is the scope's too" {
     let r = try { scope(|s| overflow(3), isolate: true)? };
     match r {
-        Ok(_)                      => 0,
-        Err(Trapped { class, at }) => class.len(),
+        Ok(_)                          => 0,
+        Err(Trapped { class, at, .. }) => class.len(),
     }  // => 8
 }
 
@@ -59,8 +59,8 @@ test "a trap in a scope inside that is not isolated fails the isolated one" {
         }, isolate: true)?
     };
     match r {
-        Ok(_)                      => 0,
-        Err(Trapped { class, at }) => class.len(),
+        Ok(_)                          => 0,
+        Err(Trapped { class, at, .. }) => class.len(),
     }  // => 8
 }
 
@@ -86,8 +86,8 @@ test "a trap in a destructor fails the isolated scope it is in" {
         }, isolate: true)?
     };
     let class = match r {
-        Ok(_)                      => 0,
-        Err(Trapped { class, at }) => class.len(),
+        Ok(_)                          => 0,
+        Err(Trapped { class, at, .. }) => class.len(),
     };
     class  // => 8
     ;

@@ -60,11 +60,11 @@ pub use run::{
     set_trap_text, set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
 };
 pub use run::{
-    callback_trapped, export_begin, export_trapped, gpu_collect, gpu_frame, gpu_release, gpu_show,
-    gpu_start, os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
-    os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
-    os_file_set, os_file_write, os_listen, os_random, os_send, os_take, os_unsent, os_wall_clock,
-    os_web_crypto, os_write_stderr, trapped,
+    callback_trapped, export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance,
+    gpu_instance_end, gpu_release, gpu_show, gpu_start, gpu_trap_tile, os_arg_copy, os_arg_count,
+    os_arg_len, os_channel, os_close, os_connect, os_file_at, os_file_close, os_file_ctl,
+    os_file_open, os_file_path, os_file_paths, os_file_read, os_file_set, os_file_write, os_listen,
+    os_random, os_send, os_take, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, trapped,
 };
 pub use symbols::{Abi, RtData, RtFn, symbols};
 
@@ -73,7 +73,8 @@ pub use symbols::{Abi, RtData, RtFn, symbols};
 pub const MAX_DEPTH: u32 = 10_000;
 
 /// A trap: its site, whether the code it happened in is tracked (so it is reported where
-/// untracked code called it), and the call sites on the stack then, innermost last.
+/// untracked code called it), the call sites on the stack then, innermost last, and what was
+/// noted of it when it happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trapped {
     /// The site of the check that failed (or of the call too deep).
@@ -82,6 +83,9 @@ pub struct Trapped {
     pub tracked: bool,
     /// The call sites on the stack, innermost last.
     pub stack: Vec<u32>,
+    /// What its site does not say, made when it happened: the kernel instance it was in
+    /// (`gpu.trap.2`).
+    pub note: Option<Box<str>>,
 }
 
 impl Trapped {
@@ -754,10 +758,27 @@ mod tests {
             Some(Trapped {
                 site: 3,
                 tracked: true,
-                stack: Vec::new()
+                stack: Vec::new(),
+                note: None,
             })
         );
         assert_eq!(take(), Record::default());
+        // A trap in a kernel instance names its tile (`gpu.trap.2`); the next is in none.
+        gpu_instance(8, 16);
+        trap(5);
+        let r = take();
+        let note = "in the kernel instance of the tile at (8, 16)";
+        assert_eq!(r.trap.and_then(|t| t.note).as_deref(), Some(note));
+        assert_eq!(r.waits.as_deref(), Some(note));
+        trap(6);
+        let r = take();
+        assert_eq!(r.trap.map(|t| (t.site, t.note)), Some((6, None)));
+        assert_eq!(r.waits, None);
+        // An instance that ended is no longer where a trap is.
+        gpu_instance(0, 0);
+        gpu_instance_end();
+        trap(7);
+        assert_eq!(take().waits, None);
         assert_eq!(fmod(7.5, 2.0), 1.5);
         assert_eq!(float_fn(0, 9.0, 0.0), 3.0);
     }

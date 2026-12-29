@@ -204,6 +204,11 @@ mod native {
     /// No launch started, so none is given up.
     pub(crate) fn gpu_release(_: u32) {}
 
+    /// No launch started, so none trapped in a tile.
+    pub(crate) fn gpu_trap_tile(_: u32) -> i32 {
+        -1
+    }
+
     /// No page natively: nothing is shown (`gpu.1`).
     pub(crate) fn gpu_show(_: &[u32], _: i64, _: i64) {}
 
@@ -298,6 +303,9 @@ mod host {
         fn moddil_host_gpu_collect(launch: u32, out: *mut u32, out_len: u32) -> u32;
         /// Gives launch `launch` up: its buffers are free for another.
         fn moddil_host_gpu_release(launch: u32);
+        /// Which tile's instance launch `launch` trapped in, counted row by row (`gpu.trap.2`):
+        /// -1 if none did.
+        fn moddil_host_gpu_trap_tile(launch: u32) -> i32;
         /// Shows `n` pixels at `p`, a `width` by `height` image, in the page (`gpu.1`).
         fn moddil_host_gpu_show(p: *const u32, n: u32, width: u32, height: u32);
         /// Waits for the next animation frame (JSPI), then writes its 8 words to `out`
@@ -666,6 +674,12 @@ mod host {
     }
 
     #[allow(unsafe_code)]
+    pub(crate) fn gpu_trap_tile(launch: u32) -> i32 {
+        // SAFETY: the host's function takes and gives numbers.
+        unsafe { moddil_host_gpu_trap_tile(launch) }
+    }
+
+    #[allow(unsafe_code)]
     pub(crate) fn gpu_show(pixels: &[u32], width: i64, height: i64) {
         // SAFETY: the pixels live across the call; the host only reads them.
         unsafe {
@@ -707,11 +721,11 @@ mod host {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::{
-    Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, random, wall_clock,
-    web_crypto, write_stderr,
+    Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, gpu_trap_tile, random,
+    wall_clock, web_crypto, write_stderr,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    Net, Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, random, wall_clock,
-    web_crypto, write_stderr,
+    Net, Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, gpu_trap_tile,
+    random, wall_clock, web_crypto, write_stderr,
 };

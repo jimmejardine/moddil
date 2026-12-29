@@ -18,10 +18,10 @@ fn class_of<F: Fn()>(body: &F) -> String with spawn
     where F::Fails: Debug
 {
     match try { scope(|s| (*body)()?, isolate: true)? } {
-        Err(Trapped { class, at }) if at.len() > 0 => class,
-        Err(Trapped { class, .. })                 => fmt"nowhere: {class}",
-        Ok(_)                                      => "fine".to_string(),
-        Err(e)                                     => fmt"{e:?}",
+        Err(Trapped { class, at, .. }) if at.len() > 0 => class,
+        Err(Trapped { class, .. })                     => fmt"nowhere: {class}",
+        Ok(_)                                          => "fine".to_string(),
+        Err(e)                                         => fmt"{e:?}",
     }
 }
 

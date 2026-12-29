@@ -279,8 +279,9 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
 - **WGSL through naga** (the `moddil-gpu` crate): the kernel's MIR and its callees, specialised, are
   built as naga IR, validated, and written as WGSL. Since P21, `int` is 64 bits on the GPU too
   (two words, each operation `core::gpu`'s Moddil function for it), and a kernel's checks are made
-  there: a failed one writes its site to a trap word the host reads back, and `launch` traps at
-  it, on the CPU. A trap does not yet name the tile it was in.
+  there: a failed one writes its site to its tile's trap word, which the host reads back, and
+  `launch` traps at it, on the CPU, naming the tile: the first that trapped, row by row. A trap
+  in a kernel on the CPU names its tile the same way (a trap's note, made when it happens).
 - **One device kind, WebGPU in a browser**, reached through the `Gpu` effect (`GpuRoot`); the CPU
   simulator (`simulator()`) runs the same kernel tile by tile, and is what tests and native runs
   use. There are no device sets, roles, buffers or transfers yet.

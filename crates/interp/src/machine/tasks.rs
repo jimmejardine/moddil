@@ -648,6 +648,15 @@ impl Machine<'_> {
             // No launch starts, so none completes, is collected or is given up; the channel of
             // one that did not start has no sender.
             GpuOp::Start | GpuOp::Collect => Value::Int(0),
+            GpuOp::TrapTile => Value::Int(-1),
+            GpuOp::Instance => {
+                self.kernel_instance = Some((values[0].as_int(), values[1].as_int()));
+                Value::Unit
+            }
+            GpuOp::InstanceEnd => {
+                self.kernel_instance = None;
+                Value::Unit
+            }
             GpuOp::Completion => {
                 let c = self.sched.os_channel(crate::sched::OsSource::Launch, 0);
                 self.natives.handle(Lang::Receiver, c)
@@ -910,7 +919,12 @@ impl Machine<'_> {
     /// `Trapped`, cancelling it, and the task unwinds from where it trapped (at its terminator,
     /// or at the statement it has just run), out of a destructor too; otherwise it ends the
     /// run.
-    pub(super) fn isolate(&mut self, t: Trap, at_terminator: bool) -> Option<Stop> {
+    pub(super) fn isolate(&mut self, mut t: Trap, at_terminator: bool) -> Option<Stop> {
+        // The kernel instance it is in, if it is in one (`gpu.trap.2`), as `moddil-rt` says it:
+        // no longer, as the trap leaves it.
+        if let Some((x, y)) = self.kernel_instance.take() {
+            t.waits = Some(format!("in the kernel instance of the tile at ({x}, {y})").into());
+        }
         let me = self.stack.current();
         if self.sched.unwinding(me) {
             return Some(Stop::Trap(t));
@@ -947,14 +961,16 @@ impl Machine<'_> {
         }
     }
 
-    /// The prelude's `Trapped` for trap `t`: its kind, and where it is as `file:line:column`.
+    /// The prelude's `Trapped` for trap `t`: its kind, where it is as `file:line:column`, and
+    /// what was noted of it when it happened.
     fn trapped(&self, t: &Trap) -> Value {
         let files = self.program.files(self.db);
         let at = files.get(t.file as usize).map_or_else(String::new, |f| {
             let (line, col) = moddil_syntax::line_col(f.source.text(self.db), t.range.start);
             format!("{}:{line}:{col}", f.source.path(self.db))
         });
-        self.natives.trapped(&t.class.to_string(), &at)
+        self.natives
+            .trapped(&t.class.to_string(), &at, t.waits.as_deref().unwrap_or(""))
     }
 
     /// What `v` is once every borrow is followed.

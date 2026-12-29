@@ -227,9 +227,27 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.rt_call(RtFn::GpuRelease, &[launch]);
                 Ok(())
             }
+            GpuOp::TrapTile => {
+                let launch = self.value(&args[0])?;
+                let r = self.rt_call(RtFn::GpuTrapTile, &[launch]).expect("a tile");
+                self.write(d, Val::Scalar(r))
+            }
+            GpuOp::Instance => {
+                let x = self.value(&args[0])?;
+                let y = self.value(&args[1])?;
+                self.rt_call(RtFn::GpuInstance, &[x, y]);
+                Ok(())
+            }
+            GpuOp::InstanceEnd => {
+                self.rt_call(RtFn::GpuInstanceEnd, &[]);
+                Ok(())
+            }
             // A kernel's trap, reported by the GPU as its site (`gpu.trap.1`): trapped here, at
-            // the check's own source.
+            // the check's own source, in the instance for the tile it names (`gpu.trap.2`).
             GpuOp::Trap => {
+                let x = self.value(&args[2])?;
+                let y = self.value(&args[3])?;
+                self.rt_call(RtFn::GpuInstance, &[x, y]);
                 let (db, program) = (self.c.db, self.c.program);
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::trap` of other than a `#[kernel]` named as a value")?;

@@ -22,12 +22,13 @@ struct Over {
     big: int,
 }
 
-/// `big` (2^62) times 2 or more: past `int`, so it traps.
+/// `big` (2^62) times 2 or more, in the tile at (16, 8) alone: past `int`, so that instance
+/// traps.
 #[kernel]
 fn overflows(p: &Over, out: &mut Tile) {
-    let x = out.x;
+    let (x, y) = (out.x, out.y);
     out.each(|px, _| {
-        let v = p.big * (x + px + 2);
+        let v = p.big * (if x == 16 && y == 8 { px + 2 } else { 0 });
         Rgba8::grey(if v > 0 { 1.0 } else { 0.0 })
     });
 }
@@ -75,8 +76,9 @@ fn main(gpu: GpuRoot) {
     let (rc, _, _) = c.summary();
     log.info(fmt"launches {word}: {ra} {rb} {rc}");
     // A launch whose kernel traps on the GPU traps its task: an isolated scope fails with it,
-    // at the product in the kernel's source, and its other launch ends or is cancelled.
-    let mut d = Image::new(8, 8);
+    // at the product in the kernel's source, naming the tile whose instance trapped, and its
+    // other launch ends or is cancelled.
+    let mut d = Image::new(24, 16);
     let mut e = Image::new(16, 8);
     let over = Over { big: 4611686018427387904 };
     with Gpu = &gpu {
@@ -88,8 +90,23 @@ fn main(gpu: GpuRoot) {
             }, isolate: true)?;
             log.info(fmt"not reached");
         } catch {
-            t => log.info(fmt"trapped: {t.class} at {t.at}"),
+            t => log.info(fmt"trapped: {t}"),
+        }
+    }
+    // The simulator names the same tile.
+    with Gpu = gpu::simulator() {
+        try {
+            scope(|s| {
+                s.launch(overflows, &over, &mut d);
+            }, isolate: true)?;
+        } catch {
+            t => log.info(fmt"on the CPU: {t}"),
         }
     }
     log.info(fmt"done");
+    // Not isolated, it ends the program, saying so too.
+    with Gpu = &gpu {
+        gpu::launch(overflows, &over, &mut d);
+    }
+    log.info(fmt"not reached");
 }

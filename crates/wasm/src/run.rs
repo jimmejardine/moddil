@@ -639,6 +639,8 @@ fn record(words: &str) -> Record {
         site: at(1),
         tracked: at(2) == 1,
         stack: w.iter().skip(6).take(at(5) as usize).copied().collect(),
+        // What was noted of it comes with the record's waits, as a note is written.
+        note: None,
     });
     let failed = (at(3) == 1).then(|| at(4));
     // After the stack: the trace's length and its sites.

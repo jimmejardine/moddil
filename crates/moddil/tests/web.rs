@@ -372,13 +372,19 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
         dom.contains("overflow") && dom.contains("main.moddil:37"),
         "{dom}"
     );
+    // Every tile's instance overflows: the first, row by row, is named (`gpu.trap.2`).
+    assert!(
+        dom.contains("in the kernel instance of the tile at (0, 0)"),
+        "{dom}"
+    );
     assert!(!dom.contains("data-exit=\"0\""), "{dom}");
 }
 
 /// On WebGPU (SwiftShader's, in a headless Chrome), kernels launched into a scope
 /// (`s.launch`, `gpu.launch.1`) are in flight at once, each in buffers of its own, while the
 /// scope's body goes on: `tests/gpu-launch`'s three launches give the simulator's images, and
-/// a launch that traps on the GPU fails its isolated scope at the kernel's source.
+/// a launch that traps on the GPU fails its isolated scope at the kernel's source, naming the
+/// tile whose instance trapped (`gpu.trap.2`), as the trap that ends the program does.
 #[test]
 fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -427,7 +433,6 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
     let dom = done
         .recv_timeout(Duration::from_secs(300))
         .expect("the page finishes within 300 s");
-    assert!(dom.contains("data-exit=\"0\""), "{dom}");
     // The scope's body went on after its launches, and each image is its own launch's.
     let at = |text: &str| {
         dom.find(text)
@@ -435,12 +440,19 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
     };
     assert!(at("[info] launched") < at("[info] the body took 3 steps"));
     assert!(dom.contains("launches agree: 46752 27624 87888"), "{dom}");
-    // The trap came to the scope, from the kernel's source.
+    // The trap came to the scope, from the kernel's source, naming the one tile whose
+    // instance trapped (`gpu.trap.2`), as the simulator names it.
+    let tile = "overflow at src/main.moddil:31:17, in the kernel instance of the tile at (16, 8)";
+    assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
+    assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
+    // And the trap that ends the program says so too.
+    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
     assert!(
-        dom.contains("trapped: overflow at src/main.moddil:30:17"),
+        dom.contains("trap: overflow")
+            && dom.contains("  in the kernel instance of the tile at (16, 8)"),
         "{dom}"
     );
-    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    assert!(!dom.contains("data-exit=\"0\""), "{dom}");
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("no WebGPU adapter: the CPU simulator drew");
         return;

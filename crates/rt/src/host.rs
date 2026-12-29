@@ -113,11 +113,12 @@ pub extern "C" fn log(level: u32, p: *const u8, n: u64) {
 pub type TrapText = fn(&Trapped, u32) -> String;
 
 /// The text of the `Trapped` the last isolated scope failed with: its class (`which` 0) or where
-/// it was (1), by the resolver the run has.
+/// it was (1), by the resolver the run has, or what was noted of it when it happened (2).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trapped")]
 pub extern "C" fn trapped(which: u32, len: *mut u64) -> *const u8 {
     let text = match (crate::run::report(|r| r.trap_text), crate::last_trapped()) {
+        (_, Some(t)) if which == 2 => t.note.map(String::from).unwrap_or_default(),
         (Some(f), Some(t)) => f(&t, which),
         _ => String::new(),
     };

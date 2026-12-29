@@ -78,14 +78,14 @@ impl<'a> Types<'a> {
         )
     }
 
-    /// A buffer of `n` words written atomically.
-    pub(crate) fn atomic_words(&mut self, n: NonZeroU32) -> Handle<Type> {
+    /// A buffer of words written atomically.
+    pub(crate) fn atomic_words(&mut self) -> Handle<Type> {
         let base = self.insert(None, TypeInner::Atomic(Scalar::U32));
         self.insert(
             None,
             TypeInner::Array {
                 base,
-                size: ArraySize::Constant(n),
+                size: ArraySize::Dynamic,
                 stride: 4,
             },
         )

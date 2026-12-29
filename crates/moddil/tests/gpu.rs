@@ -215,9 +215,16 @@ fn a_kernel_with_arrays_and_slices_lowers_to_valid_wgsl() {
         "{wgsl}"
     );
     assert!(wgsl.contains("struct Slice"), "{wgsl}");
-    // `int` is two words, its operations `core::gpu`'s, and failed checks write the trap word.
+    // `int` is two words, its operations `core::gpu`'s, and a failed check writes its tile's
+    // trap word, of one a tile (`gpu.trap.2`).
+    assert!(wgsl.contains("fn wide_add("), "{wgsl}");
+    assert!(wgsl.contains("var<private> tile_index: u32;"), "{wgsl}");
     assert!(
-        wgsl.contains("fn wide_add(") && wgsl.contains("atomicMax((&trap[0])"),
+        wgsl.contains("var<storage, read_write> trap: array<atomic<u32>>;"),
+        "{wgsl}"
+    );
+    assert!(
+        wgsl.contains("atomicMax((&trap[_e") && !wgsl.contains("atomicMax((&trap[0])"),
         "{wgsl}"
     );
 }

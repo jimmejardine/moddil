@@ -25,6 +25,9 @@ struct Machine<'a> {
     stack: Stack<'a>,
     dispatch: Dispatch<'a>,
     natives: Natives<'a>,
+    /// The kernel instance the running task is in, by its tile's place in the image
+    /// (`gpu.trap.2`): a kernel does not suspend, so until it ends, or traps.
+    kernel_instance: Option<(i64, i64)>,
     /// For compile-time evaluation: the steps it may still take.
     fuel: Option<u64>,
     /// For a test with a time limit (`moddil test --timeout`): when it runs out, and the steps
@@ -201,6 +204,7 @@ impl<'a> Machine<'a> {
             stack: Stack::new(first, db, program),
             dispatch: Dispatch::new(db, program),
             natives: Natives::new(items),
+            kernel_instance: None,
             fuel,
             deadline: deadline.map(|d| (d, 0)),
             sched,

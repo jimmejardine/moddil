@@ -7,7 +7,7 @@
 
 use core::gpu as sys;
 
-pub use core::gpu::{Gpu, Image, Pixel, Rgba8, Simulator};
+pub use core::gpu::{Gpu, Image, Pixel, Ran, Rgba8, Simulator};
 
 /// The tile kernels draw by default: 8 x 8 RGBA8 pixels (`gpu.tile.1`). A kernel may draw a
 /// tile of another pixel or size, `core::gpu::Tile<P, W, H>`.
@@ -30,7 +30,7 @@ const SHOW: int = 1;
 const READ: int = 2;
 
 impl Gpu for GpuRoot {
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend {
+    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend {
         let mode = (if show { SHOW } else { 0 }) + (if read { READ } else { 0 });
         let (w, h) = tile;
         let (width, height) = (image.width(), image.height());

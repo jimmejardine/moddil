@@ -42,13 +42,13 @@ none from the start): 0 if it could not, 1 if it ran, and `k + 2` if one of the 
 its site `k`, failed (**gpu.trap.1**). `collect(launch, out)` copies the pixels a launch read
 back into `out`, and `release(launch)` gives the launch up. `dispatch(source, params, width,
 height, tile_width, tile_height, out, mode)` is the four together: it starts a launch, waits for
-its completion, collects into `out`, releases, and gives the completion's value (0 if none
-started). `trap(&k, site)` traps as that check does. `show(pixels, width, height)` shows an image
+its completion, collects into `out`, releases, and gives what became of it, a `Ran`
+(**gpu.trap.2**; `No` if none started). `show(pixels, width, height)` shows an image
 the CPU drew. `frame(out)` waits for the next
 animation frame and writes its 8 words: the microseconds since the last one, the window's width
 and height, the keys held, the mouse's and the wheel's movement since, and 1 if the program is to
 stop. A run of `main` in a browser has the GPU (WebGPU) and the window; elsewhere no launch
-starts (a dispatch gives 0), `show` does nothing, and a frame asks to stop.
+starts (a dispatch gives `No`), `show` does nothing, and a frame asks to stop.
 
 **gpu.launch.1** A launch does not stop the program: `start` copies the parameters and returns,
 each launch has buffers of its own on the GPU, so any number are in flight at once, and a
@@ -57,8 +57,8 @@ to the one task waiting for it. So `dispatch` suspends only the task that called
 other tasks run meanwhile. A task cancelled while it waits unwinds, and its launch is released:
 the GPU still runs it, and its completion goes nowhere. `core::gpu` builds launches of this:
 `Image::new(width, height)` is a black image of RGBA8 pixels (`pixel(x, y)`, `width()`,
-`height()`, `words()`, `summary()`); `Gpu` is the effect that runs kernels (`run`, `show`), which
-`Simulator` handles by running none; and `launch(k, &params, &mut image)` runs kernel `k` over
+`height()`, `words()`, `summary()`); `Gpu` is the effect that runs kernels (`run`, which gives a
+`Ran`, and `show`), which `Simulator` handles by running none; and `launch(k, &params, &mut image)` runs kernel `k` over
 `image`, an instance per tile, each given `params` and its tile: on the GPU of the `Gpu`
 installed, or, where that runs none, on the CPU, tile by tile, giving the same image on every
 machine. It needs `Gpu` and `suspend`, and returns once the image is drawn. `present(k, &params,
@@ -85,8 +85,21 @@ checked as on the CPU.
 **gpu.trap.1** A kernel's checks (an overflow, a division by zero, an index out of bounds, a failed
 `?!`, `unreachable`) are made on the GPU as on the CPU. One that fails stops its instance, and
 `launch` (or `present`) traps there, on the CPU, in the task that launched, as the check does: of
-its kind, at its place in the kernel's source. If several instances trap, it is one of them. The image is then as the
+its kind, at its place in the kernel's source. If several instances trap, it is one of them
+(**gpu.trap.2** says which). The image is then as the
 instances that ran drew it.
+
+**gpu.trap.2** A trap in a kernel names the instance it was in, by its tile: the trap's note
+([Traps](traps.md), **trap.note.1**) is `in the kernel instance of the tile at (x, y)`, `x` and
+`y` the tile's place in the image, as the kernel reads them (`out.x`, `out.y`). On the GPU each
+tile has a trap word, so the trap `launch` reports is that of the first tile whose instance
+trapped, the tiles counted row by row (of the checks that failed in it on its threads, the one
+whose site is greatest); on the CPU the tiles run in that order, and the first that traps ends
+the launch. `core::gpu` has what makes it so: `Ran`, what became of a launch (`No`, `Yes`, or
+`Trapped { site, x, y }`), which `dispatch` and `Gpu::run` give; `trap_tile(launch)`, which tile
+of a launch trapped, counted row by row (-1 if none); `trap(&k, site, x, y)`, which traps as
+that check does, in that tile's instance; and `instance(x, y)` and `instance_end()`, between
+which a trap is noted as in the instance for the tile at (`x`, `y`).
 
 **gpu.cap.1** A mod names a function of `core::gpu` only if its manifest lists the `os` capability
 (E0220), as for `core::os` (**os.cap.1**); its types and traits (`Tile`, `Pixel`, `Rgba8`, `Image`,
@@ -95,7 +108,7 @@ none of them reaches a GPU but through a `Gpu` handler, which only a mod with th
 makes of the machine's.
 
 **gpu.test.1** Under `moddil test` there is no GPU and no window: no launch starts (`start` and
-`dispatch` give 0), `show` does nothing and `frame` asks to stop, so a test runs kernels on the
+`dispatch` give 0 and `No`), `show` does nothing and `frame` asks to stop, so a test runs kernels on the
 CPU and its images are the same on every machine.
 
 ## Diagnostics
