@@ -224,9 +224,9 @@ impl<'a> Layouts<'a> {
 
     /// The byte offsets of `ty`'s parts, as a GPU kernel reads its parameters' bytes
     /// (`moddil-gpu`'s `Offsets`): a struct's or tuple's fields, by declared index; an array's
-    /// elements, one stride apart; and of a `Buf<T>`, or a borrow of a slice (`[T]`, as what is
-    /// borrowed), its address', its length's, and then how many bytes its memory has from one
-    /// element to the next. `None` for another type.
+    /// elements, one stride apart; and of a `Buf<T>`, or a borrow of a slice or of text (`[T]`,
+    /// `str`, as what is borrowed), its address', its length's, and then how many bytes its
+    /// memory has from one element to the next. `None` for another type.
     pub fn parts(&mut self, ty: &Ty) -> Option<Vec<u64>> {
         let word = u64::from(self.word_bytes());
         // Its address is its first word, its length the next.
@@ -237,6 +237,10 @@ impl<'a> Layouts<'a> {
         };
         if let Ty::Slice(elem) = ty {
             return memory(self, elem);
+        }
+        // Text is its bytes.
+        if *ty == Ty::Str {
+            return Some(vec![0, word, 1]);
         }
         match &self.of(ty).ok()?.shape {
             Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),

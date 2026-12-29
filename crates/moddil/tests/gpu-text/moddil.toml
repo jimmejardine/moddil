@@ -1,0 +1,10 @@
+[mod]
+name = "gpu-text"
+edition = "2027"
+
+[[exe]]
+name = "text"
+main = "src/main.moddil"
+
+[dependencies]
+gpu = { path = "../../../../mods/gpu" }

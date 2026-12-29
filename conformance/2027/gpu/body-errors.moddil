@@ -1,4 +1,4 @@
-// covers: gpu.kernel.2, gpu.tile.1, gpu.memory.1, gpu.closure.1
+// covers: gpu.kernel.2, gpu.tile.1, gpu.memory.1, gpu.closure.1, gpu.text.1
 
 // The tile a kernel draws: `core::gpu`'s, of 8 x 8 RGBA8 pixels.
 type Tile = core::gpu::Tile<core::gpu::Rgba8, 8, 8>;
@@ -78,11 +78,88 @@ fn counts_in_a_closure(p: &int, out: &mut Tile) {
     out.x = n;
 }
 
-// Text is not a GPU's: a kernel's locals are refused where it is declared.
+view Name {
+    name: &str,
+}
+
+// A kernel reads text, a `&str` of its parameters or a literal (`gpu.text.1`).
 #[kernel]
-fn uses_text(p: &int, out: &mut Tile) {  //~ E0221
+fn reads_text(p: &Name, out: &mut Tile) {
     let s = "a";
-    out.x = *p;
+    out.x = if p.name == s { p.name.len() } else { 0 };
+}
+
+// It makes none: a `String` is made where there is memory to give it.
+#[kernel]
+fn makes_a_string(p: &Name, out: &mut Tile) {  //~ E0221
+    let s = p.name.to_string();
+    out.x = s.len();
+}
+
+#[kernel]
+fn formats(p: &int, out: &mut Tile) {  //~ E0221
+    let s = fmt"{p}";
+    out.x = s.len();
+}
+
+struct Owned {
+    name: String,
+}
+
+// Nor reads a `String` of its parameters.
+#[kernel]
+fn reads_a_string(p: &Owned, out: &mut Tile) {  //~ E0221
+    out.x = p.name.len();
+}
+
+// Text's characters are read by an iterator, which is changed as it goes.
+#[kernel]
+fn reads_chars(p: &Name, out: &mut Tile) {
+    let mut cs = p.name.chars();
+    out.x = match cs.next() {  //~ E0221
+        Some(c) => c.code(),
+        None    => 0,
+    };
+}
+
+// What needs Unicode's tables is the CPU's.
+#[kernel]
+fn trims(p: &Name, out: &mut Tile) {
+    out.x = p.name.trim().len();  //~ E0221
+}
+
+trait Shade {
+    fn shade(&self) -> int;
+}
+
+struct Flat {
+    v: int,
+}
+
+impl Shade for Flat {
+    fn shade(&self) -> int {
+        self.v
+    }
+}
+
+fn shade_of(s: &dyn Shade) -> int {
+    s.shade()
+}
+
+// A kernel's code is for the types it names: it holds no `dyn`, whose value's type is known
+// only when the kernel runs.
+#[kernel]
+fn through_dyn(p: &Flat, out: &mut Tile) {  //~ E0221
+    out.x = shade_of(p);
+}
+
+struct Boxed {
+    shade: Box<dyn Shade>,
+}
+
+#[kernel]
+fn holds_a_dyn(p: &Boxed, out: &mut Tile) {  //~ E0221
+    out.x = p.shade.shade();
 }
 
 // A workgroup holds at most 256 threads.

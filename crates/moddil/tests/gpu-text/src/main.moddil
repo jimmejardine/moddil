@@ -1,0 +1,201 @@
+// Run in a browser by `tests/web.rs`: a kernel reads text on the GPU (`gpu.text.1`), a `&str`
+// of its parameters from a buffer of its own and a literal from its own code: its bytes, its
+// length, whether two are equal and which is first, and parts of it, checked as on the CPU.
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+/// What a banner says, and how: text the parameters borrow.
+view Banner {
+    title: &str,
+    style: &str,
+    gain: f32,
+}
+
+/// How many of `s`'s bytes are `b`.
+fn count(s: &str, b: u8) -> int {
+    let bytes = s.as_bytes();
+    let mut n = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// The text after the first `:` of `s`, or all of it.
+fn after_colon(s: &str) -> &str {
+    match s.find(":") {
+        Some(at) => &s[at.after(":")..s.end()],
+        None     => s,
+    }
+}
+
+/// A column a byte of the title's text after its colon, as bright as the byte is great among
+/// the letters; a style picks the scale, by `==` and by order, and a literal the row's shade.
+#[kernel]
+fn banner(p: &Banner, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let text = after_colon(p.title);
+    let scale = if p.style == "bold" { 1.0 } else if p.style < "m" { 0.5 } else { 0.25 };
+    let shades = "9630:shades";
+    let digits = &shades[shades.start()..shades.find(":") ?! "a colon"];
+    let spaces = count(p.title, 32);
+    out.each(|px, py| {
+        let b = text.as_bytes()[(x + px + spaces) % text.len()];
+        let level = (b.to::<f32>() ?! "a byte" - 96.0) / 26.0;
+        let shade = digits.byte_at((y + py) % digits.len()) - 48;
+        Rgba8::grey(level * scale * p.gain * shade.to::<f32>() ?! "a byte" / 9.0)
+    });
+}
+
+view Cut {
+    text: &str,
+}
+
+/// A byte of the text; in the tile at (16, 0), the one past its end.
+#[kernel]
+fn past(p: &Cut, out: &mut Tile) {
+    let k = if out.x == 16 && out.y == 0 { p.text.len() } else { 0 };
+    let b = p.text.byte_at(k);
+    out.each(|_, _| Rgba8::grey(b.to::<f32>() ?! "a byte" / 255.0));
+}
+
+/// The text between two of its positions; in the tile at (0, 8), they are out of order.
+#[kernel]
+fn backwards(p: &Cut, out: &mut Tile) {
+    let (a, b) = if out.x == 0 && out.y == 8 { (p.text.end(), p.text.start()) } else { (p.text.start(), p.text.end()) };
+    let part = &p.text[a..b];
+    let n = part.len();
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 4.0));
+}
+
+view Pair {
+    a: &str,
+    b: &str,
+}
+
+/// A grey that says how two texts compare, each way a kernel may ask, and what the prelude
+/// says of them: a bit each.
+#[kernel]
+fn compare(p: &Pair, out: &mut Tile) {
+    let mut n = match p.a.cmp(p.b) {
+        Ordering::Less    => 1,
+        Ordering::Equal   => 2,
+        Ordering::Greater => 3,
+    };
+    if p.a != p.b {
+        n += 4;
+    }
+    if p.a <= p.b {
+        n += 8;
+    }
+    if p.a > "k" {
+        n += 16;
+    }
+    if p.a.starts_with("ab") {
+        n += 32;
+    }
+    if p.b.is_empty() {
+        n += 64;
+    }
+    // Its bytes are a slice, as a `Vec<u8>`'s are.
+    let rest = &p.a.as_bytes()[1..];
+    if rest.len() > 0 && rest[0] == 98 {
+        n += 128;
+    }
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 255.0));
+}
+
+/// What `compare` says of `a` and `b`, on the `Gpu` installed.
+fn compared(a: &str, b: &str) -> int with Gpu, suspend {
+    let mut image = Image::new(8, 8);
+    gpu::launch(compare, &Pair { a, b }, &mut image);
+    image.summary().0 / 64
+}
+
+fn same(a: &Image, b: &Image) -> bool {
+    let (x, y) = (a.summary(), b.summary());
+    x.0 == y.0 && x.1 == y.1 && x.2 == y.2 && a.pixel(1, 0) == b.pixel(1, 0) && a.pixel(9, 5) == b.pixel(9, 5)
+}
+
+/// What becomes of a launch of one of the two kernels that trap, with `p`, on the `Gpu`
+/// installed.
+fn tried(which: int, p: &Cut) -> String with Gpu, spawn, suspend {
+    let mut image = Image::new(24, 16);
+    try {
+        scope(|s| {
+            if which == 0 {
+                s.launch(past, p, &mut image);
+            } else {
+                s.launch(backwards, p, &mut image);
+            }
+        }, isolate: true)?;
+        fmt"drawn"
+    } catch {
+        t => fmt"{t}",
+    }
+}
+
+fn main(gpu: GpuRoot) {
+    // Three launches of a scope, in flight at once, each with text of its own, of other
+    // lengths: equal to a literal, before one, and after it.
+    let long: String = "a longer title: the quick brown fox".to_string();
+    let bold = Banner { title: "to: az", style: "bold", gain: 1.0 };
+    let light = Banner { title: long.as_str(), style: "light", gain: 1.5 };
+    let plain = Banner { title: "é: z", style: "plain", gain: 3.0 };
+    let mut a = Image::new(24, 16);
+    let mut b = Image::new(24, 16);
+    let mut c = Image::new(24, 16);
+    with Gpu = &gpu {
+        scope(|s| {
+            s.launch(banner, &bold, &mut a);
+            s.launch(banner, &light, &mut b);
+            s.launch(banner, &plain, &mut c);
+        });
+    }
+    let mut a_cpu = Image::new(24, 16);
+    let mut b_cpu = Image::new(24, 16);
+    let mut c_cpu = Image::new(24, 16);
+    with Gpu = gpu::simulator() {
+        gpu::launch(banner, &bold, &mut a_cpu);
+        gpu::launch(banner, &light, &mut b_cpu);
+        gpu::launch(banner, &plain, &mut c_cpu);
+    }
+    let word = if same(&a, &a_cpu) && same(&b, &b_cpu) && same(&c, &c_cpu) && !same(&a, &b) && !same(&b, &c) { "agree" } else { "differ" };
+    let (ra, _, _) = a.summary();
+    let (rb, _, _) = b.summary();
+    let (rc, _, _) = c.summary();
+    log.info(fmt"texts {word}: {ra} {rb} {rc}");
+    // Text with no bytes is a buffer too, and equal to no literal with some.
+    let none = Banner { title: "az", style: "", gain: 1.0 };
+    with Gpu = &gpu {
+        gpu::launch(banner, &none, &mut a);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(banner, &none, &mut a_cpu);
+    }
+    let word = if same(&a, &a_cpu) { "agrees" } else { "differs" };
+    let (ra, _, _) = a.summary();
+    log.info(fmt"an empty text {word}: {ra}");
+    // Two texts compared each way a kernel may ask, and by what the prelude writes over them.
+    let on_gpu = with Gpu = &gpu { (compared("abc", "abd"), compared("zb", ""), compared("ab", "ab")) };
+    let on_cpu = with Gpu = gpu::simulator() { (compared("abc", "abd"), compared("zb", ""), compared("ab", "ab")) };
+    let word = if on_gpu.0 == on_cpu.0 && on_gpu.1 == on_cpu.1 && on_gpu.2 == on_cpu.2 { "agree" } else { "differ" };
+    log.info(fmt"comparisons {word}: {on_gpu.0} {on_gpu.1} {on_gpu.2}");
+    // A check of text that fails traps its instance, where the kernel made it, naming the
+    // tile, on the GPU as on the CPU: a byte past the end, and a part whose ends are out of
+    // order.
+    let p = Cut { text: "éa" };
+    let mut which = 0;
+    while which < 2 {
+        let on_gpu = with Gpu = &gpu { tried(which, &p) };
+        let on_cpu = with Gpu = gpu::simulator() { tried(which, &p) };
+        log.info(fmt"trap {which} on the GPU: {on_gpu}");
+        log.info(fmt"trap {which} on the CPU: {on_cpu}");
+        which += 1;
+    }
+    log.info(fmt"done");
+}

@@ -479,6 +479,31 @@ pub fn wide_shl_overflows(a: WideInt, n: WideInt) -> bool {
     wide_shift_overflows(n) || !wide_eq(wide_shr(wide_shl(a, n.lo), n.lo), a)
 }
 
+// What comparing text is in a kernel (`gpu.text.1`): how the texts whose bytes are `a` and `b`
+// compare, byte by byte, which for UTF-8 is by code point: -1, 0 or 1. Ordinary Moddil, as an
+// `int`'s operations are, so it gives on the GPU what it gives on the CPU.
+pub fn text_cmp(a: &[u8], b: &[u8]) -> i32 {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 };
+        }
+        i += 1;
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+// Whether bytes `a` to `b` of the text whose bytes are `s` are text: in range, in order, and
+// each on a character boundary. What a part of text is checked by in a kernel.
+pub fn text_between(s: &[u8], a: int, b: int) -> bool {
+    0 <= a && a <= b && b <= s.len() && text_boundary(s, a) && text_boundary(s, b)
+}
+
+// Whether byte `at` of `s`, no more than its length, is where a character starts, or the end.
+fn text_boundary(s: &[u8], at: int) -> bool {
+    at == s.len() || (s[at] & 0xC0) != 0x80
+}
+
 // A pixel a kernel draws (`gpu.tile.1`): stored in an image as its word.
 pub trait Pixel: Copy {
     // The pixel as the image stores it.

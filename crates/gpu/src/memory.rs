@@ -14,6 +14,7 @@
 //!   length, and never the address.
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use moddil_sema::{Num, Ty};
 use naga::{
@@ -29,6 +30,10 @@ use crate::{Lowering, Offsets, U, bindings};
 /// The most `Vec`s, `Box`es and slices a kernel's parameters hold: with the kernel's own four, the storage buffers
 /// every WebGPU device gives a shader (`maxStorageBuffersPerShaderStage`, at least 8).
 const MAX_BUFFERS: usize = 4;
+
+/// The number, as a buffer's, of the kernel's own text: its literals' bytes, which are no
+/// buffer of the host's but constants of the kernel's WGSL (`gpu.text.1`).
+const LITERALS: u32 = MAX_BUFFERS as u32;
 
 /// Where a kernel's parameters say a `Vec`'s memory is, for the program that gives it to the
 /// GPU beside them: bytes of the parameters, in Moddil's own layout.
@@ -50,6 +55,9 @@ pub(crate) struct Memory {
     read: usize,
     /// The function that reads an element of each type.
     readers: HashMap<Ty, Handle<Function>>,
+    /// The bytes of the kernel's literals, one after another, and where each text's are.
+    texts: Vec<u8>,
+    text_at: HashMap<String, u32>,
 }
 
 struct Buffer {
@@ -73,7 +81,12 @@ pub(crate) fn find(
     let layout =
         |offsets: Offsets<'_>, t: &Ty| offsets(t).ok_or_else(|| format!("the layout of `{t}`"));
     match &t {
-        Ty::Buf(elem) | Ty::Slice(elem) => {
+        Ty::Buf(_) | Ty::Slice(_) | Ty::Str => {
+            let byte = Ty::Num(Num::U8);
+            let elem = match &t {
+                Ty::Buf(elem) | Ty::Slice(elem) => &**elem,
+                _ => &byte,
+            };
             let &[address, length, stride] = &layout(offsets, &t)?[..] else {
                 return Err(format!("the layout of `{t}`"));
             };
@@ -124,7 +137,7 @@ pub(crate) fn mark_read(
         Ty::Num(Num::I32 | Num::U32 | Num::F32) | Ty::Char => mark(at, 4),
         Ty::Num(Num::I16 | Num::U16) => mark(at, 2),
         Ty::Num(Num::I8 | Num::U8) | Ty::Bool => mark(at, 1),
-        Ty::Buf(_) | Ty::Slice(_) => {
+        Ty::Buf(_) | Ty::Slice(_) | Ty::Str => {
             if let Some(&[_, length, _]) = offsets(&t).as_deref() {
                 mark(at + length, word);
             }
@@ -163,11 +176,93 @@ impl Lowering<'_> {
         }
         let elems: Vec<Ty> = self.memory.buffers.iter().map(|b| b.elem.clone()).collect();
         for elem in elems {
-            if !self.memory.readers.contains_key(&elem) {
-                let reader = self.reader(&elem)?;
-                self.memory.readers.insert(elem, reader);
-            }
+            self.declare_reader(&elem)?;
         }
+        Ok(())
+    }
+
+    /// Makes the function that reads an element of type `elem`, if there is none yet.
+    fn declare_reader(&mut self, elem: &Ty) -> Result<(), String> {
+        if !self.memory.readers.contains_key(elem) {
+            let name = format!("memory_{}", self.memory.readers.len());
+            let reader = self.reader(elem, name, None)?;
+            let reader = self.module.functions.append(reader, U);
+            self.memory.readers.insert(elem.clone(), reader);
+        }
+        Ok(())
+    }
+
+    /// The literal `text` as a kernel holds text: its bytes, among the kernel's own
+    /// ([`LITERALS`]), where they start and how many they are.
+    pub(crate) fn text_literal(
+        &mut self,
+        w: &mut Writer,
+        text: &str,
+    ) -> Result<Handle<Expression>, String> {
+        // What reads a byte of text reads the literals' too, once they are all known
+        // ([`Self::finish_texts`]).
+        self.declare_reader(&Ty::Num(Num::U8))?;
+        let at = match self.memory.text_at.get(text) {
+            Some(at) => *at,
+            None => {
+                let at = self.memory.texts.len() as u32;
+                self.memory.texts.extend(text.bytes());
+                self.memory.text_at.insert(text.to_string(), at);
+                at
+            }
+        };
+        let buffer = w.lit(Literal::U32(LITERALS));
+        let start = w.lit(Literal::I32(at as i32));
+        let len = w.lit(Literal::I32(text.len() as i32));
+        let ty = self.types.memory();
+        Ok(w.emit(Expression::Compose {
+            ty,
+            components: vec![buffer, start, len],
+        }))
+    }
+
+    /// Once the kernel is lowered: its literals' bytes as a constant array of the module's,
+    /// words in Moddil's own layout as a buffer's are, which each thread has for itself, and
+    /// the function that reads a byte made again to read them too.
+    pub(crate) fn finish_texts(&mut self) -> Result<(), String> {
+        if self.memory.text_at.is_empty() {
+            return Ok(());
+        }
+        // A word at least: an array has an element.
+        let mut bytes = self.memory.texts.clone();
+        bytes.resize(bytes.len().max(1).div_ceil(4) * 4, 0);
+        let words: Vec<Handle<Expression>> = (bytes.as_chunks::<4>().0.iter())
+            .map(|c| {
+                let word = u32::from_le_bytes(*c);
+                let literal = Expression::Literal(Literal::U32(word));
+                self.module.global_expressions.append(literal, U)
+            })
+            .collect();
+        let n = NonZeroU32::new(words.len() as u32).expect("a word at least");
+        let ty = self.types.fixed_words(n);
+        let init = Expression::Compose {
+            ty,
+            components: words,
+        };
+        let init = self.module.global_expressions.append(init, U);
+        let texts = self.module.global_variables.append(
+            GlobalVariable {
+                name: Some("texts".to_string()),
+                space: naga::AddressSpace::Private,
+                binding: None,
+                ty,
+                init: Some(init),
+                memory_decorations: naga::MemoryDecorations::empty(),
+            },
+            U,
+        );
+        let byte = Ty::Num(Num::U8);
+        let reader = *(self.memory.readers.get(&byte)).ok_or("text with nothing to read it")?;
+        let name = self.module.functions[reader]
+            .name
+            .clone()
+            .unwrap_or_default();
+        *self.module.functions.get_mut(reader) = self.reader(&byte, name, Some(texts))?;
         Ok(())
     }
 
@@ -218,11 +313,17 @@ impl Lowering<'_> {
             .ok_or_else(|| format!("a slice of `{elem}` of the CPU's memory in a kernel"))
     }
 
-    /// Makes the function that reads an element of type `elem`, of each buffer of them.
-    fn reader(&mut self, elem: &Ty) -> Result<Handle<Function>, String> {
+    /// The function, named `name`, that reads an element of type `elem`, of each buffer of
+    /// them, and (a byte) of the kernel's literals, `texts`, once they are known.
+    fn reader(
+        &mut self,
+        elem: &Ty,
+        name: String,
+        texts: Option<Handle<GlobalVariable>>,
+    ) -> Result<Function, String> {
         let no_value = || format!("a `Vec` of `{elem}` in a kernel's parameters");
         let ty = self.types.ty(elem)?.ok_or_else(no_value)?;
-        let mut w = Writer::new(format!("memory_{}", self.memory.readers.len()));
+        let mut w = Writer::new(name);
         let u32t = self.types.scalar(Scalar::U32);
         let i32t = self.types.scalar(Scalar::I32);
         let buffer = w.argument("buffer".to_string(), u32t, None);
@@ -235,7 +336,15 @@ impl Lowering<'_> {
             .enumerate()
             .filter(|(_, b)| b.elem == *elem)
             .map(|(k, b)| (k, b.global, b.slot.stride))
+            .chain(texts.map(|texts| (LITERALS as usize, texts, 1)))
             .collect();
+        // Nothing to read yet: the literals' bytes, when they are known.
+        if of.is_empty() {
+            let nothing = w.add(Expression::ZeroValue(ty));
+            w.push(S::Return {
+                value: Some(nothing),
+            });
+        }
         // The last of them is read if none of the others is the buffer.
         for (n, &(k, global, stride)) in of.iter().enumerate() {
             let outer = (n + 1 < of.len()).then(|| w.take());
@@ -257,6 +366,6 @@ impl Lowering<'_> {
                 w.when(is, read);
             }
         }
-        Ok(self.module.functions.append(w.finish(Vec::new()), U))
+        Ok(w.finish(Vec::new()))
     }
 }

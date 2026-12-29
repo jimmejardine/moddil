@@ -189,6 +189,7 @@ fn main() {
     let buf = p.marks.buf;
     let greys = p.greys;
     let some: &[f32] = &greys[1..];
+    let name: &str = \"a\";
     let n = 1;
 }
 ";
@@ -214,5 +215,8 @@ fn main() {
     );
     // A borrowed slice is its address and its length too.
     assert_eq!(parts_for(text, "&[f32]", WASM32_WORD), Some(vec![0, 4, 4]));
+    // And so is borrowed text, its bytes one apart.
+    assert_eq!(parts_for(text, "&str", NATIVE_WORD), Some(vec![0, 8, 1]));
+    assert_eq!(parts_for(text, "&str", WASM32_WORD), Some(vec![0, 4, 1]));
     assert_eq!(parts_for(text, "int", NATIVE_WORD), None);
 }

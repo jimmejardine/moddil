@@ -30,6 +30,8 @@ impl FnLowering<'_, '_, '_> {
                 Const::Int(_) => Ty::Int,
                 Const::Bool(_) => Ty::Bool,
                 Const::Num(n, _) => Ty::Num(*n),
+                Const::Char(_) => Ty::Char,
+                Const::Str(_) => Ty::Str,
                 _ => Ty::Unit,
             },
         }
@@ -197,7 +199,11 @@ impl FnLowering<'_, '_, '_> {
                     Num::U8 | Num::U16 | Num::U32 => Literal::U32(*bits as u32),
                     n => return Err(format!("a `{n:?}` constant in a kernel")),
                 })),
-                Const::Str(_) => return Err("text in a kernel".to_string()),
+                // A literal: its bytes are the kernel's own (`gpu.text.1`).
+                Const::Str(k) => {
+                    let text = (self.body.strs.get(*k as usize)).ok_or("a literal's text")?;
+                    Some(self.l.text_literal(&mut self.w, text)?)
+                }
                 Const::Target(_) => return Err("an undecided `if const` in a kernel".to_string()),
             }),
         }

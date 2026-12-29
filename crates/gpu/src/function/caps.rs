@@ -6,7 +6,7 @@
 //! value that keeps it, and from the arguments a function is lowered for.
 
 use moddil_mir::{
-    Body, BufOp, Call, Intrinsic, Operand, Place, Projection, Rvalue, Statement, Terminator,
+    Body, BufOp, Call, Intrinsic, Operand, Place, Projection, Rvalue, Statement, StrOp, Terminator,
 };
 use moddil_sema::Ty;
 
@@ -85,7 +85,11 @@ fn find(l: &mut Lowering<'_>, body: &Body, arg_caps: &[Option<Cap>]) -> Vec<Opti
                 continue;
             }
             let from = match &*l.mono.call(callee, &[]) {
-                Call::Intrinsic(Intrinsic::Buf(BufOp::AsSlice), _) => Some(Cap::Memory),
+                // A `Vec`'s elements, and text's bytes, are memory of the CPU's.
+                Call::Intrinsic(
+                    Intrinsic::Buf(BufOp::AsSlice) | Intrinsic::Str(StrOp::AsBytes),
+                    _,
+                ) => Some(Cap::Memory),
                 Call::Direct(instance, None) => {
                     let given = arg_caps_of(l, body, args, &caps);
                     result_cap(l, instance, &given)

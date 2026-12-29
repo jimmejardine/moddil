@@ -471,6 +471,51 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
     assert!(dom.contains(&format!("cut short: {tile}")), "{dom}");
 }
 
+/// On WebGPU (SwiftShader's, in a headless Chrome), a kernel reads text (`gpu.text.1`): a
+/// `&str` of its parameters, from a buffer of its own, and literals, whose bytes are in its
+/// WGSL. `tests/gpu-text`'s three launches of a scope, in flight at once with texts of other
+/// lengths, compared with `==` and by order and cut at a colon, each give the simulator's
+/// image, as does one whose text is empty, and two texts compare each way as they do there;
+/// and a byte past a text's end and a part whose ends
+/// are out of order each fail an isolated scope where the kernel takes them, naming the tile,
+/// as the simulator does.
+#[test]
+fn a_kernel_reads_text_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-text", "text");
+    assert!(dom.contains("texts agree: 16960 15000 18384"), "{dom}");
+    assert!(dom.contains("an empty text agrees: 12768"), "{dom}");
+    // `!=`, the comparisons, `cmp`, `starts_with`, `is_empty` and a slice of its bytes.
+    assert!(dom.contains("comparisons agree: 173 215 170"), "{dom}");
+    // Each trap, on `runner`: its kind and line (a part's column is the borrow's or the
+    // text's, by the runner, in a kernel or not), and its tile.
+    let trapped = |runner: &str| {
+        let past = format!(
+            "trap 0 on the {runner}: index out of bounds at src/main.moddil:62:13, \
+             in the kernel instance of the tile at (16, 0)"
+        );
+        let back = format!("trap 1 on the {runner}: assertion failed at src/main.moddil:70:");
+        let tile = "in the kernel instance of the tile at (0, 8)";
+        let line = dom.lines().find(|l| l.contains(&back));
+        dom.contains(&past) && line.is_some_and(|l| l.contains(tile))
+    };
+    assert!(trapped("CPU"), "{dom}");
+    assert!(dom.contains("[info] done"), "{dom}");
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+    assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
+    assert!(trapped("GPU"), "{dom}");
+}
+
 /// On WebGPU (SwiftShader's, in a headless Chrome), a kernel calls the closures it keeps in
 /// values (`gpu.closure.1`): `tests/gpu-values`' kernel, a row a closure (kept in a local, a
 /// struct and another closure, given by a function, written in a closure, reading a `Vec`),

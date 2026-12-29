@@ -6,7 +6,7 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
 thread per pixel in M2g; launches that do not wait, `s.launch`, the `Vec`s of a kernel's
-parameters, and closures kept in values, in P21.
+parameters, closures kept in values, and text, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -26,13 +26,17 @@ The `gpu` mod's `Tile` is `Tile<Rgba8, 8, 8>`.
 
 **gpu.kernel.2** A kernel, and what it calls, holds only what a GPU has: numbers but `f64`, the
 64-bit and the 128-bit ones, `bool` and `char`, closures (**gpu.closure.1**), structs, tuples and
-enums of them, arrays of them, and the `Vec`s of its parameters (**gpu.memory.1**). A slice is
+enums of them, arrays of them, the `Vec`s of its parameters (**gpu.memory.1**), and text it
+reads (**gpu.text.1**). A slice is
 of an array the kernel has, its own or one in its parameters (`&p.weights[2..]`), or of such a
 `Vec`; its length and its elements are read as on the CPU. A slice kept in a value (a struct's
 field) is of a `Vec`. Only the tile is borrowed with `&mut`: a kernel changes nothing else
 through a borrow, so it calls no function that does, and has no `for` loop, whose iterator is
-changed so. Anything else in a kernel (a `Vec` it makes, text, `dyn`) is an error (E0221) at the
-kernel or at the statement it is in, reported when the program is checked.
+changed so. A kernel holds no `dyn`: its code is for the types it names, a GPU calling no
+function by a value, so nothing there says which type a `dyn`'s value has, whether the kernel
+makes the `dyn` or its parameters hold one (`&dyn Trait`, `Box<dyn Trait>`); values of several
+kinds are an enum's. Anything else in a kernel (a `Vec` it makes, a `String`, `dyn`) is an
+error (E0221) at the kernel or at the statement it is in, reported when the program is checked.
 
 **gpu.closure.1** A kernel calls the closures it has, whatever keeps them: a local, a field of a
 struct or a tuple, what another closure captured, an argument, a function's result (`impl Fn`),
@@ -50,10 +54,11 @@ which it gives to functions and is given by them, each checked as on the CPU: an
 end traps its instance (**gpu.trap.1**), where the kernel indexes. It only reads them, its
 parameters being borrowed shared, and each launch reads a `Vec` as it is when the launch starts.
 A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns are read
-the same way, of the same elements. The parameters hold at most four of them in all (E0221).
+the same way, of the same elements, and text they borrow as its bytes (**gpu.text.1**). The
+parameters hold at most four of them in all (E0221).
 
-**gpu.memory.2** On a GPU each of those `Vec`s (and slices, and `Box`es: a slice is the part
-borrowed, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in
+**gpu.memory.2** On a GPU each of those `Vec`s (and slices, texts and `Box`es: a slice is the
+part borrowed, a text its bytes, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in
 the order the `Vec`s are in the parameters, each the `Vec`'s elements in Moddil's own layout.
 That memory crosses beside the parameters' bytes, as an argument: `Gpu::run`, `start` and
 `dispatch` take `memory: &[&[u8]]`, the bytes of each buffer, in that order, borrowed for the
@@ -67,6 +72,21 @@ Where values have no bytes (an interpreter), there are none of the three. `start
 parameters and the memory to the launch's own buffers, so launches in flight each have their
 own copy. A kernel has a memory's length from the parameters, and no more than the slice given
 for it holds: it reads no element it was not given.
+
+**gpu.text.1** A kernel reads text: a `&str` its parameters borrow (a field of a view, or of a
+struct, a tuple or an array in them) and string literals. Text is its bytes
+([Text](text.md), **text.bytes.1**), and a kernel has its length (`len`), its bytes (`as_bytes`,
+indexed and sliced as a `Vec<u8>`'s are, and `byte_at`), whether two texts are equal (`==`,
+`!=`) and which is first (`<`, `<=`, `>`, `>=`, `cmp`), byte by byte, parts of it (`&s[a..b]`,
+between two of its positions, **text.pos.1**), and what the prelude writes over those
+(`is_empty`, `starts_with`, `find`), each checked as on the CPU: a byte past the end, and a part
+whose positions are out of order, trap the instance (**gpu.trap.1**). A
+kernel only reads text and makes none: a `String` (one it makes, or one in its parameters),
+`fmt` and what else allocates are errors (E0221), as are a text's characters (`chars`,
+`char_indices`), read by an iterator that is changed as it goes (**gpu.kernel.2**), and what
+needs Unicode's tables (`trim`, the case mappings). On a GPU a `&str` of the parameters is one
+of their memories, a buffer of its bytes (**gpu.memory.2**), of the four they may hold; a
+literal's bytes are constants in the kernel's WGSL, and take no buffer.
 
 **gpu.1** `core::gpu` runs kernels. `source(&k)` is the WGSL of kernel `k` (named as a value), made
 when the program is compiled; `bytes(&v)` is a value's bytes, in Moddil's own layout, which the

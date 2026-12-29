@@ -20,6 +20,7 @@ impl FnLowering<'_, '_, '_> {
         dest: &Place,
     ) -> Result<(), String> {
         let what = self.l.mono.call(callee, &[]);
+        let to = self.place_ty(dest);
         let dest = self.place(dest)?.map(|(p, _)| p);
         let mut vals = Vec::new();
         for a in args {
@@ -37,6 +38,7 @@ impl FnLowering<'_, '_, '_> {
                         Some(self.wide_of_i32(n)?)
                     }
                     Intrinsic::Buf(BufOp::AsSlice) => Some(*vals.first().ok_or("a `Buf`")?),
+                    Intrinsic::Str(op) => self.text(op, args, &vals, &to)?,
                     Intrinsic::Float(_, op) => math_function(op).map(|fun| {
                         self.w.emit(Expression::Math {
                             fun,
@@ -49,7 +51,8 @@ impl FnLowering<'_, '_, '_> {
                     Intrinsic::Convert(
                         ConvertOp::Truncate | ConvertOp::Wrap | ConvertOp::Saturate,
                     ) => Some(self.number_to(args, &vals, targs)?),
-                    // A kernel has no `Option`, no text, no memory of its own and no runtime.
+                    // A kernel has no `Option`, makes no text, and has no memory of its own
+                    // and no runtime.
                     Intrinsic::Convert(ConvertOp::CheckedTo)
                     | Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
                     | Intrinsic::Runtime(_)
@@ -57,7 +60,6 @@ impl FnLowering<'_, '_, '_> {
                     | Intrinsic::Ptr(_)
                     | Intrinsic::Mem(_)
                     | Intrinsic::Buf(_)
-                    | Intrinsic::Str(_)
                     | Intrinsic::Char(_)
                     | Intrinsic::Int(_)
                     | Intrinsic::Text(..)

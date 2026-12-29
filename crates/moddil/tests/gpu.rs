@@ -251,6 +251,47 @@ fn a_kernel_with_arrays_and_slices_lowers_to_valid_wgsl() {
 }
 
 #[test]
+fn a_kernel_reads_text_its_parameters_from_buffers_and_its_literals_from_its_code() {
+    let root = repo().join("crates/moddil/tests/gpu-text");
+    let wgsl = wgsl(&root, "banner");
+    // A `&str` of the parameters is a buffer of its own, as a `Vec<u8>` is: two of them.
+    for k in 0..2 {
+        let buffer = format!(
+            "@group(0) @binding({}) \nvar<storage> memory{k}_: array<u32>;",
+            4 + k
+        );
+        assert!(wgsl.contains(&buffer), "{buffer} in {wgsl}");
+    }
+    assert!(!wgsl.contains("memory2_"), "{wgsl}");
+    // The literals' bytes are constants of the kernel's code, one after another in the order
+    // they are met, each once (the colon is written three times), in words.
+    let bytes = b":bold9630:shadesm\0\0\0";
+    let words: Vec<String> = (bytes.as_chunks::<4>().0.iter())
+        .map(|c| format!("{}u", u32::from_le_bytes(*c)))
+        .collect();
+    let texts = format!(
+        "var<private> texts: array<u32, 5> = array<u32, 5>({});",
+        words.join(", ")
+    );
+    assert!(wgsl.contains(&texts), "{texts} in {wgsl}");
+    // A byte of either is read by one function: of the literals, if of neither buffer.
+    assert!(wgsl.contains("fn memory_0_(buffer"), "{wgsl}");
+    assert!(wgsl.contains("= texts[("), "{wgsl}");
+    // Comparing is `core::gpu`'s function for it, ordinary Moddil.
+    assert!(wgsl.contains("fn text_cmp"), "{wgsl}");
+    // The parameters keep each text's address and length, a byte an element; of their
+    // bytes the lengths cross, and the gain.
+    let (slots, read) = memory_of(&root, "banner");
+    let slots: Vec<_> = (slots.iter())
+        .map(|s| (s.address, s.length, s.stride))
+        .collect();
+    assert_eq!(slots, [(0, 8, 1), (16, 24, 1)]);
+    let crossing: Vec<usize> = (0..read.len()).filter(|i| read[*i]).collect();
+    let expected: Vec<usize> = (8..16).chain(24..32).chain(32..36).collect();
+    assert_eq!((read.len(), crossing), (40, expected));
+}
+
+#[test]
 fn a_kernel_s_workgroup_is_its_tile() {
     let root = repo().join("mods/gpu/tests");
     let wgsl = wgsl(&root, "stripes");

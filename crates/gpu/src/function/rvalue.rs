@@ -195,6 +195,9 @@ impl FnLowering<'_, '_, '_> {
         if t == Ty::Int {
             return self.wide_binary(op, a, b);
         }
+        if t == Ty::Str {
+            return self.text_binary(op, a, b);
+        }
         // A shift's amount is a `u32` in WGSL.
         let b = if matches!(op, BinOp::Shl | BinOp::Shr) {
             self.w.value_as(b, ScalarKind::Uint)

@@ -46,6 +46,8 @@ cores and pipelining. Triton showed this reaches near hand-written performance f
 - no suspension, I/O or `fail` (faults are traps, [Errors](#errors));
 - **always specialised** to concrete types. This is the one exception to dictionary-passing generics
   in debug builds ([Build times](build-times.md)), because GPUs cannot call through dictionaries efficiently.
+  So kernel code has no `dyn`: not one it makes, nor a `&dyn Trait` or `Box<dyn Trait>` in its
+  parameters. Values of several kinds in a kernel are an enum's.
 
 Ordinary pure helper functions that stay within this set can be called from kernels and from CPU
 code alike.
@@ -313,8 +315,8 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   - arrays in a kernel, its own and its parameters', and slices of them: a slice is its array,
     where it starts and its length, and a function taking one is lowered for each array length it
     is given;
-  - what a kernel holds that a GPU does not (a `Vec` it makes, text) is E0221 when the program
-    is checked, not a failure to build;
+  - what a kernel holds that a GPU does not (a `Vec` it makes, a `String`, a `dyn`) is E0221
+    when the program is checked, not a failure to build;
   - a slice of the CPU's memory: a `Vec` in a kernel's parameters crosses as a storage buffer
     of its own, read-only (the parameters are borrowed shared), which the kernel indexes and
     slices with the CPU's bounds checks.
@@ -345,7 +347,26 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
     struct. A closure that changes what it captured is refused with the other `&mut` borrows;
   - a `&mut` borrow of other than the tile is E0221: a borrow is its value on the GPU, so what
     a function did through one was done to a copy. A `for` loop, whose iterator is borrowed
-    so, is therefore not a kernel's yet.
+    so, is therefore not a kernel's yet;
+  - text, read-only: a `&str` the parameters borrow and string literals. A kernel has a
+    text's length and bytes, compares two (`==`, and by order), and takes parts of it
+    between its positions, with the CPU's checks.
+    - Text is its bytes, so a `&str` of the parameters crosses as a `Vec<u8>` does, a memory
+      beside them and one of the four buffers; a literal's bytes are constants in the
+      kernel's WGSL (an array each thread has, all the kernel's literals one after
+      another), so literals take no buffer and the host is told nothing of them.
+    - Comparing two texts, and the check of a part, are functions of `core::gpu` written in
+      Moddil, as an `int`'s operations are, so the GPU gives what the CPU gives.
+    - *Why read-only:* a kernel has no memory to make text in. So a `String`, `fmt` and
+      what else allocates stay E0221, as do `chars()` (its iterator is borrowed with
+      `&mut`) and what needs Unicode's tables. A `String` of the parameters is refused
+      too: it is an enum (bytes inline, or on the heap), and enums in parameters are not
+      decoded yet;
+  - `dyn` in a kernel is refused, and stays so (E0221, with why): it is the kernel effect
+    set's "always specialised to concrete types". A GPU has no function pointers, so a
+    `dyn` call would be a switch over every impl the program links, and a kernel's code
+    would depend on other mods' impls. A kernel that needs values of several kinds holds
+    an enum.
 
 ## Errors
 

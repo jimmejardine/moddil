@@ -1,0 +1,215 @@
+// covers: gpu.text.1, gpu.memory.2, gpu.trap.1
+//
+// A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU, where text is
+// read where it is: what a launch on a GPU, which copies a `&str`'s bytes to a buffer and has
+// a literal's in its own code, gives too.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+// What a banner says, and how: text the parameters borrow.
+view Banner {
+    title: &str,
+    style: &str,
+    gain: f32,
+}
+
+// How many of `s`'s bytes are `b`.
+fn count(s: &str, b: u8) -> int {
+    let bytes = s.as_bytes();
+    let mut n = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// The text after the first `:` of `s`, or all of it.
+fn after_colon(s: &str) -> &str {
+    match s.find(":") {
+        Some(at) => &s[at.after(":")..s.end()],
+        None     => s,
+    }
+}
+
+// A column a byte of the title's text after its colon, as bright as the byte is great among
+// the letters; a style picks the scale, by `==` and by order, and a literal the row's shade.
+#[kernel]
+fn banner(p: &Banner, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let text = after_colon(p.title);
+    let scale = if p.style == "bold" { 1.0 } else if p.style < "m" { 0.5 } else { 0.25 };
+    // A literal is text as the parameters' is: its bytes, its length, a part of it.
+    let shades = "9630:shades";
+    let digits = &shades[shades.start()..shades.find(":") ?! "a colon"];
+    let spaces = count(p.title, 32);
+    out.each(|px, py| {
+        let b = text.as_bytes()[(x + px + spaces) % text.len()];
+        let level = (b.to::<f32>() ?! "a byte" - 96.0) / 26.0;
+        let shade = digits.byte_at((y + py) % digits.len()) - 48;
+        Rgba8::grey(level * scale * p.gain * shade.to::<f32>() ?! "a byte" / 9.0)
+    });
+}
+
+fn red(image: &Image) -> int {
+    let (r, _, _) = image.summary();
+    r
+}
+
+fn drawn(p: &Banner) -> Image {
+    let mut image = Image::new(16, 8);
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(banner, p, &mut image));
+    }
+    image
+}
+
+test "a kernel reads the text of its parameters, and literals" {
+    let title: String = "to: az".to_string();
+    let image = drawn(&Banner { title: title.as_str(), style: "bold", gain: 1.0 });
+    // The title has a space, so the text after the colon, " az", is read from its `a`: 1/26
+    // of white in the first row, whose shade is 9 ninths, then `z`, white, then the space.
+    image.pixel(0, 0) == Rgba8::grey(1.0 / 26.0)  // => true
+    ;
+    image.pixel(1, 0) == Rgba8::grey(1.0)  // => true
+    ;
+    image.pixel(2, 0) == Rgba8::grey(0.0)  // => true
+    ;
+    // The rows' shades are the literal's digits, by turns: 6 ninths, 3, none.
+    image.pixel(1, 1) == Rgba8::grey(6.0 / 9.0)  // => true
+    ;
+    image.pixel(1, 3) == Rgba8::grey(0.0)  // => true
+    ;
+    red(&image)  // => 5340
+}
+
+test "text in a kernel is equal, and ordered, as on the CPU" {
+    let bold = red(&drawn(&Banner { title: "to: az", style: "bold", gain: 1.0 }));
+    // Before `m`, by its bytes; a text that starts another is before it.
+    let light = red(&drawn(&Banner { title: "to: az", style: "light", gain: 1.0 }));
+    let plain = red(&drawn(&Banner { title: "to: az", style: "plain", gain: 1.0 }));
+    let bolder = red(&drawn(&Banner { title: "to: az", style: "bolder", gain: 1.0 }));
+    let none = red(&drawn(&Banner { title: "to: az", style: "", gain: 1.0 }));
+    (bold, light, plain)  // => (5340, 2680, 1340)
+    ;
+    bolder == light && none == light  // => true
+    ;
+    // A title with no colon is read whole, and one of other than ASCII by its bytes.
+    red(&drawn(&Banner { title: "az", style: "bold", gain: 1.0 }))  // => 8480
+    ;
+    red(&drawn(&Banner { title: "é: z", style: "bold", gain: 0.5 }))  // => 4096
+}
+
+view Cut {
+    text: &str,
+}
+
+// A byte of the text; in the tile at (16, 0), the one past its end.
+#[kernel]
+fn past(p: &Cut, out: &mut Tile) {
+    let k = if out.x == 16 && out.y == 0 { p.text.len() } else { 0 };
+    let b = p.text.byte_at(k);
+    out.each(|_, _| Rgba8::grey(b.to::<f32>() ?! "a byte" / 255.0));
+}
+
+// The text between two of its positions; in the tile at (0, 8), they are out of order.
+#[kernel]
+fn backwards(p: &Cut, out: &mut Tile) {
+    let (a, b) = if out.x == 0 && out.y == 8 { (p.text.end(), p.text.start()) } else { (p.text.start(), p.text.end()) };
+    let part = &p.text[a..b];
+    let n = part.len();
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 2.0));
+}
+
+// What becomes of a launch of one of the two with `p`.
+fn tried(which: int, p: &Cut) -> String {
+    let mut image = Image::new(24, 16);
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                if which == 0 {
+                    s.launch(past, p, &mut image);
+                } else {
+                    s.launch(backwards, p, &mut image);
+                }
+            }, isolate: true)?
+        }
+    };
+    match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    }
+}
+
+test "a byte and a part of text are checked where the kernel takes them, and a trap names its tile" {
+    let p = Cut { text: "éa" };
+    tried(0, &p)  // => "index out of bounds at conformance/2027/gpu/text.moddil:116:13, in the kernel instance of the tile at (16, 0)"
+    ;
+    // The part's place is its line here: its column is the borrow's on one runner and the
+    // text's on another, in a kernel or not.
+    let back = tried(1, &p);
+    back.starts_with("assertion failed at conformance/2027/gpu/text.moddil:124:")  // => true
+    ;
+    back.ends_with(", in the kernel instance of the tile at (0, 8)")  // => true
+}
+
+view Pair {
+    a: &str,
+    b: &str,
+}
+
+// A grey that says how two texts compare, each way a kernel may ask, and what the prelude
+// says of them: a bit each.
+#[kernel]
+fn compare(p: &Pair, out: &mut Tile) {
+    let mut n = match p.a.cmp(p.b) {
+        Ordering::Less    => 1,
+        Ordering::Equal   => 2,
+        Ordering::Greater => 3,
+    };
+    if p.a != p.b {
+        n += 4;
+    }
+    if p.a <= p.b {
+        n += 8;
+    }
+    if p.a > "k" {
+        n += 16;
+    }
+    if p.a.starts_with("ab") {
+        n += 32;
+    }
+    if p.b.is_empty() {
+        n += 64;
+    }
+    // Its bytes are a slice, as a `Vec<u8>`'s are.
+    let rest = &p.a.as_bytes()[1..];
+    if rest.len() > 0 && rest[0] == 98 {
+        n += 128;
+    }
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 255.0));
+}
+
+fn compared(a: &str, b: &str) -> int {
+    let mut image = Image::new(8, 8);
+    let p = Pair { a, b };
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(compare, &p, &mut image));
+    }
+    red(&image) / 64
+}
+
+test "a kernel compares texts each way, and calls what the prelude writes over them" {
+    // Before, not equal, no later, starting with `ab`, its second byte a `b`.
+    compared("abc", "abd")  // => 173
+    ;
+    // After, and after `k`; the other is empty.
+    compared("zb", "")  // => 215
+    ;
+    compared("ab", "ab")  // => 170
+}

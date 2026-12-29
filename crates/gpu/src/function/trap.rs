@@ -44,7 +44,7 @@ impl FnLowering<'_, '_, '_> {
     /// A trap of kind `class` at `range`, or, in tracked code, where it was called from: its
     /// site in the tile's trap word (the greatest, if several of the tile's threads trap), and
     /// this instance has trapped.
-    fn trap_here(&mut self, class: TrapClass, range: TextRange) {
+    pub(super) fn trap_here(&mut self, class: TrapClass, range: TextRange) {
         let g = self.l.bindings;
         let site = self.l.sites.len() as u32;
         let (src, range) = self.tracked.unwrap_or((self.body.src, range));

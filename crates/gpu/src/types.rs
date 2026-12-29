@@ -81,6 +81,19 @@ impl<'a> Types<'a> {
         )
     }
 
+    /// An array of `n` words.
+    pub(crate) fn fixed_words(&mut self, n: NonZeroU32) -> Handle<Type> {
+        let base = self.scalar(Scalar::U32);
+        self.insert(
+            None,
+            TypeInner::Array {
+                base,
+                size: ArraySize::Constant(n),
+                stride: 4,
+            },
+        )
+    }
+
     /// A buffer of words written atomically.
     pub(crate) fn atomic_words(&mut self) -> Handle<Type> {
         let base = self.insert(None, TypeInner::Atomic(Scalar::U32));
@@ -238,6 +251,14 @@ impl<'a> Types<'a> {
                 let i = self.wide()?;
                 Some(self.structure("Tile", vec![("x".into(), i), ("y".into(), i)]))
             }
+            // A `String` is made and changed where there is memory to give it.
+            Ty::Adt(a, ..) if self.items.lang(Lang::String) == Some(*a) => {
+                return Err(
+                    "a `String` in a kernel: a kernel only reads text, a `&str` of its \
+                     parameters or a literal"
+                        .to_string(),
+                );
+            }
             // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
             Ty::Adt(a, ..)
                 if [self.items.lang(Lang::Simd), self.items.lang(Lang::Mask)]
@@ -249,10 +270,20 @@ impl<'a> Types<'a> {
             Ty::Adt(..) | Ty::Tuple(_) => self.struct_ty(&t)?,
             Ty::Array(elem, n) => Some(self.array_ty(&t, elem, n)?),
             // A `Vec`'s memory, the CPU's: a kernel has it from its parameters. A slice kept in
-            // a value (an iterator's) is of it: one of an array is a local's (`slice`).
-            Ty::Buf(_) | Ty::Slice(_) => Some(self.memory()),
+            // a value (an iterator's) is of it: one of an array is a local's (`slice`). Text
+            // is its bytes, the parameters' or a literal's (`gpu.text.1`).
+            Ty::Buf(_) | Ty::Slice(_) | Ty::Str => Some(self.memory()),
             // A closure: what it captures, the first parameter of its body, a tuple.
             Ty::Closure(c) => self.ty(&Ty::tuple(c.captures.to_vec()))?,
+            // A kernel's code is specialised to concrete types (`gpu.kernel.2`): a GPU calls no
+            // function by a value, so nothing there says which type a `dyn` holds.
+            Ty::Dyn(..) => {
+                return Err(format!(
+                    "a `{t}` in a kernel: a kernel's code is for the types it names, and a \
+                     `dyn` holds a value of a type known only when it runs; an enum holds \
+                     values of several kinds"
+                ));
+            }
             t => return Err(format!("a `{t}` in a kernel")),
         };
         self.made.insert(t, h);

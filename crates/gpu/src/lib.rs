@@ -23,6 +23,11 @@
 //!   slice is the array it is part of (its capacity: found from where the slice is made, and a
 //!   function taking slices is lowered for each capacity it is given), where in it the slice
 //!   starts, and how long it is.
+//! - **Text** (`gpu.text.1`): a `&str` is its bytes, memory a kernel reads as a `Vec<u8>`'s: the
+//!   parameters' are a buffer of the host's, and a literal's are constants of the module, an
+//!   array of words each thread has (`texts`), which the function that reads a byte reads as
+//!   the buffer after the host's four. Comparing, and the check of a part of a text, are
+//!   `core::gpu`'s functions for them.
 //! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory, as a `Box`'s is) and
 //!   a slice a view of them borrows crosses as a storage
 //!   buffer of its own, `@binding(4)` on, which the host fills with the memory the program
@@ -50,8 +55,8 @@
 //! - `write`: a naga function being written, its expressions emitted where they are made.
 //! - `memory`: the CPU's memory a kernel reads, a buffer a `Vec` of its parameters.
 //! - `entry`: the entry point, which reads the parameters from their words and calls the kernel.
-//! - `function`: one function instance from its MIR (its places, rvalues, calls, `int`s, checks
-//!   and the tile's pixels, a module each).
+//! - `function`: one function instance from its MIR (its places, rvalues, calls, `int`s, text,
+//!   checks and the tile's pixels, a module each).
 //! - `structure`: a body's control flow as `if` and `loop`.
 
 mod bindings;
@@ -228,7 +233,7 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 /// enough for lowering to read them, in [`check`].
 fn checking_offsets(items: &ItemTree, t: &Ty) -> Option<Vec<u64>> {
     let n = match t {
-        Ty::Buf(_) | Ty::Slice(_) => return Some(vec![0, 8, 8]),
+        Ty::Buf(_) | Ty::Slice(_) | Ty::Str => return Some(vec![0, 8, 8]),
         Ty::Array(_, n) => match **n {
             Ty::Len(n) => usize::try_from(n).ok()?,
             _ => return None,
@@ -297,7 +302,7 @@ fn lower(
         at: None,
         sites: Vec::new(),
     };
-    match l.entry(kernel) {
+    match l.entry(kernel).and_then(|()| l.finish_texts()) {
         Ok(()) => {
             l.module.types = l.types.finish();
             Ok(Lowered {

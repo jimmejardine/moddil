@@ -8,6 +8,7 @@
 //! - [`int`]: `int`, as `core::gpu::WideInt` and its functions.
 //! - [`num`]: the sized numbers' overflow checks and conversions.
 //! - [`call`]: calls, of the kernel's functions and of what WGSL has built in.
+//! - [`text`]: text's built-in functions, on its bytes.
 //! - [`tile`]: the tile's `set` and `each`.
 //! - [`trap`]: checks, and stopping when one failed.
 
@@ -17,6 +18,7 @@ mod int;
 mod num;
 mod place;
 mod rvalue;
+mod text;
 mod tile;
 mod trap;
 
