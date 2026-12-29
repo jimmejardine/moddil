@@ -26,8 +26,30 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
-- Closures kept in values, `dyn` and text in a kernel; a slice of the CPU's memory (a `Vec`
-  field of its parameters), crossing as a buffer of its own.
+- `dyn` in a kernel. A decision first: [`mir.md`](mir.md) has a kernel's body with no `dyn` and
+  [`accelerators.md`](accelerators.md) has kernel code always specialised to concrete types.
+  If it is allowed: is a `dyn` call a tag and a switch over every impl of the trait the program
+  links (a GPU has no function pointers, so a kernel's code would depend on other mods' impls);
+  is it only `&dyn Trait` of a value the kernel has, or also a `&dyn` or `Box<dyn>` in the
+  parameters (its vtable's address made a tag, its value a buffer sized per launch); or is only
+  a call the compiler resolves accepted, the rest E0221.
+- Text in a kernel. A decision first, the specs having nothing on text on a device: which text
+  (literals and a `&str` the parameters borrow, which can cross as a slice does, or `String`
+  too, an enum of inline bytes or a `Buf`); where a literal's bytes are (constants in the
+  kernel's code, or a buffer the host fills); what a kernel may do with it (reading only, with
+  `fmt` and all that allocates refused; `chars()` needs the `&mut` below); and what it is for,
+  a trap's message being fixed at its site.
+- `&mut` in a kernel beyond its tile (E0221 today, a borrow being lowered as a copy), and so
+  `for` loops, iterators and `FnMut` closures: copy in and out, or pointer parameters.
+- Enums in a kernel's parameters and in a `Vec`'s elements (`Option<f32>`); more than four
+  `Vec`s, slices and `Box`es (limits asked of the adapter, or packing); memory that stays on
+  the device (`Buffer<T, dev>`), each launch copying its `Vec`s today.
+- A `Vec`'s memory crosses by its address in the parameters' bytes and a comment heading the
+  kernel's WGSL, so a `Gpu` handler must pass the bytes to `start` while the parameters are
+  borrowed; the other way is a `memory` argument through `Gpu::run` and `start`.
+- Untested: `i8`, `i16` and `u16` fields of the parameters; a `for` loop's failure on a GPU
+  before it was refused. Not measured: how much lowering a tracked function per call site grows
+  a kernel's WGSL.
 - `s.launch`, further: a `Task` to join, and a device as an argument (`s.launch(g0, …)`). It is
   `Scope::launch` in the prelude over `core::gpu`; as a trait's method it would need a decision:
   may a trait's method list a handler effect (`with Gpu, spawn`), reversing `eff.method.1` and
