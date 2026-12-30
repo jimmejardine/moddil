@@ -1663,9 +1663,10 @@ fn checks_a_condition_proves_are_removed() {
 }
 
 /// A sized integer's arithmetic is checked against its own type's bounds, and a condition
-/// proves it as it does an `int`'s: the first functions keep no check. The last keep theirs:
-/// nothing bounds the operand, the type is as wide as a pointer (the target's to say), or its
-/// sums are more than the pass holds.
+/// proves it as it does an `int`'s; a conversion gives the number it was given, where that
+/// is one of the type it names. Each function keeps only the checks listed under it: those
+/// where nothing bounds the operand, the type is wider than the pass holds, or a conversion
+/// gave another number.
 #[test]
 fn checks_of_sized_integers_are_proven_by_their_types_bounds() {
     insta::assert_snapshot!(checks_left(
@@ -1697,6 +1698,26 @@ fn checks_of_sized_integers_are_proven_by_their_types_bounds() {
          while i < n { last = i; i += 1; }\n\
          last\n\
          }\n\
+         fn pointer_sized(a: usize, b: usize) -> usize {\n\
+         if a < b { a + 1 } else { 0 }\n\
+         }\n\
+         fn converted(b: u8) -> u16 {\n\
+         let n = b.to::<u16>() ?! \"\";\n\
+         n + 1\n\
+         }\n\
+         fn converted_down(n: int, xs: &[int; 300]) -> int {\n\
+         let i = n.to::<u8>() ?! \"\";\n\
+         xs[n]\n\
+         }\n\
+         fn low_bits_of_less(b: u8) -> u16 {\n\
+         let n = b.truncate::<u16>();\n\
+         n + 1\n\
+         }\n\
+         fn clamped(n: int) -> i32 {\n\
+         if n < 5 { return 0; }\n\
+         let s = n.saturate::<i32>();\n\
+         s - 5\n\
+         }\n\
          fn unbounded(x: u8) -> u8 {\n\
          x + 1\n\
          }\n\
@@ -1709,8 +1730,16 @@ fn checks_of_sized_integers_are_proven_by_their_types_bounds() {
          fn least_by_minus_one(x: i32, y: i32) -> i32 {\n\
          if y != 0 { x / y } else { 0 }\n\
          }\n\
-         fn pointer_sized(a: usize, b: usize) -> usize {\n\
+         fn wide(a: u128, b: u128) -> u128 {\n\
          if a < b { a + 1 } else { 0 }\n\
+         }\n\
+         fn low_bits(n: int) -> u8 {\n\
+         let b = n.truncate::<u8>();\n\
+         b + 1\n\
+         }\n\
+         fn converted_to_more(n: int) -> u8 {\n\
+         let b = n.to::<u8>() ?! \"\";\n\
+         b + 1\n\
          }\n\
          fn main() {\n\
          narrow(1, 2);\n\
@@ -1726,6 +1755,13 @@ fn checks_of_sized_integers_are_proven_by_their_types_bounds() {
          below_zero(1);\n\
          least_by_minus_one(1, 2);\n\
          pointer_sized(1, 2);\n\
+         converted(1);\n\
+         converted_down(1, &[0; 300]);\n\
+         low_bits_of_less(1);\n\
+         clamped(7);\n\
+         wide(1, 2);\n\
+         low_bits(1);\n\
+         converted_to_more(1);\n\
          }",
     ));
 }
@@ -1876,7 +1912,8 @@ fn an_iterator_put_into_its_loop_has_no_checks() {
 #[test]
 fn checks_of_calls_put_in_are_removed() {
     insta::assert_snapshot!(checks_left(
-        "fn below_len(v: &Vec<int>) -> int {\n\
+        "struct Pair { a: int, b: (u8, bool) }\n\
+         fn below_len(v: &Vec<int>) -> int {\n\
          let mut sum = 0;\n\
          let mut i = 0;\n\
          while i < v.len() { sum = sum +% v[i]; i += 1; }\n\
@@ -1890,6 +1927,10 @@ fn checks_of_calls_put_in_are_removed() {
          fn written(v: &mut Vec<int>) {\n\
          let mut i = 0;\n\
          while i < v.len() { v[i] = v[i] *% 2; i += 1; }\n\
+         }\n\
+         fn written_whole(v: &mut Vec<Pair>) {\n\
+         let mut i = 0;\n\
+         while i < v.len() { v[i] = Pair { a: 1, b: (2, true) }; i += 1; }\n\
          }\n\
          fn own() -> int {\n\
          let v: Vec<int> = [1, 2, 3];\n\
@@ -1920,6 +1961,8 @@ fn checks_of_calls_put_in_are_removed() {
          below_len(&v);\n\
          for_range(&v);\n\
          written(&mut v);\n\
+         let mut pairs: Vec<Pair> = [Pair { a: 0, b: (0, false) }];\n\
+         written_whole(&mut pairs);\n\
          own();\n\
          compared(&v, 1);\n\
          iterated(v.as_slice());\n\
@@ -1980,7 +2023,16 @@ fn checks_of_calls_put_in_that_nothing_proves_are_kept() {
          for i in 0..v.len() + 1 { sum = sum +% v[i]; }\n\
          sum\n\
          }\n\
+         fn a_borrow_written(xs: &[int], held: &mut (&[int], int)) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < held.0.len() { *held = (xs, 0); sum = sum +% held.0[i]; i += 1; }\n\
+         sum\n\
+         }\n\
          fn main() {\n\
+         let a = [1, 2, 3];\n\
+         let mut held = (&a[..], 0);\n\
+         a_borrow_written(&a[..1], &mut held);\n\
          let mut v: Vec<int> = [1, 2, 3];\n\
          let w: Vec<int> = [1, 2, 3];\n\
          one_past(&v);\n\

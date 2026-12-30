@@ -12,9 +12,11 @@ use crate::program::Checked;
 /// The most instances a program may reach before the listing gives up.
 const INSTANCES: usize = 100_000;
 
-/// `moddil perf checks`: for each function of the mod that its `main` and its tests reach
-/// (or `only` alone, by its name), the checks left in its compiled code once those its own
-/// conditions prove are removed, each with where it is and why it was left. A check of a
+/// `moddil perf checks`: for each function of the mod that is compiled as it is written (one
+/// its `main` and its tests reach, and each other function with no type parameter, which a
+/// program that uses the mod may call), or `only` alone, by its name, the checks left in its
+/// compiled code once those its own conditions prove are removed, each with where it is and
+/// why it was left. A generic function nothing reaches has no compiled form to list. A check of a
 /// function of the prelude's whose code was put where it is called is the caller's, at the
 /// call. A check removed because of what a function called ensures, or of a refinement's
 /// predicate where a value was found to be of it, is listed too, with what proves it.
@@ -26,10 +28,21 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         .chain(checked.tests().into_iter().map(Item::Test))
         .map(|item| Instance::new(item, Vec::new()))
         .collect();
-    roots.dedup();
+    // A function nothing here reaches, which has one compiled form: no type parameter, its
+    // own or its impl's.
+    for (f, sig) in items.fns.iter().enumerate() {
+        let whole = sig.has_body
+            && sig.src.is_file()
+            && sig.generics.params.is_empty()
+            && items.mod_of(sig.module) == 0
+            && Some(f as u32) != items.main_fn();
+        if whole {
+            roots.push(Instance::new(Item::Fn(f as u32), Vec::new()));
+        }
+    }
     if roots.is_empty() {
         return Err(format!(
-            "{} has no `fn main()` and no tests: nothing of it is compiled",
+            "{} has no function with a body and no tests: nothing of it is compiled",
             checked.name
         ));
     }
@@ -112,7 +125,8 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
     match (total, only) {
         (0, Some(name)) if !reached_named(&mono, &reached, name) => {
             return Err(format!(
-                "`{name}` is not a function of {} that its `main` or its tests reach",
+                "`{name}` is not a function of {} that is compiled: one with no type parameter, \
+                 or one its `main` or its tests reach",
                 checked.name
             ));
         }

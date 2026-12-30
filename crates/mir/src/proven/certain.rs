@@ -1116,7 +1116,7 @@ impl<'db> Pass<'_, 'db> {
     pub(super) fn wrote_by_call(&mut self, known: Option<Known>, dest: &Place) {
         let reads = matches!(
             known,
-            Some(Known::SliceLen | Known::BufLen | Known::BufSlice)
+            Some(Known::SliceLen | Known::BufLen | Known::BufSlice | Known::Convert(_))
         );
         if !reads {
             self.wrote_all();

@@ -170,7 +170,7 @@ pub(super) struct Noted<'db> {
     pub(super) used: BTreeSet<(u32, usize)>,
     /// A clause that is not noted, and whether none is: to find what each one proves
     /// ([`super::left`]).
-    pub(super) without: Option<(u32, usize)>,
+    pub(super) without: Vec<(u32, usize)>,
     pub(super) none: bool,
 }
 
@@ -715,7 +715,7 @@ impl<'db> Pass<'_, 'db> {
             return;
         };
         for (k, (clause, before)) in all.clauses.iter().zip(before).enumerate() {
-            if self.noted.without == Some((func, k)) {
+            if self.noted.without.contains(&(func, k)) {
                 continue;
             }
             let mut sides = [None, None];

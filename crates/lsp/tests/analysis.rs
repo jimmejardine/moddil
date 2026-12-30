@@ -77,7 +77,8 @@ fn a_program_without_errors_has_no_problems_and_one_with_has_its_code() {
 }
 
 /// A check that cannot pass (`contract.certain.1`) is a problem where its trap would be
-/// reported: a broken `requires` at the call, with what is known of its values.
+/// reported: a broken `requires` at the call, with what is known of its values and, as a
+/// second label, the clause.
 #[test]
 fn a_check_that_cannot_pass_is_a_problem_at_its_place() {
     let text = "fn half(n: int) -> int
@@ -101,7 +102,8 @@ fn main() {
     assert_eq!(p[0].range.end, at(text, "half(-4)", 0, 8));
     assert_eq!(
         p[0].message,
-        "this call breaks `requires n > 0` of `half` whenever it runs: `half`'s `n` is -4"
+        "this call breaks `requires n > 0` of `half` whenever it runs: `half`'s `n` is -4\n\
+         - the clause it breaks"
     );
 }
 

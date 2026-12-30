@@ -2132,6 +2132,14 @@ fn main() -> int {
     let v: Vec<int> = [1, 2, 3];
     total(&v) +% at(v.as_slice(), 1) +% first(v.as_slice())
 }
+
+fn unused(xs: &[int]) -> int {
+    xs[0]
+}
+
+fn generic<T: Copy>(xs: &[T]) -> T {
+    xs[0]
+}
 ";
 
 const ENSURED: &str = "\
@@ -2243,7 +2251,8 @@ fn perf_checks_names_the_refinement_that_proved_a_check() {
 
 /// `moddil perf checks` lists each check left in the mod's functions with its place and why:
 /// the sum's overflow in `total` (not the index under the comparison with `len`, nor the
-/// counter's step), the index that may be negative in `at`, and nothing of `first`.
+/// counter's step), the index that may be negative in `at`, and nothing of `first`. A
+/// function nothing reaches is listed if it has no type parameter (`unused`, not `generic`).
 #[test]
 fn perf_checks_lists_the_checks_left_and_why() {
     let path = file("perf-checks.moddil", CHECKED);
@@ -2261,7 +2270,10 @@ fn perf_checks_lists_the_checks_left_and_why() {
          at:\n  \
          {name}:12:23: index out of bounds: `xs[i]`: \
          nothing before it shows the index is not negative\n\
-         2 checks left in 2 functions\n"
+         unused:\n  \
+         {name}:25:5: index out of bounds: `xs[0]`: \
+         nothing before it shows the index is below the length\n\
+         3 checks left in 3 functions\n"
     );
     assert_eq!(stdout.replace("\r\n", "\n"), want);
 

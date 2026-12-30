@@ -265,7 +265,9 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
 - **Visibility:** `moddil perf checks` lists the checks that remain in each function, with the reason
   each could not be removed. A team can review the list for its hot functions, and the language
   server can show remaining checks inline. *As built:* `moddil perf checks <file> [function]`
-  lists them for the functions of the mod its `main` and its tests reach, each with its
+  lists them for the functions of the mod its `main` and its tests reach, and for each
+  other one with no type parameter (a generic function nothing reaches has no compiled
+  form), each with its
   place, its class, its source and why it was left: an index nothing shows is not negative
   or is below the length, a sum nothing bounds, a comparison no condition gives, a condition
   the pass does not follow (a float's or a wide integer's, or a call's result). A check removed

@@ -6,9 +6,9 @@
 //! [`elide`] follows what is known of the body's `int` values and its slices' lengths through
 //! the blocks that are not cleanup code, as **facts** that hold on every path to a point:
 //!
-//! - a **term** is the integer at a place (an `int`, or a sized one of 64 bits at most that is
-//!   not as wide as a pointer, each between its type's bounds), or the length of the slice a
-//!   borrow at a place points to. The place is a local or a part of one reached by fields, variants and borrows. A
+//! - a **term** is the integer at a place (an `int`, or a sized one of 64 bits at most, each
+//!   between its type's bounds on the target), or the length of the slice a borrow at a place
+//!   points to. The place is a local or a part of one reached by fields, variants and borrows. A
 //!   term is **in memory** if its place is reached through a borrow or is in a local whose
 //!   address is taken, and **the body's own** otherwise: only an assignment of the body's to
 //!   its local changes that one;
@@ -21,7 +21,8 @@
 //! - a write ends the facts of the terms it may change: an assignment, those of the place
 //!   assigned and, through a borrow or to a local whose address is taken, every term in
 //!   memory but another field of the same value, and but what the value written cannot hold
-//!   (a number written through a borrow changes no length, and no integer of another type);
+//!   (a number, or a struct of numbers, written through a borrow changes no length, and no
+//!   integer of a type it has none of);
 //!   a call, a drop or a `select`, every term in
 //!   memory (the length of a slice is in its borrow, so one in a local of the body's own
 //!   outlives a call). `x = x + c` that cannot wrap moves `x`'s facts by `c` instead;
@@ -33,9 +34,10 @@
 //! part `0 <= a <= b <= len`, a divisor other than zero, a sum, difference or product whose
 //! operands' ranges keep it in its type, or any other comparison of integers asserted. A
 //! quotient and a remainder are within what their operands' ranges give, and a number as a
-//! wider type is the number it was. Nothing is followed through a raw pointer, and the pass
-//! that finds the checks that cannot pass follows `int` alone. The body every instance shares, which the MIR interpreter runs, keeps every
-//! check.
+//! wider type is the number it was, as is one a conversion (`to`, or another where the
+//! number is one of the type) gave. Nothing is followed through a raw pointer, and the pass
+//! that finds the checks that cannot pass follows `int` alone. The body every instance
+//! shares, which the MIR interpreter runs, keeps every check.
 //!
 //! One function of the prelude is known by what it does: a slice's `len`. A `for` over
 //! `a..b` is known too, by what `Range`'s `next` gives ([`Known`]).
@@ -67,8 +69,8 @@ use std::rc::Rc;
 use moddil_sema::{ItemTree, Ty};
 
 use crate::{
-    AggregateKind, BinOp, Body, BufOp, Const, FnKind, Intrinsic, Local, Mono, Operand, Place,
-    Projection, Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
+    AggregateKind, BinOp, Body, BufOp, Const, ConvertOp, FnKind, Intrinsic, Local, Mono, Operand,
+    Place, Projection, Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
 };
 
 pub(crate) use certain::certain_checks;
@@ -261,12 +263,13 @@ enum Without {
 /// says it holds ([`crate::marks`]), in the order of its blocks, each with the clauses and
 /// the predicates it needs.
 pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
-    let run = |without: Option<Without>, no_clauses: bool, no_marks: bool| {
+    let run = |without: &[Without], no_clauses: bool, no_marks: bool| {
         let mut pass = Pass::new(mono, body);
-        match without {
-            Some(Without::Clause(func, k)) => pass.noted.without = Some((func, k)),
-            Some(Without::Mark(b, at)) => pass.marks.without = Some((b, at)),
-            None => {}
+        for one in without {
+            match *one {
+                Without::Clause(func, k) => pass.noted.without.push((func, k)),
+                Without::Mark(b, at) => pass.marks.without.push((b, at)),
+            }
         }
         pass.noted.none = no_clauses;
         pass.marks.none = no_marks;
@@ -274,32 +277,64 @@ pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
             pass.run().into_iter().map(|(b, at, _)| (b, at)).collect();
         (pass, proven)
     };
-    let (mut pass, with) = run(None, false, false);
+    let (mut pass, with) = run(&[], false, false);
     let clauses = (pass.noted.used.iter()).map(|&(func, k)| Without::Clause(func, k));
     let marks = (pass.marks.used.iter()).map(|&(b, at)| Without::Mark(b, at));
     let used: Vec<Without> = clauses.chain(marks).collect();
     if used.is_empty() {
         return Vec::new();
     }
-    let (_, alone) = run(None, true, true);
+    let (_, alone) = run(&[], true, true);
     // What the clauses prove with no mark read: the rest needs a mark.
     let unmarked = match (pass.marks.used.is_empty(), pass.noted.used.is_empty()) {
         (true, _) => with.clone(),
         (false, true) => alone.clone(),
-        (false, false) => run(None, false, true).1,
+        (false, false) => run(&[], false, true).1,
     };
     let mut by: BTreeMap<(usize, usize), Vec<String>> =
         with.difference(&alone).map(|&c| (c, Vec::new())).collect();
+    let mut name = |one: Without| match one {
+        Without::Clause(func, k) => pass.ensured_name(func, k),
+        Without::Mark(b, at) => pass.mark_name(b, at),
+    };
     for &one in used.iter().take(CLAUSES) {
-        let (_, without) = run(Some(one), false, false);
-        let name = match one {
-            Without::Clause(func, k) => pass.ensured_name(func, k),
-            Without::Mark(b, at) => pass.mark_name(b, at),
-        };
+        let (_, without) = run(&[one], false, false);
+        let name = name(one);
         for check in with.difference(&without) {
             let by = by.entry(*check).or_default();
             if !by.contains(&name) {
                 by.push(name.clone());
+            }
+        }
+    }
+    // A check that more than one proves alone (`Big`'s predicate and that of the `Pos` it is
+    // of) is still proven without any one of them. For those: each is left out with the ones
+    // before it while that keeps them all proven, and a check is named with what is then
+    // left that it does not do without.
+    let unnamed: Vec<(usize, usize)> = (by.iter())
+        .filter(|(_, by)| by.is_empty())
+        .map(|(c, _)| *c)
+        .collect();
+    if !unnamed.is_empty() {
+        let (mut out, mut needed) = (Vec::new(), Vec::new());
+        for &one in used.iter().take(CLAUSES) {
+            out.push(one);
+            let (_, proven) = run(&out, false, false);
+            if !unnamed.iter().all(|c| proven.contains(c)) {
+                out.pop();
+                needed.push(one);
+            }
+        }
+        for one in needed {
+            out.push(one);
+            let (_, proven) = run(&out, false, false);
+            out.pop();
+            let name = name(one);
+            for check in unnamed.iter().filter(|c| !proven.contains(c)) {
+                let by = by.entry(*check).or_default();
+                if !by.contains(&name) {
+                    by.push(name.clone());
+                }
             }
         }
     }
@@ -1094,6 +1129,17 @@ impl InBlock {
     }
 }
 
+/// Which conversion of a number a call is ([`Known::Convert`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Converts {
+    /// `to`: the number, or an error.
+    To,
+    /// `truncate` and `wrap`: the number's low bits.
+    Bits,
+    /// `saturate`: the number, or the end of the type's range it is past.
+    Saturate,
+}
+
 /// A function of the prelude the pass knows by what it does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Known {
@@ -1113,6 +1159,11 @@ enum Known {
     /// A `Buf`'s `as_slice` or `as_mut_slice`: a borrow of its elements, as many as its
     /// `len` gives, and nothing written.
     BufSlice,
+    /// A conversion of a number to another type (`num.convert.1`), which writes nothing: `to`,
+    /// which gives the number itself where it returns, or one that gives it where it is one
+    /// of the type, and otherwise its low bits (`truncate`, `wrap`) or the end of the type's
+    /// range it is past (`saturate`).
+    Convert(Converts),
 }
 
 /// Where each local is named: in one block alone, or in more.
@@ -1162,8 +1213,8 @@ struct Pass<'a, 'db> {
 struct Marks {
     /// The marks read, each by its block and index.
     used: BTreeSet<(usize, usize)>,
-    /// A mark that is not read, and whether none is ([`ensured`]).
-    without: Option<(usize, usize)>,
+    /// The marks that are not read, and whether none is ([`ensured`]).
+    without: Vec<(usize, usize)>,
     none: bool,
 }
 
@@ -1276,6 +1327,13 @@ impl<'a, 'db> Pass<'a, 'db> {
                 FnKind::Intrinsic(Intrinsic::Buf(BufOp::AsSlice | BufOp::AsMutSlice)) => {
                     Some(Known::BufSlice)
                 }
+                FnKind::Intrinsic(Intrinsic::Convert(op)) => match op {
+                    ConvertOp::Truncate | ConvertOp::Wrap => Some(Known::Convert(Converts::Bits)),
+                    ConvertOp::Saturate => Some(Known::Convert(Converts::Saturate)),
+                    ConvertOp::CheckedTo => None,
+                },
+                // A number type's `to`: `checked_to`'s value, or an error.
+                FnKind::Body(Some(crate::Builtin::NumberTo)) => Some(Known::Convert(Converts::To)),
                 _ => None,
             },
             moddil_sema::Callee::Trait { .. } => {
@@ -1358,17 +1416,26 @@ impl<'a, 'db> Pass<'a, 'db> {
 
     /// The least and the greatest value of an integer type the pass follows: `int`, and for
     /// the pass that removes checks a sized integer of 64 bits at most, whose arithmetic is
-    /// checked against its own bounds. Not one as wide as a pointer, which is the target's to
-    /// say, and not a wider one, whose sums an `i128` does not hold.
+    /// checked against its own bounds: one as wide as a pointer against those of the target
+    /// the instance is for (`num.types.2`). Not a wider one, whose sums an `i128` does not
+    /// hold.
     fn bounds(&self, ty: &Ty) -> Option<(i128, i128)> {
         match self.plain(ty.clone()) {
             Ty::Int => Some((MIN, MAX)),
-            Ty::Num(n)
-                if self.removes() && !n.is_float() && !n.is_pointer_sized() && n.bits() <= 64 =>
-            {
-                Some(n.int_range())
+            Ty::Num(n) if self.removes() && !n.is_float() && n.bits() <= 64 => {
+                Some(self.num_range(n))
             }
             _ => None,
+        }
+    }
+
+    /// The range of an integer type on the target.
+    fn num_range(&self, n: moddil_sema::Num) -> (i128, i128) {
+        let narrow = self.mono.target().arch == moddil_syntax::target::Arch::Wasm32;
+        match n {
+            moddil_sema::Num::Usize if narrow => moddil_sema::Num::U32.int_range(),
+            moddil_sema::Num::Isize if narrow => moddil_sema::Num::I32.int_range(),
+            n => n.int_range(),
         }
     }
 
@@ -1508,15 +1575,34 @@ impl<'a, 'db> Pass<'a, 'db> {
                 None => return true,
             }
         }
+        self.holds(&ty, t, 4)
+    }
+
+    /// Whether a value of type `ty` may hold the term `t`: an integer of its type (told by
+    /// its bounds) in one of its parts, as far as `depth` parts in. A borrow or a `Buf` in it
+    /// may hold anything: a length, and whatever a term reaches through it.
+    fn holds(&self, ty: &Ty, t: &TermData, depth: u32) -> bool {
+        let mut ty = ty.clone();
         while matches!(ty, Ty::Refined(..)) {
             ty = self.items.base(&ty);
         }
-        match ty {
+        match &ty {
             Ty::Int => t.kind == Kind::Int && (t.least, t.greatest) == (MIN, MAX),
             Ty::Num(n) => {
-                t.kind == Kind::Int && !n.is_float() && (t.least, t.greatest) == n.int_range()
+                t.kind == Kind::Int && !n.is_float() && (t.least, t.greatest) == self.num_range(*n)
             }
             Ty::Bool | Ty::Char | Ty::Unit => false,
+            _ if depth == 0 => true,
+            Ty::Tuple(parts) => parts.iter().any(|p| self.holds(p, t, depth - 1)),
+            Ty::Array(of, _) => self.holds(of, t, depth - 1),
+            Ty::Adt(a, ..) => {
+                let Some(adt) = self.items.adts.get(*a as usize) else {
+                    return true;
+                };
+                (0..adt.variants.len() as u32).any(|v| {
+                    (self.items.field_types(&ty, v).iter()).any(|f| self.holds(f, t, depth - 1))
+                })
+            }
             _ => true,
         }
     }
@@ -1933,7 +2019,7 @@ impl<'a, 'db> Pass<'a, 'db> {
 
     /// A mark at index `at` of block `b`: `cond` is true here.
     fn marked(&mut self, b: usize, at: usize, st: &mut State, here: &InBlock, cond: &Operand) {
-        if !self.removes() || self.marks.none || self.marks.without == Some((b, at)) {
+        if !self.removes() || self.marks.none || self.marks.without.contains(&(b, at)) {
             return;
         }
         self.marks.used.insert((b, at));
@@ -2231,8 +2317,32 @@ impl<'a, 'db> Pass<'a, 'db> {
                 let known = self.known(callee, args);
                 let gives = self.called(b, &mut st, &here, callee, args, dest, *range);
                 let mut ensured = None;
+                // What a conversion gives, known past the way out by an error.
+                let mut converted = None;
                 self.wrote_by_call(known, dest);
                 match (known, &args[..]) {
+                    (Some(Known::Convert(how)), [o]) => {
+                        let from = self.lin(&st, o);
+                        let range = from.map(|l| st.range(&self.terms, l));
+                        self.write(&mut st, &mut here, dest, None);
+                        let to = self.bounds(&self.body.place_ty(self.items, dest));
+                        if let (Some(from), Some((lo, hi)), Some((least, greatest))) =
+                            (from, range, to)
+                            && !self.changes(dest, from.term)
+                        {
+                            let fits = least <= lo && hi <= greatest;
+                            // The number itself, or the range it is in.
+                            converted = match how {
+                                Converts::To => Some(Ok(from)),
+                                _ if fits => Some(Ok(from)),
+                                Converts::Saturate => Some(Err((
+                                    lo.clamp(least, greatest),
+                                    hi.clamp(least, greatest),
+                                ))),
+                                Converts::Bits => None,
+                            };
+                        }
+                    }
                     (Some(Known::SliceLen), [Operand::Copy(p) | Operand::Move(p)]) => {
                         let len = self.term(Kind::Len, p).map(|t| st.canon(t));
                         self.write(&mut st, &mut here, dest, None);
@@ -2296,6 +2406,25 @@ impl<'a, 'db> Pass<'a, 'db> {
                 }
                 if let Some(value) = gives {
                     self.given(&mut st, dest.local, value);
+                }
+                match converted {
+                    Some(Ok(from)) => {
+                        if let Some(t) = self.term(Kind::Int, dest) {
+                            // The number given is one of the type: within its bounds.
+                            let (least, greatest) = (self.terms.least(t), self.terms.greatest(t));
+                            st.note_lin_le(&self.terms, from, Lin::constant(greatest));
+                            st.note_lin_le(&self.terms, Lin::constant(least), from);
+                            self.define(&mut st, t, from);
+                        }
+                    }
+                    Some(Err((least, greatest))) => {
+                        if let Some(t) = self.term(Kind::Int, dest) {
+                            let t = Lin { term: t, add: 0 };
+                            st.note_lin_le(&self.terms, t, Lin::constant(greatest));
+                            st.note_lin_le(&self.terms, Lin::constant(least), t);
+                        }
+                    }
+                    None => {}
                 }
                 self.came_back(&mut st, callee, dest);
                 // Past the way out by an error, which is given none of it.

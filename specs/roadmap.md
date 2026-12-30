@@ -463,19 +463,17 @@ proven checks kept. Left:
   place's type, which a parameter, a call's result, a field and an element would need: a
   refined place can hold a value its predicate does not hold of (P135, and below);
 - no fact from a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a
-  division; from a base as wide as a pointer or wider than 64 bits; or in generic code after
+  division; from a base wider than 64 bits; or in generic code after
   `refine.base.2`'s check. A small body put into its caller loses its marks. E1104 and the
-  reading of `ensures` do not follow them. `perf checks` does not name the refinement through
-  a chain of two. Marks taken out leave empty blocks and unused temporaries in an instance;
-- the number types, further: `usize` and `isize` (their width is the target's), the 128-bit
-  integers, and the conversions `to`, `truncate` and `saturate` as known calls;
-- a `Vec`'s length after a call given the `Vec` by `&mut` alone, and after a write of a
-  value that is not a number (a struct of two `int`s) to an element;
+  reading of `ensures` do not follow them. Marks taken out leave empty blocks and unused
+  temporaries in an instance;
+- the number types, further: the 128-bit integers, and `checked_to`'s `Some` as the number
+  it was given;
+- a `Vec`'s length after a call given the `Vec` by `&mut` alone;
 - a user's function put into its caller (a debugger then needs inlining records), and a
   callee that can fail, loops or has cleanup; `to` folded in MIR (the back end lowers it in
   place, and "a hash over bytes" kept its cost);
-- `perf checks` for a library's function no test reaches and for closures, and in the
-  language server;
+- `perf checks` for a generic function nothing reaches, and in the language server;
 - the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
   (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
   side, the cause not found;
