@@ -1,0 +1,99 @@
+// covers: comptime.template.doc.1
+
+/// What a type's doc comments say of it, of its fields and of its variants.
+#[derive_by(documented)]
+trait Documented {
+    fn documented() -> String;
+}
+
+const fn documented(t: type) -> Impl<Documented> {
+    impl Documented for t {
+        fn documented() -> String {
+            let mut out = fmt"{t.name} [{t.doc}]";
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    out.push_str(&fmt" {v.name} [{v.doc}]");
+                    inline for f in fields(v) {
+                        out.push_str(&fmt" {f.name} [{f.doc}]");
+                    }
+                }
+            } else {
+                inline for f in fields(t) {
+                    out.push_str(&fmt" {f.name} [{f.doc}]");
+                }
+            }
+            out
+        }
+    }
+}
+
+/// An account.
+///
+///   Its lines are joined,
+/// each without its `///` and one space.
+#[derive(Documented)]
+struct Account {
+    /// Who holds it.
+    #[default]
+    pub owner: String,
+    // A comment is no doc comment.
+    balance: int,
+    ///No space after the slashes.
+    #[default]
+    /// A line after an attribute.
+    note: String,
+}
+
+/// A pair.
+#[derive(Documented)]
+struct Pair(
+    /// The first.
+    int, int,
+);
+
+#[derive(Documented)]
+enum Shape {
+    /// A circle.
+    Circle {
+        /// From its middle.
+        radius: f64,
+    },
+    Square(
+        /// A side.
+        int,
+    ),
+    /// Nothing.
+    Empty,
+}
+
+// Compile-time code reads them too.
+#[derive_by(doc_length)]
+trait DocLength {
+    fn doc_length() -> int;
+}
+
+const fn doc_length(t: type) -> Impl<DocLength> {
+    impl DocLength for t {
+        fn doc_length() -> int {
+            const { t.doc.len() }
+        }
+    }
+}
+
+/// Five.
+#[derive(DocLength)]
+struct Five {}
+
+test "a template reads the doc comments of its type and of each field" {
+    Account::documented()  // => "Account [An account.\n\n  Its lines are joined,\neach without its `///` and one space.] owner [Who holds it.] balance [] note [No space after the slashes.\nA line after an attribute.]"
+    ;
+    Pair::documented()  // => "Pair [A pair.] 0 [The first.] 1 []"
+}
+
+test "and of each variant, and its fields" {
+    Shape::documented()  // => "Shape [] Circle [A circle.] radius [From its middle.] Square [] 0 [A side.] Empty [Nothing.]"
+}
+
+test "in compile-time code too" {
+    Five::doc_length()  // => 5
+}

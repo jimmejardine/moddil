@@ -59,6 +59,7 @@ impl Collector<'_> {
             placements,
             linear: node.token(K::LINEAR_KW).is_some(),
             attrs: Vec::new(),
+            doc: super::attrs::doc_of(node),
         });
     }
 
@@ -343,6 +344,7 @@ pub(super) fn variant_def(
                 default,
                 deprecated,
                 attrs,
+                doc: super::attrs::doc_of(&m),
             });
         }
         Shape::Named
@@ -365,6 +367,7 @@ pub(super) fn variant_def(
                 default: false,
                 deprecated: false,
                 attrs,
+                doc: super::attrs::doc_of(&f),
             });
         }
         Shape::Tuple
@@ -389,6 +392,7 @@ pub(super) fn variant_def(
         } else {
             Vec::new()
         },
+        doc: super::attrs::doc_of(node),
     }
 }
 

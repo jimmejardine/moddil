@@ -192,6 +192,7 @@ way, it is an error (E1007).
 - `f.new(e)` is that refinement's `X::new(e)`, for a refined field only;
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**);
 - `f.is_option()` and `f.is_default()` (**comptime.template.field.3**);
+- `f.doc`, its doc comment (**comptime.template.doc.1**);
 - `f.has_attr("k")`, `f.attr("k")`, `f.attr_or("k", e)` and `f.error("why")`
   (**comptime.template.field.4**).
 
@@ -232,6 +233,22 @@ instantiated for (**comptime.derive.reads.2**) through its parameter `t`, as it 
 read in compile-time code too, so a `const { }` block in a template computes with them: a name
 in the style the type asks for, `const { styled(t.attr_or("style", "plain"), f.name) }`, is
 static data of the impl (**comptime.static.1**).
+
+**comptime.template.doc.1** `t.doc`, `f.doc` and `v.doc` are the doc comment written before the
+type the template is instantiated for, before a reflected field and before a reflected variant
+(**comptime.template.variant.1**), as text: its `///` lines in order, each without its `///`,
+the one space after that and the spaces that end it, joined by line breaks. It is the empty text
+where none is written; a built-in type, a tuple and a tuple's elements have none. A derive that
+describes a type to who uses the program, as `moddil/cli`'s `Cli` does for `--help`, reads it.
+
+```rust
+/// Greets someone.
+#[derive(Cli)]
+struct Greet {
+    /// How many times.
+    count: int,                    // `f.doc` is "How many times.", `t.doc` "Greets someone."
+}
+```
 
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
@@ -331,8 +348,8 @@ these ways (E1007):
 
 - `v.has_attr("k")`, `v.attr("k")`, `v.attr_or("k", e)` and `v.error("why")` read the attributes
   written on the variant, as a field's are (**comptime.template.field.4**);
-- `v.name` is the variant's name, as text, and `v.index` its place in that order, from 0, as an
-  `int`;
+- `v.name` is the variant's name, as text, `v.index` its place in that order, from 0, as an
+  `int`, and `v.doc` its doc comment (**comptime.template.doc.1**);
 - `v.is(x)`, for `x` a `t` or a borrow of one, says whether `x` is that variant;
 - `inline for f in fields(v) { … }` is its block once for each of the variant's fields (named
   `0`, `1`, … if they are positional), with `f` a reflected field (**comptime.template.field.1**);

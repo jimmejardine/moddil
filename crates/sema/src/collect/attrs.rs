@@ -13,6 +13,26 @@ use crate::ty::Ty;
 
 use super::{Collector, Site, derive};
 
+/// The doc comment written before `node`, an item, a field or a variant, as a template reads it
+/// (`comptime.template.doc.1`): its `///` lines in order, each without its `///` and one space
+/// after that, joined by line breaks; empty if it has none.
+pub(super) fn doc_of(node: &SyntaxNode) -> String {
+    let lines: Vec<String> = node
+        .children()
+        .filter(|c| c.kind() == K::OUTER_ATTR)
+        .flat_map(|a| a.child_tokens().collect::<Vec<_>>())
+        .filter(|t| t.kind() == K::DOC_OUTER)
+        .map(|t| {
+            let rest = t.text().strip_prefix("///").unwrap_or(t.text());
+            rest.strip_prefix(' ')
+                .unwrap_or(rest)
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// The parts of `text` between commas that are in no parentheses, angle brackets or literal.
 fn parts(text: &str) -> Vec<&str> {
     let mut out = Vec::new();

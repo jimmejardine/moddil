@@ -678,6 +678,15 @@ impl Lowerer<'_> {
         {
             return self.alloc(ExprKind::Str(name), range);
         }
+        // `t.doc`: that type's doc comment (`comptime.template.doc.1`).
+        if ast::member_name(node).is_some_and(|m| m.text() == "doc")
+            && let Some(doc) = e
+                .sub_exprs()
+                .first()
+                .and_then(|b| self.template_doc(b.syntax()))
+        {
+            return self.alloc(ExprKind::Str(doc), range);
+        }
         let base = e.sub_exprs().into_iter().next();
         let base = self.expr_or_missing(base, range);
         match ast::member_name(node) {

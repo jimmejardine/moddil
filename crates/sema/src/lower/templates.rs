@@ -104,6 +104,20 @@ impl Lowerer<'_> {
         })
     }
 
+    /// For `base` the template's parameter, `t`: the doc comment of the type the template is
+    /// instantiated for (`comptime.template.doc.1`); a built-in type or a tuple has none.
+    pub(super) fn template_doc(&self, base: &SyntaxNode) -> Option<String> {
+        if !self.names_template(base) {
+            return None;
+        }
+        let t = self.template?;
+        Some(
+            t.adt
+                .map(|adt| self.items.adts[adt as usize].doc.clone())
+                .unwrap_or_default(),
+        )
+    }
+
     /// Whether `node` is the template's parameter, `t`.
     fn names_template(&self, node: &SyntaxNode) -> bool {
         self.template
@@ -716,11 +730,16 @@ impl Lowerer<'_> {
             let (_, ty) = self.field_of(k);
             return self.alloc(ExprKind::Str(ty.to_string()), range);
         }
+        // `f.doc`: its doc comment (`comptime.template.doc.1`); a tuple's element has none.
+        if member == "doc" {
+            let doc = self.field_def(k).map(|f| f.doc.clone()).unwrap_or_default();
+            return self.alloc(ExprKind::Str(doc), range);
+        }
         self.report(
             Code::E1007,
             range,
             format!(
-                "a reflected field has `name`, `type_name`, `is_pub()`, `is_refined()`, \
+                "a reflected field has `name`, `type_name`, `doc`, `is_pub()`, `is_refined()`, \
                  `is_option()`, `is_default()`, `new(e)`, `has_attr(\"k\")`, `attr(\"k\")` and \
                  `attr_or(\"k\", e)`, not `{member}`"
             ),
@@ -758,6 +777,13 @@ impl Lowerer<'_> {
             let name = self.items.variant(adt, k).name.clone();
             return self.alloc(ExprKind::Str(name), range);
         }
+        // `v.doc`: its doc comment (`comptime.template.doc.1`).
+        if member == "doc"
+            && let Some(adt) = self.template_enum()
+        {
+            let doc = self.items.variant(adt, k).doc.clone();
+            return self.alloc(ExprKind::Str(doc), range);
+        }
         // `v.index`: the variant's place in the enum's order, from 0, as an `int`.
         if member == "index" {
             return self.alloc(ExprKind::Int(i128::from(k).into()), range);
@@ -766,7 +792,8 @@ impl Lowerer<'_> {
             Code::E1007,
             range,
             format!(
-                "a reflected variant has `name`, `index`, `is(x)` and `make()`, not `{member}`"
+                "a reflected variant has `name`, `index`, `doc`, `is(x)` and `make()`, not \
+                 `{member}`"
             ),
         );
         self.missing(range)

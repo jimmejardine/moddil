@@ -742,6 +742,8 @@ pub struct AdtDef {
     pub linear: bool,
     /// The attributes written on it for its derives to read (`comptime.derive.reads.2`).
     pub attrs: Vec<AttrUse>,
+    /// Its doc comment, as a template reads it (`comptime.template.doc.1`).
+    pub doc: String,
 }
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a
@@ -867,6 +869,9 @@ pub struct VariantDef {
     /// The attributes written on it, an enum's variant, for the type's derives to read
     /// (`comptime.derive.reads.1`).
     pub attrs: Vec<AttrUse>,
+    /// Its doc comment, as a template reads it (`comptime.template.doc.1`): a struct's shape
+    /// has its struct's.
+    pub doc: String,
 }
 
 /// How a struct or variant writes its fields.
@@ -899,6 +904,8 @@ pub struct FieldDef {
     pub deprecated: bool,
     /// The attributes written on it for the type's derives to read (`comptime.derive.reads.1`).
     pub attrs: Vec<AttrUse>,
+    /// Its doc comment, as a template reads it (`comptime.template.doc.1`).
+    pub doc: String,
 }
 
 /// An attribute written on a field or a variant for a derive to read, `#[serde(rename = "id",
