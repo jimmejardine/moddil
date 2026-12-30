@@ -206,7 +206,7 @@ program on every edit**, in an **in-browser playground**:
   live update for long-running programs ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)).
 - **Costs and risks:** the compiler's download size (loaded lazily, estimated in the tens of MB)
   and compile speed in the browser against the budget above, measured with the playground
-  ([`roadmap.md`: P52](roadmap.md#on-the-horizon)). The playground is a tier-1
+  ([`roadmap.md`: P52](roadmap.md#roadmap)). The playground is a tier-1
   target in CI.
 
 Prior art: the TypeScript playground (compiler in the browser); the Go playground and tour, and the

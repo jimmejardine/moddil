@@ -205,7 +205,7 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 | A task blocks its OS thread | All I/O goes through effects, so safe code cannot block. FFI functions are declared `blocking` and run on the `blocking` executor automatically. |
 | A long CPU loop never yields | Preemption at compiler-inserted safe points at loop back-edges and function entries (a cheap flag check), as in Go 1.14+ and Erlang, guaranteed on `default` executors. `pinned` executors and `#[no_lock]`/`#[bounded]` hot paths can turn the checks off. The same safe points serve live update and cancellation. They are compiled in under every runtime and never fire under `runtime-sim`; a one-thread build and WASM leave them out ([Starting a program](#starting-a-program)). |
 | Thread identity, thread-local storage | Tasks migrate, so safe code has no thread-local storage. Task-local context comes from effects and handlers. Thread-affine resources require the `affine` executor (a capability). |
-| Stack memory | Native: large virtual reservations, committed lazily, with guard pages, switched by the `corosensei` crate. Stacks are never copied, since borrows point into frames. **WASM:** each task has its own shadow stacks of a fixed size (4 MiB for the program, 256 KiB for the runtime), pooled, and JSPI's stack, which the host makes growable; growable shadow stacks wait for WASM stack switching ([`roadmap.md`: P51](roadmap.md#on-the-horizon)). |
+| Stack memory | Native: large virtual reservations, committed lazily, with guard pages, switched by the `corosensei` crate. Stacks are never copied, since borrows point into frames. **WASM:** each task has its own shadow stacks of a fixed size (4 MiB for the program, 256 KiB for the runtime), pooled, and JSPI's stack, which the host makes growable; growable shadow stacks wait for WASM stack switching ([`roadmap.md`: P51](roadmap.md#roadmap)). |
 | Biased RC after migration | Counts are biased to tasks ([`memory.md`: Biased reference counting](memory.md#biased-reference-counting)), so migration costs nothing. `pinned` executors never migrate anyway. |
 | Switch cost | Task switch: tens of nanoseconds. OS thread switch: microseconds. |
 | Priorities, real time | Priority lives on executors only (OS thread priority per pool); tasks within an executor are scheduled fairly, so latency-critical work gets its own executor. Moddil's `Mutex` uses priority inheritance across executors where the OS supports it. Guarantees of `pinned`: [`performance.md`: Real-time guarantees](performance.md#real-time-guarantees). |
@@ -216,7 +216,7 @@ task runs at a time, in the interpreter's order. Under the parallel runtime
 (`with Runtime = runtime::cpus::parallel(&cpus)`) each executor has its workers, with a queue a
 worker and stealing, an idle one's workers take the others' tasks, and each worker but one
 for blocking calls has a reactor (an `io_uring` on Linux), which a connection follows its task
-to. Not built: memory from an executor's NUMA node (P41 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
+to. Not built: memory from an executor's NUMA node (P41 in [`roadmap.md`: Roadmap](roadmap.md#roadmap)).
 
 **Targets:** on browser WASM without cross-origin isolation, all executors collapse onto one thread;
 with it, Web Workers add threads. GPU devices act as executors for kernel tasks

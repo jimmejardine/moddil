@@ -1,7 +1,7 @@
 # Compiler and bootstrap
 
 How the compiler is built, structured and bootstrapped, and which backends it uses. The work still
-to do is in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon). WASM support facts were verified in November
+to do is in [`roadmap.md`: Roadmap](roadmap.md#roadmap). WASM support facts were verified in November
 2026 ([WASM support: verified status (November 2026)](#wasm-support-verified-status-november-2026)).
 
 ## Answers in brief

@@ -43,7 +43,7 @@ The tour is real Moddil source, a dogfood program that checks itself (built in s
   ([`testing.md`: Examples are tests](testing.md#examples-are-tests)).
 - **`moddil doc` renders the mod as the tour**, and this page is a pointer plus the gaps it
   exposed. Not yet: `moddil doc` writes each module's public items and docs, not the tour's
-  narrative ([`roadmap.md`: P23](roadmap.md#on-the-horizon)).
+  narrative ([`roadmap.md`: P23](roadmap.md#roadmap)).
 - **Its libraries are the standard mods, written in Moddil** (since M2 slices M2c and M2d), under
   [`mods/`](../mods/README.md): `collections`, `sync`, `rand`, `serde`, `net` (with `http`),
   `sim` and `runtime` (the root capabilities). It names them through

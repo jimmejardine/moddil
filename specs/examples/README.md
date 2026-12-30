@@ -14,7 +14,7 @@ Moddil is designed against eight programs in two groups:
 Both groups count for the rule that every proposed language feature or standard mod should be able
 to point at **at least one example that needs it**; a feature that no example needs is a candidate
 for removal. The examples are not numbered, because the order in which they are built changes; it
-lives in [`roadmap.md`: Order of the reference examples](../roadmap.md#order-of-the-reference-examples).
+is in [Order of the reference examples](#order-of-the-reference-examples).
 
 Each example will eventually become:
 1. a **runnable reference implementation** written in Moddil;
@@ -92,4 +92,22 @@ mods the example would create.
 | `moddil/storage` | | | | | | ○ | ● | |
 | **new** | `mandelbulb/render` | `fumoca/formula`, `fumoca/sim`, `fumoca/gpu` | `talk/g2p`, `talk/kokoro` | `game/netcode`, `game/chat` | `hft/marketdata`, `hft/risk`, `hft/fix` | `store/catalog`, `store/payments` | `hashiverse/protocol`, `hashiverse/dht`, `hashiverse/pow` | `sensor/hal`, `sensor/frames` |
 
-The order in which the examples are built is in [`roadmap.md`: Order of the reference examples](../roadmap.md#order-of-the-reference-examples).
+## Order of the reference examples
+
+1. **Hashiverse client.** A real protocol with real users, with existing Rust servers to interoperate
+   against. It exercises WASM, interop, crypto and effects-as-pluggable-traits. The CLI/native client
+   comes first (P42), and the browser client follows (P48).
+2. **Multiplayer game.** Multi-tier, browser, real-time, WebGPU.
+3. **Web store.** Everyday ergonomics, databases and the mobile question.
+4. **HFT platform.** The hardest latency requirements and the flagship "same code in simulation and live"
+   demonstration.
+
+The order is open for discussion. HFT has the strongest single demonstration of effects, but the
+largest scope.
+
+The **flagship showcases** are not in this order: each is built as soon as what it needs is,
+because they exist to market Moddil to its first audiences.
+1. **[Mandelbulb flight](mandelbulb.md), first:** built, the simplest program that runs
+   on the GPU in a browser.
+2. [Talk](talk.md), with the Python bindings (P45).
+3. [fumoca](fumoca.md), with the browser (P49).

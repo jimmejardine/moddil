@@ -296,7 +296,13 @@ are made.
 
 ## Staging
 
-What ships in v0, v1 and later is in [`roadmap.md`: Staging: distributed programs](roadmap.md#staging-distributed-programs).
+What ships in v0, v1 and later:
+
+| Stage | Delivers |
+|---|---|
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (built) |
+| **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's keys for platforms, replicas and bound requirements |
+| **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 
 ## Fit check against the reference examples
 

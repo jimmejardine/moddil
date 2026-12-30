@@ -58,7 +58,7 @@ fuzzers, and Alive2 (translation validation for LLVM optimisations).
   effect soundness, and borrows, in the style of RustBelt.
 - **When each starts:** the reference and the conformance suite grow from the first M0
   slice; work on the Lean model after slice S5, once the core
-  has settled ([`roadmap.md`: On the horizon](roadmap.md#on-the-horizon), P55).
+  has settled ([`roadmap.md`: Roadmap](roadmap.md#roadmap), P55).
 
 ### The reference
 
