@@ -821,6 +821,13 @@ impl State {
         }
     }
 
+    /// Whether a fact here is of the term `t`.
+    fn speaks_of(&self, t: Term) -> bool {
+        self.same.iter().any(|(&k, v)| k == t || v.term == t)
+            || self.le.keys().any(|&(x, y)| x == t || y == t)
+            || self.not.iter().any(|&(x, _)| x == t)
+    }
+
     /// Ends every fact of a term `dead` names.
     fn forget(&mut self, dead: &dyn Fn(Term) -> bool) {
         self.same.retain(|&k, v| !dead(k) && !dead(v.term));
@@ -2041,6 +2048,10 @@ impl<'a, 'db> Pass<'a, 'db> {
 
     /// A mark at index `at` of block `b`: `cond` is true here.
     fn marked(&mut self, b: usize, at: usize, st: &mut State, here: &InBlock, cond: &Operand) {
+        if self.report.is_some() {
+            self.marked_unread(st, cond);
+            return;
+        }
         if !self.removes() || self.marks.none || self.marks.without.contains(&(b, at)) {
             return;
         }
@@ -2052,6 +2063,42 @@ impl<'a, 'db> Pass<'a, 'db> {
             }
             _ => {}
         }
+    }
+
+    /// A mark whose `Assume` reads `cond`, in the pass that reports the checks that cannot
+    /// pass, which does not read a predicate: the value marked is one the predicate holds
+    /// of, so if the facts speak of it they may contradict that, and control then never
+    /// comes here (`let y = 100; match y { q: Low => a[y], … }`, of `Low` below 5). Nothing
+    /// is reported from such a point (`contract.certain.1`), as in a branch the facts
+    /// decide; a value they say nothing of may be one of the refinement's.
+    fn marked_unread(&self, st: &mut State, cond: &Operand) {
+        let (Operand::Copy(read) | Operand::Move(read)) = cond else {
+            st.dead = true;
+            return;
+        };
+        // The place the mark's call was given a borrow of.
+        let marked = self.body.blocks.iter().find_map(|block| {
+            let Terminator::Call { dest, args, .. } = &block.terminator else {
+                return None;
+            };
+            let [Operand::Move(given)] = &args[..] else {
+                return None;
+            };
+            if dest != read {
+                return None;
+            }
+            block.statements.iter().rev().find_map(|s| match s {
+                Statement::Assign(to, Rvalue::Ref(false, of)) if to == given => Some(of),
+                _ => None,
+            })
+        });
+        let known = match marked {
+            Some(of) => (0..self.terms.data.len() as u32)
+                .map(Term)
+                .any(|t| t != ZERO && self.changes(of, t) && st.speaks_of(t)),
+            None => true,
+        };
+        st.dead |= known;
     }
 
     /// The mark at index `at` of block `b`, as a message names it: `` `where self < 10` of

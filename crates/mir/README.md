@@ -423,9 +423,11 @@ by a `NonZero`, the sum of two `Percent`s.
   the predicate's code before it, and the MIR interpreter runs each mark's call and traps
   the same way: a mark that was wrong traps where it is.
 - **Not read:** a predicate of any number type but `int` (`u8 where self <= 100`), one
-  with a call, a division or checked arithmetic, and a mark in generic code past
+  with a call or arithmetic, and a mark in generic code past
   `refine.base.2`. The pass that reports the checks that cannot pass and the reading of
-  `ensures` do not follow refined `int`s and note no mark.
+  `ensures` do not follow refined `int`s and read no mark's predicate; the first reports
+  nothing past a mark of a value its facts speak of, which the predicate may not hold of
+  (the arm of `q: Low` for a `y` that is 100 is never run: `contract.certain.1`).
 - **Which refinement proved a check:** `Mono::checks_ensured` follows the body again
   without the marks, and gives each check proven only with them, named with the
   refinement (`` `where self != 0` of `NonZero` ``), for `moddil perf checks`.
