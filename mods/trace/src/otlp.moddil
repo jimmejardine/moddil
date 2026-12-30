@@ -50,7 +50,8 @@ impl Resource {
 }
 
 /// `spans` as the body of an OTLP trace export (`ExportTraceServiceRequest`, as JSON), in the
-/// order given. Each is an internal span (`kind` 1) with no status said (`status` `{}`): its
+/// order given. Each is an internal span (`kind` 1), whose status is an error (`code` 2) if its
+/// body failed and is not said otherwise (`status` `{}`): its
 /// `spanId` is its number, its `parentSpanId` the span it began in unless that is of another
 /// trace (`Finished::detached`), or, for a span a call from another process was answered in
 /// (`span_in`), the caller's span, which its `remote_parent` field says. Its other fields are
@@ -109,7 +110,8 @@ fn span_json(resource: &Resource, f: &Finished, out: &mut String) {
         first = false;
         attribute(field.0.as_str(), &field.1, out);
     }
-    out.push_str("],\"status\":{}}");
+    // OTLP's `STATUS_CODE_ERROR`, for a span whose body failed.
+    out.push_str(if f.failed { "],\"status\":{\"code\":2}}" } else { "],\"status\":{}}" });
 }
 
 /// The caller's span a span answered a call from another process in, if it says one: its

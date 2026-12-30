@@ -83,6 +83,14 @@ enum Command {
         /// A mod's directory (with a `moddil.toml`).
         dir: PathBuf,
     },
+    /// Lists the log's interned events of a program's mods (`obs.log.3`), a line each: the
+    /// event's number, its level, the mod that logs it, and its text with `{}` where each hole
+    /// is; `out` after one its mod's `LOG_LEVEL` compiles out (`obs.log.4`). What a number a
+    /// logger wrote stands for.
+    Events {
+        /// A file, or a mod's directory (with a `moddil.toml`).
+        file: PathBuf,
+    },
     /// Prints what the compiler writes for a program's items (`toolchain.explain.1`): the impls
     /// its derives expand to, the hidden items of its wrapped functions and tagged literals,
     /// and each wrapped function's body as the wrapper call it is.
@@ -333,6 +341,15 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Contracts { dir } => contracts::record(&Checked::but_for(&dir, |d| {
             d.code == moddil_sema::Code::E0709
         })?),
+        Command::Events { file } => {
+            let checked = Checked::new(&file)?;
+            for e in moddil_mir::events::of(&checked.db, checked.program) {
+                let level = moddil_mir::events::LEVELS[e.level as usize];
+                let out = if e.out { " out" } else { "" };
+                println!("{:016x} {level} {} {:?}{out}", e.id, e.mod_name, e.template);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Explain { file, item } => explain::run(&Checked::new(&file)?, item.as_deref()),
         Command::Perf {
             what: Perf::Checks { file, function },

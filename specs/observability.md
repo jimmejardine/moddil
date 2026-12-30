@@ -55,6 +55,12 @@ metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
   buffer, as NanoLog and defmt do. No string formatting happens in the program.
 - Text is rendered later by the handler or by offline tools using the string table.
 - Every event is **structured**: fields can be queried without parsing text.
+- **Built so far** (`obs.log.3`, `obs.log.4`): an event whose text is a `fmt"…"` literal is its
+  number, its template and its holes' typed values, which a logger takes as they are
+  (`Logger::event_interned`) or as their text; the number is made of the mod, the level and
+  the template; `moddil events` lists a program's events; and a mod's configuration value
+  `LOG_LEVEL` compiles the lower levels out. Not built: an event's name of its own (`name:`),
+  the semantic diff of events, and a buffer the events are written to a task or a core.
 
 ## Spans and context propagation
 
@@ -73,6 +79,8 @@ metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
   names the spans it happened in. Fields are typed values (`Field`), which a log event and a
   measurement carry too, given as the argument named `fields`: any name as an argument of its
   own (`span("request", id: rid)`) is not in the language.
+- A tracer is told whether a span's body failed (`obs.span.6`), which `mods/trace` keeps and
+  its exporter sends as the span's status.
 - `mods/trace`'s `otlp` writes the spans a `Collector` keeps and a `Registry`'s series as
   OTLP's JSON, posts them to a collector, and answers a Prometheus scrape.
 - **GPU launches are spans** (`gpu::launch` is the span `gpu launch`, with the image's size;

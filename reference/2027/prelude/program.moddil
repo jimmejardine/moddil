@@ -166,6 +166,88 @@ trait Logger {
             self.event_in(span, level, __with_fields(text, fields).as_str());
         }
     }
+
+    // An event whose text is a `fmt"…"` literal, as it is kept (`obs.log.3`): the event's
+    // number, the literal with `{}` where each hole is, and the holes' values. `event_with` of
+    // the text they make, unless the logger says otherwise: one that writes the number and
+    // the values makes no text.
+    fn event_interned(&self, span: Option<int>, level: LogLevel, id: int, template: &str, args: &[Field], fields: &[(&str, Field)]) {
+        self.event_with(span, level, render_event(template, args).as_str(), fields);
+    }
+}
+
+// The text of an interned event (`obs.log.3`): `template`, with each `{}` replaced by the
+// next of `args` and `{{` and `}}` by a brace.
+fn render_event(template: &str, args: &[Field]) -> String {
+    let bytes = template.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let (mut start, mut i, mut next) = (0, 0, 0);
+    while i + 1 < bytes.len() {
+        let (a, b) = (bytes[i], bytes[i + 1]);
+        if a == 123 && b == 125 {
+            out.extend_from_slice(&bytes[start..i]);
+            if next < args.len() {
+                out.extend_from_slice(fmt"{args[next]}".as_bytes());
+            }
+            next += 1;
+            i += 2;
+            start = i;
+        } else if (a == 123 && b == 123) || (a == 125 && b == 125) {
+            out.extend_from_slice(&bytes[start..i + 1]);
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.extend_from_slice(&bytes[start..]);
+    String::from_utf8(out) ?! "a text cut at braces, and texts"
+}
+
+// What `log.info(fmt"…")` and its like are compiled to (`obs.log.3`): the event of level
+// `level` (0 for `Debug` to 3 for `Error`), to the logger installed or, with none, to
+// standard error.
+fn __log_event(level: int, id: int, template: &str, args: Vec<Field>) {
+    __log_event_with(level, id, template, args, Vec::new());
+}
+
+fn __log_event_with(level: int, id: int, template: &str, args: Vec<Field>, fields: Vec<(&str, Field)>) {
+    let level = if level == 0 { LogLevel::Debug } else if level == 1 { LogLevel::Info } else if level == 2 { LogLevel::Warn } else { LogLevel::Error };
+    match __logger_top() {
+        Some(l) => l.event_interned(__span_now(), level, id, template, args.as_slice(), fields.as_slice()),
+        None    => {
+            let text = render_event(template, args.as_slice());
+            let text = if fields.is_empty() { text } else { __with_fields(text.as_str(), fields.as_slice()) };
+            match level {
+                LogLevel::Debug => log.stderr_debug(text),
+                LogLevel::Info  => log.stderr_info(text),
+                LogLevel::Warn  => log.stderr_warn(text),
+                LogLevel::Error => log.stderr_error(text),
+            }
+        }
+    }
+}
+
+// The values of an interned event's holes, as it is compiled: an `int`, an `f64` and a `bool`
+// keep their type, and any other value is its text.
+fn __event_args() -> Vec<Field> {
+    Vec::new()
+}
+
+fn __event_int(args: &mut Vec<Field>, v: int) {
+    args.push(Field::Int(v));
+}
+
+fn __event_float(args: &mut Vec<Field>, v: f64) {
+    args.push(Field::Float(v));
+}
+
+fn __event_bool(args: &mut Vec<Field>, v: bool) {
+    args.push(Field::Bool(v));
+}
+
+fn __event_text(args: &mut Vec<Field>, v: String) {
+    args.push(Field::Text(v));
 }
 
 // A value a log event, a span or a measurement carries by name (`obs.field.1`): one of four
@@ -275,6 +357,12 @@ struct Span {
 trait Tracer {
     fn begin(&self, span: &Span);
     fn end(&self, span: &Span);
+
+    // The span's end, with whether its body failed: left with an error it raised or passed
+    // on (`obs.span.6`). `end` of it, unless the tracer says otherwise.
+    fn ended(&self, span: &Span, failed: bool) {
+        self.end(span);
+    }
 }
 
 // The running task's stack of tracers: `with Tracer = t` pushes `t` before its block and pops
@@ -310,13 +398,14 @@ fn __span_now() -> Option<int> {
 // beginning is told of its end.
 struct __SpanEnd {
     told: Option<Span>,
+    failed: bool,
 }
 
 impl Drop for __SpanEnd {
     fn drop(self) {
         if let Some(span) = &self.told {
             if let Some(t) = __tracer_top() {
-                t.end(span);
+                t.ended(span, self.failed);
             }
         }
         __span_pop();
@@ -335,9 +424,9 @@ fn __span_begin(name: &str, fields: &[(&str, Field)]) -> __SpanEnd {
             }
             let span = Span { id, parent, task: __task_id(), name: name.to_string(), fields: carried, trace: __trace_now() };
             t.begin(&span);
-            __SpanEnd { told: Some(span) }
+            __SpanEnd { told: Some(span), failed: false }
         }
-        None => __SpanEnd { told: None },
+        None => __SpanEnd { told: None, failed: false },
     }
 }
 
@@ -345,15 +434,27 @@ fn __span_begin(name: &str, fields: &[(&str, Field)]) -> __SpanEnd {
 // ends when the body is left, however it is. It needs no effect, and changes nothing `body`
 // computes.
 fn span<F: FnOnce() -> R, R>(name: &str, body: F) -> R with fail(F::Fails) {
-    let end = __span_begin(name, &[]);
-    body()?
+    let mut end = __span_begin(name, &[]);
+    match try { body()? } {
+        Ok(v)  => v,
+        Err(e) => {
+            end.failed = true;
+            fail(e)
+        }
+    }
 }
 
 // `span`, the span carrying `fields`: each a name and a value (`obs.field.1`), as a request's
 // number.
 fn span_with<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, Field)], body: F) -> R with fail(F::Fails) {
-    let end = __span_begin(name, fields);
-    body()?
+    let mut end = __span_begin(name, fields);
+    match try { body()? } {
+        Ok(v)  => v,
+        Err(e) => {
+            end.failed = true;
+            fail(e)
+        }
+    }
 }
 
 // A scope as a span (`obs.span.5`): begun if a tracer is installed to be told of it.
@@ -549,8 +650,14 @@ impl Drop for __TraceBack {
 fn span_in<F: FnOnce() -> R, R>(ctx: TraceContext, name: &str, body: F) -> R with fail(F::Fails) {
     let back = __TraceBack { high: __trace_part(0), low: __trace_part(1) };
     __trace_set(ctx.high, ctx.low);
-    let end = __span_begin(name, &[("remote_parent", Field::Text(__hex16(ctx.span)))]);
-    body()?
+    let mut end = __span_begin(name, &[("remote_parent", Field::Text(__hex16(ctx.span)))]);
+    match try { body()? } {
+        Ok(v)  => v,
+        Err(e) => {
+            end.failed = true;
+            fail(e)
+        }
+    }
 }
 
 // `body()`, as a span named `name` that is in a trace (`obs.trace.1`): the task's, or, if it
@@ -561,8 +668,14 @@ fn traced<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, Field)], body: F) ->
     if __trace_now().is_none() {
         __trace_set(__trace_fresh(), __trace_fresh());
     }
-    let end = __span_begin(name, fields);
-    body()?
+    let mut end = __span_begin(name, fields);
+    match try { body()? } {
+        Ok(v)  => v,
+        Err(e) => {
+            end.failed = true;
+            fail(e)
+        }
+    }
 }
 
 // The error `X::new(v)` fails with when `v` is not an `X` (`refine.new.1`): the refined type's

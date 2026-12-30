@@ -22,6 +22,7 @@ mod convert;
 mod data;
 mod effects;
 mod elaborate;
+pub mod events;
 mod frame;
 mod glue;
 mod helper;

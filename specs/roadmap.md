@@ -524,15 +524,18 @@ needs one yet: build it when one does.
 - fields as arguments of any name (`span("request", id: rid)`, `metric.count("n", venue: v)`),
   which needs a decision first: a parameter that takes the named arguments no other does; they
   are the one argument `fields` today;
-- events interned at compile time
-  ([Compile-time interned events](observability.md#compile-time-interned-events)): an event's
-  stable name, its `fmt"…"` kept as an ID and typed arguments, levels compiled out;
+- interned events, further
+  ([Compile-time interned events](observability.md#compile-time-interned-events); `obs.log.3`
+  has the number, the template and the typed values): a name of an event's own (`name:`), so
+  its text may change and its number not; a hole of another number type kept as a number;
+  the events' table written beside what `moddil build` builds; and a logger in a mod that
+  writes the number and the values to a buffer of the task's;
 - a task that traps is not said to end to its tracer, and a launch into a scope (`launch_in`)
   is its task's span, with no size;
 - the exporter (`trace::otlp`) sends OTLP as JSON, one request an export when asked: not
   protobuf, gzip, a batch on a timer, or again after a refusal (`Retry-After`, a partial
-  success in the answer); a span says no status (a `Span` does not say it failed) and not
-  its task, and a span of no trace is sent in one trace for the whole run.
+  success in the answer); a span says not its task, and a span of no trace is sent in one
+  trace for the whole run.
 
 **P142. Defaults that are not checked as other code is** (`crates/sema`, `crates/mir`; M). Found
 while building P141:

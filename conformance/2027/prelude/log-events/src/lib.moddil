@@ -1,0 +1,128 @@
+// covers: obs.log.3, obs.log.4
+
+/// Keeps what it is told of each event: an interned one as its template and its typed values,
+/// with whether its text is what they make; any other as its text.
+struct Kept {
+    text: *mut String,
+}
+
+impl Logger for Kept {
+    fn event(&self, level: LogLevel, text: &str) {
+        unsafe("the text outlives the logger") {
+            (*self.text).push_str(fmt"[{text}]".as_str());
+        }
+    }
+
+    fn event_interned(&self, span: Option<int>, level: LogLevel, id: int, template: &str, args: &[Field], fields: &[(&str, Field)]) {
+        let mut line = fmt"<{level:?} {template}";
+        for a in args {
+            line.push_str(fmt"|{a:?}".as_str());
+        }
+        for f in fields {
+            line.push_str(fmt" {f.0}={f.1}".as_str());
+        }
+        unsafe("the text outlives the logger") {
+            (*self.text).push_str(line.as_str());
+            (*self.text).push_str(fmt"> {render_event(template, args)};".as_str());
+        }
+    }
+}
+
+/// Keeps each event's number.
+struct Numbers {
+    ids: *mut Vec<int>,
+}
+
+impl Logger for Numbers {
+    fn event(&self, level: LogLevel, text: &str) {}
+
+    fn event_interned(&self, span: Option<int>, level: LogLevel, id: int, template: &str, args: &[Field], fields: &[(&str, Field)]) {
+        unsafe("the numbers outlive the logger") {
+            (*self.ids).push(id);
+        }
+    }
+}
+
+/// Keeps each event's text only, as a logger that knows nothing of interned events does.
+struct Plain {
+    text: *mut String,
+}
+
+impl Logger for Plain {
+    fn event(&self, level: LogLevel, text: &str) {
+        unsafe("the text outlives the logger") {
+            (*self.text).push_str(fmt"[{text}]".as_str());
+        }
+    }
+}
+
+fn never() -> int {
+    assert(false);
+    0
+}
+
+test "an event whose text is a `fmt` literal is its template and its typed values" {
+    let mut text = String::new();
+    let kept = Kept { text: &mut text };
+    let (n, x, ok, name) = (7, 1.5, true, "ann");
+    with Logger = &kept {
+        log.info(fmt"order {n} at {x} {{ok}} {ok} for {name}");
+    }
+    text  // => "<LogLevel::Info order {} at {} {{ok}} {} for {}|Field::Int(7)|Field::Float(1.5)|Field::Bool(true)|Field::Text(\"ann\")> order 7 at 1.5 {ok} true for ann;"
+}
+
+test "a hole with a spec, or of another type, is its text" {
+    let mut text = String::new();
+    let kept = Kept { text: &mut text };
+    let (n, small, pair) = (7, 3.truncate::<u8>(), (1, 2));
+    with Logger = &kept {
+        log.warn(fmt"{n:>4} {small} {pair:?}");
+    }
+    text  // => "<LogLevel::Warn {} {} {}|Field::Text(\"   7\")|Field::Text(\"3\")|Field::Text(\"(1, 2)\")>    7 3 (1, 2);"
+}
+
+test "an event carries its fields, and a text that is no literal is an event of its text" {
+    let mut text = String::new();
+    let kept = Kept { text: &mut text };
+    with Logger = &kept {
+        log.error(fmt"plain", fields: [("k", Field::Int(2))]);
+        let made = fmt"made {1 + 1}";
+        log.error(made);
+    }
+    text  // => "<LogLevel::Error plain k=2> plain;[made 2]"
+}
+
+test "a logger that does not take interned events is given their text" {
+    let mut text = String::new();
+    let plain = Plain { text: &mut text };
+    with Logger = &plain {
+        log.info(fmt"order {7} of {2}");
+        log.info(fmt"filled", fields: [("venue", Field::Text("x".to_string()))]);
+    }
+    text  // => "[order 7 of 2][filled venue=x]"
+}
+
+test "an event's number is its mod's, its level's and its text's" {
+    let mut ids = Vec::new();
+    let numbers = Numbers { ids: &mut ids };
+    with Logger = &numbers {
+        for n in 0..2 {
+            log.info(fmt"order {n}");
+        }
+        log.info(fmt"order {7}");
+        log.warn(fmt"order {7}");
+        log.info(fmt"orders {7}");
+    }
+    (ids[0] == ids[1], ids[1] == ids[2], ids[2] == ids[3], ids[2] == ids[4], ids[0] > 0)  // => (true, true, false, false, true)
+}
+
+test "an event below the mod's `LOG_LEVEL` is compiled out: its holes are not evaluated" {
+    let mut text = String::new();
+    let kept = Kept { text: &mut text };
+    with Logger = &kept {
+        log.debug(fmt"never {never()}");
+        log.debug(fmt"nor {never()}", fields: [("n", Field::Int(never()))]);
+        log.info(fmt"kept");
+    }
+    text  // => "<LogLevel::Info kept> kept;"
+}

@@ -1,4 +1,4 @@
-// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1
+// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.span.6, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1
 
 use core::cell::UnsafeCell;
 
@@ -379,4 +379,39 @@ test "a trace is carried as a traceparent, and the spans of a call are the trace
     unsafe("the text outlives the tracer") {
         (*text.get()).clone()
     }  // => "before serve:given[remote_parent=b7ad6b7169203331] scope:given task:given after call:begun[to=api] part:begun "
+}
+
+/// Writes each span's end, with `!` after one whose body failed.
+struct Ends {
+    text: *mut String,
+}
+
+impl Tracer for Ends {
+    fn begin(&self, span: &Span) {}
+
+    fn end(&self, span: &Span) {}
+
+    fn ended(&self, span: &Span, failed: bool) {
+        unsafe("the text outlives the tracer") {
+            (*self.text).push_str(fmt"{span.name}{if failed { "!" } else { "" }} ".as_str());
+        }
+    }
+}
+
+test "a tracer is told whether a span's body failed" {
+    let mut text = String::new();
+    let ends = Ends { text: &mut text };
+    with Tracer = &ends {
+        // An error raised in the span, one passed on through an outer span, and one handled
+        // inside a span, which did not fail.
+        discard(try { span("outer", || refused(2)?)? }, "the span's end is what is looked at");
+        span("handles", || {
+            match try { refused(2)? } {
+                Ok(n)  => n,
+                Err(_) => 0,
+            }
+        });
+        traced("call", &[], || refused(1) ?! "one is not refused");
+    }
+    text  // => "try! outer! try! handles try call "
 }

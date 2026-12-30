@@ -83,6 +83,27 @@ the prelude's `Logger` (`fn event(&self, level: LogLevel, text: &str)`, `LogLeve
 starts in the block. The log stays ambient: no signature names `Logger`, and a logger returns
 nothing.
 
+**obs.log.3** An event whose text is a `fmt"…"` literal written in the call
+(`log.info(fmt"order {id} filled {qty}")`) is **interned**: the program makes no text of it. The
+log calls `Logger::event_interned(span, level, id, template, args, fields)`: `template` is the
+literal with `{}` where each hole is and a brace doubled, `args` the holes' values in order, each
+a `Field` (**obs.field.1**), and `id` the event's number. A hole of type `int`, `f64` or `bool`
+written with no spec keeps its type; any other is the text the literal would have of it. The
+number is the same in every build: it is made of the name of the mod that logs the event, its
+level and its template, and is not negative, so a logger may write the number and the values
+only; `moddil events` lists a program's events, a line each, with their numbers.
+`event_interned`, unless the logger defines it, is `event_with` (**obs.field.1**) of
+`render_event(template, args)`, the text the literal makes, so a logger that knows nothing of
+interned events is given the same text; with no logger installed that text goes to standard
+error. The holes are evaluated once, in order, as the literal's are. An event whose text is any
+other `String` is not interned.
+
+**obs.log.4** A mod whose configuration (**comptime.config.1**) has a number `LOG_LEVEL` keeps
+the events of its own code at that level and above only (0 for `debug`, 1 for `info`, 2 for
+`warn`, 3 for `error`; 4 keeps none): a call of `log`'s for a lower level is compiled out,
+and neither its text, nor a hole of it, nor its fields are evaluated. A mod with none keeps
+every event.
+
 **obs.span.1** `span(name, body)` is `body()`, a closure with no parameters, run as a **span**
 named `name`: a part of the run that begins before the body runs and ends when the body is left,
 however it is (its end, a `return`, an error, an `escape`, a trap that unwinds it).
@@ -114,9 +135,15 @@ backquotes, and the one the task was started in by its number.
 themselves: `scope` runs as a span named `scope`, and each task spawned as one named `task`,
 which begins when the task first runs, in the span the task was spawned in, and ends when its
 closure has ended: with its value, with an error, or cancelled. A task that traps is not said to
-end. So what a tracer is told is the tree of the scopes and tasks, with the spans the code names
+end, as a trap ends the run. So what a tracer is told is the tree of the scopes and tasks, with the spans the code names
 inside it. With no tracer installed neither is a span: a trap's note (**obs.span.4**) names the
 spans the code began only.
+
+**obs.span.6** A tracer is told whether a span's body **failed**: was left with an error, one
+it raised or one it passed on. A span ends with `Tracer::ended(span, failed)`, which is
+`end(span)` unless the tracer defines it. A span whose body handles an error inside it did not
+fail, nor did one left by a `return` or an `escape`; a scope's and a task's span
+(**obs.span.5**) are never said to have failed.
 
 **obs.field.1** A log event, a span and a measurement carry **fields**: each a name and a
 `Field`, which is `Int(int)`, `Float(f64)`, `Bool(bool)` or `Text(String)`, so what takes it has

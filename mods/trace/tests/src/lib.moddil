@@ -90,6 +90,16 @@ test "a span ends however its body is left" {
     seen  // => 23
     ;
     c.tree()  // => "refused\nrefused\nlook\nlook\nlook\n"
+    ;
+    // Which of them failed (`obs.span.6`): the one left with an error.
+    let mut failed = Vec::new();
+    for f in c.finished() {
+        failed.push(f.failed);
+    }
+    failed  // => [false, true, false, false, false]
+    ;
+    let failing = [c.finished().remove(1)];
+    trace::otlp::traces(&trace::otlp::Resource::new("t", 0), failing.as_slice()).contains("\"status\":{\"code\":2}")  // => true
 }
 
 /// Keeps the log's events, each with the span it was logged in.

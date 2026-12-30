@@ -2419,3 +2419,39 @@ fn a_program_reads_and_writes_its_terminal() {
         "as WASM"
     );
 }
+
+/// `moddil events` lists the log's interned events of a program's mods (`obs.log.3`): each
+/// once, with its number, its level, its mod and its text, and `out` after one the mod's
+/// `LOG_LEVEL` compiles out (`obs.log.4`). An event of a text that is no literal is not one.
+#[test]
+fn events_lists_the_interned_events() {
+    let project = repo().join("conformance/2027/prelude/log-events");
+    let out = moddil(&["events"], &project);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let numbered = |rest: &str| {
+        lines
+            .iter()
+            .filter(|l| {
+                l.split_once(' ').is_some_and(|(id, r)| {
+                    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()) && r == rest
+                })
+            })
+            .count()
+    };
+    assert_eq!(
+        numbered(r#"debug log-events "never {}" out"#),
+        1,
+        "{stdout}"
+    );
+    // Logged in three places, listed once; the same text at another level is another event.
+    assert_eq!(numbered(r#"info log-events "order {}""#), 1, "{stdout}");
+    assert_eq!(numbered(r#"warn log-events "order {}""#), 1, "{stdout}");
+    assert_eq!(
+        numbered(r#"info log-events "order {} at {} {{ok}} {} for {}""#),
+        1,
+        "{stdout}"
+    );
+    assert!(!stdout.contains("made"), "{stdout}");
+}

@@ -490,6 +490,10 @@ impl Builder<'_> {
             ExprKind::MethodCall { receiver, args, .. } if self.types.method_deref(e).is_some() => {
                 self.method_call_through_deref(dest, e, receiver, &args);
             }
+            ExprKind::MethodCall { args, .. } if self.log_event(e).is_some() => {
+                let level = self.log_event(e).expect("a log event");
+                self.log_event_into(dest, e, level, &args, range);
+            }
             ExprKind::MethodCall { receiver, .. } if self.fmt_sink(e).is_some() => {
                 let pieces = self.fmt_sink(e).expect("a `fmt` literal");
                 let sink = self.text_sink(receiver);
@@ -1468,6 +1472,108 @@ impl Builder<'_> {
         let new = self.string_method("new");
         self.call_into(None, new, Place::local(dest), Vec::new(), range);
         self.fmt_into(Sink::String(dest), pieces, range);
+    }
+
+    /// The level of the log event `e` is, if it is a call of one of the prelude's `Log`'s
+    /// four (`obs.log.1`).
+    fn log_event(&self, e: ExprId) -> Option<i64> {
+        let ExprKind::MethodCall { .. } = &self.hir.exprs[e].kind else {
+            return None;
+        };
+        crate::events::level(self.items, self.types.callee(e)?.func())
+    }
+
+    /// A log event (`obs.log.3`, `obs.log.4`). One below the mod's `LOG_LEVEL` is nothing:
+    /// neither its text nor its fields are evaluated. One whose text is a `fmt"…"` literal
+    /// written there is interned: its number, the literal with `{}` for each hole, and the
+    /// holes' values (an `int`, an `f64` and a `bool` as they are, any other as its text) go
+    /// to the prelude's `__log_event`, and no text is made here. Any other is the call it is.
+    fn log_event_into(
+        &mut self,
+        dest: Local,
+        e: ExprId,
+        level: i64,
+        args: &[ExprId],
+        range: TextRange,
+    ) {
+        let unit = |b: &mut Self| {
+            b.cfg.assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+        };
+        let (mod_name, floor) = crate::events::mod_of(self.items, self.base);
+        if level < floor {
+            return unit(self);
+        }
+        let ExprKind::MethodCall { receiver, .. } = self.hir.exprs[e].kind.clone() else {
+            unreachable!("a log event is a method call");
+        };
+        // The message first, as written, and the fields after it if they are given: by name
+        // or not, they are the second parameter.
+        let pieces = match args.first().map(|a| &self.hir.exprs[*a].kind) {
+            Some(ExprKind::Fmt(pieces)) if args.len() <= 2 => pieces.clone(),
+            _ => return self.method_call(dest, e, receiver, args),
+        };
+        if let Some(order) = self.types.arg_order(e)
+            && order.first() != Some(&moddil_sema::ArgSlot::Arg(0))
+        {
+            return self.method_call(dest, e, receiver, args);
+        }
+        let template = crate::events::template(&pieces);
+        let made = self.prelude_fn("__event_args");
+        let values_ty = self.items.fns[made as usize].ret.clone();
+        let values = self.temp(values_ty.clone());
+        let call = |func: u32| Callee::Fn {
+            func,
+            args: Vec::new(),
+        };
+        self.call_into(None, call(made), Place::local(values), Vec::new(), range);
+        for p in &pieces {
+            let FmtPiece::Hole(h, spec) = p else {
+                continue;
+            };
+            let typed = match self.ty(*h) {
+                Ty::Int => Some("__event_int"),
+                Ty::Num(moddil_sema::Num::F64) => Some("__event_float"),
+                Ty::Bool => Some("__event_bool"),
+                _ => None,
+            }
+            .filter(|_| spec.is_plain() && self.types.fmt_unit(*h).is_none());
+            let (push, value) = match typed {
+                Some(push) => (push, self.operand(*h, &[])),
+                None => {
+                    let text = self.temp(self.items.string_ty());
+                    self.fmt(text, std::slice::from_ref(p), range);
+                    ("__event_text", Operand::Move(Place::local(text)))
+                }
+            };
+            let out = self.temp(Ty::reference(true, values_ty.clone()));
+            self.cfg
+                .assign(out, Rvalue::Ref(true, Place::local(values)));
+            let done = self.temp(Ty::Unit);
+            let push = self.prelude_fn(push);
+            self.call_into(
+                None,
+                call(push),
+                Place::local(done),
+                vec![Operand::Move(Place::local(out)), value],
+                range,
+            );
+        }
+        let id = crate::events::id(&mod_name, level, &template);
+        let text = self.cfg.str_const(&template);
+        let mut ops = vec![
+            Operand::Const(Const::Int(level)),
+            Operand::Const(Const::Int(id)),
+            Operand::Const(text),
+            Operand::Move(Place::local(values)),
+        ];
+        let to = if let Some(fields) = args.get(1) {
+            ops.push(self.operand(*fields, &[]));
+            "__log_event_with"
+        } else {
+            "__log_event"
+        };
+        let to = self.prelude_fn(to);
+        self.call_into(None, call(to), Place::local(dest), ops, range);
     }
 
     /// `w.write_fmt(fmt"…")`'s literal (`text.write.2`), if `e` is that call: its pieces, which

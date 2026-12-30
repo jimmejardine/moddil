@@ -17,6 +17,8 @@ pub struct Finished {
     /// Whether the span it began in is not of its trace (`obs.trace.1`): the first span here of
     /// a trace begun for it (`traced`) or come from another process (`span_in`).
     pub detached: bool,
+    /// Whether its body failed: was left with an error (`obs.span.6`).
+    pub failed: bool,
 }
 
 /// Whether two spans are of one trace, or both of none.
@@ -158,6 +160,10 @@ impl Tracer for Collector {
     }
 
     fn end(&self, span: &Span) {
+        self.ended(span, false);
+    }
+
+    fn ended(&self, span: &Span, failed: bool) {
         let now = elapsed();
         self.lock();
         unsafe("the lock is held, so no other task reaches the spans") {
@@ -178,7 +184,7 @@ impl Tracer for Collector {
                     detached = true;
                 }
             }
-            (*self.done.get()).push(Finished { span: span.clone(), began, took: now - began, detached });
+            (*self.done.get()).push(Finished { span: span.clone(), began, took: now - began, detached, failed });
         }
         self.unlock();
     }

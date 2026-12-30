@@ -1,0 +1,7 @@
+[mod]
+name = "log-events"
+edition = "2027"
+capabilities = ["unsafe"]
+
+[config]
+LOG_LEVEL = 1

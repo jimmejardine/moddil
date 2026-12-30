@@ -10,7 +10,7 @@ use trace::{Collector, Finished};
 
 /// A span that ended, as a collector would keep it.
 fn ended(id: int, parent: Option<int>, trace: Option<(int, int)>, name: &str, fields: Vec<(String, Field)>, began: int, took: int) -> Finished {
-    Finished { span: Span { trace, id, parent, task: 1, name: name.to_string(), fields }, began: Duration::millis(began), took: Duration::millis(took), detached: false }
+    Finished { span: Span { trace, id, parent, task: 1, name: name.to_string(), fields }, began: Duration::millis(began), took: Duration::millis(took), detached: false, failed: false }
 }
 
 fn resource() -> Resource {
