@@ -716,10 +716,7 @@ impl Builder<'_> {
                     let ty = self.cfg.local_ty(t);
                     self.drop_place(Place::local(t), &ty, false);
                 }
-                ScopeItem::Defer(body) => {
-                    let t = self.temp(Ty::Unit);
-                    self.eval_into(t, body);
-                }
+                ScopeItem::Defer(body) => self.run_defer(body),
                 ScopeItem::ErrDefer(body) if error => self.run_errdefer(body),
                 ScopeItem::ErrDefer(_) => {}
                 ScopeItem::AllocPop => self.alloc_pop(),
@@ -1126,10 +1123,7 @@ impl Builder<'_> {
                     let glue = self.glue_only == Some(l);
                     self.drop_place(Place::local(l), &ty, glue);
                 }
-                ScopeItem::Defer(body) => {
-                    let t = self.temp(Ty::Unit);
-                    self.eval_into(t, body);
-                }
+                ScopeItem::Defer(body) => self.run_defer(body),
                 // The function a closure `escape`s to returns, not fails: its own `errdefer`s
                 // do not run (`expr.escape.1`).
                 ScopeItem::ErrDefer(body) => match self.cfg.escape() {

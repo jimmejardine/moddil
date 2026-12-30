@@ -34,6 +34,11 @@ pub(super) enum Target {
     },
     /// Suppressed: an `errdefer` block's own errors end it, and are dropped.
     Suppress { join: BlockId, depth: usize },
+    /// Nowhere: the code is a `defer` block's, which cannot fail (`stmt.defer.1`, E0501), so
+    /// a raise there is in code control never reaches (after a `catch` whose arms match
+    /// every error). It leaves the block's own scopes only: not the scope the block is run
+    /// for, which would run the block again.
+    Defer { depth: usize },
 }
 
 /// What happens to the error of a call a `?` or `?!` is around.
@@ -84,6 +89,11 @@ impl Builder<'_> {
                 self.cfg
                     .assign(err, Rvalue::Use(Operand::Move(Place::local(e))));
                 self.cfg.terminate(Terminator::Goto(dispatch));
+            }
+            Target::Defer { depth } => {
+                self.leave_scopes_as(depth, true);
+                self.cfg
+                    .terminate(Terminator::Fail(Operand::Move(Place::local(e))));
             }
             Target::Suppress { join, depth } => {
                 self.leave_scopes_as(depth, true);
@@ -352,6 +362,16 @@ impl Builder<'_> {
         // No arm matched: the error keeps propagating.
         self.raise(Operand::Move(place), &set);
         self.cfg.continue_in(join);
+    }
+
+    /// A `defer` block's body, run where its scope is left.
+    pub(super) fn run_defer(&mut self, body: ExprId) {
+        self.targets.push(Target::Defer {
+            depth: self.scopes.depth(),
+        });
+        let t = self.temp(Ty::Unit);
+        self.eval_into(t, body);
+        self.targets.pop();
     }
 
     /// An `errdefer` block's body, run while its scope is left with an error: its own errors

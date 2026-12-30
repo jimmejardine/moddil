@@ -39,3 +39,43 @@ test "defer runs on break and continue" {
     }
     runs  // => 3
 }
+
+struct Shut;
+
+fn shut(n: int) -> int with fail(Shut) {
+    if n > 1 { fail(Shut) }
+    n
+}
+
+// A `defer` block handles what it calls: an error caught there goes no further.
+fn closing(n: int) -> int {
+    let mut log = 0;
+    {
+        defer {
+            log += try { shut(n)? } catch {
+                _ => 7,
+            };
+        }
+        log = 10;
+    }
+    log
+}
+
+test "a defer block catches the errors of what it calls" {
+    closing(1)  // => 11
+    ;
+    closing(2)  // => 17
+    ;
+    let mut seen = 0;
+    let in_closure = |n: int| {
+        defer {
+            seen += try { shut(n)? } catch {
+                Shut(_) => 5,
+            };
+        }
+        n
+    };
+    in_closure(1) + in_closure(3)  // => 4
+    ;
+    seen  // => 6
+}

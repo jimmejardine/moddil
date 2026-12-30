@@ -366,10 +366,6 @@ padding).
 - `cargo clippy --target aarch64-apple-darwin -p moddil-os` fails on dead code (`len`, `ptr`,
   `open`).
 
-**P139. A `try` in a `defer` in a closure overflows the compiler's stack** (`crates/sema` or
-`crates/mir`; S). `moddil check` of a closure holding
-`defer { try { f()? } catch { _ => 0 }; }` does not return; the same in a function is fine.
-
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
 target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
