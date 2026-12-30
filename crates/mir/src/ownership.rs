@@ -787,7 +787,8 @@ impl<'a> Checker<'a> {
 
     /// Whether statement `s` of block `b`, a borrow into `dest`, is the one a check that a
     /// value is still of its refinement reads it through (`refine.base.2`), after a call that
-    /// may have changed it. The check is the compiler's own, made before the program goes on:
+    /// may have changed it, or the one a mark's predicate does, where the value was found to
+    /// be of it. The check is the compiler's own, made before the program goes on:
     /// it does not conflict with a borrow the call gave back (`v.get()`'s `&mut` of part of
     /// `*v`, an item a lender lent).
     fn is_kept_check(&self, b: usize, s: usize, dest: &Place) -> bool {
@@ -795,9 +796,11 @@ impl<'a> Checker<'a> {
         let Terminator::Call { callee, args, .. } = &block.terminator else {
             return false;
         };
-        s + 1 == block.statements.len()
+        let kept = s + 1 == block.statements.len()
             && self.items.prelude_fn("__inherited") == Some(callee.func())
-            && matches!(args.as_slice(), [Operand::Move(p)] if p == dest)
+            && matches!(args.as_slice(), [Operand::Move(p)] if p == dest);
+        // A mark's predicate reads it the same way (`crate::marks`).
+        kept || self.body.mark_borrow(b) == Some(s)
     }
 
     fn step(
@@ -882,7 +885,9 @@ impl<'a> Checker<'a> {
                 }
                 self.define(dest, flowing, h, m);
             }
-            Statement::Assert { cond, .. } | Statement::Suppressed(cond) => {
+            Statement::Assert { cond, .. }
+            | Statement::Assume { cond, .. }
+            | Statement::Suppressed(cond) => {
                 self.operand(at, span, cond, h, m, check);
             }
             Statement::Observe { value, .. } => self.operand(at, span, value, h, m, check),
@@ -1538,7 +1543,9 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
                     uses.push(dest.local);
                 }
             }
-            Statement::Assert { cond, .. } | Statement::Suppressed(cond) => op(cond, &mut uses),
+            Statement::Assert { cond, .. }
+            | Statement::Assume { cond, .. }
+            | Statement::Suppressed(cond) => op(cond, &mut uses),
             Statement::Observe { value, .. } => op(value, &mut uses),
             Statement::AllocTaint { from, .. } => uses.push(*from),
             Statement::Read(p) => uses.push(p.local),

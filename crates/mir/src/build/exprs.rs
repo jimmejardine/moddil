@@ -1845,6 +1845,8 @@ impl Builder<'_> {
             .subst(callee.args());
         let fails = self.solver.deep(&fails);
         let edge = self.error_edge(e, &fails);
+        // With an error edge, the call's place is given a value of the function's result.
+        let made = edge.is_some().then(|| self.made(&callee)).flatten();
         // A `scope` whose call is not marked is not isolated, the checker found
         // (`task.isolate.1`): the call says so itself, whatever gave `isolate` its value.
         let mut args = args;
@@ -1879,9 +1881,94 @@ impl Builder<'_> {
             self.on_error_block(err, action);
             self.cfg.continue_in(target);
         }
+        // Where a refinement's `new` gives a value, its predicate held of it.
+        if let Some(ty) = made {
+            self.mark(&ty, dest_taint, range);
+        }
         if let Some((ty, borrows)) = inherited {
             self.kept(&ty, borrows, range);
         }
+    }
+
+    /// The refinement a call of `callee` makes a value of, where it gives one: its `new`
+    /// (`refine.new.1`), or `Refined::refine`, which is that (`refine.trait.1`).
+    fn made(&mut self, callee: &Callee) -> Option<Ty> {
+        let items = self.items;
+        match callee {
+            Callee::Fn { func, args } => {
+                let sig = &items.fns[*func as usize];
+                matches!(sig.refine, Some((_, true))).then(|| sig.ret.subst(args))
+            }
+            Callee::Trait { func, args } => {
+                let refined = items.lang(Lang::Refined)?;
+                let sig = &items.fns[*func as usize];
+                let is_refine =
+                    sig.name == "refine" && items.traits[refined as usize].methods.contains(func);
+                let this = args.first().filter(|_| is_refine)?;
+                Some(self.solver.deep(this))
+            }
+        }
+    }
+
+    /// Marks the value at `place` as one the predicate of `ty` holds of (`crate::marks`),
+    /// where the body has just seen that it does: a borrow of the place, a call of the
+    /// predicate for the mark alone, and an `Assume` of what it gives. `ty` is a refinement,
+    /// or a type parameter that is one in every instance (`T: Refined`); of any other type
+    /// nothing is marked.
+    pub(super) fn mark(&mut self, ty: &Ty, place: Place, range: TextRange) {
+        // None in cleanup code (a `defer`'s body as unwinding runs it): no check is removed
+        // there, and a call there would need its own way to unwind.
+        if self.cfg.cleanup {
+            return;
+        }
+        let items = self.items;
+        let callee = match ty {
+            Ty::Refined(k, _, args) => {
+                let Some(r) = items.types[*k as usize].refinement.as_ref() else {
+                    return;
+                };
+                Callee::Fn {
+                    func: r.check,
+                    args: args.to_vec(),
+                }
+            }
+            Ty::Param(..) => {
+                let keeps = items.lang(Lang::Refined).and_then(|t| {
+                    (items.traits[t as usize].methods.iter())
+                        .copied()
+                        .find(|&m| items.fns[m as usize].name == "__keeps")
+                });
+                let Some(func) = keeps else {
+                    return;
+                };
+                Callee::Trait {
+                    func,
+                    args: vec![ty.clone()],
+                }
+            }
+            _ => return,
+        };
+        let r = self.temp(Ty::reference(false, ty.clone()));
+        self.cfg.assign(r, Rvalue::Ref(false, place));
+        let ok = self.temp(Ty::Bool);
+        let target = self.cfg.new_block();
+        self.cfg.terminate_into(
+            Terminator::Call {
+                name: fn_name(items, callee.func()),
+                callee,
+                args: vec![Operand::Move(Place::local(r))],
+                dest: Place::local(ok),
+                target,
+                on_error: None,
+                range,
+            },
+            target,
+        );
+        self.cfg.push(Statement::Assume {
+            cond: Operand::Copy(Place::local(ok)),
+            ty: ty.clone(),
+            range,
+        });
     }
 
     /// What a call of `callee` may leave that is not of its type (`refine.base.2`): `Self`,
@@ -1949,12 +2036,14 @@ impl Builder<'_> {
     }
 
     /// Traps unless each of `borrows` points to a value of `ty` (`refine.base.2`): the
-    /// prelude's `__inherited` of it, which is its predicate if it is a refinement.
+    /// prelude's `__inherited` of it, which is its predicate if it is a refinement. What
+    /// passes is marked as of the refinement ([`Builder::mark`]).
     fn kept(&mut self, ty: &Ty, places: Vec<Place>, range: TextRange) {
         let Some(func) = self.items.prelude_fn("__inherited") else {
             return;
         };
         for place in places {
+            let checked = place.clone();
             let r = self.temp(Ty::reference(false, ty.clone()));
             self.cfg.assign(r, Rvalue::Ref(false, place));
             let ok = self.temp(Ty::Bool);
@@ -1975,6 +2064,14 @@ impl Builder<'_> {
                 range,
                 parts: Vec::new(),
             });
+            // Past the check, the predicate of the refinement holds of it, and that of each
+            // refinement it is of: the check asked them all. (Not where the type is a type
+            // parameter, which need not be a refinement.)
+            let mut of = ty.clone();
+            while matches!(of, Ty::Refined(..)) {
+                self.mark(&of, checked.clone(), range);
+                of = self.items.base(&of);
+            }
         }
     }
 

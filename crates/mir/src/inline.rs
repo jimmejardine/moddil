@@ -39,7 +39,9 @@
 //!   The place is a local's or a part of one by fields, or what a borrow in a local whose
 //!   address is not taken points to and a part of that by fields: where it is does not
 //!   change while the callee's code runs. So an iterator in a local that only its `next`
-//!   borrowed is a local whose address nothing takes.
+//!   borrowed is a local whose address nothing takes. A place of a refined type is so given
+//!   to a callee that takes a borrow of its base, as a refinement's predicate does
+//!   (`crate::marks`).
 
 use moddil_sema::{Item, ItemTree, Ty};
 
@@ -108,7 +110,9 @@ pub(crate) fn small(body: &Body) -> bool {
                 }
                 Statement::Assert { parts, .. } => parts.is_empty(),
                 Statement::Read(_) | Statement::StorageDead(_) | Statement::Destructure(_) => true,
-                Statement::Suppressed(_)
+                // (A mark is taken out before a body is asked whether it is small.)
+                Statement::Assume { .. }
+                | Statement::Suppressed(_)
                 | Statement::Trace { .. }
                 | Statement::Observe { .. }
                 | Statement::AllocTaint { .. } => false,
@@ -320,7 +324,7 @@ fn put_in(
                     && names[l.index()] == Named::In(b, 2) =>
             {
                 borrowed(body, b, l, taken)
-                    .filter(|(_, place)| pointee(ty) == Some(&body.place_ty(items, place)))
+                    .filter(|(_, place)| points_to(items, ty, body.place_ty(items, place)))
             }
             _ => None,
         };
@@ -460,6 +464,21 @@ fn pointee(ty: &Ty) -> Option<&Ty> {
     }
 }
 
+/// Whether a borrow of type `ty` may be one of a place of type `of`: it points to that type,
+/// or to what that is a refinement of, a refined value being its base's as it is
+/// (`refine.base.1`; a refinement's predicate is given a borrow of its base).
+fn points_to(items: &ItemTree, ty: &Ty, mut of: Ty) -> bool {
+    loop {
+        if pointee(ty) == Some(&of) {
+            return true;
+        }
+        if !matches!(of, Ty::Refined(..)) {
+            return false;
+        }
+        of = items.base(&of);
+    }
+}
+
 /// The statement of block `b` that makes the borrow in local `l`, which the block names in
 /// that statement and its call alone, with the place borrowed, if what the place is does not
 /// change before the block ends and while a callee's code runs: a local or a part of one by
@@ -575,7 +594,9 @@ fn each_place_mut(
                 place(&mut part.value, false);
             }
         }
-        Statement::Suppressed(o) | Statement::Observe { value: o, .. } => read(o, place),
+        Statement::Suppressed(o)
+        | Statement::Observe { value: o, .. }
+        | Statement::Assume { cond: o, .. } => read(o, place),
         Statement::Trace { note, .. } => note.iter_mut().for_each(|o| read(o, place)),
         Statement::Read(p) | Statement::Destructure(p) | Statement::AllocTaint { place: p, .. } => {
             place(p, false);

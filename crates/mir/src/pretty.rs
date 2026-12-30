@@ -132,6 +132,9 @@ impl fmt::Display for Statement {
                 };
                 write!(f, "assert({not}{cond:?}, {trap}) @ {range:?}{shown};")
             }
+            Statement::Assume { cond, ty, range } => {
+                write!(f, "assume({cond:?}, of {ty:?}) @ {range:?};")
+            }
             Statement::Read(p) => write!(f, "read({p:?});"),
             Statement::Destructure(p) => write!(f, "destructure({p:?});"),
             Statement::StorageDead(l) => write!(f, "StorageDead({l:?});"),

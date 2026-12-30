@@ -2216,3 +2216,216 @@ fn main() {
     }
     assert_eq!(checks_ensured(text), "");
 }
+
+/// What the tests of marks (`crate::marks`) are of: a refinement's `new`, a function of its
+/// base's trait that makes one and one that changes one, a pattern of it, a refinement of a
+/// refinement, and predicates the pass does not read.
+const MARKED: &str = "type Index = int where 0 <= self && self < 10;
+type NonZero = int where self != 0;
+type Percent = int where 0 <= self && self <= 100;
+type Pos = int where self > 0;
+type Big = Pos where self > 100;
+type Even = int where self % 2 == 0;
+type Small = u8 where self < 10;
+trait Step { fn start() -> Self; fn bump(&mut self, by: int); fn twice(self) -> Self; }
+impl Step for int {
+    fn start() -> int { 4 }
+    fn bump(&mut self, by: int) { *self = *self +% by; }
+    fn twice(self) -> int { self *% 2 }
+}
+fn set(p: &mut int, v: int) { *p = v; }
+fn broken(v: int) -> Index { let mut i: Index = 0; set(&mut i, v); i }
+fn at(a: &[int; 10], n: int) -> int with fail(RefinementError) { let i = Index::new(n)?; a[i] }
+fn remainder(n: int, d: int) -> int with fail(RefinementError) { let by = NonZero::new(d)?; n % by }
+fn together(a: int, b: int) -> int with fail(RefinementError) {
+    let p = Percent::new(a)?;
+    let q = Percent::new(b)?;
+    p + q
+}
+fn matched(a: &[int; 10], n: int) -> int { match n { i: Index => a[i], _ => 0 } }
+fn started(a: &[int; 10]) -> int { let i: Index = Index::start(); a[i] }
+fn stepped(a: &[int; 10], n: int) -> int with fail(RefinementError) {
+    let mut i = Index::new(n)?;
+    i.bump(1);
+    a[i]
+}
+fn doubled(n: int) -> int with fail(RefinementError) {
+    let b = Big::new(Pos::new(n)?)?;
+    let c: Big = b.twice();
+    let d: Pos = c;
+    1000 / d
+}
+fn written(a: &[int; 10], n: int, v: int) -> int with fail(RefinementError) {
+    let mut i = Index::new(n)?;
+    let base: &mut int = &mut i;
+    *base = v;
+    a[i]
+}
+fn changed(a: &[int; 10], n: int, v: int) -> int with fail(RefinementError) {
+    let mut i = Index::new(n)?;
+    set(&mut i, v);
+    a[i]
+}
+fn given(a: &[int; 10], i: Index) -> int { a[i] }
+fn returned(a: &[int; 10], v: int) -> int { let i = broken(v); a[i] }
+fn even(a: &[int; 10], n: int) -> int with fail(RefinementError) { let i = Even::new(n)?; a[i] }
+fn small(n: u8) -> u8 with fail(RefinementError) { let s = Small::new(n)?; s + 250 }
+fn main() -> int {
+    let a = [0; 10];
+    let n = at(&a, 1) ?! \"\" +% remainder(7, 2) ?! \"\" +% together(1, 2) ?! \"\";
+    let m = matched(&a, 3) +% started(&a) +% stepped(&a, 1) ?! \"\" +% doubled(200) ?! \"\";
+    let k = written(&a, 1, 2) ?! \"\" +% changed(&a, 1, 2) ?! \"\" +% given(&a, 3);
+    let s = small(1) ?! \"\";
+    n +% m +% k +% returned(&a, 1) +% even(&a, 2) ?! \"\" +% s.to::<int>() ?! \"\"
+}";
+
+/// A mark is where the builder saw a value found to be of its refinement (`crate::marks`):
+/// past the call of `new` that gave it, past the check of what a function of its base's trait
+/// made or changed (one for each refinement it is of), and where a pattern of it matched. The
+/// bodies every instance shares, with each mark's borrow, call and `Assume`.
+#[test]
+fn a_mark_is_made_where_a_value_is_found_to_be_of_its_refinement() {
+    let text = "type Pos = int where self > 0;
+type Big = Pos where self > 100;
+trait Step { fn twice(self) -> Self; }
+impl Step for int { fn twice(self) -> int { self *% 2 } }
+fn made(n: int) -> Pos with fail(RefinementError) { Pos::new(n)? }
+fn kept(b: Big) -> Big { b.twice() }
+fn matched(n: int) -> int { match n { p: Pos => p +% 0, _ => 0 } }
+fn generic<T: Refined>(v: T::Base) -> T with fail(RefinementError) { T::refine(v)? }";
+    insta::assert_snapshot!(dump(text));
+}
+
+/// No mark is between a write of the base's value into a refined place and the check of it
+/// (`refine.base.2`): each `Assume` of a body comes after the `Assert` of its block, if the
+/// block has one, and none is in cleanup code. And a mark's borrow does not take its place's
+/// address: the place is a local a back end may keep in a register, as it was.
+#[test]
+fn a_mark_follows_the_check_and_takes_no_address() {
+    let db = Database::default();
+    let program = checked(&db, MARKED);
+    let items = moddil_sema::item_tree(&db, program);
+    let mut marks = 0;
+    for owner in moddil_sema::owners(&db, program) {
+        let Item::Fn(f) = owner.item(&db) else {
+            continue;
+        };
+        if items.fns[f as usize].src != Src::File(0) {
+            continue;
+        }
+        let body = mir_for(&db, owner, moddil_syntax::target::Target::host())
+            .as_ref()
+            .expect("no errors");
+        let taken = body.address_taken();
+        for (b, block) in body.blocks.iter().enumerate() {
+            let is_mark = |s: &Statement| matches!(s, Statement::Assume { .. });
+            let asked = (block.statements.iter()).position(|s| {
+                matches!(
+                    s,
+                    Statement::Assert {
+                        trap: TrapClass::Refinement,
+                        ..
+                    }
+                )
+            });
+            if let Some(mark) = block.statements.iter().position(is_mark) {
+                marks += 1;
+                assert!(!block.cleanup, "{}: a mark in cleanup code", body.name);
+                assert!(asked.is_none_or(|a| a < mark), "{}: bb{b}", body.name);
+            }
+            if let Some(k) = body.mark_borrow(b) {
+                let Statement::Assign(_, Rvalue::Ref(_, of)) = &block.statements[k] else {
+                    unreachable!("a borrow");
+                };
+                // (The others' places are borrowed by more than a mark: by the program's
+                // own code, or for the check of what its base's function left.)
+                let only = ["at", "remainder", "together", "matched"];
+                if only.contains(&body.name.as_str()) {
+                    assert!(!taken[of.local.index()], "{}: {of:?}", body.name);
+                }
+            }
+        }
+    }
+    assert!(marks >= 10, "{marks} marks");
+}
+
+/// A mark makes no code: an instance's body has no `Assume`, no call of a refinement's
+/// predicate for one, and none of the predicate's code where control reaches. (Where the
+/// proven checks are kept to be checked, the marks the pass read are each an `Assert`, with
+/// the predicate's code before it.)
+#[test]
+fn a_mark_makes_no_code() {
+    let db = Database::default();
+    let program = checked(&db, MARKED);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let items = mono.items();
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    for (code, _) in reached.instances.iter() {
+        let Code::Item(i) = code else { continue };
+        let Item::Fn(f) = i.item else { continue };
+        if items.fns[f as usize].src != Src::File(0) {
+            continue;
+        }
+        let body = mono.code(code).expect("no errors");
+        // The blocks control reaches.
+        let mut seen = vec![false; body.blocks.len()];
+        let mut todo = vec![0];
+        while let Some(b) = todo.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                todo.extend(
+                    body.blocks[b]
+                        .terminator
+                        .successors()
+                        .iter()
+                        .map(|s| s.index()),
+                );
+            }
+        }
+        let put_in = body.inlined_at();
+        for (b, block) in body.blocks.iter().enumerate() {
+            assert!(
+                !block
+                    .statements
+                    .iter()
+                    .any(|s| matches!(s, Statement::Assume { .. })),
+                "{}: a mark is left",
+                body.name
+            );
+            if !seen[b] || verifying() {
+                continue;
+            }
+            let predicate = |name: &str| name == "check" || name == "holds_ref";
+            assert!(
+                !matches!(&block.terminator, Terminator::Call { name, .. } if predicate(name)),
+                "{}: a predicate is called",
+                body.name
+            );
+            // (But where it is asked of what the base's function left: `refine.base.2`.)
+            let asks = ["started", "stepped", "doubled"].contains(&body.name.as_str());
+            let within = put_in[b].map(|k| body.inlined[k as usize].name.as_str());
+            assert!(
+                asks || !within.is_some_and(predicate),
+                "{}: bb{b} is a predicate's code",
+                body.name
+            );
+        }
+    }
+}
+
+/// The checks a refinement's predicate proves where a value was found to be of it
+/// (`crate::marks`), each named with the refinement: an index below a fixed length, a divisor
+/// that is not zero, a sum within a range, and those after a pattern, a function of the base's
+/// trait and a refinement of a refinement.
+#[test]
+fn the_checks_a_refinement_s_predicate_proves_are_named_with_it() {
+    insta::assert_snapshot!(checks_ensured(MARKED));
+}
+
+/// What a mark does not prove is kept (`crate::marks`): the functions of [`MARKED`] with the
+/// checks left in each. A value written through a borrow of its base or changed by a callee,
+/// a parameter and a call's result of the type, and a predicate the pass does not read (a
+/// remainder, another number type) keep their checks.
+#[test]
+fn what_a_refinement_s_predicate_does_not_prove_is_kept() {
+    insta::assert_snapshot!(checks_left(MARKED));
+}

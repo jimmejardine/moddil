@@ -571,6 +571,14 @@ impl<'a> Machine<'a> {
                 let v = self.stack.shown(self.stack.operand(value));
                 observer(self.stack.body().src.file().unwrap_or(0), *range, v);
             }
+            // A mark runs nothing: its call was not run (`Machine::terminator`). Where the
+            // proven checks are kept to be checked, it is one of them.
+            Statement::Assume { cond, range, .. } => {
+                if moddil_mir::verifying() && self.stack.operand(cond) != Value::Bool(true) {
+                    let trap = self.trap(TrapClass::Proven, Some(*range), Vec::new());
+                    return Some(Stop::Trap(trap));
+                }
+            }
             Statement::Read(_)
             | Statement::StorageDead(_)
             | Statement::AllocTaint { .. }
@@ -599,6 +607,12 @@ impl<'a> Machine<'a> {
                 range,
                 ..
             } => {
+                // A mark's call is made for the mark alone, which runs nothing
+                // (`moddil_mir`: marks).
+                if !moddil_mir::verifying() && self.stack.body().mark_reads(dest, *target) {
+                    self.stack.goto(target.index());
+                    return None;
+                }
                 if self.stack.depth() >= MAX_DEPTH {
                     let trap = self.trap(TrapClass::StackOverflow, Some(*range), Vec::new());
                     return Some(Err(Stop::Trap(trap)));

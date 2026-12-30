@@ -127,6 +127,12 @@ pub enum Rule {
     /// it returns, and leaves them from the last alone, or for a call put in inside it: so
     /// what counts the call in the first takes it off in the last.
     Inlined,
+    /// A mark (`Statement::Assume`, `crate::marks`) reads a `bool` local that is the result
+    /// of the one call that ends the block before it and nothing else writes: a call of a
+    /// refinement's predicate (its `check`, or `Refined::__keeps`) that cannot fail, given
+    /// one borrow the block makes. It is not in cleanup code. An instance
+    /// ([`Phase::Instance`]) has none: each is taken out, or is an `Assert` there.
+    Mark,
 }
 
 /// A broken invariant of a body.
@@ -812,6 +818,11 @@ impl Validator<'_> {
                     }
                 }
             }
+            Statement::Assume { cond, ty, .. } => {
+                self.expect(cond, &Ty::Bool, "a mark's condition");
+                self.ty(ty, "a mark's refinement");
+                self.mark(cond);
+            }
             Statement::Read(p) | Statement::Destructure(p) => {
                 self.place(p);
             }
@@ -830,6 +841,98 @@ impl Validator<'_> {
                 self.place(place);
                 self.local(*from);
             }
+        }
+    }
+
+    /// A mark that reads `cond` ([`Rule::Mark`]), in the block being checked.
+    fn mark(&mut self, cond: &Operand) {
+        let body = self.body;
+        if self.phase == Phase::Instance {
+            self.fail(Rule::Mark, "a mark is left in an instance");
+            return;
+        }
+        if self.cleanup {
+            self.fail(Rule::Mark, "a mark in cleanup code");
+        }
+        let Operand::Copy(read) = cond else {
+            self.fail(
+                Rule::Mark,
+                "a mark moves its condition, or reads a constant",
+            );
+            return;
+        };
+        let here = self.at.0.map(|b| b.index());
+        let calls: Vec<usize> = (0..body.blocks.len())
+            .filter(|&b| {
+                body.mark_call(b)
+                    && matches!(&body.blocks[b].terminator,
+                        Terminator::Call { dest, target, .. }
+                            if dest == read && Some(target.index()) == here)
+            })
+            .collect();
+        let [call] = calls[..] else {
+            self.fail(
+                Rule::Mark,
+                format!(
+                    "{} calls that end the block before a mark give its condition",
+                    calls.len()
+                ),
+            );
+            return;
+        };
+        let written = body.blocks.iter().enumerate().any(|(b, block)| {
+            let assigned = (block.statements.iter())
+                .any(|s| matches!(s, Statement::Assign(to, _) if to.local == read.local));
+            let given = match &block.terminator {
+                Terminator::Call { dest, on_error, .. } => {
+                    (b != call && dest.local == read.local)
+                        || matches!(on_error, Some((error, _)) if error.local == read.local)
+                }
+                _ => false,
+            };
+            assigned || given
+        });
+        if written {
+            self.fail(
+                Rule::Mark,
+                "a mark's condition is written by more than its call",
+            );
+        }
+        let Terminator::Call {
+            callee, on_error, ..
+        } = &body.blocks[call].terminator
+        else {
+            return;
+        };
+        let Some(sig) = self.items.fns.get(callee.func() as usize) else {
+            return;
+        };
+        let predicate = match callee {
+            moddil_sema::Callee::Fn { .. } => {
+                matches!(sig.refine, Some((_, false))) && sig.name != "holds"
+            }
+            moddil_sema::Callee::Trait { func, .. } => {
+                sig.name == "__keeps"
+                    && self
+                        .items
+                        .lang(moddil_sema::Lang::Refined)
+                        .is_some_and(|t| self.items.traits[t as usize].methods.contains(func))
+            }
+        };
+        if !predicate {
+            self.fail(
+                Rule::Mark,
+                format!(
+                    "a mark's call is of `{}`, no refinement's predicate",
+                    sig.name
+                ),
+            );
+        }
+        if on_error.is_some() || body.mark_borrow(call).is_none() {
+            self.fail(
+                Rule::Mark,
+                "a mark's call can fail, or is not given one borrow its block makes",
+            );
         }
     }
 

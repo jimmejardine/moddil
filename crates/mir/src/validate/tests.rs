@@ -31,6 +31,8 @@ fn apart(a: [G; 2]) -> int { let [x, y] = a; x.n + y.n }
 fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {
     select { x = a.recv() => x.unwrap_or(0), _ = b.send(1)? => 2 }
 }
+type Small = int where self < 10;
+fn small(n: int) -> int with fail(RefinementError) { let s = Small::new(n)?; s }
 ";
 
 /// The program of [`TEXT`], and its function `name`.
@@ -668,4 +670,84 @@ fn the_scopes_are_a_tree_and_a_local_is_declared_in_one() {
         b.scopes[last].span.end = b.scopes[0].span.end + 1;
     });
     assert_eq!(rules, [Rule::Scopes]);
+}
+
+/// The `bool` local the mark of `body` reads, and the block the mark is in.
+fn mark(body: &Body) -> (Local, usize) {
+    (body.blocks.iter().enumerate())
+        .find_map(|(b, block)| {
+            block.statements.iter().find_map(|s| match s {
+                Statement::Assume {
+                    cond: Operand::Copy(p),
+                    ..
+                } => Some((p.local, b)),
+                _ => None,
+            })
+        })
+        .expect("a mark")
+}
+
+#[test]
+fn a_mark_reads_the_result_of_a_refinements_predicate() {
+    // One that reads a constant: no call gives its condition.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let s = Statement::Assume {
+            cond: Operand::Const(Const::Bool(true)),
+            ty: Ty::Int,
+            range: TextRange::default(),
+        };
+        push(b, s);
+    });
+    assert_eq!(rules, [Rule::Mark]);
+    // One whose condition something else writes too.
+    let rules = broken("small", Phase::ForTarget, |b| {
+        let (cond, _) = mark(b);
+        let s = Statement::Assign(
+            Place::local(cond),
+            Rvalue::Use(Operand::Const(Const::Bool(true))),
+        );
+        push(b, s);
+    });
+    assert_eq!(rules, [Rule::Mark]);
+    // One whose call is of a function that is no refinement's predicate.
+    let rules = broken("small", Phase::ForTarget, |b| {
+        let (cond, _) = mark(b);
+        let new = (b.blocks.iter())
+            .find_map(|block| match &block.terminator {
+                Terminator::Call { callee, name, .. } if name == "new" => Some(callee.clone()),
+                _ => None,
+            })
+            .expect("the call of `new`");
+        let of_mark = (b.blocks.iter_mut())
+            .find_map(|block| match &mut block.terminator {
+                Terminator::Call { callee, dest, .. } if *dest == Place::local(cond) => {
+                    Some(callee)
+                }
+                _ => None,
+            })
+            .expect("the mark's call");
+        *of_mark = new;
+    });
+    assert!(rules.contains(&Rule::Mark), "{rules:?}");
+    // One in a block its call does not return to.
+    let rules = broken("small", Phase::ForTarget, |b| {
+        let (_, at) = mark(b);
+        let block = &mut b.blocks[at];
+        let k = (block.statements.iter())
+            .position(|s| matches!(s, Statement::Assume { .. }))
+            .expect("the mark");
+        let s = block.statements.remove(k);
+        block.spans.remove(k);
+        block.nodes.remove(k);
+        push(b, s);
+    });
+    assert_eq!(rules, [Rule::Mark]);
+    // An instance has none left.
+    let db = Database::default();
+    let (program, owner) = function(&db, "small");
+    let body = mir_for(&db, owner, Target::host())
+        .clone()
+        .expect("no errors");
+    let found = validate(&db, program, &body, Phase::Instance).expect_err("a mark is left");
+    assert!(found.iter().all(|v| v.rule == Rule::Mark), "{found:?}");
 }

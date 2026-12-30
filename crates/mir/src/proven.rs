@@ -39,6 +39,15 @@
 //! A call left a call gives what its function ensures ([`ensured`]): each `ensures` the callee
 //! checks before it returns, read from its body, is a fact where the call returns.
 //!
+//! A mark gives a refinement's predicate ([`crate::marks`]): where the builder saw a value
+//! found to be of its refinement (its `new`'s result, a check of it passed, a pattern of it
+//! matched), the predicate's code is in the body, and the `Assume` after it says its result
+//! is true. So `Index::new(n)?` is known to be within `Index`'s bounds where it indexes an
+//! array. A value of a refined type is followed as the `int` its base is, and nothing is
+//! taken to hold of it for its type: a place of a refined type may hold what its predicate
+//! does not hold of. The predicate's `bool` is handed on by the code put in for it, so a
+//! `bool` copied says what the one it is a copy of does, of the facts `x != c` too.
+//!
 //! The same facts, asked whether they refute a check's condition, find the checks that cannot
 //! pass ([`certain`]): a pass of its own over the body every instance shares, which reports
 //! them as errors and removes nothing. What it adds here is behind [`Pass::asks`] and its own
@@ -213,8 +222,8 @@ pub(crate) fn left(mono: &Mono<'_>, body: &Body) -> Vec<Left> {
     left
 }
 
-/// A check the pass removes from a body because of what a function it calls ensures
-/// ([`Mono::checks_ensured`]).
+/// A check the pass removes from a body because of what a function it calls ensures, or of a
+/// refinement's predicate where a value was found to be of it ([`Mono::checks_ensured`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ensured {
     /// What would fail if it did.
@@ -223,37 +232,66 @@ pub struct Ensured {
     pub range: moddil_syntax::TextRange,
     /// The callee it is from, if its code was put into the body (`crate::inline`).
     pub within: Option<String>,
-    /// The clauses without which it is not proven, each as `` `ensures result >= 0` of
-    /// `abs` ``: none if any one of several proves it.
+    /// The clauses and the predicates without which it is not proven, each as `` `ensures
+    /// result >= 0` of `abs` `` or `` `where self < 10` of `Index` ``: none if any one of
+    /// several proves it.
     pub by: Vec<String>,
+    /// Whether it needs a refinement's predicate: what the functions called ensure does not
+    /// prove it alone.
+    pub marked: bool,
 }
 
 /// How many clauses of a body's callees are each tried without, to say what it proves.
 const CLAUSES: usize = 32;
 
+/// What is tried without, to say what it proves: a clause of a callee, by its function and
+/// its index among that one's, or a mark, by its block and index.
+#[derive(Clone, Copy)]
+enum Without {
+    Clause(u32, usize),
+    Mark(usize, usize),
+}
+
 /// The checks of `body`, an instance's before any is removed, that are proven only with what
-/// the functions it calls ensure ([`ensured`]), in the order of its blocks, each with the
-/// clauses it needs.
+/// the functions it calls ensure ([`ensured`]) or with a refinement's predicate where a mark
+/// says it holds ([`crate::marks`]), in the order of its blocks, each with the clauses and
+/// the predicates it needs.
 pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
-    let run = |without: Option<(u32, usize)>, none: bool| {
+    let run = |without: Option<Without>, no_clauses: bool, no_marks: bool| {
         let mut pass = Pass::new(mono, body);
-        pass.noted.without = without;
-        pass.noted.none = none;
+        match without {
+            Some(Without::Clause(func, k)) => pass.noted.without = Some((func, k)),
+            Some(Without::Mark(b, at)) => pass.marks.without = Some((b, at)),
+            None => {}
+        }
+        pass.noted.none = no_clauses;
+        pass.marks.none = no_marks;
         let proven: BTreeSet<(usize, usize)> =
             pass.run().into_iter().map(|(b, at, _)| (b, at)).collect();
         (pass, proven)
     };
-    let (mut pass, with) = run(None, false);
-    let used: Vec<(u32, usize)> = pass.noted.used.iter().copied().collect();
+    let (mut pass, with) = run(None, false, false);
+    let clauses = (pass.noted.used.iter()).map(|&(func, k)| Without::Clause(func, k));
+    let marks = (pass.marks.used.iter()).map(|&(b, at)| Without::Mark(b, at));
+    let used: Vec<Without> = clauses.chain(marks).collect();
     if used.is_empty() {
         return Vec::new();
     }
-    let (_, alone) = run(None, true);
+    let (_, alone) = run(None, true, true);
+    // What the clauses prove with no mark read: the rest needs a mark.
+    let unmarked = match (pass.marks.used.is_empty(), pass.noted.used.is_empty()) {
+        (true, _) => with.clone(),
+        (false, true) => alone.clone(),
+        (false, false) => run(None, false, true).1,
+    };
     let mut by: BTreeMap<(usize, usize), Vec<String>> =
         with.difference(&alone).map(|&c| (c, Vec::new())).collect();
-    for &(func, k) in used.iter().take(CLAUSES) {
-        let (_, without) = run(Some((func, k)), false);
-        let name = pass.ensured_name(func, k);
+    for &one in used.iter().take(CLAUSES) {
+        let (_, without) = run(Some(one), false, false);
+        let name = match one {
+            Without::Clause(func, k) => pass.ensured_name(func, k),
+            Without::Mark(b, at) => pass.mark_name(b, at),
+        };
         for check in with.difference(&without) {
             let by = by.entry(*check).or_default();
             if !by.contains(&name) {
@@ -272,13 +310,17 @@ pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
                 range: *range,
                 within: put_in[b].map(|k| body.inlined[k as usize].name.clone()),
                 by,
+                marked: !unmarked.contains(&(b, at)),
             })
         })
         .collect()
 }
 
-/// Whether the checks proven are kept, to be checked as the program runs.
-fn verifying() -> bool {
+/// Whether the checks proven are kept, to be checked as the program runs: a debug build of
+/// the compiler with `MODDIL_VERIFY_ELIDED` set. A mark is then checked too
+/// ([`crate::Statement::Assume`]).
+#[must_use]
+pub fn verifying() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(debug_assertions)
         && *SET.get_or_init(|| std::env::var_os("MODDIL_VERIFY_ELIDED").is_some())
@@ -387,6 +429,8 @@ struct State {
     /// What more holds where a `bool` local is true and where it is false: the local of an
     /// `&&` or an `||`, which a later block branches on.
     flags: BTreeMap<Local, Flag>,
+    /// What more holds where a `bool` local that has a flag is true, of the facts `x != c`.
+    differs: BTreeMap<Local, Vec<(Term, i128)>>,
     /// For a local of the body's own that holds an enum: the variants it may hold, each
     /// with what more holds where it holds that one (of its fields, too). It holds no
     /// other.
@@ -738,6 +782,9 @@ impl State {
                 facts.retain(|&(x, y, _)| !dead(x) && !dead(y));
             }
         }
+        for facts in self.differs.values_mut() {
+            facts.retain(|&(x, _)| !dead(x));
+        }
         for (_, facts) in self.cases.values_mut().flatten() {
             facts.retain(|&(x, y, _)| !dead(x) && !dead(y));
         }
@@ -781,6 +828,13 @@ impl State {
         for (x, y, c) in facts.clone().unwrap_or_default() {
             self.note_le(terms, x, y, c);
         }
+        if value {
+            for fact in self.differs.get(&local).cloned().unwrap_or_default() {
+                if self.not.len() < ROOM {
+                    self.not.insert(fact);
+                }
+            }
+        }
     }
 
     /// `t` is now what it was plus `by`: its facts move with it.
@@ -814,6 +868,9 @@ impl State {
                 facts.retain(|&(x, y, _)| x != t && y != t);
             }
         }
+        for facts in self.differs.values_mut() {
+            facts.retain(|&(x, _)| x != t);
+        }
         for (_, facts) in self.cases.values_mut().flatten() {
             facts.retain(|&(x, y, _)| x != t && y != t);
         }
@@ -836,6 +893,10 @@ impl State {
                 .flags
                 .iter()
                 .all(|(l, f)| self.flags.get(l) == Some(f))
+            && other
+                .differs
+                .iter()
+                .all(|(l, d)| self.differs.get(l) == Some(d))
             && other
                 .cases
                 .iter()
@@ -913,6 +974,34 @@ impl State {
                     no: side(&out, mine.no.as_ref(), theirs.no.as_ref()),
                 };
                 out.flags.insert(*l, flag);
+            }
+        }
+        // And of the facts `x != c`: those every path on which the local is true gives, of
+        // its own or by the local, beyond what every path does.
+        for l in out.flags.keys() {
+            let (mine, theirs) = (self.differs.get(l), other.differs.get(l));
+            if widen {
+                if let Some(mine) = mine.filter(|_| mine == theirs) {
+                    out.differs.insert(*l, mine.clone());
+                }
+                continue;
+            }
+            let with = |s: &State, facts: Option<&Vec<(Term, i128)>>| {
+                let mut all = s.not.clone();
+                all.extend(facts.into_iter().flatten().copied());
+                s.flags[l].yes.as_ref().map(|_| all)
+            };
+            let both = match (with(self, mine), with(other, theirs)) {
+                (None, None) => continue,
+                (Some(one), None) | (None, Some(one)) => one,
+                (Some(a), Some(b)) => a.intersection(&b).copied().collect(),
+            };
+            let beyond: Vec<(Term, i128)> = (both.difference(&out.not).copied())
+                .filter(|(x, _)| !out.same.contains_key(x))
+                .take(FLAG_ROOM)
+                .collect();
+            if !beyond.is_empty() {
+                out.differs.insert(*l, beyond);
             }
         }
         // Where an enum's local holds a variant, likewise: the paths on which it does.
@@ -1060,6 +1149,18 @@ struct Pass<'a, 'db> {
     /// and what the one that removes checks does of the clauses it notes at its calls.
     ensuring: Option<ensured::Ensuring>,
     noted: ensured::Noted<'db>,
+    /// The marks read, and those that are not, to find what each one proves.
+    marks: Marks,
+}
+
+/// What the pass keeps of the marks of a body ([`crate::marks`]).
+#[derive(Default)]
+struct Marks {
+    /// The marks read, each by its block and index.
+    used: BTreeSet<(usize, usize)>,
+    /// A mark that is not read, and whether none is ([`ensured`]).
+    without: Option<(usize, usize)>,
+    none: bool,
 }
 
 impl<'a, 'db> Pass<'a, 'db> {
@@ -1090,6 +1191,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             reading: None,
             ensuring: None,
             noted: ensured::Noted::default(),
+            marks: Marks::default(),
         };
         for (flag, _) in &body.flags {
             pass.drop_flag[flag.index()] = true;
@@ -1101,6 +1203,7 @@ impl<'a, 'db> Pass<'a, 'db> {
     /// For each local, whether its address is taken, as [`Body::address_taken`] has it, but
     /// by a `&mut` borrow that is only the argument of a `Range`'s `next` in its block: the
     /// call writes what the pass knows it to ([`Pass::range_next`]), and keeps no borrow.
+    /// (Nor is it by the borrow a mark's call is given, there as here.)
     fn address_taken(&self) -> Vec<bool> {
         let mut taken = vec![false; self.body.locals.len()];
         for (b, block) in self.body.blocks.iter().enumerate() {
@@ -1121,10 +1224,15 @@ impl<'a, 'db> Pass<'a, 'db> {
                 }
                 _ => (None, None),
             };
-            for s in &block.statements {
+            // A mark's predicate reads through the borrow it is given, and keeps none.
+            let mark = self.body.mark_borrow(b);
+            for (k, s) in block.statements.iter().enumerate() {
                 let Statement::Assign(to, Rvalue::Ref(mutable, p)) = s else {
                     continue;
                 };
+                if mark == Some(k) {
+                    continue;
+                }
                 let alone =
                     to.projection.is_empty() && self.named[to.local.index()] == Named::In(b, 2);
                 // A `Buf`'s `len` reads its length and keeps no borrow, and the slice its
@@ -1201,7 +1309,18 @@ impl<'a, 'db> Pass<'a, 'db> {
             }
             ty = Body::project(self.items, &ty, &mut variant, proj)?;
         }
-        Some((ty, memory))
+        Some((self.plain(ty), memory))
+    }
+
+    /// `ty` as the type of the values it holds: of a refinement, its base's, a refined value
+    /// being its base's as it is (`refine.base.1`). Nothing is taken to hold of the value for
+    /// its type: only a mark says a predicate holds ([`crate::marks`]). The pass that removes
+    /// checks alone follows a refined value so.
+    fn plain(&self, mut ty: Ty) -> Ty {
+        while self.removes() && matches!(ty, Ty::Refined(..)) {
+            ty = self.items.base(&ty);
+        }
+        ty
     }
 
     /// The term of `place`, of kind `kind`, if the place holds such a value.
@@ -1246,7 +1365,9 @@ impl<'a, 'db> Pass<'a, 'db> {
     fn is_int(&self, o: &Operand) -> bool {
         match o {
             Operand::Const(c) => matches!(c, Const::Int(_)),
-            Operand::Copy(p) | Operand::Move(p) => self.body.place_ty(self.items, p) == Ty::Int,
+            Operand::Copy(p) | Operand::Move(p) => {
+                self.plain(self.body.place_ty(self.items, p)) == Ty::Int
+            }
         }
     }
 
@@ -1335,6 +1456,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         st.forget(&dead);
         st.given.retain(|&l, _| l != w.local);
         st.flags.remove(&w.local);
+        st.differs.remove(&w.local);
         st.cases.remove(&w.local);
         here.forget(Some(w.local), &dead);
     }
@@ -1458,6 +1580,9 @@ impl<'a, 'db> Pass<'a, 'db> {
             Borrow(Local),
             /// A borrow of this place, which stays where it is.
             Points(Place),
+            /// A `bool` local's value, with what holds where it is true and where it is
+            /// false.
+            Flagged(Flag, Vec<(Term, i128)>),
             Unknown,
         }
         let value = match r {
@@ -1467,6 +1592,15 @@ impl<'a, 'db> Pass<'a, 'db> {
                 if self.asks() && p.projection.is_empty() && here.bools.contains_key(&p.local) =>
             {
                 Value::Bool(here.bools[&p.local])
+            }
+            // A `bool` whose flag says what holds by it: the copy says the same. (The pass
+            // that removes checks alone follows it, for the condition of a mark, which the
+            // code of its predicate hands on: `crate::marks`.)
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p))
+                if self.removes() && p.projection.is_empty() && st.flags.contains_key(&p.local) =>
+            {
+                let differs = st.differs.get(&p.local).cloned().unwrap_or_default();
+                Value::Flagged(st.flags[&p.local].clone(), differs)
             }
             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
                 let p = &self.lent(here, p);
@@ -1625,8 +1759,15 @@ impl<'a, 'db> Pass<'a, 'db> {
                         no: Some(self.adds(&c, false)),
                     };
                     self.flag(st, to.local, flag);
+                    self.differ(st, to.local, &c);
                 }
                 here.conds.insert(to.local, (c, at));
+            }
+            Value::Flagged(flag, differs) if whole => {
+                self.flag(st, to.local, flag);
+                if !differs.is_empty() && st.flags.contains_key(&to.local) {
+                    st.differs.insert(to.local, differs);
+                }
             }
             Value::Bool(v) if whole && !self.drop_flag[to.local.index()] => {
                 here.bools.insert(to.local, v);
@@ -1655,14 +1796,68 @@ impl<'a, 'db> Pass<'a, 'db> {
             .collect()
     }
 
+    /// Notes the facts `x != c` that `cond` being true adds, for the `bool` local `local` it
+    /// was assigned to, if that has a flag.
+    fn differ(&mut self, st: &mut State, local: Local, cond: &Cond) {
+        if !self.removes() || !st.flags.contains_key(&local) {
+            return;
+        }
+        let mut adds = State::default();
+        self.assume(&mut adds, cond, true);
+        if !adds.not.is_empty() {
+            st.differs.insert(local, adds.not.into_iter().collect());
+        }
+    }
+
+    /// Whether this is the pass that removes checks (or says which it would, and why), and
+    /// not one that asks more of a body or reads what a function ensures ([`Pass::asks`]):
+    /// it alone reads the marks ([`crate::marks`]), and what it follows for them.
+    fn removes(&self) -> bool {
+        !self.asks() && self.ensuring.is_none()
+    }
+
+    /// A mark at index `at` of block `b`: `cond` is true here.
+    fn marked(&mut self, b: usize, at: usize, st: &mut State, here: &InBlock, cond: &Operand) {
+        if !self.removes() || self.marks.none || self.marks.without == Some((b, at)) {
+            return;
+        }
+        self.marks.used.insert((b, at));
+        match (Self::cond(here, cond), cond) {
+            (Some((_, cond, _)), _) => self.assume(st, &cond, true),
+            (None, Operand::Copy(p) | Operand::Move(p)) if p.projection.is_empty() => {
+                st.decided(&self.terms, p.local, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// The mark at index `at` of block `b`, as a message names it: `` `where self < 10` of
+    /// `Index` ``.
+    fn mark_name(&self, b: usize, at: usize) -> String {
+        let Statement::Assume { ty, .. } = &self.body.blocks[b].statements[at] else {
+            return "a refinement's predicate".to_string();
+        };
+        let clause = match ty {
+            Ty::Refined(k, ..) => (self.items.types[*k as usize].refinement.as_ref())
+                .map(|r| r.clause.split_whitespace().collect::<Vec<_>>().join(" ")),
+            _ => None,
+        };
+        match clause {
+            Some(clause) if clause.len() <= 80 => format!("`where {clause}` of `{ty}`"),
+            _ => format!("the predicate of `{ty}`"),
+        }
+    }
+
     /// Notes what holds where the `bool` local `local` is true and where it is false, if a
     /// later block may branch on it.
     fn flag(&self, st: &mut State, local: Local, flag: Flag) {
         if self.named[local.index()] != Named::Widely {
             return;
         }
-        if st.flags.len() >= FLAGS {
-            st.flags.pop_first();
+        if st.flags.len() >= FLAGS
+            && let Some((gone, _)) = st.flags.pop_first()
+        {
+            st.differs.remove(&gone);
         }
         st.flags.insert(local, flag);
     }
@@ -1851,6 +2046,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                         self.assume(&mut st, &cond, *expected);
                     }
                 }
+                Statement::Assume { cond, .. } => self.marked(b, at, &mut st, &here, cond),
                 Statement::Read(_)
                 | Statement::Suppressed(_)
                 | Statement::Trace { .. }
@@ -1905,6 +2101,13 @@ impl<'a, 'db> Pass<'a, 'db> {
                 range,
                 ..
             } => {
+                // A mark's call, where it is still one (the body every instance shares): a
+                // refinement's predicate, which reads what it is given and writes nothing.
+                if self.body.mark_reads(dest, *target) {
+                    self.write(&mut st, &mut here, dest, None);
+                    out(self, target.index(), st);
+                    return;
+                }
                 let known = self.known(callee, args);
                 let gives = self.called(b, &mut st, &here, callee, args, dest, *range);
                 let mut ensured = None;
@@ -2382,7 +2585,9 @@ pub(crate) fn named(body: &Body) -> Vec<Named> {
                         place(&Place::local(part.evaluated));
                     }
                 }
-                Statement::Suppressed(o) | Statement::Observe { value: o, .. } => {
+                Statement::Suppressed(o)
+                | Statement::Observe { value: o, .. }
+                | Statement::Assume { cond: o, .. } => {
                     operand(o, &mut place);
                 }
                 Statement::Trace { note, .. } => {

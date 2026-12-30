@@ -1,0 +1,225 @@
+// covers: refine.new.1, refine.base.2, refine.pat.1, refine.trait.1, refine.base.1, expr.index.1, expr.arith.overflow.1, trap.1
+
+// A value just found to be of its refinement is one its predicate holds of, so a check that
+// follows from the predicate may be left out by a compiler that sees it: the value of `new`,
+// what a function of the base's trait made or changed once it was asked the predicate, and
+// what a pattern of the refinement matched. Each function here gives what it would with every
+// check run.
+
+type Index = int where 0 <= self && self < 10;
+type NonZero = int where self != 0;
+type Percent = int where 0 <= self && self <= 100;
+type Pos = int where self > 0;
+type Big = Pos where self > 100;
+
+#[derive(Debug)]
+struct Cursor {
+    at: int,
+    len: int,
+}
+
+type InRange = Cursor where 0 <= self.at && self.at < self.len;
+
+trait Step {
+    fn start() -> Self;
+    fn bump(&mut self, by: int);
+    fn twice(self) -> Self;
+}
+
+impl Step for int {
+    fn start() -> int {
+        4
+    }
+    fn bump(&mut self, by: int) {
+        *self = *self + by;
+    }
+    fn twice(self) -> int {
+        self * 2
+    }
+}
+
+fn at(a: &[int; 10], n: int) -> int with fail(RefinementError) {
+    let i = Index::new(n)?;
+    a[i]
+}
+
+fn at_later(a: &[int; 10], n: int) -> int with fail(RefinementError) {
+    let i: Index;
+    i = Index::new(n)?;
+    a[i]
+}
+
+fn remainder(n: int, d: int) -> int with fail(RefinementError) {
+    let by = NonZero::new(d)?;
+    n % by
+}
+
+fn together(a: int, b: int) -> int with fail(RefinementError) {
+    let p = Percent::new(a)?;
+    let q = Percent::new(b)?;
+    p + q
+}
+
+fn of(whole: int, a: int) -> int with fail(RefinementError) {
+    let p = Percent::new(a)?;
+    let left = 100 - p;
+    whole / 100 * left
+}
+
+fn matched(a: &[int; 10], n: int) -> int {
+    match n {
+        i: Index => a[i],
+        _        => 0 - 1,
+    }
+}
+
+fn counted(a: &[int; 10], ns: &[int]) -> int {
+    let mut sum = 0;
+    for n in ns {
+        match *n {
+            i: Index => {
+                sum += a[i];
+            }
+            _ => {}
+        }
+    }
+    sum
+}
+
+fn started(a: &[int; 10]) -> int {
+    let i: Index = Index::start();
+    a[i]
+}
+
+fn stepped(a: &[int; 10], n: int, by: int) -> int with fail(RefinementError) {
+    let mut i = Index::new(n)?;
+    i.bump(by);  //~ trap
+    a[i]
+}
+
+fn doubled(n: int) -> int with fail(RefinementError) {
+    let p = Pos::new(n)?;
+    let b = Big::new(p)?;
+    let c: Big = b.twice();
+    let d: Pos = c;
+    100000 / d
+}
+
+fn within(xs: &[int], n: int) -> int with fail(RefinementError) {
+    let c = InRange::new(Cursor { at: n, len: xs.len() })?;
+    let k: Cursor = c;
+    if k.len <= xs.len() { xs[k.at] } else { 0 - 1 }
+}
+
+fn made<T: Refined>(v: T::Base) -> T with fail(RefinementError) {
+    T::refine(v)?
+}
+
+fn through_generic(a: &[int; 10], n: int) -> int with fail(RefinementError) {
+    let i = made::<Index>(n)?;
+    a[i]
+}
+
+// In a `defer`, which runs where the function returns and where an error leaves it.
+fn deferred(a: &[int; 10], out: &mut int, n: int, m: int) -> int with fail(RefinementError) {
+    defer {
+        match n {
+            i: Index => {
+                *out = a[i];
+            }
+            _ => {}
+        }
+    }
+    let j = Index::new(m)?;
+    a[j]
+}
+
+fn failed(r: Result<int, RefinementError>) -> bool {
+    match r {
+        Ok(_)  => false,
+        Err(_) => true,
+    }
+}
+
+test "the value of `new` is within its predicate" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    at(&a, 0) ?! "an index"  // => 10
+    ;
+    at(&a, 9) ?! "an index"  // => 19
+    ;
+    at_later(&a, 3) ?! "an index"  // => 13
+    ;
+    failed(try { at(&a, 10)? })  // => true
+    ;
+    failed(try { at(&a, 0 - 1)? })  // => true
+}
+
+test "a divisor that is not zero" {
+    remainder(17, 5) ?! "not zero"  // => 2
+    ;
+    remainder(17, 0 - 5) ?! "not zero"  // => 2
+    ;
+    failed(try { remainder(17, 0)? })  // => true
+}
+
+test "arithmetic within a range" {
+    together(40, 50) ?! "percents"  // => 90
+    ;
+    together(100, 100) ?! "percents"  // => 200
+    ;
+    of(2000, 25) ?! "a percent"  // => 1500
+    ;
+    failed(try { together(101, 0)? })  // => true
+}
+
+test "what a pattern of the refinement matched" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    matched(&a, 7)  // => 17
+    ;
+    matched(&a, 10)  // => -1
+    ;
+    matched(&a, 0 - 3)  // => -1
+    ;
+    counted(&a, &[0, 12, 9, 0 - 1, 3])  // => 42
+}
+
+test "what its base's function made or changed, once asked" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    started(&a)  // => 14
+    ;
+    stepped(&a, 3, 2) ?! "an index"  // => 15
+    ;
+    doubled(150) ?! "big"  // => 333
+}
+
+test "what its base's function took out of the refinement traps where it is called" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    stepped(&a, 8, 2) ?! "an index";
+}
+
+test "a predicate over the fields of its base" {
+    within(&[5, 6, 7], 2) ?! "in range"  // => 7
+    ;
+    failed(try { within(&[5, 6, 7], 3)? })  // => true
+}
+
+test "a value another function made is checked where it is used" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    through_generic(&a, 6) ?! "an index"  // => 16
+}
+
+test "a value found to be of its refinement in a `defer`" {
+    let a = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    let mut out = 0;
+    deferred(&a, &mut out, 4, 5) ?! "an index"  // => 15
+    ;
+    out  // => 14
+    ;
+    failed(try { deferred(&a, &mut out, 6, 10)? })  // => true
+    ;
+    out  // => 16
+    ;
+    failed(try { deferred(&a, &mut out, 10, 10)? })  // => true
+    ;
+    out  // => 16
+}

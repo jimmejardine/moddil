@@ -207,10 +207,11 @@ impl<'db> Pass<'_, 'db> {
                 on_error,
                 ..
             } => {
+                // (A mark's call reads too: a refinement's predicate, `crate::marks`.)
                 let reads = matches!(
                     self.known(callee, args),
                     Some(Known::SliceLen | Known::BufLen | Known::BufSlice)
-                );
+                ) || self.body.mark_call(b);
                 let places = [dest].into_iter().chain(on_error.iter().map(|(p, _)| p));
                 (!reads, places.collect())
             }

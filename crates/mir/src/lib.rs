@@ -28,6 +28,7 @@ mod instance;
 mod intrinsic;
 mod lengths;
 mod linear;
+mod marks;
 mod masks;
 mod ownership;
 mod pretty;
@@ -56,7 +57,7 @@ pub use intrinsic::{
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
-pub use proven::{Elided, Ensured, Left, Why};
+pub use proven::{Elided, Ensured, Left, Why, verifying};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use shim::{Does, OnTrap, Shim};
 pub use site::{Site, tables as site_tables};
@@ -263,7 +264,8 @@ impl Body {
 
     /// For each local, whether its address is taken: whether something other than the
     /// body's own statements may read or write it, through a pointer. That is a local some
-    /// `&` or `&mut` borrows (itself or a part of it, not what a borrow it holds points to),
+    /// `&` or `&mut` borrows (itself or a part of it, not what a borrow it holds points to;
+    /// not the borrow a mark's predicate reads through, `crate::marks`),
     /// and one a `select` writes for an arm, which the runtime does while the task waits.
     /// A local of the others is the body's alone between its statements, so a back end may
     /// keep it in a register.
@@ -274,10 +276,13 @@ impl Body {
                 *t = true;
             }
         };
-        for block in &self.blocks {
-            for s in &block.statements {
+        for (b, block) in self.blocks.iter().enumerate() {
+            // A mark's borrow is read through by its predicate alone, which keeps none.
+            let mark = self.mark_borrow(b);
+            for (k, s) in block.statements.iter().enumerate() {
                 if let Statement::Assign(_, Rvalue::Ref(_, p)) = s
                     && !p.is_indirect()
+                    && mark != Some(k)
                 {
                     take(p);
                 }
@@ -342,7 +347,9 @@ impl Body {
                             part(&p.value, &mut not);
                         }
                     }
-                    Statement::Observe { value, .. } | Statement::Suppressed(value) => {
+                    Statement::Observe { value, .. }
+                    | Statement::Suppressed(value)
+                    | Statement::Assume { cond: value, .. } => {
                         operand(value, &mut not);
                     }
                     Statement::Read(p) | Statement::AllocTaint { place: p, .. } => not(p.local),
@@ -631,6 +638,9 @@ impl Body {
         self.fails = Ty::errors(self.fails.members());
         for block in &mut self.blocks {
             for s in &mut block.statements {
+                if let Statement::Assume { ty, .. } = s {
+                    f(ty);
+                }
                 let Statement::Assign(_, r) = s else { continue };
                 match r {
                     Rvalue::Unsize(_, t)
@@ -705,7 +715,9 @@ impl Body {
                         operand(cond, f);
                         parts.iter_mut().for_each(|part| f(&mut part.value));
                     }
-                    Statement::Suppressed(o) | Statement::Observe { value: o, .. } => {
+                    Statement::Suppressed(o)
+                    | Statement::Observe { value: o, .. }
+                    | Statement::Assume { cond: o, .. } => {
                         operand(o, f);
                     }
                     Statement::Trace { note, .. } => note.iter_mut().for_each(|o| operand(o, f)),
@@ -777,6 +789,20 @@ pub enum Statement {
         range: TextRange,
         /// For an `assert`: the parts of its condition, whose values the trap shows.
         parts: Vec<AssertPart>,
+    },
+    /// A mark (`crate::marks`): `cond` is true here, the builder knows, so it is a fact for
+    /// the checks a body's conditions prove (`crate::proven`). `cond` is a `bool` local the
+    /// result of a refinement's predicate, called for the mark alone, where a value was just
+    /// found to be of the refinement. It runs nothing: the call goes with it before a back
+    /// end lowers the body. Where the proven checks are kept to be checked
+    /// (`MODDIL_VERIFY_ELIDED`), it is an `Assert` that traps as [`TrapClass::Proven`].
+    Assume {
+        /// The condition that holds.
+        cond: Operand,
+        /// The refinement whose predicate it is the result of.
+        ty: Ty,
+        /// The source of what was found to be of the refinement.
+        range: TextRange,
     },
     /// Reads a place without using its value: a discarded place expression, or keeping a borrow
     /// in use (the borrow that stops `match` guards changing what is matched).
@@ -1201,6 +1227,7 @@ impl Statement {
         match self {
             Statement::Assign(_, r) => r.each_operand(f),
             Statement::Assert { cond: o, .. }
+            | Statement::Assume { cond: o, .. }
             | Statement::Suppressed(o)
             | Statement::Observe { value: o, .. } => f(o),
             Statement::Trace { note, .. } => note.iter().for_each(f),

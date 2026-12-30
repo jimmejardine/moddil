@@ -1,0 +1,24 @@
+// covers: type.ptr.1, expr.unsafe.1, refine.new.1, expr.index.1, trap.1
+
+// A refined value written through a raw pointer is whatever was written: a compiler that
+// takes a refinement's predicate for a fact where `new` gave the value keeps the check of a
+// use after the write.
+
+type Index = int where 0 <= self && self < 10;
+
+fn written_raw(a: &[int; 10], n: int, v: int) -> int {
+    let mut i = Index::new(n) ?! "an index";
+    let base: &mut int = &mut i;
+    let p: *mut int = base;
+    unsafe("p points to i, which nothing else reaches meanwhile") {
+        *p = v;
+    }
+    a[i]  //~ trap
+}
+
+test "a refined value written through a raw pointer is not of its refinement" {
+    let a = [7; 10];
+    written_raw(&a, 3, 4)  // => 7
+    ;
+    written_raw(&a, 3, 10)
+}

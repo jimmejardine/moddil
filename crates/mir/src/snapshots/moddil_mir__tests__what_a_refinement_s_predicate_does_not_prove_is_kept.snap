@@ -1,0 +1,48 @@
+---
+source: crates/mir/src/tests.rs
+expression: checks_left(MARKED)
+---
+at:
+remainder:
+together:
+matched:
+started:
+    refinement broken: `Index::start()`
+stepped:
+    refinement broken: `i.bump(1)`
+doubled:
+    refinement broken: `b.twice()`
+written:
+    index out of bounds: `a[i]`
+changed:
+    index out of bounds: `a[i]`
+given:
+    index out of bounds: `a[i]`
+small:
+    overflow: `s + 250`
+returned:
+    index out of bounds: `a[i]`
+even:
+    index out of bounds: `a[i]`
+new:
+new:
+new:
+holds:
+start:
+bump:
+new:
+new:
+twice:
+set:
+new:
+broken:
+new:
+holds:
+holds:
+check:
+holds:
+holds:
+holds_ref:
+holds:
+holds:
+check:

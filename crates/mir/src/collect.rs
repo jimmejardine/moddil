@@ -819,6 +819,9 @@ impl Collector<'_, '_> {
                 }
             }
             match &block.terminator {
+                // A mark's call is made for the mark alone, and is no call of the program's
+                // (`crate::marks`): no runner runs it.
+                Terminator::Call { dest, target, .. } if body.mark_reads(dest, *target) => {}
                 Terminator::Call {
                     callee,
                     dest,

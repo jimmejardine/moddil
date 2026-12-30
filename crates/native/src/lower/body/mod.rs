@@ -694,7 +694,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.trap(*trap, *range)?;
                 self.b.switch_to_block(ok);
             }
-            Statement::Read(_)
+            // (A mark is taken out of a body before it is lowered, or is an `Assert` there:
+            // `moddil_mir`, marks. It runs nothing.)
+            Statement::Assume { .. }
+            | Statement::Read(_)
             | Statement::StorageDead(_)
             | Statement::AllocTaint { .. }
             | Statement::Destructure(_) => {}

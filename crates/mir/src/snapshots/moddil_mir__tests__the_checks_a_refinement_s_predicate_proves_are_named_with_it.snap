@@ -1,0 +1,11 @@
+---
+source: crates/mir/src/tests.rs
+expression: checks_ensured(MARKED)
+---
+at: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
+remainder: division by zero: `n % by`: `where self != 0` of `NonZero`
+together: overflow: `p + q`: `where 0 <= self && self <= 100` of `Percent`
+matched: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
+started: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
+stepped: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
+doubled: division by zero: `1000 / d`:

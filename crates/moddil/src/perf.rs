@@ -16,8 +16,8 @@ const INSTANCES: usize = 100_000;
 /// (or `only` alone, by its name), the checks left in its compiled code once those its own
 /// conditions prove are removed, each with where it is and why it was left. A check of a
 /// function of the prelude's whose code was put where it is called is the caller's, at the
-/// call. A check removed because of what a function called ensures is listed too, with the
-/// `ensures` that proves it.
+/// call. A check removed because of what a function called ensures, or of a refinement's
+/// predicate where a value was found to be of it, is listed too, with what proves it.
 pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, String> {
     let (db, program, files) = (&checked.db, checked.program, &checked.files);
     let items = checked.items();
@@ -36,7 +36,8 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
     let mono = Mono::new(db, program, moddil_syntax::target::Target::host());
     let reached = moddil_mir::collect(&mono, &roots, INSTANCES)
         .ok_or("the program's instances have no end")?;
-    let (mut listed, mut functions, mut total, mut ensured) = (BTreeSet::new(), 0, 0, 0);
+    let (mut listed, mut functions, mut total) = (BTreeSet::new(), 0, 0);
+    let (mut ensured, mut refined) = (0, 0);
     for (code, _) in reached.instances.iter() {
         let Code::Item(instance) = code else { continue };
         // The mod's own code: a function's, a test's, or a closure's written in one.
@@ -80,6 +81,10 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         }
         for check in mono.checks_ensured(instance).unwrap_or_default() {
             let said = match &check.by[..] {
+                [] if check.marked => {
+                    "removed: what was found to be of its refinement before it proves it"
+                        .to_string()
+                }
                 [] => "removed: what the functions called before it ensure proves it".to_string(),
                 [one] => format!("removed: {one} proves it"),
                 by => format!("removed: {} prove it", by.join(" and ")),
@@ -87,6 +92,11 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
             let entry = entry(check.range, check.class, &check.within, &said);
             if listed.insert((instance.item, entry.clone())) {
                 gone.push(entry);
+                if check.marked {
+                    refined += 1;
+                } else {
+                    ensured += 1;
+                }
             }
         }
         if lines.is_empty() && gone.is_empty() {
@@ -94,7 +104,6 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         }
         functions += usize::from(!lines.is_empty());
         total += lines.len();
-        ensured += gone.len();
         println!("{}:", body.name);
         for line in lines.iter().chain(&gone) {
             println!("{line}");
@@ -118,6 +127,12 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         println!(
             "{ensured} check{} removed by an `ensures` of a function called",
             if ensured == 1 { "" } else { "s" }
+        );
+    }
+    if refined > 0 {
+        println!(
+            "{refined} check{} removed by a refinement's predicate",
+            if refined == 1 { "" } else { "s" }
         );
     }
     Ok(ExitCode::SUCCESS)

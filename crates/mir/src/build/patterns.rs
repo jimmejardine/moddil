@@ -243,7 +243,8 @@ impl Builder<'_> {
 
     /// Tests `pat`, an `inner: X` of refinement `X` (`refine.pat.1`): `X::holds` on (a copy
     /// of) the value at `place`, then `inner`. A value that is not `Copy` is moved into
-    /// `holds` and put back from what it gives back.
+    /// `holds` and put back from what it gives back. Where it holds, the value is marked as
+    /// of the refinement ([`Builder::mark`]).
     fn test_refined(
         &mut self,
         pat: PatId,
@@ -286,6 +287,7 @@ impl Builder<'_> {
                 range,
             );
             self.cfg.branch(Operand::Copy(Place::local(ok)), fail);
+            self.mark(&refined, place.clone(), range);
             self.test_pat(inner, place, fail);
             return;
         }
@@ -311,6 +313,8 @@ impl Builder<'_> {
         }
         self.cfg
             .branch(Operand::Copy(Place::local(ok).field(0)), fail);
+        // On the way the predicate held, the value is of the refinement.
+        self.mark(&refined, place.clone(), range);
         self.test_pat(inner, place, fail);
     }
 

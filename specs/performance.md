@@ -234,8 +234,24 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
     one that reads through a borrow only if the function writes nothing after checking it
     (a `defer` or a drop at a `return` runs after). A call through `dyn`, a trait's own
     clauses, and a call that left by an error give nothing.
+  - a check that a refinement's predicate proves, where the value was just found to be of
+    the refinement: `a[i]` into a `[int; 10]` after `let i = Index::new(n)?` under
+    `where 0 <= self && self < 10`, `n % d` for a `d` of `int where self != 0`, the sum of
+    two `int where 0 <= self && self <= 100`, a field compared with another
+    (`where 0 <= self.at && self.at < self.len`). That is past `new` where it gave the
+    value, past the check of what a function of the base's trait made or changed, and
+    where a pattern `i: Index` matched; and until the value is written. A value is **not**
+    taken to be of its refinement because of its type: a parameter, a call's result, a
+    field and an element keep their checks, since a refined value can be changed with
+    nothing asked (through a `&mut` of its base, by the base's own `&mut self` methods,
+    by `unsafe` code). The predicate is read from its compiled form, where it is
+    comparisons of `int`s joined by `&&` and `||`; one that calls a function or does
+    arithmetic that can trap gives nothing.
 - **Not built yet:**
-  - a refinement's range (`u8 where self <= 100`), and any number type other than `int`.
+  - a refinement's predicate for a value known only by its type (a parameter, a call's
+    result, a field): it needs the language to keep a refined place within its predicate
+    wherever it can be written;
+  - any number type other than `int` (`u8 where self <= 100`).
 - **A check that cannot pass is an error.** *As built:* the same facts, asked whether they
   refute a check's condition wherever control comes to it, over each function as written
   (not as compiled, so `moddil check` and the language server report it): an index or a part
@@ -254,8 +270,9 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   or is below the length, a sum nothing bounds, a comparison no condition gives, a condition
   the pass does not follow (another number type's, or a call's result). A check removed
   because of what a function called ensures is listed too, as removed, with the `ensures`
-  that proves it (`` `ensures 0 <= result` of `find` ``). The language server does not show
-  them yet.
+  that proves it (`` `ensures 0 <= result` of `find` ``), and so is one removed because of
+  a refinement's predicate (`` `where self != 0` of `NonZero` ``). The language server does
+  not show them yet.
 - **Local opt-outs** are visible in the code:
   - wrapping operators and `Wrapping<T>` where wrapping is the intended meaning;
   - `get_unchecked` inside `unsafe`, with a stated safety contract ([`unsafe.md`](unsafe.md));

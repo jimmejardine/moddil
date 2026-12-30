@@ -302,9 +302,7 @@ impl<'db> Mono<'db> {
         }
         let mut body = match code {
             Code::Item(instance) => self.own(instance).map(|mut body| {
-                if self.inlines {
-                    crate::inline::inline(self, instance, &mut body);
-                }
+                crate::marks::put_in(self, instance, &mut body, self.inlines);
                 body
             }),
             Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
@@ -316,6 +314,8 @@ impl<'db> Mono<'db> {
             let mut elided = self.elided.get();
             elided += crate::proven::elide(self, body);
             self.elided.set(elided);
+            // The marks the pass read make no code (`crate::marks`).
+            crate::marks::finish(body, crate::proven::verifying());
         }
         if let Some(body) = &body {
             crate::validate::debug_validate(self.db, self.program, body, crate::Phase::Instance);
@@ -339,7 +339,22 @@ impl<'db> Mono<'db> {
         };
         let may = (self.body(instance.item)).is_some_and(|b| tracked(b) && short(b));
         let body = if may { self.instance(instance) } else { None };
+        // A body put into its callers has no marks (`crate::marks`): none is read there.
+        let unmarked = |body: &Body| {
+            let mut body = body.clone();
+            crate::marks::drop_all(&mut body);
+            body
+        };
         let small = match body {
+            Some(body) if crate::marks::any(&body) => {
+                let without = unmarked(&body);
+                if crate::inline::small(&without) {
+                    Some(Rc::new(without))
+                } else {
+                    self.made.borrow_mut().insert(instance.clone(), body);
+                    None
+                }
+            }
             Some(body) if crate::inline::small(&body) => Some(Rc::new(body)),
             Some(body) => {
                 self.made.borrow_mut().insert(instance.clone(), body);
@@ -359,9 +374,7 @@ impl<'db> Mono<'db> {
     /// errors.
     pub fn checks_left(&self, instance: &Instance) -> Option<Vec<crate::Left>> {
         let mut body = self.instance(instance)?;
-        if self.inlines {
-            crate::inline::inline(self, instance, &mut body);
-        }
+        crate::marks::put_in(self, instance, &mut body, self.inlines);
         Some(crate::proven::left(self, &body))
     }
 
@@ -370,9 +383,7 @@ impl<'db> Mono<'db> {
     /// if the program has errors.
     pub fn checks_ensured(&self, instance: &Instance) -> Option<Vec<crate::Ensured>> {
         let mut body = self.instance(instance)?;
-        if self.inlines {
-            crate::inline::inline(self, instance, &mut body);
-        }
+        crate::marks::put_in(self, instance, &mut body, self.inlines);
         Some(crate::proven::ensured(self, &body))
     }
 

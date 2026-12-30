@@ -68,6 +68,7 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
 | `DropInit` | For a target, a `Drop` of a place not reached through a borrow runs only where the place holds a value on every path there, or behind a branch on its drop flag, which the body set and cleared with the place |
 | `Inlined` | The blocks of a call put in place (`Body::inlined`) are the body's, not cleanup code and no other call's; control comes into them at the first alone and leaves from the last alone, but for a call put in inside it, which is one after it in the table |
+| `Mark` | An `Assume` (a mark, below: [What a refinement's predicate proves](#what-a-refinements-predicate-proves)) reads a `bool` local that one call alone writes, the call that ends the one block before the mark's: of a refinement's predicate or `Refined::__keeps`, with no error edge, given a borrow made for it in its block. No mark is in cleanup code, and an instance has none |
 
 It checks what is certain on the body of a generic function and guesses nothing: types that
 hold an associated type are not compared, and a call whose errors depend on a type parameter
@@ -349,6 +350,74 @@ pass removes the checks it implies in the caller: `xs[find(xs, x)]` under
 - **Which clause proved a check:** `Mono::checks_ensured(instance)` follows the body again
   without each clause noted (and without any), and gives each check proven only with them,
   with the clauses it needs, for `moddil perf checks`.
+
+### What a refinement's predicate proves
+
+[`src/marks.rs`](src/marks.rs) makes a refinement's predicate a fact where a value was just
+found to be of the refinement, so the pass removes the checks it implies: `a[i]` into a
+`[int; 10]` after `let i = Index::new(n)?` under `where 0 <= self && self < 10`, a division
+by a `NonZero`, the sum of two `Percent`s.
+
+- **The invariant: a mark, never the type.** The pass learns a predicate from a mark
+  (`Statement::Assume`) the builder made, and from nothing else: not from the type of a
+  place. A place of a refined type is not known to hold a value its predicate holds of. MIR
+  holds a refined value as its base, and what a function of the base's trait made is in its
+  place before it is asked the predicate (`refine.base.2`); a `&mut` borrow of one is given
+  as a `&mut` of its base and written through; a method of the base that takes `&mut self`
+  is called on one (a `Vec`'s `clear` on a `Vec` refined not to be empty); a result holding
+  a `Self` inside another type and a `&mut self` method through `dyn` are not asked either
+  (P135); `unsafe` code writes anything. So nothing is marked because of its type: not a
+  parameter on entry, a call's result, a field, an element, what a borrow reaches, a
+  `static`, or what C or a builtin gave.
+- **Where a mark is made**, each a place where the body itself has just seen the predicate
+  hold of the value, with nothing run between that and the mark:
+  - the result of the refinement's `new` (and of `Refined::refine`, which is it) where the
+    call returns without an error: the compiler writes `new`'s body, which gives the value
+    back only once the predicate held of it (`refine.new.1`). A function that only gives a
+    refined value back is not `new`, and is not marked;
+  - what a function of the base's trait made or changed, **after** the `Assert` that it is
+    still of the refinement (`TrapClass::Refinement`), one mark for the refinement and one
+    for each it is of: between the base's write and that check there is none, so a trap,
+    an unwinding or a `defer` that reads the place there reads it with no fact. Not in
+    generic code, where the type is not known to be a refinement;
+  - the value a pattern `q: X` matched, on the way its predicate held (`refine.pat.1`).
+
+  A literal of a refined type needs none (its value is a constant), and a `let x: X;`
+  assigned later is marked where the `new` that gives its value returns. Cleanup code (a
+  `defer`'s body as unwinding runs it) has no mark: its checks stay.
+- **What a mark is**, in the body every instance shares: `_b = &place`, a call
+  `_c = check(move _b)` of the refinement's predicate (of the refinement alone, not of those
+  it is of) and, where the call returns, `assume(_c, of X)`. The call is made for the mark
+  alone (`Body::mark_call`): the MIR interpreter does not run it, `collect` reaches nothing
+  through it, the borrow takes no address (`Body::address_taken`) and holds nothing against
+  the place for the ownership checks, and the passes that report (E1104, `ensures`) take it
+  to write nothing and learn nothing from it.
+- **What becomes of it in an instance.** The predicate's body is put in the call's place
+  like any small body. The mark is kept for the pass only if the borrow is then gone (the
+  predicate reads the place itself) and the code put in is plain: assignments to its own
+  locals of comparisons, `&&`, `||` and arithmetic that cannot trap, with no `Assert`, no
+  call, no borrow, no division and no shift. Such code reads the place as the check before
+  it did, so it gives what that check gave, and running it or not is the same. Any other
+  mark is taken out before the pass with its call: a predicate that calls a function
+  (`self.len() <= 4`, a `const fn`), does checked arithmetic or divides is no fact, and is
+  never run a second time. So is every mark of a body put into its caller, and of a body
+  compiled for a GPU.
+- **What the pass does with one:** the condition is a fact where the mark is, as a branch's
+  is, and ends as any fact does (a write to the place; for a place in memory, a call left a
+  call or a write through a borrow). For it the pass follows a refined `int` as an `int`,
+  a `bool` copied to another, and `x != c` kept in a `bool` (`where self != 0`).
+- **A mark makes no code.** After the pass the marks kept are taken out with the code of
+  their predicates: a back end is given no `Assume`. Where the proven checks are kept to be
+  checked (`MODDIL_VERIFY_ELIDED`), a mark kept is an `Assert` of `TrapClass::Proven` with
+  the predicate's code before it, and the MIR interpreter runs each mark's call and traps
+  the same way: a mark that was wrong traps where it is.
+- **Not read:** a predicate of any number type but `int` (`u8 where self <= 100`), one
+  with a call, a division or checked arithmetic, and a mark in generic code past
+  `refine.base.2`. The pass that reports the checks that cannot pass and the reading of
+  `ensures` do not follow refined `int`s and note no mark.
+- **Which refinement proved a check:** `Mono::checks_ensured` follows the body again
+  without the marks, and gives each check proven only with them, named with the
+  refinement (`` `where self != 0` of `NonZero` ``), for `moddil perf checks`.
 
 ## Small bodies put into their callers
 

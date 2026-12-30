@@ -355,7 +355,7 @@ impl FnLowering<'_, '_, '_> {
                 }
                 Ok(())
             }
-            // `Read`, `StorageDead`, `Observe`.
+            // `Read`, `StorageDead`, `Observe`. (An instance has no mark: `moddil_mir`, marks.)
             _ => Ok(()),
         }
     }
