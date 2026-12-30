@@ -524,12 +524,6 @@ dropped once. Left:
   with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
   tests the struct or enum alone. Not tested.
 
-**P137. Lending iterators, what is left** (the prelude, `crates/sema`; M). `Lender`, `from self`,
-`for` over a lender and its lazy `map` and `filter` are built
-([`stdlib.md`: Iteration](stdlib.md#iteration)). Left:
-- `&mut L` as a lender, so that `for x in &mut lender` leaves the lender to its owner;
-- the prelude's own lenders: a reader's lines, a slice's `windows_mut`.
-
 **P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L). `type Of<T>;`
 in a trait, over types and consts, with bounds, defined by each impl and named `F::Of<int>`
 ([`types.md`: Generic associated types](types.md#generic-associated-types)): the trait solver's

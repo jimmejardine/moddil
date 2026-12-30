@@ -319,6 +319,27 @@ impl<T> Iterator for IterMut<T> {
     }
 }
 
+// `xs.windows_mut(n)` (`iter.lend.3`): each run of `n` elements next to each other, borrowed
+// with `&mut`, from the first on. Two windows share elements, so one ends before the next is
+// asked for: a lender's items.
+view WindowsMut<T> {
+    slice: &mut [T],
+    pos: int,
+    size: int,
+}
+
+impl<T> Lender for WindowsMut<T> {
+    type Item = &mut [T];
+    fn next(&mut self) -> Option<&mut [T]> {
+        if self.pos + self.size > self.slice.len() {
+            return None;
+        }
+        let i = self.pos;
+        self.pos += 1;
+        Some(&mut self.slice[i..i + self.size])
+    }
+}
+
 impl<T> [T] {
     fn iter(&self) -> Iter<T> {
         Iter { slice: self, pos: 0 }
@@ -326,6 +347,13 @@ impl<T> [T] {
 
     fn iter_mut(&mut self) -> IterMut<T> {
         IterMut { slice: self, pos: 0 }
+    }
+
+    // The windows of `size` elements, each lent with `&mut` (`iter.lend.3`).
+    fn windows_mut(&mut self, size: int) -> WindowsMut<T>
+        requires size > 0
+    {
+        WindowsMut { slice: self, pos: 0, size }
     }
 
     // The elements before `at` and from `at` on (`expr.slice.1`); traps if `at` is past the end.
@@ -353,6 +381,13 @@ impl<T, const N: int> [T; N] {
     fn iter_mut(&mut self) -> IterMut<T> {
         let all: &mut [T] = &mut self[..];
         all.iter_mut()
+    }
+
+    fn windows_mut(&mut self, size: int) -> WindowsMut<T>
+        requires size > 0
+    {
+        let all: &mut [T] = &mut self[..];
+        all.windows_mut(size)
     }
 
     fn split_at(&self, at: int) -> (&[T], &[T]) {

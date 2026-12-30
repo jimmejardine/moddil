@@ -287,7 +287,11 @@ impl Builder<'_> {
                 self.text_slice(dest, expr);
             }
             ExprKind::Ref { mutable, expr } => {
-                let place = self.place(expr);
+                let mut place = self.place(expr);
+                // A `for` loop's borrow of a lender it was given by `&mut` is of the lender.
+                if self.types.field_through_borrow(e) {
+                    place = place.deref();
+                }
                 self.cfg.assign(dest, Rvalue::Ref(mutable, place));
             }
             // A `const { }` block computed when compiling, if its value can be copied out of

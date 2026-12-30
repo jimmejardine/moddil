@@ -55,6 +55,12 @@ asked for, and what it fails with is the adapter's `Fails`. What `map`'s closure
 item may borrow it, and then borrows the lender as the item did: the adapter stays borrowed
 while one of its items is used (E0305).
 
+**iter.lend.3** `xs.windows_mut(n)`, for a slice, an array or a `Vec` and `n` above 0
+(**contract.requires.1**), is a lender (`WindowsMut<T>`, a view of `xs`) of each run of `n`
+elements next to each other, borrowed with `&mut`, from the first on: none if `xs` has fewer
+than `n`. Two windows share elements, which is why they are lent in turn and not held
+together. `&mut l`, for a lender `l`, is taken by `for` as `l` is (**expr.for.lend.2**).
+
 **iter.slice.1** `xs.iter()`, for a slice, an array or a `Vec`, is a view of type `Iter<T>` that
 gives a borrow of each element in order ([Views](views.md)). `s.chars()`, for a `str` or `String`,
 gives its characters in order.

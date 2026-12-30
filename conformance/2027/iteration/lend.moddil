@@ -1,4 +1,4 @@
-// covers: iter.lend.1, iter.lend.2, expr.for.lend.1, item.fn.ret-borrow.2
+// covers: iter.lend.1, iter.lend.2, iter.lend.3, expr.for.lend.1, expr.for.lend.2, item.fn.ret-borrow.2
 
 // Lines of a buffer it refills: "xxx", "xx", "x" from `left` 3, each lent from the one buffer.
 struct Lines {
@@ -187,4 +187,43 @@ fn evens(n: int) -> int with fail(Odd) {
 
 test "an adapter fails as its closure does" {
     (try { evens(2)? }, try { evens(4)? })  // => (Ok(2), Err(Odd { n: 3 }))
+}
+
+fn rest<L: Lender<Item = &str>>(l: &mut L) -> int {
+    let mut total = 0;
+    for s in l {
+        total += s.len();
+    }
+    total
+}
+
+test "for over a `&mut` borrow of a lender leaves the lender to its owner" {
+    let mut l = lines(4);
+    let mut first = 0;
+    for s in &mut l {
+        first = s.len();
+        break;
+    }
+    // The three it did not take: one here, the others through a borrow a function is given.
+    let next = (l.next() ?! "a line").len();
+    (first, next, rest(&mut l), l.left)  // => (4, 3, 3, 0)
+}
+
+test "windows_mut lends each run of elements with `&mut`" {
+    let mut xs = [1, 2, 3, 4, 5];
+    for w in xs.windows_mut(2) {
+        w[1] += w[0];
+    }
+    let mut v: Vec<int> = [1, 1, 0, 0, 0];
+    for w in v.windows_mut(3) {
+        w[2] = w[0] + w[1];
+    }
+    let all: &mut [int] = v.as_mut_slice();
+    let wide = all.windows_mut(6).count();
+    (xs, v, wide)  // => ([1, 3, 6, 10, 15], [1, 1, 2, 3, 5], 0)
+}
+
+test "a window of no elements breaks windows_mut's contract" {
+    let mut xs = [1, 2];
+    xs.windows_mut(0).count()  //~ trap
 }

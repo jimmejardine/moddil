@@ -335,6 +335,12 @@ fn __lend<L: Lender>(lender: L) -> L {
     lender
 }
 
+// A lender a `for` is given by `&mut` (`expr.for.lend.2`): the loop takes its items through
+// the borrow, and the lender is its owner's again after it.
+fn __lend_mut<L: Lender>(lender: &mut L) -> &mut L {
+    lender
+}
+
 // Whether the value at `v`, which a function of a trait made or changed, is one of its type
 // (`refine.base.2`): the compiler asks after a call of a trait's function that a refinement
 // may have from its base. Of a refinement it is `__refined`, and of any other type `true`.

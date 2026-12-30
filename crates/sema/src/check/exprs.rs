@@ -203,6 +203,9 @@ impl Checker<'_> {
                 let ts: Vec<Ty> = ts.iter().map(|t| self.norm(t)).collect();
                 Ty::tuple(ts)
             }
+            // A `for` loop's borrow of the lender it was given by `&mut`: of what that points
+            // to (`expr.for.lend.2`).
+            &ExprKind::Ref { expr, .. } if self.out.field_derefs.contains(&e) => self.infer(expr),
             &ExprKind::Ref { mutable, expr } => self.borrow_expr(range, mutable, expr),
             &ExprKind::Deref(x) => self.deref_expr(e, x),
             ExprKind::Adt {

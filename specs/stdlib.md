@@ -227,6 +227,10 @@ trait Iterator {
   needed, there being no lifetime to give one. `for x in lender` takes each item in turn; there
   is no `collect`, as the items cannot live together. `map` and `filter` of a lender are lazy
   lenders: what `map`'s closure makes of an item may borrow it, and so the lender.
+  `for x in &mut lender` borrows the lender for the loop, where a `&mut L` cannot itself be a
+  lender (a `&mut` points to no borrow). The prelude's `xs.windows_mut(n)` and `moddil/fs`'s
+  `file.lines()` are lenders; the second keeps the `Fs` handler it was made under, a trait's
+  method listing no capability.
 - **Internal iteration stays.** Collections also offer `visit`, which takes a closure
   ([`closures.md`](closures.md)). It is simpler to implement for trees and concurrent maps, and lets
   the collection keep its own locks or traversal stack. `for` and adaptors use `Iterator`; `visit` is

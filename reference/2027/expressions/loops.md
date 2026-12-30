@@ -34,6 +34,11 @@ is `()`. `break` and `continue` (and labels) work in it as in the other loops.
 `Lender::next` of it: each item borrows the lender and ends with its turn of the block, so `p`'s
 names are not kept past it (E0305). **expr.for.3** holds of a lender's `next` too.
 
+**expr.for.lend.2** If `e` is a `&mut` borrow of a lender (and `IntoIterator` makes nothing of
+it), the loop calls `Lender::next` of what it points to: the lender is borrowed for the loop,
+and is its owner's again after it, with the items the loop did not take
+(`for x in &mut lines { … }`, then `lines.next()`).
+
 **expr.for.3** If the iterator's `next` can fail ([Collections](../collections.md), `iter.fails.1`),
 the loop marks it with `?` after `e`: `for p in e? block` is the loop, with each call of `next`
 marked as `next()?` is ([Errors](../errors.md), `err.question.1`), so an error it fails with goes on to

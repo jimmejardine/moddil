@@ -226,6 +226,13 @@ impl<T> Vec<T> {
     fn iter_mut(&mut self) -> IterMut<T> {
         self.buf.as_mut_slice().iter_mut()
     }
+
+    // The windows of `size` elements, each lent with `&mut` (`iter.lend.3`).
+    fn windows_mut(&mut self, size: int) -> WindowsMut<T>
+        requires size > 0
+    {
+        self.buf.as_mut_slice().windows_mut(size)
+    }
 }
 
 impl<T: Copy> Vec<T> {

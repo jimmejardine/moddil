@@ -413,3 +413,62 @@ test "a narrowed handler that only reads sets nothing of an open file" {
         f.close()?;
     }
 }
+
+test "a file's lines are lent one at a time, from one buffer" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::write("notes.txt", "one\r\ntwo\n\nnaïve\nlast".as_bytes())?;
+        let mut f = File::open("notes.txt")?;
+        let mut seen = String::new();
+        let mut count = 0;
+        for line in f.lines()? {
+            seen.push_str(line);
+            seen.push_str("|");
+            count += 1;
+        }
+        assert(seen.as_str() == "one|two||naïve|last|");
+        assert(count == 5);
+        // Lines longer than a read, and a file that ends with a line feed.
+        let mut long = String::new();
+        for _ in 0..3 {
+            for _ in 0..5000 {
+                long.push_str("ab");
+            }
+            long.push_str("\n");
+        }
+        fs::write("long.txt", long.as_bytes())?;
+        let mut g = File::open("long.txt")?;
+        let total = g.lines()
+            .map(|l| l.len())
+            .fold(0, |a, n| a + n)?;
+        assert(total == 30000);
+        g.close()?;
+        // The file is its owner's after the loop: the rest of it, by its lender again.
+        let mut h = File::open("notes.txt")?;
+        let (first, rest) = {
+            let mut lines = h.lines();
+            let first = (lines.next()? ?! "a line").len();
+            let mut rest = 0;
+            for _ in (&mut lines)? {
+                rest += 1;
+            }
+            (first, rest)
+        };
+        assert(first * 10 + rest == 34);
+        // Bytes that are not text fail at their line.
+        fs::write("bad.txt", &[104, 105, 10, 255, 10])?;
+        let mut b = File::open("bad.txt")?;
+        let mut ok = 0;
+        try {
+            for _ in b.lines()? {
+                ok += 1;
+            }
+        } catch {
+            e => assert(e.kind == FsErrorKind::NotText),
+        }
+        assert(ok == 1);
+        f.close()?;
+        h.close()?;
+        b.close()?;
+    }
+}

@@ -1,4 +1,4 @@
-// covers: iter.lend.1, iter.lend.2, item.fn.ret-borrow.2, view.borrow.1
+// covers: iter.lend.1, iter.lend.2, item.fn.ret-borrow.2, view.borrow.1, iter.lend.3, expr.for.lend.2
 struct Lines {
     left: int,
     line: String,
@@ -92,4 +92,24 @@ impl Pick for Num {
     fn pick(&self, other: &int) -> &int {
         other  //~ E0310
     }
+}
+
+// A lender borrowed for a `for` is borrowed while the loop runs (`expr.for.lend.2`).
+fn during() -> int {
+    let mut l = Lines { left: 3, line: String::new() };
+    let mut n = 0;
+    for s in &mut l {
+        l.left = 0;  //~ E0306
+        n += s.len();
+    }
+    n
+}
+
+// Two windows share elements, so one ends before the next is asked for.
+fn windows() -> bool {
+    let mut xs = [1, 2, 3];
+    let mut ws = xs.windows_mut(2);
+    let a = ws.next();
+    let b = ws.next();  //~ E0305
+    a.is_some() && b.is_some()
 }

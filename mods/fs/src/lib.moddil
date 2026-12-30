@@ -27,7 +27,7 @@
 
 use time::Timestamp;
 
-pub use mod::file::{File, Writer};
+pub use mod::file::{File, Lines, Writer};
 pub use mod::mem::MemFs;
 pub use mod::narrow::Narrowed;
 pub use mod::path::{join, parts};

@@ -16,7 +16,75 @@
 use core::os;
 use time::Timestamp;
 
-use mod::{Fs, FsError, Metadata, Mode, SeekFrom};
+use mod::{Fs, FsError, FsErrorKind, Metadata, Mode, SeekFrom};
+
+/// The lines of a file (`File::lines`). `next` fails as reading the file does, and with
+/// `NotText` at a line that is not UTF-8.
+pub view Lines {
+    file: &mut File,
+    /// The file system it reads from, as `lines` was given it (`eff.capture.1`).
+    fs: &dyn Fs,
+    /// The bytes read and not yet lent: a line's are lent start here.
+    held: Vec<u8>,
+    /// Where the next line starts in them, and how far they have been searched.
+    at: int,
+    seen: int,
+    /// Whether the file has no more bytes.
+    ended: bool,
+}
+
+impl Lines {
+    /// Where the next line is in `held`, reading as much more of the file as it takes, and
+    /// stepping past it; `None` after the last.
+    fn step(&mut self) -> Option<(int, int)> with suspend, fail(FsError) {
+        loop {
+            while self.seen < self.held.len() {
+                self.seen += 1;
+                if self.held[self.seen - 1] == 10 {
+                    let start = self.at;
+                    self.at = self.seen;
+                    let cr = self.seen - 2 >= start && self.held[self.seen - 2] == 13;
+                    return Some((start, self.seen - if cr { 2 } else { 1 }));
+                }
+            }
+            if self.ended {
+                let start = self.at;
+                self.at = self.held.len();
+                return if start < self.at { Some((start, self.at)) } else { None };
+            }
+            // What was lent is done with: the rest moves to the front, and more follows.
+            let mut rest: Vec<u8> = Vec::new();
+            for i in self.at..self.held.len() {
+                rest.push(self.held[i]);
+            }
+            self.seen -= self.at;
+            self.at = 0;
+            let mut chunk: [u8; 8192] = [0; 8192];
+            let n = try { self.fs.read(self.file.id, &mut chunk)? } catch {
+                e => fail(e.at(&self.file.path)),
+            };
+            for i in 0..n {
+                rest.push(chunk[i]);
+            }
+            self.held = rest;
+            self.ended = n == 0;
+        }
+    }
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    type Fails = FsError;
+    fn next(&mut self) -> Option<&str> with suspend, fail(FsError) {
+        let (start, to) = match self.step()? {
+            Some(line) => line,
+            None       => return None,
+        };
+        try { Some(str::from_utf8(&self.held[start..to])?) } catch {
+            _ => fail(FsError::new(FsErrorKind::NotText, self.file.path.as_str())),
+        }
+    }
+}
 
 /// How many bytes a `Writer` gathers before it writes them, unless told otherwise.
 const BUFFER: int = 65536;
@@ -123,6 +191,14 @@ impl File {
         try { fs.set_mode_open(self.id, mode)? } catch {
             e => fail(e.at(&self.path)),
         }
+    }
+
+    /// Its lines from where it reads next, each lent in turn from one buffer: a lender
+    /// (`Lender`), so `for line in file.lines()? { … }` holds one line at a time. A line is
+    /// the text before a line feed, less a carriage return before that; the text after the
+    /// last line feed is a line too, unless there is none.
+    pub fn lines(&mut self) -> Lines with fs: Fs {
+        Lines { file: self, fs, held: Vec::new(), at: 0, seen: 0, ended: false }
     }
 
     /// Closes it.

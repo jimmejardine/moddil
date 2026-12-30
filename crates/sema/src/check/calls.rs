@@ -510,6 +510,22 @@ impl Checker<'_> {
         is && !iterates
     }
 
+    /// Whether `IntoIterator` may make an iterator of a value of type `ty`.
+    fn iterates(&mut self, ty: &Ty) -> bool {
+        let Some(into) = self.items.lang(Lang::IntoIterator) else {
+            return false;
+        };
+        let of = TraitRef {
+            trait_: into,
+            name: self.items.traits[into as usize].name.as_str().into(),
+            args: Vec::new().into(),
+        };
+        let saved = self.solver.table.clone();
+        let iterates = !matches!(self.solver.implements(ty, &of), Answer::No);
+        self.solver.table = saved;
+        iterates
+    }
+
     /// The call that makes a `for` loop's iterator, of `arg`: `IntoIterator::into_iter`, or
     /// of a lender the lender itself, whose `Lender::next` call `next` is then
     /// (`expr.for.lend.1`). Which it is depends on `arg`'s type, so that is inferred first.
@@ -518,7 +534,29 @@ impl Checker<'_> {
         let t = self.infer(arg);
         let t = self.norm(&t);
         let lend = self.items.prelude_fn("__lend");
+        // A `&mut` borrow of a lender lends its items too, and leaves the lender to its
+        // owner: the loop's `next` is then of what the borrow points to.
+        let through = match (&t, self.items.prelude_fn("__lend_mut")) {
+            (Ty::Ref(true, inner), Some(func)) if !self.lends(&t) && self.lends(inner) => {
+                let iterates = self.iterates(&t);
+                (!iterates).then(|| (func, (**inner).clone()))
+            }
+            _ => None,
+        };
         let target = match lend {
+            _ if through.is_some() => {
+                let (func, lender) = through.expect("a borrowed lender");
+                self.lending.insert(next);
+                if let ExprKind::Call { args, .. } = &self.body.exprs[next].kind
+                    && let Some(&borrow) = args.first()
+                {
+                    self.out.field_derefs.insert(borrow);
+                }
+                Callee::Fn {
+                    func,
+                    args: vec![lender],
+                }
+            }
             Some(func) if self.lends(&t) => {
                 self.lending.insert(next);
                 Callee::Fn {
