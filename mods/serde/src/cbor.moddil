@@ -1,0 +1,830 @@
+//! CBOR, the Concise Binary Object Representation (RFC 8949): a value of its data model
+//! ([`Cbor`]), read from bytes and written to them, and a typed value read and written through
+//! the mod's `Deserialize` and `Serialize`.
+//!
+//! Reading takes every well-formed encoding: lengths definite and indefinite, numbers in more
+//! bytes than they need, and floats of 16, 32 and 64 bits. Writing a [`Cbor`] is the RFC's
+//! preferred serialisation: definite lengths, each number in the fewest bytes, and a float in
+//! the shortest of the three widths that keeps its value (a NaN is written as the half-width
+//! one, `f9 7e 00`, whatever its sign and payload were). A [`Writer`] writes the items one at a
+//! time, the indefinite lengths too.
+//!
+//! Bytes that are not trusted are read within [`Limits`]: nothing is allocated for a length
+//! the input only claims, and nesting and the number of items are bounded.
+
+use mod::json::{Json, Member};
+use mod::{DecodeError, Deserialize, Serialize};
+
+/// A CBOR data item.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cbor {
+    /// A whole number from 0 to 2⁶⁴ - 1 (major type 0).
+    Unsigned(u64),
+    /// A whole number below 0 (major type 1): `Negative(n)` is -1 - n, down to -2⁶⁴.
+    Negative(u64),
+    /// A byte string.
+    Bytes(Vec<u8>),
+    /// A text string.
+    Text(String),
+    /// An array of items.
+    Array(Vec<Cbor>),
+    /// A map: its entries, in the order written. The same key may be there twice: it is read as
+    /// written, and for the reader to refuse.
+    Map(Vec<Entry>),
+    /// An item with a tag number that says what it is for (a date, a big number): passed
+    /// through, not interpreted.
+    Tag(Tagged),
+    /// `false` or `true`.
+    Bool(bool),
+    /// `null`.
+    Null,
+    /// `undefined`.
+    Undefined,
+    /// A simple value other than those four: 0 to 19, or 32 to 255. (Written, 20 to 23 are
+    /// those four, and 24 to 31, which the RFC reserves and no bytes encode, `undefined`.)
+    Simple(u8),
+    /// A float, whichever width it was written in.
+    Float(f64),
+}
+
+/// An entry of a map: its key and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub key: Cbor,
+    pub value: Cbor,
+}
+
+/// A tagged item: the tag number and the item it is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tagged {
+    pub tag: u64,
+    // One item: a `Vec`, as an enum cannot hold itself otherwise.
+    content: Vec<Cbor>,
+}
+
+impl Tagged {
+    /// The item it is on.
+    pub fn value(&self) -> &Cbor {
+        &self.content[0]
+    }
+}
+
+impl Cbor {
+    /// The whole number `n`.
+    pub fn int(n: int) -> Cbor {
+        if n >= 0 { Cbor::Unsigned(n.truncate::<u64>()) } else { Cbor::Negative((-1 - n).truncate::<u64>()) }
+    }
+
+    /// The text `s`.
+    pub fn text(s: &str) -> Cbor {
+        Cbor::Text(s.to_string())
+    }
+
+    /// `value` under the tag `tag`.
+    pub fn tag(tag: u64, value: Cbor) -> Cbor {
+        Cbor::Tag(Tagged { tag, content: [value] })
+    }
+
+    /// The whole number this is, if it is one an `int` holds.
+    pub fn as_int(&self) -> Option<int> {
+        match self {
+            Cbor::Unsigned(n) => n.checked_to::<int>(),
+            Cbor::Negative(n) => match n.checked_to::<int>() {
+                Some(n) => Some(-1 - n),
+                None    => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The value of the entry whose key is the text `name`, if this is a map with one: the
+    /// first, if there are several.
+    pub fn get(&self, name: &str) -> Option<&Cbor> {
+        let Cbor::Map(entries) = self else {
+            return None;
+        };
+        for e in entries {
+            match &e.key {
+                Cbor::Text(k) if k.as_str() == name => return Some(&e.value),
+                _                                   => {}
+            }
+        }
+        None
+    }
+
+    /// This item in the RFC's diagnostic notation (section 8): `[1, "a", h'0102', 1(1.5)]`. A
+    /// float is written as the language writes one (`1.0`, `1e300`), and as `Infinity`,
+    /// `-Infinity` or `NaN`.
+    pub fn diagnostic(&self) -> String {
+        let mut out = String::new();
+        self.describe(&mut out);
+        out
+    }
+
+    fn describe(&self, out: &mut String) {
+        match self {
+            Cbor::Unsigned(n) => out.push_str(fmt"{n}".as_str()),
+            Cbor::Negative(n) => {
+                let wide: i128 = *n;
+                out.push_str(fmt"{-1 - wide}".as_str());
+            }
+            Cbor::Bytes(bytes) => {
+                out.push_str("h'");
+                let digits = "0123456789abcdef".as_bytes();
+                for b in bytes {
+                    let v = b.saturate::<int>();
+                    out.push_byte(digits[v / 16]);
+                    out.push_byte(digits[v % 16]);
+                }
+                out.push('\'');
+            }
+            Cbor::Text(s) => {
+                out.push('"');
+                for c in s.chars() {
+                    if c == '"' || c == '\\' {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
+                out.push('"');
+            }
+            Cbor::Array(items) => {
+                out.push('[');
+                let mut first = true;
+                for item in items {
+                    if !first {
+                        out.push_str(", ");
+                    }
+                    first = false;
+                    item.describe(out);
+                }
+                out.push(']');
+            }
+            Cbor::Map(entries) => {
+                out.push('{');
+                let mut first = true;
+                for e in entries {
+                    if !first {
+                        out.push_str(", ");
+                    }
+                    first = false;
+                    e.key.describe(out);
+                    out.push_str(": ");
+                    e.value.describe(out);
+                }
+                out.push('}');
+            }
+            Cbor::Tag(t) => {
+                out.push_str(fmt"{t.tag}(".as_str());
+                t.value().describe(out);
+                out.push(')');
+            }
+            Cbor::Bool(b)   => out.push_str(if *b { "true" } else { "false" }),
+            Cbor::Null      => out.push_str("null"),
+            Cbor::Undefined => out.push_str("undefined"),
+            Cbor::Simple(n) => out.push_str(fmt"simple({n})".as_str()),
+            Cbor::Float(x)  => {
+                if x.is_nan() {
+                    out.push_str("NaN");
+                } else if !x.is_finite() {
+                    out.push_str(if *x > 0.0 { "Infinity" } else { "-Infinity" });
+                } else {
+                    out.push_str(fmt"{x}".as_str());
+                }
+            }
+        }
+    }
+}
+
+/// What reading is kept within, for bytes that are not trusted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// How deep arrays, maps and tags may nest: an item directly in the outermost is at depth 1.
+    pub depth: int,
+    /// How many items there may be in all, each array, map, tag and string counted with the
+    /// items in it.
+    pub items: int,
+}
+
+impl Limits {
+    /// What [`parse`] and [`decode`] keep within: 128 deep, and a million items.
+    pub fn new() -> Limits {
+        Limits { depth: 128, items: 1000000 }
+    }
+}
+
+/// The item `bytes` encode, within [`Limits::new`]. Fails if they are not one well-formed item
+/// and no more: cut short, a length or a simple value written a way the RFC reserves, a break
+/// where nothing is open, a text that is not UTF-8, or bytes after the item.
+pub fn parse(bytes: &[u8]) -> Cbor with fail(DecodeError) {
+    parse_within(bytes, Limits::new())?
+}
+
+/// [`parse`], within `limits`: fails too if the item nests deeper or holds more items.
+pub fn parse_within(bytes: &[u8], limits: Limits) -> Cbor with fail(DecodeError)
+    requires limits.depth >= 0 && limits.items >= 0
+{
+    let mut r = Reader { at: 0, items: 0, limits };
+    let value = r.item(bytes, 0)?;
+    if r.at < bytes.len() {
+        fail(r.error("bytes after the item"));
+    }
+    value
+}
+
+/// The bytes of `value`, in the preferred serialisation: lengths definite, numbers and floats
+/// in the fewest bytes that keep them.
+pub fn write(value: &Cbor) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.value(value);
+    w.finish()
+}
+
+/// Decodes `bytes` as a `T`, validating it, within [`Limits::new`]. A map is read as an
+/// object, so its keys are texts; a byte string as a list of its bytes, each a number; a
+/// tagged item as the item; `undefined` as `null`. A whole number no `int` holds, a key that is
+/// not a text and any other simple value are refused.
+pub fn decode<T: Deserialize>(bytes: &[u8]) -> T with fail(DecodeError) {
+    decode_within(bytes, Limits::new())?
+}
+
+/// [`decode`], within `limits`.
+pub fn decode_within<T: Deserialize>(bytes: &[u8], limits: Limits) -> T with fail(DecodeError)
+    requires limits.depth >= 0 && limits.items >= 0
+{
+    let value = parse_within(bytes, limits)?;
+    to_json(&value)?.read::<T>()?
+}
+
+/// Encodes `value`: a struct as a map of its fields by name, as JSON has an object. A float
+/// that is infinite or none is `null`, as it is in JSON.
+pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {
+    write(&from_json(&Json::of(value)))
+}
+
+fn to_json(value: &Cbor) -> Json with fail(DecodeError) {
+    match value {
+        Cbor::Unsigned(_) | Cbor::Negative(_) => match value.as_int() {
+            Some(n) => Json::Number(n),
+            None    => fail(DecodeError::new(fmt"{value.diagnostic()} is a number no `int` holds")),
+        },
+        Cbor::Bytes(bytes) => {
+            let mut items: Vec<Json> = Vec::new();
+            for b in bytes {
+                items.push(Json::Number(b.saturate::<int>()));
+            }
+            Json::List(items)
+        }
+        Cbor::Text(s)      => Json::Text(s.clone()),
+        Cbor::Array(items) => {
+            let mut out: Vec<Json> = Vec::new();
+            for item in items {
+                out.push(to_json(item)?);
+            }
+            Json::List(out)
+        }
+        Cbor::Map(entries) => {
+            let mut out: Vec<Member> = Vec::new();
+            for e in entries {
+                let Cbor::Text(name) = &e.key else {
+                    fail(DecodeError::new(fmt"a map's key {e.key.diagnostic()} is not a text"));
+                };
+                out.push(Member::new(name.clone(), to_json(&e.value)?));
+            }
+            Json::Object(out)
+        }
+        Cbor::Tag(t)                 => to_json(t.value())?,
+        Cbor::Bool(b)                => Json::Bool(*b),
+        Cbor::Null | Cbor::Undefined => Json::Null,
+        Cbor::Simple(n)              => fail(DecodeError::new(fmt"simple({n}) is no value of the data model")),
+        Cbor::Float(x)               => Json::Float(*x),
+    }
+}
+
+fn from_json(value: &Json) -> Cbor {
+    match value {
+        Json::Null        => Cbor::Null,
+        Json::Bool(b)     => Cbor::Bool(*b),
+        Json::Number(n)   => Cbor::int(*n),
+        Json::Float(x)    => Cbor::Float(*x),
+        Json::Text(s)     => Cbor::Text(s.clone()),
+        Json::List(items) => {
+            let mut out: Vec<Cbor> = Vec::new();
+            for item in items {
+                out.push(from_json(item));
+            }
+            Cbor::Array(out)
+        }
+        Json::Object(members) => {
+            let mut out: Vec<Entry> = Vec::new();
+            for m in members {
+                out.push(Entry { key: Cbor::text(m.name()), value: from_json(m.value()) });
+            }
+            Cbor::Map(out)
+        }
+    }
+}
+
+/// Writes CBOR an item at a time: what [`write`] writes a [`Cbor`] with, and the way to write
+/// an array, a map or a string whose length is not known when it starts. The items written
+/// must make sense together (an array's `len` items after its head, a map's keys and values in
+/// turn, an `end` for each `begin_…`): the writer does not check that they do.
+pub struct Writer {
+    out: Vec<u8>,
+}
+
+impl Writer {
+    /// A writer that has written nothing.
+    pub fn new() -> Writer {
+        Writer { out: Vec::new() }
+    }
+
+    /// What was written.
+    pub fn finish(self) -> Vec<u8> {
+        self.out
+    }
+
+    /// The whole number `n`.
+    pub fn unsigned(&mut self, n: u64) {
+        self.head(0, n);
+    }
+
+    /// The whole number -1 - `n`.
+    pub fn negative(&mut self, n: u64) {
+        self.head(1, n);
+    }
+
+    /// The whole number `n`.
+    pub fn int(&mut self, n: int) {
+        if n >= 0 {
+            self.head(0, n.truncate::<u64>());
+        } else {
+            self.head(1, (-1 - n).truncate::<u64>());
+        }
+    }
+
+    /// A byte string.
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        self.head(2, bytes.len().truncate::<u64>());
+        self.out.extend_from_slice(bytes);
+    }
+
+    /// A text string.
+    pub fn text(&mut self, s: &str) {
+        self.head(3, s.len().truncate::<u64>());
+        self.out.extend_from_slice(s.as_bytes());
+    }
+
+    /// The head of an array of `len` items, which are written next.
+    pub fn array(&mut self, len: int)
+        requires len >= 0
+    {
+        self.head(4, len.truncate::<u64>());
+    }
+
+    /// The head of a map of `len` entries, whose keys and values are written next, in turn.
+    pub fn map(&mut self, len: int)
+        requires len >= 0
+    {
+        self.head(5, len.truncate::<u64>());
+    }
+
+    /// Starts a byte string of indefinite length: its chunks, each a byte string, are written
+    /// next, and then [`end`](Writer::end).
+    pub fn begin_bytes(&mut self) {
+        self.out.push(95);
+    }
+
+    /// Starts a text string of indefinite length: its chunks, each a text string, then `end`.
+    pub fn begin_text(&mut self) {
+        self.out.push(127);
+    }
+
+    /// Starts an array of indefinite length: its items, then `end`.
+    pub fn begin_array(&mut self) {
+        self.out.push(159);
+    }
+
+    /// Starts a map of indefinite length: its keys and values in turn, then `end`.
+    pub fn begin_map(&mut self) {
+        self.out.push(191);
+    }
+
+    /// The break that ends what a `begin_…` started.
+    pub fn end(&mut self) {
+        self.out.push(255);
+    }
+
+    /// The tag `tag`, on the item written next.
+    pub fn tag(&mut self, tag: u64) {
+        self.head(6, tag);
+    }
+
+    /// `false` or `true`.
+    pub fn boolean(&mut self, b: bool) {
+        self.out.push(if b { 245 } else { 244 });
+    }
+
+    /// `null`.
+    pub fn null(&mut self) {
+        self.out.push(246);
+    }
+
+    /// `undefined`.
+    pub fn undefined(&mut self) {
+        self.out.push(247);
+    }
+
+    /// The simple value `n`: not one of 24 to 31, which the RFC reserves.
+    pub fn simple(&mut self, n: u8)
+        requires n < 24 || n > 31
+    {
+        if n < 24 {
+            self.out.push(224 + n);
+        } else {
+            self.out.push(248);
+            self.out.push(n);
+        }
+    }
+
+    /// The float `x`, in the shortest of 16, 32 and 64 bits that keeps its value; a NaN as
+    /// `f9 7e 00`.
+    pub fn float(&mut self, x: f64) {
+        if x.is_nan() {
+            self.out.push(249);
+            self.out.push(126);
+            self.out.push(0);
+            return;
+        }
+        let bits = x.to_bits();
+        let half = half_of(bits);
+        if half >= 0 {
+            self.out.push(249);
+            self.out.push((half >> 8).truncate::<u8>());
+            self.out.push((half & 255).truncate::<u8>());
+            return;
+        }
+        let single = single_of(bits);
+        if single >= 0 {
+            self.out.push(250);
+            self.push_be(single.truncate::<u64>(), 4);
+            return;
+        }
+        self.out.push(251);
+        self.push_be(bits, 8);
+    }
+
+    /// The item `value`, in the preferred serialisation.
+    pub fn value(&mut self, value: &Cbor) {
+        match value {
+            Cbor::Unsigned(n)  => self.head(0, *n),
+            Cbor::Negative(n)  => self.head(1, *n),
+            Cbor::Bytes(bytes) => self.bytes(bytes.as_slice()),
+            Cbor::Text(s)      => self.text(s.as_str()),
+            Cbor::Array(items) => {
+                self.array(items.len());
+                for item in items {
+                    self.value(item);
+                }
+            }
+            Cbor::Map(entries) => {
+                self.map(entries.len());
+                for e in entries {
+                    self.value(&e.key);
+                    self.value(&e.value);
+                }
+            }
+            Cbor::Tag(t) => {
+                self.head(6, t.tag);
+                self.value(t.value());
+            }
+            Cbor::Bool(b)   => self.boolean(*b),
+            Cbor::Null      => self.null(),
+            Cbor::Undefined => self.undefined(),
+            Cbor::Simple(n) => {
+                // No bytes encode one of the reserved ones.
+                let n = *n;
+                if n >= 24 && n <= 31 {
+                    self.undefined();
+                } else {
+                    self.simple(n);
+                }
+            }
+            Cbor::Float(x) => self.float(*x),
+        }
+    }
+
+    /// An item's head: its major type and its argument, in the fewest bytes.
+    fn head(&mut self, major: u8, n: u64) {
+        let top: u8 = major * 32;
+        if n < 24 {
+            self.out.push(top + n.truncate::<u8>());
+        } else if n < 256 {
+            self.out.push(top + 24);
+            self.push_be(n, 1);
+        } else if n < 65536 {
+            self.out.push(top + 25);
+            self.push_be(n, 2);
+        } else if n < 4294967296 {
+            self.out.push(top + 26);
+            self.push_be(n, 4);
+        } else {
+            self.out.push(top + 27);
+            self.push_be(n, 8);
+        }
+    }
+
+    /// The low `count` bytes of `n`, the highest first.
+    fn push_be(&mut self, n: u64, count: int) {
+        let mut i: u64 = count.truncate::<u64>();
+        while i > 0 {
+            i -= 1;
+            self.out.push((n >> (8 * i) & 255).truncate::<u8>());
+        }
+    }
+}
+
+/// The bits of the half-width float that is the `f64` with bits `bits`, a number or an
+/// infinity; -1 if there is none.
+fn half_of(bits: u64) -> int {
+    let sign = (bits >> 63).truncate::<int>();
+    let exponent = (bits >> 52 & 2047).truncate::<int>();
+    let fraction = (bits & 4503599627370495).truncate::<int>();
+    if exponent == 2047 {
+        // An infinity.
+        return sign * 32768 + 31744;
+    }
+    if exponent == 0 {
+        // Zero; an `f64` below its normal range is below a half's too.
+        return if fraction == 0 { sign * 32768 } else { -1 };
+    }
+    let e = exponent - 1023;
+    if e >= -14 && e <= 15 {
+        // A normal half: ten bits of fraction.
+        if fraction % 4398046511104 != 0 {
+            return -1;
+        }
+        return sign * 32768 + (e + 15) * 1024 + fraction / 4398046511104;
+    }
+    if e >= -24 && e < -14 {
+        // Below a half's normal range: the leading 1 is written, `-14 - e` places down.
+        let shift = -14 - e;
+        let whole = 4503599627370496 + fraction;
+        let step = 4398046511104 << shift;
+        if whole % step != 0 {
+            return -1;
+        }
+        return sign * 32768 + whole / step;
+    }
+    -1
+}
+
+/// The bits of the `f32` that is the `f64` with bits `bits`, a number or an infinity; -1 if
+/// there is none.
+fn single_of(bits: u64) -> int {
+    let sign = (bits >> 63).truncate::<int>();
+    let exponent = (bits >> 52 & 2047).truncate::<int>();
+    let fraction = (bits & 4503599627370495).truncate::<int>();
+    if exponent == 2047 {
+        return sign * 2147483648 + 2139095040;
+    }
+    if exponent == 0 {
+        return if fraction == 0 { sign * 2147483648 } else { -1 };
+    }
+    let e = exponent - 1023;
+    if e >= -126 && e <= 127 {
+        // A normal `f32`: 23 bits of fraction.
+        if fraction % 536870912 != 0 {
+            return -1;
+        }
+        return sign * 2147483648 + (e + 127) * 8388608 + fraction / 536870912;
+    }
+    if e >= -149 && e < -126 {
+        let shift = -126 - e;
+        let whole = 4503599627370496 + fraction;
+        let step = 536870912 << shift;
+        if whole % step != 0 {
+            return -1;
+        }
+        return sign * 2147483648 + whole / step;
+    }
+    -1
+}
+
+/// Reads items from bytes: `at` is the next byte's offset, and `items` how many were read.
+struct Reader {
+    at: int,
+    items: int,
+    limits: Limits,
+}
+
+impl Reader {
+    fn error(&self, what: &str) -> DecodeError {
+        DecodeError::new(fmt"{what} at byte {self.at}")
+    }
+
+    /// The next byte.
+    fn byte(&mut self, bytes: &[u8]) -> u8 with fail(DecodeError) {
+        if self.at >= bytes.len() {
+            fail(self.error("the bytes end inside an item"));
+        }
+        let b = bytes[self.at];
+        self.at += 1;
+        b
+    }
+
+    /// The argument an initial byte's low five bits `info` give: the bits, or the 1, 2, 4 or 8
+    /// bytes after it, the highest first.
+    fn argument(&mut self, bytes: &[u8], info: int) -> u64 with fail(DecodeError) {
+        if info < 24 {
+            return info.truncate::<u64>();
+        }
+        if info > 27 {
+            self.at -= 1;
+            fail(self.error("an item whose length is written a way the RFC reserves"));
+        }
+        let count = if info == 24 { 1 } else if info == 25 { 2 } else if info == 26 { 4 } else { 8 };
+        let mut n: u64 = 0;
+        for _ in 0..count {
+            let b: u64 = self.byte(bytes)?;
+            n = (n << 8) + b;
+        }
+        n
+    }
+
+    /// The `len` bytes that are next, where `len` is what the input says: no more than are
+    /// left.
+    fn take(&mut self, bytes: &[u8], len: u64, into: &mut Vec<u8>) with fail(DecodeError) {
+        let left = bytes.len() - self.at;
+        let n = match len.checked_to::<int>() {
+            Some(n) if n <= left => n,
+            _                    => fail(self.error("a string longer than the bytes that are left")),
+        };
+        into.extend_from_slice(&bytes[self.at..self.at + n]);
+        self.at += n;
+    }
+
+    /// A string's bytes, after its initial byte: of the length given, or its chunks to the
+    /// break, each a string of the same major type with a length of its own.
+    fn string(&mut self, bytes: &[u8], major: int, info: int) -> Vec<u8> with fail(DecodeError) {
+        let mut out: Vec<u8> = Vec::new();
+        if info != 31 {
+            let len = self.argument(bytes, info)?;
+            self.take(bytes, len, &mut out)?;
+            self.checked(&out, 0, major)?;
+            return out;
+        }
+        loop {
+            let first = self.byte(bytes)?.saturate::<int>();
+            if first == 255 {
+                break;
+            }
+            if first / 32 != major || first % 32 == 31 {
+                self.at -= 1;
+                fail(self.error("a chunk of a string that is not a string of its kind with a length"));
+            }
+            self.count()?;
+            let len = self.argument(bytes, first % 32)?;
+            let start = out.len();
+            self.take(bytes, len, &mut out)?;
+            self.checked(&out, start, major)?;
+        }
+        out
+    }
+
+    /// Refuses a text string's bytes, those of `out` from `start`, that are not UTF-8.
+    fn checked(&self, out: &Vec<u8>, start: int, major: int) with fail(DecodeError) {
+        if major != 3 {
+            return;
+        }
+        let ok = try {
+            let _ = str::from_utf8(&out[start..out.len()])?;
+        };
+        if ok.is_err() {
+            fail(DecodeError::new(fmt"a text string that is not UTF-8 before byte {self.at}"));
+        }
+    }
+
+    /// Counts an item, within the limit.
+    fn count(&mut self) with fail(DecodeError) {
+        self.items += 1;
+        if self.items > self.limits.items {
+            fail(self.error(fmt"more than {self.limits.items} items".as_str()));
+        }
+    }
+
+    /// Whether the break that ends an indefinite array or map is next: taken if so.
+    fn at_break(&mut self, bytes: &[u8]) -> bool with fail(DecodeError) {
+        if self.at >= bytes.len() {
+            fail(self.error("the bytes end inside an item"));
+        }
+        if bytes[self.at] == 255 {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The next item, `depth` deep.
+    fn item(&mut self, bytes: &[u8], depth: int) -> Cbor with fail(DecodeError) {
+        if depth > self.limits.depth {
+            fail(self.error(fmt"items nested more than {self.limits.depth} deep".as_str()));
+        }
+        self.count()?;
+        let first = self.byte(bytes)?.saturate::<int>();
+        let major = first / 32;
+        let info = first % 32;
+        if major == 0 {
+            return Cbor::Unsigned(self.argument(bytes, info)?);
+        }
+        if major == 1 {
+            return Cbor::Negative(self.argument(bytes, info)?);
+        }
+        if major == 2 {
+            return Cbor::Bytes(self.string(bytes, major, info)?);
+        }
+        if major == 3 {
+            let text = self.string(bytes, major, info)?;
+            return Cbor::Text(String::from_utf8(text) ?! "its chunks were checked");
+        }
+        if major == 4 {
+            // Nothing is reserved for the length the head gives: each item is read from bytes
+            // that are there.
+            let mut items: Vec<Cbor> = Vec::new();
+            if info == 31 {
+                while !self.at_break(bytes)? {
+                    items.push(self.item(bytes, depth + 1)?);
+                }
+            } else {
+                let len = self.argument(bytes, info)?;
+                let mut i: u64 = 0;
+                while i < len {
+                    items.push(self.item(bytes, depth + 1)?);
+                    i += 1;
+                }
+            }
+            return Cbor::Array(items);
+        }
+        if major == 5 {
+            let mut entries: Vec<Entry> = Vec::new();
+            if info == 31 {
+                while !self.at_break(bytes)? {
+                    let key = self.item(bytes, depth + 1)?;
+                    let value = self.item(bytes, depth + 1)?;
+                    entries.push(Entry { key, value });
+                }
+            } else {
+                let len = self.argument(bytes, info)?;
+                let mut i: u64 = 0;
+                while i < len {
+                    let key = self.item(bytes, depth + 1)?;
+                    let value = self.item(bytes, depth + 1)?;
+                    entries.push(Entry { key, value });
+                    i += 1;
+                }
+            }
+            return Cbor::Map(entries);
+        }
+        if major == 6 {
+            let tag = self.argument(bytes, info)?;
+            let value = self.item(bytes, depth + 1)?;
+            return Cbor::Tag(Tagged { tag, content: [value] });
+        }
+        // Major type 7: the simple values and the floats.
+        if info < 20 {
+            return Cbor::Simple(info.truncate::<u8>());
+        }
+        if info == 20 || info == 21 {
+            return Cbor::Bool(info == 21);
+        }
+        if info == 22 {
+            return Cbor::Null;
+        }
+        if info == 23 {
+            return Cbor::Undefined;
+        }
+        if info == 24 {
+            let n = self.byte(bytes)?;
+            if n < 32 {
+                self.at -= 1;
+                fail(self.error("a simple value below 32 written in two bytes"));
+            }
+            return Cbor::Simple(n);
+        }
+        if info == 31 {
+            self.at -= 1;
+            fail(self.error("a break where no array, map or string of indefinite length is open"));
+        }
+        let bits = self.argument(bytes, info)?;
+        if info == 25 {
+            let x: f64 = f16::from_bits(bits.truncate::<u16>());
+            return Cbor::Float(x);
+        }
+        if info == 26 {
+            let x: f64 = f32::from_bits(bits.truncate::<u32>());
+            return Cbor::Float(x);
+        }
+        Cbor::Float(f64::from_bits(bits))
+    }
+}

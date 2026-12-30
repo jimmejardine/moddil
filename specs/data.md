@@ -64,7 +64,7 @@ struct Order {
   functions' signatures, and what each is written on, so a misspelt or misplaced key or a
   function of the wrong signature is an error where it is written ([`comptime.md`](comptime.md#static-reflection)).
 - **Formats are mods.** `moddil/serde` ships JSON, TOML (for configuration, matching the
-  manifests) and the Moddil binary format; YAML, CSV, CBOR, MessagePack and others are
+  manifests), CSV, CBOR and the Moddil binary format; YAML, MessagePack and others are
   community mods on the same data model.
 
 ### A binary format with locked tags

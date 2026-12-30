@@ -524,3 +524,12 @@ test "a field written and read by the functions its attribute names round trips"
         Err(e) => assert(e.reason().contains("length")),
     }
 }
+
+test "a number past an `int` is refused, and the least one read" {
+    let r = try {
+        let n: int = json::decode("99999999999999999999")?;
+        n
+    };
+    let least: int = json::decode("-9223372036854775808")?;
+    (r.is_err(), least == -9223372036854775807 - 1)  // => (true, true)
+}

@@ -1,0 +1,577 @@
+//! The difference between two sequences, as the shortest script of edits that makes the second
+//! from the first: Myers' O(ND) algorithm ("An O(ND) Difference Algorithm and Its Variations",
+//! 1986). [`diff`] compares any two slices; [`lines`], [`unified`] and [`patch`] are for texts,
+//! compared a line at a time and written as a unified diff (`@@ -1,4 +1,5 @@`).
+//!
+//! The search takes time O((N + M) D) and memory O(D²), for sequences of N and M items that
+//! differ by D edits: fast for texts that are much alike, and slow for ones that share little.
+
+/// A step of an edit script.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit<T> {
+    /// The next `n` items of the first sequence are kept.
+    Keep(int),
+    /// The next `n` items of the first sequence are left out.
+    Delete(int),
+    /// These items, which the first sequence lacks here, are put in.
+    Insert(Vec<T>),
+}
+
+/// A script that does not fit the sequence it is applied to: it keeps and deletes more items,
+/// or fewer, than the sequence has. `expected` is how many the script reads, `found` how many
+/// there are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiffError {
+    pub expected: int,
+    pub found: int,
+}
+
+impl Display for DiffError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(fmt"the script is for {self.expected} items, and there are {self.found}".as_str());
+    }
+}
+
+/// The shortest script that makes `b` from `a`: one with the fewest items deleted and inserted.
+/// Its steps are runs: no two next to each other are of one kind, and a run of deletes comes
+/// before the inserts that replace it. Where several scripts are as short, it is the one Myers'
+/// search finds first, which deletes before it inserts.
+pub fn diff<T: PartialEq + Clone>(a: &[T], b: &[T]) -> Vec<Edit<T>> {
+    // What both start and end with is kept, and not searched.
+    let mut head = 0;
+    while head < a.len() && head < b.len() && a[head] == b[head] {
+        head += 1;
+    }
+    let mut tail = 0;
+    while tail < a.len() - head && tail < b.len() - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] {
+        tail += 1;
+    }
+    let n = a.len() - head - tail;
+    let m = b.len() - head - tail;
+    let mut out: Vec<Edit<T>> = Vec::new();
+    if head > 0 {
+        out.push(Edit::Keep(head));
+    }
+    // The middle's steps, from its end to its start: 0 keeps, 1 deletes, 2 inserts.
+    let steps = search(&a[head..head + n], &b[head..head + m]);
+    let mut x = head;
+    let mut y = head;
+    let mut i = steps.len();
+    while i > 0 {
+        let kind = steps[i - 1];
+        let mut run = 0;
+        while i > 0 && steps[i - 1] == kind {
+            run += 1;
+            i -= 1;
+        }
+        if kind == 0 {
+            push_keep(&mut out, run);
+            x += run;
+            y += run;
+        } else if kind == 1 {
+            // Deletes go before the inserts of one change, whichever the search met first.
+            let last = out.len() - 1;
+            let after_insert = match out.get(last) {
+                Some(Edit::Insert(_)) => true,
+                _                     => false,
+            };
+            if after_insert {
+                let inserted = out.pop() ?! "the script has a last step";
+                push_delete(&mut out, run);
+                out.push(inserted);
+            } else {
+                push_delete(&mut out, run);
+            }
+            x += run;
+        } else {
+            let mut items: Vec<T> = Vec::with_capacity(run);
+            for k in 0..run {
+                items.push(b[y + k].clone());
+            }
+            let last = out.len() - 1;
+            match out.get_mut(last) {
+                Some(Edit::Insert(have)) => {
+                    for item in items {
+                        have.push(item);
+                    }
+                }
+                _ => out.push(Edit::Insert(items)),
+            }
+            y += run;
+        }
+    }
+    if tail > 0 {
+        push_keep(&mut out, tail);
+    }
+    out
+}
+
+fn push_keep<T>(out: &mut Vec<Edit<T>>, n: int) {
+    let last = out.len() - 1;
+    match out.get_mut(last) {
+        Some(Edit::Keep(have)) => *have += n,
+        _                      => out.push(Edit::Keep(n)),
+    }
+}
+
+fn push_delete<T>(out: &mut Vec<Edit<T>>, n: int) {
+    let last = out.len() - 1;
+    match out.get_mut(last) {
+        Some(Edit::Delete(have)) => *have += n,
+        _                        => out.push(Edit::Delete(n)),
+    }
+}
+
+/// Myers' search: the steps of a shortest path from the start of `a` and `b` to their ends,
+/// last step first (0 a kept item, 1 a deleted one, 2 an inserted one).
+fn search<T: PartialEq>(a: &[T], b: &[T]) -> Vec<u8> {
+    let n = a.len();
+    let m = b.len();
+    let mut steps: Vec<u8> = Vec::new();
+    if n == 0 && m == 0 {
+        return steps;
+    }
+    // `trace[d]` is how far along `a` the furthest path of `d` edits gets on each diagonal
+    // `k = x - y` from `-d` to `d`, every other one: its entry `(k + d) / 2`.
+    let mut trace: Vec<Vec<int>> = Vec::new();
+    let mut d = 0;
+    let mut found = false;
+    while !found {
+        let mut row: Vec<int> = Vec::with_capacity(d + 1);
+        let mut k = -d;
+        while k <= d {
+            let mut x = if d == 0 {
+                0
+            } else {
+                let before = &trace[d - 1];
+                // From the diagonal above by an insert, or the one below by a delete.
+                if k == -d || (k != d && before[(k - 1 + d - 1) / 2] < before[(k + 1 + d - 1) / 2]) { before[(k + 1 + d - 1) / 2] } else { before[(k - 1 + d - 1) / 2] + 1 }
+            };
+            let mut y = x - k;
+            while x < n && y < m && a[x] == b[y] {
+                x += 1;
+                y += 1;
+            }
+            row.push(x);
+            if x >= n && y >= m {
+                found = true;
+                break;
+            }
+            k += 2;
+        }
+        trace.push(row);
+        if !found {
+            d += 1;
+        }
+    }
+    // Back along the path, from the ends.
+    let mut x = n;
+    let mut y = m;
+    while d > 0 {
+        let k = x - y;
+        let before = &trace[d - 1];
+        let down = k == -d || (k != d && before[(k - 1 + d - 1) / 2] < before[(k + 1 + d - 1) / 2]);
+        let from_k = if down { k + 1 } else { k - 1 };
+        let from_x = before[(from_k + d - 1) / 2];
+        let from_y = from_x - from_k;
+        let mid_x = if down { from_x } else { from_x + 1 };
+        while x > mid_x {
+            steps.push(0);
+            x -= 1;
+            y -= 1;
+        }
+        steps.push(if down { 2 } else { 1 });
+        x = from_x;
+        y = from_y;
+        d -= 1;
+    }
+    while x > 0 {
+        steps.push(0);
+        x -= 1;
+    }
+    steps
+}
+
+/// How many items `script` deletes and inserts: the edit distance of the sequences it was
+/// made for, if [`diff`] made it.
+pub fn distance<T>(script: &[Edit<T>]) -> int {
+    let mut total = 0;
+    for step in script {
+        match step {
+            Edit::Keep(_)       => {}
+            Edit::Delete(n)     => total += *n,
+            Edit::Insert(items) => total += items.len(),
+        }
+    }
+    total
+}
+
+/// What `script` makes of `a`: the second sequence, for the script [`diff`] made for `a`.
+/// Fails if the script reads more items than `a` has, or fewer.
+pub fn apply<T: Clone>(a: &[T], script: &[Edit<T>]) -> Vec<T> with fail(DiffError) {
+    let mut reads = 0;
+    for step in script {
+        match step {
+            Edit::Keep(n)   => reads += *n,
+            Edit::Delete(n) => reads += *n,
+            Edit::Insert(_) => {}
+        }
+    }
+    if reads != a.len() {
+        fail(DiffError { expected: reads, found: a.len() });
+    }
+    let mut out: Vec<T> = Vec::new();
+    let mut x = 0;
+    for step in script {
+        match step {
+            Edit::Keep(n) => {
+                for k in 0..*n {
+                    out.push(a[x + k].clone());
+                }
+                x += *n;
+            }
+            Edit::Delete(n)     => x += *n,
+            Edit::Insert(items) => {
+                for item in items {
+                    out.push(item.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An item of a hunk, and what the script does with it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line<T> {
+    /// In both sequences.
+    Keep(T),
+    /// In the first only.
+    Delete(T),
+    /// In the second only.
+    Insert(T),
+}
+
+/// A group of changes that are near each other, with the kept items around them: a unified
+/// diff's `@@` section. `old_start` and `new_start` are where it starts in each sequence,
+/// counted from 0, and `old_len` and `new_len` how many items of each it covers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hunk<T> {
+    pub old_start: int,
+    pub old_len: int,
+    pub new_start: int,
+    pub new_len: int,
+    pub lines: Vec<Line<T>>,
+}
+
+impl<T> Hunk<T> {
+    /// Its header, `@@ -3,7 +3,8 @@`: each range's first line, counted from 1, and its length,
+    /// which is left out when it is 1; an empty range is written after the line before it
+    /// (`-0,0` at the start), as `diff -u` writes it.
+    pub fn header(&self) -> String {
+        fmt"@@ -{range(self.old_start, self.old_len)} +{range(self.new_start, self.new_len)} @@"
+    }
+}
+
+fn range(start: int, len: int) -> String {
+    if len == 1 { fmt"{start + 1}" } else if len == 0 { fmt"{start},0" } else { fmt"{start + 1},{len}" }
+}
+
+/// The hunks of `script`, the one [`diff`] made for `a`: each change with up to `context` kept
+/// items before and after it, and changes whose contexts meet or overlap in one hunk. None if
+/// the script changes nothing. Fails as [`apply`] does for a script that does not fit `a`.
+pub fn hunks<T: Clone>(a: &[T], script: &[Edit<T>], context: int) -> Vec<Hunk<T>> with fail(DiffError)
+    requires context >= 0
+{
+    let mut reads = 0;
+    for step in script {
+        match step {
+            Edit::Keep(n)   => reads += *n,
+            Edit::Delete(n) => reads += *n,
+            Edit::Insert(_) => {}
+        }
+    }
+    if reads != a.len() {
+        fail(DiffError { expected: reads, found: a.len() });
+    }
+    let mut out: Vec<Hunk<T>> = Vec::new();
+    let mut open: Option<Hunk<T>> = None;
+    let mut x = 0;
+    let mut y = 0;
+    let mut i = 0;
+    while i < script.len() {
+        match &script[i] {
+            Edit::Keep(n) => {
+                let n = *n;
+                let last = i + 1 == script.len();
+                match replace(&mut open, None) {
+                    Some(mut hunk) => {
+                        // The context after a change, and, if the next change is near, all
+                        // of the run: the hunk goes on.
+                        let goes_on = !last && n <= 2 * context;
+                        let take = if goes_on { n } else if n < context { n } else { context };
+                        for k in 0..take {
+                            hunk.lines.push(Line::Keep(a[x + k].clone()));
+                        }
+                        hunk.old_len += take;
+                        hunk.new_len += take;
+                        if goes_on {
+                            open = Some(hunk);
+                        } else {
+                            out.push(hunk);
+                        }
+                    }
+                    None => {}
+                }
+                if open.is_none() && !last {
+                    // The context before the next change.
+                    let take = if n < context { n } else { context };
+                    let mut hunk = Hunk { old_start: x + n - take, old_len: take, new_start: y + n - take, new_len: take, lines: Vec::new() };
+                    for k in 0..take {
+                        hunk.lines.push(Line::Keep(a[x + n - take + k].clone()));
+                    }
+                    open = Some(hunk);
+                }
+                x += n;
+                y += n;
+            }
+            Edit::Delete(n) => {
+                let mut hunk = match replace(&mut open, None) {
+                    Some(hunk) => hunk,
+                    None       => Hunk { old_start: x, old_len: 0, new_start: y, new_len: 0, lines: Vec::new() },
+                };
+                for k in 0..*n {
+                    hunk.lines.push(Line::Delete(a[x + k].clone()));
+                }
+                hunk.old_len += *n;
+                x += *n;
+                open = Some(hunk);
+            }
+            Edit::Insert(items) => {
+                let mut hunk = match replace(&mut open, None) {
+                    Some(hunk) => hunk,
+                    None       => Hunk { old_start: x, old_len: 0, new_start: y, new_len: 0, lines: Vec::new() },
+                };
+                for item in items {
+                    hunk.lines.push(Line::Insert(item.clone()));
+                }
+                hunk.new_len += items.len();
+                y += items.len();
+                open = Some(hunk);
+            }
+        }
+        i += 1;
+    }
+    match open {
+        Some(hunk) => out.push(hunk),
+        None       => {}
+    }
+    out
+}
+
+/// The lines of `text`, each with the line feed that ends it, so that together they are the
+/// text: the last one has none if the text does not end with one, and a line's carriage
+/// return is part of it.
+pub fn lines(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < text.len() {
+        if text.byte_at(i) == 10 {
+            out.push(text.bytes_between(start, i + 1).to_string());
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < text.len() {
+        out.push(text.bytes_between(start, text.len()).to_string());
+    }
+    out
+}
+
+/// The unified diff of the texts `old` and `new`, compared by lines, with `context` lines
+/// around each change: each hunk's header and its lines, a kept one after a space, a deleted
+/// one after `-` and an inserted one after `+`. It is empty if the texts are the same. A last
+/// line that has no line feed is followed by `\ No newline at end of file`, as `diff -u`
+/// writes it, so [`patch`] gives `new` back to the byte.
+pub fn unified(old: &str, new: &str, context: int) -> String
+    requires context >= 0
+{
+    let a = lines(old);
+    let b = lines(new);
+    let script = diff(a.as_slice(), b.as_slice());
+    let parts = hunks(a.as_slice(), script.as_slice(), context) ?! "the script was made for these lines";
+    let mut out = String::new();
+    for hunk in parts {
+        out.push_str(hunk.header().as_str());
+        out.push('\n');
+        for line in hunk.lines {
+            let text = match line {
+                Line::Keep(s) => {
+                    out.push(' ');
+                    s
+                }
+                Line::Delete(s) => {
+                    out.push('-');
+                    s
+                }
+                Line::Insert(s) => {
+                    out.push('+');
+                    s
+                }
+            };
+            out.push_str(text.as_str());
+            if !text.ends_with("\n") {
+                out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    out
+}
+
+/// [`unified`]'s diff under the two lines that name its files, `--- old_name` and
+/// `+++ new_name`; empty if the texts are the same.
+pub fn unified_files(old_name: &str, new_name: &str, old: &str, new: &str, context: int) -> String
+    requires context >= 0
+{
+    let body = unified(old, new, context);
+    if body.is_empty() {
+        return body;
+    }
+    fmt"--- {old_name}\n+++ {new_name}\n{body}"
+}
+
+/// A unified diff that cannot be applied: `line` is the line of the diff, from 1, where it
+/// goes wrong, and `reason` says how.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatchError {
+    pub line: int,
+    pub reason: String,
+}
+
+impl Display for PatchError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(fmt"line {self.line}: {self.reason}".as_str());
+    }
+}
+
+/// `old` with the unified diff `patch` applied: the text the diff was made to. The diff is
+/// what [`unified`] or `diff -u` writes; lines before its first hunk (`---`, `+++`, a
+/// command's) are passed over. Fails if a hunk is not where its header says, or its kept and
+/// deleted lines are not `old`'s, or the diff is not written as one.
+pub fn patch(old: &str, patch: &str) -> String with fail(PatchError) {
+    let a = lines(old);
+    let p = lines(patch);
+    let mut out = String::new();
+    // The next line of `old` not yet copied or dropped.
+    let mut x = 0;
+    let mut i = 0;
+    while i < p.len() && !p[i].starts_with("@@") {
+        i += 1;
+    }
+    while i < p.len() {
+        let (start, mut old_left, mut new_left) = header(p[i].as_str(), i + 1)?;
+        i += 1;
+        // An empty range is written after the line before it.
+        let at = if old_left == 0 { start } else { start - 1 };
+        if at < x || at > a.len() {
+            fail(PatchError { line: i, reason: "a hunk that is out of order, or past the end of the text".to_string() });
+        }
+        while x < at {
+            out.push_str(a[x].as_str());
+            x += 1;
+        }
+        while old_left > 0 || new_left > 0 {
+            if i >= p.len() {
+                fail(PatchError { line: i, reason: "a hunk shorter than its header says".to_string() });
+            }
+            let line = p[i].as_str();
+            let kind = if line.is_empty() { 0 } else { line.byte_at(0).saturate::<int>() };
+            let mut rest = line.bytes_between(if line.is_empty() { 0 } else { 1 }, line.len()).to_string();
+            // `\ No newline at end of file` after a line takes its line feed away.
+            if i + 1 < p.len() && p[i + 1].starts_with("\\") {
+                rest.pop();
+                i += 1;
+            }
+            i += 1;
+            if kind == 43 {
+                if new_left == 0 {
+                    fail(PatchError { line: i, reason: "a hunk longer than its header says".to_string() });
+                }
+                out.push_str(rest.as_str());
+                new_left -= 1;
+            } else if kind == 32 || kind == 45 {
+                if old_left == 0 || (kind == 32 && new_left == 0) {
+                    fail(PatchError { line: i, reason: "a hunk longer than its header says".to_string() });
+                }
+                if x >= a.len() || a[x] != rest {
+                    fail(PatchError { line: i, reason: "a line that is not the text's".to_string() });
+                }
+                if kind == 32 {
+                    out.push_str(rest.as_str());
+                    new_left -= 1;
+                }
+                old_left -= 1;
+                x += 1;
+            } else {
+                fail(PatchError { line: i, reason: "a line of a hunk starts with a space, `-` or `+`".to_string() });
+            }
+        }
+        if i < p.len() && !p[i].starts_with("@@") {
+            fail(PatchError { line: i + 1, reason: "expected a hunk's header".to_string() });
+        }
+    }
+    while x < a.len() {
+        out.push_str(a[x].as_str());
+        x += 1;
+    }
+    out
+}
+
+/// A hunk header's old start and the two lengths: `@@ -start,len +start,len @@`, a length
+/// left out being 1.
+fn header(text: &str, line: int) -> (int, int, int) with fail(PatchError) {
+    let mut at = 0;
+    if !text.starts_with("@@ -") {
+        fail(PatchError { line, reason: "expected a hunk's header".to_string() });
+    }
+    at += 4;
+    let old_start = number(text, &mut at, line)?;
+    let mut old_len = 1;
+    if at < text.len() && text.byte_at(at) == 44 {
+        at += 1;
+        old_len = number(text, &mut at, line)?;
+    }
+    if !text.has_at(&" +", at) {
+        fail(PatchError { line, reason: "expected a hunk's header".to_string() });
+    }
+    at += 2;
+    let _ = number(text, &mut at, line)?;
+    let mut new_len = 1;
+    if at < text.len() && text.byte_at(at) == 44 {
+        at += 1;
+        new_len = number(text, &mut at, line)?;
+    }
+    if !text.has_at(&" @@", at) {
+        fail(PatchError { line, reason: "expected a hunk's header".to_string() });
+    }
+    (old_start, old_len, new_len)
+}
+
+/// The digits at `at`, as a number, moving `at` past them.
+fn number(text: &str, at: &mut int, line: int) -> int with fail(PatchError) {
+    let mut n = 0;
+    let mut digits = 0;
+    while *at < text.len() && text.byte_at(*at) >= 48 && text.byte_at(*at) <= 57 {
+        if digits >= 15 {
+            fail(PatchError { line, reason: "a number too long".to_string() });
+        }
+        n = n * 10 + (text.byte_at(*at).saturate::<int>() - 48);
+        digits += 1;
+        *at += 1;
+    }
+    if digits == 0 {
+        fail(PatchError { line, reason: "expected a number in a hunk's header".to_string() });
+    }
+    n
+}

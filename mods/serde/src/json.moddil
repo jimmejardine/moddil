@@ -12,7 +12,7 @@ pub fn decode<T: Deserialize>(text: &str) -> T with fail(DecodeError) {
     if p.at < p.text.len() {
         fail(p.error("text after the value"));
     }
-    T::deserialize(Decoder { value })?
+    T::deserialize(Decoder { value, loose: false })?
 }
 
 /// Decodes member `name` of the object `text` is as a `T`, validating it.
@@ -23,7 +23,7 @@ pub fn decode_field<T: Deserialize>(text: &str, name: &str) -> T with fail(Decod
     if p.at < p.text.len() {
         fail(p.error("text after the value"));
     }
-    Decoder { value }.field::<T>(name)?
+    Decoder { value, loose: false }.field::<T>(name)?
 }
 
 /// Encodes `value`.
@@ -50,6 +50,46 @@ pub enum Json {
 pub struct Member {
     name: String,
     value: Json,
+}
+
+// What the mod's other formats (TOML, CSV, CBOR) read and write a typed value through: the
+// value its `Serialize` writes, and a value for its `Deserialize` to read.
+impl Json {
+    /// `value` as its `Serialize` writes it.
+    pub(mod) fn of<T: Serialize>(value: &T) -> Json {
+        let mut p = Parser { text: encode(value), at: 0 };
+        p.value() ?! "what the encoder writes is JSON"
+    }
+
+    /// This value as a `T`, validating it.
+    pub(mod) fn read<T: Deserialize>(self) -> T with fail(DecodeError) {
+        T::deserialize(Decoder { value: self, loose: false })?
+    }
+
+    /// This value as a `T`, where every value that is not a list or an object is a text, as a
+    /// format without types of its own gives it (a CSV file's fields): each is read as what
+    /// the type asks for, a number or `true` or `false` from its text, and an empty one as
+    /// `null`.
+    pub(mod) fn read_texts<T: Deserialize>(self) -> T with fail(DecodeError) {
+        T::deserialize(Decoder { value: self, loose: true })?
+    }
+}
+
+impl Member {
+    /// The member `name` with `value`.
+    pub(mod) fn new(name: String, value: Json) -> Member {
+        Member { name, value }
+    }
+
+    /// Its name.
+    pub(mod) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its value.
+    pub(mod) fn value(&self) -> &Json {
+        &self.value
+    }
 }
 
 /// Writes JSON text.
@@ -154,6 +194,9 @@ impl Encoder {
 #[derive(Clone)]
 pub struct Decoder {
     value: Json,
+    /// Whether a text is read as the number, the `true` or `false` or the `null` asked for
+    /// (`Json::read_texts`).
+    loose: bool,
 }
 
 impl Decoder {
@@ -179,7 +222,7 @@ impl Decoder {
         while i < members.len() {
             let here: &str = &members[i].name;
             if here == name {
-                return Decoder { value: members[i].value.clone() };
+                return Decoder { value: members[i].value.clone(), loose: self.loose };
             }
             i += 1;
         }
@@ -194,7 +237,7 @@ impl Decoder {
         let mut out = Vec::new();
         let mut i = 0;
         while i < items.len() {
-            out.push(T::deserialize(Decoder { value: items[i].clone() })?);
+            out.push(T::deserialize(Decoder { value: items[i].clone(), loose: self.loose })?);
             i += 1;
         }
         out
@@ -221,7 +264,7 @@ impl Decoder {
         if at >= items.len() {
             fail(DecodeError::new(fmt"expected a list with an element {position}"));
         }
-        Decoder { value: items[at].clone() }
+        Decoder { value: items[at].clone(), loose: self.loose }
     }
 
     /// The element of the list at `position`, decoded as a `T`.
@@ -263,8 +306,9 @@ impl Decoder {
     /// Whether the value is `null`.
     pub fn is_null(&self) -> bool {
         match &self.value {
-            Json::Null => true,
-            _          => false,
+            Json::Null                  => true,
+            Json::Text(s) if self.loose => s.is_empty(),
+            _                           => false,
         }
     }
 
@@ -279,8 +323,12 @@ impl Decoder {
     /// The number the value is.
     pub fn number(&self) -> int with fail(DecodeError) {
         match &self.value {
-            Json::Number(n) => *n,
-            _               => fail(DecodeError::new(String::from_str("expected a number"))),
+            Json::Number(n)             => *n,
+            Json::Text(s) if self.loose => match int::from_str(s.as_str()) {
+                Some(n) => n,
+                None    => fail(DecodeError::new(fmt"expected a number, found `{s}`")),
+            },
+            _ => fail(DecodeError::new(String::from_str("expected a number"))),
         }
     }
 
@@ -292,6 +340,10 @@ impl Decoder {
                 Some(x) => x,
                 None    => fail(DecodeError::new(String::from_str("a number no `f64` is"))),
             },
+            Json::Text(s) if self.loose => match f64::from_str(s.as_str()) {
+                Some(x) => x,
+                None    => fail(DecodeError::new(fmt"expected a number, found `{s}`")),
+            },
             _ => fail(DecodeError::new(String::from_str("expected a number"))),
         }
     }
@@ -299,8 +351,12 @@ impl Decoder {
     /// The `true` or `false` the value is.
     pub fn boolean(&self) -> bool with fail(DecodeError) {
         match &self.value {
-            Json::Bool(b) => *b,
-            _             => fail(DecodeError::new(String::from_str("expected `true` or `false`"))),
+            Json::Bool(b)               => *b,
+            Json::Text(s) if self.loose => match bool::from_str(s.as_str()) {
+                Some(b) => b,
+                None    => fail(DecodeError::new(fmt"expected `true` or `false`, found `{s}`")),
+            },
+            _ => fail(DecodeError::new(String::from_str("expected `true` or `false`"))),
         }
     }
 }
@@ -466,13 +522,20 @@ impl Parser {
         if negative {
             self.at += 1;
         }
-        let mut n = 0;
+        // Gathered negated, so the least `int` is read too; `None` once it is past an `int`.
+        let mut n: Option<int> = Some(0);
         let mut digits = 0;
         loop {
             match self.peek() {
                 Some(b) if b >= 48 && b <= 57 => {
                     let digit: int = b - 48;
-                    n = n * 10 + digit;
+                    n = match n {
+                        Some(n) => match n.checked_mul(10) {
+                            Some(n) => n.checked_sub(digit),
+                            None    => None,
+                        },
+                        None => None,
+                    };
                     digits += 1;
                     self.at += 1;
                 }
@@ -484,7 +547,16 @@ impl Parser {
         }
         match self.peek() {
             Some(b) if b == 46 || b == 101 || b == 69 => {}
-            _                                         => return Json::Number(if negative { -n } else { n }),
+            _                                         => {
+                let whole = match n {
+                    Some(n) => if negative { Some(n) } else { 0.checked_sub(n) },
+                    None    => None,
+                };
+                match whole {
+                    Some(n) => return Json::Number(n),
+                    None    => fail(self.error("a number no `int` holds before")),
+                }
+            }
         }
         // The rest of it: digits, a point, an exponent and its sign.
         loop {

@@ -1,0 +1,236 @@
+// text's diff: edit scripts, hunks, unified diffs and patches. The unified diffs expected here
+// are Python's `difflib.unified_diff`'s for the same texts (its hunks, without the two lines
+// naming the files), and those with a last line without a line feed GNU `diff -u`'s.
+
+use text::diff::{DiffError, Edit, Line, apply, diff, distance, hunks, lines, patch, unified, unified_files};
+
+/// The characters of `s`, an item each.
+fn chars(s: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for c in s.chars() {
+        out.push(c);
+    }
+    out
+}
+
+/// The lines `line 1` to `line 30`.
+fn thirty() -> String {
+    let mut out = String::new();
+    for i in 1..31 {
+        out.push_str(fmt"line {i}\n".as_str());
+    }
+    out
+}
+
+/// `thirty` without lines 3 and 20, and with two lines in the place of line 12.
+fn thirty_changed() -> String {
+    let mut out = String::new();
+    for i in 1..31 {
+        if i == 3 || i == 20 {
+            continue;
+        }
+        if i == 12 {
+            out.push_str("line twelve\nline 12b\n");
+        } else {
+            out.push_str(fmt"line {i}\n".as_str());
+        }
+    }
+    out
+}
+
+/// The length of the longest common subsequence of `a` and `b`, by the table of every pair
+/// of prefixes: the edit distance is what is left of both.
+fn lcs(a: &[int], b: &[int]) -> int {
+    let mut row: Vec<int> = Vec::filled(0, b.len() + 1);
+    for i in 0..a.len() {
+        let mut diagonal = 0;
+        for j in 0..b.len() {
+            let above = row[j + 1];
+            row[j + 1] = if a[i] == b[j] { diagonal + 1 } else if row[j] > above { row[j] } else { above };
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// `n` numbers below `kinds`, from a generator.
+fn noise(n: int, kinds: int, seed: int) -> Vec<int> {
+    let mut out: Vec<int> = Vec::with_capacity(n);
+    let mut x = seed;
+    for _ in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        out.push((x >> 16) % kinds);
+    }
+    out
+}
+
+test "the script of Myers' own example" {
+    let a = chars("ABCABBA");
+    let b = chars("CBABAC");
+    let script = diff(a.as_slice(), b.as_slice());
+    let back = apply(a.as_slice(), script.as_slice())?;
+    (distance(script.as_slice()), back == b)  // => (5, true)
+}
+
+test "a script is runs: deletes before the inserts that replace them" {
+    let script = diff([1, 2, 3, 4, 5, 6].as_slice(), [1, 2, 30, 40, 50, 5, 6, 7].as_slice());
+    script  // => [Edit::Keep(2), Edit::Delete(2), Edit::Insert([30, 40, 50]), Edit::Keep(2), Edit::Insert([7])]
+}
+
+test "sequences that are the same, empty, or share nothing" {
+    let none: Vec<int> = Vec::new();
+    let same = diff([1, 2, 3].as_slice(), [1, 2, 3].as_slice());
+    let both_empty = diff(none.as_slice(), none.as_slice());
+    let from_empty = diff(none.as_slice(), [1, 2].as_slice());
+    let to_empty = diff([1, 2].as_slice(), none.as_slice());
+    let other = diff([1, 2].as_slice(), [3, 4, 5].as_slice());
+    (same, both_empty.len(), from_empty, to_empty, other)  // => ([Edit::Keep(3)], 0, [Edit::Insert([1, 2])], [Edit::Delete(2)], [Edit::Delete(2), Edit::Insert([3, 4, 5])])
+}
+
+test "a script is the shortest, and applying it gives the second sequence" {
+    let mut checked = 0;
+    let mut wrong = 0;
+    for round in 0..60 {
+        // Few kinds of item make many scripts as short as each other; many make few.
+        let kinds = 2 + round % 7;
+        let a = noise(round % 23, kinds, round + 1);
+        let b = noise((round * 7) % 29, kinds, round + 1000);
+        let script = diff(a.as_slice(), b.as_slice());
+        let shortest = a.len() + b.len() - 2 * lcs(a.as_slice(), b.as_slice());
+        if distance(script.as_slice()) != shortest || apply(a.as_slice(), script.as_slice())? != b {
+            wrong += 1;
+        }
+        checked += 1;
+    }
+    (checked, wrong)  // => (60, 0)
+}
+
+test "a long sequence with a few changes" {
+    let a = noise(5000, 1000, 7);
+    let mut b: Vec<int> = Vec::new();
+    for i in 0..a.len() {
+        if i % 997 == 5 {
+            continue;
+        }
+        if i % 1201 == 9 {
+            b.push(-1);
+        }
+        b.push(a[i]);
+    }
+    let script = diff(a.as_slice(), b.as_slice());
+    (distance(script.as_slice()), apply(a.as_slice(), script.as_slice())? == b)  // => (11, true)
+}
+
+test "a script that does not fit what it is applied to is refused" {
+    let script = diff([1, 2, 3].as_slice(), [1, 3].as_slice());
+    let short = try { apply([1, 2].as_slice(), script.as_slice())? };
+    let parts = try { hunks([1, 2, 3, 4].as_slice(), script.as_slice(), 3)? };
+    (short, parts.is_err())  // => (Err(DiffError { expected: 3, found: 2 }), true)
+}
+
+test "a text's lines keep their line feeds" {
+    (lines("a\nb\r\n\nc"), lines("a\n"), lines("").len())  // => (["a\n", "b\r\n", "\n", "c"], ["a\n"], 0)
+}
+
+test "a unified diff: a change and an addition in one hunk" {
+    unified("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n", "a\nb\nc\nD\ne\nf\ng\nh\ni\nj\nk\n", 3)  // => "@@ -1,10 +1,11 @@\n a\n b\n c\n-d\n+D\n e\n f\n g\n h\n i\n j\n+k\n"
+}
+
+test "changes far apart are hunks of their own, with the context asked for" {
+    let a = thirty();
+    let b = thirty_changed();
+    unified(a.as_str(), b.as_str(), 3)  // => "@@ -1,6 +1,5 @@\n line 1\n line 2\n-line 3\n line 4\n line 5\n line 6\n@@ -9,7 +8,8 @@\n line 9\n line 10\n line 11\n-line 12\n+line twelve\n+line 12b\n line 13\n line 14\n line 15\n@@ -17,7 +17,6 @@\n line 17\n line 18\n line 19\n-line 20\n line 21\n line 22\n line 23\n"
+    ;
+    unified(a.as_str(), b.as_str(), 1)  // => "@@ -2,3 +2,2 @@\n line 2\n-line 3\n line 4\n@@ -11,3 +10,4 @@\n line 11\n-line 12\n+line twelve\n+line 12b\n line 13\n@@ -19,3 +19,2 @@\n line 19\n-line 20\n line 21\n"
+    ;
+    unified(a.as_str(), b.as_str(), 0)  // => "@@ -3 +2,0 @@\n-line 3\n@@ -12 +11,2 @@\n-line 12\n+line twelve\n+line 12b\n@@ -20 +19,0 @@\n-line 20\n"
+}
+
+test "hunks whose contexts meet are one" {
+    // Six kept lines between the changes are both contexts, and seven are one too many.
+    unified("a\nb\nc\nd\ne\nf\ng\nh\n", "a\nB\nc\nd\ne\nf\ng\nH\n", 3)  // => "@@ -1,8 +1,8 @@\n a\n-b\n+B\n c\n d\n e\n f\n g\n-h\n+H\n"
+    ;
+    unified("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "a\nB\nc\nd\ne\nf\ng\nh\nI\n", 3)  // => "@@ -1,9 +1,9 @@\n a\n-b\n+B\n c\n d\n e\n f\n g\n h\n-i\n+I\n"
+    ;
+    unified("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n", "a\nB\nc\nd\ne\nf\ng\nh\ni\nJ\n", 3)  // => "@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n d\n e\n@@ -7,4 +7,4 @@\n g\n h\n i\n-j\n+J\n"
+}
+
+test "the headers of empty ranges and of single lines" {
+    unified("", "one\ntwo\n", 3)  // => "@@ -0,0 +1,2 @@\n+one\n+two\n"
+    ;
+    unified("one\ntwo\n", "", 3)  // => "@@ -1,2 +0,0 @@\n-one\n-two\n"
+    ;
+    unified("one\n", "two\n", 3)  // => "@@ -1 +1 @@\n-one\n+two\n"
+    ;
+    unified("a\nb\nc\n", "b\nc\n", 0)  // => "@@ -1 +0,0 @@\n-a\n"
+    ;
+    unified("a\nb\nc\n", "a\nb\nc\nd\n", 0)  // => "@@ -3,0 +4 @@\n+d\n"
+    ;
+    unified("same\n", "same\n", 3)  // => ""
+}
+
+test "a last line without a line feed is marked" {
+    unified("a\nb\nc", "a\nB\nc\n", 3)  // => "@@ -1,3 +1,3 @@\n a\n-b\n-c\n\\ No newline at end of file\n+B\n+c\n"
+    ;
+    unified("a\nb\n", "a\nb", 3)  // => "@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n"
+    ;
+    unified("", "a\nb", 3)  // => "@@ -0,0 +1,2 @@\n+a\n+b\n\\ No newline at end of file\n"
+}
+
+test "a diff under its files' names" {
+    unified_files("a/notes.txt", "b/notes.txt", "one\n", "two\n", 3)  // => "--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-one\n+two\n"
+    ;
+    unified_files("a", "b", "one\n", "one\n", 3)  // => ""
+}
+
+test "a hunk's ranges and lines" {
+    let a = lines("a\nb\nc\nd\ne\n");
+    let b = lines("a\nb\nX\nd\ne\n");
+    let script = diff(a.as_slice(), b.as_slice());
+    let parts = hunks(a.as_slice(), script.as_slice(), 1)?;
+    let h = &parts[0];
+    (parts.len(), h.old_start, h.old_len, h.new_start, h.new_len, h.header(), h.lines.clone())  // => (1, 1, 3, 1, 3, "@@ -2,3 +2,3 @@", [Line::Keep("b\n"), Line::Delete("c\n"), Line::Insert("X\n"), Line::Keep("d\n")])
+}
+
+test "patching the first text with the diff gives the second" {
+    let a = thirty();
+    let b = thirty_changed();
+    let mut wrong = 0;
+    for context in 0..5 {
+        if patch(a.as_str(), unified(a.as_str(), b.as_str(), context).as_str())? != b {
+            wrong += 1;
+        }
+        if patch(b.as_str(), unified_files("old", "new", b.as_str(), a.as_str(), context).as_str())? != a {
+            wrong += 1;
+        }
+    }
+    // Texts with and without a last line feed, and empty ones, each to each.
+    let texts = ["", "a\n", "a", "a\nb\nc", "a\nb\nc\n", "a\nB\nc\n\n", "x\na\nb", "\n", "\n\n"];
+    for i in 0..texts.len() {
+        for j in 0..texts.len() {
+            let old = texts[i];
+            let new = texts[j];
+            for context in 0..3 {
+                if patch(old, unified(old, new, context).as_str())?.as_str() != new {
+                    wrong += 1;
+                }
+            }
+        }
+    }
+    wrong  // => 0
+}
+
+test "a patch that is not the text's, or not a diff, is refused" {
+    let p = unified("a\nb\nc\n", "a\nB\nc\n", 1);
+    let other = try { patch("a\nx\nc\n", p.as_str())? };
+    let short = try { patch("a\n", p.as_str())? };
+    let cut = try { patch("a\nb\nc\n", "@@ -1,3 +1,3 @@\n a\n-b\n")? };
+    let long = try { patch("a\nb\nc\n", "@@ -1,1 +1,1 @@\n a\n-b\n")? };
+    let header = try { patch("a\nb\nc\n", "@@ -x +1 @@\n a\n")? };
+    let huge = try { patch("a\n", "@@ -99999999999999999999 +1 @@\n a\n")? };
+    let line = match other {
+        Ok(_)  => 0,
+        Err(e) => e.line,
+    };
+    (line, short.is_err(), cut.is_err(), long.is_err(), header.is_err(), huge.is_err())  // => (3, true, true, true, true, true)
+}

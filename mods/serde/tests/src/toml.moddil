@@ -1,0 +1,395 @@
+// serde's TOML: the documents of the specification and others, each read as Python's `tomllib`
+// reads it; what the specification refuses; writing; and typed values.
+
+use core::collections::HashMap;
+use serde::toml::{Date, DateTime, Entry, Time, Toml, TomlError};
+use serde::{Deserialize, Serialize, toml};
+
+/// `s` in quotes, a `\` before a quote and a `\`, and a control character as `\x` and two
+/// hexadecimal digits.
+fn quote(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        let code = c.code();
+        if c == '"' || c == '\\' {
+            out.push('\\');
+            out.push(c);
+        } else if code < 32 || code == 127 {
+            out.push_str(fmt"\\x{code:02x}".as_str());
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
+}
+
+fn show(out: &mut String, value: &Toml) {
+    match value {
+        Toml::Text(s)   => quote(out, s.as_str()),
+        Toml::Number(n) => out.push_str(fmt"{n}".as_str()),
+        Toml::Float(x)  => {
+            if x.is_nan() {
+                out.push_str("f:nan");
+            } else {
+                out.push_str(fmt"f:{x.to_bits():016x}".as_str());
+            }
+        }
+        Toml::Bool(b)     => out.push_str(fmt"{b}".as_str()),
+        Toml::DateTime(d) => out.push_str(fmt"d:{d}".as_str()),
+        Toml::List(items) => {
+            out.push('[');
+            let mut first = true;
+            for item in items {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                show(out, item);
+            }
+            out.push(']');
+        }
+        Toml::Table(entries) => {
+            let mut keys: Vec<String> = Vec::new();
+            for e in entries {
+                keys.push(e.key.clone());
+            }
+            keys.sort();
+            out.push('{');
+            let mut first = true;
+            for key in keys {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                quote(out, key.as_str());
+                out.push(':');
+                show(out, value.get(key.as_str()) ?! "a key of the table");
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// A value on one line, its tables' keys in order: a float by its bits (`f:` and 16
+/// hexadecimal digits), a date or a time after `d:`.
+fn shown(value: &Toml) -> String {
+    let mut out = String::new();
+    show(&mut out, value);
+    out
+}
+
+/// What `text` is read as, or why it is not.
+fn read(text: &str) -> String {
+    match try { toml::parse(text)? } {
+        Ok(v)  => shown(&v),
+        Err(e) => fmt"{e}",
+    }
+}
+
+/// Documents that are TOML, each with what it is read as (`shown`): what Python's `tomllib`
+/// reads it as, written the same way.
+fn valid() -> Vec<(&str, &str, &str)> {
+    Vec::from_array([("empty", "", "{}"), ("comment only", "# just a comment\n   # another\n\n", "{}"), ("no final newline", "a = 1", "{\"a\":1}"), ("crlf lines", "a = 1\r\nb = 2\r\n[t]\r\nc = 3\r\n", "{\"a\":1,\"b\":2,\"t\":{\"c\":3}}"), ("spec keys", "key = \"value\"\nbare_key = \"value\"\nbare-key = \"value\"\n1234 = \"value\"\n", "{\"1234\":\"value\",\"bare-key\":\"value\",\"bare_key\":\"value\",\"key\":\"value\"}"), ("quoted keys", "\"127.0.0.1\" = \"value\"\n\"character encoding\" = \"value\"\n\"ʎǝʞ\" = \"value\"\n'key2' = \"value\"\n'quoted \"value\"' = \"value\"\n", "{\"127.0.0.1\":\"value\",\"character encoding\":\"value\",\"key2\":\"value\",\"quoted \\\"value\\\"\":\"value\",\"ʎǝʞ\":\"value\"}"), ("empty quoted key", "\"\" = \"blank\"\n", "{\"\":\"blank\"}"), ("empty literal key", "'' = 'blank'\n", "{\"\":\"blank\"}"), ("dotted keys", "name = \"Orange\"\nphysical.color = \"orange\"\nphysical.shape = \"round\"\nsite.\"google.com\" = true\n", "{\"name\":\"Orange\",\"physical\":{\"color\":\"orange\",\"shape\":\"round\"},\"site\":{\"google.com\":true}}"), ("dotted spaces", "fruit.name = \"banana\"\nfruit. color = \"yellow\"\nfruit . flavor = \"banana\"\n", "{\"fruit\":{\"color\":\"yellow\",\"flavor\":\"banana\",\"name\":\"banana\"}}"), ("dotted out of order", "apple.type = \"fruit\"\norange.type = \"fruit\"\napple.skin = \"thin\"\norange.skin = \"thick\"\napple.color = \"red\"\norange.color = \"orange\"\n", "{\"apple\":{\"color\":\"red\",\"skin\":\"thin\",\"type\":\"fruit\"},\"orange\":{\"color\":\"orange\",\"skin\":\"thick\",\"type\":\"fruit\"}}"), ("numeric dotted key", "3.14159 = \"pi\"\n", "{\"3\":{\"14159\":\"pi\"}}"), ("key like values", "true = 1\nfalse = 2\ninf = 3\nnan = 4\n1979-05-27 = 5\n", "{\"1979-05-27\":5,\"false\":2,\"inf\":3,\"nan\":4,\"true\":1}"), ("basic escapes", "str = \"I'm a string. \\\"You can quote me\\\". Name\\tJos\\u00E9\\nLocation\\tSF. \\\\ \\b \\f \\r \\U0001F600\"\n", "{\"str\":\"I'm a string. \\\"You can quote me\\\". Name\\x09José\\x0aLocation\\x09SF. \\\\ \\x08 \\x0c \\x0d 😀\"}"), ("multiline basic", "str1 = \"\"\"\nRoses are red\nViolets are blue\"\"\"\n", "{\"str1\":\"Roses are red\\x0aViolets are blue\"}"), ("multiline line ending backslash", "str2 = \"\"\"\nThe quick brown \\\n\n\n  fox jumps over \\\n    the lazy dog.\"\"\"\nstr3 = \"\"\"\\\n       The quick brown \\\n       fox jumps over \\\n       the lazy dog.\\\n       \"\"\"\n", "{\"str2\":\"The quick brown fox jumps over the lazy dog.\",\"str3\":\"The quick brown fox jumps over the lazy dog.\"}"), ("multiline backslash ws", "a = \"\"\"x \\   \n   y\"\"\"\n", "{\"a\":\"x y\"}"), ("multiline quotes", "str4 = \"\"\"Here are two quotation marks: \"\". Simple enough.\"\"\"\nstr5 = \"\"\"Here are three quotation marks: \"\"\\\".\"\"\"\nstr6 = \"\"\"Here are fifteen quotation marks: \"\"\\\"\"\"\\\"\"\"\\\"\"\"\\\"\"\"\\\".\"\"\"\nstr7 = \"\"\"\"This,\" she said, \"is just a pointless statement.\"\"\"\"\n", "{\"str4\":\"Here are two quotation marks: \\\"\\\". Simple enough.\",\"str5\":\"Here are three quotation marks: \\\"\\\"\\\".\",\"str6\":\"Here are fifteen quotation marks: \\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\".\",\"str7\":\"\\\"This,\\\" she said, \\\"is just a pointless statement.\\\"\"}"), ("multiline five quotes", "a = \"\"\"\"\"x\"\"\"\"\"\nb = \"\"\"\"\"\"\nc = '''''y'''''\n", "{\"a\":\"\\\"\\\"x\\\"\\\"\",\"b\":\"\",\"c\":\"''y''\"}"), ("literal strings", "winpath  = 'C:\\Users\\nodejs\\templates'\nwinpath2 = '\\\\ServerX\\admin$\\system32\\'\nquoted   = 'Tom \"Dubs\" Preston-Werner'\nregex    = '<\\i\\c*\\s*>'\n", "{\"quoted\":\"Tom \\\"Dubs\\\" Preston-Werner\",\"regex\":\"<\\\\i\\\\c*\\\\s*>\",\"winpath\":\"C:\\\\Users\\\\nodejs\\\\templates\",\"winpath2\":\"\\\\\\\\ServerX\\\\admin$\\\\system32\\\\\"}"), ("multiline literal", "regex2 = '''I [dw]on't need \\d{2} apples'''\nlines  = '''\nThe first newline is\ntrimmed in raw strings.\n   All other whitespace\n   is preserved.\n'''\nquot15 = '''Here are fifteen quotation marks: \"\"\"\"\"\"\"\"\"\"\"\"\"\"\"'''\napos15 = \"Here are fifteen apostrophes: '''''''''''''''\"\nstr = ''''That,' she said, 'is still pointless.''''\n", "{\"apos15\":\"Here are fifteen apostrophes: '''''''''''''''\",\"lines\":\"The first newline is\\x0atrimmed in raw strings.\\x0a   All other whitespace\\x0a   is preserved.\\x0a\",\"quot15\":\"Here are fifteen quotation marks: \\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\",\"regex2\":\"I [dw]on't need \\\\d{2} apples\",\"str\":\"'That,' she said, 'is still pointless.'\"}"), ("tab in strings", "a = \"x\ty\"\nb = 'x\ty'\n", "{\"a\":\"x\\x09y\",\"b\":\"x\\x09y\"}"), ("unicode", "a = \"ü水😀\"\n\"水\" = 'é'\n# comment é😀\n", "{\"a\":\"ü水😀\",\"水\":\"é\"}"), ("integers", "int1 = +99\nint2 = 42\nint3 = 0\nint4 = -17\nint5 = 1_000\nint6 = 5_349_221\nint7 = 53_49_221\nint8 = 1_2_3_4_5\nz1 = +0\nz2 = -0\n", "{\"int1\":99,\"int2\":42,\"int3\":0,\"int4\":-17,\"int5\":1000,\"int6\":5349221,\"int7\":5349221,\"int8\":12345,\"z1\":0,\"z2\":0}"), ("integer limits", "max = 9223372036854775807\nmin = -9223372036854775808\n", "{\"max\":9223372036854775807,\"min\":-9223372036854775808}"), ("radix", "hex1 = 0xDEADBEEF\nhex2 = 0xdeadbeef\nhex3 = 0xdead_beef\noct1 = 0o01234567\noct2 = 0o755\nbin1 = 0b11010110\nhex4 = 0x00_1\nbig = 0x7fffffffffffffff\n", "{\"big\":9223372036854775807,\"bin1\":214,\"hex1\":3735928559,\"hex2\":3735928559,\"hex3\":3735928559,\"hex4\":1,\"oct1\":342391,\"oct2\":493}"), ("floats", "flt1 = +1.0\nflt2 = 3.1415\nflt3 = -0.01\nflt4 = 5e+22\nflt5 = 1e06\nflt6 = -2E-2\nflt7 = 6.626e-34\nflt8 = 224_617.445_991_228\nz = 0.0\nnz = -0.0\npz = +0.0\ne = 1E1_0\nf=0e0\n", "{\"e\":f:4202a05f20000000,\"f\":f:0000000000000000,\"flt1\":f:3ff0000000000000,\"flt2\":f:400921cac083126f,\"flt3\":f:bf847ae147ae147b,\"flt4\":f:44a52d02c7e14af6,\"flt5\":f:412e848000000000,\"flt6\":f:bf947ae147ae147b,\"flt7\":f:390b85f8c5445f02,\"flt8\":f:410b6b4b9163d955,\"nz\":f:8000000000000000,\"pz\":f:0000000000000000,\"z\":f:0000000000000000}"), ("float specials", "sf1 = inf\nsf2 = +inf\nsf3 = -inf\nsf4 = nan\nsf5 = +nan\nsf6 = -nan\n", "{\"sf1\":f:7ff0000000000000,\"sf2\":f:7ff0000000000000,\"sf3\":f:fff0000000000000,\"sf4\":f:nan,\"sf5\":f:nan,\"sf6\":f:nan}"), ("booleans", "bool1 = true\nbool2 = false\n", "{\"bool1\":true,\"bool2\":false}"), ("offset datetime", "odt1 = 1979-05-27T07:32:00Z\nodt2 = 1979-05-27T00:32:00-07:00\nodt3 = 1979-05-27T00:32:00.999999-07:00\nodt4 = 1979-05-27 07:32:00Z\nodt5 = 1979-05-27t07:32:00z\nodt6 = 1987-07-05T17:45:00.5+05:30\n", "{\"odt1\":d:1979-05-27T07:32:00Z,\"odt2\":d:1979-05-27T00:32:00-07:00,\"odt3\":d:1979-05-27T00:32:00.999999-07:00,\"odt4\":d:1979-05-27T07:32:00Z,\"odt5\":d:1979-05-27T07:32:00Z,\"odt6\":d:1987-07-05T17:45:00.5+05:30}"), ("local datetime", "ldt1 = 1979-05-27T07:32:00\nldt2 = 1979-05-27T00:32:00.999999\nldt3 = 1979-05-27 07:32:00.123\n", "{\"ldt1\":d:1979-05-27T07:32:00,\"ldt2\":d:1979-05-27T00:32:00.999999,\"ldt3\":d:1979-05-27T07:32:00.123}"), ("local date", "ld1 = 1979-05-27\nld2 = 2000-02-29 # leap\nld3 = 2024-12-31\n", "{\"ld1\":d:1979-05-27,\"ld2\":d:2000-02-29,\"ld3\":d:2024-12-31}"), ("local time", "lt1 = 07:32:00\nlt2 = 00:32:00.999999\nlt3 = 23:59:59.1\n", "{\"lt1\":d:07:32:00,\"lt2\":d:00:32:00.999999,\"lt3\":d:23:59:59.1}"), ("date in array and inline", "a = [1979-05-27, 07:32:00, 1979-05-27 07:32:00Z]\nb = { d = 1979-05-27 }\n", "{\"a\":[d:1979-05-27,d:07:32:00,d:1979-05-27T07:32:00Z],\"b\":{\"d\":d:1979-05-27}}"), ("arrays", "integers = [ 1, 2, 3 ]\ncolors = [ \"red\", \"yellow\", \"green\" ]\nnested_arrays_of_ints = [ [ 1, 2 ], [3, 4, 5] ]\nnested_mixed_array = [ [ 1, 2 ], [\"a\", \"b\", \"c\"] ]\nstring_array = [ \"all\", 'strings', \"\"\"are the same\"\"\", '''type''' ]\nnumbers = [ 0.1, 0.2, 0.5, 1, 2, 5 ]\ncontributors = [\n  \"Foo Bar <foo@example.com>\",\n  { name = \"Baz Qux\", email = \"bazqux@example.com\", url = \"https://example.com/bazqux\" }\n]\n", "{\"colors\":[\"red\",\"yellow\",\"green\"],\"contributors\":[\"Foo Bar <foo@example.com>\",{\"email\":\"bazqux@example.com\",\"name\":\"Baz Qux\",\"url\":\"https://example.com/bazqux\"}],\"integers\":[1,2,3],\"nested_arrays_of_ints\":[[1,2],[3,4,5]],\"nested_mixed_array\":[[1,2],[\"a\",\"b\",\"c\"]],\"numbers\":[f:3fb999999999999a,f:3fc999999999999a,f:3fe0000000000000,1,2,5],\"string_array\":[\"all\",\"strings\",\"are the same\",\"type\"]}"), ("arrays multiline", "integers2 = [\n  1, 2, 3\n]\n\nintegers3 = [\n  1,\n  2, # this is ok\n]\nempty = []\ne2 = [ ]\ne3 = [\n\n]\ne4 = [ # c\n # d\n ]\n", "{\"e2\":[],\"e3\":[],\"e4\":[],\"empty\":[],\"integers2\":[1,2,3],\"integers3\":[1,2]}"), ("array comments everywhere", "a = [ # one\n 1 # two\n , # three\n 2 # four\n ] # five\n", "{\"a\":[1,2]}"), ("tables", "[table-1]\nkey1 = \"some string\"\nkey2 = 123\n\n[table-2]\nkey1 = \"another string\"\nkey2 = 456\n", "{\"table-1\":{\"key1\":\"some string\",\"key2\":123},\"table-2\":{\"key1\":\"another string\",\"key2\":456}}"), ("table names", "[dog.\"tater.man\"]\ntype.name = \"pug\"\n[a.b.c]            # this is best practice\n[ d.e.f ]          # same as [d.e.f]\n[ g .  h  . i ]    # same as [g.h.i]\n[ j . \"ʞ\" . 'l' ]  # same as [j.\"ʞ\".'l']\n", "{\"a\":{\"b\":{\"c\":{}}},\"d\":{\"e\":{\"f\":{}}},\"dog\":{\"tater.man\":{\"type\":{\"name\":\"pug\"}}},\"g\":{\"h\":{\"i\":{}}},\"j\":{\"ʞ\":{\"l\":{}}}}"), ("super tables", "# [x] you\n# [x.y] don't\n# [x.y.z] need these\n[x.y.z.w] # for this to work\n\n[x] # defining a super-table afterward is ok\n", "{\"x\":{\"y\":{\"z\":{\"w\":{}}}}}"), ("super table with keys", "[a.b.c]\nd = 1\n[a]\ne = 2\n[a.b]\nf = 3\n", "{\"a\":{\"b\":{\"c\":{\"d\":1},\"f\":3},\"e\":2}}"), ("empty table", "[a]\n[b]\nc = 1\n", "{\"a\":{},\"b\":{\"c\":1}}"), ("top then tables", "# Top-level table begins.\nname = \"Fido\"\nbreed = \"pug\"\n\n# Top-level table ends.\n[owner]\nname = \"Regina Dogman\"\nmember_since = 1999-08-04\n", "{\"breed\":\"pug\",\"name\":\"Fido\",\"owner\":{\"member_since\":d:1999-08-04,\"name\":\"Regina Dogman\"}}"), ("dotted in table", "[fruit]\napple.color = \"red\"\napple.taste.sweet = true\n\n[fruit.apple.texture]  # you can add sub-tables\nsmooth = true\n", "{\"fruit\":{\"apple\":{\"color\":\"red\",\"taste\":{\"sweet\":true},\"texture\":{\"smooth\":true}}}}"), ("dotted then sub table", "[a]\nb.c = 1\nb.d = 2\n[a.b.e]\nf = 3\n", "{\"a\":{\"b\":{\"c\":1,\"d\":2,\"e\":{\"f\":3}}}}"), ("inline tables", "name = { first = \"Tom\", last = \"Preston-Werner\" }\npoint = { x = 1, y = 2 }\nanimal = { type.name = \"pug\" }\nempty = {}\ne2 = { }\nnested = { a = { b = { c = 1 } }, d = [ { e = 1 }, { e = 2 } ] }\n", "{\"animal\":{\"type\":{\"name\":\"pug\"}},\"e2\":{},\"empty\":{},\"name\":{\"first\":\"Tom\",\"last\":\"Preston-Werner\"},\"nested\":{\"a\":{\"b\":{\"c\":1}},\"d\":[{\"e\":1},{\"e\":2}]},\"point\":{\"x\":1,\"y\":2}}"), ("inline dotted", "a = { b.c = 1, b.d = 2, e.f.g = 3 }\n", "{\"a\":{\"b\":{\"c\":1,\"d\":2},\"e\":{\"f\":{\"g\":3}}}}"), ("inline with multiline array", "a = { b = [\n 1,\n 2\n], c = '''x\ny''' }\n", "{\"a\":{\"b\":[1,2],\"c\":\"x\\x0ay\"}}"), ("array of tables", "[[products]]\nname = \"Hammer\"\nsku = 738594937\n\n[[products]]  # empty table within the array\n\n[[products]]\nname = \"Nail\"\nsku = 284758393\n\ncolor = \"gray\"\n", "{\"products\":[{\"name\":\"Hammer\",\"sku\":738594937},{},{\"color\":\"gray\",\"name\":\"Nail\",\"sku\":284758393}]}"), ("nested array of tables", "[[fruits]]\nname = \"apple\"\n\n[fruits.physical]  # subtable\ncolor = \"red\"\nshape = \"round\"\n\n[[fruits.varieties]]  # nested array of tables\nname = \"red delicious\"\n\n[[fruits.varieties]]\nname = \"granny smith\"\n\n\n[[fruits]]\nname = \"banana\"\n\n[[fruits.varieties]]\nname = \"plantain\"\n", "{\"fruits\":[{\"name\":\"apple\",\"physical\":{\"color\":\"red\",\"shape\":\"round\"},\"varieties\":[{\"name\":\"red delicious\"},{\"name\":\"granny smith\"}]},{\"name\":\"banana\",\"varieties\":[{\"name\":\"plantain\"}]}]}"), ("aot same subtable per element", "[[a]]\n[a.b]\nx = 1\n[[a]]\n[a.b]\nx = 2\n", "{\"a\":[{\"b\":{\"x\":1}},{\"b\":{\"x\":2}}]}"), ("aot implicit parent", "[[a.b]]\nx = 1\n[[a.b]]\nx = 2\n[a]\ny = 3\n", "{\"a\":{\"b\":[{\"x\":1},{\"x\":2}],\"y\":3}}"), ("aot dotted header", "[[a . b]]\nx = 1\n", "{\"a\":{\"b\":[{\"x\":1}]}}"), ("implicit then dotted in other section", "[a.b.c]\nz = 9\n[a]\nb.x = 1\n", "{\"a\":{\"b\":{\"c\":{\"z\":9},\"x\":1}}}"), ("key value spacing", "a=1\nb   =   2\n\tc\t=\t3\t\n", "{\"a\":1,\"b\":2,\"c\":3}"), ("comment after everything", "a = 1 # c\nb = \"x\" # c\nc = [1] # c\nd = {x=1} # c\n[t] # c\n[[u]] # c\ne = 1979-05-27 # c\nf = 07:32:00 # c\ng = 1979-05-27 07:32:00 # c\n", "{\"a\":1,\"b\":\"x\",\"c\":[1],\"d\":{\"x\":1},\"t\":{},\"u\":[{\"e\":d:1979-05-27,\"f\":d:07:32:00,\"g\":d:1979-05-27T07:32:00}]}"), ("comment with tab", "# a\tb\n", "{}"), ("hash in string", "a = \"x # not a comment\"\nb = '# also not'\n", "{\"a\":\"x # not a comment\",\"b\":\"# also not\"}"), ("bare keys digits and dashes", "-- = 1\n__ = 2\n-1 = 3\n0x10 = 4\n", "{\"--\":1,\"-1\":3,\"0x10\":4,\"__\":2}"), ("quoted dotted header", "[a.\"b.c\".d]\nx = 1\n[\"x y\"]\nz = 2\n", "{\"a\":{\"b.c\":{\"d\":{\"x\":1}}},\"x y\":{\"z\":2}}"), ("whitespace only lines", "a = 1\n   \n\t\nb = 2\n", "{\"a\":1,\"b\":2}"), ("mixed array", "a = [1, \"two\", 3.0, true, 1979-05-27, [1], {x = 1}]\n", "{\"a\":[1,\"two\",f:4008000000000000,true,d:1979-05-27,[1],{\"x\":1}]}"), ("trailing comma nested", "a = [[1,2,],[3,],]\n", "{\"a\":[[1,2],[3]]}"), ("string ending with backslash escaped", "a = \"x\\\\\"\nb = \"\"\"y\\\\\"\"\"\n", "{\"a\":\"x\\\\\",\"b\":\"y\\\\\"}"), ("multiline immediately closed after newline", "a = \"\"\"\n\"\"\"\nb = '''\n'''\n", "{\"a\":\"\",\"b\":\"\"}"), ("literal with quote chars", "a = 'x\"y'\nb = \"x'y\"\n", "{\"a\":\"x\\\"y\",\"b\":\"x'y\"}"), ("exponent forms", "a = 1e1\nb = 1E+1\nc = 1.5e-1\nd = 0.5E0\ne = 1e0_1\n", "{\"a\":f:4024000000000000,\"b\":f:4024000000000000,\"c\":f:3fc3333333333333,\"d\":f:3fe0000000000000,\"e\":f:4024000000000000}"), ("large float", "a = 1.7976931348623157e308\nb = 5e-324\nc = 123456789012345678901234567890.0\n", "{\"a\":f:7fefffffffffffff,\"b\":f:0000000000000001,\"c\":f:45f8ee90ff6c373e}"), ("spec full example", "# This is a TOML document\n\ntitle = \"TOML Example\"\n\n[owner]\nname = \"Tom Preston-Werner\"\ndob = 1979-05-27T07:32:00-08:00\n\n[database]\nenabled = true\nports = [ 8000, 8001, 8002 ]\ndata = [ [\"delta\", \"phi\"], [3.14] ]\ntemp_targets = { cpu = 79.5, case = 72.0 }\n\n[servers]\n\n[servers.alpha]\nip = \"10.0.0.1\"\nrole = \"frontend\"\n\n[servers.beta]\nip = \"10.0.0.2\"\nrole = \"backend\"\n", "{\"database\":{\"data\":[[\"delta\",\"phi\"],[f:40091eb851eb851f]],\"enabled\":true,\"ports\":[8000,8001,8002],\"temp_targets\":{\"case\":f:4052000000000000,\"cpu\":f:4053e00000000000}},\"owner\":{\"dob\":d:1979-05-27T07:32:00-08:00,\"name\":\"Tom Preston-Werner\"},\"servers\":{\"alpha\":{\"ip\":\"10.0.0.1\",\"role\":\"frontend\"},\"beta\":{\"ip\":\"10.0.0.2\",\"role\":\"backend\"}},\"title\":\"TOML Example\"}")])
+}
+
+/// Documents that are not TOML: `tomllib` refuses each.
+fn invalid() -> Vec<(&str, &str)> {
+    Vec::from_array([("bare value", "a\n"), ("no value", "a =\n"), ("no value eof", "a ="), ("no key", "= 1\n"), ("two on a line", "a = 1 b = 2\n"), ("duplicate key", "name = \"Tom\"\nname = \"Pradyun\"\n"), ("duplicate bare and quoted", "spelling = \"favorite\"\n\"spelling\" = \"favourite\"\n"), ("value then dotted", "fruit.apple = 1\nfruit.apple.smooth = true\n"), ("dotted then value", "a.b = 1\na = 2\n"), ("table twice", "[fruit]\napple = \"red\"\n\n[fruit]\norange = \"orange\"\n"), ("table over value", "[fruit]\napple = \"red\"\n\n[fruit.apple]\ntexture = \"smooth\"\n"), ("header over dotted table", "[fruit]\napple.color = \"red\"\n[fruit.apple]\nx = 1\n"), ("header over nested dotted table", "[fruit]\napple.taste.sweet = true\n[fruit.apple.taste]\nx = 1\n"), ("dotted into explicit table", "[a.b.c]\nz = 9\n[a]\nb.c.t = 1\n"), ("dotted over header table", "[a.b]\nx = 1\n[a]\nb.y = 2\n"), ("dotted across sections", "[a]\nb.c = 1\n[x]\n[a]\n"), ("dotted table reopened by dotted in later section", "a.b.c = 1\n[x]\ny = 1\n[a.b]\n"), ("top dotted then header", "a.b = 1\n[a]\n"), ("inline then header", "[product]\ntype = { name = \"Nail\" }\n[product.type]\nedible = false\n"), ("inline then dotted", "type = { name = \"Nail\" }\ntype.edible = false\n"), ("inline over table", "[product]\ntype.name = \"Nail\"\ntype = { edible = false }\n"), ("inline duplicate", "a = { b = 1, b = 2 }\n"), ("inline dotted duplicate", "a = { b.c = 1, b.c = 2 }\n"), ("inline dotted over value", "a = { b = 1, b.c = 2 }\n"), ("inline nested frozen", "a = { b = { c = 1 }, b.d = 2 }\n"), ("inline no comma", "a = { b = 1 c = 2 }\n"), ("inline leading comma", "a = { , b = 1 }\n"), ("inline unclosed", "a = { b = 1\n"), ("array static then aot", "fruits = []\n\n[[fruits]] # Not allowed\n"), ("aot then table", "[[fruits]]\nname = \"apple\"\n\n[[fruits.varieties]]\nname = \"red delicious\"\n\n# INVALID: This table conflicts with the previous array of tables\n[fruits.varieties]\nname = \"granny smith\"\n"), ("table then aot", "[[fruits]]\nname = \"apple\"\n[fruits.physical]\ncolor = \"red\"\n# INVALID: This array of tables conflicts with the previous table\n[[fruits.physical]]\ncolor = \"green\"\n"), ("sub aot before parent", "# INVALID TOML DOC\n[fruit.physical]  # subtable, but to which parent element should it belong?\ncolor = \"red\"\nshape = \"round\"\n\n[[fruit]]  # parser must throw an error upon discovering that \"fruit\" is\n           # an array rather than a table\nname = \"apple\"\n"), ("aot then same table", "[[a]]\n[a]\n"), ("table then same aot", "[a]\n[[a]]\n"), ("aot over value", "a = 1\n[[a]]\n"), ("aot into static array", "a = [{b = 1}]\n[[a.c]]\n"), ("header into static array", "a = [{b = 1}]\n[a.c]\n"), ("header into inline", "a = {b = {}}\n[a.b.c]\n"), ("dotted through aot", "[[a.b]]\n[a]\nb.c = 1\n"), ("empty header", "[]\n"), ("empty aot header", "[[]]\n"), ("header unclosed", "[a\n"), ("header trailing dot", "[a.]\n"), ("header leading dot", "[.a]\n"), ("header double dot", "[a..b]\n"), ("header junk after", "[a] b\n"), ("header space in aot open", "[ [a]]\n"), ("header space in aot close", "[[a] ]\n"), ("aot closed by one", "[[a]\n"), ("header with value chars", "[a=b]\n"), ("key trailing dot", "a. = 1\n"), ("key leading dot", ".a = 1\n"), ("key double dot", "a..b = 1\n"), ("key with space", "a b = 1\n"), ("key bad char", "a$ = 1\n"), ("key multiline string", "\"\"\"a\"\"\" = 1\n"), ("key newline", "a\n= 1\n"), ("value newline", "a =\n1\n"), ("leading zero", "a = 012\n"), ("leading zero negative", "a = -012\n"), ("leading zero float", "a = 01.5\n"), ("plus plus", "a = ++1\n"), ("double underscore", "a = 1__000\n"), ("leading underscore", "a = _1000\n"), ("trailing underscore", "a = 1000_\n"), ("underscore before point", "a = 1_.5\n"), ("underscore after point", "a = 1._5\n"), ("underscore before e", "a = 1_e5\n"), ("underscore after e", "a = 1e_5\n"), ("hex capital X", "a = 0XFF\n"), ("hex signed", "a = +0xff\n"), ("hex negative", "a = -0xff\n"), ("hex empty", "a = 0x\n"), ("hex underscore first", "a = 0x_ff\n"), ("hex underscore last", "a = 0xff_\n"), ("hex bad digit", "a = 0xfg\n"), ("oct bad digit", "a = 0o8\n"), ("bin bad digit", "a = 0b2\n"), ("float no int", "a = .5\n"), ("float no frac", "a = 5.\n"), ("float dot e", "a = 3.e+20\n"), ("float e alone", "a = 1e\n"), ("float e sign alone", "a = 1e+\n"), ("float double point", "a = 1.2.3\n"), ("float double e", "a = 1e2e3\n"), ("inf caps", "a = Inf\n"), ("nan caps", "a = NaN\n"), ("infinity", "a = infinity\n"), ("true caps", "a = True\n"), ("false caps", "a = FALSE\n"), ("true junk", "a = truer\n"), ("bare word", "a = hello\n"), ("basic unclosed", "a = \"x\n"), ("basic unclosed eof", "a = \"x"), ("basic newline", "a = \"x\ny\"\n"), ("basic bad escape", "a = \"\\q\"\n"), ("basic escape space", "a = \"\\ \"\n"), ("basic short u", "a = \"\\u12\"\n"), ("basic short U", "a = \"\\U0001F60\"\n"), ("basic surrogate", "a = \"\\uD800\"\n"), ("basic too large", "a = \"\\U00110000\"\n"), ("basic control", "a = \"x\u{1}y\"\n"), ("basic del", "a = \"x\u{7f}y\"\n"), ("basic lone cr", "a = \"x\ry\"\n"), ("literal unclosed", "a = 'x\n"), ("literal newline", "a = 'x\ny'\n"), ("literal control", "a = 'x\u{0}y'\n"), ("multi basic unclosed", "a = \"\"\"x\n"), ("multi basic six quotes", "a = \"\"\"x\"\"\"\"\"\"\n"), ("multi basic bad escape", "a = \"\"\"\\q\"\"\"\n"), ("multi basic backslash then text", "a = \"\"\"x \\  y\"\"\"\n"), ("multi basic control", "a = \"\"\"x\u{2}\"\"\"\n"), ("multi basic lone cr", "a = \"\"\"x\ry\"\"\"\n"), ("multi literal unclosed", "a = '''x\n"), ("multi literal six quotes", "a = '''x''''''\n"), ("multi literal control", "a = '''x\u{1f}'''\n"), ("string junk after", "a = \"x\" y\n"), ("comment control", "# x\u{1}\n"), ("comment del", "# x\u{7f}\n"), ("comment lone cr", "# x\ry\n"), ("lone cr line end", "a = 1\rb = 2\n"), ("array unclosed", "a = [1, 2\n"), ("array no comma", "a = [1 2]\n"), ("array double comma", "a = [1,,2]\n"), ("array leading comma", "a = [,1]\n"), ("array junk after", "a = [1] 2\n"), ("array only comma", "a = [,]\n"), ("date month 13", "a = 1979-13-01\n"), ("date month 00", "a = 1979-00-01\n"), ("date day 00", "a = 1979-01-00\n"), ("date day 32", "a = 1979-01-32\n"), ("date feb 30", "a = 2000-02-30\n"), ("date feb 29 non leap", "a = 1900-02-29\n"), ("date short year", "a = 979-05-27\n"), ("date short month", "a = 1979-5-27\n"), ("date short day", "a = 1979-05-7\n"), ("date trailing T", "a = 1979-05-27T\n"), ("datetime hour 24", "a = 1979-05-27T24:00:00\n"), ("datetime minute 60", "a = 1979-05-27T07:60:00\n"), ("datetime empty fraction", "a = 1979-05-27T07:32:00.\n"), ("datetime offset no minutes", "a = 1979-05-27T07:32:00+07\n"), ("datetime offset no colon", "a = 1979-05-27T07:32:00+0700\n"), ("datetime offset hour 24", "a = 1979-05-27T07:32:00+24:00\n"), ("datetime offset minute 60", "a = 1979-05-27T07:32:00+07:60\n"), ("datetime junk", "a = 1979-05-27T07:32:00Zx\n"), ("datetime two spaces", "a = 1979-05-27  07:32:00\n"), ("time hour 24", "a = 24:00:00\n"), ("time with offset", "a = 07:32:00Z\n"), ("time short", "a = 7:32:00\n"), ("time empty fraction", "a = 07:32:00.\n"), ("multiline key value", "a = 1 \\\n"), ("just equals", "=\n"), ("just bracket", "[\n"), ("unicode bare key", "é = 1\n"), ("bom", "\u{feff}a = 1\n")])
+}
+
+/// Documents TOML 1.0 refuses that `tomllib`, which reads TOML 1.1 and whole numbers of any
+/// size, takes.
+fn invalid_in_1_0() -> Vec<(&str, &str)> {
+    Vec::from_array([("inline trailing comma", "a = { b = 1, }\n"), ("inline newline", "a = { b = 1,\n c = 2 }\n"), ("inline newline before brace", "a = { b = 1\n}\n"), ("int too large", "a = 9223372036854775808\n"), ("int too small", "a = -9223372036854775809\n"), ("hex too large", "a = 0x8000000000000000\n"), ("datetime no seconds", "a = 1979-05-27T07:32\n"), ("time no seconds", "a = 07:32\n"), ("escape e", "a = \"\\e\"\n"), ("escape x", "a = \"\\x41\"\n")])
+}
+
+test "every document is read as `tomllib` reads it" {
+    let mut wrong = String::new();
+    let mut count = 0;
+    for (name, doc, expected) in valid() {
+        let found = read(doc);
+        if found.as_str() != expected {
+            wrong.push_str(fmt"{name}: {found}\n".as_str());
+        }
+        count += 1;
+    }
+    (count, wrong)  // => (69, "")
+}
+
+test "what is not TOML is refused" {
+    let mut taken = String::new();
+    let mut count = 0;
+    for (name, doc) in invalid() {
+        match try { toml::parse(doc)? } {
+            Ok(_)  => taken.push_str(fmt"{name}; ".as_str()),
+            Err(_) => {}
+        }
+        count += 1;
+    }
+    for (name, doc) in invalid_in_1_0() {
+        match try { toml::parse(doc)? } {
+            Ok(_)  => taken.push_str(fmt"{name}; ".as_str()),
+            Err(_) => {}
+        }
+        count += 1;
+    }
+    (count, taken)  // => (165, "")
+}
+
+test "what is written is read back as the same value" {
+    let mut wrong = String::new();
+    for (name, doc, expected) in valid() {
+        let value = toml::parse(doc)?;
+        let text = toml::write(&value);
+        let back = read(text.as_str());
+        // By what is shown, as a `nan` is not equal to itself.
+        if back.as_str() != expected {
+            wrong.push_str(fmt"{name}: {text}\n".as_str());
+        }
+    }
+    wrong  // => ""
+}
+
+test "an error says its line and its column" {
+    // A key defined twice, at the second; the column counts characters, not bytes.
+    read("a = 1\nb = 2\na = 3\n")  // => "line 3, column 1: the key `a` is defined twice"
+    ;
+    read("# é水\n\"é水\" = 1\n  \"é水\" = 2\n")  // => "line 3, column 3: the key `é水` is defined twice"
+    ;
+    read("[a]\nx = 1\n[b]\n[a]\n")  // => "line 4, column 1: the table `a` is defined twice"
+    ;
+    read("[fruit]\napple.color = \"red\"\n[fruit.apple]\n")  // => "line 3, column 1: the table `apple` was made by a dotted key: a header does not define it again"
+    ;
+    read("[a.b]\n[a]\nb.c = 1\n")  // => "line 3, column 1: the table `b` is already defined: a dotted key does not add to it"
+    ;
+    read("a = 1\n[a.b]\n")  // => "line 2, column 1: `a` is a value, not a table"
+    ;
+    read("a = [1]\n[[a]]\n")  // => "line 2, column 1: `a` is already defined, and not as an array of tables"
+    ;
+    read("a = {b = 1}\na.c = 2\n")  // => "line 2, column 1: `a` is a value, not a table"
+    ;
+    read("x = { a = 1, a = 2 }\n")  // => "line 1, column 14: the key `a` is defined twice"
+    ;
+    (read("a = 012\n"), read("a = 1__0\n"), read("a = 0x\n"), read("a = 9223372036854775808\n"), read("a = 1.\n"), read("a = 1e400\n"))  // => ("line 1, column 5: a number does not start with a zero", "line 1, column 5: a `_` in a number is between two digits", "line 1, column 5: expected a digit", "line 1, column 5: a whole number past what 64 bits hold", "line 1, column 5: a float has a digit on each side of its point", "line 1, column 5: a float too large for 64 bits")
+    ;
+    (read("a = \"x\n"), read("a = \"\"\"x\n\ny"), read("a = \"\\q\"\n"), read("a = \"\\uD800\"\n"), read("a = \"x\u{1}\"\n"), read("a = \"\"\"a \\ b\"\"\"\n"))  // => ("line 1, column 5: a string that is not closed on its line", "line 1, column 5: a string that is not closed", "line 1, column 6: an escape that is none of TOML's", "line 1, column 6: an escape that is no Unicode character", "line 1, column 7: a control character in a string: it is written as an escape", "line 1, column 10: a `\\` before a space is the last thing on its line")
+    ;
+    (read("a = 1979-02-30\n"), read("a = 1979-05-27T25:00:00\n"), read("a = 07:32\n"), read("a = 07:32:00Z\n"), read("a = 1979-05-27T07:32:00+7\n"))  // => ("line 1, column 5: a date that is no day of the calendar", "line 1, column 5: a time that is no time of the day", "line 1, column 5: a time is written `HH:MM:SS`", "line 1, column 5: a time of day has no offset: it follows a date", "line 1, column 5: an offset is written `Z` or `+HH:MM`")
+    ;
+    (read("a\n"), read("a = \n"), read("a = 1 2\n"), read("[a\n"), read("[[a]\n"), read("a = [1 2]\n"), read("a = {b = 1\n"), read("a = 1\rb = 2\n"), read("# \u{7f}\n"), read("a = maybe\n"))  // => ("line 1, column 2: expected `=` after a key", "line 1, column 5: expected a value", "line 1, column 7: expected the end of the line", "line 1, column 3: expected `]`", "line 1, column 4: expected `]]`", "line 1, column 8: expected `,` or `]` in an array", "line 1, column 11: expected `,` or `}` in an inline table, which is on one line", "line 1, column 6: expected the end of the line", "line 1, column 3: a control character in a comment", "line 1, column 5: expected a value: this is no number, date, time, `true` or `false`, and a string is in quotes")
+}
+
+test "a value is looked into, and equal whatever the order of its keys" {
+    let v = toml::parse("title = \"x\"\n[owner]\nname = \"Tom\"\ndob = 1979-05-27T07:32:00-08:00\n[[servers]]\nip = \"10.0.0.1\"\n[[servers]]\nip = \"10.0.0.2\"\n")?;
+    let owner = v.get("owner") ?! "it is there";
+    let dob = match owner.get("dob") {
+        Some(Toml::DateTime(d)) => d.clone(),
+        _                       => DateTime { date: None, time: None, offset: None },
+    };
+    (v.len(), v
+        .get("servers")
+        .map(|s| s.len()), v.get("none").is_none(), owner.get("name") == Some(&Toml::Text("Tom".to_string())), dob)  // => (3, Some(2), true, true, DateTime { date: Some(Date { year: 1979, month: 5, day: 27 }), time: Some(Time { hour: 7, minute: 32, second: 0, nanosecond: 0 }), offset: Some(-480) })
+    ;
+    let a = toml::parse("x = 1\ny = [1, {p = 1, q = 2}]\n[t]\nu = 1.5\nv = true\n")?;
+    let b = toml::parse("[t]\nv = true\nu = 1.5\n[z]\n")?;
+    let c = toml::parse("t.v = true\nt.u = 1.5\ny = [1, {q = 2, p = 1}]\nx = 1\n")?;
+    (a == c, a == b, c == a, a.get("t") == b.get("t"))  // => (true, false, true, true)
+}
+
+test "dates and times are values of the format, written as RFC 3339 writes them" {
+    let v = toml::parse("a = 1979-05-27T07:32:00Z\nb = 1979-05-27 00:32:00.5-07:00\nc = 1979-05-27t07:32:00\nd = 1979-05-27\ne = 07:32:00.000001\nf = 0001-01-01T00:00:00+05:30\n")?;
+    let mut seen = String::new();
+    for key in ["a", "b", "c", "d", "e", "f"] {
+        match v.get(key) {
+            Some(Toml::DateTime(d)) => seen.push_str(fmt"{d} ".as_str()),
+            _                       => seen.push_str("? "),
+        }
+    }
+    seen  // => "1979-05-27T07:32:00Z 1979-05-27T00:32:00.5-07:00 1979-05-27T07:32:00 1979-05-27 07:32:00.000001 0001-01-01T00:00:00+05:30 "
+    ;
+    v.get("b")  // => Some(&Toml::DateTime(DateTime { date: Some(Date { year: 1979, month: 5, day: 27 }), time: Some(Time { hour: 0, minute: 32, second: 0, nanosecond: 500000000 }), offset: Some(-420) }))
+    ;
+    // A fraction is kept to the nanosecond and no further; a leap second and the year 0 are
+    // read.
+    read("a = 07:32:00.1234567899\nb = 1998-12-31T23:59:60Z\nc = 0000-01-01\n")  // => "{\"a\":d:07:32:00.123456789,\"b\":d:1998-12-31T23:59:60Z,\"c\":d:0000-01-01}"
+}
+
+test "a line end inside a multi-line string is kept as it is written" {
+    read("a = \"\"\"\r\nx\r\ny\"\"\"\r\nb = '''\r\nx\r\n'''\r\nc = \"\"\"x \\\r\n   y\"\"\"\r\n")  // => "{\"a\":\"x\\x0d\\x0ay\",\"b\":\"x\\x0d\\x0a\",\"c\":\"x y\"}"
+}
+
+test "values and tables nest a hundred deep and no deeper" {
+    let mut seen = String::new();
+    for depth in [100, 101] {
+        let mut arrays = String::from_str("a = ");
+        let mut tables = String::from_str("a = ");
+        let mut header = String::from_str("[");
+        let mut dotted = String::new();
+        for i in 0..depth {
+            arrays.push('[');
+            tables.push_str("{a = ");
+            header.push_str(if i == 0 { "a" } else { ".a" });
+            dotted.push_str(if i == 0 { "a" } else { ".a" });
+        }
+        tables.push('1');
+        for _ in 0..depth {
+            arrays.push(']');
+            tables.push('}');
+        }
+        header.push_str("]\n");
+        dotted.push_str(".x = 1\n");
+        for doc in [arrays, tables, header, dotted] {
+            match try { toml::parse(doc.as_str())? } {
+                Ok(_)  => seen.push_str("read; "),
+                Err(e) => seen.push_str(fmt"{e.reason}; ".as_str()),
+            }
+        }
+    }
+    seen  // => "read; read; read; read; values nested too deep; values nested too deep; tables nested too deep; tables nested too deep; "
+}
+
+test "a document is written: values, then tables under their headers" {
+    let v = toml::parse("[servers.alpha]\nip = \"10.0.0.1\"\n[owner]\nname = \"Tom\"\n[[fruit]]\nname = \"apple\"\n[fruit.physical]\ncolor = \"red\"\n[[fruit.variety]]\nname = \"red delicious\"\n[[fruit]]\n[empty]\n")?;
+    let mut top = match v {
+        Toml::Table(entries) => entries,
+        _                    => Vec::new(),
+    };
+    top.push(Entry { key: "title".to_string(), value: Toml::Text("a \"b\"\t\\ \u{1}\u{7f}é".to_string()) });
+    top.push(Entry { key: "odd key".to_string(), value: Toml::List([Toml::Number(-1), Toml::Float(1.5), Toml::Float(1e300), Toml::Bool(true), Toml::List(Vec::new()), Toml::Table(Vec::new()), Toml::Table([Entry { key: "".to_string(), value: Toml::Number(0) }])]) });
+    top.push(Entry { key: "when".to_string(), value: Toml::DateTime(DateTime { date: Some(Date { year: 2024, month: 2, day: 29 }), time: Some(Time { hour: 1, minute: 2, second: 3, nanosecond: 40000000 }), offset: Some(-90) }) });
+    top.push(Entry { key: "floats".to_string(), value: Toml::List([Toml::Float(f64::from_bits(9218868437227405312)), Toml::Float(-f64::from_bits(9218868437227405312)), Toml::Float(f64::from_bits(9221120237041090560)), Toml::Float(-0.0), Toml::Float(1e-7)]) });
+    let text = toml::write(&Toml::Table(top.clone()));
+    let back = toml::parse(text.as_str())?;
+    (text, shown(&back) == shown(&Toml::Table(top)))  // => ("title = \"a \\\"b\\\"\\t\\\\ \\u0001\\u007Fé\"\n\"odd key\" = [-1, 1.5, 1e300, true, [], {}, { \"\" = 0 }]\nwhen = 2024-02-29T01:02:03.04-01:30\nfloats = [inf, -inf, nan, -0.0, 1e-7]\n\n[servers.alpha]\nip = \"10.0.0.1\"\n\n[owner]\nname = \"Tom\"\n\n[[fruit]]\nname = \"apple\"\n\n[fruit.physical]\ncolor = \"red\"\n\n[[fruit.variety]]\nname = \"red delicious\"\n\n[[fruit]]\n\n[empty]\n", true)
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+enum Level {
+    Debug,
+    Release,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Dependency {
+    name: String,
+    version: String,
+    #[serde(omit_none)]
+    path: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Package {
+    name: String,
+    edition: int,
+    authors: Vec<String>,
+    released: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    package: Package,
+    level: Level,
+    ratio: f64,
+    strict: bool,
+    #[serde(rename = "dependency")]
+    dependencies: Vec<Dependency>,
+    features: HashMap<String, Vec<String>>,
+}
+
+const MANIFEST: &str = "level = \"Release\"\nratio = 0.5\nstrict = true\n\n[package]\nname = \"moddil.com/serde\"\nedition = 2027\nauthors = [\"A\", \"B\"]\nreleased = 2026-12-30\n\n[[dependency]]\nname = \"text\"\nversion = \"1.0\"\n\n[[dependency]]\nname = \"time\"\nversion = \"0.3\"\npath = \"../time\"\n\n[features]\ndefault = [\"std\"]\nstd = []\n";
+
+test "a derived struct is read from a document" {
+    let m: Manifest = toml::decode(MANIFEST)?;
+    let wanted: Vec<String> = ["std".to_string()];
+    let std = m.features.get(&"default".to_string()) == Some(&wanted);
+    (m.package, m.level, m.ratio, m.strict, m.dependencies, m.features.len(), std)  // => (Package { name: "moddil.com/serde", edition: 2027, authors: ["A", "B"], released: Some("2026-12-30") }, Level::Release, 0.5, true, [Dependency { name: "text", version: "1.0", path: None }, Dependency { name: "time", version: "0.3", path: Some("../time") }], 2, true)
+}
+
+test "a derived struct is written as a document, and read back" {
+    let m: Manifest = toml::decode(MANIFEST)?;
+    let text = toml::encode(&m)?;
+    let back: Manifest = toml::decode(text.as_str())?;
+    // The date was read as a text, and is written as one; the map's keys are in order, and
+    // the `None` is left out.
+    (text.as_str() == MANIFEST, toml::encode(&back)? == text, text)  // => (false, true, "level = \"Release\"\nratio = 0.5\nstrict = true\n\n[package]\nname = \"moddil.com/serde\"\nedition = 2027\nauthors = [\"A\", \"B\"]\nreleased = \"2026-12-30\"\n\n[[dependency]]\nname = \"text\"\nversion = \"1.0\"\n\n[[dependency]]\nname = \"time\"\nversion = \"0.3\"\npath = \"../time\"\n\n[features]\ndefault = [\"std\"]\nstd = []\n")
+}
+
+/// Why `text` is not a manifest.
+fn refused(text: &str) -> String {
+    let r = try {
+        let m: Manifest = toml::decode(text)?;
+        m.strict
+    };
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => e.reason().to_string(),
+    }
+}
+
+test "a document that is not the type, or not TOML, is refused" {
+    refused("level = \"Release\"\nratio = 0.5\nstrict = true\nstrict = false\n")  // => "line 4, column 1: the key `strict` is defined twice"
+    ;
+    refused("level = \"Release\"\n")  // => "no field `package`"
+    ;
+    refused("level = \"Fast\"\nratio = 0.5\nstrict = true\ndependency = []\n[package]\nname = \"x\"\nedition = 2027\nauthors = []\n[features]\n")  // => "`Fast` is not one of the variants"
+    ;
+    refused("level = \"Debug\"\nratio = 1\nstrict = true\ndependency = [{name = \"a\"}]\n[package]\nname = \"x\"\nedition = 2027\nauthors = []\n[features]\n")  // => "no field `version`"
+    ;
+    refused("level = \"Debug\"\nratio = 1\nstrict = true\ndependency = []\n[package]\nname = \"x\"\nedition = 2027.0\nauthors = []\n[features]\n")  // => "expected a number"
+}
+
+#[derive(Serialize)]
+struct Holes {
+    name: String,
+    gone: Option<int>,
+    scores: Vec<Option<int>>,
+}
+
+test "what TOML cannot hold is left out or refused" {
+    let none = toml::encode(&Holes { name: "x".to_string(), gone: None, scores: [Some(1)] })?;
+    let hole = try { toml::encode(&Holes { name: "x".to_string(), gone: Some(2), scores: [Some(1), None] })? };
+    let numbers: Vec<int> = [1, 2];
+    let list = try { toml::encode(&numbers)? };
+    let reason = |r: Result<String, serde::DecodeError>| match r {
+        Ok(text) => text,
+        Err(e)   => e.reason().to_string(),
+    };
+    (none, reason(hole), reason(list))  // => ("name = \"x\"\nscores = [1]\n", "TOML has no `null`: a list cannot hold a `None`", "a TOML document is a table: a struct or a map")
+}
+
+test "documents changed at random are read or refused, and what is read is written the same" {
+    let marks = "\"'[]{}=.,#\n\\ 0_-+:eTZx1";
+    let mut x = 20270101;
+    let mut read_count = 0;
+    let mut refused_count = 0;
+    let mut differ = String::new();
+    for (name, doc, _) in valid() {
+        if doc.is_empty() {
+            continue;
+        }
+        for _ in 0..30 {
+            // A few of its bytes, ASCII ones so that it stays text, become marks of the syntax.
+            let mut bytes: Vec<u8> = Vec::from_slice(doc.as_bytes());
+            for _ in 0..3 {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                let at = (x >> 8) % bytes.len();
+                x = (x * 1103515245 + 12345) % 2147483648;
+                if bytes[at] < 128 {
+                    bytes[at] = marks.byte_at((x >> 8) % marks.len());
+                }
+            }
+            let changed = String::from_utf8(bytes) ?! "ASCII for ASCII is text";
+            match try { toml::parse(changed.as_str())? } {
+                Ok(v) => {
+                    read_count += 1;
+                    let back = read(toml::write(&v).as_str());
+                    if back != shown(&v) {
+                        differ.push_str(fmt"{name}: {changed}\n".as_str());
+                    }
+                }
+                Err(_) => refused_count += 1,
+            }
+        }
+    }
+    (read_count + refused_count, read_count > 100, refused_count > 100, differ)  // => (2040, true, true, "")
+}

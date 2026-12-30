@@ -1,0 +1,329 @@
+//! CSV, comma-separated values (RFC 4180): a file's records, each its fields as texts, and
+//! typed rows read and written through the mod's `Deserialize` and `Serialize`, a struct a
+//! row, its fields under the names of the header.
+//!
+//! A [`Dialect`] says how a file is written: the RFC's by default (a comma between fields,
+//! `"` around a field that needs it, a header row, and CRLF after each record). Reading takes
+//! a record ended by CRLF, by a line feed or by a carriage return alone, whatever the dialect
+//! writes; a field in quotes may hold delimiters, line ends, and a quote written twice. A line
+//! with nothing on it is no record, and a byte order mark at the start is passed over.
+
+use mod::json::{Json, Member};
+use mod::{DecodeError, Deserialize, Serialize};
+
+/// How a CSV file is written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dialect {
+    delimiter: u8,
+    quote: u8,
+    header: bool,
+    crlf: bool,
+}
+
+/// Whether `c` can be a delimiter or a quote: an ASCII character that is not a line end.
+pub fn is_mark(c: char) -> bool {
+    c.code() < 128 && c != '\n' && c != '\r'
+}
+
+impl Dialect {
+    /// RFC 4180's: fields apart by `,`, quoted with `"`, a header row first, and CRLF after
+    /// each record.
+    pub fn new() -> Dialect {
+        Dialect { delimiter: 44, quote: 34, header: true, crlf: true }
+    }
+
+    /// This dialect with `c` between fields: `'\t'` for tab-separated values, `';'`.
+    pub fn delimiter(self, c: char) -> Dialect
+        requires is_mark(c) && c.code() != self.quote.saturate::<int>()
+    {
+        Dialect { delimiter: c.code().truncate::<u8>(), quote: self.quote, header: self.header, crlf: self.crlf }
+    }
+
+    /// This dialect with `c` around a quoted field.
+    pub fn quote(self, c: char) -> Dialect
+        requires is_mark(c) && c.code() != self.delimiter.saturate::<int>()
+    {
+        Dialect { delimiter: self.delimiter, quote: c.code().truncate::<u8>(), header: self.header, crlf: self.crlf }
+    }
+
+    /// This dialect with a header row, the fields' names, or without: typed rows are then
+    /// read and written as lists, their fields by position.
+    pub fn header(self, yes: bool) -> Dialect {
+        Dialect { delimiter: self.delimiter, quote: self.quote, header: yes, crlf: self.crlf }
+    }
+
+    /// This dialect writing CRLF after each record, or a line feed alone.
+    pub fn crlf(self, yes: bool) -> Dialect {
+        Dialect { delimiter: self.delimiter, quote: self.quote, header: self.header, crlf: yes }
+    }
+}
+
+/// The records of `text` in RFC 4180's dialect, the header row among them: each its fields.
+/// Fails for a quoted field that is not closed, or one with text after its closing quote.
+pub fn parse(text: &str) -> Vec<Vec<String>> with fail(DecodeError) {
+    parse_with(text, Dialect::new())?
+}
+
+/// The records of `text` in `dialect`. Whether there is a header makes no difference here: it
+/// is the first record.
+pub fn parse_with(text: &str, dialect: Dialect) -> Vec<Vec<String>> with fail(DecodeError) {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let rows = records(text, dialect)?;
+    for r in rows {
+        out.push(r.fields);
+    }
+    out
+}
+
+/// `rows` as CSV in RFC 4180's dialect: a field is quoted if it holds a comma, a quote or a
+/// line end, and a record of one empty field is written `""`, as an empty line is no record.
+pub fn write(rows: &[Vec<String>]) -> String {
+    write_with(rows, Dialect::new())
+}
+
+/// `rows` as CSV in `dialect`.
+pub fn write_with(rows: &[Vec<String>], dialect: Dialect) -> String {
+    let mut out = String::new();
+    for row in rows {
+        write_record(&mut out, row.as_slice(), dialect);
+    }
+    out
+}
+
+/// Decodes the rows of `text` after its header, each as a `T`: a struct, its fields those
+/// under their names in the header, in any order. A field's text is read as what the struct's
+/// field is: a number, `true` or `false`, a text, an enum's variant, and for an `Option` an
+/// empty field as `None`. Fails, saying at which line, for a row that is not a `T`, for one
+/// with more or fewer fields than the header, and for a header with a name twice.
+pub fn decode<T: Deserialize>(text: &str) -> Vec<T> with fail(DecodeError) {
+    decode_with(text, Dialect::new())?
+}
+
+/// Decodes the rows of `text` in `dialect`, each as a `T`. Without a header a row is read as
+/// a list, so `T` is one: a `Vec<String>`, a `Vec<int>`.
+pub fn decode_with<T: Deserialize>(text: &str, dialect: Dialect) -> Vec<T> with fail(DecodeError) {
+    let rows = records(text, dialect)?;
+    let mut out: Vec<T> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut first = dialect.header;
+    for r in rows {
+        if first {
+            for i in 0..r.fields.len() {
+                for j in 0..i {
+                    if r.fields[i] == r.fields[j] {
+                        fail(DecodeError::new(fmt"line {r.line}: the header has `{r.fields[i]}` twice"));
+                    }
+                }
+            }
+            names = r.fields;
+            first = false;
+            continue;
+        }
+        let value = if dialect.header {
+            if r.fields.len() != names.len() {
+                fail(DecodeError::new(fmt"line {r.line}: {r.fields.len()} fields, and the header has {names.len()}"));
+            }
+            let mut members: Vec<Member> = Vec::new();
+            let mut i = 0;
+            for field in r.fields {
+                members.push(Member::new(names[i].clone(), Json::Text(field)));
+                i += 1;
+            }
+            Json::Object(members)
+        } else {
+            let mut items: Vec<Json> = Vec::new();
+            for field in r.fields {
+                items.push(Json::Text(field));
+            }
+            Json::List(items)
+        };
+        let line = r.line;
+        let row: T = try { value.read_texts::<T>()? } catch {
+            e => fail(DecodeError::new(fmt"line {line}: {e.reason()}")),
+        };
+        out.push(row);
+    }
+    out
+}
+
+/// Encodes `rows` under a header of their fields' names, as the first row writes them: a
+/// number and `true` or `false` as their text, and `None` as an empty field. Fails for a row
+/// that is not a struct of such fields (one that holds a list or a struct, or an enum with
+/// fields), and for one whose names are not the header's. No rows are no text: there is no
+/// row to take the header from.
+pub fn encode<T: Serialize>(rows: &[T]) -> String with fail(DecodeError) {
+    encode_with(rows, Dialect::new())?
+}
+
+/// Encodes `rows` in `dialect`. Without a header each row's fields are written in order, and
+/// a row may be a list too.
+pub fn encode_with<T: Serialize>(rows: &[T], dialect: Dialect) -> String with fail(DecodeError) {
+    let mut out = String::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut number = 0;
+    for row in rows {
+        number += 1;
+        let mut fields: Vec<String> = Vec::new();
+        match Json::of(row) {
+            Json::Object(members) => {
+                if number == 1 {
+                    for m in &members {
+                        names.push(m.name().to_string());
+                    }
+                    if dialect.header {
+                        write_record(&mut out, names.as_slice(), dialect);
+                    }
+                }
+                if members.len() != names.len() {
+                    fail(DecodeError::new(fmt"row {number}: {members.len()} fields, and the header has {names.len()}"));
+                }
+                for i in 0..members.len() {
+                    let m = &members[i];
+                    if m.name() != names[i].as_str() {
+                        fail(DecodeError::new(fmt"row {number}: field `{m.name()}` where the header has `{names[i]}`"));
+                    }
+                    fields.push(field_text(m.value(), number)?);
+                }
+            }
+            Json::List(items) if !dialect.header => {
+                for item in &items {
+                    fields.push(field_text(item, number)?);
+                }
+            }
+            _ => fail(DecodeError::new(fmt"row {number}: a row is a struct, or a list where there is no header")),
+        }
+        write_record(&mut out, fields.as_slice(), dialect);
+    }
+    out
+}
+
+/// The text of a field whose value is `value`.
+fn field_text(value: &Json, row: int) -> String with fail(DecodeError) {
+    match value {
+        Json::Null      => String::new(),
+        Json::Bool(b)   => fmt"{b}",
+        Json::Number(n) => fmt"{n}",
+        Json::Float(x)  => fmt"{x}",
+        Json::Text(s)   => s.clone(),
+        _               => fail(DecodeError::new(fmt"row {row}: a field is one value, not a list or a struct")),
+    }
+}
+
+fn write_record(out: &mut String, fields: &[String], dialect: Dialect) {
+    let mut first = true;
+    for field in fields {
+        if !first {
+            out.push_byte(dialect.delimiter);
+        }
+        first = false;
+        let mut quoted = fields.len() == 1 && field.is_empty();
+        for b in field.as_bytes() {
+            if *b == dialect.delimiter || *b == dialect.quote || *b == 10 || *b == 13 {
+                quoted = true;
+            }
+        }
+        if !quoted {
+            out.push_str(field.as_str());
+            continue;
+        }
+        // Written a run at a time, cut at the quotes, which are ASCII: each run is text.
+        out.push_byte(dialect.quote);
+        let text = field.as_str();
+        let mut start = 0;
+        for i in 0..text.len() {
+            if text.byte_at(i) == dialect.quote {
+                out.push_str(text.bytes_between(start, i + 1));
+                out.push_byte(dialect.quote);
+                start = i + 1;
+            }
+        }
+        out.push_str(text.bytes_between(start, text.len()));
+        out.push_byte(dialect.quote);
+    }
+    out.push_str(if dialect.crlf { "\r\n" } else { "\n" });
+}
+
+/// A record: its fields, and the line it starts on, from 1.
+struct Record {
+    line: int,
+    fields: Vec<String>,
+}
+
+fn records(text: &str, dialect: Dialect) -> Vec<Record> with fail(DecodeError) {
+    let n = text.len();
+    let mut out: Vec<Record> = Vec::new();
+    let mut i = 0;
+    if text.starts_with("\u{feff}") {
+        i = 3;
+    }
+    let mut line = 1;
+    // Where the line `i` is on starts: a column is counted from it, in bytes, from 1.
+    let mut line_start = i;
+    while i < n {
+        let first = text.byte_at(i);
+        if first == 10 || first == 13 {
+            // A line with nothing on it.
+            i += if first == 13 && i + 1 < n && text.byte_at(i + 1) == 10 { 2 } else { 1 };
+            line += 1;
+            line_start = i;
+            continue;
+        }
+        let mut record = Record { line, fields: Vec::new() };
+        loop {
+            let mut field: Vec<u8> = Vec::new();
+            if i < n && text.byte_at(i) == dialect.quote {
+                let open_line = line;
+                let open_column = i - line_start + 1;
+                i += 1;
+                loop {
+                    if i >= n {
+                        fail(DecodeError::new(fmt"a quoted field that is not closed, opened at line {open_line}, column {open_column}"));
+                    }
+                    let b = text.byte_at(i);
+                    i += 1;
+                    if b == dialect.quote {
+                        if i < n && text.byte_at(i) == dialect.quote {
+                            field.push(b);
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    field.push(b);
+                    if b == 10 || (b == 13 && !(i < n && text.byte_at(i) == 10)) {
+                        line += 1;
+                        line_start = i;
+                    }
+                }
+                if i < n {
+                    let after = text.byte_at(i);
+                    if after != dialect.delimiter && after != 10 && after != 13 {
+                        fail(DecodeError::new(fmt"text after a field's closing quote at line {line}, column {i - line_start + 1}"));
+                    }
+                }
+            } else {
+                while i < n {
+                    let b = text.byte_at(i);
+                    if b == dialect.delimiter || b == 10 || b == 13 {
+                        break;
+                    }
+                    field.push(b);
+                    i += 1;
+                }
+            }
+            record.fields.push(String::from_utf8(field) ?! "a text cut at ASCII characters is text");
+            if i < n && text.byte_at(i) == dialect.delimiter {
+                i += 1;
+                continue;
+            }
+            if i < n {
+                i += if text.byte_at(i) == 13 && i + 1 < n && text.byte_at(i + 1) == 10 { 2 } else { 1 };
+                line += 1;
+                line_start = i;
+            }
+            break;
+        }
+        out.push(record);
+    }
+    out
+}

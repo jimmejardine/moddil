@@ -115,7 +115,7 @@ Legend: G = multiplayer game, H = HFT platform, W = web store, X = Hashiverse.
 | `moddil/regex` | Linear-time regular expressions; `re"…"` compiled at compile time ([`text.md`: Regular expressions](text.md#regular-expressions)) | W X |
 | `moddil/regex-backtrack` | Backreferences and lookaround, with a step limit on every match | Opt-in |
 | `moddil/i18n` | The `Locale` effect: localised numbers, dates, plurals, collation, MessageFormat 2 ([`text.md`: Localisation: the `Locale` effect](text.md#localisation-the-locale-effect)) | G W X |
-| `moddil/serde` | Serialisation framework; binary and JSON formats; schema evolution; zero-copy validated views ([`memory.md`: Zero-copy I/O](memory.md#zero-copy-io)) | G H W X |
+| `moddil/serde` | Serialisation framework; JSON, TOML, CSV, CBOR and the binary format; schema evolution; zero-copy validated views ([`memory.md`: Zero-copy I/O](memory.md#zero-copy-io)) | G H W X |
 | `moddil/fs` / `moddil/io` | Files, streams, buffers | H W X |
 | `moddil/net` | TCP, UDP, TLS, HTTP/1-2-3, WebSocket, WebTransport | G H W X |
 | `moddil/rpc` | Compiler-generated wire contracts, version compatibility ([Distributed and multi-tier programs](distribution.md), [`distribution.md`](distribution.md)) | G H W X |

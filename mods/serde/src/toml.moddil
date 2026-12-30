@@ -1,0 +1,1282 @@
+//! TOML 1.0 (toml.io): a document read as a value ([`Toml`]) and written from one, and a typed
+//! value read and written through the mod's `Deserialize` and `Serialize`.
+//!
+//! Reading takes the whole of TOML 1.0: tables and arrays of tables, dotted and quoted keys,
+//! inline tables, arrays, the four kinds of string with their escapes, whole numbers in
+//! decimal, hexadecimal, octal and binary, floats with `inf` and `nan`, booleans, the four
+//! kinds of date and time, and comments. What the specification refuses is refused, with the
+//! line and column: a key defined twice, a table defined twice or after a dotted key or an
+//! inline table made it, a number with a leading zero, a date that is none. Two limits are
+//! this reader's own: values and tables nest at most 100 deep, and a float too large for an
+//! `f64` is refused. A line end inside a multi-line string is kept as the document has it.
+//!
+//! TOML has no date-time type in the prelude to be read as, so a date or a time is a value of
+//! the format, a [`DateTime`], and a text in RFC 3339's form to a typed value.
+
+use core::collections::HashMap;
+use mod::json::{Json, Member};
+use mod::{DecodeError, Deserialize, Serialize};
+
+/// A TOML value. Two are equal if they are the same value: tables with the same keys and
+/// equal values are equal in whatever order their keys were written.
+#[derive(Clone, Debug)]
+pub enum Toml {
+    /// A string.
+    Text(String),
+    /// A whole number.
+    Number(int),
+    /// A float: `inf` and `nan` too.
+    Float(f64),
+    /// `true` or `false`.
+    Bool(bool),
+    /// A date, a time, or both.
+    DateTime(DateTime),
+    /// An array.
+    List(Vec<Toml>),
+    /// A table, the document itself too: its keys and values, in the order written. A key is
+    /// there once.
+    Table(Vec<Entry>),
+}
+
+/// A key of a table and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub key: String,
+    pub value: Toml,
+}
+
+/// A calendar date.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Date {
+    pub year: int,
+    pub month: int,
+    pub day: int,
+}
+
+/// A time of day. A fraction of a second is kept to the nanosecond, and what is finer dropped;
+/// `second` is 60 in a leap second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Time {
+    pub hour: int,
+    pub minute: int,
+    pub second: int,
+    pub nanosecond: int,
+}
+
+/// One of TOML's four kinds of date and time: an offset date-time (`1979-05-27T07:32:00Z`: a
+/// date, a time and an offset), a local date-time (a date and a time), a local date, or a
+/// local time. `offset` is in minutes east of UTC, `Some(0)` for `Z`. It is written
+/// (`Display`) as RFC 3339 writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DateTime {
+    pub date: Option<Date>,
+    pub time: Option<Time>,
+    pub offset: Option<int>,
+}
+
+impl Display for DateTime {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self.date {
+            Some(d) => out.write_str(fmt"{d.year:04}-{d.month:02}-{d.day:02}".as_str()),
+            None    => {}
+        }
+        match self.time {
+            Some(t) => {
+                if self.date.is_some() {
+                    out.write_str("T");
+                }
+                out.write_str(fmt"{t.hour:02}:{t.minute:02}:{t.second:02}".as_str());
+                if t.nanosecond != 0 {
+                    // Nine digits, without the zeros that end them.
+                    let mut digits = fmt"{t.nanosecond:09}";
+                    while digits.ends_with("0") {
+                        digits.pop();
+                    }
+                    out.write_str(".");
+                    out.write_str(digits.as_str());
+                }
+            }
+            None => {}
+        }
+        match self.offset {
+            Some(0) => out.write_str("Z"),
+            Some(m) => {
+                let minutes = if m < 0 { -m } else { m };
+                out.write_str(if m < 0 { "-" } else { "+" });
+                out.write_str(fmt"{minutes / 60:02}:{minutes % 60:02}".as_str());
+            }
+            None => {}
+        }
+    }
+}
+
+impl PartialEq for Toml {
+    fn eq(&self, other: &Toml) -> bool {
+        match self {
+            Toml::Text(a) => match other {
+                Toml::Text(b) => a == b,
+                _             => false,
+            },
+            Toml::Number(a) => match other {
+                Toml::Number(b) => a == b,
+                _               => false,
+            },
+            Toml::Float(a) => match other {
+                Toml::Float(b) => a == b,
+                _              => false,
+            },
+            Toml::Bool(a) => match other {
+                Toml::Bool(b) => a == b,
+                _             => false,
+            },
+            Toml::DateTime(a) => match other {
+                Toml::DateTime(b) => a == b,
+                _                 => false,
+            },
+            Toml::List(a) => match other {
+                Toml::List(b) => a == b,
+                _             => false,
+            },
+            Toml::Table(a) => match other {
+                Toml::Table(_) => {
+                    if a.len() != other.len() {
+                        return false;
+                    }
+                    for e in a {
+                        match other.get(e.key.as_str()) {
+                            Some(v) if *v == e.value => {}
+                            _                        => return false,
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+}
+
+impl Toml {
+    /// The value under `key`, if this is a table that has it.
+    pub fn get(&self, key: &str) -> Option<&Toml> {
+        let Toml::Table(entries) = self else {
+            return None;
+        };
+        for e in entries {
+            if e.key.as_str() == key {
+                return Some(&e.value);
+            }
+        }
+        None
+    }
+
+    /// How many values an array or a table holds; 0 for any other value.
+    pub fn len(&self) -> int {
+        match self {
+            Toml::List(items)    => items.len(),
+            Toml::Table(entries) => entries.len(),
+            _                    => 0,
+        }
+    }
+
+    /// Whether this is a table: what a document is.
+    pub fn is_table(&self) -> bool {
+        match self {
+            Toml::Table(_) => true,
+            _              => false,
+        }
+    }
+}
+
+/// Why a text is not TOML: where, its line and its column in characters, both from 1, and
+/// what is wrong there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TomlError {
+    pub line: int,
+    pub column: int,
+    pub reason: String,
+}
+
+impl Display for TomlError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(fmt"line {self.line}, column {self.column}: {self.reason}".as_str());
+    }
+}
+
+/// The document `text` is: a table. Fails, saying where, if it is not TOML 1.0.
+pub fn parse(text: &str) -> Toml with fail(TomlError) {
+    let mut p = Parser { text: String::from_str(text), at: 0 };
+    let mut tree = Tree::new(0);
+    // The table the lines are in, and the number of its section: the lines under one header.
+    let mut current = 0;
+    let mut section = 1;
+    loop {
+        p.blank();
+        let c = p.peek();
+        if c < 0 {
+            break;
+        }
+        if c == 10 {
+            p.at += 1;
+            continue;
+        }
+        if c == 13 && p.peek_at(1) == 10 {
+            p.at += 2;
+            continue;
+        }
+        if c != 35 {
+            if c == 91 {
+                section += 1;
+                current = p.header(&mut tree)?;
+            } else {
+                p.pair(&mut tree, current, section, 0)?;
+            }
+            p.blank();
+        }
+        p.comment()?;
+        let end = p.peek();
+        if end >= 0 && end != 10 && !(end == 13 && p.peek_at(1) == 10) {
+            fail(p.error("expected the end of the line"));
+        }
+    }
+    tree.build(0)
+}
+
+/// `value`, a table, as a TOML document: its plain values first, then each table in it under
+/// its header, and each table of an array of tables under that array's, in double brackets;
+/// an array or a table inside an array is written inline. Read back, it is a value equal to `value`.
+pub fn write(value: &Toml) -> String
+    requires value.is_table()
+{
+    let mut out = String::new();
+    match value {
+        Toml::Table(entries) => write_body(&mut out, entries, ""),
+        _                    => {}
+    }
+    out
+}
+
+/// Decodes the document `text` as a `T`, validating it: a table as a struct or a map, a date
+/// or a time as its RFC 3339 text. An error in the text says its line and column.
+pub fn decode<T: Deserialize>(text: &str) -> T with fail(DecodeError) {
+    let value = try { parse(text)? } catch {
+        e => fail(DecodeError::new(fmt"{e}")),
+    };
+    to_json(&value).read::<T>()?
+}
+
+/// Encodes `value`, a struct or a map, as a TOML document. TOML has no `null`: a field that
+/// is `None` is left out (so is a float that is infinite or none, which the data model writes
+/// as `null`), and a list that holds one cannot be written. Fails for that, and for a value
+/// that is not a struct or a map.
+pub fn encode<T: Serialize>(value: &T) -> String with fail(DecodeError) {
+    let tree = from_json(&Json::of(value))?;
+    if !tree.is_table() {
+        fail(DecodeError::new(String::from_str("a TOML document is a table: a struct or a map")));
+    }
+    write(&tree)
+}
+
+fn to_json(value: &Toml) -> Json {
+    match value {
+        Toml::Text(s)     => Json::Text(s.clone()),
+        Toml::Number(n)   => Json::Number(*n),
+        Toml::Float(x)    => Json::Float(*x),
+        Toml::Bool(b)     => Json::Bool(*b),
+        Toml::DateTime(d) => Json::Text(fmt"{d}"),
+        Toml::List(items) => {
+            let mut out: Vec<Json> = Vec::new();
+            for item in items {
+                out.push(to_json(item));
+            }
+            Json::List(out)
+        }
+        Toml::Table(entries) => {
+            let mut out: Vec<Member> = Vec::new();
+            for e in entries {
+                out.push(Member::new(e.key.clone(), to_json(&e.value)));
+            }
+            Json::Object(out)
+        }
+    }
+}
+
+fn from_json(value: &Json) -> Toml with fail(DecodeError) {
+    match value {
+        Json::Null        => fail(DecodeError::new(String::from_str("TOML has no `null`: a list cannot hold a `None`"))),
+        Json::Bool(b)     => Toml::Bool(*b),
+        Json::Number(n)   => Toml::Number(*n),
+        Json::Float(x)    => Toml::Float(*x),
+        Json::Text(s)     => Toml::Text(s.clone()),
+        Json::List(items) => {
+            let mut out: Vec<Toml> = Vec::new();
+            for item in items {
+                out.push(from_json(item)?);
+            }
+            Toml::List(out)
+        }
+        Json::Object(members) => {
+            let mut out: Vec<Entry> = Vec::new();
+            for m in members {
+                match m.value() {
+                    Json::Null => {}
+                    v          => out.push(Entry { key: m.name().to_string(), value: from_json(v)? }),
+                }
+            }
+            Toml::Table(out)
+        }
+    }
+}
+
+/// Whether `value` is written under a header of its own: a table, or an array of tables.
+fn is_section(value: &Toml) -> bool {
+    match value {
+        Toml::Table(_)    => true,
+        Toml::List(items) => {
+            for item in items {
+                if !item.is_table() {
+                    return false;
+                }
+            }
+            !items.is_empty()
+        }
+        _ => false,
+    }
+}
+
+/// The lines of the table at `path` (its header's text; the document's is empty): its plain
+/// values, then its tables.
+fn write_body(out: &mut String, entries: &Vec<Entry>, path: &str) {
+    for e in entries {
+        if !is_section(&e.value) {
+            write_key(out, e.key.as_str());
+            out.push_str(" = ");
+            write_value(out, &e.value);
+            out.push('\n');
+        }
+    }
+    for e in entries {
+        if !is_section(&e.value) {
+            continue;
+        }
+        let mut here = String::from_str(path);
+        if !here.is_empty() {
+            here.push('.');
+        }
+        write_key(&mut here, e.key.as_str());
+        match &e.value {
+            Toml::Table(inner) => {
+                // A table that holds only tables needs no header of its own: theirs name it.
+                let mut plain = inner.is_empty();
+                for i in inner {
+                    if !is_section(&i.value) {
+                        plain = true;
+                    }
+                }
+                if plain {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(fmt"[{here}]\n".as_str());
+                }
+                write_body(out, inner, here.as_str());
+            }
+            Toml::List(items) => {
+                for item in items {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(fmt"[[{here}]]\n".as_str());
+                    match item {
+                        Toml::Table(inner) => write_body(out, inner, here.as_str()),
+                        _                  => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A key: bare if it can be, and a basic string otherwise.
+fn write_key(out: &mut String, key: &str) {
+    let mut bare = !key.is_empty();
+    for b in key.as_bytes() {
+        if !is_bare(b.saturate::<int>()) {
+            bare = false;
+        }
+    }
+    if bare {
+        out.push_str(key);
+    } else {
+        write_text(out, key);
+    }
+}
+
+/// A basic string.
+fn write_text(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        let code = c.code();
+        if c == '"' {
+            out.push_str("\\\"");
+        } else if c == '\\' {
+            out.push_str("\\\\");
+        } else if code == 8 {
+            out.push_str("\\b");
+        } else if code == 9 {
+            out.push_str("\\t");
+        } else if code == 10 {
+            out.push_str("\\n");
+        } else if code == 12 {
+            out.push_str("\\f");
+        } else if code == 13 {
+            out.push_str("\\r");
+        } else if code < 32 || code == 127 {
+            out.push_str(fmt"\\u{code:04X}".as_str());
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
+}
+
+/// A value, on one line.
+fn write_value(out: &mut String, value: &Toml) {
+    match value {
+        Toml::Text(s)   => write_text(out, s.as_str()),
+        Toml::Number(n) => out.push_str(fmt"{n}".as_str()),
+        Toml::Float(x)  => {
+            if x.is_nan() {
+                out.push_str("nan");
+            } else if !x.is_finite() {
+                out.push_str(if *x > 0.0 { "inf" } else { "-inf" });
+            } else {
+                out.push_str(fmt"{x}".as_str());
+            }
+        }
+        Toml::Bool(b)     => out.push_str(if *b { "true" } else { "false" }),
+        Toml::DateTime(d) => out.push_str(fmt"{d}".as_str()),
+        Toml::List(items) => {
+            out.push('[');
+            let mut first = true;
+            for item in items {
+                if !first {
+                    out.push_str(", ");
+                }
+                first = false;
+                write_value(out, item);
+            }
+            out.push(']');
+        }
+        Toml::Table(entries) => {
+            if entries.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push_str("{ ");
+            let mut first = true;
+            for e in entries {
+                if !first {
+                    out.push_str(", ");
+                }
+                first = false;
+                write_key(out, e.key.as_str());
+                out.push_str(" = ");
+                write_value(out, &e.value);
+            }
+            out.push_str(" }");
+        }
+    }
+}
+
+/// How deep values and tables may nest.
+const DEPTH: int = 100;
+
+/// Whether byte `c` is one a bare key is made of: a letter, a digit, `_` or `-`.
+fn is_bare(c: int) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || is_digit(c) || c == 95 || c == 45
+}
+
+fn is_digit(c: int) -> bool {
+    c >= 48 && c <= 57
+}
+
+/// What a key of a table being read holds: a value, a table, or an array of tables, each
+/// table by its number in the tree.
+enum Item {
+    Leaf(Toml),
+    Table(int),
+    Tables(Vec<int>),
+}
+
+/// A key of a table being read. `explicit` says a header defined it, a table's or an array's, and
+/// `dotted` the section in which a dotted key went through it, 0 for none: either way no
+/// later header may define it, and no dotted key of another section go through it.
+struct Slot {
+    name: String,
+    item: Item,
+    explicit: bool,
+    dotted: int,
+}
+
+/// A table being read: its keys in the order written, where each is, and how deep it is.
+struct Table {
+    slots: Vec<Slot>,
+    index: HashMap<String, int>,
+    depth: int,
+}
+
+/// The tables of a document, or of an inline table, while it is read: the first is its root.
+struct Tree {
+    tables: Vec<Table>,
+}
+
+impl Tree {
+    /// A tree whose root is `depth` deep.
+    fn new(depth: int) -> Tree {
+        Tree { tables: [Table { slots: Vec::new(), index: HashMap::new(), depth }] }
+    }
+
+    /// Where `name` is among the keys of table `t`.
+    fn find(&self, t: int, name: &String) -> Option<int> {
+        match self.tables[t].index.get(name) {
+            Some(s) => Some(*s),
+            None    => None,
+        }
+    }
+
+    /// A new table for a key of table `parent`; `None` if it would be too deep.
+    fn table(&mut self, parent: int) -> Option<int> {
+        let depth = self.tables[parent].depth + 1;
+        if depth > DEPTH {
+            return None;
+        }
+        self.tables.push(Table { slots: Vec::new(), index: HashMap::new(), depth });
+        Some(self.tables.len() - 1)
+    }
+
+    /// Gives table `t` the key `name`, which it lacks.
+    fn add(&mut self, t: int, name: String, item: Item, explicit: bool, dotted: int) {
+        let at = self.tables[t].slots.len();
+        self.tables[t].index.insert(name.clone(), at);
+        self.tables[t].slots.push(Slot { name, item, explicit, dotted });
+    }
+
+    /// Table `t` as a value.
+    fn build(&self, t: int) -> Toml {
+        let mut entries: Vec<Entry> = Vec::new();
+        for slot in &self.tables[t].slots {
+            let value = match &slot.item {
+                Item::Leaf(v)     => v.clone(),
+                Item::Table(id)   => self.build(*id),
+                Item::Tables(ids) => {
+                    let mut items: Vec<Toml> = Vec::new();
+                    for id in ids {
+                        items.push(self.build(*id));
+                    }
+                    Toml::List(items)
+                }
+            };
+            entries.push(Entry { key: slot.name.clone(), value });
+        }
+        Toml::Table(entries)
+    }
+}
+
+/// Reads TOML text: `at` is the next byte's offset.
+struct Parser {
+    text: String,
+    at: int,
+}
+
+impl Parser {
+    /// An error at the byte `pos`: its line, and its column in characters.
+    fn error_at(&self, pos: int, what: &str) -> TomlError {
+        let mut line = 1;
+        let mut column = 1;
+        let end = if pos < self.text.len() { pos } else { self.text.len() };
+        for i in 0..end {
+            let b = self.text.byte(i).saturate::<int>();
+            if b == 10 {
+                line += 1;
+                column = 1;
+            } else if b < 128 || b >= 192 {
+                // A character's first byte.
+                column += 1;
+            }
+        }
+        TomlError { line, column, reason: String::from_str(what) }
+    }
+
+    fn error(&self, what: &str) -> TomlError {
+        self.error_at(self.at, what)
+    }
+
+    /// The next byte, or -1 at the end.
+    fn peek(&self) -> int {
+        self.peek_at(0)
+    }
+
+    /// The byte `ahead` after the next, or -1 past the end.
+    fn peek_at(&self, ahead: int) -> int {
+        if self.at + ahead < self.text.len() { self.text.byte(self.at + ahead).saturate::<int>() } else { -1 }
+    }
+
+    /// Skips spaces and tabs.
+    fn blank(&mut self) {
+        while self.peek() == 32 || self.peek() == 9 {
+            self.at += 1;
+        }
+    }
+
+    /// Skips a comment, if one is next, to the end of its line.
+    fn comment(&mut self) with fail(TomlError) {
+        if self.peek() != 35 {
+            return;
+        }
+        loop {
+            let c = self.peek();
+            if c < 0 || c == 10 || (c == 13 && self.peek_at(1) == 10) {
+                return;
+            }
+            if (c < 32 && c != 9) || c == 127 {
+                fail(self.error("a control character in a comment"));
+            }
+            self.at += 1;
+        }
+    }
+
+    /// Skips spaces, line ends and comments: what may be between an array's values.
+    fn gap(&mut self) with fail(TomlError) {
+        loop {
+            self.blank();
+            let c = self.peek();
+            if c == 10 {
+                self.at += 1;
+            } else if c == 13 && self.peek_at(1) == 10 {
+                self.at += 2;
+            } else if c == 35 {
+                self.comment()?;
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// A key: its parts, one for a bare or a quoted key and more for a dotted one.
+    fn key(&mut self) -> Vec<String> with fail(TomlError) {
+        let mut parts: Vec<String> = Vec::new();
+        loop {
+            self.blank();
+            let c = self.peek();
+            if c == 34 {
+                parts.push(self.basic(false)?);
+            } else if c == 39 {
+                parts.push(self.literal(false)?);
+            } else {
+                let start = self.at;
+                while is_bare(self.peek()) {
+                    self.at += 1;
+                }
+                if self.at == start {
+                    fail(self.error("expected a key"));
+                }
+                parts.push(self.text.as_str().bytes_between(start, self.at).to_string());
+            }
+            self.blank();
+            if self.peek() != 46 {
+                return parts;
+            }
+            self.at += 1;
+        }
+    }
+
+    /// A header, a table's or, in double brackets, an array of tables': the table the lines
+    /// after it are in.
+    fn header(&mut self, tree: &mut Tree) -> int with fail(TomlError) {
+        let start = self.at;
+        self.at += 1;
+        let array = self.peek() == 91;
+        if array {
+            self.at += 1;
+        }
+        let parts = self.key()?;
+        if self.peek() != 93 || (array && self.peek_at(1) != 93) {
+            fail(self.error(if array { "expected `]]`" } else { "expected `]`" }));
+        }
+        self.at += if array { 2 } else { 1 };
+        // The tables above it: made if they are not there, and the last of an array of them.
+        let mut t = 0;
+        for i in 0..parts.len() - 1 {
+            t = match tree.find(t, &parts[i]) {
+                None => {
+                    let Some(made) = tree.table(t) else {
+                        fail(self.error_at(start, "tables nested too deep"));
+                    };
+                    tree.add(t, parts[i].clone(), Item::Table(made), false, 0);
+                    made
+                }
+                Some(s) => match &tree.tables[t].slots[s].item {
+                    Item::Table(id)   => *id,
+                    Item::Tables(ids) => ids[ids.len() - 1],
+                    Item::Leaf(_)     => fail(self.error_at(start, fmt"`{parts[i]}` is a value, not a table".as_str())),
+                },
+            };
+        }
+        let last = &parts[parts.len() - 1];
+        match tree.find(t, last) {
+            None => {
+                let Some(made) = tree.table(t) else {
+                    fail(self.error_at(start, "tables nested too deep"));
+                };
+                tree.add(t, last.clone(), if array { Item::Tables([made]) } else { Item::Table(made) }, true, 0);
+                made
+            }
+            Some(s) => {
+                if array {
+                    let Some(made) = tree.table(t) else {
+                        fail(self.error_at(start, "tables nested too deep"));
+                    };
+                    match &mut tree.tables[t].slots[s].item {
+                        Item::Tables(ids) => ids.push(made),
+                        _                 => fail(self.error_at(start, fmt"`{last}` is already defined, and not as an array of tables".as_str())),
+                    }
+                    made
+                } else {
+                    let slot = &mut tree.tables[t].slots[s];
+                    if slot.explicit {
+                        fail(self.error_at(start, fmt"the table `{last}` is defined twice".as_str()));
+                    }
+                    if slot.dotted != 0 {
+                        fail(self.error_at(start, fmt"the table `{last}` was made by a dotted key: a header does not define it again".as_str()));
+                    }
+                    match slot.item {
+                        Item::Table(id) => {
+                            slot.explicit = true;
+                            id
+                        }
+                        _ => fail(self.error_at(start, fmt"`{last}` is a value, not a table".as_str())),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A key and its value, `key = value`, put in table `t` of `tree`: the document's, in
+    /// `section`, or an inline table's, which has no sections (0), `depth` deep.
+    fn pair(&mut self, tree: &mut Tree, t: int, section: int, depth: int) with fail(TomlError) {
+        let start = self.at;
+        let parts = self.key()?;
+        if self.peek() != 61 {
+            fail(self.error("expected `=` after a key"));
+        }
+        self.at += 1;
+        self.blank();
+        let value = self.value(depth)?;
+        // The tables a dotted key goes through: made if they are not there.
+        let mut t = t;
+        for i in 0..parts.len() - 1 {
+            t = match tree.find(t, &parts[i]) {
+                None => {
+                    let Some(made) = tree.table(t) else {
+                        fail(self.error_at(start, "tables nested too deep"));
+                    };
+                    tree.add(t, parts[i].clone(), Item::Table(made), false, section);
+                    made
+                }
+                Some(s) => {
+                    let slot = &mut tree.tables[t].slots[s];
+                    if slot.explicit || (slot.dotted != 0 && slot.dotted != section) {
+                        fail(self.error_at(start, fmt"the table `{parts[i]}` is already defined: a dotted key does not add to it".as_str()));
+                    }
+                    match slot.item {
+                        Item::Table(id) => {
+                            slot.dotted = section;
+                            id
+                        }
+                        _ => fail(self.error_at(start, fmt"`{parts[i]}` is a value, not a table".as_str())),
+                    }
+                }
+            };
+        }
+        let last = &parts[parts.len() - 1];
+        if tree.find(t, last).is_some() {
+            fail(self.error_at(start, fmt"the key `{last}` is defined twice".as_str()));
+        }
+        tree.add(t, last.clone(), Item::Leaf(value), false, 0);
+    }
+
+    /// A value, `depth` arrays and inline tables deep.
+    fn value(&mut self, depth: int) -> Toml with fail(TomlError) {
+        let c = self.peek();
+        if c == 34 {
+            let multi = self.peek_at(1) == 34 && self.peek_at(2) == 34;
+            return Toml::Text(self.basic(multi)?);
+        }
+        if c == 39 {
+            let multi = self.peek_at(1) == 39 && self.peek_at(2) == 39;
+            return Toml::Text(self.literal(multi)?);
+        }
+        if c == 91 {
+            if depth >= DEPTH {
+                fail(self.error("values nested too deep"));
+            }
+            self.at += 1;
+            let mut items: Vec<Toml> = Vec::new();
+            loop {
+                self.gap()?;
+                if self.peek() == 93 {
+                    self.at += 1;
+                    return Toml::List(items);
+                }
+                items.push(self.value(depth + 1)?);
+                self.gap()?;
+                if self.peek() == 44 {
+                    self.at += 1;
+                } else if self.peek() != 93 {
+                    fail(self.error("expected `,` or `]` in an array"));
+                }
+            }
+        }
+        if c == 123 {
+            if depth >= DEPTH {
+                fail(self.error("values nested too deep"));
+            }
+            self.at += 1;
+            let mut tree = Tree::new(depth + 1);
+            self.blank();
+            if self.peek() == 125 {
+                self.at += 1;
+                return tree.build(0);
+            }
+            loop {
+                self.blank();
+                self.pair(&mut tree, 0, 0, depth + 1)?;
+                self.blank();
+                if self.peek() == 125 {
+                    self.at += 1;
+                    return tree.build(0);
+                }
+                if self.peek() != 44 {
+                    fail(self.error("expected `,` or `}` in an inline table, which is on one line"));
+                }
+                self.at += 1;
+            }
+        }
+        // A number, a date, a time or a word: what is made of letters, digits and `+-_.:`.
+        let start = self.at;
+        loop {
+            let b = self.peek();
+            if is_bare(b) || b == 43 || b == 46 || b == 58 {
+                self.at += 1;
+            } else {
+                break;
+            }
+        }
+        if self.at == start {
+            fail(self.error("expected a value"));
+        }
+        let word = self.text.as_str().bytes_between(start, self.at).to_string();
+        let w = word.as_str();
+        if w == "true" {
+            return Toml::Bool(true);
+        }
+        if w == "false" {
+            return Toml::Bool(false);
+        }
+        let digits4 = w.len() >= 5 && is_digit(at(w, 0)) && is_digit(at(w, 1)) && is_digit(at(w, 2)) && is_digit(at(w, 3));
+        if digits4 && at(w, 4) == 45 {
+            let date = self.date(w, start)?;
+            if w.len() > 10 {
+                if at(w, 10) != 84 && at(w, 10) != 116 {
+                    fail(self.error_at(start, "a date is followed by `T` or a space, and a time"));
+                }
+                let (time, offset) = self.clock(w, 11, true, start)?;
+                return Toml::DateTime(DateTime { date: Some(date), time: Some(time), offset });
+            }
+            // A space may stand for the `T`.
+            if self.peek() == 32 && is_digit(self.peek_at(1)) && is_digit(self.peek_at(2)) && self.peek_at(3) == 58 {
+                self.at += 1;
+                let begin = self.at;
+                loop {
+                    let b = self.peek();
+                    if is_bare(b) || b == 43 || b == 46 || b == 58 {
+                        self.at += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let rest = self.text.as_str().bytes_between(begin, self.at).to_string();
+                let (time, offset) = self.clock(rest.as_str(), 0, true, begin)?;
+                return Toml::DateTime(DateTime { date: Some(date), time: Some(time), offset });
+            }
+            return Toml::DateTime(DateTime { date: Some(date), time: None, offset: None });
+        }
+        if w.len() >= 3 && is_digit(at(w, 0)) && is_digit(at(w, 1)) && at(w, 2) == 58 {
+            let (time, _) = self.clock(w, 0, false, start)?;
+            return Toml::DateTime(DateTime { date: None, time: Some(time), offset: None });
+        }
+        self.number(w, start)?
+    }
+
+    /// The date `w` starts with, `YYYY-MM-DD`.
+    fn date(&self, w: &str, pos: int) -> Date with fail(TomlError) {
+        let month = two(w, 5);
+        let day = two(w, 8);
+        if w.len() < 10 || at(w, 7) != 45 || month < 0 || day < 0 {
+            fail(self.error_at(pos, "a date is written `YYYY-MM-DD`"));
+        }
+        let year = two(w, 0) * 100 + two(w, 2);
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = if month == 2 { if leap { 29 } else { 28 } } else if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 };
+        if month < 1 || month > 12 || day < 1 || day > days {
+            fail(self.error_at(pos, "a date that is no day of the calendar"));
+        }
+        Date { year, month, day }
+    }
+
+    /// The time `w` holds from byte `i` to its end, `HH:MM:SS` with an optional fraction,
+    /// and, where one may follow, its offset, `Z` or `+HH:MM`.
+    fn clock(&self, w: &str, i: int, offset_allowed: bool, pos: int) -> (Time, Option<int>) with fail(TomlError) {
+        let hour = two(w, i);
+        let minute = two(w, i + 3);
+        let second = two(w, i + 6);
+        if hour < 0 || minute < 0 || second < 0 || at(w, i + 2) != 58 || at(w, i + 5) != 58 {
+            fail(self.error_at(pos, "a time is written `HH:MM:SS`"));
+        }
+        if hour > 23 || minute > 59 || second > 60 {
+            fail(self.error_at(pos, "a time that is no time of the day"));
+        }
+        let mut j = i + 8;
+        let mut nanosecond = 0;
+        if at(w, j) == 46 {
+            j += 1;
+            let mut digits = 0;
+            while is_digit(at(w, j)) {
+                if digits < 9 {
+                    nanosecond = nanosecond * 10 + (at(w, j) - 48);
+                }
+                digits += 1;
+                j += 1;
+            }
+            if digits == 0 {
+                fail(self.error_at(pos, "a fraction of a second has a digit"));
+            }
+            while digits < 9 {
+                nanosecond *= 10;
+                digits += 1;
+            }
+        }
+        let time = Time { hour, minute, second, nanosecond };
+        if j == w.len() {
+            return (time, None);
+        }
+        if !offset_allowed {
+            fail(self.error_at(pos, "a time of day has no offset: it follows a date"));
+        }
+        let sign = at(w, j);
+        if (sign == 90 || sign == 122) && j + 1 == w.len() {
+            return (time, Some(0));
+        }
+        let hours = two(w, j + 1);
+        let minutes = two(w, j + 4);
+        if (sign != 43 && sign != 45) || hours < 0 || minutes < 0 || at(w, j + 3) != 58 || j + 6 != w.len() {
+            fail(self.error_at(pos, "an offset is written `Z` or `+HH:MM`"));
+        }
+        if hours > 23 || minutes > 59 {
+            fail(self.error_at(pos, "an offset that is no offset of a time zone"));
+        }
+        let total = hours * 60 + minutes;
+        (time, Some(if sign == 45 { -total } else { total }))
+    }
+
+    /// The number `w` is: whole, in decimal or after `0x`, `0o` or `0b`, or a float.
+    fn number(&self, w: &str, pos: int) -> Toml with fail(TomlError) {
+        let n = w.len();
+        let negative = at(w, 0) == 45;
+        let mut i = if negative || at(w, 0) == 43 { 1 } else { 0 };
+        let rest = w.bytes_between(i, n);
+        if rest == "inf" {
+            return Toml::Float(f64::from_bits(if negative { 18442240474082181120 } else { 9218868437227405312 }));
+        }
+        if rest == "nan" {
+            return Toml::Float(f64::from_bits(9221120237041090560));
+        }
+        let radix = if at(w, 1) == 120 { 16 } else if at(w, 1) == 111 { 8 } else if at(w, 1) == 98 { 2 } else { 0 };
+        if at(w, 0) == 48 && radix != 0 {
+            // Digits, with a `_` only between two of them.
+            let mut value = 0;
+            let mut j = 2;
+            let mut digit_before = false;
+            while j < n {
+                let c = at(w, j);
+                if c == 95 {
+                    if !digit_before || digit_of(at(w, j + 1)) >= radix {
+                        fail(self.error_at(pos, "a `_` in a number is between two digits"));
+                    }
+                    digit_before = false;
+                } else {
+                    let d = digit_of(c);
+                    if d >= radix {
+                        fail(self.error_at(pos, "a digit that is none of the number's base"));
+                    }
+                    value = match value.checked_mul(radix) {
+                        Some(v) => match v.checked_add(d) {
+                            Some(v) => v,
+                            None    => fail(self.error_at(pos, "a whole number past what 64 bits hold")),
+                        },
+                        None => fail(self.error_at(pos, "a whole number past what 64 bits hold")),
+                    };
+                    digit_before = true;
+                }
+                j += 1;
+            }
+            if !digit_before {
+                fail(self.error_at(pos, "expected a digit"));
+            }
+            return Toml::Number(value);
+        }
+        // The decimal digits, then a float's fraction and exponent; `plain` is the number
+        // without its `_`s.
+        let mut plain = String::new();
+        if negative {
+            plain.push('-');
+        }
+        let whole = i;
+        if !is_digit(at(w, i)) {
+            fail(self.error_at(pos, "expected a value: this is no number, date, time, `true` or `false`, and a string is in quotes"));
+        }
+        if !digits(w, &mut i, &mut plain) {
+            fail(self.error_at(pos, "a `_` in a number is between two digits"));
+        }
+        if at(w, whole) == 48 && i > whole + 1 {
+            fail(self.error_at(pos, "a number does not start with a zero"));
+        }
+        if i == n {
+            // Gathered negated, so the least whole number is read too.
+            let mut value = 0;
+            for b in plain.as_bytes() {
+                if *b == 45 {
+                    continue;
+                }
+                let d: int = *b - 48;
+                value = match value.checked_mul(10) {
+                    Some(v) => match v.checked_sub(d) {
+                        Some(v) => v,
+                        None    => fail(self.error_at(pos, "a whole number past what 64 bits hold")),
+                    },
+                    None => fail(self.error_at(pos, "a whole number past what 64 bits hold")),
+                };
+            }
+            if negative {
+                return Toml::Number(value);
+            }
+            return match 0.checked_sub(value) {
+                Some(v) => Toml::Number(v),
+                None    => fail(self.error_at(pos, "a whole number past what 64 bits hold")),
+            };
+        }
+        if at(w, i) == 46 {
+            plain.push('.');
+            i += 1;
+            if !digits(w, &mut i, &mut plain) {
+                fail(self.error_at(pos, "a float has a digit on each side of its point"));
+            }
+        }
+        if at(w, i) == 101 || at(w, i) == 69 {
+            plain.push('e');
+            i += 1;
+            if at(w, i) == 43 || at(w, i) == 45 {
+                if at(w, i) == 45 {
+                    plain.push('-');
+                }
+                i += 1;
+            }
+            if !digits(w, &mut i, &mut plain) {
+                fail(self.error_at(pos, "a float's exponent has digits"));
+            }
+        }
+        if i != n {
+            fail(self.error_at(pos, "expected a value: this is no number, date or time"));
+        }
+        match f64::from_str(plain.as_str()) {
+            Some(x) => Toml::Float(x),
+            None    => fail(self.error_at(pos, "a float too large for 64 bits")),
+        }
+    }
+
+    /// A basic string, `"…"`, or a multi-line one, `"""…"""`, its escapes undone; `at` is its
+    /// opening quote.
+    fn basic(&mut self, multi: bool) -> String with fail(TomlError) {
+        let start = self.at;
+        self.open(multi);
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            let c = self.peek();
+            if c == 34 {
+                if self.close(34, multi, &mut bytes) {
+                    break;
+                }
+                continue;
+            }
+            if c != 92 {
+                self.plain(c, multi, start, &mut bytes)?;
+                continue;
+            }
+            self.at += 1;
+            let e = self.peek();
+            self.at += 1;
+            if e == 98 {
+                bytes.push(8);
+            } else if e == 116 {
+                bytes.push(9);
+            } else if e == 110 {
+                bytes.push(10);
+            } else if e == 102 {
+                bytes.push(12);
+            } else if e == 114 {
+                bytes.push(13);
+            } else if e == 34 || e == 92 {
+                bytes.push(e.truncate::<u8>());
+            } else if e == 117 || e == 85 {
+                let count = if e == 117 { 4 } else { 8 };
+                let mut code = 0;
+                for _ in 0..count {
+                    let d = digit_of(self.peek());
+                    if d >= 16 {
+                        fail(self.error(fmt"`\\{if count == 4 { 'u' } else { 'U' }}` is followed by {count} hexadecimal digits".as_str()));
+                    }
+                    code = code * 16 + d;
+                    self.at += 1;
+                }
+                let Some(ch) = char::from_code(code) else {
+                    fail(self.error_at(self.at - count - 2, "an escape that is no Unicode character"));
+                };
+                let mut one = String::new();
+                one.push(ch);
+                bytes.extend_from_slice(one.as_bytes());
+            } else if multi && (e == 32 || e == 9 || e == 10 || (e == 13 && self.peek() == 10)) {
+                // A `\` that ends its line: the line end and the white space after it are
+                // left out. Only white space may be between it and the line end.
+                self.at -= 1;
+                let after = self.at;
+                self.blank();
+                if self.peek() != 10 && !(self.peek() == 13 && self.peek_at(1) == 10) {
+                    fail(self.error_at(after - 1, "a `\\` before a space is the last thing on its line"));
+                }
+                while self.peek() == 32 || self.peek() == 9 || self.peek() == 10 || (self.peek() == 13 && self.peek_at(1) == 10) {
+                    self.at += 1;
+                }
+            } else {
+                self.at -= if e < 0 { 1 } else { 2 };
+                fail(self.error("an escape that is none of TOML's"));
+            }
+        }
+        String::from_utf8(bytes) ?! "a text cut at ASCII characters, and its escapes, are text"
+    }
+
+    /// A literal string, `'…'`, or a multi-line one, `'''…'''`: what is written, as it is.
+    fn literal(&mut self, multi: bool) -> String with fail(TomlError) {
+        let start = self.at;
+        self.open(multi);
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            let c = self.peek();
+            if c == 39 {
+                if self.close(39, multi, &mut bytes) {
+                    break;
+                }
+                continue;
+            }
+            self.plain(c, multi, start, &mut bytes)?;
+        }
+        String::from_utf8(bytes) ?! "a text cut at ASCII characters is text"
+    }
+
+    /// Goes past a string's opening quotes, and the line end right after a multi-line one's.
+    fn open(&mut self, multi: bool) {
+        self.at += if multi { 3 } else { 1 };
+        if multi {
+            if self.peek() == 10 {
+                self.at += 1;
+            } else if self.peek() == 13 && self.peek_at(1) == 10 {
+                self.at += 2;
+            }
+        }
+    }
+
+    /// The quotes that are next in a string, the kind `quote`: whether they close it. One
+    /// closes a string of one line. Three close a multi-line one, where one or two are part
+    /// of it, right before the closing three too.
+    fn close(&mut self, quote: int, multi: bool, bytes: &mut Vec<u8>) -> bool {
+        if !multi {
+            self.at += 1;
+            return true;
+        }
+        let mut run = 0;
+        while run < 5 && self.peek_at(run) == quote {
+            run += 1;
+        }
+        self.at += run;
+        let kept = if run < 3 { run } else { run - 3 };
+        for _ in 0..kept {
+            bytes.push(quote.truncate::<u8>());
+        }
+        run >= 3
+    }
+
+    /// A byte of a string that is no quote and no escape: kept, unless it is the end of the
+    /// text, a line end in a string of one line, or a control character.
+    fn plain(&mut self, c: int, multi: bool, start: int, bytes: &mut Vec<u8>) with fail(TomlError) {
+        if c < 0 {
+            fail(self.error_at(start, "a string that is not closed"));
+        }
+        let line_end = c == 10 || (c == 13 && self.peek_at(1) == 10);
+        if line_end && !multi {
+            fail(self.error_at(start, "a string that is not closed on its line"));
+        }
+        if !line_end && ((c < 32 && c != 9) || c == 127) {
+            fail(self.error("a control character in a string: it is written as an escape"));
+        }
+        bytes.push(c.truncate::<u8>());
+        self.at += 1;
+    }
+}
+
+/// Byte `i` of `w`, or -1 past its end.
+fn at(w: &str, i: int) -> int {
+    if i >= 0 && i < w.len() { w.byte_at(i).saturate::<int>() } else { -1 }
+}
+
+/// The number the two digits at `i` of `w` write, or -1 if they are not two digits.
+fn two(w: &str, i: int) -> int {
+    if is_digit(at(w, i)) && is_digit(at(w, i + 1)) { (at(w, i) - 48) * 10 + at(w, i + 1) - 48 } else { -1 }
+}
+
+/// The value of the hexadecimal digit `c`, or 16 if it is none.
+fn digit_of(c: int) -> int {
+    if is_digit(c) { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { 16 }
+}
+
+/// Reads the decimal digits at `i` of `w` into `out`, moving `i` past them: digits with a `_`
+/// only between two of them. `false` if there is no digit, or a `_` is elsewhere.
+fn digits(w: &str, i: &mut int, out: &mut String) -> bool {
+    if !is_digit(at(w, *i)) {
+        return false;
+    }
+    loop {
+        let c = at(w, *i);
+        if is_digit(c) {
+            out.push_byte(c.truncate::<u8>());
+            *i += 1;
+        } else if c == 95 {
+            if !is_digit(at(w, *i + 1)) {
+                return false;
+            }
+            *i += 1;
+        } else {
+            return true;
+        }
+    }
+}

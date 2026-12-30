@@ -1,0 +1,207 @@
+// serde's CSV: records of texts, dialects, and typed rows. What each document is read as,
+// and what the records are written as, is what Python's `csv` module reads and writes for the
+// same (its `reader` and `writer`, with the lines that are empty left out).
+
+use serde::csv::Dialect;
+use serde::{Deserialize, Serialize, csv};
+
+/// Why `text` is not CSV.
+fn why(text: &str) -> String {
+    match try { csv::parse(text)? } {
+        Ok(rows) => fmt"read {rows.len()} records",
+        Err(e)   => e.reason().to_string(),
+    }
+}
+
+/// The texts `items` are.
+fn row<const N: int>(items: [&str; N]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in items {
+        out.push(s.to_string());
+    }
+    out
+}
+
+test "records and their fields" {
+    csv::parse("a,b,c\r\n1,2,3\r\n")?  // => [["a", "b", "c"], ["1", "2", "3"]]
+    ;
+    // The last record without a line end, and ended by a delimiter: an empty field.
+    csv::parse("x,\"y\"\n\"p\",q")?  // => [["x", "y"], ["p", "q"]]
+    ;
+    csv::parse("name,note\r\n\"Smith, J.\",\"multi\r\nline\"\r\n,\r\nlast,")?  // => [["name", "note"], ["Smith, J.", "multi\r\nline"], ["", ""], ["last", ""]]
+    ;
+    csv::parse("")?.len()  // => 0
+}
+
+test "quoted fields hold delimiters, line ends and doubled quotes" {
+    csv::parse("a,b\n\"x, y\",\"say \"\"hi\"\"\"\n\"line one\nline two\",z\n")?  // => [["a", "b"], ["x, y", "say \"hi\""], ["line one\nline two", "z"]]
+    ;
+    // A quote inside a field that is not quoted is itself, and spaces are kept.
+    csv::parse("a\"b,c\n a , b \n")?  // => [["a\"b", "c"], [" a ", " b "]]
+    ;
+    csv::parse("ü,水\n\"😀,\",z\n")?  // => [["ü", "水"], ["😀,", "z"]]
+}
+
+test "line ends of every kind, empty lines, and a byte order mark" {
+    csv::parse("a,b\r1,2\r")?  // => [["a", "b"], ["1", "2"]]
+    ;
+    csv::parse("\n\na\n\nb\n")?  // => [["a"], ["b"]]
+    ;
+    // An empty field in quotes is a record; an empty line is none.
+    csv::parse("\"\",x\n\"\"\n\r\n")?  // => [["", "x"], [""]]
+    ;
+    csv::parse("\u{feff}a,b\n")?  // => [["a", "b"]]
+}
+
+test "other delimiters and quotes" {
+    csv::parse_with("a;b\n\"x;y\";'q'\n", Dialect::new().delimiter(';'))?  // => [["a", "b"], ["x;y", "'q'"]]
+    ;
+    csv::parse_with("a\tb\n'x\ty'\t'it''s'\n", Dialect::new()
+        .delimiter('\t')
+        .quote('\''))?  // => [["a", "b"], ["x\ty", "it's"]]
+}
+
+test "a quoted field that is not closed, or has text after it, is refused" {
+    (why("a,b\n1,\"two\n3,4\n"), why("a,\"b\"c\n"), why("\"a\"\"\n"), why("\"a\" ,b\n"))  // => ("a quoted field that is not closed, opened at line 2, column 3", "text after a field's closing quote at line 1, column 6", "a quoted field that is not closed, opened at line 1, column 1", "text after a field's closing quote at line 1, column 4")
+    ;
+    // The line counted is the one the text is on, past the line ends inside quoted fields.
+    why("a,\"b\nc\r\nd\"\n\"e\"f\n")  // => "text after a field's closing quote at line 4, column 4"
+}
+
+test "records are written quoted where they need it" {
+    csv::write([row(["a", "b,c", "d\"e"]), row(["line\nbreak", ""]), row([""]), row(["x", "\r"]), row([" sp ", "ü"])].as_slice())  // => "a,\"b,c\",\"d\"\"e\"\r\n\"line\nbreak\",\r\n\"\"\r\nx,\"\r\"\r\n sp ,ü\r\n"
+    ;
+    csv::write_with([row(["a", "b;c", "d'e", "x,y", "q\""])].as_slice(), Dialect::new()
+        .delimiter(';')
+        .quote('\'')
+        .crlf(false))  // => "a;'b;c';'d''e';x,y;q\"\n"
+}
+
+test "what is written is read back the same" {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let pieces = ["", "a", ",", "\"", "\n", "\r", "\r\n", " ", "é", "\"\"", "'", ";"];
+    let mut x = 7;
+    for _ in 0..200 {
+        let mut fields: Vec<String> = Vec::new();
+        x = (x * 1103515245 + 12345) % 2147483648;
+        for _ in 0..1 + (x >> 8) % 4 {
+            let mut field = String::new();
+            x = (x * 1103515245 + 12345) % 2147483648;
+            for _ in 0.. (x >> 8) % 4 {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                field.push_str(pieces[(x >> 8) % pieces.len()]);
+            }
+            fields.push(field);
+        }
+        rows.push(fields);
+    }
+    let rfc = csv::parse(csv::write(rows.as_slice()).as_str())?;
+    let other = Dialect::new()
+        .delimiter(';')
+        .quote('\'')
+        .crlf(false);
+    let own = csv::parse_with(csv::write_with(rows.as_slice(), other).as_str(), other)?;
+    (rfc == rows, own == rows)  // => (true, true)
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+enum Kind {
+    Rock,
+    Gas,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Planet {
+    name: String,
+    moons: int,
+    mass: f64,
+    kind: Kind,
+    ringed: bool,
+    note: Option<String>,
+}
+
+test "typed rows are read by the header's names" {
+    // The columns in another order than the fields, a number that stays a text, an empty
+    // field for `None`.
+    let planets: Vec<Planet> = csv::decode("kind,name,moons,mass,note,ringed\r\nRock,Mars,2,0.107,\"small, red\",false\r\nGas,90377,0,1e3,,true\r\n")?;
+    planets  // => [Planet { name: "Mars", moons: 2, mass: 0.107, kind: Kind::Rock, ringed: false, note: Some("small, red") }, Planet { name: "90377", moons: 0, mass: 1000.0, kind: Kind::Gas, ringed: true, note: None }]
+    ;
+    let none: Vec<Planet> = csv::decode("kind,name,moons,mass,note,ringed\n")?;
+    none.len()  // => 0
+}
+
+test "typed rows are written under a header and read back" {
+    let planets = [Planet { name: "Mars".to_string(), moons: 2, mass: 0.107, kind: Kind::Rock, ringed: false, note: Some("small, red".to_string()) }, Planet { name: "Saturn".to_string(), moons: 146, mass: 95.0, kind: Kind::Gas, ringed: true, note: None }];
+    let text = csv::encode(planets.as_slice())?;
+    let back: Vec<Planet> = csv::decode(text.as_str())?;
+    (text, back.as_slice() == planets.as_slice())  // => ("name,moons,mass,kind,ringed,note\r\nMars,2,0.107,Rock,false,\"small, red\"\r\nSaturn,146,95.0,Gas,true,\r\n", true)
+    ;
+    let none: Vec<Planet> = Vec::new();
+    csv::encode(none.as_slice())?  // => ""
+}
+
+test "without a header, rows are lists" {
+    let plain = Dialect::new()
+        .header(false)
+        .crlf(false);
+    let numbers: Vec<Vec<int>> = csv::decode_with("1,2,3\n-4,5,6\n", plain)?;
+    let texts: Vec<Vec<String>> = csv::decode_with("a,\"b\nc\"\n", plain)?;
+    (numbers, texts)  // => ([[1, 2, 3], [-4, 5, 6]], [["a", "b\nc"]])
+    ;
+    let rows: Vec<Vec<f64>> = [[1.5, -2.0], [0.25, 1e21]];
+    csv::encode_with(rows.as_slice(), plain)?  // => "1.5,-2.0\n0.25,1e21\n"
+    ;
+    // A struct's fields, in order, without their names.
+    csv::encode_with([Planet { name: "Io".to_string(), moons: 0, mass: 0.015, kind: Kind::Rock, ringed: false, note: None }].as_slice(), plain)?  // => "Io,0,0.015,Rock,false,\n"
+}
+
+/// Why `text` is not rows of planets.
+fn refused(text: &str) -> String {
+    let r = try {
+        let rows: Vec<Planet> = csv::decode(text)?;
+        rows.len()
+    };
+    match r {
+        Ok(n)  => fmt"read {n} rows",
+        Err(e) => e.reason().to_string(),
+    }
+}
+
+test "a row that is not the type is refused, with its line" {
+    let header = "name,moons,mass,kind,ringed,note\n";
+    refused(fmt"{header}Mars,2,0.1,Rock,false,\nIo,two,0.1,Rock,false,\n".as_str())  // => "line 3: expected a number, found `two`"
+    ;
+    refused(fmt"{header}\"Ma\nrs\",2,0.1,Rock,false,\nIo,2,0.1,Dust,false,\n".as_str())  // => "line 4: `Dust` is not one of the variants"
+    ;
+    refused(fmt"{header}Mars,2,0.1,Rock,yes,\n".as_str())  // => "line 2: expected `true` or `false`, found `yes`"
+    ;
+    refused(fmt"{header}Mars,2,0.1,Rock,false\n".as_str())  // => "line 2: 5 fields, and the header has 6"
+    ;
+    refused(fmt"{header}Mars,2,0.1,Rock,false,,\n".as_str())  // => "line 2: 7 fields, and the header has 6"
+    ;
+    refused("name,moons,name\nMars,2,x\n")  // => "line 1: the header has `name` twice"
+    ;
+    refused("name,moons\nMars,2\n")  // => "line 2: no field `mass`"
+    ;
+    refused("name,moons,mass,kind,ringed,note\nMars,99999999999999999999,1,Rock,true,\n")  // => "line 2: expected a number, found `99999999999999999999`"
+    ;
+    refused("name\n\"Mars\n")  // => "a quoted field that is not closed, opened at line 2, column 1"
+}
+
+#[derive(Serialize)]
+struct Nested {
+    name: String,
+    tags: Vec<String>,
+}
+
+test "rows that are not one value a field are not written" {
+    let nested = try { csv::encode([Nested { name: "a".to_string(), tags: Vec::new() }].as_slice())? };
+    let pairs: Vec<Vec<int>> = [[1, 2], [3, 4]];
+    let lists = try { csv::encode(pairs.as_slice())? };
+    let numbers = try { csv::encode_with([1, 2].as_slice(), Dialect::new().header(false))? };
+    let reason = |r: Result<String, serde::DecodeError>| match r {
+        Ok(text) => text,
+        Err(e)   => e.reason().to_string(),
+    };
+    (reason(nested), reason(lists), reason(numbers))  // => ("row 1: a field is one value, not a list or a struct", "row 1: a row is a struct, or a list where there is no header", "row 1: a row is a struct, or a list where there is no header")
+}
