@@ -487,15 +487,39 @@ are the prelude's. Left:
   under `--runtime parallel` is not shown; a tie (a body ending at its limit, two racers at one
   instant) is either's, and not tested.
 
-**P135. A refinement made by its base's trait, what is left** (`crates/sema`, `crates/mir`; M;
-[`correctness.md`: Refinement types](correctness.md)). What a function of its base's trait
-makes or changes of a refinement is checked where it is called (`refine.base.2`), but not:
-- a result that holds a `Self` inside another type (`fn pair() -> Option<Self>`, a
-  `Result<Self, E>`, a tuple, a `Vec<Self>`): the walk into the result is the type's, as drop
-  glue's is;
-- a `&mut self` function called through a `dyn` value (`let d: &mut dyn Tr = &mut pos;
-  d.change()`): the call does not know the type; the vtable's slot for a refinement is then a
-  body that calls the base's and asks.
+**P135. A refined value that breaks its predicate, what is left** (`crates/sema`, `crates/mir`;
+M; [`correctness.md`: Refinement types](correctness.md)). A refined value lent as its base, a
+part of it written, and what a function of its base's trait makes or changes are checked
+(`refine.base.1` to `refine.base.3`), and a borrow that could outlive the check is E0322. Safe
+code can still leave a refined place holding a value its predicate does not hold of, each to
+decide before the checks pass trusts a refined place by its type:
+- a `&mut` view a base's trait method gives, in generic code or through `dyn`
+  (`fn get<T: Slot>(x: &mut T) -> &mut int { x.slot() }`, `*get(&mut p) = -1`; an
+  `IndexMut` bound and `&mut v[0]`; `*d.slot() = -1` on a `&mut dyn Slot`): the write comes
+  after the check. Either a refinement does not inherit such a trait, or the instance and the
+  coercion are errors;
+- a `Self` in a result the walk does not enter: an `Rc<Self>`, a closure's or a `dyn` value's
+  result, an `impl Trait`, an associated type, and the later nodes of a type inside itself
+  (`Node<Self>` with a `next`): an error for a refinement, or a walk at run time;
+- the check trapping in an isolated scope (`scope(|s| { set(&mut p, 0); }, isolate: true)`):
+  the scope fails with `Trapped` and `p` stays 0; a struct's invariant very likely has the
+  same, not tested;
+- not shown closed: `first_ok`'s losers (a `race`'s and a `timeout`'s are tested), FFI results
+  and callbacks, serde, `--runtime parallel`.
+
+To decide or measure: a trap on an unwind edge ends the program (`task.cancel.2`), so a task
+cancelled with a refined value half changed ends the process, an isolated scope's too; a
+trait with a `&mut Self` inside a by-value parameter is not inherited, with the ordinary
+E0402/E0403 wording; a closure's call is not a lending call (`g(&mut p)` is E0201); a
+conversion to a refinement is E0402 (`Small::new(z.to::<u8>()?)`); every `clone` of a type
+parameter asks `__inherited<T>`, its cost not measured, as the interpreter's rows of the
+benchmarks were not after this work; E0322 stays conservative for a call through a trait or
+with bounded type parameters. Small: a refined array is not indexed (`type Arr = [int; 3]
+where self[0] > 0`, `a[0]` is E0205); a literal in a tuple is not taken as a refinement
+(`let t: (Pos, Head) = (1, h)` is E0201); an inline refinement that holds `Self` in a trait's
+signature is E0102; a trap's written reason (`?! "m"`, `unreachable("m")`) is printed by
+`moddil run` and `moddil test` only, not by a built executable or WASM outside the CLI; the
+new rules have conformance cases but no unit tests in `crates/sema`.
 
 **P136. Patterns that move, what is left** (`crates/sema`, `crates/mir`; M). A member's struct
 pattern matches a set that names a closure's errors, and a part moved out of a member is
@@ -559,7 +583,8 @@ why, and `ci.py verify` runs the suite with the proven checks kept. What it does
   default argument; a `Vec`'s index (its body is not put in place in the shared body); a
   literal and then a field written that breaks its invariant; a `defer`'s body whose scope can
   unwind; a clause after one that may trap as it is evaluated; what a refinement's mark or a
-  callee's `ensures` gives;
+  callee's `ensures` gives, and anything after a mark of a value the facts speak of (`let y = 3;
+  match y { q: Low => a[20], … }` is not reported);
 - for a sized integer: one a constant was assigned to (`let a: u8 = 200; a + 100`), a
   `requires` over one at a call, a quotient, a remainder and a number widened; `usize` and
   `isize`, whose bounds are a target's;
