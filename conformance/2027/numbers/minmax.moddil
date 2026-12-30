@@ -1,0 +1,22 @@
+// covers: num.minmax.1
+
+test "the lesser and the greater of two integers" {
+    3.min(4) + 3.max(4)  // => 7
+    ;
+    let (a, b): (u8, u8) = (7, 9);
+    (a.min(b), a.max(b))  // => (7, 9)
+    ;
+    let (c, d): (i128, i128) = (-7, 9);
+    (c.min(d), c.max(d), c.max(c))  // => (-7, 9, -7)
+}
+
+test "a signed integer's distance from zero" {
+    let x = 0 - 3;
+    let y: i8 = -128 + 1;
+    (x.abs(), 3.abs(), 0.abs(), y.abs())  // => (3, 3, 0, 127)
+}
+
+test "the least value has none" {
+    let y: i8 = -128;
+    y.abs();  //~ trap
+}

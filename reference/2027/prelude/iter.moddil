@@ -53,6 +53,11 @@ trait Iterator {
         Filter { iter: self, f }
     }
 
+    // The items, each with its place among them, from 0 (`iter.adapt.1`).
+    fn enumerate(self) -> Enumerate<Self> {
+        Enumerate { iter: self, at: 0 }
+    }
+
     // The items left, gathered into a collection of the type the context names
     // (`iter.collect.1`).
     fn collect<C: FromIterator<Self::Item>>(self) -> C with fail(Self::Fails) {
@@ -180,6 +185,27 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
         match self.iter.next() {
             Some(x) => Some((self.f)(x)),
             None    => None,
+        }
+    }
+}
+
+// `it.enumerate()` (`iter.adapt.1`).
+struct Enumerate<I> {
+    iter: I,
+    at: int,
+}
+
+impl<I: Iterator> Iterator for Enumerate<I> {
+    type Item = (int, I::Item);
+    type Fails = I::Fails;
+    fn next(&mut self) -> Option<(int, I::Item)> with fail(I::Fails) {
+        match self.iter.next() {
+            Some(x) => {
+                let at = self.at;
+                self.at += 1;
+                Some((at, x))
+            }
+            None => None,
         }
     }
 }

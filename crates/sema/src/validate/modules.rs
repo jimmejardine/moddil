@@ -102,14 +102,23 @@ pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
         if !a.src.is_file() || a.vis == Vis::Private {
             continue;
         }
-        let types: Vec<&Ty> = a
-            .variants
-            .iter()
-            .flat_map(|v| &v.fields)
-            .map(|f| &f.ty)
-            .collect();
-        if let Some(d) = less_visible(tree, a.vis, a.module, &types, &[], &a.name, a.name_range) {
-            found.push((a.src, None, d));
+        // A field is as visible as it and its type both are: a private field is no part of
+        // what the type shows.
+        for vis in [Vis::Pub, Vis::Mod] {
+            if vis > a.vis {
+                continue;
+            }
+            let types: Vec<&Ty> = a
+                .variants
+                .iter()
+                .flat_map(|v| &v.fields)
+                .filter(|f| a.is_enum || f.vis >= vis)
+                .map(|f| &f.ty)
+                .collect();
+            if let Some(d) = less_visible(tree, vis, a.module, &types, &[], &a.name, a.name_range) {
+                found.push((a.src, None, d));
+                break;
+            }
         }
     }
     found

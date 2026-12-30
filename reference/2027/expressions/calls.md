@@ -27,7 +27,9 @@ as a function does; a trait's method and a closure have none.
 **expr.call.default.1** A parameter may have a default, `fn connect(host: &str, port: int =
 443)`: a call that leaves it out passes the default. The default is compile-time code
 ([Compile-time evaluation](../comptime.md)), naming no parameter, and its type names no type
-parameter, for now. A trait's method's defaults are its impls' (`syntax.md`'s rule): an impl's
+parameter, for now. One whose type is `Copy` is computed once, when compiling, as a const item's
+value is (`comptime.static.1`), so one that is a borrow (`fields: &[int] = &[]`) is a borrow of
+that. A trait's method's defaults are its impls' (`syntax.md`'s rule): an impl's
 method writes none of its own (E0216).
 
 **expr.return.1** `return e` ends the function, with `e` as its result; `e` must have the result

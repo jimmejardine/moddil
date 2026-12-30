@@ -12,7 +12,7 @@ the elements made so far. A length known only when the program runs is an error 
 but for a type made with `from_repeat` (**expr.array.from.1**).
 
 **expr.array.from.1** Where a type other than an array is expected (by a `let`'s type, a
-parameter, a field or a result) and an array literal is given, the literal makes a value of that
+parameter or its default, a field or a result) and an array literal is given, the literal makes a value of that
 type through the prelude's `FromArrayLiteral<T>`: `[a, b]` is `from_array([a, b])`, and `[x; n]`
 is `from_repeat(x, n)`, where `T` must be `Clone` and `n` may be any `int`. The type must implement
 the trait (E0402). `let v: Vec<int> = [1, 2, 3];` makes a `Vec`, and

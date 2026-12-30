@@ -39,8 +39,27 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     if moddil_sema::has_errors(db, owner.program(db)) {
         return None;
     }
-    let mut body = build(db, owner)?;
     let items = moddil_sema::item_tree(db, owner.program(db));
+    // A body of the prelude a program reaches is not among those the program's check looked
+    // at: one with an error is the compiler's own, which says so before building from it.
+    if let Item::Fn(f) = owner.item(db)
+        && !items.fns[f as usize].src.is_file()
+    {
+        let found: Vec<String> = moddil_sema::body(db, owner)
+            .diagnostics
+            .iter()
+            .chain(&moddil_sema::infer(db, owner).diagnostics)
+            .filter(|d| d.severity == moddil_sema::Severity::Error)
+            .map(|d| format!("{}: {}", d.code.as_str(), d.message))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "the compiler's prelude has an error of its own, in `{}`: {}",
+            items.fns[f as usize].name,
+            found.join("; ")
+        );
+    }
+    let mut body = build(db, owner)?;
     copy_packed_borrows(items, &mut body);
     body.fails = body.raised(items);
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::Built);

@@ -1,0 +1,12 @@
+// covers: text.method.1, text.pattern.1
+
+test "the text without what it starts or ends with" {
+    "abc.txt".strip_suffix(".txt")  // => Some("abc")
+    ;
+    "abc.txt".strip_prefix("abc")  // => Some(".txt")
+    ;
+    ("abc".strip_prefix("x"), "abc".strip_suffix("abcd"), "abc".strip_prefix(""))  // => (None, None, Some("abc"))
+    ;
+    let s = "naïve!".to_string();
+    (s.strip_suffix('!'), s.strip_prefix("naï"), "abc".strip_prefix("abc"))  // => (Some("naïve"), Some("ve!"), Some(""))
+}

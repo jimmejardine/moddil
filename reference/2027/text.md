@@ -42,7 +42,8 @@ new `String` with the same text, and changing one does not change the other.
 a `&mut String` likewise.
 
 **text.method.1** `str` has `len`, `is_empty`, `starts_with`, `ends_with`, `contains`, `trim`
-(without the white space at its ends), and `to_uppercase` and `to_lowercase` (a new `String`, by
+(without the white space at its ends), `strip_prefix` and `strip_suffix` (`Some` of the text
+without a pattern it starts or ends with, `None` if it does not), and `to_uppercase` and `to_lowercase` (a new `String`, by
 Unicode's rules, the same on every machine). `String` has the same methods, on its text.
 
 **text.pos.1** Text is not indexed by integers: a position in it is a `StrPos`, the prelude's
@@ -72,7 +73,7 @@ gives each character with its position, a `(StrPos, char)`, in order.
 `Vec<u8>`, makes a `String` of them, failing with `FromUtf8Error { bytes, valid_up_to }`, which
 gives the bytes back.
 
-**text.pattern.1** `contains`, `starts_with` and `ends_with` take a **pattern**, a value of a type
+**text.pattern.1** `contains`, `starts_with`, `ends_with`, `strip_prefix` and `strip_suffix` take a **pattern**, a value of a type
 that implements the prelude's `Pattern`: a `&str` or `&String`, whose text is looked for, or a
 `char`. They are evaluated at compile time too, as in a refinement's predicate
 (`self.chars().all(|c| ALPHABET.contains(c))`).

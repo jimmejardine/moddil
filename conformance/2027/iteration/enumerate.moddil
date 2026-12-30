@@ -1,0 +1,19 @@
+// covers: iter.adapt.1
+
+test "each item with its place" {
+    let xs = [5, 6, 7];
+    let mut t = 0;
+    for (i, x) in xs.iter().enumerate() {
+        t += i * *x;
+    }
+    t  // => 20
+    ;
+    let v: Vec<(int, char)> = "ab".chars().enumerate().collect();
+    v  // => [(0, 'a'), (1, 'b')]
+    ;
+    let w: Vec<int> = (10..13).enumerate()
+        .filter(|p| p.0 != 1)
+        .map(|p| p.0 + p.1)
+        .collect();
+    w  // => [10, 14]
+}

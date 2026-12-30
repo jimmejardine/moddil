@@ -22,7 +22,8 @@ iterator that can fail with known errors marks them, `for x in it? { … }`
 may be an error set, `type Fails = I::Fails | F::Fails;`.
 
 **iter.adapt.1** `it.map(f)` gives the items passed through closure `f`, in order, and
-`it.filter(f)` the items for which `f` (given a borrow of each) holds. Both are lazy: they give a
+`it.filter(f)` the items for which `f` (given a borrow of each) holds; `it.enumerate()` gives each
+item with its place among them, from 0, as `(int, Item)`. All are lazy: `map` and `filter` give a
 `Map<I, F>` or a `Filter<I, F>` holding the iterator and the closure, and `f` runs as each item is
 asked for, in `next`, so they work on an iterator without end, and `f`'s errors are the adapter's
 `Fails` (with the iterator's), not those of the call of `map` or `filter`.

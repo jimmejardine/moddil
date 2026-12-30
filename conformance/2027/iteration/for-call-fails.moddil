@@ -1,0 +1,62 @@
+// covers: expr.for.3
+
+fn list(n: int) -> Vec<int> with fail(String) {
+    if n < 0 { fail("none".to_string()) }
+    let mut v: Vec<int> = [];
+    for i in 0..n {
+        v.push(i + 1);
+    }
+    v
+}
+
+struct Countdown {
+    n: int,
+}
+
+impl Iterator for Countdown {
+    type Item = int;
+    type Fails = String;
+    fn next(&mut self) -> Option<int> with fail(String) {
+        if self.n == 0 {
+            return None;
+        }
+        if self.n == 13 { fail("unlucky".to_string()) }
+        self.n -= 1;
+        Some(self.n)
+    }
+}
+
+fn down(n: int) -> Countdown with fail(String) {
+    if n < 0 { fail("below".to_string()) }
+    Countdown { n }
+}
+
+fn total(n: int) -> int with fail(String) {
+    let mut t = 0;
+    for e in list(n)? {
+        t += e;
+    }
+    t
+}
+
+fn counted(n: int) -> int with fail(String) {
+    let mut t = 0;
+    for e in down(n)? {
+        t += e;
+    }
+    t
+}
+
+test "the `?` marks a call that gives what is looped over" {
+    total(3) ?! "it has three"  // => 6
+    ;
+    try { total(-1)? }  // => Err("none")
+}
+
+test "and each `next` too, if both can fail" {
+    try { counted(3)? }  // => Ok(3)
+    ;
+    try { counted(-1)? }  // => Err("below")
+    ;
+    try { counted(13)? }  // => Err("unlucky")
+}

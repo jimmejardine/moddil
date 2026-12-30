@@ -1551,6 +1551,11 @@ impl Checker<'_> {
             if let Some(t) = self.decimal_literal(e, &ty) {
                 return t;
             }
+            // An array literal is made by the result's `FromArrayLiteral`
+            // (`expr.array.from.1`).
+            if let Some(t) = self.array_literal(e, &ty) {
+                return t;
+            }
         }
         let t = self.infer_inner(e);
         self.out.expr_types[index(e)] = t.clone();

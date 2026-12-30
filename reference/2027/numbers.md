@@ -107,6 +107,10 @@ shows `Wrapping(1)`). `WrappingInt`'s methods, `wrapping_add`, `wrapping_sub` an
 `a.checked_mul(b)` are `Some` of the result, or `None` where the operator would trap on
 overflow.
 
+**num.minmax.1** On every integer type, `a.min(b)` and `a.max(b)` are the lesser and the greater
+of the two, and on the signed ones `a.abs()` is `a`'s distance from zero: of the least value
+it traps, as `-a` does (**expr.arith.overflow.1**).
+
 **num.limits.1** `T::MIN` and `T::MAX`, for `T` one of `i8`, `i16`, `i32`, `int`, `i128`, `u8`,
 `u16`, `u32`, `u64` and `u128`, are the least and the greatest `T`: constants of the type
 (`int::MAX` is `9_223_372_036_854_775_807`, `u8::MIN` is `0`).

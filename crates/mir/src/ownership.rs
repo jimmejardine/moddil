@@ -1235,6 +1235,19 @@ impl<'a> Checker<'a> {
             | Terminator::Unreachable
             | Terminator::Trap(..) => {}
         }
+        // A value moved into a call is its local's no longer, so the local holds no borrow
+        // after it: `drop(v)` ends what a view with a destructor borrows, though its scope's
+        // end would drop it had it not been moved.
+        if let Terminator::Call { args, dest, .. } = &block.terminator {
+            for a in args {
+                if let Operand::Move(p) = a
+                    && p.projection.is_empty()
+                    && p.local != dest.local
+                {
+                    h[p.local.index()].clear();
+                }
+            }
+        }
     }
 
     /// Whether `func` is the prelude's `str::between`, which `&s[a..b]` calls (`text.pos.1`).

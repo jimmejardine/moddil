@@ -83,8 +83,10 @@ prelude's and `core`'s fields and functions are everyone's.
 
 **mod.expose.1** An item may not name in its signature something less visible than itself (E0703):
 a `pub` function's parameter, result, error and effect types and the traits of its bounds must be
-`pub` (or the prelude's), as must a `pub` struct's or enum's field types; a `pub(mod)` item's must be
-`pub(mod)` or `pub`.
+`pub` (or the prelude's), as must the types of a `pub` struct's `pub` fields and of a `pub` enum's
+fields; a `pub(mod)` item's, and a `pub(mod)` field's, must be `pub(mod)` or `pub`. A field fewer
+modules can name than its struct is no part of what the struct shows: its type may be one only
+they can name.
 
 **mod.dep.1** The mods a program's mods depend on form a DAG: mods that depend on each other in a
 cycle are an error (E0705). A mod sees only another mod's `pub` items.

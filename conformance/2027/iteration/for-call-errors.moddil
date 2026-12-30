@@ -1,0 +1,20 @@
+// covers: expr.for.3
+
+fn list() -> Vec<int> with fail(String) {
+    [1, 2]
+}
+
+fn plain() -> Vec<int> {
+    [1, 2]
+}
+
+fn total() -> int with fail(String) {
+    let mut t = 0;
+    for e in plain()? {  //~ E0504
+        t += e;
+    }
+    for e in list() {  //~ E0501
+        t += e;
+    }
+    t
+}

@@ -560,30 +560,6 @@ needs one yet: build it when one does.
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
 
-**P142. Defaults that are not checked as other code is** (`crates/sema`, `crates/mir`; M). Found
-while building P141:
-- a default argument that borrows a temporary (`fields: &[T] = &[]`) is accepted, and is a
-  dangling borrow where it is used: the interpreter traps, compiled code reads the stack. It
-  should be the constant it is in an argument, or be refused (E0308);
-- an array literal is not a `Vec` as a default (`v: Vec<int> = []` is E0201), as it is as an
-  argument;
-- an error in the prelude's own source is not reported: the run stops in MIR's
-  `MIR is only built for bodies without errors`, or the item is silently not there. A build
-  of the compiler should fail on it (`moddil-mir`'s prelude tests find it only when run).
-
-**P143. What writing the mods of P132 ran into** (`crates/sema`, the prelude; each S or M):
-- a `pub` struct whose private field has a type fewer modules can name is refused (E0703:
-  `struct Inner {}` and `pub struct Outer { inner: Inner }`), so a mod's inner types are
-  `pub`; a private field is no part of the signature;
-- `for e in list()? { }`, where `list` can fail and its iterator cannot, is E0504 and E0501
-  at once: the `?` is the call's, and is taken as the iterator's `next`'s;
-- an array literal is not a `Vec` as a body's last expression (`fn f() -> Vec<u8> { [1, 2] }`
-  is E0201), as it is in a `let` with the type;
-- `drop(v)` of a view does not end the borrow it holds (E0305 after it; a block does);
-- `Box<T>` has no `Debug` or `Clone`, `int` no `min`, `max` or `abs`, `&str` no
-  `strip_suffix`, a slice's `Iter` no `enumerate`; and a reserved word used as a name
-  (`from`, `view`, `default`, `unit`) is a syntax error that does not say it is one.
-
 **P144. A struct's invariant that is left broken, what is left** (`crates/sema`, `crates/mir`;
 M; [`correctness.md`](correctness.md); `contract.invariant.1`, `contract.invariant.2`). A
 struct with an `invariant` is asked it where a literal makes one, where a field or a part of

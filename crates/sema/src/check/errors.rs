@@ -366,12 +366,19 @@ impl Checker<'_> {
         if let Some(fails) = std::mem::replace(&mut self.call_fails, saved) {
             self.out.propagated.insert(e, Propagated::Call);
             self.deliver(&fails.members(), range);
-        } else if self.body.for_nexts.contains(&x) && !t.has_error() {
+        } else if self.body.for_nexts.contains(&x)
+            && !t.has_error()
+            && !self
+                .body
+                .for_marks
+                .get(&x)
+                .is_some_and(|m| self.out.propagated.contains_key(m))
+        {
             self.report(
                 Code::E0504,
                 range,
-                "`?` after a `for`'s iterator marks its `next`, and this iterator cannot fail: \
-                 remove the `?`",
+                "`?` after what a `for` loops over marks a call that gives it and its iterator's \
+                 `next`, and neither can fail here: remove the `?`",
             );
         }
         t

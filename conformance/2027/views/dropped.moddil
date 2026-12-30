@@ -1,0 +1,42 @@
+// covers: own.drop.1, view.borrow.1
+
+view Window {
+    s: &mut [int],
+}
+
+impl Drop for Window {
+    fn drop(mut self) {
+        self.s[2] = 9;
+    }
+}
+
+view Plain {
+    s: &mut [int],
+}
+
+test "a view with a destructor, dropped, borrows no longer" {
+    let mut a = [1, 2, 3];
+    let w = Window { s: &mut a };
+    drop(w);
+    a[0] = 6;
+    a[0] + a[2]  // => 15
+}
+
+fn on_one_path(on: bool) -> int {
+    let mut a = [1, 2, 3];
+    let w = Window { s: &mut a };
+    if on {
+        drop(w);
+        a[1] = 5;
+        return a[0] + a[1] + a[2];
+    }
+    0
+}
+
+test "one without a destructor too, and one moved on one path where it was moved" {
+    let mut a = [1, 2, 3];
+    let p = Plain { s: &mut a };
+    drop(p);
+    a[0] = 4;
+    a[0] + on_one_path(true)  // => 19
+}

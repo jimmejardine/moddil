@@ -900,7 +900,19 @@ impl Lowerer<'_> {
             )
         };
         // The iterator, in a local the program cannot name.
-        let iterable = self.expr(&iterable);
+        let mut iterable = self.expr(&iterable);
+        // The `?` marks a call that gives what is looped over too, if it can fail
+        // (`expr.for.3`).
+        let mut for_iterable = None;
+        if marked
+            && matches!(
+                self.out.body.exprs[iterable].kind,
+                ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+            )
+        {
+            iterable = self.alloc(ExprKind::Pass(iterable), range);
+            for_iterable = Some(iterable);
+        }
         let into = trait_fn(self, into_t, into_f);
         let init = self.alloc(
             ExprKind::Call {
@@ -944,6 +956,12 @@ impl Lowerer<'_> {
         );
         self.out.body.for_nexts.insert(call);
         self.out.body.for_inits.insert(init, call);
+        if let Some(pass) = for_iterable {
+            self.out.body.for_marks.insert(call, pass);
+            if let Some(note) = &for_note {
+                self.out.body.notes.insert(pass, *note);
+            }
+        }
         // Marked, the call's errors pass on, and its `Option` is still the loop's to take apart.
         let scrutinee = if marked {
             let pass = self.alloc(ExprKind::Pass(call), range);

@@ -43,8 +43,10 @@ and is its owner's again after it, with the items the loop did not take
 the loop marks it with `?` after `e`: `for p in e? block` is the loop, with each call of `next`
 marked as `next()?` is ([Errors](../errors.md), `err.question.1`), so an error it fails with goes on to
 the innermost enclosing `try` block or out of the function, and leaves the loop. `e` itself is
-evaluated unmarked, once. Without the `?`, the loop's call of `next` is an unmarked call that can
-fail (E0501); with it on an iterator whose `next` cannot fail, the `?` is an error (E0504). An
+evaluated once, and if it is a call that can fail the `?` marks it too
+(`for x in list()? block`): its error goes on before the loop begins. Without the `?`, the loop's call of `next` is an unmarked call that can
+fail (E0501); with it where neither `e` nor the iterator's `next` can fail, the `?` is an error
+(E0504). An
 iterator whose errors are a type parameter's (`I::Fails`) needs no mark (`iter.fails.1`). A note
 after the `?`, `for p in e? "reading the log" block`, is the note of each call's step in an
 error's trace (`err.trace.1`).

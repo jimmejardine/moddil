@@ -1,0 +1,33 @@
+// covers: own.drop.1, view.borrow.1
+
+view Window {
+    s: &mut [int],
+}
+
+impl Drop for Window {
+    fn drop(mut self) {
+        self.s[0] = 9;
+    }
+}
+
+fn keep(w: Window) -> Window {
+    w
+}
+
+fn still_lent(on: bool) -> int {
+    let mut a = [1, 2, 3];
+    let w = Window { s: &mut a };
+    if on {
+        drop(w);
+    }
+    a[0] = 6;  //~ E0306 E0307
+    0
+}
+
+fn moved_on(on: bool) -> int {
+    let mut a = [1, 2, 3];
+    let w = Window { s: &mut a };
+    let v = keep(w);
+    a[0] = 6;  //~ E0306 E0307
+    v.s[0]
+}

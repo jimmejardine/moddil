@@ -28,7 +28,15 @@ pub fn leak(s: Shared) {}              //~ E0703
 pub(mod) fn leak_private(s: Local) {}  //~ E0703
 struct Local;
 pub struct Wraps {  //~ E0703
+    pub s: Shared,
+}
+// A private field is no part of what the type shows.
+pub struct Holds {
     s: Shared,
+    l: Local,
+}
+pub struct Mixed {  //~ E0703
+    pub(mod) l: Local,
 }
 
 // Paths start at `mod`: `crate` is an ordinary name, and names nothing here.

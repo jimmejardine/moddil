@@ -56,7 +56,8 @@ end of its scope (the variables of a block in the reverse of the order they were
 `defer` blocks among them in the order they were reached), a parameter at the end of its call, the
 old value of a place when it is assigned, and a temporary at the end of the statement that made it.
 A value moved out is not dropped where it was, and a value partly moved out has only its other
-parts dropped. Nothing is dropped after a trap. A temporary that is still borrowed when it is
+parts dropped; what a view moved out borrowed is lent no longer where the view was, so
+`drop(v)` ends what `v` borrows, whether or not its type has a destructor. Nothing is dropped after a trap. A temporary that is still borrowed when it is
 dropped is an error (E0308): to keep a value, bind it with `let`.
 
 **own.drop.destructor.1** Dropping a value of a struct or enum with a **destructor**, an impl of

@@ -1,0 +1,47 @@
+// covers: expr.call.default.1, expr.array.from.1
+
+struct P {
+    k: int,
+}
+
+impl P {
+    fn with(&self, more: &[int] = &[4, 5]) -> int {
+        self.k + more[1]
+    }
+}
+
+fn count(fields: &[int] = &[]) -> int {
+    fields.len()
+}
+
+fn second(fields: &[int] = &[1, 2, 3], name: &str = "x", by: int = 2) -> int {
+    fields[1] + name.len() + by
+}
+
+fn total(v: Vec<int> = [1, 2], w: Vec<int> = []) -> int {
+    let mut t = w.len();
+    for x in &v {
+        t += *x;
+    }
+    t
+}
+
+fn bytes() -> Vec<u8> {
+    [1, 2]
+}
+
+fn chosen(first: bool) -> Vec<int> {
+    if first { [1] } else { [2, 3] }
+}
+
+test "a default that is a borrow is of what the compiler computed, at every call" {
+    count() + second() + P { k: 1 }.with()  // => 11
+    ;
+    second() + second(&[0, 7])  // => 15
+}
+
+test "an array literal is a `Vec` as a default and as a body's value" {
+    total()  // => 3
+    ;
+    bytes().len() + chosen(false).len()  // => 4
+}

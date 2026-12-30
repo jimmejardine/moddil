@@ -199,6 +199,17 @@ impl str {
         self.has_at(&prefix, 0)
     }
 
+    // The text after `prefix`, if it starts with it; and the text before `suffix`, if it ends
+    // with it.
+    fn strip_prefix<P: Pattern>(&self, prefix: P) -> Option<&str> {
+        if self.has_at(&prefix, 0) { Some(self.bytes_between(prefix.pattern_len(), self.len())) } else { None }
+    }
+
+    fn strip_suffix<P: Pattern>(&self, suffix: P) -> Option<&str> {
+        let at = self.len() - suffix.pattern_len();
+        if self.has_at(&suffix, at) { Some(self.bytes_between(0, at)) } else { None }
+    }
+
     fn ends_with<P: Pattern>(&self, suffix: P) -> bool {
         let at = self.len() - suffix.pattern_len();
         self.has_at(&suffix, at)
@@ -549,6 +560,14 @@ impl String {
 
     fn starts_with<P: Pattern>(&self, prefix: P) -> bool {
         self.as_str().starts_with(prefix)
+    }
+
+    fn strip_prefix<P: Pattern>(&self, prefix: P) -> Option<&str> {
+        self.as_str().strip_prefix(prefix)
+    }
+
+    fn strip_suffix<P: Pattern>(&self, suffix: P) -> Option<&str> {
+        self.as_str().strip_suffix(suffix)
     }
 
     fn ends_with<P: Pattern>(&self, suffix: P) -> bool {

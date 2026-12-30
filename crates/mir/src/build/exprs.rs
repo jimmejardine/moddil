@@ -1159,11 +1159,21 @@ impl Builder<'_> {
                         args.push(taken[i].take().expect("an argument passed once"));
                     }
                     moddil_sema::ArgSlot::Default(d) => {
-                        let t = self.temp(self.items.fns[d as usize].ret.clone());
+                        let ty = self.items.fns[d as usize].ret.clone();
                         let callee = Callee::Fn {
                             func: d,
                             args: Vec::new(),
                         };
+                        // One that can be copied is read from static data, as a const item
+                        // is (`comptime.static.1`): a borrow it is (`fields: &[T] = &[]`) is
+                        // then of that, not of a temporary of the call that computed it.
+                        if self.items.is_frozen_const(d) && self.is_copy(&ty) {
+                            let at = self.temp(Ty::reference(false, ty));
+                            self.cfg.assign(at, Rvalue::StaticRef(callee));
+                            args.push(Operand::Copy(Place::local(at).deref()));
+                            continue;
+                        }
+                        let t = self.temp(ty);
                         self.call_into(None, callee, Place::local(t), Vec::new(), range);
                         args.push(Operand::Move(Place::local(t)));
                     }

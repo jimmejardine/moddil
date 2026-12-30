@@ -82,5 +82,5 @@ fn literal() -> String {
 }
 
 fn listed() -> Vec {
-    [1, 2, 3]  //~ E0201
+    [1, 2, 3]  //~ E0402
 }

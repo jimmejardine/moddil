@@ -105,6 +105,16 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         }
         let items = item_tree(db, program);
         out.extend(items.diagnostics.iter().cloned());
+        // The prelude's own items have none in a compiler that is built right: one that has
+        // them says so, for an item would be missing where a program names it.
+        out.extend(items.hidden.iter().map(|d| {
+            let text = format!(
+                "the compiler's prelude has an error of its own ({}): {}",
+                d.code.as_str(),
+                d.message
+            );
+            Diagnostic::error(d.code, moddil_syntax::TextRange::default(), text)
+        }));
         out.extend(effects(db, program).diagnostics.iter().cloned());
         out.extend(check::comptime::diagnostics(db, program));
         out.extend(check::placement::diagnostics(db, program));

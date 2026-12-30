@@ -124,6 +124,9 @@ impl SyntaxKind {
     /// How a diagnostic names the token: `'fn'`, `identifier`.
     pub fn describe(self) -> String {
         match self.text() {
+            // A word the language keeps is said to be one: where a name was expected, that
+            // is why it is not one.
+            Some(t) if self.is_keyword() => format!("the keyword `{t}`"),
             Some(t) => format!("`{t}`"),
             None => match self {
                 Self::IDENT => "an identifier".to_string(),

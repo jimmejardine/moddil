@@ -121,6 +121,9 @@ pub struct Body {
     pub in_unsafe: std::collections::HashSet<ExprId>,
     /// Each `for` loop's call of `next` (`expr.for.3`), so its errors are reported as the loop's.
     pub for_nexts: std::collections::HashSet<ExprId>,
+    /// For a `for` loop marked with `?` over a call: its call of `next`, with the mark of the
+    /// call looped over (`expr.for.3`).
+    pub for_marks: std::collections::HashMap<ExprId, ExprId>,
     /// Each `for` loop's call that makes its iterator, with its call of `next`: of a lender,
     /// they are the lender itself and `Lender::next` (`expr.for.lend.1`).
     pub for_inits: std::collections::HashMap<ExprId, ExprId>,
