@@ -127,7 +127,7 @@ struct ServerConfig {
   **As built:** [`mods/cli`](../mods/cli/src/lib.moddil) has the derive, a template, as
   `#[derive(Cli)]` (the root capability has the name `Args`): `Opts::parse(&args)?` gives the
   value or the help asked for, and `args.parsed()?` in `main` writes what there is to say and
-  gives the `ExitCode`. A default is `#[arg(default = 8080)]` until a field has one of its own.
+  gives the `ExitCode`. A default is the field's own, or `#[arg(default = 8080)]`.
 - **A snapshot by default; live on request.** The configuration is an immutable value. A
   program that wants reloading holds `Live<Config>`, refreshed by a task that `select`s on SIGHUP
   from `Signals` and re-validates; readers take a consistent snapshot per request, and a failed

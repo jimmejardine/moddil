@@ -352,7 +352,7 @@ test "help lists subcommands, and a subcommand's is its own" {
 test "a type's command says what it takes" {
     let cmd = Greet::command();
     assert(is(&cmd.name, "greet") && cmd.args.len() == 6 && cmd.commands.is_empty());
-    assert(cmd.args[1] == Arg { field: "count".to_string(), name: "count".to_string(), short: Some('c'), positional: false, switch: false, many: false, required: true, default: Some("1".to_string()), value: "COUNT".to_string(), wanted: "int".to_string(), doc: "How many times.".to_string() });
+    assert(cmd.args[1] == Arg { field: "count".to_string(), name: "count".to_string(), short: Some('c'), positional: false, switch: false, many: false, required: true, default: Some("1".to_string()), fallback: None, count: false, global: false, value: "COUNT".to_string(), wanted: "int".to_string(), doc: "How many times.".to_string() });
     assert(is(&cmd.args[3].wanted, "String") && is(&cmd.args[4].wanted, "String") && cmd.args[4].many);
     assert(is(&cmd.args[5].name, "dry-run") && cmd.args[5].switch);
     let notes = Notes::command();
@@ -379,4 +379,117 @@ test "what a program that does not go on says and exits with" {
         _ => return,
     };
     assert(got == greet("ada"));
+}
+
+// A type read from text that is not shown.
+#[derive(Debug, PartialEq)]
+struct Quiet {
+    n: int,
+}
+
+impl FromStr for Quiet {
+    fn from_str(s: &str) -> Option<Quiet> {
+        match int::from_str(s) {
+            Some(n) => Some(Quiet { n }),
+            None    => None,
+        }
+    }
+}
+
+/// Fields with defaults of their own.
+#[derive(Cli, Debug, PartialEq)]
+struct Own {
+    port: Port = 8080,
+    rate: f64 = 0.5,
+    name: String = "a b".to_string(),
+    quiet: Quiet = Quiet { n: 3 },
+    out: Option<String> = Some("log".to_string()),
+    size: Vec<int> = [1, 2],
+}
+
+test "a field's own default is the field's where its argument is not given, whatever its type" {
+    let got = parsed::<Own>("");
+    assert(got == Own {});
+    assert(got.port == 8080 && got.rate == 0.5 && got.quiet.n == 3 && got.size.len() == 2);
+    let name: &str = &got.name;
+    assert(name == "a b" && got.out == Some("log".to_string()));
+    let got = parsed::<Own>("--port 1 --rate 2 --name c --quiet 4 --out o --size 9");
+    let mut size = Vec::new();
+    size.push(9);
+    assert(got == Own { port: (Port::new(1) ?! "a port"), rate: 2.0, name: "c".to_string(), quiet: Quiet { n: 4 }, out: Some("o".to_string()), size });
+    assert(is(&refused::<Own>("--port 0"), "`--port`: `0` breaks `1 <= self && self <= 65535`"));
+}
+
+test "help shows a field's own default where its type can be shown" {
+    assert(is(&Own::help(), "Usage: own [OPTIONS]\n\nFields with defaults of their own.\n\nOptions:\n      --port <PORT>     [default: 8080]\n      --rate <RATE>     [default: 0.5]\n      --name <NAME>     [default: a b]\n      --quiet <QUIET>\n      --out <OUT>\n      --size <SIZE>...\n  -h, --help            Print this help."));
+}
+
+/// A tool with flags its commands take.
+#[derive(Cli, Debug, PartialEq)]
+#[arg(name = "tool")]
+struct Tool {
+    /// Say more, and more.
+    #[arg(short = 'v', count, global)]
+    verbose: int,
+    /// Where it works.
+    #[arg(global, default = ".")]
+    dir: String,
+    /// Only here.
+    local: bool,
+    job: Job,
+}
+
+#[derive(Cli, Debug, PartialEq)]
+enum Job {
+    /// Builds it.
+    Build { #[arg(short = 'j', default = 1)]
+    jobs: int, part: Part },
+    Clean,
+}
+
+#[derive(Cli, Debug, PartialEq)]
+enum Part {
+    /// All of it.
+    All,
+    One { #[arg(positional)]
+    name: String },
+}
+
+fn tool(verbose: int, dir: &str, job: Job) -> Tool {
+    Tool { verbose, dir: dir.to_string(), local: false, job }
+}
+
+test "a switch counted is how many times it is written" {
+    assert(parsed::<Tool>("clean") == tool(0, ".", Job::Clean));
+    assert(parsed::<Tool>("-v clean") == tool(1, ".", Job::Clean));
+    assert(parsed::<Tool>("-vvv --verbose clean") == tool(4, ".", Job::Clean));
+    assert(is(&refused::<Tool>("--verbose=2 clean"), "`--verbose` takes no value, and is given `2`"));
+}
+
+test "a command's subcommands take its global flags, however deep" {
+    assert(parsed::<Tool>("clean -v --dir x") == tool(1, "x", Job::Clean));
+    assert(parsed::<Tool>("-v build -v -j 2 one a -v --dir=y") == tool(3, "y", Job::Build { jobs: 2, part: Part::One { name: "a".to_string() } }));
+    assert(is(&refused::<Tool>("--dir a clean --dir b"), "`--dir` is given more than once"));
+    assert(is(&refused::<Tool>("clean --local"), "unknown flag `--local`"));
+}
+
+test "a subcommand's help lists the flags it takes of the commands it is under" {
+    assert(is(&help_for::<Tool>("build --help"), "Usage: tool build [OPTIONS] <COMMAND>\n\nBuilds it.\n\nOptions:\n  -j, --jobs <JOBS>  [default: 1]\n  -v, --verbose...   Say more, and more.\n      --dir <DIR>    Where it works. [default: .]\n  -h, --help         Print this help.\n\nCommands:\n  all  All of it.\n  one"));
+}
+
+fn stopped<T: Cli>(text: &str) -> String {
+    try {
+        T::parse_or_stop(args(text).as_slice())?;
+        String::new()
+    } catch {
+        s => s.text,
+    }
+}
+
+test "an error says the usage line of the command it is in" {
+    assert(is(&stopped::<Tool>("--nope clean"), "error: unknown flag `--nope`\n\nUsage: tool [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
+    assert(is(&stopped::<Tool>("build -j"), "error: `--jobs` needs a value\n\nUsage: tool build [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
+    assert(is(&stopped::<Tool>("build one"), "error: `<NAME>` is required\n\nUsage: tool build one [OPTIONS] <NAME>\n\nFor more, try `--help`."));
+    assert(is(&stopped::<Tool>("build -j x all"), "error: `--jobs`: `x` is no `int`\n\nUsage: tool build [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
+    assert(is(&stopped::<Tool>("build"), "error: a command is required\n\nUsage: tool build [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
 }

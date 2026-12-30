@@ -53,6 +53,11 @@ trait Iterator {
         Filter { iter: self, f }
     }
 
+    // The items, then `other`'s (`iter.adapt.1`).
+    fn chain<J: Iterator<Item = Self::Item>>(self, other: J) -> Chain<Self, J> {
+        Chain { first: self, second: other, done: false }
+    }
+
     // The items, each with its place among them, from 0 (`iter.adapt.1`).
     fn enumerate(self) -> Enumerate<Self> {
         Enumerate { iter: self, at: 0 }
@@ -186,6 +191,27 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
             Some(x) => Some((self.f)(x)),
             None    => None,
         }
+    }
+}
+
+// `it.chain(other)` (`iter.adapt.1`).
+struct Chain<I, J> {
+    first: I,
+    second: J,
+    done: bool,
+}
+
+impl<I: Iterator, J: Iterator<Item = I::Item>> Iterator for Chain<I, J> {
+    type Item = I::Item;
+    type Fails = I::Fails | J::Fails;
+    fn next(&mut self) -> Option<I::Item> with fail(I::Fails | J::Fails) {
+        if !self.done {
+            match self.first.next() {
+                Some(x) => return Some(x),
+                None    => self.done = true,
+            }
+        }
+        self.second.next()
     }
 }
 

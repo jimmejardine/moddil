@@ -416,16 +416,13 @@ points in a program's own code (`BUGGIFY`, an effect that does nothing in produc
 and an enum's variants subcommands, with `--help` from the doc comments
 (`comptime.template.doc.1`) and errors that name the argument; `Args::parsed` is `main`'s part.
 Left:
-- a field's own default (`port: Port = 8080`, `item.struct.default.1`) is shown and read as
-  `Display` writes it, so its type needs one; on a `bool`, an `Option` or a `Vec` it is not
-  the argument's; and a field's default of a type that names a type parameter is not built
-  (nor is a parameter's);
+- a field's default of a type that names a type parameter is not built (nor is a
+  parameter's: `crates/sema`);
 - an `Option` or a `Vec` of a refinement, and a refinement marked `#[default]`: a template
   makes a refined value only of the field's own type (`f.new`; a type as a value, P125);
-- the usage line of the subcommand an error is in, where `Args::parsed` writes the program's;
-  help on standard output, which `Stdio` does not have;
-- a flag counted (`-vvv`), a flag every subcommand takes, a value from the environment, and
-  `#[derive(Config)]`'s layers over it.
+- help on standard output, which `Stdio` does not have (P145);
+- a value from the environment, which no OS operation reads yet, and `#[derive(Config)]`'s
+  layers over it.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),

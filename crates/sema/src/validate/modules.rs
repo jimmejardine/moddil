@@ -70,7 +70,9 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
 pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
     for f in &tree.fns[from.fns..] {
+        // A default's hidden const is no item a program names.
         if !f.src.is_file()
+            || f.default_arg
             || f.vis == Vis::Private
             || !matches!(f.container, Container::Free | Container::Impl(_))
         {

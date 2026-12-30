@@ -11,14 +11,18 @@
 //! - a type that derives `Cli` brings its own arguments: an enum its subcommands, a struct its
 //!   flags; with `#[arg(command)]`, an `Option` of an enum is a subcommand that may be left out;
 //! - any other type is a flag that must be given, unless it has `#[arg(default = …)]` or is
-//!   marked `#[default]`, which gives its type's default.
+//!   marked `#[default]`, which gives its type's default;
+//! - a field with a default of its own (`port: Port = 8080`), of any of these types but a
+//!   `bool`, is that where its argument is not given: help shows it if its type is `Display`.
 //!
 //! `T` is a type read from text (`FromStr`: `String`, the integers, `f64`, `bool`, `char`, or
 //! a program's own), and a flag that must be given or has a default may be of a refinement of
 //! one. `#[arg(…)]` on a field says more: `positional` (it is the next bare argument, not a
 //! flag), `short = 'v'` (`-v` too), `name = "…"` (the flag's name; a field's is its own with
-//! `-` for `_`), `value = "…"` (what its value is called in help) and `default = …` (a
-//! literal, read as the argument's text is). On a type or a variant, `name = "…"` is the
+//! `-` for `_`), `value = "…"` (what its value is called in help), `default = …` (a
+//! literal, read as the argument's text is), `count` (on an `int`: a switch, and the field
+//! is how many times it is written, `-vvv`) and `global` (the command's subcommands take the
+//! flag too, however deep: `tool build -v` as `tool -v build`). On a type or a variant, `name = "…"` is the
 //! command's name.
 //!
 //! A command line is read as others are. A flag's value is the argument after it, whatever it
@@ -73,6 +77,13 @@ pub struct Arg {
     pub required: bool,
     /// The text of its value where it is not given, if it has one.
     pub default: Option<String>,
+    /// Its field's own default as help shows it, if the field has one that can be shown:
+    /// where it is not given, the field is that value.
+    pub fallback: Option<String>,
+    /// Whether it is a switch that is counted: `-vvv` is 3.
+    pub count: bool,
+    /// Whether the command's subcommands take it too.
+    pub global: bool,
     /// What its value is called in help.
     pub value: String,
     /// The type of its value, as an error names it.
@@ -85,7 +96,7 @@ impl Arg {
     /// The argument for the field `field` of type `ty`: a flag that must be given, named as
     /// the field with `-` for `_`, its value called the field's name in capitals.
     pub fn new(field: &str, ty: &str, doc: &str) -> Arg {
-        Arg { field: field.to_string(), name: dashed(field), short: None, positional: false, switch: false, many: false, required: true, default: None, value: field.to_uppercase(), wanted: value_type(ty).to_string(), doc: doc.to_string() }
+        Arg { field: field.to_string(), name: dashed(field), short: None, positional: false, switch: false, many: false, required: true, default: None, fallback: None, count: false, global: false, value: field.to_uppercase(), wanted: value_type(ty).to_string(), doc: doc.to_string() }
     }
 
     /// How an error and a usage line name it: `--name`, or `<VALUE>` for a position.
@@ -154,6 +165,12 @@ impl Command {
     /// then its positions, its flags and its subcommands, each with the first paragraph of its
     /// doc comment.
     pub fn help(&self, path: &str) -> String {
+        self.help_with(path, &Vec::new())
+    }
+
+    // `help`, of a subcommand that takes `inherited` too: the flags of the commands it is
+    // under that their subcommands take.
+    fn help_with(&self, path: &str, inherited: &Vec<Arg>) -> String {
         let mut out = self.usage(path);
         if !self.doc.is_empty() {
             out.push_str("\n\n");
@@ -163,7 +180,7 @@ impl Command {
         let mut flags: Vec<(String, String)> = Vec::new();
         let mut help_named = false;
         let mut h_taken = false;
-        for a in self.args.iter() {
+        for a in self.args.iter().chain(inherited.iter()) {
             if a.positional {
                 places.push((place(a), described(a)));
                 continue;
@@ -177,9 +194,9 @@ impl Command {
             };
             if !a.switch {
                 left.push_str(&fmt" <{a.value}>");
-                if a.many {
-                    left.push_str("...");
-                }
+            }
+            if a.many {
+                left.push_str("...");
             }
             flags.push((left, described(a)));
         }
@@ -250,7 +267,7 @@ fn place(a: &Arg) -> String {
 // whether a flag must be given.
 fn described(a: &Arg) -> String {
     let mut out = summary(&a.doc);
-    let more = if let Some(d) = &a.default { fmt"[default: {d}]" } else if a.required && !a.positional { "[required]".to_string() } else { String::new() };
+    let more = if let Some(d) = &a.default { fmt"[default: {d}]" } else if let Some(d) = &a.fallback { fmt"[default: {d}]" } else if a.required && !a.positional { "[required]".to_string() } else { String::new() };
     if !out.is_empty() && !more.is_empty() {
         out.push(' ');
     }
@@ -404,6 +421,7 @@ pub struct Given {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     name: String,
+    usage: String,
     given: Vec<Given>,
     sub: Vec<Found>,
 }
@@ -437,6 +455,30 @@ impl Found {
     /// Whether the argument of the field `field` is given, or has a default.
     pub fn given(&self, field: &str) -> bool {
         self.of(field).is_some()
+    }
+
+    /// How many times the switch of the field `field` is written.
+    pub fn count(&self, field: &str) -> int {
+        match self.of(field) {
+            Some(g) => g.values.len(),
+            None    => 0,
+        }
+    }
+
+    // Takes from `sub`, a subcommand's, what it was given for `arg`, a flag of this command
+    // that its subcommands take.
+    fn lift(&mut self, arg: &Arg, sub: &mut Found) with fail(CliError) {
+        let mut k = 0;
+        while k < sub.given.len() {
+            if sub.given[k].field == arg.field {
+                let g = sub.given.remove(k);
+                for v in g.values.iter() {
+                    self.add(arg, v)?;
+                }
+            } else {
+                k += 1;
+            }
+        }
     }
 
     /// Whether the switch of the field `field` is written.
@@ -488,6 +530,28 @@ impl Found {
         &self.sub[0]
     }
 
+    // The usage line of the command, here or under it, that was given `value` for the
+    // argument shown as `arg`: the deepest one.
+    fn usage_of(&self, arg: &str, value: &str) -> Option<&str> {
+        for s in self.sub.iter() {
+            if let Some(u) = s.usage_of(arg, value) {
+                return Some(u);
+            }
+        }
+        for g in self.given.iter() {
+            let shown: &str = &g.shown;
+            if shown == arg {
+                for v in g.values.iter() {
+                    let own: &str = v;
+                    if own == value {
+                        return Some(self.usage.as_str());
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// The name of the command this was given to.
     pub fn name(&self) -> &str {
         &self.name
@@ -534,8 +598,11 @@ enum Scan {
 }
 
 // Reads `args` from `start` on as `cmd`'s, written as `path`.
-fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fail(CliError) {
-    let mut found = Found { name: cmd.name.clone(), given: Vec::new(), sub: Vec::new() };
+// `inherited` are the flags of the commands it is under that their subcommands take, and
+// `at` is left the usage line of the command an error is in.
+fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<Arg>, at: &mut String) -> Scan with fail(CliError) {
+    *at = cmd.usage(path);
+    let mut found = Found { name: cmd.name.clone(), usage: cmd.usage(path), given: Vec::new(), sub: Vec::new() };
     // After `--` every argument is bare.
     let mut bare_only = false;
     let mut placed = 0;
@@ -551,9 +618,9 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fai
                 Some((n, v)) => (n, Some(v)),
                 None         => (body, None),
             };
-            let Some(arg) = cmd.flag(name) else {
+            let Some(arg) = flag_among(&cmd.args, inherited, name) else {
                 if name == "help" {
-                    return Scan::Help(cmd.help(path));
+                    return Scan::Help(cmd.help_with(path, inherited));
                 }
                 fail(CliError::UnknownFlag { flag: fmt"--{name}", nearest: nearest_flag(cmd, name) });
             };
@@ -577,9 +644,9 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fai
             while at < a.len() {
                 let c = a.char_at_byte(at) ?! "a character starts at each character's end";
                 at += c.len_utf8();
-                let Some(arg) = cmd.short(c) else {
+                let Some(arg) = short_among(&cmd.args, inherited, c) else {
                     if c == 'h' {
-                        return Scan::Help(cmd.help(path));
+                        return Scan::Help(cmd.help_with(path, inherited));
                     }
                     fail(CliError::UnknownFlag { flag: fmt"-{c}", nearest: None });
                 };
@@ -606,10 +673,24 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fai
             let Some(sub) = cmd.command(a) else {
                 fail(CliError::UnknownCommand { name: a.to_string(), nearest: nearest_command(cmd, a) });
             };
-            match scan(sub, &fmt"{path} {sub.name}", args, i)? {
-                Scan::Help(text) => return Scan::Help(text),
-                Scan::Found(f)   => found.sub.push(f),
+            // What the subcommand takes of this command's, and of those it is under.
+            let mut passed: Vec<Arg> = Vec::new();
+            for g in inherited.iter().chain(cmd.args.iter()) {
+                if (g.global || inherited_has(inherited, g)) && !has_field(sub, &g.field) {
+                    passed.push(g.clone());
+                }
             }
+            match scan(sub, &fmt"{path} {sub.name}", args, i, &passed, at)? {
+                Scan::Help(text) => return Scan::Help(text),
+                Scan::Found(f)   => {
+                    let mut f = f;
+                    for g in passed.iter() {
+                        found.lift(g, &mut f)?;
+                    }
+                    found.sub.push(f);
+                }
+            }
+            *at = cmd.usage(path);
             i = args.len();
         } else {
             fail(CliError::Unexpected { value: a.to_string() });
@@ -628,6 +709,46 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fai
         fail(CliError::MissingCommand);
     }
     Scan::Found(found)
+}
+
+// The flag called `name` among `args` and then `more`, and the one written `-c`.
+fn flag_among(args: &Vec<Arg>, more: &Vec<Arg>, name: &str) -> Option<&Arg> {
+    for a in args.iter().chain(more.iter()) {
+        let own: &str = &a.name;
+        if !a.positional && own == name {
+            return Some(a);
+        }
+    }
+    None
+}
+
+fn short_among(args: &Vec<Arg>, more: &Vec<Arg>, c: char) -> Option<&Arg> {
+    for a in args.iter().chain(more.iter()) {
+        if !a.positional && a.short == Some(c) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+// Whether `g` is one of `inherited`, and whether `cmd` has an argument of the field `field`.
+fn inherited_has(inherited: &Vec<Arg>, g: &Arg) -> bool {
+    for a in inherited.iter() {
+        if a.field == g.field {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_field(cmd: &Command, field: &str) -> bool {
+    for a in cmd.args.iter() {
+        let own: &str = &a.field;
+        if own == field {
+            return true;
+        }
+    }
+    false
 }
 
 // Whether `a` is short flags, `-v`: not `-` alone, and not a number below zero where the
@@ -734,17 +855,39 @@ pub trait Cli {
     /// `args`, a program's arguments after its name, as a value of the type; the help of the
     /// command a `--help` or `-h` is written in; or why they are not one.
     fn parse(args: &[String]) -> Parsed<Self> with fail(CliError) {
+        let mut at = String::new();
+        Self::parse_at(args, &mut at)?
+    }
+
+    /// [`Cli::parse`], which leaves in `usage` the usage line of the command an error is in:
+    /// the program's, or a subcommand's.
+    fn parse_at(args: &[String], usage: &mut String) -> Parsed<Self> with fail(CliError) {
         let cmd = Self::command();
-        match scan(&cmd, &cmd.name, args, 0)? {
-            Scan::Help(text) => Parsed::Help(text),
-            Scan::Found(f)   => Parsed::Args(Self::from_found(&f)?),
+        let f = match scan(&cmd, &cmd.name, args, 0, &Vec::new(), usage)? {
+            Scan::Help(text) => return Parsed::Help(text),
+            Scan::Found(f)   => f,
+        };
+        match try { Self::from_found(&f)? } {
+            Ok(value) => Parsed::Args(value),
+            Err(e)    => {
+                let found = match &e {
+                    CliError::Invalid { arg, value, .. } => f.usage_of(arg, value),
+                    CliError::Refused { arg, value, .. } => f.usage_of(arg, value),
+                    _                                    => None,
+                };
+                if let Some(u) = found {
+                    *usage = u.to_string();
+                }
+                fail(e)
+            }
         }
     }
 
     /// `args` as a value of the type, or what the program says and exits with instead.
     fn parse_or_stop(args: &[String]) -> Self with fail(Stop) {
-        match try { Self::parse(args)? } catch {
-            e => fail(Stop { text: fmt"error: {e}\n\n{Self::usage()}\n\nFor more, try `--help`.", code: ExitCode::Usage }),
+        let mut usage = String::new();
+        match try { Self::parse_at(args, &mut usage)? } catch {
+            e => fail(Stop { text: fmt"error: {e}\n\n{usage}\n\nFor more, try `--help`.", code: ExitCode::Usage }),
         } {
             Parsed::Args(value) => value,
             Parsed::Help(text)  => fail(Stop { text, code: ExitCode::Ok }),
@@ -782,7 +925,7 @@ pub fn optional_command_of<S, T: Cli, F: Fn(&S) -> &Option<T>>(pick: F) -> Comma
 /// subcommand for each variant, named as the variant in small letters with `-` between its
 /// words (`AddUser` is `add-user`): a variant's named fields are its arguments, and its
 /// positional fields are of types that derive `Cli`, whose arguments they bring.
-#[reads(arg(positional: () on field, command: () on field, short: char on field, value: str on field, default on field, name: str))]
+#[reads(arg(positional: () on field, command: () on field, count: () on field, global: () on field, short: char on field, value: str on field, default on field, name: str))]
 pub const fn cli(t: type) -> Impl<Cli> {
     impl Cli for t {
         fn command() -> Command {
@@ -808,7 +951,15 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             sub.merge(command_of(|s: &t| &s.[f]));
                         } else {
                             let mut a = Arg::new(f.name, f.type_name, f.doc);
-                            if const f.type_name == "bool" {
+                            if const f.has_attr("count") {
+                                if const f.type_name != "int" || f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+                                    f.error("`#[arg(count)]` is on an `int`, a switch counted: it has no position, no value and no default");
+                                }
+                                a.switch = true;
+                                a.many = true;
+                                a.count = true;
+                                a.required = false;
+                            } else if const f.type_name == "bool" {
                                 if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
                                     f.error("a `bool` is a switch: it has no position, no value and no default");
                                 }
@@ -858,7 +1009,19 @@ pub const fn cli(t: type) -> Impl<Cli> {
                                 if const f.has_attr("default") {
                                     f.error("its own default is its default: `default = …` is not written too");
                                 }
-                                a.default = Some(fmt"{f.default()}");
+                                if const f.type_name == "bool" || f.has_attr("count") {
+                                    f.error("a switch has no default: it is `false`, or 0, where it is not written");
+                                }
+                                a.required = false;
+                                if const f.implements(Display) {
+                                    a.fallback = Some(fmt"{f.default()}");
+                                }
+                            }
+                            if const f.has_attr("global") {
+                                if const f.has_attr("positional") {
+                                    f.error("a position is its own command's: a flag is what its subcommands take too");
+                                }
+                                a.global = true;
                             }
                             sub.args.push(a);
                         }
@@ -883,7 +1046,15 @@ pub const fn cli(t: type) -> Impl<Cli> {
                         cmd.merge(command_of(|s: &t| &s.[f]));
                     } else {
                         let mut a = Arg::new(f.name, f.type_name, f.doc);
-                        if const f.type_name == "bool" {
+                        if const f.has_attr("count") {
+                            if const f.type_name != "int" || f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+                                f.error("`#[arg(count)]` is on an `int`, a switch counted: it has no position, no value and no default");
+                            }
+                            a.switch = true;
+                            a.many = true;
+                            a.count = true;
+                            a.required = false;
+                        } else if const f.type_name == "bool" {
                             if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
                                 f.error("a `bool` is a switch: it has no position, no value and no default");
                             }
@@ -933,7 +1104,19 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             if const f.has_attr("default") {
                                 f.error("its own default is its default: `default = …` is not written too");
                             }
-                            a.default = Some(fmt"{f.default()}");
+                            if const f.type_name == "bool" || f.has_attr("count") {
+                                f.error("a switch has no default: it is `false`, or 0, where it is not written");
+                            }
+                            a.required = false;
+                            if const f.implements(Display) {
+                                a.fallback = Some(fmt"{f.default()}");
+                            }
+                        }
+                        if const f.has_attr("global") {
+                            if const f.has_attr("positional") {
+                                f.error("a position is its own command's: a flag is what its subcommands take too");
+                            }
+                            a.global = true;
                         }
                         cmd.args.push(a);
                     }
@@ -955,19 +1138,32 @@ pub const fn cli(t: type) -> Impl<Cli> {
                                 if sub.has_command() { Some(Cli::from_found(sub)?) } else { None }
                             } else if const f.implements(Cli) {
                                 Cli::from_found(sub)?
+                            } else if const f.has_attr("count") {
+                                sub.count(f.name)
                             } else if const f.type_name == "bool" {
                                 sub.switch(f.name)
                             } else if const f.is_option() {
-                                sub.optional(f.name)?
+                                if const f.has_default() { if sub.given(f.name) { sub.optional(f.name)? } else { f.default() } } else { sub.optional(f.name)? }
                             } else if const f.is_refined() {
-                                let value = sub.one(f.name)?;
-                                try { f.new(value)? } catch {
-                                    e => fail(sub.refused(f.name, e)),
+                                if const f.has_default() {
+                                    if sub.given(f.name) {
+                                        let value = sub.one(f.name)?;
+                                        try { f.new(value)? } catch {
+                                            e => fail(sub.refused(f.name, e)),
+                                        }
+                                    } else {
+                                        f.default()
+                                    }
+                                } else {
+                                    let value = sub.one(f.name)?;
+                                    try { f.new(value)? } catch {
+                                        e => fail(sub.refused(f.name, e)),
+                                    }
                                 }
                             } else if const f.implements(FromStr) {
-                                if const f.is_default() { sub.or_default(f.name)? } else { sub.one(f.name)? }
+                                if const f.has_default() { if sub.given(f.name) { sub.one(f.name)? } else { f.default() } } else if const f.is_default() { sub.or_default(f.name)? } else { sub.one(f.name)? }
                             } else if const f.implements(Many) {
-                                Many::many(sub, f.name)?
+                                if const f.has_default() { if sub.given(f.name) { Many::many(sub, f.name)? } else { f.default() } } else { Many::many(sub, f.name)? }
                             } else {
                                 unreachable("the derive refuses a field of this type")
                             }, } };
@@ -980,19 +1176,32 @@ pub const fn cli(t: type) -> Impl<Cli> {
                     if found.has_command() { Some(Cli::from_found(found)?) } else { None }
                 } else if const f.implements(Cli) {
                     Cli::from_found(found)?
+                } else if const f.has_attr("count") {
+                    found.count(f.name)
                 } else if const f.type_name == "bool" {
                     found.switch(f.name)
                 } else if const f.is_option() {
-                    found.optional(f.name)?
+                    if const f.has_default() { if found.given(f.name) { found.optional(f.name)? } else { f.default() } } else { found.optional(f.name)? }
                 } else if const f.is_refined() {
-                    let value = found.one(f.name)?;
-                    try { f.new(value)? } catch {
-                        e => fail(found.refused(f.name, e)),
+                    if const f.has_default() {
+                        if found.given(f.name) {
+                            let value = found.one(f.name)?;
+                            try { f.new(value)? } catch {
+                                e => fail(found.refused(f.name, e)),
+                            }
+                        } else {
+                            f.default()
+                        }
+                    } else {
+                        let value = found.one(f.name)?;
+                        try { f.new(value)? } catch {
+                            e => fail(found.refused(f.name, e)),
+                        }
                     }
                 } else if const f.implements(FromStr) {
-                    if const f.is_default() { found.or_default(f.name)? } else { found.one(f.name)? }
+                    if const f.has_default() { if found.given(f.name) { found.one(f.name)? } else { f.default() } } else if const f.is_default() { found.or_default(f.name)? } else { found.one(f.name)? }
                 } else if const f.implements(Many) {
-                    Many::many(found, f.name)?
+                    if const f.has_default() { if found.given(f.name) { Many::many(found, f.name)? } else { f.default() } } else { Many::many(found, f.name)? }
                 } else {
                     unreachable("the derive refuses a field of this type")
                 }, } }

@@ -17,3 +17,18 @@ test "each item with its place" {
         .collect();
     w  // => [10, 14]
 }
+
+test "one iterator's items, then another's" {
+    let (xs, ys) = ([1, 2], [3]);
+    let v: Vec<int> = xs.iter()
+        .chain(ys.iter())
+        .map(|x| *x)
+        .collect();
+    v  // => [1, 2, 3]
+    ;
+    let w: Vec<int> = (0..2)
+        .chain(5..7)
+        .chain(0..0)
+        .collect();
+    w  // => [0, 1, 5, 6]
+}
