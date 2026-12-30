@@ -30,8 +30,7 @@ Python teams and backend teams come before the browser
   slice, and a slice of an array kept in a value (so a `for` over an array's elements).
 - A memory in a variant of an enum of a kernel's parameters (`Option<Vec<f32>>`), and with it
   a `String` of them (whose text is also of an array's bytes); text in a `Vec`'s elements;
-  more than four `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
-  `Vec`s today.
+  memory that stays on the device (`Buffer<T, dev>`), each launch copying its `Vec`s today.
 - Still not a kernel's: a method called on an error set (its `Display`).
 - A denormal in a GPU's arithmetic may be taken as 0 (Chrome's software adapter does), so
   `ceil` or a comparison of one differs from the CPU's; only conversions to integers are exact

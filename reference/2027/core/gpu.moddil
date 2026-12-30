@@ -19,8 +19,8 @@ pub fn bytes<T>(v: &T) -> &[u8];
 #[intrinsic]
 pub fn memories<T>(v: &T) -> int;
 
-// The memory of the `k`th of them, counted from 0 in the order they are in `v`, the order of a
-// kernel's buffers from `@binding(4)` on (`gpu.memory.2`): the bytes of its elements, as many as
+// The memory of the `k`th of them, counted from 0 in the order they are in `v`, the order a
+// kernel's buffer holds them in (`gpu.memory.2`): the bytes of its elements, as many as
 // it holds now, in Moddil's own layout. Empty for a `k` that is none of them.
 #[intrinsic]
 pub fn memory<T>(v: &T, k: int) -> &[u8];
@@ -30,6 +30,16 @@ pub fn memory<T>(v: &T, k: int) -> &[u8];
 // a `Vec`'s capacity, or the bytes between fields.
 #[intrinsic]
 fn crossing<T>(v: &T) -> &[u8];
+
+// What `v`, a kernel's parameters, holds beside its own bytes (`gpu.memory.2`): each of its
+// memories, in order.
+fn beside<T>(v: &T) -> Vec<&[u8]> {
+    let mut all: Vec<&[u8]> = Vec::new();
+    for k in 0..memories(v) {
+        all.push(memory(v, k));
+    }
+    all
+}
 
 // `v` as a kernel's parameters cross to a GPU (`gpu.memory.2`): `bytes(v)`, with zeros for the
 // bytes a kernel does not read. Its memory is `memory(v, k)`, given beside, so a `Gpu` handler
@@ -48,7 +58,7 @@ pub fn parameters<T>(v: &T) -> Vec<u8> {
 
 // Starts kernel `source` on the GPU over a `width` x `height` image (in tiles of `tile_width` x
 // `tile_height`, the kernel's), with its parameters `params` and the memory they hold, `memory`
-// (a slice each `Vec`, borrowed slice, text and `Box`, in the order of the kernel's buffers,
+// (a slice each `Vec`, borrowed slice, text and `Box`, in the order they are in the parameters,
 // `gpu.memory.2`), and does not wait for it (`gpu.launch.1`): the parameters and the memory are
 // copied, and the launch has buffers of its own, so any number are in flight at once. `mode` is
 // the sum of what to do with the image: 1, show it in the page's canvas (on the GPU, with no
@@ -217,7 +227,7 @@ pub trait Gpu {
     // `tile`: shows it on the screen if `show`, and reads its pixels back into `image` if `read`.
     // `memory` is what the parameters hold beside their own bytes (`gpu.memory.2`): the
     // elements of each `Vec`, borrowed slice, text and `Box` of theirs, a slice each, in the
-    // order of the kernel's buffers. It is borrowed for the call: a handler that goes on using
+    // order they are in the parameters. It is borrowed for the call: a handler that goes on using
     // it once `run` has returned copies it.
     fn run(&self, source: &str, params: &[u8], memory: &[&[u8]], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend;
 
@@ -242,8 +252,8 @@ impl Gpu for Simulator {
 // as the same check does on the CPU (`gpu.trap.1`).
 pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
     let held = parameters(params);
-    let beside = [memory(params, 0), memory(params, 1), memory(params, 2), memory(params, 3)];
-    match gpu.run(source(&kernel), held.as_slice(), &beside[..memories(params)], image, (W, H), false, true) {
+    let beside = beside(params);
+    match gpu.run(source(&kernel), held.as_slice(), beside.as_slice(), image, (W, H), false, true) {
         Ran::Trapped { site, x, y } => trap(&kernel, site, x, y),
         Ran::Yes                    => return,
         Ran::No                     => {}
@@ -270,8 +280,8 @@ fn launch_task<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W
 // the CPU into `image`, then shown.
 pub fn present<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
     let held = parameters(params);
-    let beside = [memory(params, 0), memory(params, 1), memory(params, 2), memory(params, 3)];
-    match gpu.run(source(&kernel), held.as_slice(), &beside[..memories(params)], image, (W, H), true, false) {
+    let beside = beside(params);
+    match gpu.run(source(&kernel), held.as_slice(), beside.as_slice(), image, (W, H), true, false) {
         Ran::Trapped { site, x, y } => trap(&kernel, site, x, y),
         Ran::Yes                    => return,
         Ran::No                     => {}

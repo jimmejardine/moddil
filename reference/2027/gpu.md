@@ -65,13 +65,15 @@ end traps its instance (**gpu.trap.1**), where the kernel indexes. It only reads
 parameters being borrowed shared, and each launch reads a `Vec` as it is when the launch starts.
 A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns are read
 the same way, of the same elements, and text they borrow as its bytes (**gpu.text.1**). The
-parameters hold at most four of them in all (E0221), and none in a variant of an enum
+parameters hold as many as they like, but none in a variant of an enum
 (`Option<Vec<f32>>`, and so a `String`, whose bytes are in it or on the heap): which variant a
 value is is known only as the program runs (E0221).
 
 **gpu.memory.2** On a GPU each of those `Vec`s (and slices, texts and `Box`es: a slice is the
-part borrowed, a text its bytes, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in
-the order the `Vec`s are in the parameters, each the `Vec`'s elements in Moddil's own layout.
+part borrowed, a text its bytes, a `Box` one element) is in one buffer, after the kernel's
+four (binding 4), one after another in the order the `Vec`s are in the parameters, each the
+`Vec`'s elements in Moddil's own layout from a whole word on; the buffer's first words say
+where each starts, and where the last ends.
 That memory crosses beside the parameters' bytes, as an argument: `Gpu::run`, `start` and
 `dispatch` take `memory: &[&[u8]]`, the bytes of each buffer, in that order, borrowed for the
 call from the parameters, which `launch` holds borrowed. `core::gpu` gathers it: `memories(&p)`
@@ -97,8 +99,8 @@ whose positions are out of order, trap the instance (**gpu.trap.1**). A
 kernel only reads text and makes none: a `String` (one it makes, or one in its parameters),
 `fmt` and what else allocates are errors (E0221), as is what needs Unicode's tables (`trim`,
 the case mappings, what kind a character is). On a GPU a `&str` of the parameters is one
-of their memories, a buffer of its bytes (**gpu.memory.2**), of the four they may hold; a
-literal's bytes are constants in the kernel's WGSL, and take no buffer.
+of their memories, its bytes (**gpu.memory.2**); a literal's bytes are constants in the
+kernel's WGSL, and are none.
 
 **gpu.1** `core::gpu` runs kernels. `source(&k)` is the WGSL of kernel `k` (named as a value), made
 when the program is compiled; `bytes(&v)` is a value's bytes, in Moddil's own layout, which the

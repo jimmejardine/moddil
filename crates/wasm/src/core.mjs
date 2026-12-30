@@ -1156,10 +1156,10 @@ function fsImports(ctx, opfs) {
 // buffers of its own (kept, and used again by a later launch once it is given up), and its
 // completion is an event of the OS's, which the scheduler's poll brings to the task waiting.
 //
-// A kernel reads the `Vec`s of its parameters from buffers of their own (`gpu.memory.2`): a
-// launch's start is given their memory, a slice each in the order of their buffers, beside the
-// parameters' bytes, and copies it, as it copies the parameters, to the launch's buffers at
-// `@binding(4)` on. The host reads no address from the parameters and knows no layout of theirs.
+// A kernel reads the `Vec`s of its parameters from one buffer (`gpu.memory.2`): a launch's
+// start is given their memory, a slice each, beside the parameters' bytes, and copies it, as
+// it copies the parameters, one after another to the launch's buffer at `@binding(4)`
+// (`packed`). The host reads no address from the parameters and knows no layout of theirs.
 
 const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
 // The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
@@ -1433,6 +1433,17 @@ async function nextFrame(screen) {
   return words;
 }
 
+// A launch's memories as its kernel reads them: one after another, each from a whole word on,
+// after a word each that says the byte it starts at, and one that says where the last ends.
+function packed(memories) {
+  const starts = [(memories.length + 1) * 4];
+  for (const m of memories) starts.push(starts.at(-1) + Math.ceil(m.length / 4) * 4);
+  const data = new Uint8Array(starts.at(-1));
+  new Uint32Array(data.buffer, 0, starts.length).set(starts);
+  memories.forEach((m, i) => data.set(m, starts[i]));
+  return data;
+}
+
 function gpuImports(ctx) {
   const { memory, bytes, text } = ctx;
   const screen = newScreen();
@@ -1453,13 +1464,13 @@ function gpuImports(ctx) {
       const set = screen.free.pop() ?? { buffers: {}, groups: new Map() };
       launch.set = set;
       d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
-      const vecs = memories.map((m, i) => {
-        // A binding is of a word at least: an empty memory's is one of zeros.
-        const data = m.length > 0 ? m : new Uint8Array(4);
-        const buffer = bufferOf(set, d, `memory${i}`, data.length, STORAGE());
+      const vecs = [];
+      if (memories.length > 0) {
+        const data = packed(memories);
+        const buffer = bufferOf(set, d, 'memory', data.length, STORAGE());
         d.queue.writeBuffer(buffer, 0, data);
-        return { buffer, size: data.length };
-      });
+        vecs.push({ buffer, size: data.length });
+      }
       const { pixels, size } = imageBuffers(set, d, width, height);
       // The trap words, cleared: a tile each, row by row, the site of a check that failed in
       // the tile's instance, plus one (`gpu.trap.2`).

@@ -106,6 +106,32 @@ impl Gpu for Told {
     }
 }
 
+/// Seven memories, of elements of four sizes, one of them empty: more than the buffers a GPU
+/// gives a shader, were each one's own.
+view Many {
+    a: Vec<int>,
+    b: Vec<u8>,
+    c: Vec<f32>,
+    none: Vec<int>,
+    d: Vec<u16>,
+    name: &str,
+    e: Vec<int>,
+}
+
+/// A pixel an element of each of the seven.
+#[kernel]
+fn sevens(p: &Many, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, py| {
+        let k = x + px + py;
+        let b = p.b[k % p.b.len()].to::<int>() ?! "small";
+        let d = p.d[k % p.d.len()].to::<int>() ?! "small";
+        let c = p.name.byte_at(k % p.name.len()).to::<int>() ?! "small";
+        let n = p.a[k % p.a.len()] + b + p.none.len() + d + c + p.e[k % p.e.len()];
+        Rgba8::grey(p.c[k % p.c.len()] * (n % 64).to::<f32>() ?! "small" / 64.0)
+    });
+}
+
 fn chart_of(n: int, gain: f32) -> Chart {
     let mut levels: Vec<f32> = Vec::new();
     let mut order: Vec<int> = Vec::new();
@@ -177,6 +203,19 @@ fn main(gpu: GpuRoot) {
     let word = if same(&a, &a_cpu) { "agree" } else { "differ" };
     let (ra, _, _) = a.summary();
     log.info(fmt"a slice and boxes {word}: {ra}");
+    // More memories than a shader has buffers.
+    let seven = Many { a: [3, 1, 4, 1, 5], b: [9, 2, 6], c: [0.5, 0.25, 1.0, 0.75], none: [], d: [300, 20, 1000], name: "seven: é", e: [7, 11] };
+    let mut e = Image::new(24, 16);
+    let mut e_cpu = Image::new(24, 16);
+    with Gpu = &gpu {
+        gpu::launch(sevens, &seven, &mut e);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(sevens, &seven, &mut e_cpu);
+    }
+    let word = if same(&e, &e_cpu) { "agree" } else { "differ" };
+    let (re, _, _) = e.summary();
+    log.info(fmt"seven memories {word}: {re}");
     // An index past a `Vec`'s end traps its instance: an isolated scope fails with it, where
     // the kernel indexes, naming the tile, on the GPU as on the CPU.
     let heights = Steps { heights: [0.2, 0.4, 0.6, 0.8] };

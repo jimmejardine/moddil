@@ -253,15 +253,10 @@ fn a_kernel_with_arrays_and_slices_lowers_to_valid_wgsl() {
 fn a_kernel_reads_text_its_parameters_from_buffers_and_its_literals_from_its_code() {
     let root = repo().join("crates/moddil/tests/gpu-text");
     let wgsl = wgsl(&root, "banner");
-    // A `&str` of the parameters is a buffer of its own, as a `Vec<u8>` is: two of them.
-    for k in 0..2 {
-        let buffer = format!(
-            "@group(0) @binding({}) \nvar<storage> memory{k}_: array<u32>;",
-            4 + k
-        );
-        assert!(wgsl.contains(&buffer), "{buffer} in {wgsl}");
-    }
-    assert!(!wgsl.contains("memory2_"), "{wgsl}");
+    // A `&str` of the parameters is a memory, as a `Vec<u8>` is: all in one buffer.
+    let buffer = "@group(0) @binding(4) \nvar<storage> memory: array<u32>;";
+    assert!(wgsl.contains(buffer), "{buffer} in {wgsl}");
+    assert!(!wgsl.contains("@binding(5)"), "{wgsl}");
     // The literals' bytes are constants of the kernel's code, one after another in the order
     // they are met, each once (the colon is written three times), in words.
     let bytes = b":bold9630:shadesm\0\0\0";
@@ -318,17 +313,13 @@ fn a_kernel_reads_its_parameters_vecs_from_buffers_of_their_own() {
     let crossing: Vec<usize> = (0..read.len()).filter(|i| read[*i]).collect();
     let expected: Vec<usize> = (8..16).chain(32..40).chain(56..64).chain(72..76).collect();
     assert_eq!((read.len(), crossing), (80, expected));
-    for k in 0..3 {
-        let buffer = format!(
-            "@group(0) @binding({}) \nvar<storage> memory{k}_: array<u32>;",
-            4 + k
-        );
-        assert!(wgsl.contains(&buffer), "{buffer} in {wgsl}");
-    }
+    let buffer = "@group(0) @binding(4) \nvar<storage> memory: array<u32>;";
+    assert!(wgsl.contains(buffer), "{buffer} in {wgsl}");
+    assert!(!wgsl.contains("@binding(5)"), "{wgsl}");
     // A `Vec` and a slice of one are which buffer, where and how long; no longer than the
-    // buffer is.
+    // buffer's first words say it is.
     assert!(wgsl.contains("struct Memory"), "{wgsl}");
-    assert!(wgsl.contains("arrayLength((&memory2_))"), "{wgsl}");
+    assert!(!wgsl.contains("arrayLength((&memory"), "{wgsl}");
     // An element is read by its type's function, from its buffer's words, after its check: a
     // `Vec`'s index reports it where the kernel indexes, so there is a function a place.
     assert!(wgsl.contains("fn memory_2_(buffer"), "{wgsl}");

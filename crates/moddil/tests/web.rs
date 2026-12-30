@@ -571,6 +571,8 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu_page(dom: &str) {
     assert!(dom.contains("a changed vec agrees: 21285"), "{dom}");
     // A slice a view borrows (the middle of a `Vec`) and what `Box`es own cross as `Vec`s do.
     assert!(dom.contains("a slice and boxes agree: 29376"), "{dom}");
+    // More memories than a shader has buffers: they are one after another in one.
+    assert!(dom.contains("seven memories agree: 32944"), "{dom}");
     let tile = "index out of bounds at src/main.moddil:66:21, \
                 in the kernel instance of the tile at (8, 8)";
     assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");

@@ -30,8 +30,8 @@
 //!   the buffer after the host's four. Comparing, and the check of a part of a text, are
 //!   `core::gpu`'s functions for them.
 //! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory, as a `Box`'s is) and
-//!   a slice a view of them borrows crosses as a storage
-//!   buffer of its own, `@binding(4)` on, which the host fills with the memory the program
+//!   a slice a view of them borrows crosses in one storage
+//!   buffer, `@binding(4)`, which the host fills with the memory the program
 //!   gives it beside the parameters ([`memory_slots`] says where they keep it). In the kernel
 //!   it, and a slice of it, is
 //!   which buffer, where it starts and its length (`memory`); an element is read from the
@@ -53,7 +53,7 @@
 //! - **Bindings:** the parameters (`@binding(0)`, words in Moddil's own layout, which the
 //!   generated code reads), the image's pixels (`@binding(1)`, packed RGBA8 row by row), its
 //!   width and height (`@binding(2)`), the trap words (`@binding(3)`), and the parameters'
-//!   `Vec`s' memory, a buffer each (`@binding(4)` on).
+//!   `Vec`s' memory, one after another (`@binding(4)`).
 //!
 //! This file holds the crate's vocabulary and its entry points; the work is a module a concern:
 //!
@@ -197,7 +197,7 @@ pub fn wgsl_sites(
 
 /// Where a value of type `params`, a kernel's parameters, keeps the memory a kernel reads
 /// beside them (`gpu.memory.2`): a [`Slot`] each `Vec`, borrowed slice and `Box` in it, in the
-/// order of the kernel's buffers, `@binding(4)` on. Of any type: one a kernel's parameters
+/// order the kernel's buffer of them holds them in (`@binding(4)`). Of any type: one a kernel's parameters
 /// cannot be has the slots that are found the same way.
 ///
 /// # Errors

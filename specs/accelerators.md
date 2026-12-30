@@ -333,8 +333,9 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
       address, a `Vec`'s capacity, the bytes between fields), so a handler is given no
       address, and the same bytes for the same parameters on every run. A kernel has a
       memory's length from them, and no more than the slice given for it holds.
-    - At most four `Vec`s: with the kernel's own four buffers, the eight storage buffers
-      every WebGPU device gives a shader.
+    - As many `Vec`s as the parameters hold, in one buffer, one after another, its first
+      words saying where each starts: a WebGPU device gives a shader eight storage buffers,
+      and the kernel's own are four.
     - A `Vec` of `Vec`s does not cross: its elements are copied as they are.
     - A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns
       cross the same way: each is a memory beside the parameters.
@@ -354,7 +355,7 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
     text's length and bytes, compares two (`==`, and by order), and takes parts of it
     between its positions, with the CPU's checks.
     - Text is its bytes, so a `&str` of the parameters crosses as a `Vec<u8>` does, a memory
-      beside them and one of the four buffers; a literal's bytes are constants in the
+      beside them; a literal's bytes are constants in the
       kernel's WGSL (an array each thread has, all the kernel's literals one after
       another), so literals take no buffer and the host is told nothing of them.
     - Comparing two texts, the check of a part, and reading a character are functions of

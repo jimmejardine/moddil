@@ -32,20 +32,6 @@ fn reads_rows(p: &Rows, out: &mut Tile) {  //~ E0221
     out.x = p.rows.len();
 }
 
-struct Five {
-    a: Vec<int>,
-    b: Vec<int>,
-    c: Vec<int>,
-    d: Vec<int>,
-    e: Vec<int>,
-}
-
-// A buffer each, and at most four, slices and `Box`es counted.
-#[kernel]
-fn reads_five(p: &Five, out: &mut Tile) {  //~ E0221
-    out.x = p.e.len();
-}
-
 // A `&mut` borrow is a copy written back where it was borrowed (`gpu.kernel.2`), which a
 // kernel must know when it is compiled: not one a function gives back, and not one of a
 // slice, which is itself a copy of its array.

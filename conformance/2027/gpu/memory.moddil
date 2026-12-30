@@ -263,3 +263,38 @@ test "a `Gpu` is given the memory of the parameters' `Vec`s beside their bytes" 
     ;
     elsewhere.len()  // => 1000
 }
+
+// Seven memories, of elements of four sizes, one of them empty: more than the buffers a GPU
+// gives a shader, were each one's own.
+view Many {
+    a: Vec<int>,
+    b: Vec<u8>,
+    c: Vec<f32>,
+    none: Vec<int>,
+    d: Vec<u16>,
+    name: &str,
+    e: Vec<int>,
+}
+
+// A pixel an element of each of the seven.
+#[kernel]
+fn many(p: &Many, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, py| {
+        let k = x + px + py;
+        let b = p.b[k % p.b.len()].to::<int>() ?! "small";
+        let d = p.d[k % p.d.len()].to::<int>() ?! "small";
+        let c = p.name.byte_at(k % p.name.len()).to::<int>() ?! "small";
+        let n = p.a[k % p.a.len()] + b + p.none.len() + d + c + p.e[k % p.e.len()];
+        Rgba8::grey(p.c[k % p.c.len()] * (n % 64).to::<f32>() ?! "small" / 64.0)
+    });
+}
+
+test "a kernel reads as many memories as its parameters hold" {
+    let seven = Many { a: [3, 1, 4, 1, 5], b: [9, 2, 6], c: [0.5, 0.25, 1.0, 0.75], none: [], d: [300, 20, 1000], name: "seven: é", e: [7, 11] };
+    let mut image = Image::new(24, 16);
+    with Gpu = (Simulator {}) {
+        scope(|s| launch_in(s, many, &seven, &mut image));
+    }
+    image.summary().0  // => 32944
+}

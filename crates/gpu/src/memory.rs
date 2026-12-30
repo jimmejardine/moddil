@@ -1,12 +1,13 @@
-//! The CPU's memory a kernel reads (`gpu.memory.1`): each `Vec` in its parameters (a `Buf`, its
-//! memory, as a `Box`'s is) and each slice they borrow is a storage buffer of its own, which the
-//! host fills when the launch starts with the memory it is given beside the parameters' bytes
-//! (`gpu.memory.2`). The kernel only reads it: its parameters are borrowed shared.
+//! The CPU's memory a kernel reads (`gpu.memory.1`): that of each `Vec` in its parameters (a
+//! `Buf`, its memory, as a `Box`'s is) and of each slice they borrow, one after another in one
+//! storage buffer, which the host fills when the launch starts with the memory it is given
+//! beside the parameters' bytes (`gpu.memory.2`): however many there are, the kernel takes one
+//! of the few buffers a GPU gives a shader. The kernel only reads it: its parameters are borrowed shared.
 //!
-//! - **In the kernel** a `Buf`, and a slice of one, is which buffer it is in, where in it the
+//! - **In the kernel** a `Buf`, and a slice of one, is which memory it is of, where in it the
 //!   slice starts, and its length, in elements ([`crate::types::Types::memory`]): no more than
-//!   the buffer holds, whatever the parameters say. An element is read from its buffer's words
-//!   in Moddil's own layout by a function made for its type, which finds the buffer by its
+//!   the host gave, whatever the parameters say. An element is read from the buffer's words in
+//!   Moddil's own layout by a function made for its type, which finds the memory by its
 //!   number.
 //! - **For the program**, each buffer has a [`Slot`]: where in the parameters' bytes its
 //!   memory's address and length are, and its elements' stride ([`crate::memory_slots`]). The
@@ -28,13 +29,9 @@ use crate::types::Types;
 use crate::write::Writer;
 use crate::{Lowering, Offsets, U, bindings};
 
-/// The most `Vec`s, `Box`es and slices a kernel's parameters hold: with the kernel's own four, the storage buffers
-/// every WebGPU device gives a shader (`maxStorageBuffersPerShaderStage`, at least 8).
-const MAX_BUFFERS: usize = 4;
-
-/// The number, as a buffer's, of the kernel's own text: its literals' bytes, which are no
-/// buffer of the host's but constants of the kernel's WGSL (`gpu.text.1`).
-const LITERALS: u32 = MAX_BUFFERS as u32;
+/// The number, as a memory's, of the kernel's own text: its literals' bytes, which are no
+/// memory of the host's but constants of the kernel's WGSL (`gpu.text.1`).
+const LITERALS: u32 = u32::MAX;
 
 /// Where a kernel's parameters say a `Vec`'s memory is, for the program that gives it to the
 /// GPU beside them: bytes of the parameters, in Moddil's own layout.
@@ -48,7 +45,9 @@ pub struct Slot {
     pub stride: u32,
 }
 
-/// The memory a kernel reads: a buffer a `Vec` of its parameters, in the order they are in.
+/// The memory a kernel reads: that of each `Vec` of its parameters, in the order they are in,
+/// one after another in one buffer, each from a whole word on. The buffer's first words say
+/// where: word `k` the byte the `k`th starts at, and the word after the last where it ends.
 #[derive(Default)]
 pub(crate) struct Memory {
     buffers: Vec<Buffer>,
@@ -185,13 +184,12 @@ impl Lowering<'_> {
     pub(crate) fn declare_memory(&mut self, params: &Ty) -> Result<(), String> {
         let mut found = Vec::new();
         find(&self.types, &mut *self.offsets, params, 0, &mut found)?;
-        if found.len() > MAX_BUFFERS {
-            return Err(format!(
-                "more than {MAX_BUFFERS} `Vec`s, `Box`es and slices in a kernel's parameters"
-            ));
+        if found.is_empty() {
+            return Ok(());
         }
-        for (k, (slot, elem)) in found.into_iter().enumerate() {
-            let global = bindings::memory(&mut self.module, &mut self.types, k as u32);
+        // One buffer holds them all, one after another ([`Memory`]).
+        let global = bindings::memory(&mut self.module, &mut self.types);
+        for (slot, elem) in found {
             self.memory.buffers.push(Buffer { slot, global, elem });
         }
         let elems: Vec<Ty> = self.memory.buffers.iter().map(|b| b.elem.clone()).collect();
@@ -298,8 +296,10 @@ impl Lowering<'_> {
         let said = w.word(self.bindings.params, (slot.length / 4) as u32);
         // The buffer's words as elements, rounded down: `words * 4 / stride`, without the
         // product.
-        let p = w.global(global);
-        let words = w.emit(Expression::ArrayLength(p));
+        let (from, to) = (w.word(global, k as u32), w.word(global, k as u32 + 1));
+        let bytes = w.bin(BinaryOperator::Subtract, to, from);
+        let two = w.lit(Literal::U32(2));
+        let words = w.bin(BinaryOperator::ShiftRight, bytes, two);
         let stride = w.lit(Literal::U32(slot.stride.max(1)));
         let four = w.lit(Literal::U32(4));
         let strides = w.bin(BinaryOperator::Divide, words, stride);
@@ -369,7 +369,12 @@ impl Lowering<'_> {
         for (n, &(k, global, stride)) in of.iter().enumerate() {
             let outer = (n + 1 < of.len()).then(|| w.take());
             let stride = w.lit(Literal::U32(stride));
-            let from = w.bin(BinaryOperator::Multiply, index, stride);
+            let mut from = w.bin(BinaryOperator::Multiply, index, stride);
+            // A memory of the parameters starts where the buffer's `k`th word says.
+            if Some(global) != texts {
+                let start = w.word(global, k as u32);
+                from = w.bin(BinaryOperator::Add, start, from);
+            }
             let bytes = Bytes {
                 buffer: global,
                 from: Some(from),
