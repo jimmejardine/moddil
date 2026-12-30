@@ -2701,3 +2701,28 @@ fn main() -> int { mul(1, 2) +% add(1, 2) +% sub(1, 2) +% shl(1, 2) }",
     );
     assert!(left.contains("mul:"), "{left}");
 }
+
+/// A predicate with arithmetic that wraps (`+%`) is not one the pass reads (`crate::marks`):
+/// a sum that wraps is not the sum its facts are of. `i64::MAX` is a `Wrapped`, whose
+/// `self +% 1` is the least `int`, so the index stays checked.
+#[test]
+fn a_predicate_whose_arithmetic_wraps_is_no_fact() {
+    let left = checks_left(
+        "type Wrapped = int where 0 <= self && self +% 1 < 10;
+type Plain = int where 0 <= self && self < 9;
+fn wrapped(a: &[int; 10], n: int) -> int with fail(RefinementError) { let i = Wrapped::new(n)?; a[i] }
+fn plain(a: &[int; 10], n: int) -> int with fail(RefinementError) { let i = Plain::new(n)?; a[i] }
+fn main() -> int { let a = [0; 10]; wrapped(&a, 1) ?! \"\" +% plain(&a, 1) ?! \"\" }",
+    );
+    let of = |name: &str| {
+        let from = left.find(name).expect("the function");
+        let rest = &left[from + name.len()..];
+        rest.lines()
+            .skip(1)
+            .take_while(|l| l.starts_with(' '))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(of("wrapped:").contains("index out of bounds"), "{left}");
+    assert!(!of("plain:").contains("index out of bounds"), "{left}");
+}

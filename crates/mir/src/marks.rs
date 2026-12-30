@@ -42,7 +42,8 @@
 //! - the borrow is gone: the predicate looks through its parameter alone, so what it reads
 //!   is the place (not a place reached through a raw pointer, or one that may move);
 //! - the code put in has no check, no call, no borrow and no write but to its own locals:
-//!   comparisons, `&&`, `||`, and arithmetic that cannot trap. It reads the place as the
+//!   comparisons, `&&`, `||` and the bitwise operators. Not arithmetic: what is left of it
+//!   without a check wraps (`+%`), and the pass's facts are of sums that do not. It reads the place as the
 //!   check that came just before it did, and the predicate is pure (`refine.1`), so it
 //!   gives what that check gave: true.
 //!
@@ -252,9 +253,22 @@ fn plain(body: &Body, region: &Region, before: usize, cond: Local) -> bool {
                 let writes = !to.is_indirect() && (own(to.local) || *to == Place::local(cond));
                 let value = match r {
                     Rvalue::Use(a) | Rvalue::Unary(_, a) => reads(a),
+                    // A comparison, or `&`, `|` or `^`. Not arithmetic: what is left of it
+                    // here is unchecked, so it wraps (`+%`), and a sum that wraps is not the
+                    // sum the pass's facts are of.
                     Rvalue::Binary(op, a, b) => {
-                        !matches!(op, BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
-                            && reads(a)
+                        matches!(
+                            op,
+                            BinOp::Eq
+                                | BinOp::Ne
+                                | BinOp::Lt
+                                | BinOp::Le
+                                | BinOp::Gt
+                                | BinOp::Ge
+                                | BinOp::BitAnd
+                                | BinOp::BitOr
+                                | BinOp::BitXor
+                        ) && reads(a)
                             && reads(b)
                     }
                     _ => false,

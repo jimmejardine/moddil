@@ -405,11 +405,12 @@ by a `NonZero`, the sum of two `Percent`s.
 - **What becomes of it in an instance.** The predicate's body is put in the call's place
   like any small body. The mark is kept for the pass only if the borrow is then gone (the
   predicate reads the place itself) and the code put in is plain: assignments to its own
-  locals of comparisons, `&&`, `||` and arithmetic that cannot trap, with no `Assert`, no
-  call, no borrow, no division and no shift. Such code reads the place as the check before
+  locals of comparisons, `&&`, `||` and the bitwise operators, with no `Assert`, no call,
+  no borrow and no arithmetic (what is left of it without a check wraps, `+%`, and the
+  pass's facts are of sums that do not). Such code reads the place as the check before
   it did, so it gives what that check gave, and running it or not is the same. Any other
   mark is taken out before the pass with its call: a predicate that calls a function
-  (`self.len() <= 4`, a `const fn`), does checked arithmetic or divides is no fact, and is
+  (`self.len() <= 4`, a `const fn`), does arithmetic, checked or wrapping, is no fact, and is
   never run a second time. So is every mark of a body put into its caller, and of a body
   compiled for a GPU.
 - **What the pass does with one:** the condition is a fact where the mark is, as a branch's
