@@ -8,7 +8,7 @@
 //! `#[no_alloc]` function (`alloc.none.1`: E0614), and, where the manifest has
 //! `alloc = "checked"`, with a form that traps (`alloc.checked.1`: E0615).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use moddil_mir::TrapClass;
 use moddil_sema::hir::{ExprId, ExprKind, TagText};
@@ -126,6 +126,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     }
     out.extend(check_instances(db, program, &generic, &mut sizes));
     out.extend(check_allocation(db, program));
+    out.extend(check_predicates(db, program));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
 }
@@ -365,7 +366,7 @@ fn value_types(db: &dyn Db, program: Program, owner: Owner<'_>) -> Vec<(TextRang
 /// if there is one.
 struct Sizes<'a> {
     layouts: std::cell::RefCell<moddil_layout::Layouts<'a>>,
-    known: std::collections::HashMap<Ty, Option<String>>,
+    known: HashMap<Ty, Option<String>>,
 }
 
 impl<'a> Sizes<'a> {
@@ -377,7 +378,7 @@ impl<'a> Sizes<'a> {
         };
         Sizes {
             layouts: std::cell::RefCell::new(moddil_layout::Layouts::new(items, word)),
-            known: std::collections::HashMap::new(),
+            known: HashMap::new(),
         }
     }
 
@@ -525,6 +526,104 @@ fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
         })
         .map(|item| moddil_mir::Instance::new(item, Vec::new()))
         .collect()
+}
+
+/// The refinements whose predicate is not a matter of the value alone (`refine.pure.1`: E1102,
+/// at the refinement). A predicate, in each instance of it the program reaches, calls nothing
+/// that reads the clock, the OS, a task or a channel, a cell, an `Rc`'s counts, whether a
+/// `Weak`'s value is still there, or how much storage a buffer has ([`moddil_mir::observes`],
+/// [`moddil_mir::observer`]), itself or through what it calls: what a trait's method does for
+/// the type a use gives the refinement counts, as that type's impl has it. A program of more
+/// instances than are walked is not checked here: its consts' check says so (E1004).
+fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    // Each predicate's functions, and the refinement they are of.
+    let mut of: HashMap<u32, usize> = HashMap::new();
+    let mut generic = false;
+    for (t, def) in items.types.iter().enumerate() {
+        let Some(r) = &def.refinement else { continue };
+        if !items.fns[r.holds as usize].src.is_file() {
+            continue;
+        }
+        generic = generic || !def.params.is_empty();
+        for f in [Some(r.holds), Some(r.check), r.holds_ref]
+            .into_iter()
+            .flatten()
+        {
+            of.insert(f, t);
+        }
+    }
+    if of.is_empty() {
+        return Vec::new();
+    }
+    // A refinement with no parameters has one instance; one with parameters has those the
+    // program's code reaches.
+    let mut roots: Vec<moddil_mir::Instance> = (of.iter())
+        .filter(|(_, t)| items.types[**t].params.is_empty())
+        .map(|(f, _)| moddil_mir::Instance::new(Item::Fn(*f), Vec::new()))
+        .collect();
+    roots.sort_by_key(|r| match r.item {
+        Item::Fn(f) => f,
+        _ => 0,
+    });
+    if generic {
+        roots.extend(written(db, program));
+    }
+    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
+    let Some(graph) = moddil_mir::call_graph(&mono, &roots, CAP) else {
+        return Vec::new();
+    };
+    let way = graph.observing();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for i in 0..graph.instances.len() {
+        let moddil_mir::Code::Item(instance) = graph.instances.code(i) else {
+            continue;
+        };
+        let Item::Fn(f) = instance.item.owner() else {
+            continue;
+        };
+        let (Some(&t), Some(_)) = (of.get(&f), way[i]) else {
+            continue;
+        };
+        if !seen.insert((t, instance.targs.clone())) {
+            continue;
+        }
+        let shown = |step: &str| match step.split_once(' ') {
+            Some(("an" | "the", _)) => step.to_string(),
+            _ => format!("`{step}`"),
+        };
+        let steps = graph.observed(&way, i);
+        let mut path = String::new();
+        for (k, step) in steps.iter().enumerate() {
+            if k == 5 && steps.len() > 6 {
+                path.push_str(" → …");
+                break;
+            }
+            if k > 0 {
+                path.push_str(" → ");
+            }
+            path.push_str(&shown(step));
+        }
+        let name = if instance.targs.is_empty() {
+            items.types[t].name.clone()
+        } else {
+            let args: Vec<String> = instance.targs.iter().map(|a| a.to_string()).collect();
+            format!("{}<{}>", items.types[t].name, args.join(", "))
+        };
+        let d = Diagnostic::error(
+            Code::E1102,
+            items.types[t].name_range,
+            format!(
+                "the predicate of `{name}` is not a matter of the value alone: {path} gives \
+                 what can differ for the same value (the time, a count of owners, a buffer's \
+                 capacity, what a cell or a channel holds), so a value that passed could \
+                 stop meeting it with no change made to it"
+            ),
+        );
+        out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
+    }
+    out
 }
 
 /// Where the program's code asks for storage and may not. A `#[no_alloc]` function, in each

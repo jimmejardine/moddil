@@ -5,8 +5,11 @@
 //! `inline for f in fields(t)` is written once for each of the struct's fields, and for an enum
 //! `inline for v in variants(t)` once for each variant. The attribute `#[serde(…)]` on a type,
 //! a field or a variant says how it is written (`comptime.derive.reads.1`). Decoding is
-//! validation: a refined field's value is made with its refinement's `new`, and a value that
-//! breaks the refinement is a `DecodeError`, like any other bad input.
+//! validation: a refined value read from the text is made with its refinement's `new`, a field
+//! or an element, a map's value or the whole text, and one that breaks the refinement is a
+//! `DecodeError`, like any other bad input. A refined field the text leaves out (`#[default]`,
+//! `#[serde(skip)]`) is its type's default, which is not read: one that breaks the refinement
+//! traps, as `Default::default()` of the type does anywhere (`refine.base.2`).
 
 use core::collections::HashMap;
 use mod::json::{Decoder, Encoder};
@@ -492,6 +495,18 @@ impl Deserialize for bool {
     }
 }
 
+/// A refined value as its base's is read, then made with the refinement's `new`: one that
+/// breaks the predicate is a `DecodeError`, wherever the type is (a field, an element, a
+/// map's value, or the whole text).
+impl<T: Refined> Deserialize for T where T::Base: Deserialize, {
+    fn deserialize(d: Decoder) -> T with fail(DecodeError) {
+        let base: T::Base = Deserialize::deserialize(d)?;
+        try { T::refine(base)? } catch {
+            e => fail(DecodeError::broken(e)),
+        }
+    }
+}
+
 /// `None` as `null`, and `Some(x)` as `x`.
 impl<T: Serialize> Serialize for Option<T> {
     fn serialize(&self, out: &mut Encoder) {
@@ -606,6 +621,11 @@ impl DecodeError {
     /// Field `field`'s value, which breaks its refinement.
     pub fn refused(field: &str, e: RefinementError) -> DecodeError {
         DecodeError { reason: fmt"`{field}`: {e.value} is not a {e.ty} ({e.clause})" }
+    }
+
+    /// A value that breaks its refinement, where no field names it.
+    pub fn broken(e: RefinementError) -> DecodeError {
+        DecodeError { reason: fmt"{e.value} is not a {e.ty} ({e.clause})" }
     }
 
     /// Why.

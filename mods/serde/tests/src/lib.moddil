@@ -1,6 +1,7 @@
 // serde's own tests: JSON, and `Serialize` and `Deserialize` derived with their templates.
 // They are a project of their own so that the programs using the stub mod do not run them.
 
+use core::collections::HashMap;
 use serde::{Deserialize, Serialize, json};
 
 test "values are encoded and decoded" {
@@ -62,6 +63,54 @@ test "a refined field that breaks its refinement is refused" {
         p.n
     };
     assert(r.is_err());
+}
+
+/// More than nothing.
+type Pos = int where self > 0;
+
+/// At least one.
+type Some1<T> = Vec<T> where self.len() > 0;
+
+#[derive(Serialize, Deserialize)]
+struct Held {
+    all: Vec<Pos>,
+    one: Option<Pos>,
+    by_name: HashMap<String, Pos>,
+    some: Some1<int>,
+}
+
+/// Why `text` is not a `Held`, or nothing if it is one.
+fn why_not(text: &str) -> String {
+    let r = try {
+        let h: Held = json::decode(text)?;
+        h.some.len()
+    };
+    match r {
+        Ok(_)  => String::new(),
+        Err(e) => e.reason().to_string(),
+    }
+}
+
+test "a refined value that breaks its refinement is refused wherever it is read" {
+    assert(why_not(r#"{"all": [1], "one": 2, "by_name": {"a": 3}, "some": [0]}"#).is_empty());
+    // An element, an `Option`'s value, a map's value, and a generic refinement.
+    assert(why_not(r#"{"all": [1, 0], "one": 2, "by_name": {}, "some": [0]}"#).contains("Pos"));
+    assert(why_not(r#"{"all": [], "one": -2, "by_name": {}, "some": [0]}"#).contains("Pos"));
+    assert(why_not(r#"{"all": [], "one": null, "by_name": {"a": 0}, "some": [0]}"#).contains("Pos"));
+    assert(why_not(r#"{"all": [], "one": null, "by_name": {}, "some": []}"#).contains("some"));
+    // The whole text.
+    let r = try {
+        let p: Pos = json::decode("0")?;
+        p
+    };
+    assert(r.is_err());
+    let r = try {
+        let all: Vec<Short> = json::decode(r#"["abc", "abcd"]"#)?;
+        all.len()
+    };
+    assert(r.is_err());
+    let all: Vec<Pos> = json::decode("[1, 2]")?;
+    assert(all.len() == 2);
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]

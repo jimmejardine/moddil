@@ -360,6 +360,9 @@ pub struct CallGraph {
     pub calls: Vec<CallEdge>,
     /// The places storage is asked for.
     pub sites: Vec<AllocSite>,
+    /// The places that ask what is no matter of the values they are given ([`observes`]):
+    /// each as a place storage is asked for is, `traps` unset.
+    pub observes: Vec<AllocSite>,
 }
 
 /// How an instance comes to ask for storage: the place it does ([`CallGraph::sites`]'s
@@ -376,13 +379,29 @@ impl CallGraph {
     /// For each instance, how it may ask for storage, by the fewest calls, or `None` if it
     /// cannot: with `traps`, only by a form that traps where there is no room.
     pub fn allocating(&self, traps: bool) -> Vec<Option<Way>> {
+        self.leading(&self.sites, traps)
+    }
+
+    /// For each instance, how it may come to ask what is no matter of the values it is given
+    /// ([`CallGraph::observes`]), by the fewest calls, or `None` if it cannot.
+    pub fn observing(&self) -> Vec<Option<Way>> {
+        self.leading(&self.observes, false)
+    }
+
+    /// The names of the calls from the instance at `from` to one of [`CallGraph::observes`],
+    /// as `way` ([`CallGraph::observing`]) leads.
+    pub fn observed(&self, way: &[Option<Way>], from: usize) -> Vec<&str> {
+        self.path_to(&self.observes, way, from)
+    }
+
+    fn leading(&self, sites: &[AllocSite], traps: bool) -> Vec<Option<Way>> {
         let mut way: Vec<Option<Way>> = vec![None; self.instances.len()];
         let mut callers: Vec<Vec<usize>> = vec![Vec::new(); self.instances.len()];
         for (e, edge) in self.calls.iter().enumerate() {
             callers[edge.to].push(e);
         }
         let mut queue = std::collections::VecDeque::new();
-        for (s, site) in self.sites.iter().enumerate() {
+        for (s, site) in sites.iter().enumerate() {
             if (site.traps || !traps) && way[site.at].is_none() {
                 way[site.at] = Some(Way::Site(s));
                 queue.push_back(site.at);
@@ -403,12 +422,21 @@ impl CallGraph {
     /// The names of the calls from the instance at `from` to where storage is asked for, as
     /// `way` ([`CallGraph::allocating`]) leads: empty if it does not.
     pub fn path(&self, way: &[Option<Way>], from: usize) -> Vec<&str> {
+        self.path_to(&self.sites, way, from)
+    }
+
+    fn path_to<'a>(
+        &'a self,
+        sites: &'a [AllocSite],
+        way: &[Option<Way>],
+        from: usize,
+    ) -> Vec<&'a str> {
         let mut out = Vec::new();
         let mut at = from;
         while let Some(w) = way[at] {
             match w {
                 Way::Site(s) => {
-                    out.push(self.sites[s].name.as_str());
+                    out.push(sites[s].name.as_str());
                     break;
                 }
                 Way::Call(e) => {
@@ -460,7 +488,52 @@ pub fn call_graph(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Cal
         instances: c.out.instances,
         calls: g.calls,
         sites: g.sites,
+        observes: g.observes,
     })
+}
+
+/// Whether what intrinsic `which` gives is no matter of the values it is given alone, so a
+/// refinement's predicate may not ask it (`refine.pure.1`): the clock, the OS, a GPU, the
+/// scheduler's tasks and channels, and how much storage a buffer has, which a copy of it need
+/// not have. What an allocator, a `catch` or a task's own bookkeeping asks is not such: code
+/// that allocates, or counts an `Rc`'s owners to share it, gives the same values.
+pub fn observes(which: Intrinsic) -> bool {
+    match which {
+        Intrinsic::Runtime(RuntimeOp::Os(_) | RuntimeOp::Gpu(_))
+        | Intrinsic::Buf(BufOp::Capacity) => true,
+        Intrinsic::Runtime(RuntimeOp::Task(op)) => !matches!(
+            op,
+            TaskOp::InstallRuntime
+                | TaskOp::Parallel
+                | TaskOp::HashSeed
+                | TaskOp::TaskId
+                | TaskOp::DropIn
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the prelude's or `core`'s function `f` gives what is no matter of the values it is
+/// given alone (`refine.pure.1`): how many owners or weak handles an `Rc`'s value has, whether
+/// a `Weak`'s value is still there, and the way into a cell, which is changed through a shared
+/// borrow.
+pub fn observer(items: &ItemTree, f: u32) -> bool {
+    let sig = &items.fns[f as usize];
+    let Container::Impl(k) = sig.container else {
+        return false;
+    };
+    let of = &items.impls[k as usize];
+    if of.trait_ref.is_some() {
+        return false;
+    }
+    let Some(a) = of.self_ty.adt() else {
+        return false;
+    };
+    let name = sig.name.as_str();
+    (items.lang(Lang::Rc) == Some(a) && matches!(name, "strong_count" | "weak_count"))
+        || (items.lang(Lang::Weak) == Some(a) && name == "upgrade")
+        || (items.core_item("cell", "UnsafeCell") == Some(moddil_sema::Def::Adt(a))
+            && name == "get")
 }
 
 /// A vtable walked: of `ty`, for `trait_` with its arguments, and the instance each slot
@@ -488,6 +561,7 @@ struct Graph {
     at: (TextRange, String),
     calls: Vec<CallEdge>,
     sites: Vec<AllocSite>,
+    observes: Vec<AllocSite>,
     unknown: Vec<(usize, TextRange, String, Unknown)>,
     tables: Vec<Table>,
     /// The functions named and not called.
@@ -619,6 +693,13 @@ impl Collector<'_, '_> {
 
     /// `code`, which the code walked calls: a function, or a type's glue.
     fn called(&mut self, code: &Code) {
+        if let Code::Item(Instance {
+            item: Item::Fn(f), ..
+        }) = code
+            && observer(self.mono.items(), *f)
+        {
+            self.observes();
+        }
         let to = self.held(code);
         if let Some(g) = &mut self.graph
             && let Some(from) = g.from
@@ -671,6 +752,20 @@ impl Collector<'_, '_> {
                 let by = "an allocator the program installs".to_string();
                 g.unknown.push((at, g.at.0, by, method));
             }
+        }
+    }
+
+    /// The code walked asks what is no matter of the values it is given ([`observes`]).
+    fn observes(&mut self) {
+        if let Some(g) = &mut self.graph
+            && let Some(at) = g.from
+        {
+            g.observes.push(AllocSite {
+                at,
+                range: g.at.0,
+                name: g.at.1.clone(),
+                traps: false,
+            });
         }
     }
 
@@ -967,6 +1062,11 @@ impl Collector<'_, '_> {
 
     /// What call `what` may run.
     fn call(&mut self, what: &Call) {
+        match what {
+            Call::Foreign(_) => self.observes(),
+            Call::Intrinsic(which, _) if observes(*which) => self.observes(),
+            _ => {}
+        }
         match what {
             Call::Direct(i, Some(does))
                 if self.lowering.is_some_and(|l| l.inlines(*does, &i.targs)) => {}

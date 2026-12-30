@@ -10,7 +10,20 @@ a validated newtype ([`specs/correctness.md`: Validated newtypes](../../specs/co
 functions (E1001). The base may itself be a refinement (`type Big = Pos where self > 1;`, for
 `type Pos = int where self > 0;`): a `Big` is a `Pos` for which `p` holds too, and wherever
 this chapter speaks of a refinement's base, a `Big`'s is `Pos` and, as `Pos` is used, `int`.
-The base holds nothing that changes without the value being changed (**refine.shared.1**).
+The base holds nothing that changes without the value being changed (**refine.shared.1**), and
+`p` is a matter of the value alone (**refine.pure.1**).
+
+**refine.pure.1** A predicate gives the same answer for the same value, whenever and wherever
+it is asked: it is pure as a contract is (**contract.2**, E1102), and nothing it calls, in any
+depth, gives what can differ for the same value (E1102, at the refinement, naming the calls
+that lead there): the time (`elapsed()`), what the OS, a GPU, a task or a channel gives, how
+many owners or weak handles an `Rc`'s value has (`Rc::strong_count`, `Rc::weak_count`), whether
+a `Weak`'s value is still there (`upgrade`), what a cell holds (`UnsafeCell::get`, and so a
+lock), how much storage a buffer has (`capacity()`, which a clone need not keep), or a C
+function. A method of a trait called through a bound (`type AllGood<T: Chk> = Vec<T> where
+self[0].good();`) is the impl's of each type the refinement is used with, wherever the program's
+code reaches it, generic code included: `AllGood<Clock>` is refused where `Clock`'s `good` reads
+the time. A predicate may trap (an overflow, an index out of bounds), as any code may.
 
 **type.alias.generic.1** An alias may be generic, `type Pairs<T> = Vec<(T, T)>;`: each use gives
 its parameters arguments (E0404 for another number), `Pairs<int>` being `Vec<(int, int)>`, or
@@ -196,7 +209,9 @@ through a `&mut` borrow of the one `Rc` there is of it. A generic refinement is 
 its arguments are types, for each parameter with a bound (`type AllAlive<T: Alive> = Vec<T>
 where …;` with a `Weak<int>` is E1105 where it is used); a parameter with no bound is one whose
 values `p` cannot read. Generic code that makes a generic refinement of its own type parameter
-is not asked again for the types it is called with.
+is not asked this again for the types it is called with: what its predicate can then read of
+such a part, it reads through a bound's method, which **refine.pure.1** refuses for each type
+the program's code reaches it with.
 
 **refine.trait.1** Every refinement implements the prelude's trait `Refined`, built in: its
 `Base` is the refinement's base, and `refine(v)` is its `new(v)`. So generic code makes a value of

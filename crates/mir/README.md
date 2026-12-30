@@ -25,8 +25,18 @@ moves out is moved into a local of its own then, and each element from there int
 their scope, and locals end with `StorageDead`. The `borrowck(owner)` query checks ownership on
 it: moves (maybe-moved places), loans (which locals hold which borrows, and which locals are live)
 and their conflicts, borrows outliving their locals or temporaries, returned borrows, and moves out
-of values with destructors. `diagnostics(file)`
-combines it with the front end's.
+of values with destructors. A borrow written through what reaches a place (a borrow, a field, an
+element, a closure's capture) is held by each place that reaches it, and a call may keep what
+its arguments borrow in what another argument reaches (`view.borrow.2`): by the types the
+function declares, and for a type it does not know by which of its type parameters reach which
+(`ownership/carried.rs`, with each closure's summary: whether its body gives back, or keeps,
+what it is given). A parameter's borrows arrive as loans of what the caller passed and of what
+that holds, so a body keeps or gives back what it is lent only where its callers see it.
+`diagnostics(file)` combines it with the front end's.
+
+`call_graph(program)` also says which instances reach what can differ for the same value (the
+time, a count of owners, a buffer's capacity, a cell, a C function: `observes`, `observer`), which
+the interpreter's checks ask of each refinement's predicate (`refine.pure.1`, E1102).
 
 - **Checks:** `+`, `-`, `*`, `/`, negation and shifts are preceded by an `Overflows` test and an
   `Assert` with the `overflow` trap class; `/` and `%` by a zero test with `division by zero`.

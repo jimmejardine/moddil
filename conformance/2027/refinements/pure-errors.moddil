@@ -1,0 +1,61 @@
+// covers: refine.pure.1
+//
+// A predicate gives the same answer for the same value: nothing it calls, in any depth, gives
+// what can differ for it.
+
+// How much storage a buffer has, which a clone need not keep.
+type Roomy = Vec<int> where self.capacity() >= 8;  //~ E1102
+
+// How many owners an `Rc`'s value has, or weak handles.
+type Alone = Vec<Rc<int>> where Rc::strong_count(&self[0]) == 1;  //~ E1102
+
+type Unwatched = Vec<Rc<int>> where Rc::weak_count(&self[0]) == 0;  //~ E1102
+
+// The time.
+type Early = int where elapsed().nanos() == 0;  //~ E1102
+
+// A method of a trait called through a bound is the impl's, of each type it is used with.
+trait Chk: Debug {
+    fn good(&self) -> bool;
+}
+
+#[derive(Debug)]
+struct Clock;
+
+impl Chk for Clock {
+    fn good(&self) -> bool {
+        elapsed().nanos() == 0
+    }
+}
+
+impl Chk for int {
+    fn good(&self) -> bool {
+        *self > 0
+    }
+}
+
+type AllGood<T: Chk> = Vec<T> where self.len() > 0 && self[0].good();  //~ E1102
+
+fn made_in_generic_code<T: Chk>(v: Vec<T>) -> bool {
+    try {
+        let all = AllGood::<T>::new(v)?;
+        all.len() > 0
+    } catch {
+        _ => false,
+    }
+}
+
+fn uses() -> bool with fail(RefinementError) {
+    let a = Roomy::new(Vec::with_capacity(16))?;
+    let b = Alone::new([5.to_rc()])?;
+    let c = Unwatched::new([5.to_rc()])?;
+    let e = Early::new(1)?;
+    // `int`'s `good` reads the value alone; `Clock`'s reads the time.
+    let f = made_in_generic_code([1, 2]);
+    let g = made_in_generic_code([Clock]);
+    f && g
+}
+
+test "the refinements are used" {
+    uses() ?! "made"
+}

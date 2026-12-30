@@ -1,0 +1,72 @@
+// covers: refine.pure.1
+//
+// A predicate that reads the value alone: through a function, a bound's method, and a method
+// of the value's own.
+
+trait Chk: Debug {
+    fn good(&self) -> bool;
+}
+
+impl Chk for int {
+    fn good(&self) -> bool {
+        *self > 0
+    }
+}
+
+trait Sums {
+    fn sums_to(&self, n: int) -> bool;
+}
+
+impl Sums for Vec<int> {
+    fn sums_to(&self, n: int) -> bool {
+        let mut total = 0;
+        for x in self.iter() {
+            total += *x;
+        }
+        total == n
+    }
+}
+
+type AllGood<T: Chk> = Vec<T> where self.len() > 0 && self[0].good();
+type Six = Vec<int> where self.sums_to(6);
+type Short = String where self.len() < 8;
+
+fn made_in_generic_code<T: Chk>(v: Vec<T>) -> bool {
+    try {
+        let all = AllGood::<T>::new(v)?;
+        all.len() > 0
+    } catch {
+        _ => false,
+    }
+}
+
+test "a predicate that reads the value alone" {
+    let a = made_in_generic_code([1, 2]);
+    let b = made_in_generic_code([0, 2]);
+    let six = try {
+        let v = Six::new([1, 2, 3])?;
+        v.len() == 3
+    } catch {
+        _ => false,
+    };
+    let s = Short::new("abc".to_string()) ?! "three bytes";
+    // A clone keeps what the predicate reads, whatever storage it has.
+    let c = s.clone();
+    (a, b, six, c.len())  // => (true, false, true, 3)
+}
+
+// A value of a refined type given to a closure whose parameter's type is inferred.
+fn each<T, F: Fn(&T) -> int>(x: &T, f: F) -> int {
+    f(x)
+}
+
+fn apply<T, F: Fn(T) -> int>(x: T, f: F) -> int {
+    f(x)
+}
+
+test "a closure given a refined value reads it as its base" {
+    let s = Short::new("abcd".to_string()) ?! "four bytes";
+    let n = each(&s, |t| t.len());
+    let m = apply(s, |t| t.len());
+    n + m  // => 8
+}
