@@ -2037,6 +2037,123 @@ fn serde_refuses_attributes_it_cannot_apply() {
     assert!(stderr.contains("moddil: 14 errors"), "{stderr}");
 }
 
+/// What `cli`'s derive refuses (`mods/cli`): a field whose type is no argument's, an
+/// `#[arg(…)]` that cannot apply to what it is on, and a key or a value it does not have, each
+/// once, with no error after it in the impl that is not made.
+#[test]
+fn cli_refuses_fields_it_cannot_take() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-args-refusals"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let mods = repo().join("mods");
+    let mods = mods.display().to_string().replace('\\', "/");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        format!(
+            "[mod]\nname = \"refusals\"\nedition = \"2027\"\n\n[dependencies]\n\
+             cli = {{ path = \"{mods}/cli\" }}\n"
+        ),
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("src/lib.moddil"),
+        include_str!("cli-args/refusals.moddil"),
+    )
+    .expect("written");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("check")
+        .arg(&dir)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    for said in [
+        "[E1013] Error: the field `colour` of `Fields`: its type is no argument's: one is a \
+         `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type \
+         that derives `Cli`",
+        "[E1013] Error: the field `verbose` of `Fields`: a `bool` is a switch",
+        "[E1013] Error: the field `out` of `Fields`: an `Option` has no default",
+        "[E1013] Error: the field `sizes` of `Fields`: a `Vec` has no default",
+        "[E1013] Error: the field `name` of `Fields`: a position has no name",
+        "[E1013] Error: the field `port` of `Fields`: a refinement has no default of its own",
+        "[E1013] Error: the field `action` of `Fields`: `#[arg(command)]` is written alone, on \
+         an `Option` of a type that derives `Cli`",
+        "[E1013] Error: the field `remote` of `Fields`: a field of a type that derives `Cli` \
+         brings that type's arguments",
+        "[E1013] Error: the value of `short` is a character, and this is a string",
+        "[E1013] Error: `#[arg(…)]` has no key `help`",
+        "[E1013] Error: `positional` is a key of `#[arg(…)]` on a field, and this is a variant",
+        "[E1013] Error: the field `0` of `Action`: a variant's positional field is of a type \
+         that derives `Cli`",
+        "[E1013] Error: `Placed`: a struct with positional fields has no names for its arguments",
+    ] {
+        assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
+    }
+    assert!(stderr.contains("moddil: 13 errors"), "{stderr}");
+}
+
+/// A program whose arguments are a struct (`mods/cli`, `Args::parsed`), on every runner: it
+/// runs with them; `--help` writes the help made from the doc comments and exits with 0; and
+/// arguments that are not the struct's write the error and the usage line and exit with
+/// `ExitCode::Usage`, 64.
+#[test]
+fn a_programs_arguments_are_a_struct_everywhere() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-args"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let mods = repo().join("mods");
+    let mods = mods.display().to_string().replace('\\', "/");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        format!(
+            "[mod]\nname = \"greet\"\nedition = \"2027\"\n\n[[exe]]\nname = \"greet\"\n\
+             main = \"src/main.moddil\"\n\n[dependencies]\n\
+             moddil = {{ path = \"{mods}/moddil\" }}\n"
+        ),
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("src/main.moddil"),
+        include_str!("cli-args/main.moddil"),
+    )
+    .expect("written");
+    const HELP: &str = "Usage: greet [OPTIONS] <NAME>\n\nGreets someone.\n\nArguments:\n  \
+        <NAME>  Who to greet.\n\nOptions:\n  -c, --count <COUNT>  How many times. [default: 1]\n      \
+        --loud           Say it loudly.\n  -h, --help           Print this help.\n";
+    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+        let run = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+                .args(how)
+                .arg(&dir)
+                .arg("--")
+                .args(args)
+                .output()
+                .expect("moddil runs");
+            let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+            (out.status.code(), stderr)
+        };
+        let (code, said) = run(&["ada", "-c", "2", "--loud"]);
+        if said.contains("no Node") {
+            eprintln!("skipped {how:?}: {said}");
+            continue;
+        }
+        assert_eq!(
+            (code, said.as_str()),
+            (Some(0), "HELLO, ADA!\nHELLO, ADA!\n"),
+            "{how:?}"
+        );
+        assert_eq!(run(&["--help"]), (Some(0), HELP.to_string()), "{how:?}");
+        assert_eq!(
+            run(&["ada", "--cuont", "2"]),
+            (
+                Some(64),
+                "error: unknown flag `--cuont`: did you mean `--count`?\n\n\
+                 Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
+                    .to_string()
+            ),
+            "{how:?}"
+        );
+    }
+}
+
 /// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
 /// process and in two, the second calling the first over HTTP. The program is `tests/split`.
 #[test]

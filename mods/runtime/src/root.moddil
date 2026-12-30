@@ -3,7 +3,8 @@
 //! mod and those like it may name (`os.cap.1`).
 
 use core::os;
-use mod::io::StdErr;
+use mod::io::{StdErr, Stderr, eprintln};
+use cli::Cli;
 use fs::{Beneath, Fs, FsError, Kind, Metadata, Mode, Narrowed, SeekFrom};
 use net::{Conn, Listener, Net, NetError};
 use rand::Rand;
@@ -88,6 +89,19 @@ impl Args {
         };
         try { T::refine(n)? } catch {
             e => fail(ArgError { name: name.to_string(), why: fmt"{n} breaks `{e.clause}`" }),
+        }
+    }
+
+    /// The command line as a `T`, which derives `Cli` (`moddil/cli`). Where it is not one, the
+    /// error and the usage line are written to standard error and this fails with
+    /// `ExitCode::Usage`; where it asks for help, the help is written there and this fails with
+    /// `ExitCode::Ok`: the code `main` gives back.
+    pub fn parsed<T: Cli>(&self) -> T with err: Stderr, fail(ExitCode) {
+        try { T::parse_or_stop(self.all().as_slice())? } catch {
+            stop => {
+                eprintln(stop.text);
+                fail(stop.code)
+            }
         }
     }
 }

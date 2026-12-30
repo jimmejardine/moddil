@@ -1,0 +1,40 @@
+use cli::Cli;
+
+struct Colour {
+    red: int,
+}
+
+type Port = int where 1 <= self && self <= 65535;
+
+#[derive(Cli)]
+struct Fields {
+    colour: Colour,
+    #[arg(positional)]
+    verbose: bool,
+    #[arg(default = "a")]
+    out: Option<String>,
+    #[arg(default = 1)]
+    sizes: Vec<int>,
+    #[arg(positional, short = 'n')]
+    name: String,
+    #[arg(command)]
+    action: Action,
+    #[arg(short = 'r')]
+    remote: Action,
+    #[arg(short = "c")]
+    count: int,
+    #[arg(help = "no such key")]
+    other: int,
+    #[default]
+    port: Port,
+}
+
+#[derive(Cli)]
+enum Action {
+    Add(int),
+    #[arg(positional)]
+    List,
+}
+
+#[derive(Cli)]
+struct Placed(int);

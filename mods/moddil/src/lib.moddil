@@ -3,6 +3,7 @@
 //! `moddil::runtime`.
 
 pub use alloc;
+pub use cli;
 pub use collections;
 pub use compress;
 pub use image;

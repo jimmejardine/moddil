@@ -1,0 +1,384 @@
+// cli's own tests: `Cli` derived with its template for structs and enums, each kind of field,
+// each error, and the text of help.
+
+use cli::{Arg, Cli, CliError, Parsed, Stop};
+
+/// Greets someone.
+///
+/// Once, or many times.
+#[derive(Cli, Debug, PartialEq)]
+#[arg(name = "greet")]
+struct Greet {
+    /// Who to greet.
+    #[arg(positional)]
+    name: String,
+    /// How many times.
+    #[arg(short = 'c', default = 1)]
+    count: int,
+    /// Say more.
+    ///
+    /// This paragraph is not in help.
+    #[arg(short = 'v')]
+    verbose: bool,
+    /// Where to write,
+    /// if not to the terminal.
+    #[arg(value = "FILE")]
+    out: Option<String>,
+    /// A tag, each time it is given.
+    #[arg(short = 't')]
+    tag: Vec<String>,
+    dry_run: bool,
+}
+
+// A value of a program's own type, read from text.
+#[derive(Debug, PartialEq)]
+enum Level {
+    Low,
+    High,
+}
+
+impl FromStr for Level {
+    fn from_str(s: &str) -> Option<Level> {
+        if s == "low" { Some(Level::Low) } else if s == "high" { Some(Level::High) } else { None }
+    }
+}
+
+type Port = int where 1 <= self && self <= 65535;
+
+/// Each type a value is read as.
+#[derive(Cli, Debug, PartialEq)]
+struct Kinds {
+    /// Must be given.
+    small: i8,
+    #[arg(default = 80)]
+    port: Port,
+    #[arg(default = "1.5")]
+    rate: f64,
+    #[arg(default = "high", name = "lvl")]
+    level: Level,
+    #[arg(default = 'x', short = 'm')]
+    mark: char,
+    #[default]
+    retries: u16,
+    #[default]
+    label: String,
+    colour: Option<bool>,
+    size: Vec<int>,
+}
+
+/// Copies files.
+#[derive(Cli, Debug, PartialEq)]
+struct Copy {
+    /// Where from.
+    #[arg(positional)]
+    source: String,
+    /// Where to.
+    #[arg(positional, default = ".", value = "DEST")]
+    target: String,
+    #[arg(positional)]
+    mode: Option<int>,
+    /// Every other one.
+    #[arg(positional)]
+    rest: Vec<int>,
+    #[arg(short = '1')]
+    once: bool,
+}
+
+/// Keeps notes.
+#[derive(Cli, Debug, PartialEq)]
+#[arg(name = "notes")]
+struct Notes {
+    /// Say more.
+    #[arg(short = 'v')]
+    verbose: bool,
+    action: Action,
+}
+
+#[derive(Cli, Debug, PartialEq)]
+enum Action {
+    /// Adds a note.
+    ///
+    /// It is kept.
+    Add {
+        /// What it says.
+        #[arg(positional)]
+        text: String, #[arg(short = 't')]
+        tag: Vec<String>,
+    },
+    /// Removes one.
+    #[arg(name = "rm")]
+    Remove(Removal),
+    List,
+    /// Notes kept elsewhere.
+    AtRemote { url: String, action: Remote },
+}
+
+/// Which note goes.
+#[derive(Cli, Debug, PartialEq)]
+struct Removal {
+    #[arg(positional)]
+    id: int,
+    force: bool,
+}
+
+#[derive(Cli, Debug, PartialEq)]
+enum Remote {
+    /// Sends them.
+    Push,
+    /// Fetches them.
+    Pull,
+}
+
+/// A subcommand that may be left out, and flags brought by a struct.
+#[derive(Cli, Debug, PartialEq)]
+struct Loose {
+    common: Common,
+    #[arg(command)]
+    remote: Option<Remote>,
+}
+
+#[derive(Cli, Debug, PartialEq)]
+struct Common {
+    /// Say less.
+    #[arg(short = 'q')]
+    quiet: bool,
+    /// A flag named `help` is the command's own.
+    #[arg(short = 'h')]
+    help: Option<int>,
+}
+
+// `text`'s words, as a program's arguments.
+fn args(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c == ' ' {
+            out.push(word.clone());
+            word.clear();
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+// What `text`'s words are as a `T`.
+fn parsed<T: Cli>(text: &str) -> T {
+    match try { T::parse(args(text).as_slice())? } catch {
+        e => unreachable("the arguments are taken"),
+    } {
+        Parsed::Args(value) => value,
+        Parsed::Help(_)     => unreachable("the arguments ask for no help"),
+    }
+}
+
+// Why `text`'s words are not a `T`, as it is shown.
+fn refused<T: Cli>(text: &str) -> String {
+    try {
+        T::parse(args(text).as_slice())?;
+        unreachable("the arguments are refused")
+    } catch {
+        e => e.to_string(),
+    }
+}
+
+// The help `text`'s words ask for.
+fn help_for<T: Cli>(text: &str) -> String {
+    match try { T::parse(args(text).as_slice())? } catch {
+        e => unreachable("the arguments are taken"),
+    } {
+        Parsed::Args(_)    => unreachable("the arguments ask for help"),
+        Parsed::Help(text) => text,
+    }
+}
+
+fn is(s: &String, t: &str) -> bool {
+    let a: &str = s;
+    a == t
+}
+
+// A `Greet` of `name`, `count` times, `verbose` or not, with tags `tag`.
+fn greet_with(name: &str, count: int, verbose: bool, tag: &str) -> Greet {
+    Greet { name: name.to_string(), count, verbose, out: None, tag: args(tag), dry_run: false }
+}
+
+fn greet(name: &str) -> Greet {
+    greet_with(name, 1, false, "")
+}
+
+test "a position, and each flag left out: a default, a switch not set, None, none" {
+    assert(parsed::<Greet>("ada") == greet("ada"));
+}
+
+test "flags by name, with their value next or after `=`, in any order" {
+    let got = parsed::<Greet>("--count 3 --out=a.txt ada --verbose --dry-run");
+    assert(got == Greet { name: "ada".to_string(), count: 3, verbose: true, out: Some("a.txt".to_string()), tag: Vec::new(), dry_run: true });
+    // A value is taken as it is: an empty one, and one that begins with `-`.
+    let got = parsed::<Greet>("ada --out= --count -2");
+    assert(got == Greet { name: "ada".to_string(), count: -2, verbose: false, out: Some(String::new()), tag: Vec::new(), dry_run: false });
+}
+
+test "short flags: alone, together, and with a value next, joined or after `=`" {
+    assert(parsed::<Greet>("-v ada -c 2") == greet_with("ada", 2, true, ""));
+    assert(parsed::<Greet>("-vc2 ada") == greet_with("ada", 2, true, ""));
+    assert(parsed::<Greet>("ada -c=7") == greet_with("ada", 7, false, ""));
+    assert(parsed::<Greet>("ada -vt a") == greet_with("ada", 1, true, "a"));
+}
+
+test "a Vec's flag is given any number of times, in order" {
+    assert(parsed::<Greet>("ada --tag a -t b --tag=c") == greet_with("ada", 1, false, "a b c"));
+}
+
+test "after `--` every argument is a position" {
+    assert(parsed::<Greet>("-v -- --verbose") == greet_with("--verbose", 1, true, ""));
+    assert(is(&refused::<Greet>("-- ada --verbose"), "unexpected argument `--verbose`"));
+}
+
+test "each type read from text, defaults as text and as the type's, and a refinement" {
+    let got = parsed::<Kinds>("--small -128");
+    assert(got == Kinds { small: -128, port: (Port::new(80) ?! "a port"), rate: 1.5, level: Level::High, mark: 'x', retries: 0, label: String::new(), colour: None, size: Vec::new() });
+    let got = parsed::<Kinds>("--small 1 --port 8080 --rate 0.25 --lvl low -m é --retries 3 --label a --colour true --size 1 --size 2");
+    let mut size = Vec::new();
+    size.push(1);
+    size.push(2);
+    assert(got == Kinds { small: 1, port: (Port::new(8080) ?! "a port"), rate: 0.25, level: Level::Low, mark: 'é', retries: 3, label: "a".to_string(), colour: Some(true), size });
+}
+
+test "positions in order: required, with a default, optional, and the rest" {
+    assert(parsed::<Copy>("a") == Copy { source: "a".to_string(), target: ".".to_string(), mode: None, rest: Vec::new(), once: false });
+    let got = parsed::<Copy>("a b 7 -1 8 -9 -- -10");
+    let mut rest = Vec::new();
+    rest.push(8);
+    rest.push(-9);
+    rest.push(-10);
+    // `-1` is the flag the command has; `-9` is a number, as it has no flag `9`.
+    assert(got == Copy { source: "a".to_string(), target: "b".to_string(), mode: Some(7), rest, once: true });
+    // `-` alone is a position.
+    assert(is(&parsed::<Copy>("-").source, "-"));
+}
+
+test "an enum's variant is a subcommand, with its fields as its arguments" {
+    let got = parsed::<Notes>("-v add -t x milk -t y");
+    assert(got == Notes { verbose: true, action: Action::Add { text: "milk".to_string(), tag: args("x y") } });
+    assert(parsed::<Notes>("list") == Notes { verbose: false, action: Action::List });
+    // A variant's positional field brings its type's arguments, under the variant's name.
+    assert(parsed::<Notes>("rm 4 --force") == Notes { verbose: false, action: Action::Remove(Removal { id: 4, force: true }) });
+    // A subcommand of a subcommand.
+    let got = parsed::<Notes>("at-remote --url u pull");
+    assert(got == Notes { verbose: false, action: Action::AtRemote { url: "u".to_string(), action: Remote::Pull } });
+    // An enum alone is a command of subcommands.
+    assert(parsed::<Remote>("push") == Remote::Push);
+}
+
+test "a subcommand that may be left out, and a struct's flags brought by a field" {
+    assert(parsed::<Loose>("") == Loose { common: Common { quiet: false, help: None }, remote: None });
+    assert(parsed::<Loose>("-q -h 3 pull") == Loose { common: Common { quiet: true, help: Some(3) }, remote: Some(Remote::Pull) });
+    assert(parsed::<Loose>("--help 4") == Loose { common: Common { quiet: false, help: Some(4) }, remote: None });
+}
+
+test "each error names the argument" {
+    assert(is(&refused::<Greet>("ada --cuont 3"), "unknown flag `--cuont`: did you mean `--count`?"));
+    assert(is(&refused::<Greet>("ada --hlp"), "unknown flag `--hlp`: did you mean `--help`?"));
+    assert(is(&refused::<Greet>("ada --colour"), "unknown flag `--colour`"));
+    assert(is(&refused::<Greet>("ada -x"), "unknown flag `-x`"));
+    assert(is(&refused::<Greet>("ada --count"), "`--count` needs a value"));
+    assert(is(&refused::<Greet>("ada -vc"), "`--count` needs a value"));
+    assert(is(&refused::<Greet>("ada --verbose=yes"), "`--verbose` takes no value, and is given `yes`"));
+    assert(is(&refused::<Greet>("--count 2"), "`<NAME>` is required"));
+    assert(is(&refused::<Kinds>("--rate 2"), "`--small` is required"));
+    assert(is(&refused::<Greet>("ada --count many"), "`--count`: `many` is no `int`"));
+    assert(is(&refused::<Kinds>("--small 128"), "`--small`: `128` is no `i8`"));
+    assert(is(&refused::<Kinds>("--small 1 --lvl mid"), "`--lvl`: `mid` is no `Level`"));
+    assert(is(&refused::<Kinds>("--small 1 --colour 1"), "`--colour`: `1` is no `bool`"));
+    assert(is(&refused::<Kinds>("--small 1 --size 1 --size x"), "`--size`: `x` is no `int`"));
+    assert(is(&refused::<Copy>("a b c"), "`<MODE>`: `c` is no `int`"));
+    assert(is(&refused::<Kinds>("--small 1 --port 0"), "`--port`: `0` breaks `1 <= self && self <= 65535`"));
+    assert(is(&refused::<Greet>("ada --count 1 -c 2"), "`--count` is given more than once"));
+    assert(is(&refused::<Greet>("ada -vv"), "`--verbose` is given more than once"));
+    assert(is(&refused::<Greet>("ada bob"), "unexpected argument `bob`"));
+    assert(is(&refused::<Notes>("ad x"), "unknown command `ad`: did you mean `add`?"));
+    assert(is(&refused::<Notes>("remove 4"), "unknown command `remove`"));
+    assert(is(&refused::<Notes>("-v"), "a command is required"));
+    assert(is(&refused::<Notes>("at-remote --url u"), "a command is required"));
+    // A subcommand's flags are its own, and so are its command's.
+    assert(is(&refused::<Notes>("add milk -v"), "unknown flag `-v`"));
+    assert(is(&refused::<Notes>("list --tag x"), "unknown flag `--tag`"));
+}
+
+test "an error is a value" {
+    let e = try {
+        Greet::parse(args("ada --cuont 3").as_slice())?;
+        return;
+    } catch {
+        e => e,
+    };
+    assert(e == CliError::UnknownFlag { flag: "--cuont".to_string(), nearest: Some("--count".to_string()) });
+    let e = try {
+        Kinds::parse(args("--small x").as_slice())?;
+        return;
+    } catch {
+        e => e,
+    };
+    assert(e == CliError::Invalid { arg: "--small".to_string(), value: "x".to_string(), wanted: "i8".to_string() });
+}
+
+test "help: the usage line, the doc comment, then positions, flags and commands" {
+    let help = Greet::help();
+    assert(is(&help, "Usage: greet [OPTIONS] <NAME>\n\nGreets someone.\n\nOnce, or many times.\n\nArguments:\n  <NAME>  Who to greet.\n\nOptions:\n  -c, --count <COUNT>  How many times. [default: 1]\n  -v, --verbose        Say more.\n      --out <FILE>     Where to write, if not to the terminal.\n  -t, --tag <TAG>...   A tag, each time it is given.\n      --dry-run\n  -h, --help           Print this help."));
+    assert(is(&help_for::<Greet>("--help"), &help));
+    assert(is(&help_for::<Greet>("-vh"), &help));
+    // It is asked for before anything is missing, and not after `--`.
+    assert(is(&help_for::<Greet>("--count 2 -h"), &help));
+    assert(parsed::<Greet>("-- --help") == greet("--help"));
+    assert(is(&Greet::usage(), "Usage: greet [OPTIONS] <NAME>"));
+}
+
+test "help says what is required, each default, and how each position is given" {
+    assert(is(&Kinds::help(), "Usage: kinds [OPTIONS] --small <SMALL>\n\nEach type a value is read as.\n\nOptions:\n      --small <SMALL>      Must be given. [required]\n      --port <PORT>        [default: 80]\n      --rate <RATE>        [default: 1.5]\n      --lvl <LEVEL>        [default: high]\n  -m, --mark <MARK>        [default: x]\n      --retries <RETRIES>\n      --label <LABEL>\n      --colour <COLOUR>\n      --size <SIZE>...\n  -h, --help               Print this help."));
+    assert(is(&Copy::help(), "Usage: copy [OPTIONS] <SOURCE> [DEST] [MODE] [REST]...\n\nCopies files.\n\nArguments:\n  <SOURCE>   Where from.\n  [DEST]     Where to. [default: .]\n  [MODE]\n  [REST]...  Every other one.\n\nOptions:\n  -1, --once\n  -h, --help  Print this help."));
+}
+
+test "help lists subcommands, and a subcommand's is its own" {
+    assert(is(&Notes::help(), "Usage: notes [OPTIONS] <COMMAND>\n\nKeeps notes.\n\nOptions:\n  -v, --verbose  Say more.\n  -h, --help     Print this help.\n\nCommands:\n  add        Adds a note.\n  rm         Removes one.\n  list\n  at-remote  Notes kept elsewhere."));
+    assert(is(&help_for::<Notes>("add --help"), "Usage: notes add [OPTIONS] <TEXT>\n\nAdds a note.\n\nIt is kept.\n\nArguments:\n  <TEXT>  What it says.\n\nOptions:\n  -t, --tag <TAG>...\n  -h, --help          Print this help."));
+    assert(is(&help_for::<Notes>("-v rm 3 -h"), "Usage: notes rm [OPTIONS] <ID>\n\nRemoves one.\n\nArguments:\n  <ID>\n\nOptions:\n      --force\n  -h, --help   Print this help."));
+    assert(is(&help_for::<Notes>("at-remote pull -h"), "Usage: notes at-remote pull [OPTIONS]\n\nFetches them.\n\nOptions:\n  -h, --help  Print this help."));
+    assert(is(&help_for::<Notes>("at-remote -h"), "Usage: notes at-remote [OPTIONS] --url <URL> <COMMAND>\n\nNotes kept elsewhere.\n\nOptions:\n      --url <URL>  [required]\n  -h, --help       Print this help.\n\nCommands:\n  push  Sends them.\n  pull  Fetches them."));
+    // A command's own `--help` and `-h` are flags like its others.
+    assert(is(&Loose::help(), "Usage: loose [OPTIONS] [COMMAND]\n\nA subcommand that may be left out, and flags brought by a struct.\n\nOptions:\n  -q, --quiet        Say less.\n  -h, --help <HELP>  A flag named `help` is the command's own.\n\nCommands:\n  push  Sends them.\n  pull  Fetches them."));
+}
+
+test "a type's command says what it takes" {
+    let cmd = Greet::command();
+    assert(is(&cmd.name, "greet") && cmd.args.len() == 6 && cmd.commands.is_empty());
+    assert(cmd.args[1] == Arg { field: "count".to_string(), name: "count".to_string(), short: Some('c'), positional: false, switch: false, many: false, required: true, default: Some("1".to_string()), value: "COUNT".to_string(), wanted: "int".to_string(), doc: "How many times.".to_string() });
+    assert(is(&cmd.args[3].wanted, "String") && is(&cmd.args[4].wanted, "String") && cmd.args[4].many);
+    assert(is(&cmd.args[5].name, "dry-run") && cmd.args[5].switch);
+    let notes = Notes::command();
+    assert(notes.command_required && notes.commands.len() == 4);
+    assert(is(&notes.commands[1].name, "rm") && is(&notes.commands[1].doc, "Removes one."));
+}
+
+test "what a program that does not go on says and exits with" {
+    let stop = try {
+        Greet::parse_or_stop(args("ada --count").as_slice())?;
+        return;
+    } catch {
+        s => s,
+    };
+    assert(stop == Stop { text: "error: `--count` needs a value\n\nUsage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.".to_string(), code: ExitCode::Usage });
+    let stop = try {
+        Greet::parse_or_stop(args("-h").as_slice())?;
+        return;
+    } catch {
+        s => s,
+    };
+    assert(stop == Stop { text: Greet::help(), code: ExitCode::Ok });
+    let got = try { Greet::parse_or_stop(args("ada").as_slice())? } catch {
+        _ => return,
+    };
+    assert(got == greet("ada"));
+}

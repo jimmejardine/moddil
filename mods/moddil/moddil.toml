@@ -6,6 +6,7 @@ edition = "2027"
 
 [dependencies]
 alloc = { path = "../alloc" }
+cli = { path = "../cli" }
 collections = { path = "../collections" }
 compress = { path = "../compress" }
 image = { path = "../image" }

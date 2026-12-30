@@ -4,6 +4,7 @@ edition = "2027"
 capabilities = ["os", "runtime"]
 
 [dependencies]
+cli = { path = "../cli" }
 fs = { path = "../fs" }
 net = { path = "../net" }
 rand = { path = "../rand" }

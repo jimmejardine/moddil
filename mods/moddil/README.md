@@ -13,7 +13,7 @@ it moved here beside the mods it re-exports.
 
 | Module | Re-exports |
 |---|---|
-| `root` | `runtime::root`: the root capabilities `Args`, `Env`, `Stdio`, `FsRoot`, `NetRoot`, `Clock`, `Entropy`, and `Port` |
+| `root` | `runtime::root`: the root capabilities `Args` (with `parsed`, the command line as a type that derives `cli::Cli`), `Env`, `Stdio`, `FsRoot`, `NetRoot`, `Clock`, `Entropy`, and `Port` |
 | `io` | `runtime::io`: `Stderr` and `eprintln` |
 | `runtime` | `serve_until_stopped` and `Signal`; `Duration` is the prelude's |
-| `collections`, `sync`, `rand`, `serde`, `net`, `sim` | The mods of the same names |
+| `collections`, `sync`, `rand`, `serde`, `net`, `sim`, `cli` | The mods of the same names |

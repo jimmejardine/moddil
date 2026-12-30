@@ -146,6 +146,7 @@ Legend: G = multiplayer game, H = HFT platform, W = web store, X = Hashiverse.
 | `moddil/storage` | Key-value storage: SQLite, IndexedDB, files | W X |
 | `moddil/audio` | The `Audio` effect: playing and capturing samples, with handlers for CoreAudio, WASAPI, ALSA/PipeWire and Web Audio, and a simulated handler that captures what is played for tests ([Audio](#audio)) | G, Talk |
 | `moddil/reflect` | `#[derive(Reflect)]`: opt-in runtime type information for editors and inspectors ([Runtime type information](#runtime-type-information)) | G |
+| `moddil/cli` | `#[derive(Cli)]`: a program's arguments as a struct, subcommands as an enum, `--help` from the doc comments ([`lifecycle.md`](lifecycle.md)) | G H W X |
 
 ## Distribution and versioning
 

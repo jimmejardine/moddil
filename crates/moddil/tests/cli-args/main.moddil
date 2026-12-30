@@ -1,0 +1,34 @@
+// A program whose arguments are a struct (`moddil/cli`): `Args::parsed` gives it, or says why
+// not on standard error and gives the code to exit with.
+
+use moddil::cli::Cli;
+use moddil::io::{Stderr, eprintln};
+use moddil::root::{Args, Stdio};
+
+/// Greets someone.
+#[derive(Cli)]
+#[arg(name = "greet")]
+struct Greet {
+    /// Who to greet.
+    #[arg(positional)]
+    name: String,
+    /// How many times.
+    #[arg(short = 'c', default = 1)]
+    count: int,
+    /// Say it loudly.
+    loud: bool,
+}
+
+fn main(args: Args, stdio: Stdio) -> ExitCode {
+    with Stderr = stdio.err {
+        let greet: Greet = try { args.parsed()? } catch {
+            code => return code,
+        };
+        let mut i = 0;
+        while i < greet.count {
+            eprintln(if greet.loud { fmt"HELLO, {greet.name.to_uppercase()}!" } else { fmt"hello, {greet.name}" });
+            i += 1;
+        }
+        ExitCode::Ok
+    }
+}

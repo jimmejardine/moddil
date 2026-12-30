@@ -114,6 +114,7 @@ c_projects! {
 
 projects! {
     alloc => "mods/alloc/tests",
+    cli => "mods/cli/tests",
     collections => "mods/collections/tests",
     compress => "mods/compress/tests",
     image => "mods/image/tests",

@@ -1,0 +1,990 @@
+//! A command line's arguments as a value of a type: `#[derive(Cli)]` makes a struct's fields
+//! the program's flags and positions, and an enum's variants its subcommands, by a derive
+//! function here, a template (`comptime.md`: Derives written in Moddil). The type's and its
+//! fields' doc comments are the text of `--help` (`comptime.template.doc.1`).
+//!
+//! A field's type says how it is given:
+//!
+//! - a `bool` is a switch, `--verbose`: true where it is written;
+//! - an `Option<T>` is a flag that may be left out, `--out path` or `--out=path`;
+//! - a `Vec<T>` is a flag that may be given any number of times;
+//! - a type that derives `Cli` brings its own arguments: an enum its subcommands, a struct its
+//!   flags; with `#[arg(command)]`, an `Option` of an enum is a subcommand that may be left out;
+//! - any other type is a flag that must be given, unless it has `#[arg(default = …)]` or is
+//!   marked `#[default]`, which gives its type's default.
+//!
+//! `T` is a type read from text (`FromStr`: `String`, the integers, `f64`, `bool`, `char`, or
+//! a program's own), and a flag that must be given or has a default may be of a refinement of
+//! one. `#[arg(…)]` on a field says more: `positional` (it is the next bare argument, not a
+//! flag), `short = 'v'` (`-v` too), `name = "…"` (the flag's name; a field's is its own with
+//! `-` for `_`), `value = "…"` (what its value is called in help) and `default = …` (a
+//! literal, read as the argument's text is). On a type or a variant, `name = "…"` is the
+//! command's name.
+//!
+//! A command line is read as others are. A flag's value is the argument after it, whatever it
+//! is, or what follows `=`; short flags are written together (`-vq`), the last with its value
+//! (`-n 5`, `-n5`, `-n=5`). A bare argument is the next position, and once there is none left,
+//! a subcommand's name: what follows is the subcommand's. After `--` every argument is a
+//! position. `--help` and `-h`, unless the command has flags of those names, ask for the help
+//! of the command they are written in.
+//!
+//! Nothing here reads the process's arguments, writes or exits: [`Cli::parse`] is given the
+//! arguments and gives a value, the text of the help asked for, or a [`CliError`] that names
+//! the argument. `moddil::root::Args::parsed` is a `main`'s part:
+//!
+//! ```moddil
+//! /// Greets someone.
+//! #[derive(Cli)]
+//! struct Greet {
+//!     /// Who to greet.
+//!     #[arg(positional)]
+//!     name: String,
+//!     /// How many times.
+//!     #[arg(short = 'c', default = 1)]
+//!     count: int,
+//! }
+//!
+//! fn main(args: Args, stdio: Stdio) -> ExitCode {
+//!     with Stderr = stdio.err {
+//!         let greet: Greet = try { args.parsed()? } catch {
+//!             code => return code,
+//!         };
+//!         …
+//!     }
+//! }
+//! ```
+
+/// One argument of a command: a flag, or a position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    /// The field it fills.
+    pub field: String,
+    /// A flag's name, after `--`.
+    pub name: String,
+    /// A flag's short form, after `-`.
+    pub short: Option<char>,
+    /// Whether it is a position: the next bare argument, with no name.
+    pub positional: bool,
+    /// Whether it is a switch: a flag that takes no value.
+    pub switch: bool,
+    /// Whether it may be given more than once.
+    pub many: bool,
+    /// Whether it must be given.
+    pub required: bool,
+    /// The text of its value where it is not given, if it has one.
+    pub default: Option<String>,
+    /// What its value is called in help.
+    pub value: String,
+    /// The type of its value, as an error names it.
+    pub wanted: String,
+    /// Its doc comment.
+    pub doc: String,
+}
+
+impl Arg {
+    /// The argument for the field `field` of type `ty`: a flag that must be given, named as
+    /// the field with `-` for `_`, its value called the field's name in capitals.
+    pub fn new(field: &str, ty: &str, doc: &str) -> Arg {
+        Arg { field: field.to_string(), name: dashed(field), short: None, positional: false, switch: false, many: false, required: true, default: None, value: field.to_uppercase(), wanted: value_type(ty).to_string(), doc: doc.to_string() }
+    }
+
+    /// How an error and a usage line name it: `--name`, or `<VALUE>` for a position.
+    pub fn shown(&self) -> String {
+        if self.positional { fmt"<{self.value}>" } else { fmt"--{self.name}" }
+    }
+}
+
+/// A command: a program, or one of its subcommands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    /// Its name: a program's in its usage line, a subcommand's as it is written.
+    pub name: String,
+    /// Its doc comment.
+    pub doc: String,
+    /// Its flags and positions, in declared order.
+    pub args: Vec<Arg>,
+    /// Its subcommands.
+    pub commands: Vec<Command>,
+    /// Whether one of its subcommands must be given.
+    pub command_required: bool,
+}
+
+impl Command {
+    /// A command with no arguments yet.
+    pub fn new(name: String, doc: &str) -> Command {
+        Command { name, doc: doc.to_string(), args: Vec::new(), commands: Vec::new(), command_required: false }
+    }
+
+    /// Takes `other`'s arguments and subcommands as this command's own, as a field of a type
+    /// that derives `Cli` brings them.
+    pub fn merge(&mut self, other: Command) {
+        if !other.commands.is_empty() {
+            self.command_required = other.command_required;
+        }
+        for a in other.args {
+            self.args.push(a);
+        }
+        for c in other.commands {
+            self.commands.push(c);
+        }
+    }
+
+    /// The usage line of the command written as `path` (`shorty add`): its required flags,
+    /// its positions and whether it takes a subcommand.
+    pub fn usage(&self, path: &str) -> String {
+        let mut out = fmt"Usage: {path} [OPTIONS]";
+        for a in self.args.iter() {
+            if !a.positional && a.required && a.default.is_none() {
+                out.push_str(&fmt" --{a.name} <{a.value}>");
+            }
+        }
+        for a in self.args.iter() {
+            if a.positional {
+                out.push(' ');
+                out.push_str(&place(a));
+            }
+        }
+        if !self.commands.is_empty() {
+            out.push_str(if self.command_required { " <COMMAND>" } else { " [COMMAND]" });
+        }
+        out
+    }
+
+    /// What `--help` shows for the command written as `path`: its usage line, its doc comment,
+    /// then its positions, its flags and its subcommands, each with the first paragraph of its
+    /// doc comment.
+    pub fn help(&self, path: &str) -> String {
+        let mut out = self.usage(path);
+        if !self.doc.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(&self.doc);
+        }
+        let mut places: Vec<(String, String)> = Vec::new();
+        let mut flags: Vec<(String, String)> = Vec::new();
+        let mut help_named = false;
+        let mut h_taken = false;
+        for a in self.args.iter() {
+            if a.positional {
+                places.push((place(a), described(a)));
+                continue;
+            }
+            let name: &str = &a.name;
+            help_named = help_named || name == "help";
+            h_taken = h_taken || a.short == Some('h');
+            let mut left = match a.short {
+                Some(c) => fmt"-{c}, --{a.name}",
+                None    => fmt"    --{a.name}",
+            };
+            if !a.switch {
+                left.push_str(&fmt" <{a.value}>");
+                if a.many {
+                    left.push_str("...");
+                }
+            }
+            flags.push((left, described(a)));
+        }
+        if !help_named {
+            flags.push(((if h_taken { "    --help" } else { "-h, --help" }).to_string(), "Print this help.".to_string()));
+        }
+        let mut commands: Vec<(String, String)> = Vec::new();
+        for c in self.commands.iter() {
+            commands.push((c.name.clone(), summary(&c.doc)));
+        }
+        section(&mut out, "Arguments", &places);
+        section(&mut out, "Options", &flags);
+        section(&mut out, "Commands", &commands);
+        out
+    }
+
+    fn flag(&self, name: &str) -> Option<&Arg> {
+        for a in self.args.iter() {
+            let own: &str = &a.name;
+            if !a.positional && own == name {
+                return Some(a);
+            }
+        }
+        None
+    }
+
+    fn short(&self, c: char) -> Option<&Arg> {
+        for a in self.args.iter() {
+            if !a.positional && a.short == Some(c) {
+                return Some(a);
+            }
+        }
+        None
+    }
+
+    // The position after `skip` others.
+    fn position(&self, skip: int) -> Option<&Arg> {
+        let mut k = 0;
+        for a in self.args.iter() {
+            if a.positional {
+                if k == skip {
+                    return Some(a);
+                }
+                k += 1;
+            }
+        }
+        None
+    }
+
+    fn command(&self, name: &str) -> Option<&Command> {
+        for c in self.commands.iter() {
+            let own: &str = &c.name;
+            if own == name {
+                return Some(c);
+            }
+        }
+        None
+    }
+}
+
+// A position in a usage line and in help: `<FILE>`, `[FILE]` where it may be left out,
+// `[FILE]...` where it may be given many times.
+fn place(a: &Arg) -> String {
+    if a.many { fmt"[{a.value}]..." } else if a.required && a.default.is_none() { fmt"<{a.value}>" } else { fmt"[{a.value}]" }
+}
+
+// What help says of an argument: the first paragraph of its doc comment, its default, and
+// whether a flag must be given.
+fn described(a: &Arg) -> String {
+    let mut out = summary(&a.doc);
+    let more = if let Some(d) = &a.default { fmt"[default: {d}]" } else if a.required && !a.positional { "[required]".to_string() } else { String::new() };
+    if !out.is_empty() && !more.is_empty() {
+        out.push(' ');
+    }
+    out.push_str(&more);
+    out
+}
+
+// The first paragraph of a doc comment, on one line.
+fn summary(doc: &str) -> String {
+    let mut out = String::new();
+    let mut line = String::new();
+    for c in doc.chars() {
+        if c != '\n' {
+            line.push(c);
+        } else if add_line(&mut out, &mut line) {
+            return out;
+        }
+    }
+    add_line(&mut out, &mut line);
+    out
+}
+
+// Adds `line` to the paragraph `out` and empties it; whether it is the blank line after one.
+fn add_line(out: &mut String, line: &mut String) -> bool {
+    if line.trim().is_empty() {
+        line.clear();
+        return !out.is_empty();
+    }
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push_str(line.trim());
+    line.clear();
+    false
+}
+
+// A section of help: its heading, then a row for each of `rows`, the right sides in a column.
+fn section(out: &mut String, heading: &str, rows: &Vec<(String, String)>) {
+    if rows.is_empty() {
+        return;
+    }
+    let mut width = 0;
+    for (left, _) in rows.iter() {
+        let n = left.chars().count();
+        if n > width {
+            width = n;
+        }
+    }
+    out.push_str(&fmt"\n\n{heading}:");
+    for (left, right) in rows.iter() {
+        out.push_str("\n  ");
+        out.push_str(left);
+        if !right.is_empty() {
+            let mut k = left.chars().count();
+            while k < width + 2 {
+                out.push(' ');
+                k += 1;
+            }
+            out.push_str(right);
+        }
+    }
+}
+
+/// `name` with `-` for each `_`, as a field's flag is named.
+pub fn dashed(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        out.push(if c == '_' { '-' } else { c });
+    }
+    out
+}
+
+/// `name`, a type's or a variant's (`AddUser`), as a command is named: `add-user`.
+pub const fn command_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut small = false;
+    for c in name.chars() {
+        if c.is_uppercase() && small {
+            out.push('-');
+        }
+        small = !c.is_uppercase();
+        let one = c.to_string();
+        out.push_str(&one.to_lowercase());
+    }
+    out
+}
+
+// The type of one value of an argument whose field's type is `ty`: `T` of `Option<T>` and
+// `Vec<T>`, or `ty` itself.
+fn value_type(ty: &str) -> &str {
+    let n = ty.len();
+    if ty.starts_with("Option<") && ty.ends_with(">") { ty.bytes_between(7, n - 1) } else if ty.starts_with("Vec<") && ty.ends_with(">") { ty.bytes_between(4, n - 1) } else { ty }
+}
+
+/// Why a command line is not one of its type's, each naming the argument.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CliError {
+    /// A flag the command does not have, and the nearest it has, if one is near.
+    UnknownFlag { flag: String, nearest: Option<String> },
+    /// A flag written last, without the value it takes.
+    MissingValue { arg: String },
+    /// A switch given a value, `--verbose=yes`.
+    UnexpectedValue { arg: String, value: String },
+    /// An argument that must be given, and is not.
+    Missing { arg: String },
+    /// A value that is not one of the argument's type.
+    Invalid { arg: String, value: String, wanted: String },
+    /// A value its type's refinement refuses, and the clause it breaks.
+    Refused { arg: String, value: String, clause: String },
+    /// An argument given more than once that takes one value.
+    Repeated { arg: String },
+    /// A bare argument where the command has no position left for it.
+    Unexpected { value: String },
+    /// A subcommand the command does not have, and the nearest it has, if one is near.
+    UnknownCommand { name: String, nearest: Option<String> },
+    /// No subcommand, where one must be given.
+    MissingCommand,
+}
+
+impl Display for CliError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let text = match self {
+            CliError::UnknownFlag { flag, nearest: Some(n) }    => fmt"unknown flag `{flag}`: did you mean `{n}`?",
+            CliError::UnknownFlag { flag, nearest: None }       => fmt"unknown flag `{flag}`",
+            CliError::MissingValue { arg }                      => fmt"`{arg}` needs a value",
+            CliError::UnexpectedValue { arg, value }            => fmt"`{arg}` takes no value, and is given `{value}`",
+            CliError::Missing { arg }                           => fmt"`{arg}` is required",
+            CliError::Invalid { arg, value, wanted }            => fmt"`{arg}`: `{value}` is no `{wanted}`",
+            CliError::Refused { arg, value, clause }            => fmt"`{arg}`: `{value}` breaks `{clause}`",
+            CliError::Repeated { arg }                          => fmt"`{arg}` is given more than once",
+            CliError::Unexpected { value }                      => fmt"unexpected argument `{value}`",
+            CliError::UnknownCommand { name, nearest: Some(n) } => fmt"unknown command `{name}`: did you mean `{n}`?",
+            CliError::UnknownCommand { name, nearest: None }    => fmt"unknown command `{name}`",
+            CliError::MissingCommand                            => "a command is required".to_string(),
+        };
+        out.write_str(&text);
+    }
+}
+
+/// The values an argument was given, in order: a switch's are empty.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Given {
+    field: String,
+    shown: String,
+    wanted: String,
+    values: Vec<String>,
+}
+
+/// What a command line gives a command: each argument's values as text, and the subcommand
+/// written, if one is. A derived [`Cli::from_found`] takes its fields from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    name: String,
+    given: Vec<Given>,
+    sub: Vec<Found>,
+}
+
+impl Found {
+    fn add(&mut self, arg: &Arg, value: &str) with fail(CliError) {
+        for g in self.given.iter_mut() {
+            if g.field == arg.field {
+                if !arg.many {
+                    fail(CliError::Repeated { arg: arg.shown() });
+                }
+                g.values.push(value.to_string());
+                return;
+            }
+        }
+        let mut values = Vec::new();
+        values.push(value.to_string());
+        self.given.push(Given { field: arg.field.clone(), shown: arg.shown(), wanted: arg.wanted.clone(), values });
+    }
+
+    fn of(&self, field: &str) -> Option<&Given> {
+        for g in self.given.iter() {
+            let own: &str = &g.field;
+            if own == field {
+                return Some(g);
+            }
+        }
+        None
+    }
+
+    /// Whether the argument of the field `field` is given, or has a default.
+    pub fn given(&self, field: &str) -> bool {
+        self.of(field).is_some()
+    }
+
+    /// Whether the switch of the field `field` is written.
+    pub fn switch(&self, field: &str) -> bool {
+        self.given(field)
+    }
+
+    /// The value of the field `field`, if its argument is given or has a default.
+    pub fn optional<T: FromStr>(&self, field: &str) -> Option<T> with fail(CliError) {
+        match self.of(field) {
+            Some(g) => Some(read(g, &g.values[0])?),
+            None    => None,
+        }
+    }
+
+    /// The value of the field `field`, whose argument is required or has a default.
+    pub fn one<T: FromStr>(&self, field: &str) -> T with fail(CliError)
+        requires self.given(field)
+    {
+        let g = self.of(field) ?! "it is given";
+        read(g, &g.values[0])?
+    }
+
+    /// The value of the field `field`, or its type's default if its argument is not given.
+    pub fn or_default<T: FromStr + Default>(&self, field: &str) -> T with fail(CliError) {
+        match self.of(field) {
+            Some(g) => read(g, &g.values[0])?,
+            None    => T::default(),
+        }
+    }
+
+    /// The error for the value of the field `field`, which its refinement refuses with `e`.
+    pub fn refused(&self, field: &str, e: RefinementError) -> CliError
+        requires self.given(field)
+    {
+        let g = self.of(field) ?! "it is given";
+        CliError::Refused { arg: g.shown.clone(), value: g.values[0].clone(), clause: e.clause.to_string() }
+    }
+
+    /// Whether a subcommand is written.
+    pub fn has_command(&self) -> bool {
+        !self.sub.is_empty()
+    }
+
+    /// What the subcommand written was given.
+    pub fn command(&self) -> &Found
+        requires self.has_command()
+    {
+        &self.sub[0]
+    }
+
+    /// The name of the command this was given to.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+// `text` as a value of the argument `g`.
+fn read<T: FromStr>(g: &Given, text: &str) -> T with fail(CliError) {
+    match T::from_str(text) {
+        Some(v) => v,
+        None    => fail(CliError::Invalid { arg: g.shown.clone(), value: text.to_string(), wanted: g.wanted.clone() }),
+    }
+}
+
+/// A field given any number of times: `Vec<T>`.
+pub trait Many {
+    /// Each value of the field `field`, in the order given.
+    fn many(found: &Found, field: &str) -> Self with fail(CliError);
+}
+
+impl<T: FromStr> Many for Vec<T> {
+    fn many(found: &Found, field: &str) -> Vec<T> with fail(CliError) {
+        let mut out = Vec::new();
+        if let Some(g) = found.of(field) {
+            for v in g.values.iter() {
+                out.push(read(g, v)?);
+            }
+        }
+        out
+    }
+}
+
+/// What [`Cli::parse`] gives: the arguments, or the help a `--help` or `-h` asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Parsed<T> {
+    Args(T),
+    Help(String),
+}
+
+// What a command's part of a command line is: what it was given, or help asked for.
+enum Scan {
+    Found(Found),
+    Help(String),
+}
+
+// Reads `args` from `start` on as `cmd`'s, written as `path`.
+fn scan(cmd: &Command, path: &str, args: &[String], start: int) -> Scan with fail(CliError) {
+    let mut found = Found { name: cmd.name.clone(), given: Vec::new(), sub: Vec::new() };
+    // After `--` every argument is bare.
+    let mut bare_only = false;
+    let mut placed = 0;
+    let mut i = start;
+    while i < args.len() {
+        let a: &str = &args[i];
+        i += 1;
+        if !bare_only && a == "--" {
+            bare_only = true;
+        } else if !bare_only && a.starts_with("--") {
+            let body = a.bytes_between(2, a.len());
+            let (name, value) = match body.split_once("=") {
+                Some((n, v)) => (n, Some(v)),
+                None         => (body, None),
+            };
+            let Some(arg) = cmd.flag(name) else {
+                if name == "help" {
+                    return Scan::Help(cmd.help(path));
+                }
+                fail(CliError::UnknownFlag { flag: fmt"--{name}", nearest: nearest_flag(cmd, name) });
+            };
+            if arg.switch {
+                if let Some(v) = value {
+                    fail(CliError::UnexpectedValue { arg: arg.shown(), value: v.to_string() });
+                }
+                found.add(arg, "")?;
+            } else if let Some(v) = value {
+                found.add(arg, v)?;
+            } else {
+                if i == args.len() {
+                    fail(CliError::MissingValue { arg: arg.shown() });
+                }
+                found.add(arg, &args[i])?;
+                i += 1;
+            }
+        } else if !bare_only && is_short(cmd, a) {
+            // `-v`, `-vq`, `-n 5`, `-n5`, `-n=5`: each letter a flag, until one takes a value.
+            let mut at = 1;
+            while at < a.len() {
+                let c = a.char_at_byte(at) ?! "a character starts at each character's end";
+                at += c.len_utf8();
+                let Some(arg) = cmd.short(c) else {
+                    if c == 'h' {
+                        return Scan::Help(cmd.help(path));
+                    }
+                    fail(CliError::UnknownFlag { flag: fmt"-{c}", nearest: None });
+                };
+                if arg.switch {
+                    found.add(arg, "")?;
+                } else if at < a.len() {
+                    let rest = a.bytes_between(at, a.len());
+                    found.add(arg, if rest.starts_with("=") { rest.bytes_between(1, rest.len()) } else { rest })?;
+                    at = a.len();
+                } else {
+                    if i == args.len() {
+                        fail(CliError::MissingValue { arg: arg.shown() });
+                    }
+                    found.add(arg, &args[i])?;
+                    i += 1;
+                }
+            }
+        } else if let Some(arg) = cmd.position(placed) {
+            found.add(arg, a)?;
+            if !arg.many {
+                placed += 1;
+            }
+        } else if !bare_only && !cmd.commands.is_empty() {
+            let Some(sub) = cmd.command(a) else {
+                fail(CliError::UnknownCommand { name: a.to_string(), nearest: nearest_command(cmd, a) });
+            };
+            match scan(sub, &fmt"{path} {sub.name}", args, i)? {
+                Scan::Help(text) => return Scan::Help(text),
+                Scan::Found(f)   => found.sub.push(f),
+            }
+            i = args.len();
+        } else {
+            fail(CliError::Unexpected { value: a.to_string() });
+        }
+    }
+    for arg in cmd.args.iter() {
+        if found.of(&arg.field).is_none() {
+            if let Some(d) = &arg.default {
+                found.add(arg, d)?;
+            } else if arg.required {
+                fail(CliError::Missing { arg: arg.shown() });
+            }
+        }
+    }
+    if cmd.command_required && found.sub.is_empty() {
+        fail(CliError::MissingCommand);
+    }
+    Scan::Found(found)
+}
+
+// Whether `a` is short flags, `-v`: not `-` alone, and not a number below zero where the
+// command has no flag of its first digit.
+fn is_short(cmd: &Command, a: &str) -> bool {
+    if a.len() < 2 || !a.starts_with("-") {
+        return false;
+    }
+    let b = a.byte_at(1);
+    if b >= 48 && b <= 57 {
+        let c = a.char_at_byte(1) ?! "a digit is a character";
+        return cmd.short(c).is_some();
+    }
+    true
+}
+
+fn nearest_flag(cmd: &Command, name: &str) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for a in cmd.args.iter() {
+        if !a.positional {
+            names.push(&a.name);
+        }
+    }
+    names.push("help");
+    match nearest(name, &names) {
+        Some(n) => Some(fmt"--{n}"),
+        None    => None,
+    }
+}
+
+fn nearest_command(cmd: &Command, name: &str) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for c in cmd.commands.iter() {
+        names.push(&c.name);
+    }
+    match nearest(name, &names) {
+        Some(n) => Some(n.to_string()),
+        None    => None,
+    }
+}
+
+// The first of `names` nearest `name`, if it is one or two edits away and not all of it.
+fn nearest(name: &str, names: &Vec<&str>) -> Option<&str> {
+    let mut best: Option<&str> = None;
+    let mut least = 3;
+    for n in names.iter() {
+        let d = edits(name, *n);
+        if d < least && d < n.len() {
+            least = d;
+            best = Some(*n);
+        }
+    }
+    best
+}
+
+// How many bytes put in, taken out or changed make `a` into `b` (Levenshtein's distance).
+fn edits(a: &str, b: &str) -> int {
+    let mut row: Vec<int> = Vec::new();
+    let mut j = 0;
+    while j <= b.len() {
+        row.push(j);
+        j += 1;
+    }
+    let mut i = 1;
+    while i <= a.len() {
+        let mut corner = row[0];
+        row[0] = i;
+        let mut j = 1;
+        while j <= b.len() {
+            let change = corner + if a.byte_at(i - 1) == b.byte_at(j - 1) { 0 } else { 1 };
+            corner = row[j];
+            let mut least = change;
+            if row[j] + 1 < least {
+                least = row[j] + 1;
+            }
+            if row[j - 1] + 1 < least {
+                least = row[j - 1] + 1;
+            }
+            row[j] = least;
+            j += 1;
+        }
+        i += 1;
+    }
+    row[b.len()]
+}
+
+/// What a program that does not go on from its command line says, and exits with: the help
+/// asked for and `ExitCode::Ok`, or the error, the usage line and `ExitCode::Usage`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stop {
+    pub text: String,
+    pub code: ExitCode,
+}
+
+/// A type made from a command line; derived.
+#[derive_by(cli)]
+pub trait Cli {
+    /// The type's command: its name, its arguments and its subcommands.
+    fn command() -> Command;
+
+    /// The value a command line gave, from what was found of it for [`Cli::command`].
+    fn from_found(found: &Found) -> Self with fail(CliError);
+
+    /// `args`, a program's arguments after its name, as a value of the type; the help of the
+    /// command a `--help` or `-h` is written in; or why they are not one.
+    fn parse(args: &[String]) -> Parsed<Self> with fail(CliError) {
+        let cmd = Self::command();
+        match scan(&cmd, &cmd.name, args, 0)? {
+            Scan::Help(text) => Parsed::Help(text),
+            Scan::Found(f)   => Parsed::Args(Self::from_found(&f)?),
+        }
+    }
+
+    /// `args` as a value of the type, or what the program says and exits with instead.
+    fn parse_or_stop(args: &[String]) -> Self with fail(Stop) {
+        match try { Self::parse(args)? } catch {
+            e => fail(Stop { text: fmt"error: {e}\n\n{Self::usage()}\n\nFor more, try `--help`.", code: ExitCode::Usage }),
+        } {
+            Parsed::Args(value) => value,
+            Parsed::Help(text)  => fail(Stop { text, code: ExitCode::Ok }),
+        }
+    }
+
+    /// What `--help` shows.
+    fn help() -> String {
+        let cmd = Self::command();
+        cmd.help(&cmd.name)
+    }
+
+    /// The usage line.
+    fn usage() -> String {
+        let cmd = Self::command();
+        cmd.usage(&cmd.name)
+    }
+}
+
+/// The command of the type of a field, which `pick` gives: how a template names a field's
+/// type. `pick` is not called.
+pub fn command_of<S, T: Cli, F: Fn(&S) -> &T>(pick: F) -> Command {
+    T::command()
+}
+
+/// As [`command_of`], for a field that is an `Option` of the type.
+pub fn optional_command_of<S, T: Cli, F: Fn(&S) -> &Option<T>>(pick: F) -> Command {
+    let mut cmd = T::command();
+    cmd.command_required = false;
+    cmd
+}
+
+/// `Cli`'s derive. A struct's command has an argument for each field, as the mod's own
+/// comment says, and a field of a type that derives `Cli` brings that type's. An enum's has a
+/// subcommand for each variant, named as the variant in small letters with `-` between its
+/// words (`AddUser` is `add-user`): a variant's named fields are its arguments, and its
+/// positional fields are of types that derive `Cli`, whose arguments they bring.
+#[reads(arg(positional: () on field, command: () on field, short: char on field, value: str on field, default on field, name: str))]
+pub const fn cli(t: type) -> Impl<Cli> {
+    impl Cli for t {
+        fn command() -> Command {
+            let mut cmd = Command::new(if const t.has_attr("name") { t.attr("name").to_string() } else { command_name(t.name) }, t.doc);
+            if const t.is_enum() {
+                cmd.command_required = true;
+                inline for v in variants(t) {
+                    let mut sub = Command::new(if const v.has_attr("name") { v.attr("name").to_string() } else { command_name(v.name) }, v.doc);
+                    inline for f in fields(v) {
+                        if const v.is_positional() && !f.implements(Cli) {
+                            f.error("a variant's positional field is of a type that derives `Cli`: an argument is a named field");
+                        }
+                        if const f.has_attr("command") {
+                            if const !f.is_option() || f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+                                f.error("`#[arg(command)]` is written alone, on an `Option` of a type that derives `Cli`");
+                            } else {
+                                sub.merge(optional_command_of(|s: &t| &s.[f]));
+                            }
+                        } else if const f.implements(Cli) {
+                            if const f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+                                f.error("a field of a type that derives `Cli` brings that type's arguments, and has none of its own");
+                            }
+                            sub.merge(command_of(|s: &t| &s.[f]));
+                        } else {
+                            let mut a = Arg::new(f.name, f.type_name, f.doc);
+                            if const f.type_name == "bool" {
+                                if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+                                    f.error("a `bool` is a switch: it has no position, no value and no default");
+                                }
+                                a.switch = true;
+                                a.required = false;
+                            } else if const f.is_option() {
+                                if const f.has_attr("default") {
+                                    f.error("an `Option` has no default: left out, it is `None`");
+                                }
+                                a.required = false;
+                            } else if const f.is_refined() {
+                                if const f.is_default() {
+                                    f.error("a refinement has no default of its own: `default = …` gives one");
+                                }
+                            } else if const f.implements(FromStr) {
+                                if const f.is_default() {
+                                    a.required = false;
+                                }
+                            } else if const f.implements(Many) {
+                                if const f.has_attr("default") {
+                                    f.error("a `Vec` has no default: left out, it is empty");
+                                }
+                                a.many = true;
+                                a.required = false;
+                            } else {
+                                f.error("its type is no argument's: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type that derives `Cli`");
+                            }
+                            if const f.has_attr("positional") {
+                                if const f.has_attr("short") || f.has_attr("name") {
+                                    f.error("a position has no name: `value` is what help calls it");
+                                }
+                                a.positional = true;
+                            }
+                            if const f.has_attr("short") {
+                                a.short = Some(f.attr("short"));
+                            }
+                            if const f.has_attr("name") {
+                                a.name = f.attr("name").to_string();
+                            }
+                            if const f.has_attr("value") {
+                                a.value = f.attr("value").to_string();
+                            }
+                            if const f.has_attr("default") {
+                                a.default = Some(fmt"{f.attr("default")}");
+                            }
+                            sub.args.push(a);
+                        }
+                    }
+                    cmd.commands.push(sub);
+                }
+            } else {
+                if const t.is_positional() {
+                    t.error("a struct with positional fields has no names for its arguments");
+                }
+                inline for f in fields(t) {
+                    if const f.has_attr("command") {
+                        if const !f.is_option() || f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+                            f.error("`#[arg(command)]` is written alone, on an `Option` of a type that derives `Cli`");
+                        } else {
+                            cmd.merge(optional_command_of(|s: &t| &s.[f]));
+                        }
+                    } else if const f.implements(Cli) {
+                        if const f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+                            f.error("a field of a type that derives `Cli` brings that type's arguments, and has none of its own");
+                        }
+                        cmd.merge(command_of(|s: &t| &s.[f]));
+                    } else {
+                        let mut a = Arg::new(f.name, f.type_name, f.doc);
+                        if const f.type_name == "bool" {
+                            if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+                                f.error("a `bool` is a switch: it has no position, no value and no default");
+                            }
+                            a.switch = true;
+                            a.required = false;
+                        } else if const f.is_option() {
+                            if const f.has_attr("default") {
+                                f.error("an `Option` has no default: left out, it is `None`");
+                            }
+                            a.required = false;
+                        } else if const f.is_refined() {
+                            if const f.is_default() {
+                                f.error("a refinement has no default of its own: `default = …` gives one");
+                            }
+                        } else if const f.implements(FromStr) {
+                            if const f.is_default() {
+                                a.required = false;
+                            }
+                        } else if const f.implements(Many) {
+                            if const f.has_attr("default") {
+                                f.error("a `Vec` has no default: left out, it is empty");
+                            }
+                            a.many = true;
+                            a.required = false;
+                        } else {
+                            f.error("its type is no argument's: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type that derives `Cli`");
+                        }
+                        if const f.has_attr("positional") {
+                            if const f.has_attr("short") || f.has_attr("name") {
+                                f.error("a position has no name: `value` is what help calls it");
+                            }
+                            a.positional = true;
+                        }
+                        if const f.has_attr("short") {
+                            a.short = Some(f.attr("short"));
+                        }
+                        if const f.has_attr("name") {
+                            a.name = f.attr("name").to_string();
+                        }
+                        if const f.has_attr("value") {
+                            a.value = f.attr("value").to_string();
+                        }
+                        if const f.has_attr("default") {
+                            a.default = Some(fmt"{f.attr("default")}");
+                        }
+                        cmd.args.push(a);
+                    }
+                }
+            }
+            cmd
+        }
+
+        fn from_found(found: &Found) -> Self with fail(CliError) {
+            if const t.is_enum() {
+                let sub = found.command();
+                let name = sub.name();
+                inline for v in variants(t) {
+                    if name == if const v.has_attr("name") { v.attr("name") } else { (const { command_name(v.name) }).as_str() } {
+                        if const v.is_unit() {
+                            return v.make();
+                        } else {
+                            return v { inline for f in fields(v) { [f]: if const f.has_attr("command") && f.is_option() {
+                                if sub.has_command() { Some(Cli::from_found(sub)?) } else { None }
+                            } else if const f.implements(Cli) {
+                                Cli::from_found(sub)?
+                            } else if const f.type_name == "bool" {
+                                sub.switch(f.name)
+                            } else if const f.is_option() {
+                                sub.optional(f.name)?
+                            } else if const f.is_refined() {
+                                let value = sub.one(f.name)?;
+                                try { f.new(value)? } catch {
+                                    e => fail(sub.refused(f.name, e)),
+                                }
+                            } else if const f.implements(FromStr) {
+                                if const f.is_default() { sub.or_default(f.name)? } else { sub.one(f.name)? }
+                            } else if const f.implements(Many) {
+                                Many::many(sub, f.name)?
+                            } else {
+                                unreachable("the derive refuses a field of this type")
+                            }, } };
+                        }
+                    }
+                }
+                fail(CliError::UnknownCommand { name: name.to_string(), nearest: None })
+            } else {
+                t { inline for f in fields(t) { [f]: if const f.has_attr("command") && f.is_option() {
+                    if found.has_command() { Some(Cli::from_found(found)?) } else { None }
+                } else if const f.implements(Cli) {
+                    Cli::from_found(found)?
+                } else if const f.type_name == "bool" {
+                    found.switch(f.name)
+                } else if const f.is_option() {
+                    found.optional(f.name)?
+                } else if const f.is_refined() {
+                    let value = found.one(f.name)?;
+                    try { f.new(value)? } catch {
+                        e => fail(found.refused(f.name, e)),
+                    }
+                } else if const f.implements(FromStr) {
+                    if const f.is_default() { found.or_default(f.name)? } else { found.one(f.name)? }
+                } else if const f.implements(Many) {
+                    Many::many(found, f.name)?
+                } else {
+                    unreachable("the derive refuses a field of this type")
+                }, } }
+            }
+        }
+    }
+}

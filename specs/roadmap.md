@@ -411,10 +411,20 @@ restarted as one step (its tasks cancelled, its disk crashed, its connections go
 points in a program's own code (`BUGGIFY`, an effect that does nothing in production); a
 `SimDisk`'s directory renamed once a file in it is written, and its links.
 
-**P129. A CLI's arguments from a struct** (a mod; M). `Args` gives the strings. A
-derive that makes a struct's fields flags and positions (a `bool` a switch, an `Option` one
-that may be left out, a default, an enum a subcommand), with `--help` from the doc comments and
-errors that name the argument.
+**P129. A CLI's arguments from a struct, what is left** (`mods/cli`, `mods/runtime`; M;
+[`lifecycle.md`](lifecycle.md)). `#[derive(Cli)]` makes a struct's fields flags and positions
+and an enum's variants subcommands, with `--help` from the doc comments
+(`comptime.template.doc.1`) and errors that name the argument; `Args::parsed` is `main`'s part.
+Left:
+- a default written as the field's own (`port: Port = 8080`; a field's default value is not
+  supported yet): `#[arg(default = …)]` stands in, a literal read as text, so a fraction is
+  written as a string;
+- an `Option` or a `Vec` of a refinement, and a refinement marked `#[default]`: a template
+  makes a refined value only of the field's own type (`f.new`; a type as a value, P125);
+- the usage line of the subcommand an error is in, where `Args::parsed` writes the program's;
+  help on standard output, which `Stdio` does not have;
+- a flag counted (`-vvv`), a flag every subcommand takes, a value from the environment, and
+  `#[derive(Config)]`'s layers over it.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
