@@ -388,3 +388,38 @@ test "a node's clock can be wrong" {
     // A minute into 2030, and five seconds short of it.
     (now.unix_seconds() - 1_893_456_000, now.nanos_since(&then) / 1_000_000_000)  // => (60, 5)
 }
+
+/// What the request said under two names, and its `traceparent` if it has one.
+fn said(req: &Request) -> Response with suspend {
+    let of = |name: &str| match req.header(name) {
+        Some(v) => v.to_string(),
+        None    => "-".to_string(),
+    };
+    Response::text(Status::Ok, fmt"{of("x-client")} {of("X-Request")} {of("traceparent")}")
+}
+
+test "a client's requests carry its headers, and the ones a request is given" {
+    let sim = Sim::new(seed: 3);
+    let (server, client) = (sim.node(), sim.node());
+    let listener = sim.net
+        .endpoint(&server)
+        .listen(80)?;
+    let url = fmt"http://{server.addr()}/said";
+    let (first, second) = scope(|s| {
+        s.spawn(|| {
+            try { http::serve_connection(listener.accept(), &Router::new().post("/said", said))? } catch {
+                _ => {}
+            }
+        });
+        with Net = sim.net.endpoint(&client) {
+            let mut c = http::Client::new().with_header("X-Client", "mine");
+            let first = c.post(url.as_str(), "")?;
+            // A `traceparent` given is the one sent, in a trace or not.
+            let sent = [("x-request", "7"), ("traceparent", "given")];
+            let second = c.request("POST", url.as_str(), "", sent.as_slice())?;
+            c.close();
+            (first.body().to_string(), second.body().to_string())
+        }
+    })?;
+    (first, second)  // => ("mine - -", "mine 7 given")
+}

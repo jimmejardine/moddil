@@ -579,6 +579,8 @@ pub struct Client {
     /// Its TLS settings, made with its first `https` request.
     tls: Option<TlsClient>,
     kept: Vec<Kept>,
+    /// The headers each of its requests carries (`with_header`).
+    headers: Vec<(String, String)>,
     /// Whether it keeps connections: `post`'s does not.
     keep: bool,
     made: int,
@@ -589,7 +591,14 @@ impl Client {
     /// A client that waits a second for each answer, asks once, and trusts the network's roots
     /// (`Net::roots`).
     pub fn new() -> Client {
-        Client { retries: 0, patience: Duration::millis(PATIENCE), roots: None, saved: None, tls: None, kept: Vec::new(), keep: true, made: 0, resumed: 0 }
+        Client { retries: 0, patience: Duration::millis(PATIENCE), roots: None, saved: None, tls: None, kept: Vec::new(), headers: Vec::new(), keep: true, made: 0, resumed: 0 }
+    }
+
+    /// It, with header `name` saying `value` in each request it sends.
+    pub fn with_header(self, name: &str, value: &str) -> Client {
+        let mut client = self;
+        client.headers.push((name.to_string(), value.to_string()));
+        client
     }
 
     /// It, asking again up to `retries` times when no answer comes.
@@ -646,12 +655,19 @@ impl Client {
     /// Fails if none comes, or the connection cannot be made: for `https`, if the server's
     /// certificate is not valid for the host or does not lead to a root.
     pub fn post(&mut self, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
-        self.send("POST", url, body)?
+        self.send("POST", url, body, &[])?
     }
 
     /// Sends a `GET` to `url`: the answer.
     pub fn get(&mut self, url: &str) -> Response with net: Net, suspend, fail(HttpError) {
-        self.send("GET", url, "")?
+        self.send("GET", url, "", &[])?
+    }
+
+    /// Sends request `method` of `body` to `url`, with `headers` after the client's own
+    /// (`with_header`): the answer. A `traceparent` among them is the one sent; else a request
+    /// made in a trace says so (`obs.trace.1`).
+    pub fn request(&mut self, method: &str, url: &str, body: &str, headers: &[(&str, &str)]) -> Response with net: Net, suspend, fail(HttpError) {
+        self.send(method, url, body, headers)?
     }
 
     /// How many connections it has made: fewer than its requests, where they were kept.
@@ -675,18 +691,27 @@ impl Client {
         }
     }
 
-    fn send(&mut self, method: &str, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
+    fn send(&mut self, method: &str, url: &str, body: &str, more: &[(&str, &str)]) -> Response with net: Net, suspend, fail(HttpError) {
         let to = Target::parse(url)?;
+        let mut headers = self.headers.clone();
+        for h in more {
+            headers.push((h.0.to_string(), h.1.to_string()));
+        }
+        // A request made in a trace says so (`obs.trace.1`): W3C Trace Context's header.
+        let mut said = false;
+        for h in &headers {
+            said = said || h.0.to_lowercase().as_str() == "traceparent";
+        }
+        if !said {
+            if let Some(ctx) = TraceContext::current() {
+                headers.push(("traceparent".to_string(), ctx.traceparent()));
+            }
+        }
         // As WASM, where aws-lc's C does not run, `https` is the host's.
         if const target.arch == Arch::Wasm32 {
             if to.secure {
                 return self.fetched(method, url, body, None)?;
             }
-        }
-        // A request made in a trace says so (`obs.trace.1`): W3C Trace Context's header.
-        let mut headers = Vec::new();
-        if let Some(ctx) = TraceContext::current() {
-            headers.push(("traceparent".to_string(), ctx.traceparent()));
         }
         let request = Request { method: method.to_string(), path: to.path.clone(), headers, body: body.to_string() }.to_text(&to.authority, self.keep);
         // The connection kept to this server is tried once: it may have been closed since.
