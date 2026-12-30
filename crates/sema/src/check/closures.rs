@@ -1073,6 +1073,22 @@ impl Walk<'_, '_> {
                 self.expr(base, inner);
                 self.expr(i, Use::Value);
             }
+            // A part of what it slices, which is borrowed: changed through, or read.
+            ExprKind::Slice {
+                base, start, end, ..
+            } => {
+                self.expr(
+                    base,
+                    if u == Use::Write {
+                        Use::Write
+                    } else {
+                        Use::Read
+                    },
+                );
+                for x in [start, end].into_iter().flatten() {
+                    self.expr(x, Use::Value);
+                }
+            }
             ExprKind::Field { base, .. } => {
                 let ft = &self.cx.out.expr_types[index(e)];
                 // Through `Deref`, the base is borrowed (`expr.field.deref.1`).
