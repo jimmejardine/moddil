@@ -1,0 +1,125 @@
+// covers: contract.invariant.2
+//
+// Outside its own impls, a `&mut` borrow of a field of a struct with invariants is lent to a
+// call and to nothing else, and the call gives no borrow of it back: the struct is checked
+// when the call returns, and nothing can change it after that.
+
+struct Span {
+    lo: int,
+    hi: int,
+    items: Vec<int>,
+    invariant lo <= hi,
+}
+
+struct Pair {
+    a: Span,
+    n: int,
+}
+
+impl Span {
+    fn lo_mut(&mut self) -> &mut int {
+        &mut self.lo
+    }
+
+    fn each(&mut self, f: impl FnMut(&mut int)) {
+        f(&mut self.lo);
+    }
+
+    // Its own code may: it is checked when this returns.
+    fn bump(&mut self) -> int {
+        let r = &mut self.lo;
+        *r += 1;
+        let Span { hi, .. } = self;
+        *hi += 1;
+        for x in self.items.iter_mut() {
+            *x += 1;
+        }
+        self.lo
+    }
+}
+
+trait Slot {
+    fn slot(&mut self) -> &mut int;
+}
+
+impl Slot for Span {
+    fn slot(&mut self) -> &mut int {
+        &mut self.hi
+    }
+}
+
+fn raise(x: &mut int) {
+    *x += 1;
+}
+
+fn kept(v: &mut Span) {
+    let r = &mut v.lo;  //~ E0322
+    *r = 99;
+}
+
+fn kept_in_a_field(p: &mut Pair) {
+    let r = &mut p.a.items[0];  //~ E0322
+    *r = 99;
+}
+
+fn boxed(b: &mut Box<Span>) {
+    let r = &mut b.lo;  //~ E0322
+    *r = 99;
+}
+
+fn matched(v: &mut Span) {
+    match v {
+        Span { lo, hi, .. } => {  //~ E0322 E0322
+            *lo = 99;
+        }
+    }
+}
+
+fn bound(v: &mut Span) {
+    let Span { lo, .. } = v;  //~ E0322
+    *lo = 99;
+}
+
+fn bound_inside(p: &mut Pair) {
+    let Pair { a: Span { hi, .. }, n } = p;  //~ E0322
+    *hi = -1;
+}
+
+fn viewed(v: &mut Span) {
+    for x in v.items.iter_mut() {  //~ E0322
+        *x = 0;
+    }
+}
+
+fn sliced(v: &mut Span) {
+    let s = v.items.as_mut_slice();  //~ E0322
+    s[0] = 1;
+}
+
+// A function of its own impls that gives a field's borrow back.
+fn given(v: &mut Span) {
+    let r = v.lo_mut();  //~ E0322
+    *r = 99;
+}
+
+fn given_by_a_trait(v: &mut Span) {
+    *v.slot() = -1;  //~ E0322
+}
+
+// And one that gives it to a closure, which keeps it.
+fn closure_kept(v: &mut Span) {
+    let mut seen: Vec<&mut int> = [];
+    v.each(|r| seen.push(r));  //~ E0322
+}
+
+// What keeps nothing: a field lent to a call, a closure that changes what it is given, a
+// pattern that reads, a result that holds no borrow.
+fn fine(v: &mut Span, w: &Span) -> int {
+    raise(&mut v.lo);
+    v.items.push(1);
+    v.items[0] = 2;
+    v.each(|r| *r += 1);
+    let Span { lo, hi, .. } = w;
+    let n = v.items.pop();
+    v.bump() + *lo + *hi
+}

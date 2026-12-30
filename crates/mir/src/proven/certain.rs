@@ -199,12 +199,16 @@ pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Dia
 
 /// The checks cleanup code has a copy of, by their places and classes: an `Assert`, and a call,
 /// which may break a `requires`. A `defer`'s body runs while a trap or a cancellation unwinds
-/// too, from wherever that began.
+/// too, from wherever that began. Not a struct's invariant, which is asked however a function
+/// is left (`contract.invariant.1`): one that no way of returning or failing leaves holding
+/// is reported, whatever unwinding out of the function would find.
 fn unwinding(body: &Body) -> HashSet<(TextRange, TrapClass)> {
     let mut all = HashSet::new();
     for block in body.blocks.iter().filter(|b| b.cleanup) {
         for s in &block.statements {
-            if let Statement::Assert { trap, range, .. } = s {
+            if let Statement::Assert { trap, range, .. } = s
+                && *trap != TrapClass::Invariant
+            {
                 all.insert((*range, *trap));
             }
         }

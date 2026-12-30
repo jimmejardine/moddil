@@ -585,27 +585,25 @@ while building P141:
   `strip_suffix`, a slice's `Iter` no `enumerate`; and a reserved word used as a name
   (`from`, `view`, `default`, `unit`) is a syntax error that does not say it is one.
 
-**P144. A struct's invariant that is left broken** (`crates/sema`, `crates/mir`, the runners;
-L; [`correctness.md`](correctness.md); `contract.invariant.1`). A struct with an `invariant`
-is asked it where a literal makes one, a field is written, a `&mut self` method of its own
-returns and a call lent a field returns. A value its invariant does not hold of is left by:
-- a `&mut self` method of its own, or a call lent a field, that is left other than by
-  returning: it fails (`?`), a closure it was given `escape`s through it, its task is
-  cancelled inside it, or another trap is raised in it in an isolated scope, which goes on
-  holding the struct. A refined value is asked on each of these ways out (`refine.base.3`,
-  the cleanup of the call in `crates/mir` `build/`): an invariant is not;
-- a borrow of a field that outlives the check: `let r = &mut v.a; *r = 99;`, a pattern that
-  binds fields through a `&mut` borrow (`match &mut v { Inv { a, b } => … }`, `let Inv { a,
-  b } = &mut v;`), a call lent a field that gives back a view of it (`v.items.iter_mut()`,
-  `as_mut_slice`), and a method of its own that gives a field's borrow to a closure that
-  keeps it. A refined value's are E0322;
-- functions of its own that are not `&mut self` methods: a function of its impl given a
-  `&mut` borrow of one (`Inv::set(&mut v, 99)`), a method that takes `self` by value and
-  gives the changed struct back, and a function of a trait's impl for it that makes one
-  (`Inv::make(99)`): its own code is trusted to keep the invariant, and only a `&mut self`
-  method is asked on return.
-Until these are closed, the checks pass may not take a struct's invariant as a fact by a
-place's type, as it may not a refinement's predicate (P135). Tests for each on every runner.
+**P144. A struct's invariant that is left broken, what is left** (`crates/sema`, `crates/mir`;
+M; [`correctness.md`](correctness.md); `contract.invariant.1`, `contract.invariant.2`). A
+struct with an `invariant` is asked it where a literal makes one, where a field or a part of
+one is written or lent to a call, and where a function of its own impls is left, of what it
+was lent by `&mut` and of what it returns, however the call or the function is left; a
+borrow of a field that could outlive the check is E0322. A value its invariant does not hold
+of is still left by its own code, which is trusted while it runs:
+- a struct it returns inside another value than a tuple (`Option<Self>`, `Result<Self, E>`, a
+  `Vec`, a field of another struct), or fails with;
+- a local or a `self` taken by value that it changes and hands on: moved into a call, a
+  collection or a closure, or sent on a channel (a derived `clone` makes its copy with a
+  literal, and is checked);
+- a `&mut` view a trait's method of it gives in generic code or through `dyn`, as P135 has for
+  a refinement (`fn get<T: Slot>(x: &mut T) -> &mut int`). A method of its own impls that
+  returns a `&mut` borrow of a field is refused today only by its own check of `*self` where
+  it returns (E0305, reported at the struct): it should be an error that says so.
+A function that returns a literal checks it twice, at the literal and at its return. Until
+these are closed, the checks pass may not take a struct's invariant as a fact by a place's
+type, as it may not a refinement's predicate (P135).
 
 ## Potential roadmap
 

@@ -286,6 +286,10 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         b.scopes.push(ScopeItem::Ensures);
         b.cfg.node = b.scopes.node();
     }
+    if !b.own_lent().is_empty() {
+        b.scopes.push(ScopeItem::Invariants);
+        b.cfg.node = b.scopes.node();
+    }
     if let Some(root) = hir.root {
         if let Item::Test(_) = owner.item(db) {
             // A test's value is observed, not returned.
@@ -740,6 +744,7 @@ impl Builder<'_> {
                 // Leaving with an error checks none (`contract.ensures.1`).
                 ScopeItem::Ensures if error => {}
                 ScopeItem::Ensures => self.ensures(),
+                ScopeItem::Invariants => self.own_invariants(),
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::TracerPop => self.pop_prelude("__tracer_pop"),
@@ -788,9 +793,7 @@ impl Builder<'_> {
         let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
             return;
         };
-        if !matches!(ty, Ty::Adt(..))
-            || !matches!(self.solver.implements(ty, &tr), moddil_sema::Answer::Yes(_))
-        {
+        if !self.has_invariant(ty) {
             return;
         }
         let Some(func) = self.items.traits[tr.trait_ as usize]
@@ -902,19 +905,85 @@ impl Builder<'_> {
         });
     }
 
+    /// Whether `ty` is a struct with invariants (`contract.invariant.1`).
+    pub(super) fn has_invariant(&mut self, ty: &Ty) -> bool {
+        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
+            return false;
+        };
+        matches!(ty, Ty::Adt(..))
+            && matches!(self.solver.implements(ty, &tr), moddil_sema::Answer::Yes(_))
+    }
+
+    /// The function built, if it is one of a struct's own impls that may leave the struct's
+    /// invariants broken while it runs: not a closure's body, nor the invariants' own check.
+    fn own_fn(&self) -> Option<u32> {
+        match self.base {
+            Item::Fn(f) if !self.in_closure && self.items.fns[f as usize].name != "__holds" => {
+                Some(f)
+            }
+            _ => None,
+        }
+    }
+
+    /// What a function of a struct's own impls was lent of that struct by `&mut`, a struct
+    /// with invariants: each such parameter's place and type, `self` among them. They are
+    /// checked however the function is left ([`ScopeItem::Invariants`]).
+    fn own_lent(&mut self) -> Vec<(Place, Ty)> {
+        if self.own_fn().is_none() {
+            return Vec::new();
+        }
+        let mut lent = Vec::new();
+        for p in self.hir.params.clone() {
+            let l = self.local(p);
+            let Ty::Ref(true, t) = self.cfg.local_ty(l) else {
+                continue;
+            };
+            if matches!(&*t, Ty::Adt(a, ..) if self.own_method_of(*a)) && self.has_invariant(&t) {
+                lent.push((Place::local(l).deref(), (*t).clone()));
+            }
+        }
+        lent
+    }
+
+    /// Checks the invariants of what the function was lent ([`Builder::own_lent`]), at its
+    /// name.
+    fn own_invariants(&mut self) {
+        let Some(f) = self.own_fn() else { return };
+        let range = self.items.fns[f as usize].name_range;
+        for (place, ty) in self.own_lent() {
+            self.invariant(place, &ty, range);
+        }
+    }
+
+    /// The parts of the result of a function of a struct's own impls that are that struct,
+    /// one with invariants: the result itself, or the fields of a tuple it is. Its own code
+    /// may have changed them since a literal made them, so they are checked where it returns.
+    fn own_result(&mut self) -> Vec<(Place, Ty)> {
+        if self.own_fn().is_none() {
+            return Vec::new();
+        }
+        let ret = self.cfg.local_ty(Local::RETURN);
+        let parts: Vec<(Place, Ty)> = match &ret {
+            Ty::Tuple(ts) => (ts.iter().enumerate())
+                .map(|(i, t)| (Place::local(Local::RETURN).field(i as u32), t.clone()))
+                .collect(),
+            t => vec![(Place::local(Local::RETURN), t.clone())],
+        };
+        (parts.into_iter())
+            .filter(|(_, t)| {
+                matches!(t, Ty::Adt(a, ..) if self.own_method_of(*a)) && self.has_invariant(t)
+            })
+            .collect()
+    }
+
     /// Whether returning checks anything ([`Builder::ensures`]): the function has an
-    /// `ensures`, its trait's method has one, or it is a method taking `&mut self`, which
-    /// leaves its struct's invariants holding.
-    fn checks_on_return(&self) -> bool {
+    /// `ensures`, its trait's method has one, or it gives back a struct of its own impls
+    /// with invariants.
+    fn checks_on_return(&mut self) -> bool {
         if self.in_closure {
             return false;
         }
-        let method = matches!(
-            self.base,
-            Item::Fn(f) if self.items.fns[f as usize].self_kind
-                == Some(moddil_sema::SelfKind::RefMut)
-        );
-        method
+        !self.own_result().is_empty()
             || !self.hir.ensures.is_empty()
             || (self.trait_contracts()).is_some_and(|(fns, _)| fns.ensures.is_some())
     }
@@ -922,25 +991,16 @@ impl Builder<'_> {
     /// Where the function returns ([`ScopeItem::Ensures`]): the postconditions, with `result`
     /// holding the value returned.
     fn ensures(&mut self) {
-        // A method taking `&mut self` of a struct with invariants leaves them holding
-        // (`contract.invariant.1`).
-        if !self.in_closure
-            && let Item::Fn(f) = self.base
-            && self.items.fns[f as usize].self_kind == Some(moddil_sema::SelfKind::RefMut)
-            && self.items.fns[f as usize].name != "__holds"
-            && let Some(&this) = self.hir.params.first()
-        {
-            let l = self.local(this);
-            let place = Place::local(l).deref();
-            let ty = match self.cfg.local_ty(l) {
-                Ty::Ref(_, t) => (*t).clone(),
-                t => t,
-            };
-            let range = self.items.fns[f as usize].name_range;
-            self.invariant(place, &ty, range);
-        }
         if self.in_closure {
             return;
+        }
+        // A struct with invariants its own function gives back holds them
+        // (`contract.invariant.1`).
+        if let Some(f) = self.own_fn() {
+            let range = self.items.fns[f as usize].name_range;
+            for (place, ty) in self.own_result() {
+                self.invariant(place, &ty, range);
+            }
         }
         self.trait_ensures();
         if self.hir.ensures.is_empty() {
@@ -1212,6 +1272,7 @@ impl Builder<'_> {
                     }
                 }
                 ScopeItem::Lent(k) => self.ask_lent(k),
+                ScopeItem::Invariants => self.own_invariants(),
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::TracerPop => self.pop_prelude("__tracer_pop"),

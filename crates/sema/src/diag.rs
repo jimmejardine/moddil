@@ -214,8 +214,9 @@ codes! {
     E0321 = "abandon missing or misplaced",
     /// A `&mut` borrow of a part of a refined value that is not an argument of a call, or a
     /// call lent a refined value as its base that gives back a view, or is given one to keep
-    /// the borrow in (`refine.base.3`).
-    E0322 = "refined value's borrow outlives its check",
+    /// the borrow in (`refine.base.3`); the same of a field of a struct with invariants, and a
+    /// pattern that binds one by a `&mut` borrow (`contract.invariant.2`).
+    E0322 = "borrow outlives the check of what it changes",
     /// A name used as a trait that is not one.
     E0401 = "not a trait",
     /// A type that does not implement a trait it must.

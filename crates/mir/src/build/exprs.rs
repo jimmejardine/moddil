@@ -1179,22 +1179,8 @@ impl Builder<'_> {
             let local = self.evidence_place(ev);
             args.push(Operand::Copy(local));
         }
-        // The fields given by `&mut` (`p.items.push(x)`, `grow(&mut p.items)`): changed in
-        // place by the call (`contract.invariant.1`).
-        let lent: Vec<Place> = args
-            .iter()
-            .filter_map(|a| match a {
-                Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
-                    self.cfg.mut_borrow_of(p.local)
-                }
-                _ => None,
-            })
-            .collect();
         let range = self.range(e);
         self.call_into(Some(e), callee, Place::local(dest), args, range);
-        for p in lent {
-            self.changed_in_place(&p, range);
-        }
     }
 
     /// `place` has been changed in place: if it is a field, each struct it is a field of, through
@@ -1202,6 +1188,16 @@ impl Builder<'_> {
     /// unless this is a method of that struct's own impls, which may break them for a while
     /// (`contract.invariant.1`).
     pub(super) fn changed_in_place(&mut self, place: &Place, range: TextRange) {
+        for (ty, parent) in self.structs_of(place) {
+            self.invariant(parent, &ty, range);
+        }
+    }
+
+    /// The structs with invariants `place` is a field of, through the fields it ends in,
+    /// innermost first, each with its type: not the struct whose own impl's function is
+    /// being built.
+    fn structs_of(&mut self, place: &Place) -> Vec<(Ty, Place)> {
+        let mut found = Vec::new();
         for k in (0..place.projection.len()).rev() {
             if !matches!(place.projection[k], crate::Projection::Field(_)) {
                 break;
@@ -1212,15 +1208,16 @@ impl Builder<'_> {
             };
             let ty = self.cfg.place_ty(self.items, &parent);
             let Ty::Adt(adt, ..) = &ty else { continue };
-            if self.own_method_of(*adt) {
+            if self.own_method_of(*adt) || !self.has_invariant(&ty) {
                 continue;
             }
-            self.invariant(parent, &ty, range);
+            found.push((ty, parent));
         }
+        found
     }
 
     /// Whether the body being built is a method of an impl of struct `adt`.
-    fn own_method_of(&self, adt: u32) -> bool {
+    pub(super) fn own_method_of(&self, adt: u32) -> bool {
         let Item::Fn(f) = self.base else {
             return false;
         };
@@ -2262,6 +2259,9 @@ impl Builder<'_> {
                 }
                 lent.push((ty, part));
             }
+            // A field given by `&mut` (`p.items.push(x)`, `grow(&mut p.items)`) is changed
+            // in place by the call: its structs' invariants (`contract.invariant.1`).
+            lent.extend(self.structs_of(&of));
             if let Some(on) = self.lent_on.get(&of.local) {
                 lent.extend(on.iter().cloned());
             }
@@ -2293,7 +2293,10 @@ impl Builder<'_> {
     /// [`Builder::kept`] of each of `lent`, a place with its type.
     fn kept_each(&mut self, lent: Vec<(Ty, Place)>, range: TextRange) {
         for (ty, place) in lent {
-            self.kept(&ty, vec![place], range);
+            match ty {
+                Ty::Adt(..) => self.invariant(place, &ty, range),
+                _ => self.kept(&ty, vec![place], range),
+            }
         }
     }
 

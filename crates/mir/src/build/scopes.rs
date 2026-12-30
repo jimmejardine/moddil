@@ -38,6 +38,10 @@ pub(super) enum ScopeItem {
     /// its body's scopes are left and its `defer` blocks have run, with its parameters not
     /// yet dropped. Not where it is left with an error.
     Ensures,
+    /// The invariants of the structs a function of their own impls was lent by `&mut`
+    /// (`contract.invariant.1`), held as [`ScopeItem::Ensures`] is and checked however the
+    /// function is left: it returns, fails or unwinds.
+    Invariants,
     /// What the call being made was lent that must be asked a refinement's predicate when
     /// the call is left ([`super::Builder::lent_asked`], by its index): held for the call
     /// alone, so that unwinding from it (an `escape` through it, its task cancelled) asks as

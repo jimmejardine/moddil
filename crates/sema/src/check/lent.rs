@@ -8,12 +8,18 @@
 //! call, and its calls that are lent one and give a view back, or are given a view to keep
 //! one in (E0322). (A `&mut` borrow of the whole value where one of its base is expected is a
 //! mismatch of types anywhere but in a call's arguments: E0201, found while checking.)
+//!
+//! A struct with invariants is the same (`contract.invariant.1`): outside the functions of
+//! its own impls, a field of it lent by `&mut` is checked when the call returns, and a call
+//! of one of its own functions that is lent the struct checks it when it returns. So the
+//! same borrows and calls are reported for it, and a pattern that binds a field of it by a
+//! `&mut` borrow, which no call is lent.
 
 use std::collections::HashSet;
 
 use super::Inference;
-use crate::hir::{Body, ExprId, ExprKind};
-use crate::items::ItemTree;
+use crate::hir::{Body, ExprId, ExprKind, PatId, PatKind};
+use crate::items::{Container, ItemTree};
 use crate::traits::Solver;
 use crate::{Callee, Code, Diagnostic, Lang, Ty};
 
@@ -24,12 +30,22 @@ pub(super) fn check(
     body: &Body,
     out: &Inference,
     solver: &mut Solver,
+    owner: crate::Item,
 ) -> Vec<Diagnostic> {
+    // The struct whose own impl the body is in, which may break its invariants for a while.
+    let own = match owner {
+        crate::Item::Fn(f) => match items.fns[f as usize].container {
+            Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
+            _ => None,
+        },
+        _ => None,
+    };
     let mut cx = Lent {
         items,
         body,
         out,
         solver,
+        own,
         args: HashSet::new(),
         found: Vec::new(),
     };
@@ -55,6 +71,36 @@ pub(super) fn check(
             ));
         }
     }
+    let mut bound = HashSet::new();
+    for (p, x) in body.pats.iter() {
+        let PatKind::Adt { fields, .. } = &x.kind else {
+            continue;
+        };
+        let of = match out.pat(p) {
+            Ty::Ref(_, t) => (*t).clone(),
+            t => t,
+        };
+        if !cx.guarded(&of) {
+            continue;
+        }
+        let mut binds = Vec::new();
+        for &(_, field) in fields {
+            cx.mut_binds(field, &mut binds);
+        }
+        for b in binds {
+            if bound.insert(b) {
+                cx.found.push(Diagnostic::error(
+                    Code::E0322,
+                    body.pats[b].range,
+                    format!(
+                        "this binds a `&mut` borrow of a field of a `{of}`, which could \
+                         change the field with none of the `{of}`'s invariants checked. \
+                         Assign to the field, or change it in a method of `{of}`"
+                    ),
+                ));
+            }
+        }
+    }
     cx.found
 }
 
@@ -63,6 +109,8 @@ struct Lent<'a, 'b> {
     body: &'a Body,
     out: &'a Inference,
     solver: &'a mut Solver<'b>,
+    /// The struct whose own impl the body is in, if it is in one.
+    own: Option<u32>,
     /// The arguments of the calls of functions and methods: where a `&mut` borrow may be lent.
     args: HashSet<ExprId>,
     found: Vec<Diagnostic>,
@@ -225,21 +273,90 @@ impl Lent<'_, '_> {
         } else {
             return;
         };
-        self.found.push(Diagnostic::error(
-            Code::E0322,
-            self.body.exprs[e].range,
-            format!(
+        let message = match of {
+            Ty::Refined(..) => format!(
                 "this call is lent a `{of}` as its base, to change it, and {why}: the `{of}` \
                  is checked when the call returns, and could be changed after that. Make the \
                  changed value with `{of}::new`"
             ),
+            _ => format!(
+                "this call is lent a `{of}`, or a field of one, to change it, and {why}: the \
+                 `{of}`'s invariants are checked when the call returns, and it could be \
+                 changed after that"
+            ),
+        };
+        self.found.push(Diagnostic::error(
+            Code::E0322,
+            self.body.exprs[e].range,
+            message,
         ));
+    }
+
+    /// Whether `ty` is a struct with invariants whose own impl the body is not in: one that
+    /// is checked where code like this changes it (`contract.invariant.1`).
+    fn guarded(&mut self, ty: &Ty) -> bool {
+        let Ty::Adt(a, ..) = ty else { return false };
+        if self.own == Some(*a) {
+            return false;
+        }
+        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
+            return false;
+        };
+        matches!(self.solver.implements(ty, &tr), crate::Answer::Yes(_))
+    }
+
+    /// The bindings in pattern `p` that bind a `&mut` borrow of what they match.
+    fn mut_binds(&self, p: PatId, found: &mut Vec<PatId>) {
+        match &self.body.pats[p].kind {
+            &PatKind::Bind { sub, .. } => {
+                if self.out.binds_borrow(p) == Some(true) {
+                    found.push(p);
+                }
+                if let Some(s) = sub {
+                    self.mut_binds(s, found);
+                }
+            }
+            PatKind::Tuple { pats, .. } | PatKind::Or(pats) => {
+                for &q in pats {
+                    self.mut_binds(q, found);
+                }
+            }
+            PatKind::Adt { fields, .. } => {
+                for &(_, q) in fields {
+                    self.mut_binds(q, found);
+                }
+            }
+            PatKind::Slice { pats, rest_pat, .. } => {
+                for &q in pats.iter().chain(rest_pat) {
+                    self.mut_binds(q, found);
+                }
+            }
+            &PatKind::Refined { pat, .. }
+            | &PatKind::OfType { pat, .. }
+            | &PatKind::Ref { pat, .. } => self.mut_binds(pat, found),
+            _ => {}
+        }
     }
 
     /// The refined type `place`, if a call of `callee` that is given a `&mut` borrow of a
     /// value of it for parameter `k` takes it as its base: the parameter's type is another,
     /// or the function is one of a trait the refinement has from its base (`refine.base.2`).
     fn as_base(&mut self, callee: &Callee, k: usize, place: &Ty) -> Option<Ty> {
+        // A struct with invariants lent to a function of its own impls, which may give back
+        // or hand on a borrow of a field as this body may not.
+        if let Ty::Adt(a, ..) = place {
+            let sig = &self.items.fns[callee.func() as usize];
+            // One of its impls, or a trait's function called for it, which its impl is.
+            let own = match (sig.container, callee) {
+                (Container::Impl(n), _) => self.items.impls[n as usize].self_ty.adt() == Some(*a),
+                (_, Callee::Trait { args, .. }) => {
+                    matches!(args.first().map(|t| self.solver.deep(t)), Some(t) if t == *place)
+                }
+                _ => false,
+            };
+            let lent = matches!(sig.params.get(k).map(|p| &p.ty), Some(Ty::Ref(true, _)));
+            return (own && lent && self.guarded(place)).then(|| place.clone());
+        }
         let Ty::Refined(..) = place else { return None };
         let sig = &self.items.fns[callee.func() as usize];
         let declared = &sig.params.get(k)?.ty;
@@ -271,7 +388,7 @@ impl Lent<'_, '_> {
         };
         let sig = &self.items.fns[*func as usize];
         let outer = match sig.container {
-            crate::items::Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
+            Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
             _ => &[],
         };
         let open = |i: u32| {
@@ -311,7 +428,17 @@ impl Lent<'_, '_> {
             ExprKind::Index { base, .. } | ExprKind::Slice { base, .. } => {
                 (base, whole(self.out.expr(base)))
             }
-            ExprKind::Field { base, .. } => (base, whole(self.out.expr(base))),
+            ExprKind::Field { base, .. } => {
+                // The struct the field is of, reached through `Deref` or not.
+                let of = match self.out.field_deref(e) {
+                    Some((_, t)) => whole(t.clone()),
+                    None => whole(self.out.expr(base)),
+                };
+                if self.guarded(&of) {
+                    return Some(of);
+                }
+                (base, whole(self.out.expr(base)))
+            }
             ExprKind::Deref(base) => (base, self.out.expr(base)),
             _ => return None,
         };

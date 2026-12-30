@@ -1,0 +1,253 @@
+// covers: contract.invariant.1, task.cancel.1, expr.escape.1
+
+// A struct's invariants are asked however its own function, or a call lent a field of it, is
+// left: by returning, failing, a closure's `escape` or its task's cancelling.
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+#[derive(Debug)]
+struct Bad {}
+
+fn refuse(n: int) -> int with fail(Bad) {
+    if n > 0 {
+        fail(Bad {});
+    }
+    n
+}
+
+trait Make {
+    fn make(n: int) -> Self;
+}
+
+impl Make for Span {
+    fn make(n: int) -> Span {  //~ trap
+        let mut s = Span { lo: 0, hi: 1 };
+        s.lo = n;
+        s
+    }
+}
+
+impl Span {
+    fn len(&self) -> int {
+        self.hi - self.lo
+    }
+
+    // Fails with the invariant broken where `n` is more than nothing.
+    fn failing(&mut self, n: int) with fail(Bad) {  //~ trap
+        self.lo = 9;
+        refuse(n)?;
+        self.lo = 0;
+    }
+
+    fn left(&mut self, f: impl Fn()) {  //~ trap
+        self.lo = 9;
+        f();
+        self.lo = 0;
+    }
+
+    fn mended(&mut self, f: impl Fn()) {
+        self.hi = 20;
+        self.lo = 9;
+        f();
+    }
+
+    fn slow(&mut self) with suspend {  //~ trap
+        self.lo = 9;
+        sleep(Duration::millis(100));
+        self.lo = 0;
+    }
+
+    fn indexed(&mut self, v: &Vec<int>) -> int {  //~ trap
+        self.lo = 9;
+        let x = v[7];
+        self.lo = 0;
+        x
+    }
+
+    // A function of its impl that is no method.
+    fn set(s: &mut Span, lo: int) {  //~ trap
+        s.lo = lo;
+    }
+
+    // It takes the struct and gives it back, changed.
+    fn with_lo(mut self, lo: int) -> Span {  //~ trap
+        self.lo = lo;
+        self
+    }
+
+    fn both(mut self, lo: int) -> (int, Span) {  //~ trap
+        self.lo = lo;
+        (lo, self)
+    }
+}
+
+fn escaped(s: &mut Span) -> int {
+    s.left(|| { escape 7 });
+    0
+}
+
+fn escaped_mended(s: &mut Span) -> int {
+    s.mended(|| { escape 7 });
+    0
+}
+
+test "its own method that fails with it broken" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let r = try {
+        s.failing(1)?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "its own method that fails with it holding, and one that returns" {
+    let mut s = Span { lo: 1, hi: 30 };
+    let r = try {
+        s.failing(0)?;
+        s.failing(1)?;
+        1
+    } catch {
+        _ => 0,
+    };
+    r + s.lo  // => 9
+}
+
+test "an escape out of its own method" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let n = escaped(&mut s);
+}
+
+test "an escape out of its own method that leaves it holding" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let n = escaped_mended(&mut s);
+    n + s.len()  // => 18
+}
+
+test "its own method, cancelled inside it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let n = race(|| {
+        s.slow();
+        1
+    }, || {
+        sleep(Duration::millis(10));
+        2
+    });
+}
+
+test "a trap inside its own method, in an isolated scope" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let v: Vec<int> = [1, 2, 3];
+    let r = try {
+        scope(|sc| {
+            s.indexed(&v);
+        }, isolate: true)?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "a function of its impl given a borrow of one" {
+    let mut s = Span { lo: 1, hi: 3 };
+    Span::set(&mut s, 2);
+    s.len()  // => 1
+    ;
+    Span::set(&mut s, 99);
+}
+
+test "a method that takes it and gives it back" {
+    let s = Span { lo: 1, hi: 3 }.with_lo(2);
+    s.len()  // => 1
+    ;
+    let t = s.with_lo(99);
+}
+
+test "one given back in a tuple" {
+    let (n, s) = Span { lo: 1, hi: 3 }.both(99);
+}
+
+test "a function of a trait's impl for it that makes one" {
+    let s: Span = Make::make(0);
+    s.len()  // => 1
+    ;
+    let t: Span = Make::make(99);
+}
+
+// A call lent a field.
+
+fn fill(p: &mut int, n: int) with fail(Bad) {
+    *p = 9;
+    refuse(n)?;
+    *p = 0;
+}
+
+fn apply(p: &mut int, f: impl Fn()) {
+    *p = 9;
+    f();
+}
+
+fn slow(p: &mut int) with suspend {
+    *p = 9;
+    sleep(Duration::millis(100));
+    *p = 0;
+}
+
+fn poke(s: &mut Span) -> int {
+    apply(  //~ trap
+        &mut s.lo, || { escape 7 },
+    );
+    0
+}
+
+struct Row {
+    cells: Vec<int>,
+    invariant cells.len() > 0 && cells[0] > 0,
+}
+
+test "a call lent a field that fails with it broken" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let r = try {
+        fill(&mut s.lo, 1)?;  //~ trap
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "an escape out of a call lent a field" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let n = poke(&mut s);
+}
+
+test "a call lent a field, cancelled inside it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let n = race(|| {
+        slow(&mut s.lo);  //~ trap
+        1
+    }, || {
+        sleep(Duration::millis(10));
+        2
+    });
+}
+
+test "an element of a field, written" {
+    let mut r = Row { cells: [1, 2] };
+    r.cells[1] = -5;
+    r.cells[0] = 4;
+    r.cells[0] + r.cells[1]  // => -1
+    ;
+    r.cells[0] = -1;  //~ trap
+}
+
+test "an element of a field, lent" {
+    let mut r = Row { cells: [1, 2] };
+    apply(&mut r.cells[0], || {});
+    r.cells[0]  // => 9
+    ;
+    fill(&mut r.cells[0], 0) ?! "it is not refused";  //~ trap
+}

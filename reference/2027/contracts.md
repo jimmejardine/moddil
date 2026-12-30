@@ -30,17 +30,40 @@ what the caller is left with. Leaving with an error checks none.
 fields: each a `bool` in which the fields are named as they are, borrowed (`invariant lo <= hi`),
 and pure as a contract is (**contract.2**; E1102).
 They are checked, in order, after a struct literal makes one (wherever it is written), and when a
-method of its impls taking `&mut self` returns, of what `self` points to; one that is `false`
-traps, `invariant broken`, at the literal or at the method's name. Outside the methods of the
+function of its impls is left, of each struct of that type it was lent by `&mut` (`self`, for a
+method taking `&mut self`, and any other such parameter: `Span::set(&mut s, 5)`) and of the one
+it returns, itself or in a tuple (`fn with_lo(mut self, lo: int) -> Span`, a trait's
+`fn make(n: int) -> Self`); one that is `false`
+traps, `invariant broken`, at the literal or at the function's name. Outside the functions of the
 struct's impls, a field changed in place checks them too, at the change: assigned (`p.lo = 5`,
-`p.lo += 1`), or lent by `&mut` to a call (`grow(&mut p.items)`, `p.items.push(x)`), checked when
+`p.lo += 1`), a part of it written (`p.items[0] = 5`), or it or a part of it lent by `&mut` to a
+call (`grow(&mut p.items)`, `p.items.push(x)`, `set(&mut p.items[0], 5)`), checked when
 the call returns. Each struct the field is reached through by the fields written is checked,
 innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
 (`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
-checked when the call it was lent to returns. A method of the struct's own impls may break them
-while it runs: they are checked when it returns. An `invariant broken` trap ends the program
+checked when the call it was lent to returns. A function of the struct's own impls may break them
+while it runs: they are checked when it is left.
+
+What a function of its impls was lent, and what a call was lent a field of, is checked however
+the function or the call is left, as a refined value is (**refine.base.3**): where it returns,
+where it fails (`?`), and where it unwinds, a closure it was given having `escape`d through it
+(**expr.escape.1**) or its task having been cancelled inside it (**task.cancel.1**). A trap
+there is a trap while unwinding, which ends the program (**task.cancel.2**). An `invariant broken` trap ends the program
 in an isolated scope too (**task.isolate.1**): the struct may live outside the scope, and would
 be left with its invariant broken.
+
+**contract.invariant.2** Outside the functions of its impls, nothing keeps a `&mut` borrow of a
+field of a struct with invariants past the check (E0322), as nothing does of a part of a refined
+value (**refine.base.3**):
+
+- a `&mut` borrow of a field, or of a part of one, is an argument of a call and nothing else
+  (`let r = &mut p.lo;` is the error);
+- a pattern binds no field of it by a `&mut` borrow (`let Span { lo, .. } = &mut p;`, a `match`
+  arm's `Span { lo, .. }` through a `&mut` borrow);
+- a call lent a field, or a function of the struct's impls lent the struct, gives back nothing
+  that may borrow it still (`p.items.iter_mut()`, `p.items.as_mut_slice()`, a method of its own
+  that returns `&mut int`), and is given nothing a `&mut` borrow can be kept in (a closure that
+  captured a `&mut Vec<&mut int>`).
 
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
 entry to and return from each impl's method, as its own are, and its own after them on entry. They

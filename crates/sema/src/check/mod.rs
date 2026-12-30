@@ -1703,7 +1703,13 @@ impl Checker<'_> {
         let deferred = std::mem::take(&mut self.deferred);
         let ds = deferred.run(self.items, self.body, &self.out, &mut self.solver);
         self.out.diagnostics.extend(ds);
-        let ds = lent::check(self.items, self.body, &self.out, &mut self.solver);
+        let ds = lent::check(
+            self.items,
+            self.body,
+            &self.out,
+            &mut self.solver,
+            self.owner.owner(),
+        );
         self.out.diagnostics.extend(ds);
     }
 }
