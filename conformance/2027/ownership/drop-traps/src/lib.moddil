@@ -79,6 +79,16 @@ test "a box's" {
     dropped(|d| Box::new(Three { a: noisy(0, d), b: noisy(1, d), c: noisy(2, d) }))  // => 3
 }
 
+// What a field held is dropped once, where its destructor traps: the value assigned and the
+// other fields are dropped still.
+test "a field assigned over" {
+    dropped(|d| {
+        let mut t = Three { a: noisy(0, d), b: noisy(1, d), c: noisy(2, d) };
+        t.b = noisy(3, d);
+        0
+    })  // => 4
+}
+
 test "the block's other values" {
     dropped(|d| {
         let a = noisy(0, d);

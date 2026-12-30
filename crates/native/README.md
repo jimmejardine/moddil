@@ -103,9 +103,9 @@ so both are the same code.
 - **Layouts and the ABI** are [`moddil-layout`](../layout/README.md)'s: each type's layout, how
   a value crosses a call (`Pass`), how C passes a struct, a vtable's words and a wide pointer's,
   in scalars of its own. Data is described as `moddil-layout`'s `Data` (bytes, and the
-  addresses in them): a vtable and an error set's table by `moddil-mir`, a const's frozen
-  value, a text, a static's slot, the unwinding table and what a built program exports by the
-  lowering; [`src/lower/data.rs`](src/lower/data.rs) is the one place that becomes a
+  addresses in them): a vtable, an error set's table and the site tables by `moddil-mir`, a
+  const's frozen value by `moddil-interp`, a static's slot by `moddil-layout`, and a text,
+  the unwinding table and what else a built program exports by the lowering; [`src/lower/data.rs`](src/lower/data.rs) is the one place that becomes a
   Cranelift `DataDescription`. They become Cranelift's types at the edge (`clif`,
   [`src/lower/abi.rs`](src/lower/abi.rs)), so the lowering decides none of them.
   [`src/show.rs`](src/show.rs) describes types from the same layouts for

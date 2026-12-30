@@ -5,7 +5,8 @@
 //! [`elaborate`] decides that here, once, so that no runner keeps track of it:
 //!
 //! - It follows each **tracked place** through the body: every local whose type may need
-//!   dropping, and every part of one (a path of fields and variants) that is moved out of. A
+//!   dropping, and every part of one (a path of fields and variants) that is moved out of or
+//!   dropped by itself. A
 //!   move empties the place, an assignment (a call's result or error too) fills it and its
 //!   parts, a drop empties it and its parts. Unwinding may begin at any statement and at any
 //!   terminator (from a `Drop` itself, with its place emptied: what a destructor that unwinds
@@ -20,7 +21,8 @@
 //!   flag**, a `bool` local ([`Body::flags`]) the body sets where the place is filled and
 //!   clears where it is emptied. A flag exists only where some drop (or an `errdefer`'s
 //!   [`Rvalue::Holds`]) is in doubt about it.
-//! - A place with parts moved out of is dropped part by part, each by its own flag: a tuple's
+//! - A place whose tracked parts all hold their values is dropped whole. One with parts out
+//!   is dropped part by part, each by its own flag: a tuple's
 //!   or struct's fields, last first; an enum's fields in the variants with such parts, by its
 //!   discriminant, and whole in another variant; an error set whole, unless a member was moved
 //!   out of it. The type's own destructor does not run on what was taken apart.
@@ -213,6 +215,19 @@ impl Pass<'_> {
                 .iter()
                 .for_each(|s| s.each_operand(&mut note));
             block.terminator.each_operand(&mut note);
+        }
+        // And each part that is dropped by itself (an assignment to a field drops what the
+        // field held): if its destructor unwinds, the part holds nothing, and what it is a
+        // part of is dropped without it.
+        for block in &body.blocks {
+            if let Terminator::Drop { place, .. } = &block.terminator
+                && !place.projection.is_empty()
+                && is_path(place)
+                && !parts.contains(place)
+                && self.droppable(&body.place_ty(self.items, place))
+            {
+                parts.push(place.clone());
+            }
         }
         for p in parts {
             if !self.of_local[p.local.index()].is_empty() {
@@ -676,7 +691,8 @@ impl Pass<'_> {
             .filter(|&id| Some(id) != root)
             .collect();
         let whole = || Plan::Drop(place.clone(), glue_only);
-        let inner = if parts.is_empty() {
+        // Whole, where no part of it is out: by its own destructor, if it has one.
+        let inner = if parts.iter().all(|&p| st[p] == Holds::Yes) {
             whole()
         } else {
             match self.shape(&ty) {

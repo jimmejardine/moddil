@@ -146,7 +146,8 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T)`: declared
     /// (and queued to be compiled) the first time it is needed.
     pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
-        // Its argument is a pointer to the value: not a wide one.
+        // Its argument is a pointer to the value, not a wide one: no program drops one of
+        // these as a whole, as none names a pointer to it (E0901).
         if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts.unsized_adt(ty) {
             return Err(format!("dropping a `{ty}` as a whole"));
         }

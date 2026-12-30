@@ -34,6 +34,7 @@ mod pretty;
 mod proven;
 mod reuse;
 mod runtime_op;
+mod site;
 mod sized;
 mod trap;
 mod validate;
@@ -56,6 +57,7 @@ pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
 pub use proven::{Elided, Ensured, Left, Why};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
+pub use site::{Site, tables as site_tables};
 pub use trap::TrapClass;
 pub use validate::{Phase, Rule, Violation, report, validate, validate_all};
 

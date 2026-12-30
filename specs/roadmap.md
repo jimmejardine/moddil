@@ -156,18 +156,13 @@ second lowering would still work out for itself:
 - task trampolines, C wrappers and `c_drop` wrappers, written in Cranelift IR by hand and
   unnamed: a `Code` each, whose body says it is called in the platform's C convention, with
   its result and its error written where it is told;
-- frozen consts, static slots, the site tables and the unwind table, which are `Data` but
-  built in `crates/native`;
+- the unwinding table, which is `Data` but built in `crates/native` from Cranelift's
+  call-site records;
 - whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken`,
   `used_whole` and `Mono::mask_lanes` are there);
 - a variable's location for debug info (a body has its scopes and each local's span; the
   DWARF writer emits lines only);
-- layouts as a table a body, not a lookup by type on each use;
-- the validator's `DropInit` following a move out of an array's element, and unwinding out
-  of a part's drop;
-- drop glue for a slice behind a wide pointer, which the lowering refuses;
-- an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16
-  through loads marked aligned: not run on AArch64.
+- layouts as a table a body, not a lookup by type on each use.
 
 **P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
 (`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's

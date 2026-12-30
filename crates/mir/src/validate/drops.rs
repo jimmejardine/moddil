@@ -20,11 +20,10 @@
 //! holds nothing until the assignment fills it. A drop of a place needs the place, what it is
 //! inside, and its fields to hold theirs; a part of another variant of an enum, or of an error
 //! set's member, is not asked, the body having tested which it holds. Unwinding may begin at
-//! any statement but a flag's assignment or a value's being stored, and at any terminator: from a `Drop` of a local
-//! itself, with the local emptied. A move out of an element of an array is not followed (the
-//! array is one a pattern took apart, which nothing drops), nor is unwinding out of the drop of
-//! a part, which is taken to leave the part there, where its destructor took it
-//! (`own.drop.trap.1`).
+//! any statement but a flag's assignment or a value's being stored, and at any terminator: from a
+//! `Drop` itself, with its place emptied, a part as a local, since its destructor took it
+//! (`own.drop.trap.1`). An array a pattern took apart (`own.move.array.1`), a local of the
+//! pattern's own, holds no value once an element is moved out of it, so nothing may drop it.
 
 use std::collections::HashMap;
 
@@ -312,10 +311,28 @@ impl<'a> Drops<'a> {
 
     fn moves(&self, st: &mut State, each: impl FnOnce(&mut dyn FnMut(&Operand))) {
         each(&mut |o| {
-            if let Operand::Move(p) = o
-                && let Some(id) = self.exact(p)
-            {
+            let Operand::Move(p) = o else {
+                return;
+            };
+            if let Some(id) = self.exact(p) {
                 Self::empty(st, id);
+            }
+            // An element moved out of an array a pattern took apart, which is a local of the
+            // pattern's own: the array holds no value to drop from then on
+            // (`own.move.array.1`). (A move out of a named array's element is an error the
+            // borrow check reports, E0312, on a body built all the same.)
+            let array = path_of(p);
+            let taken_apart = array.projection.is_empty()
+                && (self.body.locals.get(array.local.index())).is_some_and(|l| l.name.is_none());
+            if taken_apart
+                && matches!(
+                    p.projection.get(array.projection.len()),
+                    Some(Projection::Index(_))
+                )
+            {
+                for id in self.within(&array) {
+                    Self::empty(st, id);
+                }
             }
         });
     }
@@ -399,15 +416,12 @@ impl<'a> Drops<'a> {
                 }
             }
             self.moves(&mut st, |f| block.terminator.each_operand(f));
-            // A drop of a local that unwinds leaves it holding nothing. (One of a part that
-            // unwinds is not followed: the part is taken to be there still.)
+            // A drop that unwinds leaves its place holding nothing.
             let dropped = match &block.terminator {
                 Terminator::Drop { place, .. } => self.exact(place),
                 _ => None,
             };
-            if let Some(id) = dropped
-                && self.places[id].projection.is_empty()
-            {
+            if let Some(id) = dropped {
                 Self::empty(&mut st, id);
             }
             if let Some(c) = cleanup(block.terminator_node) {

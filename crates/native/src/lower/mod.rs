@@ -42,9 +42,8 @@ use std::collections::HashMap;
 
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
-use moddil_mir::{Instances, Mono, TrapClass};
+use moddil_mir::{Instances, Mono};
 use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
-use moddil_syntax::TextRange;
 
 use crate::backend::Target;
 use moddil_layout::Layouts;
@@ -56,27 +55,6 @@ pub(crate) use compile::compile_in;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
 use rt::Rt;
-
-/// What a site is.
-#[derive(Clone, Debug)]
-pub enum Site {
-    /// A check: its class, the file and where.
-    Trap(TrapClass, u32, TextRange),
-    /// A call: the file, where, and whether the code that makes it is tracked
-    /// (`#[track_caller]`, the prelude's or derived code). Too deep a call traps here, and a
-    /// trap in tracked code is reported at the innermost call untracked code makes.
-    Call(u32, TextRange, bool),
-    /// A `// =>` observation: the file, the expression, and its type.
-    Observe(u32, TextRange, Ty),
-    /// A `fail`: the file and where (the error of a run is reported at the last one).
-    Fail(u32, TextRange),
-    /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note
-    /// written after the `?` if it is known when compiling (the runtime records the text).
-    Trace(u32, TextRange, Option<String>),
-    /// A part of a failed `assert`'s condition: where it is, its type if it was evaluated, and
-    /// whether it is the first part.
-    Part(TextRange, Option<Ty>, bool),
-}
 
 /// A program compiled for its entry points, ready to run. Its code is freed when it is dropped,
 /// with the module's memory ([`crate::arena::Arena`]): a run borrows it until all its tasks
@@ -96,6 +74,7 @@ pub(crate) struct Compiled<'db> {
 }
 
 pub use moddil_layout::ERROR_VALUE;
+pub use moddil_mir::Site;
 
 pub(crate) struct Compiler<'db, M: Target> {
     db: &'db dyn Db,

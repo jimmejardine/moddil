@@ -75,9 +75,8 @@ may or may not have an error edge. MIR has one storage marker, `StorageDead`, so
 pair to check. It does not check that unwinding from inside cleanup code goes on down the chain.
 `DropInit` follows the body itself, not how it was elaborated: each local a drop names and each
 part with a flag or moved out of, together with the flag that speaks for it, through every edge
-and every point unwinding may begin at. It does not follow a part that is only dropped and
-assigned again (an assignment to a field), a move out of an array's element, or unwinding out
-of the drop of a part.
+and every point unwinding may begin at: from a `Drop` itself with its place emptied, a part as
+a local. An array a pattern took apart holds no value once an element is moved out of it.
 
 Where it runs:
 - in a debug build, on every body the `mir` and `mir_for` queries give, and on every instance's
@@ -112,15 +111,18 @@ validated.
 runs it, so that no runner keeps track of what was moved:
 
 - It follows each local whose type may need dropping, and each part of one (a path of fields
-  and variants) that is moved out of, through the body: a move empties a place, an assignment
-  or a call's result fills it and its parts, a drop empties it. Unwinding may begin at any
-  statement or terminator.
+  and variants) that is moved out of or dropped by itself (an assignment to a field drops
+  what the field held), through the body: a move empties a place, an assignment or a call's
+  result fills it and its parts, a drop empties it. Unwinding may begin at any statement or
+  terminator: from a `Drop` itself with its place emptied, so what a destructor that traps
+  took is not dropped again (`own.drop.trap.1`).
 - A `Drop` of a place that holds a value on every path stays, unconditional; one of a place
   that never does is removed; one in doubt is behind a branch on the place's **drop flag**, a
   `bool` local (`Body::flags`, printed as `// drop flag of _3`) that the body sets where the
   place is filled and clears where it is emptied. An assignment of a flag that nothing reads
   is taken out again.
-- A place with parts moved out of is dropped part by part: a struct's or tuple's fields last
+- A place whose parts all hold their values is dropped whole. One with parts out is dropped
+  part by part: a struct's or tuple's fields last
   first, an enum's by its discriminant in the variants that have such parts, an error set
   whole unless the member it holds was moved out, or has such parts: that member is dropped
   by its parts where the set holds it (`ErrorIs`). Its own destructor does not run.
@@ -537,7 +539,9 @@ its error again.
   methods, `vtable(ty, trait, …)` the vtable itself and `error_vtables(set, …)` an error set's
   table of `Error` vtables, each as bytes and the addresses in them (`moddil-layout`'s `Data`,
   of `DataRef`s: a `Code` or another vtable), for a back end
-  to write out ([`src/data.rs`](src/data.rs)), `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
+  to write out ([`src/data.rs`](src/data.rs); the sites a lowering numbers, `Site`, and the
+  tables a built program reports a trap from, `site_tables`, are in
+  [`src/site.rs`](src/site.rs)), `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
   item a use reads. Every runner asks these, and none selects an impl itself.
 - **The instances a program reaches** ([`src/collect.rs`](src/collect.rs)):
   `collect(mono, roots, cap)` walks from the roots (`roots(db, program)`: `main`, the root

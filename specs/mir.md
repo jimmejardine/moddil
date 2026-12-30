@@ -156,7 +156,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 - **Drop elaboration** follows the check, on the same graph: a drop of a place that holds a
   value on every path is unconditional, one of a place that never does is removed, and one in
   doubt is behind a **drop flag**, an ordinary `bool` local that the body sets and tests, where
-  a value is moved on only some paths. A value with parts moved out of is dropped part by part.
+  a value is moved on only some paths. A value with parts moved out of is dropped part by part, and so
+  is one a field of which was being dropped when its destructor trapped.
   A point past a value's last move, or past its drop, unwinds past the cleanup that drops it,
   so that cleanup needs no flag. A type parameter may need dropping, so the body every instance
   shares keeps its drops; an instance's own body has none for a type with nothing to drop. No

@@ -17,6 +17,7 @@ mod checks;
 mod cmem;
 mod dispatch;
 mod frozen;
+mod frozen_data;
 mod lengths;
 mod machine;
 mod natives;
@@ -35,6 +36,7 @@ use moddil_sema::{Database, Db, Diagnostic, Item, Program};
 use moddil_syntax::TextRange;
 
 pub use frozen::{Frozen, FrozenValue};
+pub use frozen_data::FrozenRef;
 pub use tags::TagEvaluator;
 pub use value::{Pointer, Value};
 

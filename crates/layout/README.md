@@ -36,7 +36,8 @@ agree on, said once. It depends on `moddil-sema` (the types) and on no backend.
   bytes (or so many zero bytes), its alignment, whether the program writes it, the symbol it is
   exported under if any, and each word that is an address, with what it is the address of
   (`R`, as whoever describes the datum names functions and data). `map` turns those names into
-  a backend's.
+  a backend's. **`statics`** is the slot of a static computed when it is first used: its
+  state's byte, where its value is, and the slot as a datum.
 
 ## Rules
 

@@ -9,7 +9,7 @@ use moddil_sema::Ty;
 use super::{Loc, Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::ERROR_VALUE;
-use crate::lower::abi::{clif_type, copy_bytes, signed};
+use crate::lower::abi::{clif_type, copy_bytes, scalar_flags, signed};
 use crate::lower::clif;
 use moddil_layout::{Layout, Shape, vtable, wide};
 
@@ -385,12 +385,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(match (&l.shape, r.addr) {
             (Shape::Empty, _) | (_, None) => Val::Unit,
             _ if l.size == 0 => Val::Unit,
-            (Shape::Scalar(t), Some(a)) => Val::Scalar(self.b.ins().load(
-                clif(*t),
-                ir::MemFlagsData::trusted(),
-                a,
-                0,
-            )),
+            (Shape::Scalar(t), Some(a)) => {
+                let t = clif(*t);
+                Val::Scalar(self.b.ins().load(t, scalar_flags(t), a, 0))
+            }
             (_, Some(a)) => Val::Mem(a),
         })
     }
@@ -421,7 +419,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match v {
             Val::Unit => {}
             Val::Scalar(x) => {
-                self.b.ins().store(ir::MemFlagsData::trusted(), x, dest, 0);
+                let flags = scalar_flags(self.b.func.dfg.value_type(x));
+                self.b.ins().store(flags, x, dest, 0);
             }
             Val::Mem(src) => {
                 let l = self.layout(&r.ty)?;

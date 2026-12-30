@@ -27,6 +27,7 @@ fn maybe(g: G, c: bool) { if c { sink(g); } }
 fn kept(g: G) -> int { g.n }
 struct H { g: G, n: int }
 fn refit(mut h: H) -> int { h.g = G { n: 2 }; h.n }
+fn apart(a: [G; 2]) -> int { let [x, y] = a; x.n + y.n }
 fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {
     select { x = a.recv() => x.unwrap_or(0), _ = b.send(1)? => 2 }
 }
@@ -560,6 +561,64 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
         again.statements.clear();
         again.spans.clear();
         again.nodes.clear();
+        b.blocks.push(again);
+        let second = BlockId(b.blocks.len() as u32 - 1);
+        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
+            unreachable!("a drop")
+        };
+        *target = second;
+    });
+    assert_eq!(rules, [Rule::DropInit]);
+    // If the drop of what the field held unwinds, the field holds nothing: the cleanup
+    // drops it by its flag, not whatever the flag says.
+    let rules = broken("refit", Phase::ForTarget, |b| {
+        let part: Vec<Local> = (b.flags.iter())
+            .filter(|(_, place)| !place.projection.is_empty())
+            .map(|(flag, _)| *flag)
+            .collect();
+        let mut tested = 0;
+        for block in b.blocks.iter_mut().filter(|block| block.cleanup) {
+            if let Terminator::SwitchBool { cond, then, .. } = &block.terminator
+                && part
+                    .iter()
+                    .any(|f| *cond == Operand::Copy(Place::local(*f)))
+            {
+                block.terminator = Terminator::Goto(*then);
+                tested += 1;
+            }
+        }
+        assert!(
+            tested > 0,
+            "the field's drop in the cleanup is behind its flag"
+        );
+    });
+    assert_eq!(rules, [Rule::DropInit]);
+    // An array a pattern took apart holds no value: a drop of it would drop its elements
+    // again.
+    assert_eq!(broken("apart", Phase::ForTarget, |_| {}), []);
+    let rules = broken("apart", Phase::ForTarget, |b| {
+        let mut array = None;
+        let mut note = |o: &Operand| {
+            if let Operand::Move(p) = o
+                && matches!(p.projection.first(), Some(crate::Projection::Index(_)))
+            {
+                array = Some(p.local);
+            }
+        };
+        for block in &b.blocks {
+            (block.statements.iter()).for_each(|s| s.each_operand(&mut note));
+        }
+        let array = array.expect("an element moved out of the array");
+        let at = (b.blocks.iter())
+            .position(|block| matches!(block.terminator, Terminator::Drop { .. }) && !block.cleanup)
+            .expect("a drop");
+        let mut again = b.blocks[at].clone();
+        again.statements.clear();
+        again.spans.clear();
+        again.nodes.clear();
+        if let Terminator::Drop { place, .. } = &mut again.terminator {
+            *place = Place::local(array);
+        }
         b.blocks.push(again);
         let second = BlockId(b.blocks.len() as u32 - 1);
         let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {

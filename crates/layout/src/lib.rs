@@ -63,6 +63,23 @@ pub mod wide {
 /// Where an error's value is in the error channel and in an error set: after its id, a word.
 pub const ERROR_VALUE: u32 = 8;
 
+/// The slot of a static whose value is computed when it is first used (a const that static
+/// data cannot hold as compiled, `comptime.static.1`).
+pub mod statics {
+    use crate::{Data, Layout};
+
+    /// Where the slot's state is, a byte: 0 before the value is computed, 1 while a task
+    /// computes it, 2 once it is.
+    pub const STATE: u32 = 0;
+    /// Where the value is: after the state, aligned as any value is.
+    pub const VALUE: u32 = 16;
+
+    /// The slot of a static whose value is laid out as `layout`: zeroes the program writes.
+    pub fn slot<R>(layout: &Layout) -> Data<R> {
+        Data::zeroed((VALUE + layout.size) as usize, VALUE.max(layout.align))
+    }
+}
+
 /// Where a value's invalid values are: a scalar at `offset` of type `ty`, whose values from
 /// `first` (for `count` values) are never a valid value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

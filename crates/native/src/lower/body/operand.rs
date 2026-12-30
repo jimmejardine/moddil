@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_layout::Data;
+use moddil_layout::statics;
 use moddil_mir::{Const, Operand};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Num, Ty};
@@ -159,8 +159,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let data = match self.c.statics.get(&key) {
             Some(d) => *d,
             None => {
-                let slot = Data::zeroed((16 + l.size) as usize, 16);
-                let d = crate::lower::data::emit(&mut self.c.module, &slot)?;
+                let d = crate::lower::data::emit(&mut self.c.module, &statics::slot(&l))?;
                 self.c.statics.insert(key, d);
                 d
             }
@@ -168,7 +167,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let gv = self.c.module.declare_data_in_func(data, self.b.func);
         let ptr = self.ptr();
         let base = self.b.ins().symbol_value(ptr, gv);
-        let value = self.offset(base, 16);
+        let value = self.offset(base, statics::VALUE);
         // Its first byte: 0 before the value is computed, 1 while a task computes it, 2 once
         // it is; the runtime gives the computing to one task, and the others wait for it.
         let flags = ir::MemFlagsData::trusted();

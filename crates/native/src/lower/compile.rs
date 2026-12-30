@@ -8,14 +8,13 @@ use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::Linkage;
-use moddil_mir::TrapClass;
 use moddil_sema::Lang;
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::abi::entry_block;
 use super::build::build;
 use super::data;
-use super::{Compiled, Compiler, Site, Threads};
+use super::{Compiled, Compiler, Threads};
 use crate::arena::Arena;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
@@ -351,47 +350,10 @@ impl<M: Target> Compiler<'_, M> {
 
     /// The tables a built program reports a trap from (see [`compile_object`]).
     pub(crate) fn site_tables(&mut self, files: &[(String, String)]) -> Result<(), String> {
-        let mut strings: Vec<u8> = Vec::new();
-        let mut intern = |s: &str| -> (u32, u32) {
-            let at = strings.len() as u32;
-            strings.extend_from_slice(s.as_bytes());
-            (at, s.len() as u32)
-        };
-        let mut table: Vec<u8> = Vec::new();
-        for site in &self.sites {
-            let (kind, tracked, class, file, range) = match site {
-                Site::Trap(class, file, range) => (0u32, false, class.to_string(), *file, *range),
-                Site::Call(file, range, tracked) => (
-                    1,
-                    *tracked,
-                    TrapClass::StackOverflow.to_string(),
-                    *file,
-                    *range,
-                ),
-                Site::Observe(file, range, _) => (2, false, String::new(), *file, *range),
-                Site::Part(range, ..) => (2, false, String::new(), 0, *range),
-                Site::Fail(file, range) => (3, false, String::new(), *file, *range),
-                // A trace's step: its note where a trap's class is.
-                Site::Trace(file, range, note) => {
-                    (4, false, note.clone().unwrap_or_default(), *file, *range)
-                }
-            };
-            let (path, text) = files
-                .get(file as usize)
-                .map_or(("", ""), |(p, t)| (p.as_str(), t.as_str()));
-            let (line, col) = moddil_syntax::line_col(text, range.start);
-            let (co, cl) = intern(&class);
-            let (po, pl) = intern(path);
-            for w in [kind, u32::from(tracked), co, cl, po, pl, line, col] {
-                table.extend_from_slice(&w.to_le_bytes());
-            }
+        for table in moddil_mir::site_tables(&self.sites, files) {
+            data::emit(&mut self.module, &table)?;
         }
-        let count = (self.sites.len() as u64).to_le_bytes().to_vec();
-        self.export_bytes([
-            ("moddil_site_count", count),
-            ("moddil_sites", table),
-            ("moddil_strings", strings),
-        ])
+        Ok(())
     }
 
     /// `moddil_run_options`: whether a built `main`'s tasks run under the parallel runtime, and

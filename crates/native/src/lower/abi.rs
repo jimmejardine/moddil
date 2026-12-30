@@ -55,6 +55,17 @@ pub(super) fn scratch(b: &mut FunctionBuilder<'_>, size: u32, ptr: ir::Type) -> 
     stack_slot(b, size, 8, ptr)
 }
 
+/// Memory flags of a load or a store of a scalar of type `t` where a value of its type is:
+/// one wider than a word (a `u128`) is not said to be aligned, as an error's value is 8 bytes
+/// after its id whatever its alignment ([`ERROR_VALUE`](super::ERROR_VALUE)).
+pub(super) fn scalar_flags(t: ir::Type) -> ir::MemFlagsData {
+    if t.bytes() > 8 {
+        ir::MemFlagsData::new().with_notrap()
+    } else {
+        ir::MemFlagsData::trusted()
+    }
+}
+
 /// The first block of the function `b` builds, begun: its parameters.
 pub(super) fn entry_block(b: &mut FunctionBuilder<'_>) -> Vec<ir::Value> {
     let block = b.create_block();
@@ -114,7 +125,7 @@ pub(super) fn load_pass(b: &mut FunctionBuilder<'_>, pass: &Pass, at: ir::Value)
     let flags = ir::MemFlagsData::trusted();
     match pass {
         Pass::Nothing => Vec::new(),
-        Pass::Scalar(t) => vec![b.ins().load(clif(*t), flags, at, 0)],
+        Pass::Scalar(t) => vec![b.ins().load(clif(*t), scalar_flags(clif(*t)), at, 0)],
         Pass::Words(ts) => {
             let mut off = 0;
             ts.iter()
@@ -139,8 +150,8 @@ pub(super) fn store_pass(
 ) {
     let flags = ir::MemFlagsData::trusted();
     match pass {
-        Pass::Scalar(_) => {
-            b.ins().store(flags, vals[0], at, 0);
+        Pass::Scalar(t) => {
+            b.ins().store(scalar_flags(clif(*t)), vals[0], at, 0);
         }
         Pass::Words(ts) => {
             let mut off = 0;
