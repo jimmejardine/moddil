@@ -1,0 +1,7 @@
+[mod]
+name = "cells_errors"
+edition = "2027"
+capabilities = ["unsafe"]
+
+[dependencies]
+sync = { path = "../../../../mods/sync" }

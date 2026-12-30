@@ -376,6 +376,16 @@ pub enum Unasked {
     /// `Rc<Self>`), in a closure's or a `dyn` value's result, an `impl Trait`, or a type
     /// inside itself (a list's next node).
     Unreached,
+    /// It is given what it can put one in, or hand one to, where the check does not go: a
+    /// closure, a `dyn` value or a function pointer that takes one, a channel's end, a value
+    /// changed through a shared borrow (a `Mutex<Self>`), an `Rc<Self>`.
+    Given,
+    /// A bound of its own (on a type parameter of the function, an `impl Trait` parameter, a
+    /// `where` clause) names `Self`: the base's function runs with what the base has there,
+    /// which is not what the refinement was asked for.
+    Bound,
+    /// It is an associated const that holds one: the base's value, which nothing asks.
+    Const,
 }
 
 /// How a method takes `self`.
@@ -1875,14 +1885,33 @@ impl ItemTree {
     /// Whether a `&mut` borrow given to a function along with a value of type `ty` may be
     /// kept in it, or in what it reaches: it holds a `&mut` borrow of something a borrow may
     /// be put in ([`ItemTree::may_change`]: a `&mut Vec<&mut int>`, a closure that captured
-    /// one), or is of a type not known here.
+    /// one), or is of a type not known here; or it holds or borrows, shared or not, a cell
+    /// one may be put in ([`ItemTree::may_keep_shared`]).
     pub fn may_keep(&self, ty: &Ty) -> bool {
         let hit = |t: &Ty| match t {
             Ty::Ref(true, to) => self.may_change(to),
             Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) | Ty::Anon(_) => true,
             _ => false,
         };
-        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit) || self.may_keep_shared(ty)
+    }
+
+    /// Whether a `&mut` borrow may be kept through a shared borrow of a value of type `ty`:
+    /// the value holds, itself or behind a borrow, a cell changed through a shared borrow (an
+    /// `UnsafeCell`, as a `Mutex` has; a channel's end) of what a borrow may be put in
+    /// ([`ItemTree::may_change`]: a `Mutex<Option<&mut int>>`).
+    pub fn may_keep_shared(&self, ty: &Ty) -> bool {
+        let cell = |t: &Ty| match t {
+            Ty::Adt(a, ..) => {
+                (self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
+                    || [Lang::Sender, Lang::Receiver]
+                        .into_iter()
+                        .any(|key| self.lang(key) == Some(*a)))
+                    && self.may_change(t)
+            }
+            _ => false,
+        };
+        ty.any(&|t| matches!(t, Ty::Adt(..)) && self.type_has(t, &mut Vec::new(), &cell))
     }
 
     /// Why a refinement does not have trait `t` from its base (`refine.base.1`), if it does
@@ -1928,6 +1957,25 @@ impl ItemTree {
                         _ => None,
                     })
                     .collect();
+                if sig.const_item {
+                    if holds(&sig.ret) {
+                        return found(Unasked::Const);
+                    }
+                    continue;
+                }
+                // Its own bounds, after the trait's: one that names `Self` is checked for the
+                // refinement, and the base's function runs with the base's.
+                let of_trait = &self.traits[tr as usize].generics.preds;
+                let named = sig.generics.preds.iter().any(|p| {
+                    let own = !of_trait.contains(p)
+                        && !(p.trait_ref.trait_ == tr && matches!(p.ty, Ty::Param(0, _)));
+                    own && (names_self(&p.ty)
+                        || p.trait_ref.args.iter().any(names_self)
+                        || p.assoc.iter().any(|(_, t)| names_self(t)))
+                });
+                if named {
+                    return found(Unasked::Bound);
+                }
                 if (sig.params.iter()).any(|p| !matches!(p.ty, Ty::Ref(..)) && inside(&p.ty)) {
                     return found(Unasked::Inside);
                 }
@@ -1941,6 +1989,11 @@ impl ItemTree {
                 if !walked {
                     return found(Unasked::Unreached);
                 }
+                // What it is given, however it is: a `Self` there the walk could not reach
+                // is one the function may put a base's value in, or be handed one through.
+                if !(sig.params.iter()).all(|p| self.selfs_reached(&p.ty, &mut Vec::new())) {
+                    return found(Unasked::Given);
+                }
             }
         }
         None
@@ -1950,8 +2003,10 @@ impl ItemTree {
     /// of `refine.base.2` reaches: in a tuple, an array, a slice, a `Buf`, a struct's or an
     /// enum's fields, behind a borrow, in a refinement's base or an error set's members. Not
     /// behind a raw pointer (an `Rc`), in a closure's, a `dyn` value's or a function
-    /// pointer's types, an `impl Trait`, a packed struct, or a type inside itself. (An
-    /// associated type is its base's for a refinement, and holds none.)
+    /// pointer's types, an `impl Trait`, a packed struct, a type inside itself, a type
+    /// argument no field holds (a channel's end, whose values the runtime keeps), or a cell
+    /// changed through a shared borrow (a `Mutex<Self>`). (An associated type is its base's
+    /// for a refinement, and holds none.)
     fn selfs_reached(&self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
         if !ty.any(&|t| matches!(t, Ty::Param(0, _))) {
             return true;
@@ -1966,7 +2021,28 @@ impl ItemTree {
             Ty::Errors(members) => {
                 (members.iter()).all(|m| m.adt().is_some() && self.selfs_reached(m, within))
             }
-            Ty::Adt(a, ..) if !within.contains(ty) && !self.is_packed(ty) => {
+            Ty::Adt(a, name, targs) if !within.contains(ty) && !self.is_packed(ty) => {
+                if self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a)) {
+                    return false;
+                }
+                // Each argument that holds `Self` is one a field holds.
+                let n = self.adts[*a as usize].variants.len() as u32;
+                let held = (0..targs.len()).all(|i| {
+                    if !targs[i].any(&|t| matches!(t, Ty::Param(0, _))) {
+                        return true;
+                    }
+                    let probe: Vec<Ty> = (0..targs.len())
+                        .map(|k| if k == i { targs[i].clone() } else { Ty::Unit })
+                        .collect();
+                    let probe = Ty::Adt(*a, name.clone(), probe.into());
+                    (0..n).any(|v| {
+                        (self.field_types(&probe, v).iter())
+                            .any(|t| t.any(&|t| matches!(t, Ty::Param(0, _))))
+                    })
+                });
+                if !held {
+                    return false;
+                }
                 within.push(ty.clone());
                 let variants = self.adts[*a as usize].variants.len() as u32;
                 let all = (0..variants).all(|v| {
@@ -2380,3 +2456,23 @@ impl ItemTree {
 
 /// The largest a `Copy` type may be, in bytes: one cache line.
 pub(crate) const COPY_CAP: u64 = 64;
+
+/// Whether `ty`, written in a trait, names `Self` other than as the type an associated type
+/// is of (`Self::Item`, which is the base's for a refinement).
+fn names_self(ty: &Ty) -> bool {
+    match ty {
+        Ty::Param(0, _) => true,
+        Ty::Assoc(a) if matches!(a.self_ty, Ty::Param(0, _)) => {
+            a.trait_ref.args.iter().any(names_self)
+        }
+        Ty::Param(..) => false,
+        other => {
+            let mut found = false;
+            let _ = other.map(&mut |t| {
+                found |= names_self(t);
+                t.clone()
+            });
+            found
+        }
+    }
+}

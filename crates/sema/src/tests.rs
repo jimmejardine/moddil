@@ -1259,6 +1259,163 @@ fn a_refinement_inherits_only_what_can_be_checked() {
     ok("type Arr = [int; 3] where self[0] > 0;\nfn f(a: &mut Arr) -> int { a[1] = 2; a[0] }");
 }
 
+/// What a trait's function is given, a bound of its own, or a const, that keeps a refinement
+/// from having the trait from its base (`refine.base.1`): where it could hand a base's value
+/// to code that takes the refinement, or put one where the predicate is not asked.
+#[test]
+fn a_refinement_does_not_inherit_what_could_give_out_a_base_value() {
+    // `trait_` declares `Tr` and implements it for `int`; line 4 asks it of `Pos`.
+    let asked = |trait_: &str| {
+        format!(
+            "type Pos = int where self > 0;\nstruct Wrap<T> {{ v: T }} struct Ghost<T> {{ n: int }}\n\
+             {trait_}\nfn need<T: Tr>() {{}} fn f() {{ need::<Pos>(); need::<int>(); }}"
+        )
+    };
+    let inherited = |trait_: &str| ok(&asked(trait_));
+    let refused = |trait_: &str| err(&asked(trait_), &[("E0402", 4)]);
+    // Given as it is, by value or behind a borrow, where the walk goes.
+    inherited(
+        "trait Tr { fn eq2(&self, o: &Self) -> bool; fn take(x: Self, w: Wrap<Self>, v: &Vec<Self>); } \
+         impl Tr for int { fn eq2(&self, o: &int) -> bool { true } fn take(x: int, w: Wrap<int>, v: &Vec<int>) {} }",
+    );
+    // A bound of the function's own that does not name `Self`.
+    inherited(
+        "trait Tr { fn show<W: Default>(&self, w: &mut W); } \
+         impl Tr for int { fn show<W: Default>(&self, w: &mut W) {} }",
+    );
+    // A closure that takes one: each way a bound is written.
+    refused(
+        "trait Tr { fn with(f: impl FnOnce(Self)); } \
+         impl Tr for int { fn with(f: impl FnOnce(int)) { f(-1) } }",
+    );
+    refused(
+        "trait Tr { fn with<F: FnOnce(&Self)>(&self, f: F); } \
+         impl Tr for int { fn with<F: FnOnce(&int)>(&self, f: F) { f(&-1) } }",
+    );
+    refused(
+        "trait Tr { fn with<F>(&mut self, f: F) where F: FnOnce(&mut Self); } \
+         impl Tr for int { fn with<F>(&mut self, f: F) where F: FnOnce(&mut int) {} }",
+    );
+    // A closure that makes one is a bound that names it too.
+    refused(
+        "trait Tr { fn from_fn(f: impl Fn() -> Self) -> int; } \
+         impl Tr for int { fn from_fn(f: impl Fn() -> int) -> int { f() } }",
+    );
+    // A `dyn` value, a channel's end, an `Rc`, a type argument no field holds.
+    refused(
+        "trait Tr { fn with(f: Box<dyn Fn(Self)>); } \
+         impl Tr for int { fn with(f: Box<dyn Fn(int)>) {} }",
+    );
+    refused(
+        "trait Tr { fn with(&self, f: &dyn Fn(&Self) -> bool); } \
+         impl Tr for int { fn with(&self, f: &dyn Fn(&int) -> bool) {} }",
+    );
+    refused(
+        "trait Tr { fn emit(tx: &Sender<Self>); } \
+         impl Tr for int { fn emit(tx: &Sender<int>) {} }",
+    );
+    refused(
+        "trait Tr { fn emit(tx: Sender<Self>); } \
+         impl Tr for int { fn emit(tx: Sender<int>) {} }",
+    );
+    refused(
+        "trait Tr { fn source() -> Receiver<Self>; } \
+         impl Tr for int { fn source() -> Receiver<int> { let (t, r) = channel::<int>(1); r } }",
+    );
+    refused(
+        "trait Tr { fn share(r: &Rc<Self>); } \
+         impl Tr for int { fn share(r: &Rc<int>) {} }",
+    );
+    refused(
+        "trait Tr { fn ghost(g: &Ghost<Self>); } \
+         impl Tr for int { fn ghost(g: &Ghost<int>) {} }",
+    );
+    // A bound of the function's own that names `Self`: on a type parameter, in the trait's
+    // arguments or an associated type, or on `Self` itself.
+    refused(
+        "trait Fr<T> { fn fr(x: T) -> Self; } trait Tr { fn conv<U: Fr<Self>>(self) -> U; } \
+         impl Tr for int { fn conv<U: Fr<int>>(self) -> U { U::fr(self) } }",
+    );
+    refused(
+        "trait Tr { fn out<C: Iterator<Item = Self>>(c: &mut C); } \
+         impl Tr for int { fn out<C: Iterator<Item = int>>(c: &mut C) {} }",
+    );
+    refused(
+        "trait Tr { fn coll<C: FromIterator<Self>>() -> int; } \
+         impl Tr for int { fn coll<C: FromIterator<int>>() -> int { 1 } }",
+    );
+    refused(
+        "trait Tr { fn first(&self) -> int where Self: Default; } \
+         impl Tr for int { fn first(&self) -> int where int: Default { 1 } }",
+    );
+    refused(
+        "trait Tr { fn all(&self) -> int where Vec<Self>: Default; } \
+         impl Tr for int { fn all(&self) -> int where Vec<int>: Default { 1 } }",
+    );
+    // A const that holds one; one that holds none is the base's.
+    refused("trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }");
+    refused(
+        "trait Tr { const PAIR: (Self, int); } impl Tr for int { const PAIR: (int, int) = (0, 0); }",
+    );
+    inherited("trait Tr { const BITS: int; } impl Tr for int { const BITS: int = 64; }");
+    // Named with the type, the function is not the refinement's.
+    err(
+        "type Pos = int where self > 0;\n\
+         trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }\n\
+         fn f() -> Pos { Pos::ZERO }",
+        &[("E0403", 3)],
+    );
+}
+
+/// What a function lent a refined value only moves (`refine.base.3`): values of a type
+/// parameter of its own that no bound, and no `dyn` value it is given, names.
+#[test]
+fn a_function_only_moves_values_of_a_parameter_nothing_names() {
+    let types = "type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+fn pair<T>(x: &mut int, y: T) -> T { y }
+fn thru<T>(x: &mut int, g: impl FnOnce(&mut int) -> T) -> T { g(x) }
+fn named<T, G: FnOnce(&mut int) -> T>(x: &mut int, g: G) -> Option<T> { Some(g(x)) }
+fn into<T>(x: &mut int, out: &mut Vec<T>, g: impl FnOnce(&mut int) -> T) { out.push(g(x)); }
+fn by_dyn<T>(x: &mut int, g: &dyn Fn(&mut int) -> T) -> T { (*g)(x) }
+fn each<T>(v: &mut Vec<int>, g: impl FnOnce(&mut Vec<int>) -> T) -> T { g(v) }
+";
+    let with = |body: &str| format!("{types}{body}");
+    // A value of a parameter nothing names is moved, whatever it is.
+    ok(&with(
+        "fn f(p: &mut Pos) { let mut z = 0; let r = pair(p, &mut z); *r = 1; }",
+    ));
+    // One a closure's bound makes may be the borrow lent.
+    err(
+        &with("fn f(p: &mut Pos) { let r = thru(p, |q| q); *r = -1; }"),
+        &[("E0322", 9)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let r = named(p, |q| q); }"),
+        &[("E0322", 9)],
+    );
+    err(
+        &with("fn f(h: &mut Head) { let r = thru(&mut h[0], |q| q); }"),
+        &[("E0322", 9)],
+    );
+    err(
+        &with("fn f(h: &mut Head) { let it = each(h, |v| v.iter_mut()); }"),
+        &[("E0322", 9)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let mut k: Vec<&mut int> = []; into(p, &mut k, |q| q); }"),
+        &[("E0322", 9)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let g = |q: &mut int| q; let r = by_dyn::<&mut int>(p, &g); }"),
+        &[("E0322", 9)],
+    );
+    // One that makes a value holding no borrow is lent it.
+    ok(&with(
+        "fn f(p: &mut Pos, h: &mut Head) -> int { thru(p, |q| *q + 1) + each(h, |v| v.len()) }",
+    ));
+}
+
 /// A refinement's base holds nothing that changes with no `&mut` borrow of the value
 /// (`refine.shared.1`).
 #[test]

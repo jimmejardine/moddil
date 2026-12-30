@@ -710,6 +710,14 @@ impl<'a> Solver<'a> {
             crate::items::Unasked::Unreached => {
                 "makes or changes a value where the check does not reach it"
             }
+            crate::items::Unasked::Given => {
+                "is given what it could put a value in, or hand one to, where the check does \
+                 not reach it"
+            }
+            crate::items::Unasked::Bound => {
+                "has a bound that names `Self`, which the base's function would not run with"
+            }
+            crate::items::Unasked::Const => "is a const that holds a value, which is not checked",
         };
         Some(format!(
             "`{ty}` does not inherit `{}` from `{base}`{through}: its `{func}` {why}",

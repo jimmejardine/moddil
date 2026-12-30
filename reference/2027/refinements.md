@@ -62,6 +62,21 @@ An impl of the refinement's own gives it the trait. They are
   `impl Trait`, a packed struct, or a type that holds itself with the same type arguments
   (`Node<Self>` with a `next`). The prelude's `ToRc` is had all the same: its `Rc` holds the
   value given (`x.to_rc()` is an `Rc<X>`);
+- a trait with a function given, by value or behind a borrow of either kind, a `Self` where
+  that check could not go, which the function could hand a base's value to or put one in: in
+  a `dyn` value's types (`Box<dyn Fn(Self)>`, `&dyn Fn(&Self) -> bool`), a channel's end (a
+  `&Sender<Self>`; a `Receiver<Self>` given back too), a cell changed through a shared borrow
+  (`&Mutex<Self>`), an `Rc<Self>`, or any type argument no field of the type holds;
+- a trait with a function one of whose own bounds names `Self`: on a type parameter of the
+  function (`fn coll<C: FromIterator<Self>>() -> C`, `fn out<S: Sink<Self>>(s: &mut S)`), on an
+  `impl Trait` parameter (`f: impl FnOnce(Self)`, `it: impl Iterator<Item = Self>`), or in a
+  `where` clause of the function (`where Self: Default`). The bound would be met by the
+  refinement and the base's function run with what the base has there, a closure taking the
+  refinement given the base's values among it. `Self::Item`, an associated type of the trait
+  itself, does not name `Self`: it is the base's;
+- a trait with an associated const whose type holds `Self` (`const ZERO: Self;`): its value is
+  the base's, which nothing asks `p` of. The refinement declares its own, in an impl of the
+  trait for it;
 - the prelude's `Number`, so a conversion gives no refinement (**num.convert.1**):
   `x.truncate::<X>()` and `let p: X = x.wrap();` are errors, and the base is converted to and
   the refinement made of it (`X::new(x.wrap::<int>())`).
@@ -143,9 +158,14 @@ is an error (E0322), since nothing would check a write through it:
   that can hold one (a `&mut` borrow of a `Vec<&mut int>`, or one a method is called on:
   `v.push(&mut p)`), or a value given whole that reaches such a place or may (a view with a
   `&mut` borrow of one in it, a closure that captured one, a `dyn` value, a value of a type
-  parameter or an associated type). Not a value the function can only move: one whose
-  parameter is a type parameter of the function itself with no bound on it (`push`'s `value:
-  T`), nor one behind a `&mut` borrow that can hold no `&mut` borrow (an `Iter<int>`).
+  parameter or an associated type), or a cell changed through a shared borrow that can hold
+  one, however it is reached (`m.set(&mut p)` and `stash(&m, &mut p)`, for an `m` that is a
+  `Mutex<Option<&mut int>>`). Not a value the function can only move: one whose parameter is
+  a type parameter of the function itself that nothing names but the types of the values it
+  is given and gives back (`push`'s `value: T`), nor one behind a `&mut` borrow that can hold
+  no `&mut` borrow (an `Iter<int>`). A type parameter a bound names anywhere, the type bounded
+  or not, is not such a one, nor one a `dyn` value the function is given names: `fn thru<T>(x:
+  &mut int, g: impl FnOnce(&mut int) -> T) -> T` makes a `T` of the borrow.
 
 The changed value is made from its base with `X::new` instead.
 

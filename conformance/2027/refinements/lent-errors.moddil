@@ -196,3 +196,49 @@ fn kept_as_a_value(p: &mut Pos) {
     let mut v: Vec<&mut int> = [];
     keep(&mut v, p);  //~ E0322
 }
+
+fn thru<T>(x: &mut int, g: impl FnOnce(&mut int) -> T) -> T {
+    g(x)
+}
+
+fn thru_named<T, G: FnOnce(&mut int) -> T>(x: &mut int, g: G) -> T {
+    g(x)
+}
+
+fn thru_where<T, G>(x: &mut int, g: G) -> Option<T>
+    where G: FnOnce(&mut int) -> T
+{
+    Some(g(x))
+}
+
+fn thru_vec<T>(v: &mut Vec<int>, g: impl FnOnce(&mut Vec<int>) -> T) -> T {
+    g(v)
+}
+
+fn thru_into<T>(x: &mut int, out: &mut Vec<T>, g: impl FnOnce(&mut int) -> T) {
+    out.push(g(x));
+}
+
+fn thru_dyn<T>(x: &mut int, g: &dyn Fn(&mut int) -> T) -> T {
+    (*g)(x)
+}
+
+// A type parameter a bound makes values of is not one the function only moves: its result
+// may be the borrow.
+fn made_of_the_borrow(p: &mut Pos, h: &mut Head) {
+    let r = thru(p, |q| q);  //~ E0322
+    *r = -1;
+    let r = thru_named(p, |q| q);  //~ E0322
+    *r = -1;
+    let r = thru_where(p, |q| q);    //~ E0322
+    let r = thru(&mut h[0], |q| q);  //~ E0322
+    *r = -1;
+    let it = thru_vec(h, |v| v.iter_mut());  //~ E0322
+    let mut kept: Vec<&mut int> = [];
+    thru_into(p, &mut kept, |q| q);  //~ E0322
+    let same = |q: &mut int| q;
+    let r = thru_dyn::<&mut int>(p, &same);  //~ E0322
+    // One that makes a value that holds no borrow is lent it.
+    let n = thru(p, |q| *q + 1);
+    let n = thru_vec(h, |v| v.len());
+}

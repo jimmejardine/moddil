@@ -1,0 +1,110 @@
+// covers: refine.base.1, refine.base.2, trap.1
+
+// A trait a refinement has from its base, by where the trait names `Self`: a bound of the
+// trait itself, an associated type, a supertrait's function called by a default body, and an
+// impl for every type that has another trait. What each makes of the refinement is asked.
+
+type Pos = int where self > 0;
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<int> for Vec<int> {
+    fn put(&mut self, x: int) {
+        self.push(x);
+    }
+}
+
+impl Sink<Pos> for Vec<Pos> {
+    fn put(&mut self, x: Pos) {
+        self.push(x);
+    }
+}
+
+// A bound of the trait, which the base met where its impl was written.
+trait Emits where Vec<Self>: Sink<Self> {
+    fn out(v: &mut Vec<Self>);
+    fn keep(v: &mut Vec<Self>, x: Self) {
+        v.put(x);
+    }
+}
+
+impl Emits for int {
+    fn out(v: &mut Vec<int>) {
+        v.put(-1);
+    }
+}
+
+// An associated type is the base's.
+trait Halves {
+    type Half;
+    fn half(&self) -> Self::Half;
+    fn least() -> Self::Half;
+}
+
+impl Halves for int {
+    type Half = int;
+    fn half(&self) -> int {
+        *self / 2
+    }
+
+    fn least() -> int {
+        -1
+    }
+}
+
+trait Low {
+    fn low() -> Self;
+}
+
+impl Low for int {
+    fn low() -> int {
+        -1
+    }
+}
+
+trait Lowest: Low {
+    fn lowest() -> Self {
+        Self::low()  //~ trap
+    }
+}
+
+impl Lowest for int {}
+
+trait Made {
+    fn made() -> Self;
+}
+
+impl<T: Low> Made for T {
+    fn made() -> T {
+        T::low()
+    }
+}
+
+fn halved<T: Halves>(x: &T) -> T::Half {
+    x.half()
+}
+
+test "a value put where a bound of the trait's lets it" {
+    let mut v: Vec<Pos> = [1];
+    Pos::keep(&mut v, 2);
+    v.len()  // => 2
+    ;
+    Pos::out(&mut v);  //~ trap
+}
+
+test "an associated type is the base's, and holds none" {
+    let p: Pos = 3;
+    let a: int = p.half();
+    let b: int = Pos::least();
+    a + b + halved(&p)  // => 1
+}
+
+test "a default body that calls a supertrait's function" {
+    let p: Pos = Pos::lowest();
+}
+
+test "an impl for every type that has a trait" {
+    let p: Pos = Pos::made();  //~ trap
+}

@@ -1,0 +1,337 @@
+// covers: refine.base.1, refine.base.2
+
+// A refinement does not have a trait from its base where a function of the trait is given what
+// it could hand a base's value to, or put one in, where the predicate could not be asked: a
+// closure or a `dyn` value that takes one, a channel's end, a cell, an
+// `Rc`; where a bound of the function's own names `Self`, so that the base's function would
+// run with what the base has there; or where the trait has a const that holds one.
+
+use core::cell::UnsafeCell;
+
+type Pos = int where self > 0;
+
+struct Q {
+    v: int,
+}
+
+struct Cell<T> {
+    v: UnsafeCell<T>,
+}
+
+// A closure that takes one, by each of its bounds.
+trait Calls {
+    fn with(f: impl FnOnce(Self));
+}
+
+trait CallsRef {
+    fn with_ref(&self, f: impl FnOnce(&Self));
+}
+
+trait CallsMut {
+    fn with_mut(&mut self, f: impl FnOnce(&mut Self));
+}
+
+trait CallsNamed {
+    fn named<F: FnOnce(Self)>(f: F);
+}
+
+trait CallsWhere {
+    fn clause<F>(f: F)
+        where F: Fn(Self) -> bool;
+}
+
+// A `dyn` value that does. (A function pointer takes only C's types: E0222.)
+trait Boxed {
+    fn boxed(f: Box<dyn Fn(Self)>);
+}
+
+trait Borrowed {
+    fn borrowed(f: &dyn Fn(Self));
+}
+
+trait Asked {
+    fn asked(&self, f: &dyn Fn(&Self) -> bool) -> bool;
+}
+
+// A channel's end, by value and borrowed; one given back.
+trait Sends {
+    fn emit(tx: &Sender<Self>) with suspend;
+}
+
+trait SendsOwned {
+    fn emit_all(tx: Sender<Self>) with suspend;
+}
+
+trait Receives {
+    fn source() -> Receiver<Self>;
+}
+
+// A cell changed through a shared borrow, and an `Rc`.
+trait Stores {
+    fn store(c: &Cell<Self>);
+}
+
+trait Shares {
+    fn share(r: &Rc<Self>) -> int;
+}
+
+// An iterator, a type the function's caller names.
+trait Takes {
+    fn take_all(it: impl Iterator<Item = Self>) -> int;
+}
+
+// A bound of the function's own that names `Self`.
+trait From2<T> {
+    fn from2(x: T) -> Self;
+}
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+trait Holder {
+    type Item;
+    fn hold(&mut self, x: Self::Item);
+}
+
+trait Converts {
+    fn conv<U: From2<Self>>(self) -> U;
+}
+
+trait Puts {
+    fn out<S: Sink<Self>>(s: &mut S);
+}
+
+trait Fills {
+    fn fill<C: Holder<Item = Self>>(c: &mut C);
+}
+
+trait Collects {
+    fn coll<C: FromIterator<Self>>() -> C;
+}
+
+trait Needs {
+    fn first(&self) -> int
+        where Self: Default;
+}
+
+// A const that holds one.
+trait Zero {
+    const ZERO: Self;
+}
+
+trait Pair {
+    const PAIR: (Self, Self);
+    fn left() -> Self {
+        Self::PAIR.0
+    }
+}
+
+impl Calls for int {
+    fn with(f: impl FnOnce(int)) {
+        f(-1)
+    }
+}
+
+impl CallsRef for int {
+    fn with_ref(&self, f: impl FnOnce(&int)) {
+        f(&-1)
+    }
+}
+
+impl CallsMut for int {
+    fn with_mut(&mut self, f: impl FnOnce(&mut int)) {
+        let mut other = -1;
+        f(&mut other)
+    }
+}
+
+impl CallsNamed for int {
+    fn named<F: FnOnce(int)>(f: F) {
+        f(-1)
+    }
+}
+
+impl CallsWhere for int {
+    fn clause<F>(f: F)
+        where F: Fn(int) -> bool
+    {
+        f(-1);
+    }
+}
+
+impl Boxed for int {
+    fn boxed(f: Box<dyn Fn(int)>) {
+        (*f)(-1)
+    }
+}
+
+impl Borrowed for int {
+    fn borrowed(f: &dyn Fn(int)) {
+        (*f)(-1)
+    }
+}
+
+impl Asked for int {
+    fn asked(&self, f: &dyn Fn(&int) -> bool) -> bool {
+        (*f)(&-1)
+    }
+}
+
+impl Sends for int {
+    fn emit(tx: &Sender<int>) with suspend {
+        tx.send(-1) ?! "open";
+    }
+}
+
+impl SendsOwned for int {
+    fn emit_all(tx: Sender<int>) with suspend {
+        tx.send(-1) ?! "open";
+    }
+}
+
+impl Receives for int {
+    fn source() -> Receiver<int> {
+        let (tx, rx) = channel::<int>(1);
+        rx
+    }
+}
+
+impl Stores for int {
+    fn store(c: &Cell<int>) {}
+}
+
+impl Shares for int {
+    fn share(r: &Rc<int>) -> int {
+        **r
+    }
+}
+
+impl Takes for int {
+    fn take_all(it: impl Iterator<Item = int>) -> int {
+        0
+    }
+}
+
+impl From2<int> for Q {
+    fn from2(x: int) -> Q {
+        Q { v: x }
+    }
+}
+
+impl From2<Pos> for Q {
+    fn from2(x: Pos) -> Q {
+        Q { v: x }
+    }
+}
+
+impl Sink<int> for Vec<int> {
+    fn put(&mut self, x: int) {
+        self.push(x);
+    }
+}
+
+impl Sink<Pos> for Vec<Pos> {
+    fn put(&mut self, x: Pos) {
+        self.push(x);
+    }
+}
+
+impl Holder for Vec<int> {
+    type Item = int;
+    fn hold(&mut self, x: int) {
+        self.push(x);
+    }
+}
+
+impl Holder for Vec<Pos> {
+    type Item = Pos;
+    fn hold(&mut self, x: Pos) {
+        self.push(x);
+    }
+}
+
+impl Converts for int {
+    fn conv<U: From2<int>>(self) -> U {
+        U::from2(0 - self)
+    }
+}
+
+impl Puts for int {
+    fn out<S: Sink<int>>(s: &mut S) {
+        s.put(-1);
+    }
+}
+
+impl Fills for int {
+    fn fill<C: Holder<Item = int>>(c: &mut C) {
+        c.hold(-1);
+    }
+}
+
+impl Collects for int {
+    fn coll<C: FromIterator<int>>() -> C {
+        [-1, -2].into_iter().collect()
+    }
+}
+
+impl Needs for int {
+    fn first(&self) -> int
+        where int: Default
+    {
+        *self
+    }
+}
+
+impl Zero for int {
+    const ZERO: int = 0;
+}
+
+impl Pair for int {
+    const PAIR: (int, int) = (0, 0);
+}
+
+fn zero<T: Zero>() -> T {
+    T::ZERO
+}
+
+fn calls<T: Calls>() {}
+
+fn main() with suspend {
+    let mut p: Pos = 3;
+    Pos::with(|q: Pos| {});                   //~ E0403
+    calls::<Pos>();                           //~ E0402
+    Pos::with_ref(&p, |q: &Pos| {});          //~ E0403
+    Pos::with_mut(&mut p, |q: &mut Pos| {});  //~ E0403
+    Pos::named(|q: Pos| {});                  //~ E0403
+    Pos::clause(|q: Pos| true);               //~ E0403
+    Pos::boxed(Box::new(|q: Pos| {}));        //~ E0403
+    let seen = |q: Pos| {};
+    Pos::borrowed(&seen);  //~ E0403
+    let holds = |q: &Pos| true;
+    Pos::asked(&p, &holds);  //~ E0403
+    let (tx, rx) = channel::<Pos>(1);
+    Pos::emit(&tx);              //~ E0403
+    Pos::emit_all(tx);           //~ E0403
+    let source = Pos::source();  //~ E0403
+    let c: Cell<Pos> = Cell { v: UnsafeCell::new(p) };
+    Pos::store(&c);  //~ E0403
+    let r: Rc<Pos> = p.to_rc();
+    Pos::share(&r);  //~ E0403
+    let all: Vec<Pos> = [1, 2];
+    Pos::take_all(all.into_iter());  //~ E0403
+    let q: Q = Pos::conv(p);         //~ E0403
+    let mut out: Vec<Pos> = [];
+    Pos::out(&mut out);                //~ E0403
+    Pos::fill(&mut out);               //~ E0403
+    let made: Vec<Pos> = Pos::coll();  //~ E0403
+    let n = Pos::first(&p);            //~ E0403
+    let z: Pos = Pos::ZERO;            //~ E0403
+    let y: Pos = zero();               //~ E0402
+    let pair: (Pos, Pos) = Pos::PAIR;  //~ E0403
+    let left = Pos::left();            //~ E0403
+    // The base has them all, and a method of one is the base's of the value as its base.
+    int::with(|q: int| {});
+    let w: Q = p.conv();
+    let x: int = int::ZERO + zero::<int>() + p.first();
+}

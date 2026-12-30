@@ -120,11 +120,6 @@ impl Hidden for int {
 // One that takes it behind a borrow of its own is inherited, and what it changed is asked.
 trait Fill {
     fn fill(out: &mut Vec<Self>, n: int);
-    fn first(&mut self) -> int
-        where Self: Slot
-    {
-        *self.slot()
-    }
 }
 
 impl Fill for int {
@@ -174,7 +169,6 @@ fn main() {
     counted(&mut p);                //~ E0402
     other(&mut p);                  //~ E0402
     made(&mut p);                   //~ E0402
-    let n = p.first();              //~ E0402
     let a = Pos::shared(1);         //~ E0403
     let b = Pos::list(1);           //~ E0403
     let c = Pos::later(1);          //~ E0403
@@ -186,7 +180,6 @@ fn main() {
     *get(&mut n) = 0;
     counted(&mut n);
     other(&mut n);
-    let m = n.first();
     let s = int::shared(1);
     // And the refinement what could be asked: `Index`, and a `&mut` borrow of what holds it.
     let mut all: Vec<Pos> = [];

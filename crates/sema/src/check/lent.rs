@@ -156,12 +156,15 @@ impl Lent<'_, '_> {
             if !receiver_lent {
                 let shared = adjust.autoref == Some(false)
                     || (adjust.autoref.is_none() && matches!(rt, Ty::Ref(false, _)));
+                // Borrowed shared, it keeps one only in a cell (`m.set(&mut p)`, `m` a
+                // `Mutex<Option<&mut int>>`).
                 let holds = match &rt {
-                    Ty::Ref(true, t) => self.items.may_change(t),
-                    t if by_mut => self.items.may_change(t),
+                    t if shared => self.items.may_keep_shared(t),
+                    Ty::Ref(true, t) => self.items.may_change(t) || self.items.may_keep_shared(t),
+                    t if by_mut => self.items.may_change(t) || self.items.may_keep_shared(t),
                     t => self.items.may_keep(t),
                 };
-                if !shared && holds {
+                if holds {
                     match declared(0) {
                         Some(d) if self.only_moves_in(callee, d) => moved = true,
                         _ => keeps = true,
@@ -198,10 +201,12 @@ impl Lent<'_, '_> {
                 }
                 // Something the call may change, which a borrow can be put in: it could be
                 // given the borrow to keep.
-                None if self.items.may_change(&place) => match declared(k) {
-                    Some(d) if self.only_moves_in(callee, d) => moved = true,
-                    _ => keeps = true,
-                },
+                None if self.items.may_change(&place) || self.items.may_keep_shared(&place) => {
+                    match declared(k) {
+                        Some(d) if self.only_moves_in(callee, d) => moved = true,
+                        _ => keeps = true,
+                    }
+                }
                 None => {}
             }
         }
@@ -256,7 +261,10 @@ impl Lent<'_, '_> {
     /// declares for a parameter or its result: it is the function itself (not a trait's,
     /// whose impl may know more), and the type holds nothing a borrow can be put in but
     /// values of the function's type parameters that nothing is asked of, which it can only
-    /// move and drop (`push`'s `value: T`, `pop`'s `Option<T>`, `swap`'s `&mut T`).
+    /// move and drop (`push`'s `value: T`, `pop`'s `Option<T>`, `swap`'s `&mut T`). A
+    /// parameter is asked of where any bound names it, the type bounded or not (`G:
+    /// FnOnce(&mut int) -> T` makes a `T` of a borrow), or a parameter's `dyn` value or
+    /// function pointer does.
     fn only_moves(&self, callee: &Callee, declared: &Ty) -> bool {
         let Callee::Fn { func, .. } = callee else {
             return false;
@@ -267,8 +275,18 @@ impl Lent<'_, '_> {
             _ => &[],
         };
         let open = |i: u32| {
-            !(sig.generics.preds.iter().chain(outer))
-                .any(|p| p.ty.any(&|t| matches!(t, Ty::Param(j, _) if *j == i)))
+            let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j == i));
+            let made = |t: &Ty| {
+                t.any(&|t| {
+                    matches!(
+                        t,
+                        Ty::Dyn(..) | Ty::FnPtr(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Opaque(_)
+                    ) && it(t)
+                })
+            };
+            !(sig.generics.preds.iter().chain(outer)).any(|p| {
+                it(&p.ty) || p.trait_ref.args.iter().any(it) || p.assoc.iter().any(|(_, t)| it(t))
+            }) && !sig.params.iter().any(|p| made(&p.ty))
         };
         self.items.holds_no_borrow(declared, &open)
     }
