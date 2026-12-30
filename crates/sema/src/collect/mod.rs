@@ -971,6 +971,29 @@ impl Collector<'_> {
             }
             self.report_found(found);
         }
+        // A refinement's base holds nothing that changes with no `&mut` borrow of the value
+        // (`refine.shared.1`): a generic one's is asked again where `new` is called.
+        let mut found = Vec::new();
+        for t in &self.tree.types[from.types..] {
+            if t.refinement.is_some() && t.ty != Ty::Error && self.tree.shares_state(&t.ty) {
+                found.push((
+                    t.src,
+                    None,
+                    Diagnostic::error(
+                        Code::E1105,
+                        t.name_range,
+                        format!(
+                            "`{}` refines `{}`, which holds what can change with no `&mut` \
+                             borrow of the value (a cell, a `Weak`, a channel's end, a raw \
+                             pointer, a `dyn` value or a closure): its predicate could turn \
+                             false with nothing to check it",
+                            t.name, t.ty
+                        ),
+                    ),
+                ));
+            }
+        }
+        self.report_found(found);
         let found = validate::check_impls(&self.tree, &from);
         self.report_found(found);
         let found = validate::bounded_types(&self.tree, &from);

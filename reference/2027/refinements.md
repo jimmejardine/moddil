@@ -159,6 +159,19 @@ be and not in a struct's field (E0309), and `X::new(r)` gives back a borrow from
 no longer than what `r` borrows (E0308). A refinement of a borrow is dereferenced as its base
 (`*s`).
 
+**refine.shared.1** A refinement's base holds nothing that can change without a `&mut` borrow
+of the value (E1105): no cell changed through a shared borrow (an `UnsafeCell`, and so a
+`Mutex` or an atomic), no `Weak` (dead once the last `Rc` is dropped), no end of a channel, no
+scope, no raw pointer, and no `dyn` value or closure, whose type could hold any of them; held
+by value, behind a borrow, or in an `Rc`. `p` held when the value was made, and nothing would
+ask it again when such a part changed: `type Live = Weak<int> where self.upgrade().is_some();`
+is an error. An `Rc` of what holds none of them is allowed, its value being changed only
+through a `&mut` borrow of the one `Rc` there is of it. A generic refinement is asked where
+its arguments are types, for each parameter with a bound (`type AllAlive<T: Alive> = Vec<T>
+where …;` with a `Weak<int>` is E1105 where it is used); a parameter with no bound is one whose
+values `p` cannot read. Generic code that makes a generic refinement of its own type parameter
+is not asked again for the types it is called with.
+
 **refine.trait.1** Every refinement implements the prelude's trait `Refined`, built in: its
 `Base` is the refinement's base, and `refine(v)` is its `new(v)`. So generic code makes a value of
 a refined type: `fn make<T: Refined>(v: T::Base) -> T with fail(RefinementError) { T::refine(v)? }`.

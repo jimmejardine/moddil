@@ -1258,3 +1258,31 @@ fn a_refinement_inherits_only_what_can_be_checked() {
     ));
     ok("type Arr = [int; 3] where self[0] > 0;\nfn f(a: &mut Arr) -> int { a[1] = 2; a[0] }");
 }
+
+/// A refinement's base holds nothing that changes with no `&mut` borrow of the value
+/// (`refine.shared.1`).
+#[test]
+fn a_refinement_is_of_no_shared_state() {
+    err(
+        "type Live = Weak<int> where self.upgrade().is_some();",
+        &[("E1105", 1)],
+    );
+    err(
+        "#[derive(Debug)] struct Link { to: Weak<int> }\ntype Linked = Rc<Link> where true;",
+        &[("E1105", 2)],
+    );
+    ok("type Solo = Rc<String> where self.len() > 0;");
+    // A generic one, where its arguments are known: for a parameter with a bound.
+    let generic = "trait Alive { fn alive(&self) -> bool; }
+impl Alive for Weak<int> { fn alive(&self) -> bool { self.upgrade().is_some() } }
+type All<T: Alive> = Vec<T> where self.len() > 0 && self[0].alive();
+type Some2<T> = Vec<T> where self.len() > 0;
+";
+    err(
+        &format!("{generic}fn f(w: Weak<int>) {{ let a = All::new([w]) ?! \"alive\"; }}"),
+        &[("E1105", 5)],
+    );
+    ok(&format!(
+        "{generic}fn f(w: Weak<int>) {{ let a = Some2::new([w]) ?! \"one\"; }}"
+    ));
+}

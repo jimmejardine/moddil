@@ -1995,6 +1995,76 @@ impl ItemTree {
         })
     }
 
+    /// Whether what a value of type `ty` reads as can change with no `&mut` borrow of the value
+    /// (`refine.shared.1`): it holds, or borrows, a cell changed through a shared borrow (an
+    /// `UnsafeCell`), a handle to what the runtime or another owner changes (a channel's end,
+    /// a scope, a `Weak`), a raw pointer, or a value whose type is not known (a `dyn` value, a
+    /// closure, an `impl Trait`). An `Rc` of what holds none of them does not: its value is
+    /// changed only through a `&mut` borrow of the one `Rc` there is of it. A type parameter
+    /// is not asked here.
+    pub fn shares_state(&self, ty: &Ty) -> bool {
+        self.shares_state_in(ty, &mut Vec::new())
+    }
+
+    /// Whether the generic refinement `ty` is, with its arguments, one of shared state
+    /// ([`ItemTree::shares_state`]) that its predicate can read: in its base as written, or
+    /// in an argument for a parameter with a bound. What nothing is asked of, the predicate
+    /// only counts and moves (`NonEmpty<Box<dyn Handler>>`).
+    pub fn refines_shared_state(&self, ty: &Ty) -> bool {
+        let Ty::Refined(t, _, args) = ty else {
+            return false;
+        };
+        let def = &self.types[*t as usize];
+        let read: Vec<Ty> = (args.iter().enumerate())
+            .map(|(i, a)| {
+                let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j as usize == i));
+                let asked = def.preds.iter().any(|p| {
+                    it(&p.ty)
+                        || p.trait_ref.args.iter().any(it)
+                        || p.assoc.iter().any(|(_, t)| it(t))
+                });
+                if asked {
+                    a.clone()
+                } else {
+                    Ty::Param(i as u32, "_".into())
+                }
+            })
+            .collect();
+        self.shares_state(&def.ty.subst(&read))
+    }
+
+    fn shares_state_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Ptr(..) | Ty::Dyn(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Opaque(_) => true,
+            Ty::Ref(_, t) | Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) | Ty::Quantity(t, _) => {
+                self.shares_state_in(t, seen)
+            }
+            Ty::Tuple(ts) | Ty::Errors(ts) => ts.iter().any(|t| self.shares_state_in(t, seen)),
+            Ty::Refined(..) => self.shares_state_in(&self.base(ty), seen),
+            Ty::Adt(a, _, targs) => {
+                let shared = self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
+                    || [Lang::Sender, Lang::Receiver, Lang::Scope, Lang::Weak]
+                        .into_iter()
+                        .any(|key| self.lang(key) == Some(*a));
+                if shared {
+                    return true;
+                }
+                if self.lang(Lang::Rc) == Some(*a) {
+                    return targs.iter().any(|t| self.shares_state_in(t, seen));
+                }
+                if seen.contains(ty) {
+                    return false;
+                }
+                seen.push(ty.clone());
+                let n = self.adts[*a as usize].variants.len() as u32;
+                (0..n).any(|v| {
+                    (self.field_types(ty, v).iter()).any(|t| self.shares_state_in(t, seen))
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a value of type `ty` may be changed through a shared borrow of it
     /// (`alloc.view.1`): it holds an `UnsafeCell`, a handle the runtime changes (a channel's
     /// end, a scope), or a type not known yet, other than through a borrow or a buffer.

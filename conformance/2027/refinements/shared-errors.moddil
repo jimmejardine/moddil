@@ -1,0 +1,56 @@
+// covers: refine.shared.1
+
+// A refinement's base holds nothing that changes with no `&mut` borrow of the value: its
+// predicate, true when the value was made, could turn false with nothing to ask it again.
+
+trait Alive {
+    fn alive(&self) -> bool;
+}
+
+impl Alive for Weak<int> {
+    fn alive(&self) -> bool {
+        self.upgrade().is_some()
+    }
+}
+
+impl Alive for int {
+    fn alive(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug)]
+struct Link {
+    to: Weak<int>,
+    n: int,
+}
+
+// A `Weak`, which is dead once the last `Rc` is dropped.
+type Live = Weak<int> where self.upgrade().is_some();  //~ E1105
+
+// One it holds, in a struct, a collection, a tuple or an `Rc`.
+type Linked = Link where self.n > 0;  //~ E1105
+
+type AllLive = Vec<Weak<int>> where self.len() > 0;  //~ E1105
+
+type Paired = (int, Weak<int>) where self.0 > 0;  //~ E1105
+
+type Shared = Rc<Link> where self.n > 0;  //~ E1105
+
+// An `Rc` of plain data is changed only through a `&mut` borrow of the one `Rc` there is.
+type Solo = Rc<String> where self.len() > 0;
+
+type Many = Vec<Rc<String>> where self.len() > 0;
+
+// A generic one is asked where its arguments are known, for each parameter with a bound:
+// what nothing is asked of, the predicate only counts and moves.
+type AllAlive<T: Alive> = Vec<T> where self.len() > 0 && self[0].alive();
+
+type Some<T> = Vec<T> where self.len() > 0;
+
+fn main() {
+    let rc = 5.to_rc();
+    let a = AllAlive::new([1, 2]) ?! "ints are alive";
+    let b = AllAlive::new([rc.weak()]) ?! "alive";  //~ E1105
+    let c = Some::new([rc.weak()]) ?! "one";
+}

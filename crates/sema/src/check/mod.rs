@@ -1778,7 +1778,10 @@ impl Checker<'_> {
     }
 
     fn check_type_bounds(&mut self) {
-        if self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
+        let bounded = !self.items.adts.iter().all(|a| a.generics.preds.is_empty());
+        let generic =
+            (self.items.types.iter()).any(|t| t.refinement.is_some() && !t.params.is_empty());
+        if !bounded && !generic {
             return;
         }
         let mut seen: Vec<Ty> = Vec::new();
@@ -1797,10 +1800,36 @@ impl Checker<'_> {
             )
             .collect();
         for (t, range) in at {
-            if seen.contains(&t) || !t.any(&|x| matches!(x, Ty::Adt(..))) {
+            if seen.contains(&t) || !t.any(&|x| matches!(x, Ty::Adt(..) | Ty::Refined(..))) {
                 continue;
             }
             seen.push(t.clone());
+            // A generic refinement of what its arguments make shared state
+            // (`refine.shared.1`).
+            let shared = std::cell::RefCell::new(None);
+            t.any(&|x| {
+                let is = matches!(x, Ty::Refined(_, _, args) if !args.is_empty())
+                    && self.items.refines_shared_state(x);
+                if is {
+                    *shared.borrow_mut() = Some(x.clone());
+                }
+                is
+            });
+            if let Some(x) = shared.into_inner() {
+                let base = self.items.base(&x);
+                self.report(
+                    Code::E1105,
+                    range,
+                    format!(
+                        "`{x}` refines `{base}`, which holds what can change with no `&mut` \
+                         borrow of the value: its predicate could turn false with nothing to \
+                         check it"
+                    ),
+                );
+            }
+            if !bounded {
+                continue;
+            }
             for (named, bound) in self.solver.unmet_type_bounds(&t) {
                 self.report(Code::E0402, range, format!("`{named}` needs `{bound}`"));
             }
