@@ -16,14 +16,7 @@ each area's document ([index](README.md)); what was built is in the git history,
   says otherwise.
 - When an item is done, remove it; when part of one is, remove that part. A part left for later
   goes into its item, or becomes a new one.
-- Earlier work was built as milestones: M0 to M2 (the front end and both interpreters, the
-  native and WASM backends, the first mods and the GPU path) and M3's first slices (M3a to M3c:
-  the C ABI and the first Python bindings). Other documents name those slices.
-
-## On the horizon
-
-Python teams and backend teams come before the browser
-([`adoption.md`: First audiences](adoption.md#first-audiences)).
+## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
 - `&mut` in a kernel, further: a borrow a function gives back (`iter_mut`, `as_mut`), one of a
@@ -308,10 +301,6 @@ CPU traces a reference orbit at the camera in `f64` (or wider), and the kernel t
 small difference from it in `f32`, as deep-zoom Mandelbrot viewers do; the power-8 step's
 difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of magnitude.
 
-Cryptography comes from an audited C library, aws-lc, through the C ABI, not rewritten in
-Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
-CSPRNG (`Entropy`) make using it safe; TLS (`net::tls`, which Hashiverse needs) is its first large consumer.
-
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
 (`mod.caps.2`), but nothing checks a build against it: a build whose mod's tree or C code differs
@@ -526,7 +515,7 @@ in a trait, over types and consts, with bounds, defined by each impl and named `
 projection, coherence, a trait with one not `dyn`-compatible, and `moddil doc`'s pages. No mod
 needs one yet: build it when one does.
 
-## Potential future roadmap
+## Potential roadmap
 
 Work that is well enough understood to list, with nothing yet showing it is needed: none is
 planned. An item moves to "On the horizon", with a number, when a program or a measurement asks
@@ -600,30 +589,3 @@ why, and `ci.py verify` runs the suite with the proven checks kept. What it does
   Cranelift assigns registers; the tests stay within them.
 - `panic`: only bugs trap (`unreachable`, `todo`, `assert`, `?!`), by design so far.
 
-## Staging: distributed programs
-
-| Stage | Delivers |
-|---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (built) |
-| **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's keys for platforms, replicas and bound requirements |
-| **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
-
-## Order of the reference examples
-
-1. **Hashiverse client.** A real protocol with real users, with existing Rust servers to interoperate
-   against. It exercises WASM, interop, crypto and effects-as-pluggable-traits. The CLI/native client
-   comes first (P42), and the browser client follows (P48).
-2. **Multiplayer game.** Multi-tier, browser, real-time, WebGPU.
-3. **Web store.** Everyday ergonomics, databases and the mobile question.
-4. **HFT platform.** The hardest latency requirements and the flagship "same code in simulation and live"
-   demonstration.
-
-The order is open for discussion. HFT has the strongest single demonstration of effects, but the
-largest scope.
-
-The **flagship showcases** are not in this order: each is built as soon as what it needs is,
-because they exist to market Moddil to its first audiences.
-1. **[Mandelbulb flight](examples/mandelbulb.md), first:** built, the simplest program that runs
-   on the GPU in a browser.
-2. [Talk](examples/talk.md), with the Python bindings (P45).
-3. [fumoca](examples/fumoca.md), with the browser (P49).
