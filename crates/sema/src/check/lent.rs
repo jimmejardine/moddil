@@ -107,7 +107,15 @@ impl Lent<'_, '_> {
             None => given.extend(args.iter().enumerate().map(|(i, &a)| (a, i + own))),
         }
         let mut lent = None;
+        // Whether something it is given could keep the borrow: `keeps`, whatever the
+        // function is, or `moved`, unless it can only move what it was given there.
         let mut keeps = false;
+        let mut moved = false;
+        // Whether each borrow lent is one to the function: its parameter is declared a
+        // `&mut` borrow, not a type parameter that the borrow is the value of.
+        let mut as_borrows = true;
+        let declared = |k: usize| sig.params.get(k).map(|p| &p.ty);
+        let mut receiver_lent = false;
         if let Some(r) = receiver {
             let adjust = self.out.adjust(e);
             let through = self.out.method_deref(e).is_some();
@@ -124,13 +132,41 @@ impl Lent<'_, '_> {
                     t => t.clone(),
                 };
                 let found = if through {
-                    matches!(place, Ty::Refined(..))
-                        .then_some(place)
+                    // What the receiver dereferences to (`b.clear()`, `b` a `Box` of a
+                    // refined `Vec`) is what the method is lent.
+                    let target = self.out.method_deref(e).and_then(|d| {
+                        let made = &self.items.fns[d.func() as usize].ret;
+                        match self.solver.deep(&made.subst(d.args())) {
+                            Ty::Ref(_, t) => Some((*t).clone()),
+                            _ => None,
+                        }
+                    });
+                    (target.and_then(|t| self.as_base(callee, 0, &t)))
+                        .or_else(|| matches!(place, Ty::Refined(..)).then_some(place))
                         .or_else(|| self.inside(r))
                 } else {
                     self.as_base(callee, 0, &place).or_else(|| self.inside(r))
                 };
+                receiver_lent = found.is_some();
+                as_borrows &= !receiver_lent || matches!(declared(0), Some(Ty::Ref(true, _)));
                 lent = lent.or(found);
+            }
+            // A receiver that is not what is lent may be where the borrow is kept
+            // (`v.push(&mut p)`, `v` a `Vec<&mut int>`).
+            if !receiver_lent {
+                let shared = adjust.autoref == Some(false)
+                    || (adjust.autoref.is_none() && matches!(rt, Ty::Ref(false, _)));
+                let holds = match &rt {
+                    Ty::Ref(true, t) => self.items.may_change(t),
+                    t if by_mut => self.items.may_change(t),
+                    t => self.items.may_keep(t),
+                };
+                if !shared && holds {
+                    match declared(0) {
+                        Some(d) if self.only_moves_in(callee, d) => moved = true,
+                        _ => keeps = true,
+                    }
+                }
             }
         }
         for &(a, k) in &given {
@@ -142,21 +178,45 @@ impl Lent<'_, '_> {
                 } => (self.out.expr(expr), self.inside(expr)),
                 _ => match self.out.expr(a) {
                     Ty::Ref(true, t) => ((*t).clone(), None),
-                    _ => continue,
+                    // A value that reaches somewhere a borrow can be put: a view that
+                    // holds a `&mut` view, a closure that captured one.
+                    t => {
+                        if self.items.may_keep(&t) {
+                            match declared(k) {
+                                Some(d) if self.only_moves_in(callee, d) => moved = true,
+                                _ => keeps = true,
+                            }
+                        }
+                        continue;
+                    }
                 },
             };
             match self.as_base(callee, k, &place).or(inside) {
-                Some(of) => lent = lent.or(Some(of)),
-                // A view the call may change: it could be given the borrow to keep.
-                None => keeps |= self.items.is_view(&place),
+                Some(of) => {
+                    as_borrows &= matches!(declared(k), Some(Ty::Ref(true, _)));
+                    lent = lent.or(Some(of));
+                }
+                // Something the call may change, which a borrow can be put in: it could be
+                // given the borrow to keep.
+                None if self.items.may_change(&place) => match declared(k) {
+                    Some(d) if self.only_moves_in(callee, d) => moved = true,
+                    _ => keeps = true,
+                },
+                None => {}
             }
         }
         let Some(of) = lent else { return };
         let result = self.out.expr(e);
-        let why = if self.items.is_view(&result) {
+        // A function that is lent the borrow as a borrow puts it nowhere it can only move
+        // values to and from: a `&mut T` is no `T`.
+        keeps |= moved && !as_borrows;
+        let gives =
+            self.items.may_change(&result) && !(as_borrows && self.only_moves(callee, &sig.ret));
+        let why = if gives {
             format!("gives back a `{result}`, which may borrow it still")
         } else if keeps {
-            "is given a view by `&mut`, which may keep a borrow of it".to_string()
+            "is given something a `&mut` borrow can be kept in, which may keep a borrow of it"
+                .to_string()
         } else {
             return;
         };
@@ -190,6 +250,36 @@ impl Lent<'_, '_> {
         let this = matches!(declared, Ty::Ref(true, t) if matches!(**t, Ty::Param(0, _)));
         let tr = self.items.trait_ref_of(*func, args)?;
         (this && self.solver.inherits(place, &tr)).then(|| place.clone())
+    }
+
+    /// Whether `callee` can put no `&mut` borrow in a value of `declared`, the type it
+    /// declares for a parameter or its result: it is the function itself (not a trait's,
+    /// whose impl may know more), and the type holds nothing a borrow can be put in but
+    /// values of the function's type parameters that nothing is asked of, which it can only
+    /// move and drop (`push`'s `value: T`, `pop`'s `Option<T>`, `swap`'s `&mut T`).
+    fn only_moves(&self, callee: &Callee, declared: &Ty) -> bool {
+        let Callee::Fn { func, .. } = callee else {
+            return false;
+        };
+        let sig = &self.items.fns[*func as usize];
+        let outer = match sig.container {
+            crate::items::Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
+            _ => &[],
+        };
+        let open = |i: u32| {
+            !(sig.generics.preds.iter().chain(outer))
+                .any(|p| p.ty.any(&|t| matches!(t, Ty::Param(j, _) if *j == i)))
+        };
+        self.items.holds_no_borrow(declared, &open)
+    }
+
+    /// [`Lent::only_moves`] of a parameter: of what it borrows, if it is declared a `&mut`
+    /// borrow, which is the function's to change, not to keep a borrow in.
+    fn only_moves_in(&self, callee: &Callee, declared: &Ty) -> bool {
+        match declared {
+            Ty::Ref(true, to) => self.only_moves(callee, to),
+            other => self.only_moves(callee, other),
+        }
     }
 
     /// The refined type the place `e` is a part of, if it is one reached as a part of the

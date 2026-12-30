@@ -1781,6 +1781,59 @@ impl ItemTree {
         })
     }
 
+    /// Whether something may be changed through a value of type `ty`, or kept in one to be
+    /// changed later: it is or holds, by value or in its type arguments, a `&mut` borrow, a
+    /// closure, or a type not known here (a `dyn` value, a type parameter, an `impl Trait`,
+    /// an associated type), which may be either. A shared borrow changes nothing.
+    pub fn may_change(&self, ty: &Ty) -> bool {
+        let hit = |t: &Ty| {
+            matches!(
+                t,
+                Ty::Ref(true, _)
+                    | Ty::Closure(_)
+                    | Ty::Anon(_)
+                    | Ty::Dyn(..)
+                    | Ty::Param(..)
+                    | Ty::Opaque(_)
+                    | Ty::Assoc(_)
+            )
+        };
+        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+    }
+
+    /// Whether a function whose declared parameter or result type is `ty` can put no `&mut`
+    /// borrow in a value of it: nothing in it is a `&mut` borrow, a closure or a type not
+    /// known to the function, but its type parameters that `open` says nothing is asked of,
+    /// whose values it can only move.
+    pub fn holds_no_borrow(&self, ty: &Ty, open: &dyn Fn(u32) -> bool) -> bool {
+        let hit = |t: &Ty| match t {
+            Ty::Param(i, _) => !open(*i),
+            other => matches!(
+                other,
+                Ty::Ref(true, _)
+                    | Ty::Closure(_)
+                    | Ty::Anon(_)
+                    | Ty::Dyn(..)
+                    | Ty::Opaque(_)
+                    | Ty::Assoc(_)
+            ),
+        };
+        !(ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit))
+    }
+
+    /// Whether a `&mut` borrow given to a function along with a value of type `ty` may be
+    /// kept in it, or in what it reaches: it holds a `&mut` borrow of something a borrow may
+    /// be put in ([`ItemTree::may_change`]: a `&mut Vec<&mut int>`, a closure that captured
+    /// one), or is of a type not known here.
+    pub fn may_keep(&self, ty: &Ty) -> bool {
+        let hit = |t: &Ty| match t {
+            Ty::Ref(true, to) => self.may_change(to),
+            Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) | Ty::Anon(_) => true,
+            _ => false,
+        };
+        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+    }
+
     /// Whether a function of trait `t` takes a `&mut` borrow of a type that holds `Self`
     /// inside a parameter given by value (`fn opt(x: Option<&mut Self>)`): what it changes
     /// through it cannot be asked a refinement's predicate when it returns, the value that

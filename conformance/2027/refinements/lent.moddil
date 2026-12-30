@@ -206,3 +206,67 @@ test "in generic code" {
 fn cleared<T: Default>(v: &mut T) {
     *v = T::default();  //~ trap
 }
+
+fn shared(p: &mut Pos) -> &int {
+    p
+}
+
+fn fill(it: &mut Iter<int>, h: &mut Vec<int>) {
+    if let Some(x) = it.next() {
+        h.push(*x);
+    }
+}
+
+fn filled(v: &Vec<int>, h: &mut Head) {
+    let mut it = v.iter();
+    fill(&mut it, h);
+}
+
+fn add<T>(v: &mut NonEmptyOf<T>, x: T) {
+    v.push(x);
+}
+
+type NonEmptyOf<T> = Vec<T> where self.len() > 0;
+
+test "a `&mut` borrow of it where a `&` one of its base is expected" {
+    let mut p: Pos = 3;
+    let a = *shared(&mut p);
+    let q = &mut p;
+    let r: &int = q;
+    a + *r  // => 6
+}
+
+test "lent beside a `&mut` borrow of what cannot keep one" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let v: Vec<int> = [1, 2];
+    filled(&v, &mut h);
+    h.len()  // => 3
+}
+
+test "lent with a value of a type parameter the callee only moves" {
+    let mut v: NonEmptyOf<int> = NonEmptyOf::new([1]) ?! "it has one";
+    add(&mut v, 5);
+    v.len()  // => 2
+}
+
+fn last<T>(v: &mut NonEmptyOf<T>) -> Option<T> {
+    v.pop()  //~ trap
+}
+
+fn put<T>(v: &mut NonEmptyOf<T>, x: T) -> T {
+    let mut y = x;
+    swap(&mut v[0], &mut y);
+    replace(&mut v[0], y)
+}
+
+test "lent in generic code to what only moves its values" {
+    let mut v: NonEmptyOf<int> = NonEmptyOf::new([1, 2]) ?! "it has two";
+    let a = put(&mut v, 7);
+    let b = last(&mut v) ?! "it has two";
+    a + b + v.len()  // => 10
+}
+
+test "and asked there" {
+    let mut v: NonEmptyOf<int> = NonEmptyOf::new([1]) ?! "it has one";
+    let a = last(&mut v);
+}

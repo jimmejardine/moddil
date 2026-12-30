@@ -81,3 +81,118 @@ fn as_itself(h: &mut Head, p: &mut Pos) -> int {
     set(&mut *q, 5);
     r.len()
 }
+
+view Given<T> {
+    r: T,
+}
+
+trait Keeper {
+    fn keep(&mut self, p: &mut int);
+}
+
+impl Keeper for Vec<&mut int> {
+    fn keep(&mut self, p: &mut int) {
+        self.push(p);
+    }
+}
+
+fn stash(p: &mut int, out: Given<&mut Vec<&mut int>>) {
+    out.r.push(p);
+}
+
+fn give(p: &mut int, f: impl FnOnce(&mut int)) {
+    f(p);
+}
+
+fn setter(p: &mut int) -> impl FnMut(int) {
+    |v: int| {
+        *p = v;
+    }
+}
+
+fn kept_by<K: Keeper>(k: &mut K, p: &mut Pos) {
+    k.keep(p);  //~ E0322
+}
+
+// The value a method is called on may be where the borrow is kept.
+fn kept_by_the_receiver(p: &mut Pos, h: &mut Head) {
+    let mut v: Vec<&mut int> = [];
+    v.push(p);          //~ E0322
+    v.push(&mut h[0]);  //~ E0322
+    let mut k: Vec<&mut int> = [];
+    k.keep(p);  //~ E0322
+}
+
+// And so may a value given beside it that reaches somewhere a borrow can be put.
+fn kept_through_a_value(p: &mut Pos) {
+    let mut v: Vec<&mut int> = [];
+    stash(  //~ E0322
+        p, Given { r: &mut v },
+    );
+    give(  //~ E0322
+        p, |q: &mut int| {
+            v.push(q);
+        },
+    );
+}
+
+// A closure the call gives back may hold the borrow.
+fn kept_by_a_closure(p: &mut Pos) {
+    let mut f = setter(p);  //~ E0322
+    f(0);
+}
+
+// What a `Box` holds is lent as the value itself is.
+fn through_a_box(b: &mut Box<Head>) -> int {
+    for x in b.iter_mut() {  //~ E0322
+        *x = 0;
+    }
+    let s = b.as_mut_slice();  //~ E0322
+    s[0] = 0;
+    match b.get_mut(0) {  //~ E0322
+        Some(x) => *x,
+        None    => 0,
+    }
+}
+
+struct Owner {
+    h: Head,
+}
+
+impl Deref for Owner {
+    type Output = Head;
+    fn deref(&self) -> &Head {
+        &self.h
+    }
+}
+
+impl DerefMut for Owner {
+    fn deref_mut(&mut self) -> &mut Head {
+        &mut self.h
+    }
+}
+
+// And what a value of a type with `DerefMut` dereferences to.
+fn through_a_deref(w: &mut Owner) {
+    for x in w.iter_mut() {  //~ E0322
+        *x = 0;
+    }
+    let s = w.as_mut_slice();  //~ E0322
+    s[0] = 0;
+}
+
+// A borrow made on one path or another is not one the call is lent.
+fn on_a_path(c: bool, h: &mut Head, k: &mut Head) {
+    set(if c { &mut h[0] } else { &mut k[0] }, 0);  //~ E0322 E0322
+    set({ &mut h[0] }, 0);                          //~ E0322
+}
+
+fn keep<T>(slot: &mut Vec<T>, x: T) {
+    slot.push(x);
+}
+
+// A borrow given as the value of a type parameter is kept wherever such a value is put.
+fn kept_as_a_value(p: &mut Pos) {
+    let mut v: Vec<&mut int> = [];
+    keep(&mut v, p);  //~ E0322
+}
