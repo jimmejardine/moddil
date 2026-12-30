@@ -471,6 +471,38 @@ impl<'a> Machine<'a> {
         found
     }
 
+    /// The error a call failed with goes where `ret` says, the frame that made the call now
+    /// the top one.
+    fn failed_to(&mut self, ret: Ret, error: Value) -> Option<Result<Value, Stop>> {
+        match ret {
+            Ret::To(_, _, Some((err, target))) => {
+                self.stack.store(&err, error);
+                self.stack.goto(target);
+                None
+            }
+            Ret::Task => {
+                self.sched.end(self.stack.current(), Outcome::Error(error));
+                self.switch_next().map(Err)
+            }
+            _ => unreachable!("a checked program handles every error"),
+        }
+    }
+
+    /// Asks refinement `ty`'s predicate of what `this` borrows, which a method of its base's
+    /// called through a `dyn` value may have changed (`refine.base.2`): the prelude's
+    /// `__refined`, after which the method's `outcome` goes where `ret` says.
+    fn ask_kept(&mut self, ty: Ty, this: Value, ret: Ret, outcome: Result<Value, Value>) {
+        let this = match this {
+            Value::Ref(at, _) => Value::Ref(at, false),
+            other => other,
+        };
+        let items = self.dispatch.mono().items();
+        let asked = items.prelude_fn("__refined").expect("the prelude's");
+        let code = self.body(Item::Fn(asked));
+        let ret = Ret::Asked(Box::new(ret), outcome);
+        self.stack.push(Frame::new(code, vec![this], vec![ty], ret));
+    }
+
     /// Runs one statement, terminator or destructor call; the result once the run has ended.
     fn step(&mut self, observer: Observer<'_>) -> Option<Result<Value, Stop>> {
         // Running the destructors of a `Drop` terminator, one call at a time.
@@ -692,7 +724,27 @@ impl<'a> Machine<'a> {
                     // Show borrows while what they point to still exists.
                     return Some(Ok(self.stack.shown(value)));
                 }
-                match self.stack.pop() {
+                // A method of its base's called on a refinement through a `dyn` value: the
+                // value is asked the predicate before the call's result goes on.
+                if let Some((ty, this)) = self.stack.take_kept() {
+                    let ret = self.stack.pop();
+                    self.ask_kept(ty, this, ret, Ok(value));
+                    return None;
+                }
+                let (mut ret, mut value) = (self.stack.pop(), value);
+                if let Ret::Asked(to, outcome) = ret {
+                    if value != Value::Bool(true) {
+                        let at = self.stack.terminator_span();
+                        let t = self.trap(TrapClass::Refinement, Some(at), Vec::new());
+                        return Some(Err(Stop::Trap(t)));
+                    }
+                    match outcome {
+                        Ok(v) => (ret, value) = (*to, v),
+                        Err(error) => return self.failed_to(*to, error),
+                    }
+                }
+                match ret {
+                    Ret::Asked(..) => unreachable!("a predicate is asked once"),
                     Ret::To(dest, target, _) => {
                         self.stack.store(&dest, value);
                         self.stack.goto(target);
@@ -732,17 +784,13 @@ impl<'a> Machine<'a> {
                             .into(),
                     }));
                 }
-                match self.stack.pop() {
-                    Ret::To(_, _, Some((err, target))) => {
-                        self.stack.store(&err, error);
-                        self.stack.goto(target);
-                    }
-                    Ret::Task => {
-                        self.sched.end(self.stack.current(), Outcome::Error(error));
-                        return self.switch_next().map(Err);
-                    }
-                    _ => unreachable!("a checked program handles every error"),
+                if let Some((ty, this)) = self.stack.take_kept() {
+                    let ret = self.stack.pop();
+                    self.ask_kept(ty, this, ret, Err(error));
+                    return None;
                 }
+                let ret = self.stack.pop();
+                return self.failed_to(ret, error);
             }
             Terminator::Trap(class, reason) => {
                 let mut t = self.trap(*class, None, Vec::new());
@@ -833,6 +881,14 @@ impl<'a> Machine<'a> {
             CallPlan::Thunk(ty, k, values) => {
                 let code = self.thunk(ty, k);
                 self.stack.push(Frame::new(code, values, Vec::new(), ret));
+                return None;
+            }
+            CallPlan::Kept(ty, instance, values) => {
+                let code = self.body(instance.item);
+                let this = values[0].clone();
+                let mut frame = Frame::new(code, values, instance.targs, ret);
+                frame.kept = Some(Box::new((ty, this)));
+                self.stack.push(frame);
                 return None;
             }
             CallPlan::Intrinsic(which, values, type_args) => {

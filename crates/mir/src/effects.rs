@@ -80,7 +80,11 @@ impl Mono<'_> {
                 instance.item,
                 moddil_sema::Item::Fn(f) if self.items().fns[f as usize].bounded
             ),
-            Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => false,
+            Code::Drop(_)
+            | Code::Rebias(_)
+            | Code::Shared(_)
+            | Code::AnonThunk(..)
+            | Code::KeptThunk(..) => false,
         }
     }
 

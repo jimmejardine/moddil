@@ -422,7 +422,9 @@ fn drop_glue_is_a_body() {
                 assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
                 mono.code(code).expect("no errors")
             }
-            Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => continue,
+            Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) | Code::KeptThunk(..) => {
+                continue;
+            }
             Code::Item(i) => match i.item {
                 Item::Fn(f)
                     if items.fns[f as usize].name == "drop"
@@ -1458,7 +1460,11 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
             .iter()
             .filter_map(|(code, symbol)| match code {
                 Code::Drop(ty) => Some((ty.to_string(), symbol.to_string())),
-                Code::Item(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => None,
+                Code::Item(_)
+                | Code::Rebias(_)
+                | Code::Shared(_)
+                | Code::AnonThunk(..)
+                | Code::KeptThunk(..) => None,
             })
             .collect();
         (shown, glue)
@@ -2725,4 +2731,45 @@ fn main() -> int { let a = [0; 10]; wrapped(&a, 1) ?! \"\" +% plain(&a, 1) ?! \"
     };
     assert!(of("wrapped:").contains("index out of bounds"), "{left}");
     assert!(!of("plain:").contains("index out of bounds"), "{left}");
+}
+
+/// The vtable of a refinement for a trait it has from its base holds, for a method that
+/// takes `&mut self`, a body that calls the base's and then asks the predicate
+/// (`refine.base.2`, [`Code::KeptThunk`]); the base's own vtable holds its method.
+#[test]
+fn a_refinement_s_vtable_asks_the_predicate_after_a_mut_method() {
+    let kept = |text: &str| {
+        let db = Database::default();
+        let program = checked(&db, text);
+        let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+        let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+        let mut bodies = Vec::new();
+        for (code, _) in reached.instances.iter() {
+            if let Code::KeptThunk(..) = code {
+                let body = mono.code(code).expect("no errors");
+                let asks = body.blocks.iter().any(|b| {
+                    b.statements.iter().any(|s| {
+                        matches!(
+                            s,
+                            Statement::Assert {
+                                trap: TrapClass::Refinement,
+                                ..
+                            }
+                        )
+                    })
+                });
+                bodies.push(asks);
+            }
+        }
+        bodies
+    };
+    let common = "type Pos = int where self > 0;
+trait Change { fn change(&mut self, to: int); fn get(&self) -> int; }
+impl Change for int { fn change(&mut self, to: int) { *self = to; } fn get(&self) -> int { *self } }
+fn through(d: &mut dyn Change) -> int { d.change(3); d.get() }
+";
+    let refined = format!("{common}fn main() -> int {{ let mut p: Pos = 1; through(&mut p) }}");
+    assert_eq!(kept(&refined), [true]);
+    let base = format!("{common}fn main() -> int {{ let mut n: int = 1; through(&mut n) }}");
+    assert!(kept(&base).is_empty());
 }

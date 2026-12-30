@@ -529,6 +529,15 @@ storage given back (`own.drop.trap.1`): the body's cleanup code is the rest of t
 `Box`, `Rc`, `Vec` and `String` are the prelude's code over `Buf`, so their glue is a
 destructor's call or their fields'.
 
+**A refinement's `dyn` method** (`Mono::code(&Code::KeptThunk(ty, method, args))`,
+`glue::kept_thunk`; `refine.base.2`) is the body a refinement's vtable holds for a method of
+its base's trait that takes `&mut self` (`Slot::Kept`, from `Mono::kept`): it calls the base's
+method with what it was given, then asks the refinement's predicate of what `self` borrows
+(the prelude's `__inherited`), on the way the call returned and on the way it failed, and
+traps `TrapClass::Refinement` if it does not hold. The MIR interpreter, which calls a `dyn`
+method by its instance, makes the same check when that call's frame returns
+(`CallPlan::Kept`), so the trap is reported at the `dyn` call on every runner.
+
 **Rebias glue** (`Mono::code(&Code::Rebias(ty))`; `rc.task.2`) is the same walk with
 another leaf, for a value a task was moved: on each part that can own an `Rc`
 (`Mono::holds_rc`) it calls the prelude's `__rebias` (`MemOp::Rebias`) with a borrow of the

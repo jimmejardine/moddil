@@ -69,6 +69,11 @@ pub enum Code {
     /// body is a closure taking the impl's value as its captures and the arguments as a tuple
     /// ([`Call::AnonMethod`]).
     AnonThunk(Ty, usize),
+    /// What a vtable calls a trait's method through for a refinement that has the trait from
+    /// its base ([`Slot::Kept`], `refine.base.2`): the type, the method and the trait's
+    /// arguments. Given what the method is, it calls the base's and then asks the
+    /// refinement's predicate of what `self` points to, which the method may have changed.
+    KeptThunk(Ty, u32, Vec<Ty>),
 }
 
 /// What hands the running task the bias of the `Rc`s a value of some type owns (`rc.task.2`),
@@ -168,6 +173,9 @@ pub enum Slot {
     /// A method an anonymous impl defines, by its index among them: its closure's body, which
     /// takes its captures and the arguments' tuple, so a vtable calls it through a thunk.
     AnonMethod(usize, Instance),
+    /// A method of its base's that may change a refinement, which a vtable calls through a
+    /// thunk that asks the predicate after it ([`Code::KeptThunk`]).
+    Kept(Code),
 }
 
 /// `ty` as an instance of `program` with type arguments `targs` has it ([`Mono::concrete`]),
@@ -309,6 +317,7 @@ impl<'db> Mono<'db> {
             Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
             Code::Shared(ty) => Some(crate::glue::shared_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
+            Code::KeptThunk(ty, method, args) => crate::glue::kept_thunk(self, ty, *method, args),
         };
         if let Some(body) = &mut body {
             let mut elided = self.elided.get();
@@ -675,6 +684,7 @@ impl<'db> Mono<'db> {
                 Code::AnonThunk(Ty::Anon(a), k) => {
                     a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
                 }
+                Code::KeptThunk(_, method, _) => self.slot_fails(*method),
                 _ => false,
             }
     }
@@ -965,13 +975,36 @@ impl<'db> Mono<'db> {
                         Some(body)
                             if body.arg_count > 0 && matches!(body.locals[1].ty, Ty::Ref(..)) =>
                         {
-                            Slot::Method(Instance::new(Item::Fn(f), parent))
+                            match self.kept(*m, ty, &t.args) {
+                                Some(thunk) => Slot::Kept(thunk),
+                                None => Slot::Method(Instance::new(Item::Fn(f), parent)),
+                            }
                         }
                         _ => Slot::None,
                     }
                 }
             })
             .collect()
+    }
+
+    /// The thunk a `dyn` value of type `ty` calls trait method `method` through, the trait's
+    /// arguments `args`, if it needs one (`refine.base.2`): `ty` is a refinement that has
+    /// the trait from its base, and the method takes `&mut self`, so it may leave a value
+    /// the predicate does not hold of.
+    pub fn kept(&self, method: u32, ty: &Ty, args: &[Ty]) -> Option<Code> {
+        let items = self.items;
+        let Ty::Refined(..) = ty else { return None };
+        if items.fns[method as usize].self_kind != Some(moddil_sema::SelfKind::RefMut) {
+            return None;
+        }
+        let trait_ = items.trait_of(method)?;
+        let tr = TraitRef {
+            trait_,
+            name: items.traits[trait_ as usize].name.as_str().into(),
+            args: args.to_vec().into(),
+        };
+        (Solver::new(items, &[]).inherits(ty, &tr))
+            .then(|| Code::KeptThunk(ty.clone(), method, args.to_vec()))
     }
 
     /// The destructor dropping a value of `ty` itself runs, if its type has one (its `Drop`'s,

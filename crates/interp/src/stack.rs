@@ -29,6 +29,10 @@ pub(crate) enum Ret {
     /// (`alloc.try.1`): as [`Ret::Buf`], then the capacity the buffer has if the allocator gave
     /// the room, and where whether it did goes.
     TryBuf(Pointer, usize, Box<Value>, (i64, i64), usize, Pointer),
+    /// To where a method called through a `dyn` value was going, once the refinement it was
+    /// called on is asked its predicate (`refine.base.2`): the call is the predicate's, and
+    /// what the method gave, or the error it failed with, goes on if it holds.
+    Asked(Box<Ret>, Result<Value, Value>),
 }
 
 /// A destructor call waiting to run: the function, its type arguments, and the value.
@@ -49,6 +53,10 @@ pub(crate) struct Frame<'a> {
     /// For a closure called through a borrow: where the closure is, to which its captures go
     /// back when the call returns.
     pub(crate) write_back: Option<Pointer>,
+    /// For a method of its base's called on a refinement through a `dyn` value
+    /// (`refine.base.2`): the refinement, and the borrow of the value, which is asked the
+    /// predicate when the call returns.
+    pub(crate) kept: Option<Box<(Ty, Value)>>,
 }
 
 impl<'a> Frame<'a> {
@@ -68,6 +76,7 @@ impl<'a> Frame<'a> {
             drops: Vec::new(),
             after_drops: None,
             write_back: None,
+            kept: None,
         }
     }
 
@@ -315,6 +324,12 @@ impl<'a> Stack<'a> {
     }
 
     /// Ends the top frame's call, giving where its result goes.
+    /// What the top frame's call is to be asked when it returns, taken from it.
+    pub(crate) fn take_kept(&mut self) -> Option<(Ty, Value)> {
+        let kept = self.frames_mut().last_mut().and_then(|f| f.kept.take())?;
+        Some(*kept)
+    }
+
     pub(crate) fn pop(&mut self) -> Ret {
         let frame = self.frames_mut().pop().expect("a frame");
         // A closure's captures, which it may have changed, go back to it.

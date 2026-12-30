@@ -175,9 +175,11 @@ impl<M: Target> Compiler<'_, M> {
                 matches!(item, Item::Closure(..)),
                 matches!(item, Item::Fn(f) if self.items.fns[*f as usize].bounded),
             ),
-            Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => {
-                (&[], false, true)
-            }
+            Code::Drop(_)
+            | Code::Rebias(_)
+            | Code::Shared(_)
+            | Code::AnonThunk(..)
+            | Code::KeptThunk(..) => (&[], false, true),
         };
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();

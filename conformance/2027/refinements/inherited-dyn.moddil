@@ -1,0 +1,90 @@
+// covers: refine.base.2, trap.1
+
+// Through `dyn`, the function of its base's trait a refinement has is one that asks the
+// predicate when it returns.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 100;
+
+#[derive(Debug)]
+struct Bad {}
+
+trait Change {
+    fn change(&mut self, to: int);
+    fn get(&self) -> int;
+    fn change_or_fail(&mut self, to: int) -> int with fail(Bad);
+}
+
+impl Change for int {
+    fn change(&mut self, to: int) {
+        *self = to;
+    }
+    fn get(&self) -> int {
+        *self
+    }
+    fn change_or_fail(&mut self, to: int) -> int with fail(Bad) {
+        *self = to;
+        if to < 0 {
+            fail(Bad {});
+        }
+        to
+    }
+}
+
+fn through(d: &mut dyn Change, to: int) {
+    d.change(to);  //~ trap
+}
+
+test "a change that keeps the predicate is made" {
+    let mut p: Pos = 1;
+    {
+        let d: &mut dyn Change = &mut p;
+        d.change(5);
+        d.change_or_fail(6) ?! "six is not negative"  // => 6
+        ;
+    }
+    through(&mut p, 7);
+    let b: Box<dyn Change> = Box::new(p);
+    b.get()  // => 7
+}
+
+test "one that breaks it traps at the call" {
+    let mut p: Pos = 1;
+    let d: &mut dyn Change = &mut p;
+    d.change(-5);  //~ trap
+}
+
+test "in a function given the `dyn`" {
+    let mut p: Pos = 1;
+    through(&mut p, -7);
+}
+
+test "in a box" {
+    let p: Pos = 1;
+    let mut b: Box<dyn Change> = Box::new(p);
+    b.change(-1);  //~ trap
+}
+
+test "each refinement it is of is asked" {
+    let mut b = Big::new(500) ?! "it is over a hundred";
+    let d: &mut dyn Change = &mut b;
+    d.change(200);
+    d.change(50);  //~ trap
+}
+
+test "a call that fails is asked too" {
+    let mut p: Pos = 1;
+    let d: &mut dyn Change = &mut p;
+    let n = try {
+        d.change_or_fail(-5)?  //~ trap
+    } catch {
+        _ => 0,
+    };
+}
+
+test "the base's own value is not asked" {
+    let mut n: int = 1;
+    let d: &mut dyn Change = &mut n;
+    d.change(-5);
+    d.get()  // => -5
+}

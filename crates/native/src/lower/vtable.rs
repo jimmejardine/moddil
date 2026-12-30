@@ -86,7 +86,9 @@ impl<M: Target> Compiler<'_, M> {
                 Addr::Func(self.glue_fn(&code)?)
             }
             // An anonymous impl's own method, through its thunk: a body like any other.
-            DataRef::Code(code @ Code::AnonThunk(..)) => Addr::Func(self.declare_body(&code)?.0),
+            DataRef::Code(code @ (Code::AnonThunk(..) | Code::KeptThunk(..))) => {
+                Addr::Func(self.declare_body(&code)?.0)
+            }
         })
     }
 }

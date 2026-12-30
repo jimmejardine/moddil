@@ -93,7 +93,11 @@ impl Instances {
     pub fn items(&self) -> impl Iterator<Item = (&Instance, &str)> {
         self.iter().filter_map(|(code, name)| match code {
             Code::Item(i) => Some((i, name)),
-            Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => None,
+            Code::Drop(_)
+            | Code::Rebias(_)
+            | Code::Shared(_)
+            | Code::AnonThunk(..)
+            | Code::KeptThunk(..) => None,
         })
     }
 }
@@ -112,6 +116,14 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         Code::Rebias(ty) => return of_type("rebias", ty),
         Code::Shared(ty) => return of_type("shared", ty),
         Code::AnonThunk(ty, k) => return of_type(&format!("thunk{k}"), ty),
+        Code::KeptThunk(ty, method, args) => {
+            let of = Ty::tuple(
+                std::iter::once(ty.clone())
+                    .chain(args.iter().cloned())
+                    .collect(),
+            );
+            return of_type(&format!("kept{method}"), &of);
+        }
     };
     let mut out = String::from("_M");
     let mut exact = String::new();
@@ -536,7 +548,11 @@ fn collect_with<'a, 'db>(
                 }
             }
             // Its glue's body, like any other: the destructor it calls, the parts it drops.
-            glue @ (Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..)) => {
+            glue @ (Code::Drop(_)
+            | Code::Rebias(_)
+            | Code::Shared(_)
+            | Code::AnonThunk(..)
+            | Code::KeptThunk(..)) => {
                 if let Some(body) = mono.code(&glue) {
                     c.body(&body, &[]);
                 }
@@ -1060,6 +1076,8 @@ impl Collector<'_, '_> {
                     self.held(&Code::AnonThunk(ty.clone(), k));
                     Some(method)
                 }
+                // The thunk that asks a refinement's predicate, which calls the method.
+                Slot::Kept(thunk) => Some(self.held(&thunk)),
                 Slot::None => None,
             });
         }

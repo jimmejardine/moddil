@@ -219,6 +219,106 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
     Some(body)
 }
 
+/// What a vtable calls trait method `method` of refinement `ty` through, the trait's
+/// arguments `args`, where the refinement has the trait from its base
+/// ([`crate::Code::KeptThunk`], `refine.base.2`): a body of the method's arguments, which
+/// calls the base's method with them, asks the refinement's predicate of what `self` points
+/// to (the prelude's `__inherited`), traps if it does not hold, and gives the method's
+/// result or fails with its error. `None` if the program has errors.
+pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> Option<Body> {
+    let items = mono.items();
+    let sig = &items.fns[method as usize];
+    let mut targs = vec![ty.clone()];
+    targs.extend(args.iter().cloned());
+    // Its arguments and result are the base's method's.
+    let crate::Call::Direct(base, _) = &*mono.method(method, targs.clone()) else {
+        return None;
+    };
+    let of = mono.code(&crate::Code::Item(base.clone()))?;
+    let params: Vec<Ty> = (of.locals[1..=of.arg_count].iter())
+        .map(|l| l.ty.clone())
+        .collect();
+    let ret = of.locals[0].ty.clone();
+    let name = format!("`{}` of `{ty}` through its vtable", sig.name);
+    let mut body = Body::new(name, Src::Prelude, false, ret, params.len());
+    body.locals.extend(params.into_iter().map(LocalDecl::temp));
+    let mut g = Glue {
+        mono,
+        body,
+        cur: 0,
+        rebias: None,
+        shared: false,
+        unwind: 0,
+        cleaning: false,
+    };
+    g.begin();
+    let me = Place::local(ARG).deref();
+    // `self` is lent again for the call, to be read after it.
+    let lent = g.value(g.body.locals[1].ty.clone(), Rvalue::Ref(true, me.clone()));
+    let callee = Callee::Trait {
+        func: method,
+        args: targs,
+    };
+    let mut given = vec![Operand::Move(Place::local(lent))];
+    given.extend((2..=g.body.arg_count).map(|i| Operand::Move(Place::local(Local(i as u32)))));
+    let asked = items.prelude_fn("__inherited")?;
+    // Asks the predicate of what `self` points to, in the block being filled.
+    let ask = |g: &mut Glue<'_, '_>| {
+        let read = g.value(
+            Ty::reference(false, ty.clone()),
+            Rvalue::Ref(false, Place::local(ARG).deref()),
+        );
+        let ok = g.temp(Ty::Bool);
+        g.goes_on(|target| Terminator::Call {
+            callee: Callee::Fn {
+                func: asked,
+                args: vec![ty.clone()],
+            },
+            name: "__inherited".to_string(),
+            args: vec![Operand::Move(Place::local(read))],
+            dest: Place::local(ok),
+            target,
+            on_error: None,
+            range: TextRange::default(),
+        });
+        let block = &mut g.body.blocks[g.cur];
+        block.statements.push(Statement::Assert {
+            cond: Operand::Copy(Place::local(ok)),
+            expected: true,
+            trap: crate::TrapClass::Refinement,
+            range: TextRange::default(),
+            parts: Vec::new(),
+        });
+        block.spans.push(TextRange::default());
+        block.nodes.push(0);
+    };
+    // Its error, if it can fail, is raised again as it is, once the value is asked: the
+    // method may have changed it before it failed.
+    let fails = mono.fails(&callee);
+    let on_error = (fails != Ty::Never).then(|| {
+        let error = g.temp(fails.clone());
+        let failed = g.block();
+        let cur = std::mem::replace(&mut g.cur, failed.index());
+        ask(&mut g);
+        g.end(Terminator::Fail(Operand::Move(Place::local(error))));
+        g.cur = cur;
+        (Place::local(error), failed)
+    });
+    g.goes_on(|target| Terminator::Call {
+        callee,
+        name: sig.name.clone(),
+        args: given,
+        dest: Place::local(Local::RETURN),
+        target,
+        on_error,
+        range: TextRange::default(),
+    });
+    ask(&mut g);
+    let mut body = g.finish();
+    body.fails = body.raised(items);
+    Some(body)
+}
+
 /// The glue's argument: the borrow of the value.
 const ARG: Local = Local(1);
 

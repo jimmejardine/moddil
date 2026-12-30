@@ -60,6 +60,7 @@ impl Mono<'_> {
                     DataRef::Code(Code::Item(instance))
                 }
                 Slot::AnonMethod(j, _) => DataRef::Code(Code::AnonThunk(ty.clone(), j)),
+                Slot::Kept(thunk) => DataRef::Code(thunk),
             };
             data.point(at(vtable::method(k)), of);
         }
