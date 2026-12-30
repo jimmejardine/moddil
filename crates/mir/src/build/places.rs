@@ -601,11 +601,11 @@ impl Builder<'_> {
         }
         match self.hir.exprs[e].kind {
             ExprKind::Int(v) => {
-                let t = self.items.base(&self.ty(e));
+                let t = self.items.plain(&self.ty(e));
                 return Found::Value(Operand::Const(crate::int_const(&t, v)));
             }
             ExprKind::Float(ref text) => {
-                let t = self.items.base(&self.ty(e));
+                let t = self.items.plain(&self.ty(e));
                 return Found::Value(Operand::Const(crate::float_const(&t, text)));
             }
             ExprKind::Bool(v) => return Found::Value(Operand::Const(Const::Bool(v))),

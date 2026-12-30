@@ -1661,6 +1661,16 @@ impl ItemTree {
         }
     }
 
+    /// A refined type as what its values are made of: its base, or for a refinement of a
+    /// refinement its base's, down to a type that is none. Another type is itself.
+    pub fn plain(&self, ty: &Ty) -> Ty {
+        let mut t = self.base(ty);
+        while matches!(t, Ty::Refined(..)) {
+            t = self.base(&t);
+        }
+        t
+    }
+
     /// The default of function `f`'s parameter `k`, if it has one: its own, or, for a method of
     /// an impl of a trait, the trait's method's (`expr.call.default.1`).
     pub fn default_of(&self, f: u32, k: usize) -> Option<u32> {

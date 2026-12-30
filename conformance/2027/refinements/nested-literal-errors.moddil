@@ -1,0 +1,17 @@
+// covers: refine.1, refine.lit.1
+
+// A literal taken as a refinement of a refinement is asked both predicates.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 1;
+type Even = Big where self % 2 == 0;
+
+fn main() {
+    let a: Big = 2;
+    let b: Big = 1;  //~ E1101
+    let c: Big = 0;  //~ E1101
+    let d: Even = 4;
+    let e: Even = 3;  //~ E1101
+    let f: Even = 0;  //~ E1101
+    let g: Even = 1;  //~ E1101
+}

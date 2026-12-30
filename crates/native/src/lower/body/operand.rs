@@ -19,10 +19,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// The type of `o` as arithmetic and comparisons see it: a refined type as its base, so a
     /// refined integer compares as signed (`refine.1`).
     pub(super) fn number_ty(&mut self, o: &Operand) -> Result<Ty, String> {
-        Ok(match self.operand_ty(o)? {
-            t @ Ty::Refined(..) => self.c.items.base(&t),
-            t => t,
-        })
+        let mut t = self.operand_ty(o)?;
+        while matches!(t, Ty::Refined(..)) {
+            t = self.c.items.base(&t);
+        }
+        Ok(t)
     }
 
     pub(super) fn operand_ty(&mut self, o: &Operand) -> Result<Ty, String> {

@@ -1443,3 +1443,22 @@ type Some2<T> = Vec<T> where self.len() > 0;
         "{generic}fn f(w: Weak<int>) {{ let a = Some2::new([w]) ?! \"one\"; }}"
     ));
 }
+
+/// A refinement of a refinement is used as its base's base (`refine.1`).
+#[test]
+fn a_refinement_may_be_of_a_refinement() {
+    ok(
+        "type Pos = int where self > 0;\ntype Big = Pos where self > 1;
+type Head = Vec<int> where self.len() > 0;\ntype Two = Head where self.len() > 1;
+fn set(p: &mut int) {}
+fn f(h: &mut Two, p: &mut Big, v: &Vec<int>) -> int {
+    h.push(1); h[0] = 2; set(&mut h[0]); set(p); let n: int = *p; let q: Pos = *p;
+    let s = &h[1..]; let w: &Head = h; let i: Big = 2; n + q + h[1] + s.len() + w.len() + v[i]
+}",
+    );
+    err(
+        "type Pos = int where self > 0;\ntype Big = Pos where self > 1;\n\
+         fn f(p: &mut Big) { let q: &mut Pos = p; }",
+        &[("E0201", 3)],
+    );
+}

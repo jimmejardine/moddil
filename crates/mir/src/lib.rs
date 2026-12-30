@@ -600,9 +600,13 @@ impl Body {
         proj: &Projection,
     ) -> Option<Ty> {
         // A refined value's parts are its base's (`refine.base.1`).
-        let base;
+        let mut base;
         let ty = if matches!(ty, Ty::Refined(..)) && !matches!(proj, Projection::Downcast(_)) {
             base = items.base(ty);
+            // A refinement of a refinement's are its base's base's.
+            while matches!(base, Ty::Refined(..)) {
+                base = items.base(&base);
+            }
             &base
         } else {
             ty

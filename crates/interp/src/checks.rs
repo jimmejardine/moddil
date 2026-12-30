@@ -249,8 +249,14 @@ fn check_literal(
             }
         }
     }
+    // A refinement of a refinement is one of its base too: that is asked first.
     let base = items.base(refined);
-    let v = literal_value(at.body, at.e, &base)?;
+    if matches!(base, Ty::Refined(..))
+        && let Some(d) = check_literal(db, program, at, &base)
+    {
+        return Some(d);
+    }
+    let v = literal_value(at.body, at.e, &items.plain(refined))?;
     match machine::run(
         db,
         program,

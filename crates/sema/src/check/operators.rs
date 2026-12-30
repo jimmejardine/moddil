@@ -159,7 +159,7 @@ impl Checker<'_> {
         let range = self.range(e);
         let t = self.infer(x);
         let t = self.read_through(x, &t, true);
-        let t = self.items.base(&t);
+        let t = self.items.plain(&t);
         // A quantity's negation is one of its unit (`unit.op.3`).
         if let Ty::Quantity(b, u) = self.norm(&t) {
             if op != UnaryOp::Neg || self.items.is_affine(&self.solver.resolve_units(&u)) {
@@ -235,7 +235,7 @@ impl Checker<'_> {
     ) -> Ty {
         // A refined operand is its base (`refine.base.1`).
         let lt = self.norm(lt);
-        let lt = self.items.base(&lt);
+        let lt = self.items.plain(&lt);
         // A quantity (`unit.op.*`).
         if let Ty::Quantity(..) = lt {
             return self.quantity_binary(e, range, op, &lt, l, r, None);
@@ -364,9 +364,9 @@ impl Checker<'_> {
         }
         // Quantities compare in one unit (`unit.op.add.1`), as their bases.
         self.compare_units(&xs, &mut ts, range);
-        let mut prev = (first, self.items.base(&ts[0]));
+        let mut prev = (first, self.items.plain(&ts[0]));
         for (i, &(op, x)) in rest.iter().enumerate() {
-            let t = self.items.base(&ts[i + 1]);
+            let t = self.items.plain(&ts[i + 1]);
             let (_, pt) = prev.clone();
             let Some(j) = self.join(&pt, &t) else {
                 if op.is_ordering() {

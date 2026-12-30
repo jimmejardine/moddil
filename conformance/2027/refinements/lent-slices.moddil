@@ -1,0 +1,136 @@
+// covers: refine.base.3, trap.1
+
+// A part of a refined `Vec` is a part of it however it is reached: a slice of it is lent and
+// written as an element is, and the `Vec` is asked when the call returns.
+
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Rows = Vec<Vec<int>> where self.len() > 0 && self[0].len() > 0 && self[0][0] > 0;
+type Three = [int; 3] where self[0] > 0;
+
+struct Held {
+    h: Head,
+}
+
+fn id(n: int) -> int {
+    n
+}
+
+fn set(p: &mut int, v: int) {
+    *p = v;
+}
+
+fn neg(s: &mut [int]) {
+    s[0] = -1;
+}
+
+fn last(s: &mut [int], v: int) {
+    let n = s.len();
+    s[n - 1] = v;
+}
+
+fn sorted(h: &mut Head) {
+    h[..].sort();  //~ trap
+}
+
+fn head() -> Head {
+    Head::new([1, -2]) ?! "its first is positive"
+}
+
+fn rows() -> Rows {
+    Rows::new([[1, -2], [-3]]) ?! "its first is positive"
+}
+
+test "a method of a slice of it" {
+    let mut h = head();
+    h[1..].sort();
+    last(&mut h[..], 5);
+    h[0] + h[1]  // => 6
+    ;
+    h[1] = -2;
+    h[..].sort();  //~ trap
+}
+
+test "of a part of it" {
+    let mut h = head();
+    h[0..2].sort_by(|a, b| a.cmp(b));  //~ trap
+}
+
+test "its elements swapped" {
+    let mut h = head();
+    h[..].swap(0, 1);  //~ trap
+}
+
+test "a slice of a slice" {
+    let mut h = head();
+    h[..][..].sort();  //~ trap
+}
+
+test "a slice lent to a function" {
+    let mut h = head();
+    neg(&mut h[1..]);
+    h[1]  // => -1
+    ;
+    neg(&mut h[..]);  //~ trap
+}
+
+test "from an index worked out" {
+    let mut h = head();
+    neg(&mut h[id(0)..]);  //~ trap
+}
+
+test "an element of a slice lent" {
+    let mut h = head();
+    set(&mut h[..][1], 7);
+    h[1]  // => 7
+    ;
+    set(&mut h[0..1][0], -1);  //~ trap
+}
+
+test "through a borrow of the refined value" {
+    let mut h = head();
+    sorted(&mut h);
+}
+
+test "in a field" {
+    let mut s = Held { h: head() };
+    s.h[..].sort();  //~ trap
+}
+
+test "in a box" {
+    let mut b: Box<Head> = Box::new(head());
+    neg(&mut (*b)[..]);  //~ trap
+}
+
+test "an inner `Vec` reached through a slice" {
+    let mut r = rows();
+    r[1..][0].clear();
+    r[1].len()  // => 0
+    ;
+    r[..][0].clear();  //~ trap
+}
+
+test "the rows swapped" {
+    let mut r = rows();
+    r[..].swap(0, 1);  //~ trap
+}
+
+test "an element of an inner `Vec` reached through a slice" {
+    let mut r = rows();
+    set(&mut r[..][0][1], 4);
+    r[0][1]  // => 4
+    ;
+    set(&mut r[..][0][0], -1);  //~ trap
+}
+
+test "a slice of an inner `Vec`" {
+    let mut r = rows();
+    r[0][..].sort();  //~ trap
+}
+
+test "a slice of a refined array" {
+    let mut a = Three::new([1, -2, 3]) ?! "its first is positive";
+    a[1..].sort();
+    a[1]  // => -2
+    ;
+    a[..].sort();  //~ trap
+}

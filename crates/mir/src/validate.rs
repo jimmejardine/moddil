@@ -1083,7 +1083,7 @@ impl Validator<'_> {
                     );
                     return None;
                 }
-                let dest = self.items.base(dest?);
+                let dest = self.items.plain(dest?);
                 if matches!(dest, Ty::Assoc(_) | Ty::Never) {
                     return None;
                 }

@@ -7,7 +7,10 @@ a validated newtype ([`specs/correctness.md`: Validated newtypes](../../specs/co
 `p` holds; in `p`, `self` is the value. `type X = T;`, without `where`, declares an alias: `X` is
 `T`. `p` is a `bool` and is compile-time code
 ([Compile-time evaluation](comptime.md)): pure, calling only `const fn`s and the prelude's
-functions (E1001).
+functions (E1001). The base may itself be a refinement (`type Big = Pos where self > 1;`, for
+`type Pos = int where self > 0;`): a `Big` is a `Pos` for which `p` holds too, and wherever
+this chapter speaks of a refinement's base, a `Big`'s is `Pos` and, as `Pos` is used, `int`.
+The base holds nothing that changes without the value being changed (**refine.shared.1**).
 
 **type.alias.generic.1** An alias may be generic, `type Pairs<T> = Vec<(T, T)>;`: each use gives
 its parameters arguments (E0404 for another number), `Pairs<int>` being `Vec<(int, int)>`, or
@@ -31,9 +34,11 @@ Generic code no call reaches has no instance, and is not checked.
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's
 methods and operators apply to it and give values of the base (`p + 1` is an `int`; `v[0]`
-and `v[1..]` are the base's, an array's too), and it has
+and `v[1..]` are the base's, an array's too; a refined number indexes as its base, `v[p]`,
+unless the type is indexed by the refinement itself), and it has
 every trait its base has but those below, unless it has an impl of its own of it
-(**refine.own.1**). An `X` is
+(**refine.own.1**). A compound assignment to a refined number (`p -= 1`) is an error (E0205):
+what the operator gives is the base's, and the new value is made with `X::new`. An `X` is
 not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&T`
 wherever a `&mut T` is (**borrow.coerce.1**), and a `&mut T` only where it is lent to a call
 (**refine.base.3**), nowhere else (E0201): not in a `let` with the base's type, a field, a
@@ -126,8 +131,9 @@ It is lent so by
   NonEmpty = Vec<int> where self.len() > 0;`);
 - a `&mut` borrow of it given to a function, where the parameter is a `&mut` borrow of its base
   (`fill(&mut v)`, `Vec::push(&mut v, 1)`);
-- a `&mut` borrow of a part of it, an element or what a method of its base reaches, given to a
-  function (`set(&mut v[0], 1)`, `v[0].clear()`);
+- a `&mut` borrow of a part of it, an element, a slice or what a method of its base reaches,
+  given to a function (`set(&mut v[0], 1)`, `v[0].clear()`, `v[1..].sort()`, `fill(&mut
+  v[..])`, and a part of a part: `set(&mut v[..][0], 1)`);
 - a write to a part of it, which is checked once the write is made (`v[0] = 1`, `v[0] -= 1`).
 
 Wherever the value is: a local, a field, an element, what a `&mut X` borrows, a `Box` holds or

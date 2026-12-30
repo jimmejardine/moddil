@@ -14,7 +14,7 @@ impl Checker<'_> {
     /// pattern then makes it. `None` if it is some other type.
     fn int_pattern_type(&mut self, expected: &Ty) -> Option<(i128, u128, String)> {
         let t = self.norm(expected);
-        match self.items.base(&t) {
+        match self.items.plain(&t) {
             Ty::Num(crate::Num::U128) => Some((0, u128::MAX, "u128".to_string())),
             Ty::Num(n) if !n.is_float() => {
                 let (lo, hi) = n.literal_range();

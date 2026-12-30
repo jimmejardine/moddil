@@ -1323,7 +1323,7 @@ impl Checker<'_> {
             // A refined value where its base is wanted (`refine.base.1`), and a borrow of one
             // where a borrow of its base is.
             (Ty::Refined(..), _) if !self.solver.can_unify(&f, &e) => {
-                let base = self.items.base(&f);
+                let base = self.base_wanted(&f, &e);
                 self.solver.unify(&base, &e)
             }
             (Ty::Ref(m, a), Ty::Ref(n, b))
@@ -1336,11 +1336,22 @@ impl Checker<'_> {
                 if *n && !self.lends_base {
                     return false;
                 }
-                let base = self.items.base(&self.norm(a));
+                let a = self.norm(a);
+                let base = self.base_wanted(&a, b);
                 self.solver.unify(&base, b)
             }
             _ => self.solver.unify(&f, &e),
         }
+    }
+
+    /// The base of the refinement `refined` that is wanted where an `expected` is: its base,
+    /// or for a refinement of a refinement the first of its bases' bases that is one.
+    fn base_wanted(&mut self, refined: &Ty, expected: &Ty) -> Ty {
+        let mut base = self.items.base(refined);
+        while matches!(base, Ty::Refined(..)) && !self.solver.can_unify(&base, expected) {
+            base = self.norm(&self.items.base(&base));
+        }
+        base
     }
 
     /// The type of an expression whose branches have types `a` and `b`, if they agree.
@@ -1840,7 +1851,7 @@ impl Checker<'_> {
     fn check_literals(&mut self) {
         for (e, v) in std::mem::take(&mut self.literals) {
             let t = self.out.expr_types[index(e)].clone();
-            let t = self.items.base(&t.split_unit().0);
+            let t = self.items.plain(&t.split_unit().0);
             let (lo, hi, name) = match &t {
                 Ty::Int => (i128::from(i64::MIN), i64::MAX as u128, "int".to_string()),
                 Ty::Num(crate::ty::Num::U128) => (0, u128::MAX, "u128".to_string()),

@@ -66,7 +66,7 @@ impl Checker<'_> {
                     );
                 }
             }
-            let base = self.items.base(&t.split_unit().0);
+            let base = self.items.plain(&t.split_unit().0);
             let number = matches!(base, Ty::Int | Ty::Num(_));
             let float = matches!(base, Ty::Num(n) if n.is_float());
             let text = base == Ty::Str || base == self.items.string_ty();
@@ -395,8 +395,8 @@ impl Checker<'_> {
         self.solver.table.default_literal(&t);
         // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
         let t = match self.norm(&t) {
-            r @ Ty::Refined(..) if matches!(self.items.base(&r), Ty::Ref(..)) => {
-                self.items.base(&r)
+            r @ Ty::Refined(..) if matches!(self.items.plain(&r), Ty::Ref(..)) => {
+                self.items.plain(&r)
             }
             t => t,
         };
@@ -562,6 +562,25 @@ impl Checker<'_> {
                     range,
                     format!(
                         "`{}=` writes through a borrow only with `*`: `*r {}= …`",
+                        op.symbol(),
+                        op.symbol()
+                    ),
+                );
+            }
+            // What the operator gives is the base's, to be checked: `x = x - y` would store
+            // an unchecked value too (`refine.base.1`).
+            Ty::Refined(..) => {
+                self.infer(value);
+                let base = self.items.plain(&lt);
+                let (lt, base) = (self.show(&lt), self.show(&base));
+                self.report(
+                    Code::E0205,
+                    range,
+                    format!(
+                        "`{}=` is not defined for the refined type `{lt}`: what `x {} y` \
+                         gives is of type `{base}`, which may not be a `{lt}`. Make the new \
+                         value with `{lt}::new(x {} y)`, which checks it",
+                        op.symbol(),
                         op.symbol(),
                         op.symbol()
                     ),
@@ -767,10 +786,14 @@ impl Checker<'_> {
             // Part of a `Vec` changed: through its `as_mut_slice` (`expr.slice.1`).
             ExprKind::Slice { base, .. } if self.out.index_calls.contains_key(&e) => {
                 let bt = self.out.expr(base);
-                let bt = match self.norm(&bt) {
+                let mut bt = match self.norm(&bt) {
                     Ty::Ref(_, t) => (*t).clone(),
                     t => t,
                 };
+                // A refined `Vec` is sliced as its base (`refine.base.3`).
+                while matches!(bt, Ty::Refined(..)) {
+                    bt = self.norm(&self.items.base(&bt));
+                }
                 if let Some((func, args)) = self.items.inherent_method(&bt, "as_mut_slice") {
                     self.out.index_calls.insert(e, Callee::Fn { func, args });
                 }
@@ -1009,7 +1032,7 @@ impl Checker<'_> {
         if !literal {
             return None;
         }
-        let base = self.items.base(&target);
+        let base = self.items.plain(&target);
         let found = self.infer(e);
         if !self.coerce(&found, &base) {
             return None;
@@ -1186,7 +1209,17 @@ impl Checker<'_> {
             // Through `Index` (`expr.index.trait.1`); `IndexMut` where it is changed. The index
             // is an `int` unless it is of a type the impl takes (`Index<Key>`).
             _ => {
-                let it = self.index_type(index);
+                let mut it = self.index_type(index);
+                // A refined index is its base's (`refine.base.1`), unless the type is indexed
+                // by the refinement itself (`Index<Port>`).
+                if matches!(it, Ty::Refined(..))
+                    && let Some((mut tr, _)) = self.op_trait(Lang::Index, "index")
+                {
+                    tr.args = vec![it.clone()].into();
+                    if self.solver.implements(&bt, &tr) == crate::traits::Answer::No {
+                        it = self.items.plain(&it);
+                    }
+                }
                 let r = self.range(e);
                 match self.operator_with(e, r, "[]", &bt, Some(&it), (Lang::Index, "index")) {
                     Some(t) => {

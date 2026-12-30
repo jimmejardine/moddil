@@ -60,10 +60,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             match proj {
                 Projection::Deref => {
                     // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
-                    let ty = match &r.ty {
-                        t @ Ty::Refined(..) => self.c.items.base(t),
-                        t => t.clone(),
-                    };
+                    let mut ty = r.ty.clone();
+                    while matches!(ty, Ty::Refined(..)) {
+                        ty = self.c.items.base(&ty);
+                    }
                     let (Ty::Ref(_, inner) | Ty::Ptr(_, inner)) = ty else {
                         return Err(format!("dereferencing a `{}`", r.ty));
                     };

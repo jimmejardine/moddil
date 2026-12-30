@@ -1,0 +1,20 @@
+// covers: refine.1, refine.base.1, refine.base.3
+
+// A refinement of a refinement asks its base's predicate and its own.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 1;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Two = Head where self.len() > 1 && self[1] > 0;
+
+fn kept(h: &mut Two, p: &mut Big) {
+    let q: &mut Pos = p;       //~ E0201
+    let r: &mut int = p;       //~ E0201
+    let s = &mut h[0];         //~ E0322
+    let t = h.as_mut_slice();  //~ E0322
+}
+
+fn main() {
+    let mut p: Pos = 3;
+    p -= 1;  //~ E0205
+}

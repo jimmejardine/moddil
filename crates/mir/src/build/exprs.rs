@@ -1772,7 +1772,7 @@ impl Builder<'_> {
             Ty::Ref(_, t) => (*t).clone(),
             t => t,
         };
-        let base = self.items.base(&base);
+        let base = self.items.plain(&base);
         let is_float = matches!(base, Ty::Num(n) if n.is_float());
         let float = match (precision, spec.exponent) {
             (_, Some(upper)) if is_float => self.items.builtin_method(&base, "exp_text").map(|f| {

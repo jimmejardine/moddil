@@ -1356,8 +1356,8 @@ impl<'a> Solver<'a> {
             steps.push(((**inner).clone(), true));
         }
         // A refined value has its base's methods (`refine.base.1`).
-        let last = steps.last().cloned();
-        if let Some((t @ Ty::Refined(..), deref)) = last {
+        // (and its base's base's, for a refinement of a refinement).
+        while let Some((t @ Ty::Refined(..), deref)) = steps.last().cloned() {
             steps.push((self.tree.base(&t), deref));
         }
         for (u, deref) in steps {

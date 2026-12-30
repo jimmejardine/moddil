@@ -1,0 +1,89 @@
+// covers: refine.1, refine.base.1, refine.base.3, refine.lit.1, trap.1
+
+// A refinement of a refinement is one of its base's base too: it is read, indexed, sliced,
+// lent and dropped as that, and both predicates are asked.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 1;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Two = Head where self.len() > 1 && self[1] > 0;
+
+fn set(p: &mut int, v: int) {
+    *p = v;
+}
+
+fn raise(p: &mut Pos, v: Pos) {
+    *p = v;
+}
+
+fn two() -> Two {
+    Two::new(Head::new([1, 2, -3]) ?! "its first is positive") ?! "and its second"
+}
+
+test "read as each of its bases" {
+    let h = two();
+    let v: &Vec<int> = &h;
+    let w: &Head = &h;
+    let s = &h[1..];
+    h[1] + h.len() + v.len() + w.len() + s[0]  // => 13
+}
+
+test "a number of one" {
+    let p: Big = 3;
+    let n: int = p;
+    let q: Pos = p;
+    n + q + p * 2  // => 12
+}
+
+test "a method of its base's base" {
+    let mut h = two();
+    h.pop();
+    h.len()  // => 2
+    ;
+    h.pop();  //~ trap
+}
+
+test "its base's predicate is asked" {
+    let mut h = two();
+    h[0] = -1;  //~ trap
+}
+
+test "and its own" {
+    let mut h = two();
+    h[1] = -1;  //~ trap
+}
+
+test "a slice of it" {
+    let mut h = two();
+    h[1..].sort();  //~ trap
+}
+
+test "lent as its base's base" {
+    let mut p: Big = 3;
+    set(&mut p, 2);
+    let n: int = p;
+    n  // => 2
+    ;
+    set(&mut p, 1);  //~ trap
+}
+
+test "lent as its base" {
+    let mut p: Big = 3;
+    raise(&mut p, 4);
+    raise(&mut p, 1);  //~ trap
+}
+
+test "held and dropped" {
+    let b = Box::new(two());
+    let v = [two(), two()];
+    v[1][1] + (*b)[0] + v.len()  // => 5
+}
+
+test "a refined number indexes as its base" {
+    let v: Vec<int> = [4, 5, 6];
+    let mut w: Vec<int> = [1, 2, 3];
+    let p: Pos = 1;
+    let b: Big = 2;
+    w[b] = 9;
+    v[p] + v[b] + w[b] + w[p]  // => 22
+}
