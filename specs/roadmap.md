@@ -149,10 +149,12 @@ by name. A cross build needs:
 lowers an instance's body in its own types (`Mono::code`), with its calls resolved, its drops
 elaborated, glue as bodies, `select` a terminator and data as bytes (`moddil_layout::Data`). A
 second lowering would still work out for itself:
-- what to compile: the lowering finds instances as it lowers, where it could go down the
-  collector's list (`moddil_mir::collect_for`, which a debug build checks is the set it
-  declares): the frozen values the list asks for are then computed twice. The GPU backend
-  keeps its own walk, whose key has a slice's capacity;
+- what to compile: the collector's list (`moddil_mir::collect_for`) says each function, the
+  forms it is compiled in and the shims, and a debug build checks Cranelift's lowering
+  declares exactly that; but that lowering still finds them as it lowers. One that goes
+  down the list has the frozen values the list asks for computed twice
+  (`moddil_interp::frozen_instance` keeps none). The GPU backend keeps its own walk, whose
+  key has a slice's capacity;
 - whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken`,
   `used_whole` and `Mono::mask_lanes` are there);
 - a variable's location for debug info (a body has its scopes and each local's span; the

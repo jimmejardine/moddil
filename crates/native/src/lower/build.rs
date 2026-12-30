@@ -147,25 +147,33 @@ impl<M: Target> Compiler<'_, M> {
         let Some(reached) = moddil_mir::collect_for(&self.mono, &self.roots, CHECKED, &does) else {
             return;
         };
-        let unused: Vec<&str> = reached
-            .instances
-            .iter()
-            // One compiled only as a vtable's slot calls it is under another name
-            // ([`Compiler::declare_for_slot`]).
-            .filter(|(code, _)| {
-                self.instances.index_of(code).is_none() && !self.in_slots.contains_key(code)
-            })
-            .map(|(_, name)| name)
-            .collect();
+        // Each as itself, and each in the second form a vtable's slot calls
+        // ([`Compiler::declare_for_slot`]), where the list says so and nowhere else.
+        let flag = |flags: &[bool], i: usize| flags.get(i).copied().unwrap_or(false);
+        let listed = |code: &moddil_mir::Code, flags: &[bool]| {
+            (reached.instances.index_of(code)).is_some_and(|i| flag(flags, i))
+        };
+        let mut wrong = Vec::new();
+        for (i, (code, name)) in reached.instances.iter().enumerate() {
+            if flag(&reached.own, i) != self.instances.index_of(code).is_some() {
+                wrong.push(format!("{name}, as itself"));
+            }
+            if flag(&reached.in_slot, i) != self.in_slots.contains_key(code) {
+                wrong.push(format!("{name}, in a slot's form"));
+            }
+        }
         assert!(
-            unused.is_empty(),
-            "`moddil_mir::collect_for` reaches what the lowering does not declare: {unused:?}"
+            wrong.is_empty(),
+            "`moddil_mir::collect_for` and the lowering differ on what is compiled: {wrong:?}"
         );
-        let outside: Vec<&str> = self
-            .instances
-            .iter()
-            .filter(|(code, _)| reached.instances.index_of(code).is_none())
+        let outside: Vec<&str> = (self.instances.iter())
+            .filter(|(code, _)| !listed(code, &reached.own))
             .map(|(_, name)| name)
+            .chain(
+                (self.in_slots.keys())
+                    .filter(|code| !listed(code, &reached.in_slot))
+                    .map(|_| "a slot's form"),
+            )
             .collect();
         assert!(
             outside.is_empty(),

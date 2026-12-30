@@ -586,7 +586,10 @@ its error again.
   whose value it computed when compiling reaches only the functions the value points to, a
   closure is reached where it is called, put in a vtable or run as a task, and the runtime
   is handed the glue of what each operation gives it (a sent value's drop, a received
-  value's and a joined result's rebias), not every type argument's. Cranelift's lowering
+  value's and a joined result's rebias), not every type argument's. The list says the forms
+  each function is compiled in too (`Reached::own`, as itself; `Reached::in_slot`, the second
+  form a vtable's slot calls where its calls expect a status the function does not give:
+  `Mono::returns_status`, `Mono::slot_fails`), and the shims (`Reached::shims`). Cranelift's lowering
   still finds what it compiles as it lowers, keeps an `Instances` and declares each function
   under its name; a debug build checks that the two sets are the same. The prelude's functions a runner
   calls for a form no call names have keys (`Helper`: a `Buf`'s storage from an installed

@@ -67,25 +67,9 @@ impl<'db, M: Target> Compiler<'db, M> {
             .map(|l| l.ty.clone())
             .collect();
         let ret = body.locals[0].ty.clone();
-        let status = self.status_of(code, &body);
+        let status = self.mono.returns_status(code);
         let id = self.declare_code(code, &params, &ret, closure, status)?;
         Ok((id, params, ret))
-    }
-
-    /// Whether `code`'s function, whose body is `body`, returns a status. One that can fail
-    /// does; a function, a method or a closure that cannot does not, whatever it is declared
-    /// to do: a call that names it is the common one, and a vtable's slot whose calls expect
-    /// a status has the body's second form ([`Compiler::declare_for_slot`]). An anonymous
-    /// impl's method is only ever called through a vtable, so it has its slot's convention:
-    /// a status, of a trait's method declared to fail.
-    fn status_of(&self, code: &Code, body: &moddil_mir::Body) -> bool {
-        body.can_fail()
-            || match code {
-                Code::AnonThunk(Ty::Anon(a), k) => {
-                    a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
-                }
-                _ => false,
-            }
     }
 
     /// `code`'s function as a vtable's slot calls it, one whose calls expect a status if
@@ -97,7 +81,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// passes no error pointer.
     pub(super) fn declare_for_slot(&mut self, code: &Code, fails: bool) -> Result<FuncId, String> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
-        if self.status_of(code, &body) == fails {
+        if self.mono.returns_status(code) == fails {
             return Ok(self.declare_body(code)?.0);
         }
         if !fails {
@@ -140,7 +124,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// whatever errors, as a closure's `call` is declared to). The vtable does not say what
     /// each slot's code can do, so the caller and the code agree by the declaration.
     pub(super) fn slot_fails(&self, method: u32) -> bool {
-        self.items.fns[method as usize].fails != Ty::Never
+        self.mono.slot_fails(method)
     }
 
     /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T)`: declared

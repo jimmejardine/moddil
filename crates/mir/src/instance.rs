@@ -641,6 +641,33 @@ impl<'db> Mono<'db> {
         found
     }
 
+    /// Whether a call of trait method `method` through a `dyn` value's vtable is of a
+    /// function that returns a status: whether the trait declares that the method can fail
+    /// (with whatever errors, as a closure's `call` is declared to). The vtable does not say
+    /// what each slot's code can do, so the caller and the code agree by the declaration.
+    pub fn slot_fails(&self, method: u32) -> bool {
+        self.items.fns[method as usize].fails != Ty::Never
+    }
+
+    /// Whether `code`'s function returns a status (0, or 2 with its error written where it
+    /// is told) before its result. One that can fail does; a function, a method or a closure
+    /// that cannot does not, whatever it is declared to do: a call that names it is the
+    /// common one, and a vtable's slot whose calls expect a status has a second form of it,
+    /// whose status is always 0 ([`crate::Reached::in_slot`]). An anonymous impl's method is
+    /// only ever called through a vtable, so its thunk has its slot's convention.
+    pub fn returns_status(&self, code: &Code) -> bool {
+        let Some(body) = self.code(code) else {
+            return false;
+        };
+        body.can_fail()
+            || match code {
+                Code::AnonThunk(Ty::Anon(a), k) => {
+                    a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
+                }
+                _ => false,
+            }
+    }
+
     /// The type `ty` shares, if it is an `Rc`.
     fn rc_of(&self, ty: &Ty) -> Option<Ty> {
         match ty {

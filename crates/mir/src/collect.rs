@@ -222,10 +222,27 @@ pub struct Reached {
     pub instances: Instances,
     /// The C functions it may call, in the order first reached.
     pub foreign: Vec<u32>,
+    /// For each of `instances`, whether it is compiled as itself: something calls it or
+    /// names it, or a vtable's slot holds it whose calls agree with it on a status
+    /// ([`Mono::returns_status`], [`Mono::slot_fails`]).
+    pub own: Vec<bool>,
+    /// For each of `instances`, whether it is compiled in a second form, which returns a
+    /// status that is always 0: a vtable's slot holds it whose calls expect a status, and
+    /// it cannot fail (a closure that cannot, in a `dyn Fn`'s vtable; an impl's method that
+    /// declares no errors, of a trait's method that does).
+    pub in_slot: Vec<bool>,
     /// The shims its code needs, in the order first reached: each task's code, each drop the
     /// runtime is handed and each function C is given as a pointer. Its entry points' and
     /// its exports' are its roots', which are not listed.
     pub shims: Vec<Shim>,
+}
+
+/// Sets flag `i` of `flags`, which is as long as it need be.
+fn marked(flags: &mut Vec<bool>, i: usize) {
+    if flags.len() <= i {
+        flags.resize(i + 1, false);
+    }
+    flags[i] = true;
 }
 
 /// The entry points of `program`: its `main`, its root mod's tests, and its root mod's exports
@@ -478,6 +495,8 @@ fn collect_with<'a, 'db>(
         out: Reached {
             instances: Instances::default(),
             foreign: Vec::new(),
+            own: Vec::new(),
+            in_slot: Vec::new(),
             shims: Vec::new(),
         },
         foreign: HashSet::new(),
@@ -600,7 +619,21 @@ impl Collector<'_, '_> {
     /// `code`, which the code walked holds and does not call there (a vtable's method, a
     /// function's address, a closure made): its index.
     fn held(&mut self, code: &Code) -> usize {
-        self.out.instances.reach(self.mono.items(), code).0
+        let i = self.out.instances.reach(self.mono.items(), code).0;
+        marked(&mut self.out.own, i);
+        i
+    }
+
+    /// `code`, which a vtable's slot for trait method `method` holds: as itself where the
+    /// slot's calls agree with it on a status, and in its second form where they expect one
+    /// it does not give.
+    fn in_slot(&mut self, code: &Code, method: u32) -> usize {
+        if self.mono.returns_status(code) == self.mono.slot_fails(method) {
+            return self.held(code);
+        }
+        let i = self.out.instances.reach(self.mono.items(), code).0;
+        marked(&mut self.out.in_slot, i);
+        i
     }
 
     /// The code walked asks for storage, by a form that traps where there is none if `traps`:
@@ -1014,9 +1047,10 @@ impl Collector<'_, '_> {
             self.vtable(ty, &sup);
         }
         let mut slots = Vec::new();
-        for slot in self.mono.slots(ty, tr) {
+        let methods = moddil_layout::vtable::methods(self.mono.items(), ty, tr);
+        for ((method, _), slot) in methods.into_iter().zip(self.mono.slots(ty, tr)) {
             slots.push(match slot {
-                Slot::Method(i) | Slot::Closure(i) => Some(self.held(&Code::Item(i))),
+                Slot::Method(i) | Slot::Closure(i) => Some(self.in_slot(&Code::Item(i), method)),
                 // The method's closure, and the thunk the vtable calls it through.
                 Slot::AnonMethod(k, i) => {
                     let method = self.held(&Code::Item(i));
