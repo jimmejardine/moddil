@@ -1,13 +1,23 @@
 //! HTTP/1.1 (`stdlib.md`: HTTP), over a `Stream`: a request line or status line, headers, and a
-//! body as long as `Content-Length` says. One request per connection: no keep-alive or chunking
-//! yet. `https` is the same over a `TlsConn`: `post` makes one for an `https://` URL, and a
-//! server serves one it accepted (`TlsConn::accept`).
+//! body as long as `Content-Length` says; no chunking yet. `https` is the same over a `TlsConn`:
+//! a client makes one for an `https://` URL, and a server serves one it accepted
+//! (`TlsConn::accept`).
+//!
+//! A `Client` is settings made once for the requests it sends: it keeps the connection a
+//! request was answered on for its next request there (`Connection: keep-alive`), and its TLS
+//! settings, so a connection it must make anew resumes the session of an earlier one
+//! (`net::tls`); it offers `http/1.1` (ALPN). `post` is one request of a client made for it:
+//! nothing is kept. A server (`serve_connection`) answers the requests of a connection one
+//! after another while each asks for it to be kept.
+//!
+//! As WASM, where TLS does not run, an `https://` request is the host's (`Net::fetch`): the
+//! host's connections, sessions and roots, not the client's.
 //!
 //! A `Router` holds its routes' handlers as they were named, with the handlers they captured
 //! there (`type.impl.ret.2`), so its users see only `handle`'s `suspend`. Each route's errors
 //! become responses, so none passes on (`expr.closure.fails.2`).
 
-use mod::{Net, Stream, TlsConn, Url};
+use mod::{Conn, Net, Roots, Stream, TlsClient, TlsConn, Url};
 use serde::Serialize;
 use serde::json;
 
@@ -82,8 +92,10 @@ impl Request {
         &self.body
     }
 
-    fn to_text(&self, host: &str) -> String {
-        fmt"{self.method} {self.path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {self.body.len()}\r\nConnection: close\r\n\r\n{self.body}"
+    /// It as sent to `host`, asking for the connection to be kept if `keep`.
+    fn to_text(&self, host: &str, keep: bool) -> String {
+        let after = if keep { "keep-alive" } else { "close" };
+        fmt"{self.method} {self.path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {self.body.len()}\r\nConnection: {after}\r\n\r\n{self.body}"
     }
 
     fn parse(m: &Message) -> Option<Request> {
@@ -137,8 +149,10 @@ impl Response {
         &self.body
     }
 
-    fn to_text(&self) -> String {
-        let mut out = fmt"HTTP/1.1 {self.status.code()} {self.status.reason()}\r\nContent-Length: {self.body.len()}\r\nConnection: close\r\n";
+    /// It as sent, saying whether the connection is kept for another request.
+    fn to_text(&self, keep: bool) -> String {
+        let after = if keep { "keep-alive" } else { "close" };
+        let mut out = fmt"HTTP/1.1 {self.status.code()} {self.status.reason()}\r\nContent-Length: {self.body.len()}\r\nConnection: {after}\r\n";
         if let Some(l) = &self.location {
             out.push_str(fmt"Location: {l}\r\n".as_str());
         }
@@ -305,6 +319,14 @@ impl Message {
         }
         None
     }
+
+    /// Whether it asks for the connection to be kept for another message, or says it is.
+    fn keeps(&self) -> bool {
+        match self.header("connection") {
+            Some(v) => v.to_lowercase().as_str() == "keep-alive",
+            None    => false,
+        }
+    }
 }
 
 /// Where the head ends in `bytes` (after its blank line), if it has.
@@ -368,19 +390,32 @@ fn read_message<S: Stream>(conn: &S, patience: Option<Duration>) -> Option<Messa
     }
 }
 
-/// Serves one connection with `app`: one request, then its response.
+/// Serves one connection with `app`: a request, then its response, and then the next while
+/// each request asks for the connection to be kept (`Connection: keep-alive`, as a `Client`'s
+/// do), until the client closes it. Fails if no request comes, or one does not parse.
 pub fn serve_connection<S: Stream, H: Handler>(conn: S, app: &H) with suspend, fail(HttpError) {
-    let m = match read_message(&conn, None) {
-        Some(m) => m,
-        None    => fail(HttpError::new("the connection closed before a request")),
-    };
-    let req = match Request::parse(&m) {
-        Some(r) => r,
-        None    => fail(HttpError::new("a request that does not parse")),
-    };
-    let resp = app.handle(&req);
-    try { conn.write_text(&resp.to_text())? } catch {
-        e => fail(HttpError::new(e.reason())),
+    let mut served = 0;
+    loop {
+        let m = match read_message(&conn, None) {
+            Some(m) => m,
+            None    => {
+                if served == 0 { fail(HttpError::new("the connection closed before a request")) }
+                return;
+            }
+        };
+        let req = match Request::parse(&m) {
+            Some(r) => r,
+            None    => fail(HttpError::new("a request that does not parse")),
+        };
+        let keep = m.keeps();
+        let resp = app.handle(&req);
+        try { conn.write_text(&resp.to_text(keep))? } catch {
+            e => fail(HttpError::new(e.reason())),
+        }
+        if !keep {
+            return;
+        }
+        served += 1;
     }
 }
 
@@ -413,7 +448,7 @@ pub fn serve_watched<S: Stream, H: Handler>(conn: S, app: &H) with suspend, spaw
         s.stop();
         r
     })?;
-    try { conn.write_text(&resp.to_text())? } catch {
+    try { conn.write_text(&resp.to_text(false))? } catch {
         e => fail(HttpError::new(e.reason())),
     }
 }
@@ -423,64 +458,274 @@ const PATIENCE: int = 1000;
 
 /// Sends a `POST` of `body` to `url` (`http://host[:port]/path`, or `https://`, whose server's
 /// certificate must lead to one of the network's `roots`), trying again up to `retries` times when
-/// no answer comes.
+/// no answer comes. One request of a `Client` made for it: no connection or session is kept.
 pub fn post(url: String, body: &str, retries: int) -> Response with net: Net, suspend, fail(HttpError) {
     post_within(url, body, retries, Duration::millis(PATIENCE))?
 }
 
 /// `post`, waiting `patience` for each answer.
 pub fn post_within(url: String, body: &str, retries: int, patience: Duration) -> Response with net: Net, suspend, fail(HttpError) {
-    let (secure, rest) = match url.split_once("://") {
-        Some(("http", rest))  => (false, rest),
-        Some(("https", rest)) => (true, rest),
-        _                     => fail(HttpError::new("only http:// and https:// URLs are supported")),
-    };
-    let (authority, path) = match rest.find("/") {
-        Some(at) => (rest.between(rest.start(), at), rest.between(at, rest.end())),
-        None     => (rest, "/"),
-    };
-    let (host, port) = match authority.split_once(":") {
-        Some((h, p)) => match int::from_digits(p) {
-            Some(p) => (h, p),
-            None    => fail(HttpError::new("a port that is not a number")),
-        },
-        None => (authority, if secure { 443 } else { 80 }),
-    };
-    let request = Request::post(path, body).to_text(authority);
-    let mut tries = 0;
-    loop {
-        let conn = try { net.connect(host, port)? } catch {
-            e => fail(HttpError::new(e.reason())),
+    let mut client = Client::new()
+        .with_retries(retries)
+        .with_patience(patience);
+    client.keep = false;
+    client.post(url.as_str(), body)?
+}
+
+/// Where a URL's request goes, and what it asks for there.
+struct Target {
+    secure: bool,
+    host: String,
+    port: int,
+    /// The host, and the port if the URL names one: a request's `Host`.
+    authority: String,
+    path: String,
+}
+
+impl Target {
+    fn parse(url: &str) -> Target with fail(HttpError) {
+        let (secure, rest) = match url.split_once("://") {
+            Some(("http", rest))  => (false, rest),
+            Some(("https", rest)) => (true, rest),
+            _                     => fail(HttpError::new("only http:// and https:// URLs are supported")),
         };
-        let answer = if secure {
-            // As WASM, where aws-lc's C does not run, nothing reaches it.
-            if const target.arch == Arch::Wasm32 {
-                fail(HttpError::new("https runs only in native code"))
-            } else {
-                let tls = try { TlsConn::connect(conn, host, &net.roots())? } catch {
-                    e => fail(HttpError::new(e.reason())),
-                };
-                exchange(&tls, &request, patience)?
-            }
-        } else {
-            exchange(&conn, &request, patience)?
+        let (authority, path) = match rest.find("/") {
+            Some(at) => (rest.between(rest.start(), at), rest.between(at, rest.end())),
+            None     => (rest, "/"),
         };
-        if let Some(r) = answer {
-            return r;
-        }
-        tries += 1;
-        if tries > retries { fail(HttpError::new("no answer")) }
+        let (host, port) = match authority.split_once(":") {
+            Some((h, p)) => match int::from_digits(p) {
+                Some(p) => (h, p),
+                None    => fail(HttpError::new("a port that is not a number")),
+            },
+            None => (authority, if secure { 443 } else { 80 }),
+        };
+        Target { secure, host: host.to_string(), port, authority: authority.to_string(), path: path.to_string() }
+    }
+
+    /// What tells its server from every other: a kept connection goes on to the same one.
+    fn server(&self) -> String {
+        let scheme = if self.secure { "https" } else { "http" };
+        fmt"{scheme}://{self.host}:{self.port}"
     }
 }
 
-/// Sends `request` over `conn` and reads the answer: `None` if none comes within `patience`.
-fn exchange<S: Stream>(conn: &S, request: &str, patience: Duration) -> Option<Response> with suspend, fail(HttpError) {
+/// A connection of a `Client`'s, to one server: what its requests go over, with TLS over it
+/// for `https`.
+pub struct Kept {
+    server: String,
+    plain: Option<Conn>,
+    secure: Option<TlsConn>,
+}
+
+/// An HTTP client: settings made once for the requests it sends. It keeps the connection a
+/// request was answered on, for its next request to that server, and its TLS sessions, so a
+/// connection made anew to an `https` server resumes an earlier one's; it offers `http/1.1`
+/// over TLS (ALPN). Dropping it ends its connections; `close` tells their servers first.
+pub struct Client {
+    retries: int,
+    patience: Duration,
+    /// What its TLS trusts, if not the network's roots.
+    roots: Option<Roots>,
+    /// Its TLS settings, made with its first `https` request.
+    tls: Option<TlsClient>,
+    kept: Vec<Kept>,
+    /// Whether it keeps connections: `post`'s does not.
+    keep: bool,
+    made: int,
+    resumed: int,
+}
+
+impl Client {
+    /// A client that waits a second for each answer, asks once, and trusts the network's roots
+    /// (`Net::roots`).
+    pub fn new() -> Client {
+        Client { retries: 0, patience: Duration::millis(PATIENCE), roots: None, tls: None, kept: Vec::new(), keep: true, made: 0, resumed: 0 }
+    }
+
+    /// It, asking again up to `retries` times when no answer comes.
+    pub fn with_retries(self, retries: int) -> Client {
+        let mut client = self;
+        client.retries = retries;
+        client
+    }
+
+    /// It, waiting `patience` for each answer.
+    pub fn with_patience(self, patience: Duration) -> Client {
+        let mut client = self;
+        client.patience = patience;
+        client
+    }
+
+    /// It, trusting `roots` for `https`, in place of the network's. Not as WASM, where the host
+    /// trusts its own.
+    pub fn with_roots(self, roots: Roots) -> Client {
+        let mut client = self;
+        client.roots = Some(roots);
+        client.tls = None;
+        client
+    }
+
+    /// Sends a `POST` of `body` to `url` (`http://host[:port]/path`, or `https://`): the answer.
+    /// Fails if none comes, or the connection cannot be made: for `https`, if the server's
+    /// certificate is not valid for the host or does not lead to a root.
+    pub fn post(&mut self, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
+        self.send("POST", url, body)?
+    }
+
+    /// Sends a `GET` to `url`: the answer.
+    pub fn get(&mut self, url: &str) -> Response with net: Net, suspend, fail(HttpError) {
+        self.send("GET", url, "")?
+    }
+
+    /// How many connections it has made: fewer than its requests, where they were kept.
+    pub fn connections(&self) -> int {
+        self.made
+    }
+
+    /// How many of its connections resumed the TLS session of an earlier one.
+    pub fn resumed(&self) -> int {
+        self.resumed
+    }
+
+    /// Ends the connections it keeps, telling each `https` server (`close_notify`).
+    pub fn close(self) with suspend {
+        for k in self.kept {
+            if let Some(tls) = k.secure {
+                if const target.arch != Arch::Wasm32 {
+                    discard(try { tls.close()? }, "its server may have ended it already");
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, method: &str, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
+        let to = Target::parse(url)?;
+        // As WASM, where aws-lc's C does not run, `https` is the host's.
+        if const target.arch == Arch::Wasm32 {
+            if to.secure {
+                return self.fetched(method, url, body)?;
+            }
+        }
+        let request = Request { method: method.to_string(), path: to.path.clone(), body: body.to_string() }.to_text(&to.authority, self.keep);
+        // The connection kept to this server is tried once: it may have been closed since.
+        if let Some(wire) = self.kept_to(&to) {
+            let answer = match try { over(&wire, &request, self.patience)? } {
+                Ok(answer) => answer,
+                Err(_)     => None,
+            };
+            if let Some((r, keep)) = answer {
+                if keep {
+                    self.kept.push(wire);
+                }
+                return r;
+            }
+        }
+        let mut tries = 0;
+        loop {
+            let wire = self.connect(&to)?;
+            if let Some((r, keep)) = over(&wire, &request, self.patience)? {
+                if keep && self.keep {
+                    self.kept.push(wire);
+                }
+                return r;
+            }
+            tries += 1;
+            if tries > self.retries { fail(HttpError::new("no answer")) }
+        }
+    }
+
+    /// The request through the host (`Net::fetch`).
+    fn fetched(&mut self, method: &str, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
+        let mut tries = 0;
+        loop {
+            let conn = try { net.fetch(method, url, body.as_bytes())? } catch {
+                e => fail(HttpError::new(e.reason())),
+            };
+            self.made += 1;
+            if let Some(m) = read_message(&conn, Some(self.patience)) {
+                return match Response::parse(&m) {
+                    Some(r) => r,
+                    None    => fail(HttpError::new("a response that does not parse")),
+                };
+            }
+            tries += 1;
+            if tries > self.retries { fail(HttpError::new("no answer")) }
+        }
+    }
+
+    /// The connection kept to `to`'s server, taken from those kept.
+    fn kept_to(&mut self, to: &Target) -> Option<Kept> {
+        let server = to.server();
+        let mut i = 0;
+        while i < self.kept.len() {
+            if self.kept[i].server == server {
+                return Some(self.kept.remove(i));
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// A new connection to `to`'s server, with TLS over it for `https`.
+    fn connect(&mut self, to: &Target) -> Kept with net: Net, suspend, fail(HttpError) {
+        let conn = try { net.connect(&to.host, to.port)? } catch {
+            e => fail(HttpError::new(e.reason())),
+        };
+        self.made += 1;
+        if !to.secure {
+            return Kept { server: to.server(), plain: Some(conn), secure: None };
+        }
+        if const target.arch == Arch::Wasm32 {
+            fail(HttpError::new("https runs only in native code"))
+        } else {
+            if self.tls.is_none() {
+                let roots = match &self.roots {
+                    Some(roots) => roots.clone(),
+                    None        => net.roots(),
+                };
+                let made = try { TlsClient::new(&roots)?.with_protocols(&["http/1.1"])? } catch {
+                    e => fail(HttpError::new(e.reason())),
+                };
+                self.tls = Some(made);
+            }
+            let tls = match &self.tls {
+                Some(client) => try { client.connect_at(conn, &to.host, to.port)? } catch {
+                    e => fail(HttpError::new(e.reason())),
+                },
+                None => unreachable("made above"),
+            };
+            if tls.resumed() {
+                self.resumed += 1;
+            }
+            Kept { server: to.server(), plain: None, secure: Some(tls) }
+        }
+    }
+}
+
+/// `exchange` over `wire`.
+fn over(wire: &Kept, request: &str, patience: Duration) -> Option<(Response, bool)> with suspend, fail(HttpError) {
+    if let Some(conn) = &wire.plain {
+        return exchange(conn, request, patience)?;
+    }
+    match &wire.secure {
+        Some(tls) => {
+            // As WASM no `TlsConn` is made, and nothing reaches aws-lc's C.
+            if const target.arch == Arch::Wasm32 { fail(HttpError::new("https runs only in native code")) } else { exchange(tls, request, patience)? }
+        }
+        None => fail(HttpError::new("the connection is closed")),
+    }
+}
+
+/// Sends `request` over `conn` and reads the answer, and whether it says the connection is kept
+/// for another: `None` if none comes within `patience`.
+fn exchange<S: Stream>(conn: &S, request: &str, patience: Duration) -> Option<(Response, bool)> with suspend, fail(HttpError) {
     try { conn.write_text(request)? } catch {
         e => fail(HttpError::new(e.reason())),
     };
     match read_message(conn, Some(patience)) {
         Some(m) => match Response::parse(&m) {
-            Some(r) => Some(r),
+            Some(r) => Some((r, m.keeps())),
             None    => fail(HttpError::new("a response that does not parse")),
         },
         None => None,

@@ -490,6 +490,8 @@ impl Machine<'_> {
             }
             // No Web Crypto here (`os.web.1`): the code that runs here uses aws-lc.
             OsOp::WebCrypto => Value::Int(-2),
+            // Nor the host's `fetch` (`os.web.2`): it makes connections, and TLS over them.
+            OsOp::Fetch => Value::Int(-1),
             OsOp::Send => {
                 let conn = id(&values[0]);
                 let data = match &values[1] {

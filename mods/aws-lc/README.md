@@ -37,13 +37,16 @@ BoringSSL), as a Moddil mod: the C library and safe functions over it.
   (DER, and the OS's) or a server's chain and key; the key exchanges offered are X25519MLKEM768,
   X25519, P-256 and P-384. Either may name the protocols spoken over it (ALPN) and present a
   certificate, and a server may ask clients for one; a connection says which protocol was
-  agreed, whether it resumed, and whose certificate the peer presented. A client's context
-  keeps the sessions servers give it (64 hosts' at most), and its next connection to a host
-  resumes one; a server's resumes those it gave. The OS's roots come from a shim of ours
+  agreed, whether it resumed, and whose certificate the peer presented. A server's context may
+  present another chain to a client that asks for another name (SNI; a connection says which
+  name), and each chain may be replaced while it serves. A client's context keeps the sessions
+  servers give it, each under a name its maker gives (the host, or the host and port; 64 names'
+  unless it says), and its next connection of that name resumes one; a server's resumes those
+  it gave. The OS's roots come from a shim of ours
   ([`c/roots.c`](c/roots.c)): Windows's certificate store through CryptoAPI, else the OS's
   bundle file (`SSL_CERT_FILE` first), read once a process and shared by every context. What
-  aws-lc calls back for is a shim too ([`c/tls.c`](c/tls.c)): a server's choice of protocol,
-  and a client's sessions. `moddil.com/net`'s `TlsConn` runs one over a connection.
+  aws-lc calls back for is a shim too ([`c/tls.c`](c/tls.c)): a server's choice of protocol
+  and of what it presents, and a client's sessions. `moddil.com/net`'s `TlsConn` runs one over a connection.
 - **Where it runs:** natively and on the MIR interpreter (PEM everywhere). C does not run as
   WASM.
 

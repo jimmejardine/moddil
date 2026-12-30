@@ -12,7 +12,14 @@
 //! - **resumption**: a client's later connection to a host resumes the session its earlier one
 //!   was given (which comes with the server's first bytes after the handshake), and a server
 //!   resumes the sessions it gave: no certificate is sent or checked again
-//!   (`TlsConn::resumed`). Settings made for each connection never resume;
+//!   (`TlsConn::resumed`). Settings made for each connection never resume. A client keeps
+//!   its sessions in memory, 64 hosts' unless it says (`with_sessions`), the oldest let go
+//!   past that; one host's servers each resume their own if the client says which port it
+//!   connects to (`connect_at`);
+//! - **a server's names**: it presents another identity to a client that asks for another
+//!   name (SNI, `with_identity_for`; `TlsConn::server_name` is the name asked for), and any
+//!   of them is replaced while it serves, as a certificate is renewed (`renew`,
+//!   `renew_for`): connections accepted from then on see the new one;
 //! - **the protocol spoken over it** (ALPN, `with_protocols`): `h2` or `http/1.1`, agreed in
 //!   the handshake (`TlsConn::protocol`);
 //! - **client certificates**: a server asks for one that leads to roots of its own
@@ -27,7 +34,7 @@
 //! closed: a message's own length (HTTP's `Content-Length`) says whether it came whole.
 //!
 //! It runs in native code and on the MIR interpreter, where aws-lc's C does; as WASM, making one
-//! fails.
+//! fails: `https` there is the host's (`http`, `Net::fetch`).
 
 use aws_lc::pem;
 use aws_lc::tls::{Got, Step, Tls, TlsConfig};
@@ -183,15 +190,41 @@ impl TlsClient {
         }
     }
 
-    /// TLS as the client over `conn`, to `host` (a DNS name or an IP address): the server's
-    /// certificate must be valid for `host` and lead to one of the client's roots, unless the
-    /// connection resumes one where it was. Fails if it does not, or the handshake does not
-    /// complete.
-    pub fn connect(&self, conn: Conn, host: &str) -> TlsConn with suspend, fail(NetError) {
+    /// It, keeping the sessions of `hosts` hosts at most (4096 if more), the oldest let go for
+    /// a new host's past that. With 0 it keeps none: no connection of its resumes.
+    pub fn with_sessions(self, hosts: int) -> TlsClient with fail(NetError)
+        requires hosts >= 0
+    {
         if const target.arch == Arch::Wasm32 {
             fail(NetError::new("TLS runs only in native code"))
         } else {
-            let tls = try { Tls::client(&self.config, host)? } catch {
+            try { self.config.sessions(hosts)? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// TLS as the client over `conn`, to `host` (a DNS name or an IP address): the server's
+    /// certificate must be valid for `host` and lead to one of the client's roots, unless the
+    /// connection resumes one where it was. Fails if it does not, or the handshake does not
+    /// complete. Its session is kept for `host`, whatever port `conn` is to.
+    pub fn connect(&self, conn: Conn, host: &str) -> TlsConn with suspend, fail(NetError) {
+        self.connect_as(conn, host, host)?
+    }
+
+    /// `connect`, for a connection to `port` at `host`: its session is kept for the two, so
+    /// each of a host's servers resumes what it gave, and not another's.
+    pub fn connect_at(&self, conn: Conn, host: &str, port: int) -> TlsConn with suspend, fail(NetError) {
+        self.connect_as(conn, host, fmt"{host}:{port}".as_str())?
+    }
+
+    /// `connect`, its session kept under `key`.
+    fn connect_as(&self, conn: Conn, host: &str, key: &str) -> TlsConn with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let tls = try { Tls::client_as(&self.config, host, key)? } catch {
                 e => fail(NetError::new(e.reason())),
             };
             let c = TlsConn { conn, tls };
@@ -218,6 +251,41 @@ impl TlsServer {
                 e => fail(NetError::new(e.reason())),
             };
             TlsServer { config }
+        }
+    }
+
+    /// It, presenting `identity` to a client that asks for `name` (SNI), in place of the one
+    /// it was made with: a host's name, or one whose first label is `*` (`*.example.com`), for
+    /// any one label there. A name given whole comes before one with `*`; a client that asks
+    /// for no name an identity is for, or for none, is presented the one the server was made
+    /// with.
+    pub fn with_identity_for(self, name: &str, identity: &Identity) -> TlsServer with fail(NetError) {
+        self.renew_for(name, identity)?;
+        self
+    }
+
+    /// Replaces the identity it was made with, as its certificate is renewed: connections
+    /// accepted from here on are presented `identity`, and those under way keep what they
+    /// were presented. Fails, and changes nothing, if the key is not the certificate's.
+    pub fn renew(&self, identity: &Identity) with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.identity(None, identity.chain.as_slice(), identity.key.expose().as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+        }
+    }
+
+    /// `renew`, for the identity presented to a client that asks for `name`
+    /// (`with_identity_for`); if none is, `identity` is from here on.
+    pub fn renew_for(&self, name: &str, identity: &Identity) with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.identity(Some(name), identity.chain.as_slice(), identity.key.expose().as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
         }
     }
 
@@ -300,6 +368,13 @@ impl TlsConn {
     /// The protocol agreed to speak over it (ALPN: `h2`); `None` if none was.
     pub fn protocol(&self) -> Option<String> {
         self.tls.protocol()
+    }
+
+    /// The name the client asked a server for (SNI): what chose the identity it was presented
+    /// (`TlsServer::with_identity_for`). `None` if it asked for none, as one that connects to
+    /// an address does, and on a client's connection.
+    pub fn server_name(&self) -> Option<String> {
+        self.tls.server_name()
     }
 
     /// Whether it resumed a session of an earlier connection: no certificate was sent or

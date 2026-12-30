@@ -62,6 +62,7 @@ ops! {
         Listen = "listen",
         Incoming = "incoming",
         Connect = "connect",
+        Fetch = "fetch",
         Arrivals = "arrivals",
         Take = "take",
         Send = "send",

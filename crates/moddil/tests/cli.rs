@@ -1045,6 +1045,52 @@ fn connections_are_served_on_executors_of_their_own_everywhere() {
     }
 }
 
+/// An `http::Client`'s requests to an HTTPS server are answered on every runner: over TLS of
+/// its own natively and on the MIR interpreter, and through the host's `fetch` as WASM
+/// (`os.web.2`), where Node is told to trust the test CA. The server runs natively.
+#[test]
+fn an_https_server_answers_a_client_on_every_runner() {
+    use std::time::{Duration, Instant};
+    runtime::ensure();
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/https");
+    let port = free_port().to_string();
+    let mut server = Stopped(
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .arg("run")
+            .arg(&project)
+            .args(["--", "--port", &port])
+            .spawn()
+            .expect("moddil runs"),
+    );
+    let start = Instant::now();
+    while std::net::TcpStream::connect(("127.0.0.1", port.parse().expect("a port"))).is_err() {
+        assert!(
+            start.elapsed() < Duration::from_secs(300)
+                && server.0.try_wait().expect("its state").is_none(),
+            "the server did not listen"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+        if how.contains(&"--wasm") && node().is_none() {
+            continue;
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .args(["--", "--port", &port, "--ask", "yes"])
+            .env("NODE_EXTRA_CA_CERTS", project.join("ca.pem"))
+            .output()
+            .expect("moddil runs");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{how:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// A test that crashes native code fails alone: the tests run with it are run again, and the
 /// crash is reported as the one test's.
 #[test]

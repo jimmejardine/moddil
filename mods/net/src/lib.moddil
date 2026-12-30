@@ -20,6 +20,13 @@ pub trait Net {
     fn roots(&self) -> Roots {
         Roots::os()
     }
+    /// Sends request `method` of `body` to `url` through the host, as WASM, where TLS does
+    /// not run and `https` is the host's: a connection that receives the answer as an HTTP/1.1
+    /// message, then ends. Fails on a network with no host to ask: any, unless its handler
+    /// says otherwise, as the OS's does as WASM.
+    fn fetch(&self, method: &str, url: &str, body: &[u8]) -> Conn with fail(NetError) {
+        fail(NetError::new("this network has no host to send the request through"))
+    }
 }
 
 /// Bytes each way: a `Conn`, or a `TlsConn` over one. `http` reads and writes through it.

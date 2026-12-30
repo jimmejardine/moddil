@@ -4,10 +4,12 @@
 //!
 //! A `TlsConfig` is a context (`SSL_CTX`): a client's trusted roots, or a server's certificate
 //! chain and key; and, for either, the protocols it speaks over TLS (ALPN), a certificate asked
-//! of the other side or presented to it, and whether TLS 1.2 will do. A client's context keeps
-//! the sessions servers give it, by host, and its next connection to a host resumes one; a
-//! server's resumes the sessions it gave, with tickets sealed under keys of its own. So a
-//! context made once and used for many connections is what resumes: one made for each never
+//! of the other side or presented to it, and whether TLS 1.2 will do. A server's may present
+//! another chain to a client that asks for another name (SNI), and any of them may be replaced
+//! while it serves. A client's context keeps the sessions servers give it, each under a name
+//! (its host, unless its maker says another), and its next connection of that name resumes
+//! one; a server's resumes the sessions it gave, with tickets sealed under keys of its own. So
+//! a context made once and used for many connections is what resumes: one made for each never
 //! does. The OS's roots are read once a process and shared by every context.
 //!
 //! A `Tls` is one connection (`SSL`), which keeps its context alive itself. Each
@@ -103,12 +105,18 @@ extern "C" {
     /// The shim's (`c/roots.c`): adds the OS's trusted roots to `ctx`'s store, giving how many.
     fn moddil_tls_os_roots(ctx: *mut SslCtx) -> i32;
     /// The shim's (`c/tls.c`). A server's context takes the first of `protocols` (as on the
-    /// wire) a client offers; a client's keeps the sessions servers give it; a client's
-    /// connection is named for `host` and offered the session held for it (1 if one was, 0 if
-    /// none, -1 if it could not be named).
+    /// wire) a client offers; a client's keeps the sessions servers give it, `most` names' at
+    /// most; a client's connection is named `host` and offered the session held under that
+    /// name (1 if one was, 0 if none, -1 if it could not be named).
     fn moddil_tls_server_protocols(ctx: *mut SslCtx, protocols: *const u8, len: usize) -> i32;
-    fn moddil_tls_client_sessions(ctx: *mut SslCtx) -> i32;
+    fn moddil_tls_client_sessions(ctx: *mut SslCtx, most: usize) -> i32;
     fn moddil_tls_resume(ssl: *mut Ssl, host: *const u8) -> i32;
+    /// The shim's: has a server's context present `chain` (each certificate's DER after its
+    /// length in three bytes) with the key PKCS #8 `key` holds to a client that asks for
+    /// `name` (null: for any name no other is for), from now on. 1 if set, 0 if one does not
+    /// parse, -1 if the key is not the first certificate's.
+    fn moddil_tls_server_identity(ctx: *mut SslCtx, name: *const u8, chain: *const u8, len: usize, key: *const u8, key_len: usize) -> i32;
+    fn moddil_tls_server_name(ssl: *const Ssl, buf: *mut u8, cap: usize) -> i32;
     /// The shim's: each copies what it names to `buf` if its `cap` holds it, and gives its
     /// length, 0 if there is none.
     fn moddil_tls_protocol(ssl: *const Ssl, buf: *mut u8, cap: usize) -> i32;
@@ -133,6 +141,9 @@ const GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384";
 /// TLS 1.2's cipher suites, where a context allows it: those with forward secrecy (ECDHE) and
 /// an AEAD, and no other.
 const TLS12_CIPHERS: &str = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+
+/// How many names' sessions a client keeps, unless it says (`TlsConfig::sessions`).
+const HELD: int = 64;
 
 /// What a server's sessions are bound to: one it gave is resumed by it alone.
 const SESSIONS: &str = "moddil";
@@ -169,17 +180,73 @@ pub struct TlsConfig {
 impl TlsConfig {
     /// A client's: TLS 1.3, the hybrid key exchange first, and peers' certificates checked
     /// against `roots` (DER certificates) and, if `os_roots`, the OS's trusted roots. It keeps
-    /// the sessions servers give it, for its next connection to each host to resume.
+    /// the sessions servers give it, 64 names' at most, for its next connection of each name
+    /// to resume.
     pub fn client(roots: &[Vec<u8>], os_roots: bool) -> TlsConfig with fail(TlsError) {
         let config = TlsConfig::new(false)?;
         config.trust(roots, os_roots)?;
-        let ok = unsafe("ctx is the context just made") {
-            moddil_tls_client_sessions(config.ctx)
+        config.sessions(HELD)?;
+        config
+    }
+
+    /// Has a client keep the sessions of `most` names at most (4096 if more), the oldest let
+    /// go for a new name's past that; with 0 it keeps none, and nothing resumes. Those it held
+    /// are let go.
+    pub fn sessions(&self, most: int) with fail(TlsError)
+        requires most >= 0
+    {
+        let ok = unsafe("ctx is this context's") {
+            moddil_tls_client_sessions(self.ctx, size(most))
         };
         if ok != 1 {
             fail(failure("the TLS settings"));
         }
-        config
+    }
+
+    /// Has a server present `chain` (as `server`'s) with its key `key` to a client that asks
+    /// for `name` (SNI): a host's name, or one whose first label is `*`, for any one label
+    /// there; a name given whole comes before one with `*`. With no `name`, to a client that
+    /// asks for no name any other is for, in place of what the server was made with. It takes
+    /// the place of what was presented for that name: connections made from here on see it,
+    /// and those under way keep what they were given.
+    pub fn identity(&self, name: Option<&str>, chain: &[Vec<u8>], key: &[u8]) with fail(TlsError) {
+        if chain.is_empty() {
+            fail(TlsError::new("no certificate to present"));
+        }
+        let mut wire: Vec<u8> = Vec::new();
+        for der in chain {
+            let n = der.len();
+            if n == 0 || n >= 16777216 {
+                fail(TlsError::new("a certificate that does not parse"));
+            }
+            wire.push((n / 65536).truncate::<u8>());
+            wire.push((n / 256 % 256).truncate::<u8>());
+            wire.push((n % 256).truncate::<u8>());
+            wire.extend_from_slice(der.as_slice());
+        }
+        if key.is_empty() {
+            fail(TlsError::new("a private key that does not parse"));
+        }
+        let named = match name {
+            Some(name) => {
+                if name.is_empty() || name.contains("\0") {
+                    fail(TlsError::new("not a host's name"));
+                }
+                core::ffi::c_string(name)
+            }
+            None => Vec::new(),
+        };
+        let set = unsafe("ctx is this context's; wire and key are as long as said, and named ends with a zero byte: the shim copies all three") {
+            ERR_clear_error();
+            let to = if named.is_empty() { core::ptr::null() } else { core::ffi::ptr_of(named.as_slice()) };
+            moddil_tls_server_identity(self.ctx, to, core::ffi::ptr_of(wire.as_slice()), size(wire.len()), core::ffi::ptr_of(key), size(key.len()))
+        };
+        if set < 0 {
+            fail(TlsError::new("the key is not the certificate's"));
+        }
+        if set != 1 {
+            fail(TlsError::new("a certificate or a private key that does not parse"));
+        }
     }
 
     /// A server's: TLS 1.3, presenting `chain` (DER certificates, its own first, then those
@@ -340,8 +407,11 @@ impl TlsConfig {
 
 impl Drop for TlsConfig {
     fn drop(self) {
-        unsafe("ctx is this context's; its connections hold their own references") {
-            SSL_CTX_free(self.ctx);
+        // As WASM none is ever made, and a type that may hold one reaches no C to drop it.
+        if const target.arch != Arch::Wasm32 {
+            unsafe("ctx is this context's; its connections hold their own references") {
+                SSL_CTX_free(self.ctx);
+            }
         }
     }
 }
@@ -382,8 +452,14 @@ pub struct Tls {
 
 impl Tls {
     /// A client's connection to `host` (a DNS name, or an IP address), whose certificate must
-    /// be valid for it and lead to one of `config`'s roots.
+    /// be valid for it and lead to one of `config`'s roots. Its sessions are kept under `host`.
     pub fn client(config: &TlsConfig, host: &str) -> Tls with fail(TlsError) {
+        Tls::client_as(config, host, host)?
+    }
+
+    /// `client`, its sessions kept under `key`: what tells apart the servers one host has
+    /// (`host:port`), each of which resumes only what it gave.
+    pub fn client_as(config: &TlsConfig, host: &str, key: &str) -> Tls with fail(TlsError) {
         let tls = Tls::new(config)?;
         let name = core::ffi::c_string(host);
         let ok = unsafe("ssl is the connection just made; name ends with a zero byte") {
@@ -399,9 +475,10 @@ impl Tls {
         if !ok {
             fail(TlsError::new(fmt"`{host}` is not a host name or address".as_str()));
         }
-        // The session its context holds for the host, if any, is offered.
-        let named = unsafe("ssl is the connection just made; name ends with a zero byte") {
-            moddil_tls_resume(tls.ssl, core::ffi::ptr_of(name.as_slice()))
+        // The session its context holds under the key, if any, is offered.
+        let under = core::ffi::c_string(key);
+        let named = unsafe("ssl is the connection just made; under ends with a zero byte") {
+            moddil_tls_resume(tls.ssl, core::ffi::ptr_of(under.as_slice()))
         };
         if named < 0 {
             fail(failure("a TLS connection"));
@@ -550,6 +627,16 @@ impl Tls {
         Some(String::from_utf8(bytes) ?! "a protocol this side named")
     }
 
+    /// The name a server's client asked for (SNI), once the handshake is done; `None` if it
+    /// asked for none (it connected to an address).
+    pub fn server_name(&self) -> Option<String> {
+        let bytes = self.copied(Part::Name)?;
+        match try { String::from_utf8(bytes)? } {
+            Ok(name) => Some(name),
+            Err(_)   => None,
+        }
+    }
+
     /// Whether the handshake resumed a session of an earlier connection, in place of a new
     /// one.
     pub fn resumed(&self) -> bool {
@@ -580,6 +667,7 @@ impl Tls {
                 let (ssl, to, cap) = (self.ssl, &mut buf[0], size(cap));
                 let n = match part {
                     Part::Protocol    => moddil_tls_protocol(ssl, to, cap),
+                    Part::Name        => moddil_tls_server_name(ssl, to, cap),
                     Part::Certificate => moddil_tls_peer_certificate(ssl, to, cap),
                     Part::Subject     => moddil_tls_peer_subject(ssl, to, cap),
                 };
@@ -632,8 +720,11 @@ impl Tls {
 
 impl Drop for Tls {
     fn drop(self) {
-        unsafe("ssl is this connection's, and frees its BIOs") {
-            SSL_free(self.ssl);
+        // As for a context's.
+        if const target.arch != Arch::Wasm32 {
+            unsafe("ssl is this connection's, and frees its BIOs") {
+                SSL_free(self.ssl);
+            }
         }
     }
 }
@@ -641,6 +732,7 @@ impl Drop for Tls {
 /// What a connection gives as bytes of its own.
 enum Part {
     Protocol,
+    Name,
     Certificate,
     Subject,
 }

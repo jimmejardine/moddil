@@ -502,7 +502,10 @@ http::serve(listener, app)?;
   comes from suspension.
 - **Testing without a socket.** `app.handle(&Request::get("/x"))` runs the router in-process.
 - **Client.** `http::get(url)` and `http::post(url, body: …, retries: 3, timeout: 5[s])` use `Net`;
-  `http::Client` holds configuration such as pooling and default headers.
+  `http::Client` holds configuration such as pooling and default headers. A `Client` keeps the
+  connection a request was answered on for its next request to that server, and its TLS sessions,
+  so a connection it makes anew resumes an earlier one's. As WASM, where no TLS of the program's
+  own runs, its `https` requests are the host's `fetch` (`Net::fetch`).
 
 ## Conversion and core traits
 

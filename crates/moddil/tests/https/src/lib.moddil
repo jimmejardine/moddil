@@ -1,0 +1,100 @@
+//! `--port P` serves HTTPS on `P` with a certificate for `localhost` from a test CA (`ca.pem`)
+//! until it is stopped, answering each request with its path and body; with `--ask`, it is
+//! the client instead: three requests to that server, and exit code 0 if each was answered.
+
+use moddil::io::{Stderr, eprintln};
+use moddil::net::http::{Client, Handler, HttpError, Request, Response, Status, serve_connection};
+use moddil::net::{Identity, Net, NetError, Roots, TlsServer};
+use moddil::root::{Args, NetRoot, Port, Stdio};
+use moddil::runtime::Duration;
+
+/// The test CA's certificate: what the client trusts, natively.
+const CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBmTCCAT+gAwIBAgIUSLPoL74QJnaOQVsx5kacpnzieqYwCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOTW9kZGlsIFRlc3QgQ0EwIBcNMjYxMjE1MjEzNjM1WhgPMjEy\nNjExMjEyMTM2MzVaMBkxFzAVBgNVBAMMDk1vZGRpbCBUZXN0IENBMFkwEwYHKoZI\nzj0CAQYIKoZIzj0DAQcDQgAEJ1rVpFE02TT616uC2IKtZmG7R/Qzc1mDpfhj+5qj\nhLbt8eMG7jRat8NMruwBXIDp9PnAZea2jT2i+1lfFw47X6NjMGEwHQYDVR0OBBYE\nFBIcEm2kRlGo+flruSkHW3hIxAr3MB8GA1UdIwQYMBaAFBIcEm2kRlGo+flruSkH\nW3hIxAr3MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49\nBAMCA0gAMEUCIQD0PpEGVgN6zzvCXchkveFVQ0SioDQ4DZjL2TVNaQI6+wIgTF01\nPr13y0UJVbvYMKnAoZ7wmpDM208ZkqVxQtqjgAo=\n-----END CERTIFICATE-----\n";
+
+/// The server's certificate, issued by the test CA, and its private key (PKCS #8): a test key,
+/// published here.
+const CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIB0zCCAXigAwIBAgIUddq3ePsL5tDDnQTr86BgS9/zxmYwCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOTW9kZGlsIFRlc3QgQ0EwIBcNMjYxMjE1MjEzNjM2WhgPMjEy\nNjExMjEyMTM2MzZaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDBZMBMGByqGSM49AgEG\nCCqGSM49AwEHA0IABHR+2h2hOePJcXTO17csPluKF39GRfgKeLt4/QbdA1O1L0YT\n7kOdoZbQyU5m49OfSG72Ms3YYhu8GUeBEoToItSjgaAwgZ0wDAYDVR0TAQH/BAIw\nADAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAwEwKAYDVR0RBCEw\nH4IJbG9jYWxob3N0ggx0ZXN0LmV4YW1wbGWHBH8AAAEwHQYDVR0OBBYEFIL3af8W\nqfoC6v1tTFVxeBxVYBvWMB8GA1UdIwQYMBaAFBIcEm2kRlGo+flruSkHW3hIxAr3\nMAoGCCqGSM49BAMCA0kAMEYCIQCQiTsQa0SDjolpS2RNg3NQ3YLb3/prVU6AnoRB\nP6aKUAIhAPBfBF6SrwfNF5YL/OOqVqmi0HFV+kicc0VzHlOrcXB1\n-----END CERTIFICATE-----\n";
+
+const KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgGkBYwdh2MI0Lyhoq\no8iVCDgDs2XmnNTDlVm6OIJztx6hRANCAAR0ftodoTnjyXF0zte3LD5bihd/RkX4\nCni7eP0G3QNTtS9GE+5DnaGW0MlOZuPTn0hu9jLN2GIbvBlHgRKE6CLU\n-----END PRIVATE KEY-----\n";
+
+struct Echo;
+
+impl Handler for Echo {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        Response::text(Status::Ok, fmt"{req.path()}: {req.body()}")
+    }
+}
+
+/// A client that trusts the test CA: natively by its own roots; as WASM the host's are what
+/// counts (`NODE_EXTRA_CA_CERTS`).
+fn client() -> Client with fail(NetError) {
+    if const target.arch == Arch::Wasm32 {
+        Client::new().with_patience(Duration::seconds(30))
+    } else {
+        Client::new()
+            .with_patience(Duration::seconds(30))
+            .with_roots(Roots::none().with_pem(CA)?)
+    }
+}
+
+/// Three requests to the server at `port`: what each was answered, and how many connections
+/// the client made for them.
+fn ask(port: int) -> String with Net, suspend, fail(NetError) {
+    let mut c = client()?;
+    let seen = try {
+        let a = c.post(fmt"https://localhost:{port}/a".as_str(), "1")?;
+        let b = c.get(fmt"https://localhost:{port}/b".as_str())?;
+        let d = c.post(fmt"https://localhost:{port}/c".as_str(), "3")?;
+        fmt"{a.body()} | {b.body()} | {d.body()}"
+    } catch {
+        e => fail(NetError::new(fmt"{e}".as_str())),
+    };
+    c.close();
+    seen
+}
+
+/// Serves each connection `net` accepts on `port`, one after another.
+fn serve(net: &NetRoot, port: Port) with suspend, fail(NetError) {
+    let server = TlsServer::new(&Identity::from_pem(CERT, &Secret::new(KEY.to_string()))?)?.with_protocols(&["http/1.1"])?;
+    let listener = net.listen(port)?;
+    loop {
+        let conn = listener.accept();
+        if let Ok(tls) = try { server.accept(conn)? } {
+            discard(try { serve_connection(tls, &Echo)? }, "the next client is served all the same");
+        }
+    }
+}
+
+fn main(args: Args, stdio: Stdio, net: NetRoot) -> ExitCode {
+    with Stderr = stdio.err {
+        let port = try { args.value::<Port>("port", fallback: 8443)? } catch {
+            _ => return ExitCode::Usage,
+        };
+        if args.text("ask").is_none() {
+            if const target.arch == Arch::Wasm32 {
+                return ExitCode::Usage;
+            } else {
+                try { serve(&net, port)? } catch {
+                    e => eprintln(fmt"cannot serve: {e}"),
+                }
+                return ExitCode::Unavailable;
+            }
+        }
+        with Net = &net {
+            match try { ask(port)? } {
+                Ok(seen) => {
+                    if seen.as_str() == "/a: 1 | /b:  | /c: 3" {
+                        ExitCode::Ok
+                    } else {
+                        eprintln(fmt"answered: {seen}");
+                        ExitCode::Software
+                    }
+                }
+                Err(e) => {
+                    eprintln(fmt"no answer: {e}");
+                    ExitCode::Unavailable
+                }
+            }
+        }
+    }
+}

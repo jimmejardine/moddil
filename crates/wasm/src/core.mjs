@@ -327,6 +327,56 @@ async function sent(sockets) {
   );
 }
 
+// What a socket is to a connection, for the answer to a request the host's `fetch` makes
+// (`os.web.2`): it gives the answer as one HTTP/1.1 message, whose `Content-Length` is its
+// body's as received (the host has decoded it), then ends; with nothing if the request failed.
+// A redirect is not followed: it is the answer (a browser gives a page none of it but that it
+// was one, so there it reads as a failure). Ending it gives the request up.
+function fetchSocket(method, url, body) {
+  const heard = {};
+  const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
+  const stop = new AbortController();
+  const listen = (name, f) => {
+    (heard[name] ??= []).push(f);
+  };
+  const socket = {
+    writableLength: 0,
+    writableFinished: true,
+    destroyed: false,
+    on: listen,
+    once: listen,
+    pause() {},
+    resume() {},
+    write() {},
+    end() {
+      stop.abort();
+    },
+  };
+  (async () => {
+    try {
+      const bodiless = method === 'GET' || method === 'HEAD';
+      const r = await fetch(url, { method, body: bodiless ? undefined : body, redirect: 'manual', signal: stop.signal });
+      const got = new Uint8Array(await r.arrayBuffer());
+      if (r.status >= 100) {
+        let head = `HTTP/1.1 ${r.status} ${r.statusText || 'OK'}\r\n`;
+        for (const [k, v] of r.headers) {
+          if (!['content-length', 'content-encoding', 'transfer-encoding', 'connection'].includes(k.toLowerCase())) head += `${k}: ${v}\r\n`;
+        }
+        head += `Content-Length: ${got.length}\r\nConnection: close\r\n\r\n`;
+        const start = new TextEncoder().encode(head);
+        const all = new Uint8Array(start.length + got.length);
+        all.set(start);
+        all.set(got, start.length);
+        emit('data', all);
+      }
+    } catch {
+      // No answer: the connection ends with nothing.
+    }
+    emit('end');
+  })();
+  return socket;
+}
+
 function osImports(ctx) {
   const { os, memory, bytes, text, node, net } = ctx;
   const event = (kind, a, b) => osEvent(os, kind, a, b);
@@ -334,7 +384,7 @@ function osImports(ctx) {
     const h = { kind: 'conn', socket, buf: [], size: 0, held: false, watched: false, ended: false, over: false };
     const id = os.handles.push(h) - 1;
     socket.on('data', (d) => {
-      h.buf.push(Buffer.from(d));
+      h.buf.push(new Uint8Array(d));
       h.size += d.length;
       // What the program does not take is left with the OS, so the peer is slowed.
       if (!h.held && h.size >= READ_BOUND) {
@@ -405,6 +455,10 @@ function osImports(ctx) {
     moddil_host_os_connect: (p, n, port) => {
       if (!net) return -1;
       return addConn(net.connect(port, text(p, n)));
+    },
+    moddil_host_os_fetch: (mp, mn, up, un, bp, bn) => {
+      if (typeof fetch !== 'function') return -1;
+      return addConn(fetchSocket(text(mp, mn), text(up, un), bytes(bp, bn).slice()));
     },
     moddil_host_os_take: (conn, out, n) => {
       const h = os.handles[conn];

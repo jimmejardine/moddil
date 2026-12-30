@@ -1,4 +1,4 @@
-// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2, os.web.1
+// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2, os.web.1, os.web.2
 
 use core::os;
 
@@ -101,4 +101,10 @@ test "Web Crypto as WASM, and none elsewhere" {
     os::web_crypto(1, data.as_slice(), none.as_slice(), none.as_slice(), out.as_mut_slice())  // => -2 (on wasm32, 32)
     ;
     out[0]  // => 0 (on wasm32, 186)
+}
+
+// A test has no OS, so no host to send a request through, on any runner.
+test "a test has no host to fetch through" {
+    let none: Vec<u8> = Vec::new();
+    os::fetch("GET", "https://localhost/", none.as_slice())  // => -1
 }

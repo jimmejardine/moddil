@@ -293,6 +293,14 @@ mod host {
         fn moddil_host_os_wall_clock() -> f64;
         fn moddil_host_os_listen(port: u32) -> i32;
         fn moddil_host_os_connect(p: *const u8, n: u32, port: u32) -> i32;
+        fn moddil_host_os_fetch(
+            mp: *const u8,
+            mn: u32,
+            up: *const u8,
+            un: u32,
+            bp: *const u8,
+            bn: u32,
+        ) -> i32;
         fn moddil_host_os_take(conn: u32, out: *mut u8, n: u32) -> u32;
         /// How many bytes written to connection `conn` its socket has not taken yet.
         fn moddil_host_os_unsent(conn: u32) -> u32;
@@ -413,6 +421,20 @@ mod host {
             // SAFETY: the text lives across the call.
             i64::from(unsafe {
                 moddil_host_os_connect(host.as_ptr(), host.len() as u32, u32::from(port))
+            })
+        }
+
+        pub(crate) fn fetch(&mut self, method: &str, url: &str, body: &[u8]) -> i64 {
+            // SAFETY: the text and the bytes live across the call, and the host copies them.
+            i64::from(unsafe {
+                moddil_host_os_fetch(
+                    method.as_ptr(),
+                    method.len() as u32,
+                    url.as_ptr(),
+                    url.len() as u32,
+                    body.as_ptr(),
+                    body.len() as u32,
+                )
             })
         }
 

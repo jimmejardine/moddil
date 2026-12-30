@@ -3,7 +3,7 @@
 //! CA, valid until 2126; and a client presenting one from a CA of the clients' own. aws-lc's C
 //! runs natively and on the MIR interpreter, not as WASM.
 
-use net::http::{Handler, Request, Response, Status};
+use net::http::{Client, Handler, Request, Response, Status};
 use net::{Conn, Identity, Net, NetError, Roots, Stream, TlsClient, TlsConn, TlsServer};
 
 /// The test CA's certificate: what the client trusts.
@@ -23,6 +23,23 @@ const CLIENT_CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBpzCCAU2gAwIBAgIUR73dCK
 const CLIENT_CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIBrDCCAVKgAwIBAgIUcYPfUSiLXUZMJCfdDE/GaFl67aYwCgYIKoZIzj0EAwIw\nIDEeMBwGA1UEAwwVTW9kZGlsIFRlc3QgQ2xpZW50IENBMCAXDTI2MTIyODIxNDQx\nM1oYDzIxMjYxMjA0MjE0NDEzWjATMREwDwYDVQQDDAhhIGNsaWVudDBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABO6yxtLdyZX2mQeR01eAiESrO01ZeRSF4x1yxElr\nBfT0YmGf4F84DIMdN3byO25nV0YVesLRqescPqscIIps/jOjdTBzMAwGA1UdEwEB\n/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMCMB0GA1Ud\nDgQWBBQppDpqUuqYIL6hUCryqGL73I9jdDAfBgNVHSMEGDAWgBT/ELa1HcZEMMx6\n+8Lo/Dqq71lXnzAKBggqhkjOPQQDAgNIADBFAiBaobT5SxJbCV5r5a8mZ9ZXBJTn\nqMowvcy48E7Nllh02wIhAO7LAeTt9tGd+KvDqozh3dcrzfpEDM4rwkrXdBc5TBRJ\n-----END CERTIFICATE-----\n";
 
 const CLIENT_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQge+QTSzu2q9nYaZKT\nbxw5kVmC9SFUGlvR3FIK55omIV6hRANCAATussbS3cmV9pkHkdNXgIhEqztNWXkU\nheMdcsRJawX09GJhn+BfOAyDHTd28jtuZ1dGFXrC0anrHD6rHCCKbP4z\n-----END PRIVATE KEY-----\n";
+
+/// A second CA, and a certificate it issued for `other.example`, `*.wild.example` and
+/// `localhost`, with its private key (PKCS #8): a test key, published here.
+const CA2: &str = "-----BEGIN CERTIFICATE-----\nMIIBnTCCAUOgAwIBAgIUAwAn0J/J8bfo7Go6EnpHce4IeRcwCgYIKoZIzj0EAwIw\nGzEZMBcGA1UEAwwQTW9kZGlsIFRlc3QgQ0EgMjAgFw0yNjEyMzAwOTE4NDVaGA8y\nMTI2MTIwNjA5MTg0NVowGzEZMBcGA1UEAwwQTW9kZGlsIFRlc3QgQ0EgMjBZMBMG\nByqGSM49AgEGCCqGSM49AwEHA0IABImEP1qYGSlD9vCF5t6ClcP4Wd8+4XQuwnvM\n6knLRTEdpX1yPl2mxqK9Eyty09N9MVo11HV2+5mHDHGxHDbJpoujYzBhMB0GA1Ud\nDgQWBBTURHfMgLkEOIpyUbGQWaq6wkSrbzAfBgNVHSMEGDAWgBTURHfMgLkEOIpy\nUbGQWaq6wkSrbzAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAKBggq\nhkjOPQQDAgNIADBFAiBFFs0fQcyHfe6j1FNd7TziIVKpDk0FTqQ19l8VsXKVUAIh\nALNO8P6tLDxiRrqnE+t2vXlDeOBbbtBRtcmZ1hPWJpy6\n-----END CERTIFICATE-----\n";
+
+const OTHER_CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIB4jCCAYmgAwIBAgIUdvZfF5cjs7a8tBsZpr/s7tnHWUUwCgYIKoZIzj0EAwIw\nGzEZMBcGA1UEAwwQTW9kZGlsIFRlc3QgQ0EgMjAgFw0yNjEyMzAwOTE4NDVaGA8y\nMTI2MTIwNjA5MTg0NVowGDEWMBQGA1UEAwwNb3RoZXIuZXhhbXBsZTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABN6dKoytMNp0yM9avEV9a7xqknpzfEZEtFbVocsQ\n3dMp7/gt9jRaX9KwSkU4Js0Jxqa8tzJomdF8RYl3ChBVYEOjgaswgagwDAYDVR0T\nAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAwEwMwYD\nVR0RBCwwKoINb3RoZXIuZXhhbXBsZYIOKi53aWxkLmV4YW1wbGWCCWxvY2FsaG9z\ndDAdBgNVHQ4EFgQUXEfuZGeQx9B9CehjkO+wasv6g9gwHwYDVR0jBBgwFoAU1ER3\nzIC5BDiKclGxkFmqusJEq28wCgYIKoZIzj0EAwIDRwAwRAIgVYuxI8oO+Dt2ceWI\nfXdhAKtmyaAeRF31XtA+W5X7DbECIF49m9Vqh6zxGNsOkCNe/7JZ5KkvVtt/uthI\nQwOJKxIB\n-----END CERTIFICATE-----\n";
+
+const OTHER_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg0q+f5xP/CCnFNU3M\nGp7n1wHxpOKviZZgJB5FdQC2iJGhRANCAATenSqMrTDadMjPWrxFfWu8apJ6c3xG\nRLRW1aHLEN3TKe/4LfY0Wl/SsEpFOCbNCcamvLcyaJnRfEWJdwoQVWBD\n-----END PRIVATE KEY-----\n";
+
+fn other() -> Identity with fail(NetError) {
+    Identity::from_pem(OTHER_CERT, &Secret::new(OTHER_KEY.to_string()))?
+}
+
+/// What trusts the second CA alone.
+fn second() -> Roots with fail(NetError) {
+    Roots::none().with_pem(CA2)?
+}
 
 fn identity() -> Identity with fail(NetError) {
     Identity::from_pem(CERT, &Secret::new(KEY.to_string()))?
@@ -304,4 +321,193 @@ test "post sends a request over https" {
         }
     })?;
     body  // => "/links: hi"
+}
+
+/// One connection to `server` from a client that trusts `roots` and asks for `host`: the name
+/// the server saw asked for (`refused` if the handshake failed), then the client's view
+/// (`trusted`, or why it refused the server).
+fn asked(server: &TlsServer, roots: Roots, host: &str) -> String with suspend, spawn, fail(NetError) {
+    let (near, far) = Conn::pair();
+    let mut name = String::new();
+    let mut mine = String::new();
+    scope(|s| {
+        s.spawn(|| {
+            name = match try { server.accept(far)? } {
+                Ok(tls) => {
+                    let name = tls.server_name().unwrap_or("none".to_string());
+                    let _ = tls.read();
+                    name
+                }
+                Err(_) => "refused".to_string(),
+            };
+        });
+        mine = match try { TlsConn::connect(near, host, &roots)? } {
+            Ok(tls) => {
+                discard(try { tls.close()? }, "the server may have ended it");
+                "trusted".to_string()
+            }
+            Err(e) => e.reason().to_string(),
+        };
+    });
+    fmt"{name} | {mine}"
+}
+
+test "a server presents the identity for the name a client asks for" {
+    let s = server()?
+        .with_identity_for("other.example", &other()?)?
+        .with_identity_for("*.wild.example", &other()?)?;
+    asked(&s, second()?, "other.example")?  // => "other.example | trusted"
+    ;
+    asked(&s, second()?, "a.wild.example")?  // => "a.wild.example | trusted"
+    ;
+    // Any other name is presented what the server was made with: `*` is one label, not two.
+    asked(&s, trusted()?, "test.example")?  // => "test.example | trusted"
+    ;
+    asked(&s, second()?, "localhost")?  // => "refused | the peer's certificate is not trusted: unable to get local issuer certificate"
+    ;
+    asked(&s, second()?, "a.b.wild.example")?  // => "refused | the peer's certificate is not trusted: unable to get local issuer certificate"
+    ;
+    // A client that connects to an address asks for no name.
+    asked(&s, trusted()?, "127.0.0.1")?  // => "none | trusted"
+}
+
+test "a server's identity is replaced while it serves" {
+    let s = server()?;
+    asked(&s, second()?, "localhost")?  // => "refused | the peer's certificate is not trusted: unable to get local issuer certificate"
+    ;
+    s.renew(&other()?)?;
+    asked(&s, second()?, "localhost")?  // => "localhost | trusted"
+    ;
+    asked(&s, trusted()?, "localhost")?  // => "refused | the peer's certificate is not trusted: unable to get local issuer certificate"
+    ;
+    // One name's, too: the others' stay.
+    let s = server()?.with_identity_for("localhost", &other()?)?;
+    asked(&s, second()?, "localhost")?  // => "localhost | trusted"
+    ;
+    s.renew_for("localhost", &identity()?)?;
+    asked(&s, trusted()?, "localhost")?  // => "localhost | trusted"
+    ;
+    // A key that is not the certificate's is refused, and what is presented stays.
+    let mixed = Identity::from_pem(OTHER_CERT, &Secret::new(KEY.to_string()))?;
+    match try { s.renew(&mixed)? } {
+        Ok(_)  => "",
+        Err(e) => e.reason(),
+    }  // => "the key is not the certificate's"
+    ;
+    asked(&s, trusted()?, "test.example")?  // => "test.example | trusted"
+}
+
+/// Whether a connection from `client` to `server`, as `host` at `port`, resumed a session.
+fn resumes(client: &TlsClient, server: &TlsServer, host: &str, port: int) -> bool with suspend, spawn, fail(NetError) {
+    let (near, far) = Conn::pair();
+    let mut resumed = false;
+    scope(|s| {
+        s.spawn(|| {
+            let tls = server.accept(far)?;
+            while let Some(bytes) = tls.read() {
+                tls.write(bytes.as_slice())?;
+            }
+        })?;
+        let tls = client.connect_at(near, host, port)?;
+        resumed = tls.resumed();
+        // The session comes with the server's first bytes.
+        tls.write_text("ping")?;
+        let _ = tls.read();
+        tls.close()?;
+    })?;
+    resumed
+}
+
+test "a client keeps a session for each port of a host" {
+    let (c, s) = (client()?, server()?);
+    resumes(&c, &s, "localhost", 443)?  // => false
+    ;
+    resumes(&c, &s, "localhost", 8443)?  // => false
+    ;
+    resumes(&c, &s, "localhost", 443)?  // => true
+    ;
+    resumes(&c, &s, "localhost", 8443)?  // => true
+}
+
+test "a client keeps as many hosts' sessions as it says" {
+    let s = server()?;
+    let none = client()?.with_sessions(0)?;
+    resumes(&none, &s, "localhost", 443)?  // => false
+    ;
+    resumes(&none, &s, "localhost", 443)?  // => false
+    ;
+    // With room for one, another host's session takes the first's place.
+    let one = client()?.with_sessions(1)?;
+    resumes(&one, &s, "localhost", 443)?  // => false
+    ;
+    resumes(&one, &s, "localhost", 443)?  // => true
+    ;
+    resumes(&one, &s, "test.example", 443)?  // => false
+    ;
+    resumes(&one, &s, "localhost", 443)?  // => false
+}
+
+/// Serves `conns` HTTPS connections of `incoming` with `server`, one after another: each for as
+/// long as its client keeps it if `kept`, or for one request.
+fn serve(server: &TlsServer, incoming: &Receiver<Conn>, conns: int, kept: bool) with suspend, spawn, fail(NetError) {
+    let mut n = 0;
+    while n < conns {
+        let conn = incoming.recv() ?! "the client connects";
+        let tls = server.accept(conn)?;
+        if kept {
+            discard(try { net::http::serve_connection(tls, &Echo)? }, "the client sees what failed");
+        } else {
+            discard(try { net::http::serve_watched(tls, &Echo)? }, "the client sees what failed");
+        }
+        n += 1;
+    }
+}
+
+test "a client keeps its connection for its next request" {
+    let (conns, incoming) = channel(1);
+    let server = server()?.with_protocols(&["http/1.1"])?;
+    let net = OneServer { conns, roots: trusted()? };
+    let mut seen = String::new();
+    scope(|s| {
+        s.spawn(|| serve(&server, &incoming, 1, true)?)?;
+        with Net = &net {
+            let mut c = Client::new();
+            let r = try {
+                let a = c.post("https://test.example/a", "1")?;
+                let b = c.get("https://test.example/b")?;
+                let d = c.post("https://test.example/c", "3")?;
+                fmt"{a.body()} | {b.body()} | {d.body()}"
+            } catch {
+                e => fail(NetError::new(fmt"{e}".as_str())),
+            };
+            seen = fmt"{r} | {c.connections()} made, {c.resumed()} resumed";
+            c.close();
+        }
+    })?;
+    seen  // => "/a: 1 | /b:  | /c: 3 | 1 made, 0 resumed"
+}
+
+test "a client's new connection resumes the session of its last" {
+    let (conns, incoming) = channel(1);
+    let server = server()?.with_protocols(&["http/1.1"])?;
+    let net = OneServer { conns, roots: trusted()? };
+    let mut seen = String::new();
+    scope(|s| {
+        // A server that ends each connection after one request.
+        s.spawn(|| serve(&server, &incoming, 3, false)?)?;
+        with Net = &net {
+            let mut c = Client::new();
+            let r = try {
+                let a = c.post("https://test.example/a", "1")?;
+                let b = c.post("https://test.example/b", "2")?;
+                let d = c.post("https://test.example/c", "3")?;
+                fmt"{a.body()} | {b.body()} | {d.body()}"
+            } catch {
+                e => fail(NetError::new(fmt"{e}".as_str())),
+            };
+            seen = fmt"{r} | {c.connections()} made, {c.resumed()} resumed";
+            c.close();
+        }
+    })?;
+    seen  // => "/a: 1 | /b: 2 | /c: 3 | 3 made, 2 resumed"
 }

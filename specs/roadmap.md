@@ -332,16 +332,13 @@ Cryptography comes from an audited C library, aws-lc, through the C ABI, not rew
 Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
 CSPRNG (`Entropy`) make using it safe; TLS (`net::tls`, which Hashiverse needs) is its first large consumer.
 
-**P110. TLS, further** (`mods/net`, `mods/aws-lc`; M). `net::tls` is TLS over a `Conn`, as a
-client or a server (`TlsClient`, `TlsServer`): sessions resumed, ALPN, client certificates,
-TLS 1.2 where allowed. Left:
-- `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails;
-- `http::post` makes a `TlsClient` for each request, so nothing it sends resumes, and offers
-  no protocol: a client of `http`'s own that keeps its settings (and its connections);
-- a server's certificate chosen by the name a client asks for (SNI), and one replaced while
-  it serves (a renewal): a `TlsServer` has one `Identity`, for as long as it lives;
-- a client's sessions are kept by host name alone, in memory: 64 hosts' at most a
-  `TlsClient`, the oldest dropped.
+**P110. HTTP in a browser** (`mods/net`, `crates/wasm`; S). As WASM an `http::Client`'s
+`https` requests are the host's `fetch` (`os.web.2`), tested in Node. Left:
+- an `http://` request still asks for a connection of the host's (Node's `net`), which a
+  browser has none of: it should be the host's `fetch` too, where there is no socket;
+- no test runs `fetch` in a browser, where a redirect and another origin's answer are a page's
+  to see or not;
+- a `TlsClient`'s sessions are in memory: none is kept from one run to the next.
 
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code

@@ -15,12 +15,12 @@ use crate::run::{
     drop_in, drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
     export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance, gpu_instance_end,
     gpu_release, gpu_show, gpu_start, gpu_trap_tile, install_runtime, join, join_now, os_arg_copy,
-    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at, os_file_close,
-    os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read, os_file_set,
-    os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
-    os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now,
-    safe_point, scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested,
-    task_id, timer, unpark, yield_now,
+    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_fetch, os_file_at,
+    os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
+    os_file_set, os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy,
+    os_task_tree_len, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park,
+    recv, recv_now, safe_point, scope_open, scope_run, select, send, send_now, spawn, stop,
+    stop_requested, task_id, timer, unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -256,6 +256,7 @@ runtime_fns! {
     OsWallClock = os_wall_clock() -> u64;
     OsListen = os_listen(u64) -> u64;
     OsConnect = os_connect(*const u8, u64, u64) -> u64;
+    OsFetch = os_fetch(*const u8, u64, *const u8, u64, *const u8, u64) -> u64;
     /// A channel the OS feeds: a listener's connections, a connection's arrivals, the signals,
     /// a connection's room to write.
     OsChannel = os_channel(u64, u64) -> u64;

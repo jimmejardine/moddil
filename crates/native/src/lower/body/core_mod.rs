@@ -385,6 +385,15 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let r = self.rt_call(f, &[p, n, port]).expect("a handle");
                 self.write(d, Val::Scalar(r))
             }
+            OsOp::Fetch => {
+                let (mp, mn) = self.text(&args[0])?;
+                let (up, un) = self.text(&args[1])?;
+                let (bp, bn) = self.text(&args[2])?;
+                let r = self
+                    .rt_call(f, &[mp, mn, up, un, bp, bn])
+                    .expect("a handle");
+                self.write(d, Val::Scalar(r))
+            }
             OsOp::Take => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
@@ -543,6 +552,7 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::WallClock => RtFn::OsWallClock,
         OsOp::Listen => RtFn::OsListen,
         OsOp::Connect => RtFn::OsConnect,
+        OsOp::Fetch => RtFn::OsFetch,
         OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => RtFn::OsChannel,
         OsOp::Take => RtFn::OsTake,
         OsOp::Unsent => RtFn::OsUnsent,

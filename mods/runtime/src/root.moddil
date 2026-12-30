@@ -352,6 +352,13 @@ impl Net for NetRoot {
         if id < 0 { fail(NetError::new("the connection cannot be made")) }
         Conn::os(id)
     }
+
+    /// The host's `fetch` (`os.web.2`): as WASM only.
+    fn fetch(&self, method: &str, url: &str, body: &[u8]) -> Conn with fail(NetError) {
+        let id = os::fetch(method, url, body);
+        if id < 0 { fail(NetError::new("there is no host to send the request through")) }
+        Conn::os(id)
+    }
 }
 
 /// Real time.
