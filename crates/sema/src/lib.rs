@@ -303,7 +303,16 @@ fn impl_result(db: &dyn Db, program: Program, func: u32, args: &[Ty]) -> Option<
     let Container::Trait(_) = items.fns[func as usize].container else {
         return None;
     };
-    let (f, full) = items.impl_call(func, self_ty, args)?;
+    let Some((f, full)) = items.impl_call(func, self_ty, args) else {
+        // An anonymous impl has no impl among the items: a method with a default body (a
+        // hidden function of the trait's contracts, `contract.trait.1`) is the trait's own.
+        if matches!(self_ty, Ty::Anon(_)) && items.fns[func as usize].has_body {
+            let owner = Owner::new(db, program, Item::Fn(func));
+            let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
+            return Some(hidden.subst(args));
+        }
+        return None;
+    };
     if f == func {
         // The trait's default body: its own hidden type.
         let owner = Owner::new(db, program, Item::Fn(func));

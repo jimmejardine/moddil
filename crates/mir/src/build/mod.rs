@@ -281,6 +281,11 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         b.wrap(l, Lang::Option, 0, Vec::new());
         b.cfg.set_escape(l);
     }
+    // What is checked where the function returns, past everything its body holds.
+    if b.checks_on_return() {
+        b.scopes.push(ScopeItem::Ensures);
+        b.cfg.node = b.scopes.node();
+    }
     if let Some(root) = hir.root {
         if let Item::Test(_) = owner.item(db) {
             // A test's value is observed, not returned.
@@ -292,7 +297,6 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
             b.eval_into(Local::RETURN, root);
         }
     }
-    b.ensures();
     b.leave_scopes(0);
     b.cfg.terminate(Terminator::Return);
     b.cleanups();
@@ -719,6 +723,9 @@ impl Builder<'_> {
                 ScopeItem::Defer(body) => self.run_defer(body),
                 ScopeItem::ErrDefer(body) if error => self.run_errdefer(body),
                 ScopeItem::ErrDefer(_) => {}
+                // Leaving with an error checks none (`contract.ensures.1`).
+                ScopeItem::Ensures if error => {}
+                ScopeItem::Ensures => self.ensures(),
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
@@ -879,8 +886,26 @@ impl Builder<'_> {
         });
     }
 
-    /// Before returning: the postconditions, with `result` holding the value returned.
-    pub(super) fn ensures(&mut self) {
+    /// Whether returning checks anything ([`Builder::ensures`]): the function has an
+    /// `ensures`, its trait's method has one, or it is a method taking `&mut self`, which
+    /// leaves its struct's invariants holding.
+    fn checks_on_return(&self) -> bool {
+        if self.in_closure {
+            return false;
+        }
+        let method = matches!(
+            self.base,
+            Item::Fn(f) if self.items.fns[f as usize].self_kind
+                == Some(moddil_sema::SelfKind::RefMut)
+        );
+        method
+            || !self.hir.ensures.is_empty()
+            || (self.trait_contracts()).is_some_and(|(fns, _)| fns.ensures.is_some())
+    }
+
+    /// Where the function returns ([`ScopeItem::Ensures`]): the postconditions, with `result`
+    /// holding the value returned.
+    fn ensures(&mut self) {
         // A method taking `&mut self` of a struct with invariants leaves them holding
         // (`contract.invariant.1`).
         if !self.in_closure
@@ -1108,6 +1133,13 @@ impl Builder<'_> {
         while n < self.scopes.node_count() {
             let (item, parent) = self.scopes.node_at(n);
             let parent = &parent;
+            // Unwinding checks no postcondition unless a closure can `escape` to the
+            // function: the node's cleanup is its parent's.
+            if matches!(item, Some(ScopeItem::Ensures)) && self.cfg.escape().is_none() {
+                blocks.push(blocks[*parent as usize]);
+                n += 1;
+                continue;
+            }
             let start = self.cfg.new_block();
             self.cfg.continue_in(start);
             // Unwinding from inside this cleanup (a `defer` joining a cancelled task) leaves it
@@ -1140,6 +1172,29 @@ impl Builder<'_> {
                     }
                     None => self.run_errdefer(body),
                 },
+                // The function a closure `escape`d to returns the value in its slot
+                // (`expr.escape.1`), and what it ensures is checked of it as of any value it
+                // returns. Unwinding for another reason checks nothing.
+                ScopeItem::Ensures => {
+                    if let Some(slot) = self.cfg.escape() {
+                        let escaped = self.escaped(slot);
+                        let not = self.cfg.new_block();
+                        self.cfg.branch(Operand::Copy(Place::local(escaped)), not);
+                        let value = Place::local(slot).downcast(1).field(0);
+                        self.cfg
+                            .assign(Local::RETURN, Rvalue::Use(Operand::Move(value.clone())));
+                        self.ensures();
+                        // Back to the slot, which the last cleanup returns.
+                        self.cfg.push(Statement::Assign(
+                            value,
+                            Rvalue::Use(Operand::Move(Place::local(Local::RETURN))),
+                        ));
+                        let join = self.cfg.new_block();
+                        self.cfg.terminate_into(Terminator::Goto(join), not);
+                        self.cfg.terminate(Terminator::Goto(join));
+                        self.cfg.continue_in(join);
+                    }
+                }
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),

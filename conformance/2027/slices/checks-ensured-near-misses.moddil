@@ -147,10 +147,10 @@ fn of_a_parameter_assigned_on_one_way(xs: &[int], limit: int, lower: bool) -> in
     }
 }
 
-// At a `return`, a `defer` runs after the clauses are checked: what it writes is what the
-// caller finds.
+// A `defer` runs before the clauses are checked: what it writes is what they are asked of,
+// and the clause traps, not the index it would have proven.
 fn settled_then_not(c: &mut Counter, n: int)
-    ensures c.n >= 0
+    ensures c.n >= 0  //~ trap
 {
     defer {
         c.n = n;
@@ -161,11 +161,7 @@ fn settled_then_not(c: &mut Counter, n: int)
 
 fn written_by_a_defer(xs: &[int], c: &mut Counter) -> int {
     settled_then_not(c, 0 - 1);
-    if c.n < xs.len() {
-        xs[c.n]  //~ trap
-    } else {
-        0
-    }
+    if c.n < xs.len() { xs[c.n] } else { 0 }
 }
 
 trait Source {
@@ -239,9 +235,10 @@ fn visit(xs: &[int], f: impl Fn(int)) {
     }
 }
 
-// A closure that escapes returns from the function with no clause checked.
+// A closure that escapes returns from the function, whose clauses are checked of the value
+// escaped: the clause traps, not the index.
 fn first_below(xs: &[int], limit: int) -> int
-    ensures result >= 0
+    ensures result >= 0  //~ trap
 {
     visit(xs, |x| if x < limit { escape x });
     0
@@ -249,11 +246,7 @@ fn first_below(xs: &[int], limit: int) -> int
 
 fn of_an_escape(xs: &[int], limit: int) -> int {
     let i = first_below(xs, limit);
-    if i < xs.len() {
-        xs[i]  //~ trap
-    } else {
-        0
-    }
+    if i < xs.len() { xs[i] } else { 0 }
 }
 
 // A function that takes its own `ensures` for a fact where it calls itself still checks what

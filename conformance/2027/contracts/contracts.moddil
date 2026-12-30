@@ -126,3 +126,72 @@ test "requires always holds, or traps where it is called" {
     ;
     take(&xs, 4);  //~ trap
 }
+
+/// A clause is checked once the body's `defer` blocks have run, at a `return` as at the body's
+/// end: of what the caller is left with.
+struct Gauge {
+    n: int,
+}
+
+fn settled_by_return(g: &mut Gauge) -> int
+    ensures g.n == 0
+{
+    defer {
+        g.n = 0;
+    }
+    g.n = 5;
+    return 1;
+}
+
+fn settled_at_the_end(g: &mut Gauge) -> int
+    ensures g.n == 0
+{
+    defer {
+        g.n = 0;
+    }
+    g.n = 5;
+    2
+}
+
+fn unsettled(g: &mut Gauge) -> int
+    ensures g.n == 0  //~ trap
+{
+    defer {
+        g.n = 7;
+    }
+    g.n = 0;
+    return 3;
+}
+
+test "a clause is checked after the defer blocks" {
+    let mut g = Gauge { n: 1 };
+    settled_by_return(&mut g) + settled_at_the_end(&mut g)  // => 3
+}
+
+test "a defer block may break a clause" {
+    let mut g = Gauge { n: 1 };
+    unsettled(&mut g);
+}
+
+/// A function a closure `escape`s to returns the value escaped, and its clauses are checked of
+/// it as of any value it returns.
+fn each(xs: &[int], f: impl Fn(int)) {
+    for x in xs {
+        f(*x);
+    }
+}
+
+fn first_odd(xs: &[int]) -> int
+    ensures result >= 0  //~ trap
+{
+    each(xs, |x| if x % 2 != 0 { escape x });
+    0
+}
+
+test "an escape checks what its function ensures" {
+    first_odd(&[2, 3][..])  // => 3
+    ;
+    first_odd(&[2, 4][..])  // => 0
+    ;
+    first_odd(&[2, -3][..]);
+}

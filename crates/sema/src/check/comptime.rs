@@ -38,13 +38,64 @@ fn contracts(
     }
     let types = crate::infer(db, owner);
     let mut ds = Vec::new();
+    let within =
+        |at: moddil_syntax::TextRange| roots.iter().any(|r| r.start <= at.start && at.end <= r.end);
+    // The local of the function's own (a parameter, not one a clause declares) that the place
+    // `e` is of or is reached through, by its name.
+    let outer = |mut e: crate::hir::ExprId| loop {
+        match &body.exprs[e].kind {
+            ExprKind::Local(l) => {
+                let local = &body.locals[*l];
+                break (!within(local.range)).then(|| local.name.clone());
+            }
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => e = *base,
+            ExprKind::Deref(x) | ExprKind::Ref { expr: x, .. } => e = *x,
+            _ => break None,
+        }
+    };
     for (e, x) in body.exprs.iter() {
         let at = x.range;
-        if !roots.iter().any(|r| r.start <= at.start && at.end <= r.end) {
+        if !within(at) {
             continue;
         }
+        // What a call is given for each parameter of its callee, `self` first.
+        let given: Vec<crate::hir::ExprId> = match &x.kind {
+            ExprKind::MethodCall { receiver, args, .. } => [*receiver]
+                .into_iter()
+                .chain(args.iter().copied())
+                .collect(),
+            ExprKind::Call { args, .. } => args.clone(),
+            _ => Vec::new(),
+        };
+        // A borrow by `&mut` of what outlives the clause lets what is called change it: a
+        // contract a build leaves out would then change what the program does.
+        let lent = |func: u32| {
+            let sig = &items.fns[func as usize];
+            (given.iter().zip(&sig.params))
+                .filter(|(_, p)| matches!(p.ty, Ty::Ref(true, _)))
+                .filter(|(a, _)| !matches!(body.exprs[**a].kind, ExprKind::Ref { .. }))
+                .find_map(|(a, _)| outer(*a))
+                .map(|name| {
+                    format!(
+                        "{what} changes nothing, so it cannot give `{}` a `&mut` borrow of \
+                         `{name}`",
+                        sig.name
+                    )
+                })
+        };
+        let called = match types.callee(e) {
+            Some(Callee::Fn { func, .. } | Callee::Trait { func, .. }) => lent(*func),
+            None => None,
+        };
         let impure = match &x.kind {
             ExprKind::Assign { .. } => Some(format!("{what} changes nothing")),
+            ExprKind::Ref {
+                mutable: true,
+                expr,
+            } => outer(*expr).map(|name| {
+                format!("{what} changes nothing, so it cannot borrow `{name}` by `&mut`")
+            }),
+            _ if called.is_some() => called,
             _ => match types.callee(e) {
                 Some(Callee::Fn { func, .. }) => {
                     let f = fx.fns.get(*func as usize);

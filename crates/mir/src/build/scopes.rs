@@ -27,6 +27,12 @@ pub(super) enum ScopeItem {
     LoggerPop,
     /// A `catch` arm's suppressed errors, dropped however the arm is left (`err.suppressed.1`).
     CatchEnd,
+    /// A function's postconditions and its struct's invariants (`contract.ensures.1`), held
+    /// after its parameters and before its body: they are checked where the function returns
+    /// (at its end, by `return`, by `?` on `None`, or because a closure `escape`d to it), once
+    /// its body's scopes are left and its `defer` blocks have run, with its parameters not
+    /// yet dropped. Not where it is left with an error.
+    Ensures,
 }
 
 /// An enclosing loop while its body is built.

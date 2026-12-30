@@ -123,12 +123,52 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
     g.begin();
     let mut targs = vec![anon.clone()];
     targs.extend(a.trait_ref.args.iter().cloned());
+    // The trait's method's contracts bind this impl as any other (`contract.trait.1`): its
+    // `requires` on entry, then what its `ensures` name with `old`.
+    let fns = sig.contract_fns.clone();
+    let everything: Vec<usize> = (0..g.body.arg_count).collect();
+    // Where a trap is reported: in the impl's file, at its method's body.
+    let range = (closure.blocks.iter())
+        .flat_map(|b| b.spans.iter().copied().chain([b.terminator_span]))
+        .find(|r| *r != TextRange::default())
+        .unwrap_or_default();
+    if fns.is_some() {
+        g.body.src = closure.src;
+    }
+    if let Some(func) = fns.as_ref().and_then(|f| f.requires) {
+        let ok = g.temp(Ty::Bool);
+        g.contract_call(func, &targs, &everything, Vec::new(), ok, range);
+        let block = &mut g.body.blocks[g.cur];
+        block.statements.push(Statement::Assert {
+            cond: Operand::Copy(Place::local(ok)),
+            expected: true,
+            trap: crate::TrapClass::Precondition,
+            range,
+            parts: Vec::new(),
+        });
+        block.spans.push(range);
+        block.nodes.push(0);
+    }
+    let olds = fns.as_ref().and_then(|f| f.olds).map(|func| {
+        let ret = mono.items().fns[func as usize].ret.subst(&targs);
+        let olds = g.temp(mono.revealed(&ret));
+        g.contract_call(func, &targs, &everything, Vec::new(), olds, range);
+        olds
+    });
     let callee = Callee::Trait {
         func: *method,
-        args: targs,
+        args: targs.clone(),
+    };
+    // What its `ensures` name is read after the call: given as a copy.
+    let named: &[usize] = match &fns {
+        Some(f) if f.ensures.is_some() => &f.ensures_params,
+        _ => &[],
     };
     let args = (1..=g.body.arg_count)
-        .map(|i| Operand::Move(Place::local(Local(i as u32))))
+        .map(|i| match named.contains(&(i - 1)) {
+            true => Operand::Copy(Place::local(Local(i as u32))),
+            false => Operand::Move(Place::local(Local(i as u32))),
+        })
         .collect();
     // Its error, if it can fail, is raised again as it is.
     let fails = mono.fails(&callee);
@@ -148,6 +188,32 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
         on_error,
         range: TextRange::default(),
     });
+    // Where it returns, its `ensures`, of the result and the olds. Leaving with an error
+    // checks none.
+    if let Some(f) = &fns
+        && let Some(func) = f.ensures
+    {
+        let wanted = mono.items().fns[func as usize]
+            .params
+            .get(f.ensures_params.len());
+        let ret = g.body.locals[0].ty.clone();
+        let result = match wanted.map(|p| &p.ty) {
+            Some(Ty::Ref(..)) if !matches!(ret, Ty::Ref(..)) => {
+                let r = g.value(
+                    Ty::reference(false, ret),
+                    Rvalue::Ref(false, Place::local(Local::RETURN)),
+                );
+                Operand::Move(Place::local(r))
+            }
+            _ => Operand::Copy(Place::local(Local::RETURN)),
+        };
+        let more = [result]
+            .into_iter()
+            .chain(olds.map(|o| Operand::Copy(Place::local(o))))
+            .collect();
+        let done = g.temp(Ty::Unit);
+        g.contract_call(func, &targs, &f.ensures_params, more, done, range);
+    }
     let mut body = g.finish();
     body.fails = body.raised(mono.items());
     Some(body)
@@ -268,6 +334,49 @@ impl<'a, 'db> Glue<'a, 'db> {
     fn temp(&mut self, ty: Ty) -> Local {
         self.body.locals.push(LocalDecl::temp(ty));
         Local(self.body.locals.len() as u32 - 1)
+    }
+
+    /// Calls `func`, a hidden function of a trait's method's contracts (`contract.trait.1`),
+    /// into `dest`: given the thunk's arguments `params` (0 is `self`), each as a borrow where
+    /// the function takes one of a value, and then `more`.
+    fn contract_call(
+        &mut self,
+        func: u32,
+        targs: &[Ty],
+        params: &[usize],
+        more: Vec<Operand>,
+        dest: Local,
+        range: TextRange,
+    ) {
+        let sig = &self.mono.items().fns[func as usize];
+        let mut args = Vec::new();
+        for (&i, want) in params.iter().zip(&sig.params) {
+            let l = Local(i as u32 + 1);
+            let ty = self.body.locals[l.index()].ty.clone();
+            if matches!(want.ty, Ty::Ref(..)) && !matches!(ty, Ty::Ref(..)) {
+                let r = self.value(
+                    Ty::reference(false, ty),
+                    Rvalue::Ref(false, Place::local(l)),
+                );
+                args.push(Operand::Move(Place::local(r)));
+            } else {
+                args.push(Operand::Copy(Place::local(l)));
+            }
+        }
+        args.extend(more);
+        let name = sig.name.clone();
+        self.goes_on(|target| Terminator::Call {
+            callee: Callee::Fn {
+                func,
+                args: targs.to_vec(),
+            },
+            name,
+            args,
+            dest: Place::local(dest),
+            target,
+            on_error: None,
+            range,
+        });
     }
 
     /// A new local of type `ty` holding `value`.

@@ -9,16 +9,22 @@ order they are checked. Each `e` is a `bool` (E0201). A trait's method may have 
 `requires always e` is a precondition no checking policy may switch off; as no policy switches
 any off yet, it is checked as `requires` is.
 
-**contract.2** A contract is pure: it assigns nothing and calls no function with an effect or an
-error (E1102).
+**contract.2** A contract is pure: it assigns nothing, calls no function with an effect or an
+error, and lends nothing of the function's by `&mut`: it neither borrows a parameter, or a place
+reached through one, by `&mut`, nor gives one to a `&mut` parameter of what it calls (`v.pop()`,
+`bump(c)`), which could change it (E1102). A `&mut` borrow of what the clause itself makes
+(`xs.iter().all(…)`) changes nothing of the program's.
 
 **contract.requires.1** On entry, after the parameters are bound, each `requires` is evaluated;
 one that is `false` traps (a broken precondition), and the trap is reported where the function
 was called: a broken precondition is the caller's fault ([Traps](traps.md)).
 
-**contract.ensures.1** When the function returns (at the end of its body, at `return`, or by `?`
-on `None`), each `ensures` is evaluated with `result` naming the value returned; one that is
-`false` traps at the clause (a broken postcondition). Leaving with an error checks none.
+**contract.ensures.1** When the function returns (at the end of its body, at `return`, by `?`
+on `None`, or because a closure `escape`d to it, **expr.escape.1**), each `ensures` is evaluated
+with `result` naming the value returned; one that is `false` traps at the clause (a broken
+postcondition). The clauses are evaluated once the body's blocks are left, so after their `defer`
+blocks have run and their values are dropped, and before the parameters are: they are asked of
+what the caller is left with. Leaving with an error checks none.
 
 **contract.invariant.1** A struct's body may hold `invariant e`, any number of them, among its
 fields: each a `bool` in which the fields are named as they are, borrowed (`invariant lo <= hi`),
@@ -44,6 +50,9 @@ anything else as a borrow, so an `ensures` cannot name an argument the impl's me
 fault, reported where it called; a broken `ensures` is reported at its clause, in the trait. A
 method of the trait with a body has them as a function has. A parameter that destructures
 (`(x, y): (int, int)`) gives its contracts the names its pattern binds, as the trait writes it.
+An anonymous impl's method (**expr.anon-impl.1**) is bound as any impl's is where it is called
+through `dyn`, as a handler or a `dyn` borrow is; a call that names the anonymous impl's own type
+is not checked yet.
 
 **contract.old.1** In an `ensures`, `old(e)` is the value `e` had on entry: `e` is evaluated then,
 and kept as a copy if its type is `Copy`, or else as a clone (`e` itself is not moved), so its

@@ -758,6 +758,12 @@ impl<'db> Mono<'db> {
         concrete(self.db, self.program, ty, targs)
     }
 
+    /// `ty` with each opaque result type in it as the type its function gives
+    /// (`type.impl.ret.1`).
+    pub(crate) fn revealed(&self, ty: &Ty) -> Ty {
+        moddil_sema::reveal(self.db, self.program, ty)
+    }
+
     /// The errors a call of `callee` can fail with, its type arguments concrete (as an
     /// instance's body has them): an error type, an error set, or `!` for a call that cannot
     /// fail. (An isolated `scope`'s `Trapped` is among them whether or not the call is

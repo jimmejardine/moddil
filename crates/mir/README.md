@@ -331,9 +331,10 @@ pass removes the checks it implies in the caller: `xs[find(xs, x)]` under
   a parameter or anything in memory).
 - **What makes a clause one to give.** Every way to a `return` passes its check, and after
   it writes nothing it read: not the result's local, but to move it back, and, for a clause
-  that reads memory, nothing in memory (a `return` in a scope with a `defer` or a value to
-  drop runs those after the clauses are checked, so a clause that reads through a borrow is
-  not given by such a function). This is asked of the body's blocks, so a body that does not
+  that reads memory, nothing in memory (the clauses are checked once the body's scopes are
+  left and their `defer` blocks have run, but before the parameters are dropped: a clause
+  that reads through a borrow is not given by a function with a parameter that has something
+  to drop). This is asked of the body's blocks, so a body that does not
   check a clause where it returns gives nothing of it, whatever the builder does.
 - **Where it is noted:** at a call the pass that removes checks follows, which names an
   instance of a function with a body that no runner does itself (`Call::Direct` without a

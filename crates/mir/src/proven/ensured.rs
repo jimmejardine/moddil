@@ -17,10 +17,11 @@
 //!
 //! A clause is given only if every way to a `return` passes its check and then writes nothing
 //! it reads: not the result's local, and, for a clause that reads memory, nothing in memory
-//! (a `defer`'s body and the drops of the scopes run after the clauses are checked). So the
-//! body need not be trusted to check a clause the way the builder does today: one it does not
-//! check at every `return` is not read. A function a closure may `escape` to returns from its
-//! cleanup code with nothing checked (`expr.escape.1`), and so gives none.
+//! (the clauses are checked once the body's scopes are left and its `defer` blocks have run,
+//! but the parameters are dropped after them). So the body need not be trusted to check a
+//! clause the way the builder does today: one it does not check at every `return` is not
+//! read. A function a closure may `escape` to returns from its cleanup code
+//! (`expr.escape.1`), where its clauses are checked but not read, and so gives none.
 //!
 //! [`Pass::ensured`] and [`Pass::ensure`] note the clauses at a call the pass that removes
 //! checks follows: one that names an instance of a function with a body, which no runner does
@@ -577,7 +578,7 @@ impl<'db> Pass<'_, 'db> {
         }
         // Every `return` of the body, not only those a way through its blocks comes to:
         // the one unwinding ends at where a closure `escape`d to the function
-        // (`expr.escape.1`) is in cleanup code, and checks nothing.
+        // (`expr.escape.1`) is in cleanup code, whose checks are not read.
         let mut reached = vec![false; body.blocks.len()];
         for &b in &blocks {
             reached[b] = true;

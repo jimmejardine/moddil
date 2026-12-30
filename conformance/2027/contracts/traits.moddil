@@ -213,3 +213,44 @@ fn shared(n: int, among: int) -> int {
 test "a trait's requires is checked before the impl's own" {
     shared(6, 0);
 }
+
+// An anonymous impl's method is bound by its trait's contracts where it is called through
+// `dyn`: its `requires` on entry, its `ensures`, with what `old` kept, where it returns.
+trait Sink {
+    fn put(&mut self, n: int) -> int
+        requires n > 0
+        ensures result >= old(n);  //~ trap
+}
+
+fn give(s: &mut dyn Sink, n: int) -> int {
+    s.put(n)  //~ trap
+}
+
+test "an anonymous impl keeps its trait's contracts" {
+    let mut total = 0;
+    let mut s = impl Sink {
+        fn put(&mut self, n: int) -> int {
+            total += n;
+            total
+        }
+    };
+    give(&mut s, 2) + give(&mut s, 3)  // => 7
+}
+
+test "an anonymous impl's caller breaks its trait's requires" {
+    let mut s = impl Sink {
+        fn put(&mut self, n: int) -> int {
+            n
+        }
+    };
+    give(&mut s, 0);
+}
+
+test "an anonymous impl breaks its trait's ensures" {
+    let mut s = impl Sink {
+        fn put(&mut self, n: int) -> int {
+            n - 1
+        }
+    };
+    give(&mut s, 2);
+}

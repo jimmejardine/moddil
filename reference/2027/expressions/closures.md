@@ -59,7 +59,8 @@ size cap of **own.copy.derive.1** applies to what it holds.
 returns `v` (of its result type, E0201), through the functions that called the closure, however
 many, and the closures in between: `items.visit(|x| if x.ok { escape Some(x.id) });`. `escape`
 alone is `escape ()`. Each frame on the way is left as an error leaves it: its values are
-dropped, and its `defer` and `errdefer` blocks run; then the function's own are, and it returns.
+dropped, and its `defer` and `errdefer` blocks run; then the function's own are, what it
+ensures is checked of `v` (**contract.ensures.1**), and it returns.
 It has no label: it always leaves the function, and a part of one that must stop early goes in a
 function of its own. A closure that escapes keeps a shared borrow of where the value goes, so it
 stays `Fn` and is a view, and cannot outlive the function. In the function's own body, outside a

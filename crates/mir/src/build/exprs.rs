@@ -389,7 +389,6 @@ impl Builder<'_> {
                         .cfg
                         .assign(Local::RETURN, Rvalue::Use(Operand::Const(Const::Unit))),
                 }
-                self.ensures();
                 self.leave_scopes(0);
                 self.cfg.terminate(Terminator::Return);
             }

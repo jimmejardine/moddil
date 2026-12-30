@@ -446,56 +446,6 @@ derive that makes a struct's fields flags and positions (a `bool` a switch, an `
 that may be left out, a default, an enum a subcommand), with `--help` from the doc comments and
 errors that name the argument.
 
-**P130. Checks a condition proves, what is left** (`crates/mir`; M;
-[`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). A pass
-on instance MIR removes the checks a function's own conditions prove, small tracked bodies of
-the prelude are put into their callers first (a `Vec`'s index and `len`, a slice's iterator),
-`moddil perf checks` lists the checks left and why, and `ci.py verify` runs the suite with the
-proven checks kept. Left:
-- a refinement's predicate as a fact, further. It is one where the body saw it hold (`X::new`
-  on its way on, the check after a change through the base, a `q: X` pattern), and not by a
-  place's type, which a parameter, a call's result, a field and an element would need: a
-  refined place can hold a value its predicate does not hold of (P135, and below);
-- no fact from a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a
-  division; from a base wider than 64 bits; or in generic code after
-  `refine.base.2`'s check. A small body put into its caller loses its marks. E1104 and the
-  reading of `ensures` do not follow them. Marks taken out leave empty blocks and unused
-  temporaries in an instance;
-- the number types, further: the 128-bit integers, and `checked_to`'s `Some` as the number
-  it was given;
-- a `Vec`'s length after a call given the `Vec` by `&mut` alone;
-- a user's function put into its caller (a debugger then needs inlining records), and a
-  callee that can fail, loops or has cleanup; `to` folded in MIR (the back end lowers it in
-  place, and "a hash over bytes" kept its cost);
-- `perf checks` for a generic function nothing reaches, and in the language server;
-- the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
-  (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
-  side, the cause not found;
-- what a callee ensures as a fact, further: a trait's own clauses, read for each impl (a
-  clause names the impl's parameter as its body left it); a generic function's for each
-  instance; `||`, a call (`result.is_some()`) and a `Vec`'s length in a clause; a clause over
-  memory in a function whose `return` leaves a scope with something to drop; `old(e)` as the
-  caller's facts moved, not a range; these facts for E1104;
-- to decide: `escape` returns from its function and checks no `ensures` (`contract.ensures.1`
-  does not name it; the pass takes nothing from such a function); a `return` runs its `defer`s
-  after the clauses and the body's end before them; a contract may call a function that writes
-  through a `&mut` (`ensures c.n >= 0 && bump(c) > 0` is not E1102); and, from reading only,
-  an anonymous impl's method may not check its trait's `ensures` (`Builder::ensures` leaves
-  early in a closure);
-- a check that cannot pass (E1104), further: a refinement's check, an invariant of several
-  clauses or with `&&`, and a trait's `requires` (each behind a call); a method's own
-  `requires` where its trait has one too; an `ensures` certain to fail; a const item as an
-  index or a divisor; `-x` and `%` of the least `int`; a default argument; a `Vec`'s index (its
-  body is not put in place in the shared body); the number types other than `int`; a literal
-  and then a field written that breaks its invariant; a `defer`'s body whose scope can unwind;
-  a clause after one that may trap as it is evaluated;
-- E1104 is silent in a `test`'s body (no mark says a test expects its trap: an attribute
-  would let the others be checked), in a closure's, and in every arm under `if const`, the
-  one taken too; its second label, at the clause a call breaks, is only for a clause in the
-  call's own file;
-- `moddil check` is 4 to 7% slower with E1104 (a `Mono` a function, and each callee's HIR
-  lowered to see whether it has a `requires`: a flag in the item tree would do), not profiled.
-
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). The queries are a function
@@ -572,6 +522,65 @@ in a trait, over types and consts, with bounds, defined by each impl and named `
 ([`types.md`: Generic associated types](types.md#generic-associated-types)): the trait solver's
 projection, coherence, a trait with one not `dyn`-compatible, and `moddil doc`'s pages. No mod
 needs one yet: build it when one does.
+
+## Potential future roadmap
+
+Work that is well enough understood to list, with nothing yet showing it is needed: none is
+planned. An item moves to "On the horizon", with a number, when a program or a measurement asks
+for it.
+
+**Checks a condition proves, further** (`crates/mir`;
+[`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). The pass
+on instance MIR removes the checks a function's own conditions prove, small tracked bodies of
+the prelude are put into their callers first, `moddil perf checks` lists the checks left and
+why, and `ci.py verify` runs the suite with the proven checks kept. What it does not do:
+- a refinement's predicate as a fact by a place's type (a parameter, a call's result, a field,
+  an element): a refined place can hold a value its predicate does not hold of (P135). Nor from
+  a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a division, from
+  a base wider than 64 bits, or in generic code after `refine.base.2`'s check. A small body put
+  into its caller loses its marks. Marks taken out leave empty blocks and unused temporaries
+  in an instance;
+- the 128-bit integers; `checked_to`'s `Some` as the number it was given; a `Vec`'s length
+  after a call given the `Vec` by `&mut` alone;
+- a user's function put into its caller (a debugger then needs inlining records), and a
+  callee that can fail, loops or has cleanup; `to` folded in MIR (the back end lowers it in
+  place, and "a hash over bytes" kept its cost);
+- `perf checks` for a generic function nothing reaches, and in the language server;
+- the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
+  (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
+  side, the cause not found;
+- what a callee ensures as a fact, further: a trait's own clauses, read for each impl (a
+  clause names the impl's parameter as its body left it); a generic function's for each
+  instance; `||`, a call (`result.is_some()`) and a `Vec`'s length in a clause; a clause over
+  memory in a function with a parameter that has something to drop; a function a closure may
+  `escape` to (its clauses are checked in cleanup code, which is not read); `old(e)` as the
+  caller's facts moved, not a range.
+
+**Checks that cannot pass (E1104), further** (`crates/mir`):
+- a refinement's check, an invariant of several clauses or with `&&`, and a trait's `requires`
+  (each behind a call); a method's own `requires` where its trait has one too; an `ensures`
+  certain to fail; a const item as an index or a divisor; `-x` and `%` of the least `int`; a
+  default argument; a `Vec`'s index (its body is not put in place in the shared body); a
+  literal and then a field written that breaks its invariant; a `defer`'s body whose scope can
+  unwind; a clause after one that may trap as it is evaluated; what a refinement's mark or a
+  callee's `ensures` gives;
+- for a sized integer: one a constant was assigned to (`let a: u8 = 200; a + 100`), a
+  `requires` over one at a call, a quotient, a remainder and a number widened; `usize` and
+  `isize`, whose bounds are a target's;
+- it is silent in a `test`'s body (no mark says a test expects its trap: an attribute would
+  let the others be checked), in a closure's, and in every arm under `if const`, the one taken
+  too; its second label, at the clause a call breaks, is only for a clause in the call's own
+  file;
+- `moddil check` is 4 to 7% slower with it (a `Mono` a function, and each callee's HIR lowered
+  to see whether it has a `requires`: a flag in the item tree would do), not profiled.
+
+**Contracts, further** (`crates/sema`, `crates/mir`;
+[`correctness.md`: Contracts as syntax](correctness.md#contracts-as-syntax)):
+- an anonymous impl's method called by its own type's name (not through `dyn`) does not check
+  its trait's contracts: they are checked in the body its vtable calls;
+- a contract's call of a trait's method with an effect or an error is not E1102 (a
+  function's is): a method's effects and errors may be those of a closure it is given
+  (`xs.iter().all(…)`), so the check needs what the call has, not what the method declares.
 
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run

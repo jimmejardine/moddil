@@ -49,3 +49,38 @@ fn assigns(mut x: int) -> int
 {
     x
 }
+
+struct Count {
+    n: int,
+}
+
+fn bump(c: &mut Count) -> int {
+    c.n += 1;
+    c.n
+}
+
+fn lends_a_parameter(c: &mut Count) -> int
+    ensures bump(c) > 0  //~ E1102
+{
+    1
+}
+
+fn lends_through_a_method(v: &mut Vec<int>) -> int
+    ensures v.pop().is_some()  //~ E1102
+{
+    v.push(1);
+    1
+}
+
+fn borrows_a_parameter(c: &mut Count) -> int
+    ensures bump(&mut *c) > 0  //~ E1102
+{
+    1
+}
+
+// A `&mut` borrow of what the clause itself makes changes nothing of the program's.
+fn of_its_own(xs: &[int]) -> int
+    requires xs.iter().all(|x| *x > 0)
+{
+    xs.len()
+}

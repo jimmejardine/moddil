@@ -1422,7 +1422,10 @@ impl<'a, 'db> Pass<'a, 'db> {
     fn bounds(&self, ty: &Ty) -> Option<(i128, i128)> {
         match self.plain(ty.clone()) {
             Ty::Int => Some((MIN, MAX)),
-            Ty::Num(n) if self.removes() && !n.is_float() && n.bits() <= 64 => {
+            // What cannot pass is said of every target: not of a width that is one's own.
+            Ty::Num(n)
+                if !n.is_float() && n.bits() <= 64 && (self.removes() || !n.is_pointer_sized()) =>
+            {
                 Some(self.num_range(n))
             }
             _ => None,

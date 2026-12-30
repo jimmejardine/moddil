@@ -2136,6 +2136,30 @@ fn i() -> Span { Span { lo: 5, hi: 1 } }
     assert_eq!(found, expected);
 }
 
+/// A sized integer's arithmetic that cannot stay in its type is reported, by its type's
+/// bounds: not what may stay in them, and not of a type as wide as a pointer, whose bounds
+/// are a target's.
+#[test]
+fn a_sized_integers_check_that_cannot_pass_is_reported() {
+    let found = certain(
+        "fn under(x: u8) -> u8 { if x < 3 { x - 5 } else { 0 } }
+fn over(x: i8) -> i8 { if x > 100 { x + 30 } else { 0 } }
+fn fine(x: u8) -> u8 { if x < 3 { x + 5 } else { x } }
+fn may(x: u8) -> u8 { if x > 3 { x - 5 } else { 0 } }
+fn wide(x: usize) -> usize { if x < 3 { x - 5 } else { 0 } }
+fn main() { under(1); over(1); fine(1); may(1); wide(1); }",
+    );
+    assert_eq!(
+        found,
+        [
+            "`x - 5`: this traps whenever it runs, overflow: the result of `-` is not a number \
+             of its type, from 0 to 255, the left operand being at most 2 and the right 5",
+            "`x + 30`: this traps whenever it runs, overflow: the result of `+` is not a number \
+             of its type, from -128 to 127, the left operand being from 101 to 127 and the right 30",
+        ]
+    );
+}
+
 /// What is one step from certain reports nothing: a value that may be in range, a way into
 /// the check that passes, a point no path reaches, a branch for a target, a trap written to
 /// trap, a test's body, and a callee's `requires` that is not of its arguments as given.
@@ -2318,9 +2342,11 @@ fn the_checks_an_ensures_proves_are_named_with_it() {
 
 /// What an `ensures` does not give where its function is called (`crate::proven`): each
 /// function here keeps its index's check. The clause is of another value, or of a value
-/// written since; the call left by an error; the function reassigns the parameter, writes
-/// after the clause is checked, or returns by a closure's `escape`, which checks none; the
-/// method is called through `dyn`; the clause is an `||`.
+/// written since; the call left by an error; the function reassigns the parameter, or may
+/// return by a closure's `escape`, whose check is in cleanup code the pass does not read; the
+/// method is called through `dyn`; the clause is an `||`. A clause is checked once the
+/// `defer` blocks have run (`contract.ensures.1`), so what one writes is what the clause was
+/// asked of: `written_by_a_defer` keeps no check.
 #[test]
 fn what_a_callee_s_ensures_does_not_prove_is_kept() {
     let text = r"struct Counter { n: int }
@@ -2410,7 +2436,6 @@ fn main() {
         "written_between",
         "by_the_error",
         "of_a_parameter_reassigned",
-        "written_by_a_defer",
         "through_dyn",
         "of_an_or",
         "of_a_parameter_assigned_on_one_way",
@@ -2426,7 +2451,17 @@ fn main() {
             own.collect::<Vec<_>>()
         );
     }
-    assert_eq!(checks_ensured(text), "");
+    let (_, rest) = (left.split_once("\nwritten_by_a_defer:\n")).expect("it is listed");
+    let own: Vec<&str> = (rest.split('\n').take_while(|l| l.starts_with(' '))).collect();
+    assert!(
+        !own.iter().any(|l| l.contains("index out of bounds")),
+        "{own:?}"
+    );
+    assert_eq!(
+        checks_ensured(text),
+        "written_by_a_defer: index out of bounds: `xs[c.n]`: \
+         `ensures c.n >= 0` of `settled_then_not`\n"
+    );
 }
 
 /// What the tests of marks (`crate::marks`) are of: a refinement's `new`, a function of its

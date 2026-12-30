@@ -64,6 +64,9 @@ struct Machine<'a> {
     loggers: std::collections::HashMap<usize, Vec<Value>>,
     /// The bodies run so far: asking the database for one costs more than most calls do.
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
+    /// The bodies of the anonymous impls' methods called through `dyn` whose trait's method
+    /// has contracts ([`Machine::thunk`]).
+    thunks: std::cell::RefCell<std::collections::HashMap<(Ty, usize), &'a Body>>,
     /// What each call run so far runs ([`moddil_mir::Mono::call`]), by where its callee is in
     /// its body (which lives as long as the machine) and the type arguments of the frame that
     /// made it: resolving one costs more than most calls do.
@@ -228,6 +231,7 @@ impl<'a> Machine<'a> {
             caught_notes: std::collections::HashMap::new(),
             loggers: std::collections::HashMap::new(),
             bodies: std::cell::RefCell::default(),
+            thunks: std::cell::RefCell::default(),
             calls: std::collections::HashMap::new(),
         }
     }
@@ -450,6 +454,20 @@ impl<'a> Machine<'a> {
         }
         let found = body(self.db, Owner::new(self.db, self.program, item));
         self.bodies.borrow_mut().insert(item, found);
+        found
+    }
+
+    /// The body a vtable calls for method `k` of the anonymous impl type `ty`
+    /// ([`moddil_mir::Code::AnonThunk`]). It is kept for as long as the process runs: a frame
+    /// borrows its body, and there is one for each such method of the program.
+    fn thunk(&self, ty: Ty, k: usize) -> &'a Body {
+        if let Some(found) = self.thunks.borrow().get(&(ty.clone(), k)) {
+            return found;
+        }
+        let code = moddil_mir::Code::AnonThunk(ty.clone(), k);
+        let made = (self.dispatch.mono().code(&code)).expect("a program with no errors");
+        let found: &'a Body = Box::leak(Box::new((*made).clone()));
+        self.thunks.borrow_mut().insert((ty, k), found);
         found
     }
 
@@ -810,6 +828,11 @@ impl<'a> Machine<'a> {
                 let code = self.body(instance.item);
                 self.stack
                     .push(Frame::new(code, values, instance.targs, ret));
+                return None;
+            }
+            CallPlan::Thunk(ty, k, values) => {
+                let code = self.thunk(ty, k);
+                self.stack.push(Frame::new(code, values, Vec::new(), ret));
                 return None;
             }
             CallPlan::Intrinsic(which, values, type_args) => {

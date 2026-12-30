@@ -434,15 +434,19 @@ impl<'db> Pass<'_, 'db> {
             }
             (Cond::Overflows(op, a, b, all), true) => {
                 let ((a0, a1), (b0, b1)) = (self.range(st, a, *all), self.range(st, b, *all));
+                // The type's bounds: the result is past one of them whatever the operands are.
+                let (lo, hi) = *all;
                 match op {
-                    BinOp::Add => a0 + b0 > MAX || a1 + b1 < MIN,
-                    BinOp::Sub => a0 - b1 > MAX || a1 - b0 < MIN,
+                    BinOp::Add => a0 + b0 > hi || a1 + b1 < lo,
+                    BinOp::Sub => a0 - b1 > hi || a1 - b0 < lo,
                     BinOp::Mul => {
-                        let all = [a0 * b0, a0 * b1, a1 * b0, a1 * b1];
-                        all.iter().all(|&x| x > MAX) || all.iter().all(|&x| x < MIN)
+                        let all =
+                            [(a0, b0), (a0, b1), (a1, b0), (a1, b1)].map(|(x, y)| x.checked_mul(y));
+                        all.iter().all(|x| x.is_some_and(|x| x > hi))
+                            || all.iter().all(|x| x.is_some_and(|x| x < lo))
                     }
-                    // `MIN / -1` alone.
-                    BinOp::Div => (a0, a1) == (MIN, MIN) && (b0, b1) == (-1, -1),
+                    // The least value by -1 alone, of a type that has values below zero.
+                    BinOp::Div => lo < 0 && (a0, a1) == (lo, lo) && (b0, b1) == (-1, -1),
                     _ => false,
                 }
             }
@@ -731,15 +735,20 @@ impl<'db> Pass<'_, 'db> {
                     _ => "/",
                 };
                 let (a, b) = (self.range(st, a, *all), self.range(st, b, *all));
-                match (say(a, MIN), say(b, MIN)) {
+                // What the result is not: a sized type is told by its bounds alone.
+                let of = match *all {
+                    (MIN, MAX) => "an `int`".to_string(),
+                    (lo, hi) => format!("a number of its type, from {lo} to {hi}"),
+                };
+                match (say(a, all.0), say(b, all.0)) {
                     (Some(x), Some(y)) if a.0 == a.1 && b.0 == b.1 => {
-                        format!("`{x} {sign} {y}` is not an `int`")
+                        format!("`{x} {sign} {y}` is not {of}")
                     }
                     (Some(x), Some(y)) => format!(
-                        "the result of `{sign}` is not an `int`, the left operand being {x} and \
+                        "the result of `{sign}` is not {of}, the left operand being {x} and \
                          the right {y}"
                     ),
-                    _ => format!("the result of `{sign}` is not an `int`"),
+                    _ => format!("the result of `{sign}` is not {of}"),
                 }
             }
             Cond::Compare(..) if class == TrapClass::DivisionByZero => {

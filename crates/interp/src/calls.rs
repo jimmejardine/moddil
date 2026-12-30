@@ -22,6 +22,10 @@ pub(crate) enum CallPlan {
     },
     /// A function's body.
     Fn(Instance, Vec<Value>),
+    /// Method `k` of an anonymous impl's type called through `dyn`, where its trait's method
+    /// has contracts (`contract.trait.1`): the body its vtable would call
+    /// ([`moddil_mir::Code::AnonThunk`]), which checks them around the method.
+    Thunk(Ty, usize, Vec<Value>),
     /// A C function (`ffi.extern.1`).
     Foreign(u32, Vec<Value>),
     /// A stub mod's function without a body (`mod.stub.1`).
@@ -98,6 +102,13 @@ pub(crate) fn plan(
                 },
                 _ => None,
             };
+            // An anonymous impl checks its trait's contracts where its vtable calls it.
+            if let Some(Ty::Anon(a)) = &held
+                && mono.items().fns[*method as usize].contract_fns.is_some()
+                && let Some(k) = a.methods.iter().position(|(m, _)| m == method)
+            {
+                return CallPlan::Thunk(held.expect("a type"), k, values);
+            }
             match held {
                 Some(t) => {
                     let mut targs = targs.clone();
