@@ -1,14 +1,16 @@
 //! The functions the host and the runtime call, in the platform's C convention: an entry
 //! point's trampoline and the drop of its result, a task's code, and a type's drop glue for the
 //! runtime. Each returns a status, catching any exception from the code it calls, so that
-//! unwinding never reaches the runtime's frames.
+//! unwinding never reaches the runtime's frames. What each is called, which a program needs
+//! and what each does are `moddil-mir`'s to say ([`Shim`]).
 
 use moddil_layout::Scalar;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage};
-use moddil_sema::{ClosureTy, Solver, Ty};
+use moddil_mir::{Does, Shim};
+use moddil_sema::{ClosureTy, Ty};
 
 use cranelift_frontend::FunctionBuilder;
 
@@ -17,16 +19,6 @@ use super::unwind::call_caught;
 use super::{Compiler, frames};
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
-
-/// The name an entry's function `base` is exported as: as it is for the first entry, and with
-/// the entry's number after it for the others.
-fn entry_name(base: &str, k: usize) -> String {
-    if k == 0 {
-        base.to_string()
-    } else {
-        format!("{base}_{k}")
-    }
-}
 
 impl<M: Target> Compiler<'_, M> {
     /// Begins a shim the host, the runtime or C calls, before the first call of compiled
@@ -49,9 +41,14 @@ impl<M: Target> Compiler<'_, M> {
     ) -> Result<FuncId, String> {
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr, ptr]);
+        let shim = Shim::Entry(self.roots[k].clone(), k);
         let id = self
             .module
-            .declare_function(&entry_name("moddil_entry", k), Linkage::Export, &sig)
+            .declare_function(
+                &shim.symbol(self.items, &self.instances),
+                Linkage::Export,
+                &sig,
+            )
             .map_err(|e| e.to_string())?;
         let pass = self.pass(ret)?;
         self.define_fn(id, sig, Returns::Caught, |this, b| {
@@ -91,12 +88,19 @@ impl<M: Target> Compiler<'_, M> {
     pub(super) fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<FuncId, String> {
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr]);
+        let shim = Shim::EntryDrop(ret.clone(), k);
         let id = self
             .module
-            .declare_function(&entry_name("moddil_drop_result", k), Linkage::Export, &sig)
+            .declare_function(
+                &shim.symbol(self.items, &self.instances),
+                Linkage::Export,
+                &sig,
+            )
             .map_err(|e| e.to_string())?;
-        let needs = Solver::new(self.items, &[]).needs_drop(ret);
-        let glue = if needs { Some(self.glue(ret)?) } else { None };
+        let glue = match self.mono.shim(&shim) {
+            Does::Drop(Some(_)) => Some(self.glue(ret)?),
+            _ => None,
+        };
         self.define_drop(id, sig, glue)?;
         Ok(id)
     }
@@ -111,12 +115,14 @@ impl<M: Target> Compiler<'_, M> {
         }
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr, types::I64, ptr, ptr]);
+        // Named after its closure's body, which is declared first.
+        let (body, params, ret) = self.declare_closure(c)?;
+        let name = Shim::Task(key.clone()).symbol(self.items, &self.instances);
         let id = self
             .module
-            .declare_anonymous_function(&sig)
-            .map_err(|e| e.to_string())?;
+            .declare_function(&name, Linkage::Local, &sig)
+            .map_err(|e| format!("{name}: {e}"))?;
         self.tramps.insert(key.clone(), id);
-        let (body, params, ret) = self.declare_closure(c)?;
         let arg_pass = self.pass(&params[1])?;
         let pass = self.pass(&ret)?;
         // A child task's captures, moved to it, take their `Rc`s' bias as it starts
@@ -163,12 +169,14 @@ impl<M: Target> Compiler<'_, M> {
         }
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr]);
+        // Named after the type's glue, which is declared first.
+        let glue = self.glue(ty)?;
+        let name = Shim::Drop(ty.clone()).symbol(self.items, &self.instances);
         let id = self
             .module
-            .declare_anonymous_function(&sig)
-            .map_err(|e| e.to_string())?;
+            .declare_function(&name, Linkage::Local, &sig)
+            .map_err(|e| format!("{name}: {e}"))?;
         self.c_drops.insert(ty.clone(), id);
-        let glue = self.glue(ty)?;
         self.define_drop(id, sig, Some(glue))?;
         Ok(id)
     }

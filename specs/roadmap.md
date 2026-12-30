@@ -153,11 +153,6 @@ second lowering would still work out for itself:
   collector's list (`moddil_mir::collect_for`, which a debug build checks is the set it
   declares): the frozen values the list asks for are then computed twice. The GPU backend
   keeps its own walk, whose key has a slice's capacity;
-- task trampolines, C wrappers and `c_drop` wrappers, written in Cranelift IR by hand and
-  unnamed: a `Code` each, whose body says it is called in the platform's C convention, with
-  its result and its error written where it is told;
-- the unwinding table, which is `Data` but built in `crates/native` from Cranelift's
-  call-site records;
 - whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken`,
   `used_whole` and `Mono::mask_lanes` are there);
 - a variable's location for debug info (a body has its scopes and each local's span; the

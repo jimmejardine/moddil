@@ -26,6 +26,7 @@ use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
 use crate::intrinsic::{BufOp, Builtin, FfiOp, Handle, Intrinsic, MemOp, PtrOp};
 use crate::runtime_op::{AllocOp, RuntimeOp, TaskOp};
+use crate::shim::Shim;
 use crate::{AggregateKind, Body, Operand, Rvalue, SelectOp, Statement, Terminator};
 use moddil_syntax::TextRange;
 
@@ -221,6 +222,10 @@ pub struct Reached {
     pub instances: Instances,
     /// The C functions it may call, in the order first reached.
     pub foreign: Vec<u32>,
+    /// The shims its code needs, in the order first reached: each task's code, each drop the
+    /// runtime is handed and each function C is given as a pointer. Its entry points' and
+    /// its exports' are its roots', which are not listed.
+    pub shims: Vec<Shim>,
 }
 
 /// The entry points of `program`: its `main`, its root mod's tests, and its root mod's exports
@@ -473,8 +478,10 @@ fn collect_with<'a, 'db>(
         out: Reached {
             instances: Instances::default(),
             foreign: Vec::new(),
+            shims: Vec::new(),
         },
         foreign: HashSet::new(),
+        shims: HashSet::new(),
         vtables: HashSet::new(),
         graph: graph.then(Graph::default),
     };
@@ -562,6 +569,7 @@ struct Collector<'a, 'db> {
     lowering: Option<&'a dyn Lowering>,
     out: Reached,
     foreign: HashSet<u32>,
+    shims: HashSet<Shim>,
     /// The vtables walked: a type's, for a trait.
     vtables: HashSet<(Ty, u32, Vec<Ty>)>,
     /// The calls walked, if they are kept ([`call_graph`]).
@@ -658,10 +666,11 @@ impl Collector<'_, '_> {
     /// and of an error it fails with, which may be suppressed (`err.suppressed.1`).
     fn task(&mut self, ty: &Ty) {
         let Ty::Closure(c) = ty else { return };
+        self.shim(Shim::Task(ty.clone()));
         let body = Instance::closure(c);
         self.instance(&body);
         if let Some(body) = self.mono.code(&Code::Item(body)) {
-            self.drop(&body.locals[0].ty);
+            self.kept(&body.locals[0].ty);
         }
         let fails = self.mono.concrete(&c.fails, &[]);
         self.raised(&fails);
@@ -675,8 +684,24 @@ impl Collector<'_, '_> {
             t @ Ty::Errors(_) => t.clone(),
             t => Ty::Errors(std::sync::Arc::from([t.clone()])),
         };
-        self.drop(&set);
+        self.kept(&set);
         self.error(&set);
+    }
+
+    /// The code walked needs `shim`.
+    fn shim(&mut self, shim: Shim) {
+        if self.shims.insert(shim.clone()) {
+            self.out.shims.push(shim);
+        }
+    }
+
+    /// A value of type `ty` the runtime may be left holding: it is handed the type's drop,
+    /// if a value of it needs dropping.
+    fn kept(&mut self, ty: &Ty) {
+        if self.mono.needs_drop(ty) {
+            self.shim(Shim::Drop(ty.clone()));
+        }
+        self.drop(ty);
     }
 
     /// Function `f`, named with type arguments `targs` and not called: a C function, or one
@@ -697,8 +722,17 @@ impl Collector<'_, '_> {
     /// The functions a value computed when compiling points to (`comptime.static.2`).
     fn pointed_to(&mut self, fns: &[u32]) {
         for &f in fns {
-            self.function(f, Vec::new());
+            self.pointer(f);
         }
+    }
+
+    /// Function `f`'s address as C takes one (`type.fnptr.1`): a C function's own, or the
+    /// wrapper of one with a body.
+    fn pointer(&mut self, f: u32) {
+        if matches!(self.mono.kind(f), FnKind::Body(_)) {
+            self.shim(Shim::Callback(f));
+        }
+        self.function(f, Vec::new());
     }
 
     /// What `body` reaches as an instance with type arguments `targs`.
@@ -717,7 +751,7 @@ impl Collector<'_, '_> {
                 };
                 match r {
                     // A function's address (`type.fnptr.1`).
-                    Rvalue::FnPtr(f) => self.function(*f, Vec::new()),
+                    Rvalue::FnPtr(f) => self.pointer(*f),
                     // A const's value, for its instance (`comptime.static.1`).
                     Rvalue::StaticRef(callee) => {
                         if let Some((f, args)) = self.mono.constant(callee, targs) {
@@ -806,7 +840,7 @@ impl Collector<'_, '_> {
                         // A value not sent is dropped by the runtime.
                         if let Some(p) = &arm.send {
                             let held = body.place_ty(items, &p.clone().downcast(1).field(0));
-                            self.drop(&self.mono.concrete(&held, targs));
+                            self.kept(&self.mono.concrete(&held, targs));
                         }
                     }
                 }
@@ -828,7 +862,7 @@ impl Collector<'_, '_> {
             // What a channel still holds is dropped with its receiver (`task.channel.2`).
             Intrinsic::DropHandle(handle) => {
                 if let (Handle::Receiver, Some(t)) = (handle, first) {
-                    self.drop(t);
+                    self.kept(t);
                 }
             }
             Intrinsic::Runtime(op) => {
@@ -836,7 +870,7 @@ impl Collector<'_, '_> {
                     // A value the runtime may be left holding.
                     RuntimeOp::Task(TaskOp::Send | TaskOp::DropIn) => {
                         if let Some(t) = first {
-                            self.drop(t);
+                            self.kept(t);
                         }
                     }
                     // A result moved from another task takes its `Rc`s' bias (`rc.task.2`).

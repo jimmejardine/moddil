@@ -466,6 +466,18 @@ the type's glue for a type that can own one where nothing changes it while it is
 (`Mono::shares_end`: not in another `Rc`, a `dyn` value or an `UnsafeCell`), nothing
 otherwise.
 
+**Shims** ([`src/shim.rs`](src/shim.rs)) are the functions the host, the runtime and C
+call a program's code through, each in the platform's C convention and catching whatever
+unwinds out of the code it calls: an entry point's trampoline and the drop of its result, a
+task's code, a type's drop for the runtime, and the wrapper of a function C calls (one given
+as a function pointer, or an `#[export]`). A shim has no MIR body: C's convention, and how a
+struct crosses it, are the platform's, so a back end writes each in its own instructions.
+What is said here is the rest: its symbol (`Shim::symbol`), what it does (`Mono::shim`: the
+instance it calls, what a task is moved its captures by, the glue, what a wrapper does when
+its function traps), and which a program needs: `collect_for`'s `Reached::shims` lists each
+task's code, each drop the runtime is handed and each function C is given, and the entries'
+and exports' are the roots'.
+
 **An anonymous impl's method as a vtable calls it** (`Mono::code(&Code::AnonThunk(ty, k))`;
 `expr.anon-impl.2`) is a body too: given `self` by borrow and the method's other arguments,
 as any method through a `dyn` value is, it calls the method for the type (`Call::AnonMethod`:

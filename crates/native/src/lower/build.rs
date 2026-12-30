@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use cranelift_codegen::ir::Signature;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, ModuleError};
+use moddil_mir::Shim;
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
@@ -169,6 +170,28 @@ impl<M: Target> Compiler<'_, M> {
         assert!(
             outside.is_empty(),
             "the lowering declared what `moddil_mir::collect_for` does not reach: {outside:?}"
+        );
+        // And the shims made are those it lists: each task's code, each drop the runtime
+        // is handed, each function C is given.
+        let listed: std::collections::HashSet<&Shim> = reached.shims.iter().collect();
+        let made: std::collections::HashSet<Shim> = (self.tramps.keys().cloned().map(Shim::Task))
+            .chain(self.c_drops.keys().cloned().map(Shim::Drop))
+            .chain(self.callbacks.keys().copied().map(Shim::Callback))
+            .collect();
+        let name = |s: &Shim| s.symbol(self.items, &self.instances);
+        let unused: Vec<String> = (listed.iter().filter(|s| !made.contains(s)))
+            .map(|s| name(s))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "`moddil_mir::collect_for` lists shims the lowering does not make: {unused:?}"
+        );
+        let outside: Vec<String> = (made.iter().filter(|s| !listed.contains(s)))
+            .map(name)
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "the lowering made shims `moddil_mir::collect_for` does not list: {outside:?}"
         );
     }
 

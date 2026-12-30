@@ -21,7 +21,9 @@ so both are the same code.
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. A type's drop glue and rebias glue, and an anonymous impl's method as a vtable
   calls it, are bodies declared the same way, under `_M$drop.`, `_M$rebias.` or `_M$thunk` and
-  the type. Trampolines and C-ABI wrappers have no name yet. A debug build checks that the
+  the type. The shims the host, the runtime and C call are `moddil-mir`'s to name and to list
+  (`Shim`): a task's code is its closure's symbol with `$task`, a drop for the runtime its
+  type's glue's with `$c`. A debug build checks that the shims made are those listed, and that the
   functions declared are those `moddil_mir::collect_for` reaches from the entry points, each
   and no other.
 - **Drops** are the MIR's: an instance's body has its drops elaborated for

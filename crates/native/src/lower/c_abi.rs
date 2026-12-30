@@ -7,6 +7,7 @@ use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage};
 use moddil_ffi::CType;
 use moddil_layout::c_abi::{self, CLayout, Part};
+use moddil_mir::{Does, OnTrap, Shim};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
@@ -18,18 +19,6 @@ use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
 use moddil_layout::Shape;
-
-/// What a C-ABI wrapper does when the Moddil function it calls traps.
-#[derive(Clone, Copy)]
-enum OnTrap {
-    /// Ends the process: a function pointer's call (`type.fnptr.1`).
-    End,
-    /// Gives 2: `#[export(status)]` (`ffi.export.2`).
-    Status,
-    /// Gives the result type's zero, or the value (`#[export(on_trap = v)]`), and records the
-    /// trap for `moddil_trapped()` (`ffi.export.3`).
-    Give(Option<i128>),
-}
 
 impl<M: Target> Compiler<'_, M> {
     /// `ty` as C takes or gives it (`ffi.types.1`, `ffi.types.2`).
@@ -146,8 +135,7 @@ impl<M: Target> Compiler<'_, M> {
             return Ok(id);
         }
         let (target, params, ret) = self.declare_fn(f, &[])?;
-        let name = format!("moddil_callback_{f}");
-        let id = self.c_wrapper(target, &params, &ret, &name, Linkage::Local, OnTrap::End)?;
+        let id = self.c_wrapper(target, &params, &ret, &Shim::Callback(f))?;
         self.callbacks.insert(f, id);
         Ok(id)
     }
@@ -161,29 +149,29 @@ impl<M: Target> Compiler<'_, M> {
         params: &[Ty],
         ret: &Ty,
     ) -> Result<FuncId, String> {
-        let sig = &self.items.fns[f as usize];
-        let name = sig.name.clone();
-        let on_trap = if sig.export_status {
-            OnTrap::Status
-        } else {
-            OnTrap::Give(sig.export_on_trap)
-        };
-        self.c_wrapper(target, params, ret, &name, Linkage::Export, on_trap)
+        self.c_wrapper(target, params, ret, &Shim::Export(f))
     }
 
-    /// A C-ABI function `name` that calls Moddil function `target` (taking `params`, giving
-    /// `ret`): C's types (8- and 16-bit integers as 32, as C passes them; structs as
+    /// The C-ABI function `shim`, which calls Moddil function `target` (taking `params`,
+    /// giving `ret`): C's types (8- and 16-bit integers as 32, as C passes them; structs as
     /// [`moddil_ffi::abi`] says) in the platform's C convention. It starts the runtime, calls
-    /// `target`, and if that traps, does as `on_trap` says.
+    /// `target`, and if that traps, does as the shim says ([`moddil_mir::Mono::shim`]).
     fn c_wrapper(
         &mut self,
         target: FuncId,
         params: &[Ty],
         ret: &Ty,
-        name: &str,
-        linkage: Linkage,
-        on_trap: OnTrap,
+        shim: &Shim,
     ) -> Result<FuncId, String> {
+        let Does::Wrap(_, on_trap) = self.mono.shim(shim) else {
+            return Err("a shim that is no wrapper of C's".to_string());
+        };
+        let name = &shim.symbol(self.items, &self.instances);
+        let linkage = if shim.exported() {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
         let wide = |t: ir::Type| {
             if t == types::I8 || t == types::I16 {
                 types::I32
