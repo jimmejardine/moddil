@@ -440,8 +440,13 @@ one's body checks them all again, where a query a call graph's component would c
   CBOR byte string and a TOML date do not survive a typed round trip, and a typed TOML error
   has no line: a `Serializer` and a `Deserializer` the formats implement, in `lib.moddil`.
   The manifest's TOML is still parsed in Rust;
-- a terminal: its size, raw mode, keys and colours, and a text UI over it (the one UI library
-  Moddil has: [`ui.md`](ui.md) leaves windows to the platform);
+- the terminal, further (`mods/term` has the terminal, its events and a text UI). A change of
+  size told by the OS (`os.term.1` gives none: `OsTty` asks four times a second); the
+  terminal put back when a program is stopped by a signal or traps as WASM; a character's
+  width in `mods/text`, where the graphemes are (`term` has a table of its own); the keys of
+  kitty's protocol and rxvt's forms, the mouse before SGR, and what a terminal can show asked
+  of it (its colours' depth); in the UI, text of several styles, an input of several lines,
+  a layer over the rest (a dialog), scroll bars, and a timer in `run`;
 - images, further (`mods/image` reads and writes PNG and JPEG): JPEGs of four components
   (CMYK), 12 bits and arithmetic coding, and a file cut short read as far as it goes;
   progressive JPEGs, tables made for the picture and restart markers written; PNG's 16 bits
@@ -512,16 +517,46 @@ in a trait, over types and consts, with bounds, defined by each impl and named `
 projection, coherence, a trait with one not `dyn`-compatible, and `moddil doc`'s pages. No mod
 needs one yet: build it when one does.
 
-**P141. Spans, what is left** (`crates/rt`, `crates/interp`, `crates/native`, the prelude; M;
-[`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).
-`span`, `span_with`, the `Tracer` handler and `mods/trace` are built (`obs.span.1` to
-`obs.span.4`). Left:
-- a scope and a task as spans a tracer is told of by themselves: a task's beginning and end are
-  the runtime's to tell (each back end's entry of a task, and the interpreter's), where a
-  tracer is a `&dyn Tracer` of the program's;
-- a span's fields as named arguments with their types (`span("request", id: rid)`), which the
-  log's events have none of either ([Compile-time interned events](observability.md#compile-time-interned-events)): fields are texts;
-- `metric`; trace context across `Remote` calls, which comes with `Remote`.
+**P141. Observability, what is left** (the prelude, `crates/sema`, `crates/rt`; each M;
+[`observability.md`](observability.md)). Spans (a scope's and a task's too), typed fields,
+`metric`, the trace a call carries over HTTP and an exporter (`trace::otlp`) are built
+(`obs.span.1` to `obs.trace.1`). Left:
+- fields as arguments of any name (`span("request", id: rid)`, `metric.count("n", venue: v)`),
+  which needs a decision first: a parameter that takes the named arguments no other does; they
+  are the one argument `fields` today;
+- events interned at compile time
+  ([Compile-time interned events](observability.md#compile-time-interned-events)): an event's
+  stable name, its `fmt"…"` kept as an ID and typed arguments, levels compiled out;
+- a task that traps is not said to end to its tracer, and a launch into a scope (`launch_in`)
+  is its task's span, with no size;
+- the exporter (`trace::otlp`) sends OTLP as JSON, one request an export when asked: not
+  protobuf, gzip, a batch on a timer, or again after a refusal (`Retry-After`, a partial
+  success in the answer); a span says no status (a `Span` does not say it failed) and not
+  its task, and a span of no trace is sent in one trace for the whole run.
+
+**P142. Defaults that are not checked as other code is** (`crates/sema`, `crates/mir`; M). Found
+while building P141:
+- a default argument that borrows a temporary (`fields: &[T] = &[]`) is accepted, and is a
+  dangling borrow where it is used: the interpreter traps, compiled code reads the stack. It
+  should be the constant it is in an argument, or be refused (E0308);
+- an array literal is not a `Vec` as a default (`v: Vec<int> = []` is E0201), as it is as an
+  argument;
+- an error in the prelude's own source is not reported: the run stops in MIR's
+  `MIR is only built for bodies without errors`, or the item is silently not there. A build
+  of the compiler should fail on it (`moddil-mir`'s prelude tests find it only when run).
+
+**P143. What writing the mods of P132 ran into** (`crates/sema`, the prelude; each S or M):
+- a `pub` struct whose private field has a type fewer modules can name is refused (E0703:
+  `struct Inner {}` and `pub struct Outer { inner: Inner }`), so a mod's inner types are
+  `pub`; a private field is no part of the signature;
+- `for e in list()? { }`, where `list` can fail and its iterator cannot, is E0504 and E0501
+  at once: the `?` is the call's, and is taken as the iterator's `next`'s;
+- an array literal is not a `Vec` as a body's last expression (`fn f() -> Vec<u8> { [1, 2] }`
+  is E0201), as it is in a `let` with the type;
+- `drop(v)` of a view does not end the borrow it holds (E0305 after it; a block does);
+- `Box<T>` has no `Debug` or `Clone`, `int` no `min`, `max` or `abs`, `&str` no
+  `strip_suffix`, a slice's `Iter` no `enumerate`; and a reserved word used as a name
+  (`from`, `view`, `default`, `unit`) is a syntax error that does not say it is one.
 
 ## Potential roadmap
 
