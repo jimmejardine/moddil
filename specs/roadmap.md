@@ -475,12 +475,15 @@ on instance MIR removes the checks a function's own conditions prove, small trac
 the prelude are put into their callers first (a `Vec`'s index and `len`, a slice's iterator),
 `moddil perf checks` lists the checks left and why, and `ci.py verify` runs the suite with the
 proven checks kept. Left:
-- a refinement's range (`u8 where self <= 100`) as a fact. A decision first: MIR holds a
-  refined value as its base and puts it in its place before `refine.base.2`'s check, so a
-  place of the type is not known to satisfy its predicate, and assuming so would prove the
-  refinement's own check. MIR needs a mark where a value is validated (a conversion after the
-  check, the unvalidated value in a place of the base), and a type for `self` in the
-  predicate's body;
+- a refinement's predicate as a fact, further. It is one where the body saw it hold (`X::new`
+  on its way on, the check after a change through the base, a `q: X` pattern), and not by a
+  place's type, which a parameter, a call's result, a field and an element would need: a
+  refined place can hold a value its predicate does not hold of (P135, and below);
+- no fact from a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a
+  division; from a base that is not `int` (`u8 where self <= 100`); or in generic code after
+  `refine.base.2`'s check. A small body put into its caller loses its marks. E1104 and the
+  reading of `ensures` do not follow them. `perf checks` does not name the refinement through
+  a chain of two. Marks taken out leave empty blocks and unused temporaries in an instance;
 - the number types other than `int`: each type's bounds at the pass's uses of the least and
   greatest `int`, a `u64` constant above `int`'s greatest, and conversions as known calls;
 - a `Vec`'s length after a write to an element or a call given the `Vec` by `&mut` alone
