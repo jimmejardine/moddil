@@ -128,8 +128,8 @@ its logs and a trap's report carry. Trace context across `Remote` calls comes wi
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
-in `crates/mir` (an instance's body, its calls, drops, glue and data); P116 and P117
-are what is left of it before LLVM selects instructions and no more:
+in `crates/mir` (an instance's body, its calls, drops, glue and data); P116
+is what is left of it before LLVM selects instructions and no more:
 
 **P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
 `crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
@@ -164,20 +164,6 @@ second lowering would still work out for itself:
   DWARF writer emits lines only);
 - layouts as a table a body, not a lookup by type on each use.
 
-**P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
-(`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's
-payload registers and nothing but the stack and frame pointers restored; LLVM's API gives no
-such records and keeps values in callee-saved registers across an `invoke`. Decided: LLVM emits
-`invoke` and `landingpad`, and the unwinder's table is read from the object's `.eh_frame` and
-LSDA after code generation, so one unwinder serves both backends and works on a task's stack.
-A spike on each OS comes first, with P43's LLVM: MSVC has no `.eh_frame` (funclets, or statuses
-returned there, are its options). `throw` and the catching shims go behind one interface in the
-runtime. LLVM's code keeps the conventions the Cranelift lowering has
-(`crates/native/README.md`): the task's block in its register (`r15`, `x21`), frame pointers,
-the depth saved at entry and stored at each landing pad, the frame pointer stored before a
-runtime or C call, and each counted call's return address in the table; a call LLVM inlines
-has no return address of its own, so a trap's sites need its inlining records.
-
 **P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
 From `ci.py bench`'s tables (`crates/native/benches`):
 - the MIR interpreter takes 140 to 1,000 times the compiled code (370 the geometric mean of
@@ -193,7 +179,7 @@ From `ci.py bench`'s tables (`crates/native/benches`):
   as the runs before left it. Each benchmark in a process of its own, or the heap looked into.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR (P116; it needs P116 and P117); on one pinned LLVM major version, upgraded about
+instance MIR (P116, which it needs); on one pinned LLVM major version, upgraded about
 once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
   LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
@@ -208,6 +194,24 @@ once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - Instances lowered on several threads: nothing in the compiler is parallel, and LLVM's time
   will be most of a release build's.
 - A conformance runner, and P108's differential half before it.
+- How its code unwinds is built for x86-64, on fixtures written by hand (`crates/llvm`,
+  `crates/rt/src/landing.rs`). Left for the lowering:
+  - the table of frames made of each object it writes and registered as a program starts;
+    a function with a frame is named by its symbol, so internal functions are made global
+    (hidden) before code is generated, and function sections wait for that;
+  - the task's block as a `swiftself` parameter (`r13`, `x20`), which shims set, since no
+    register can be reserved for it on x86-64; the depth a frame began with stored at each
+    landing pad, and the frame pointer stored before a runtime or C call, as Cranelift's
+    code does;
+  - the walks that read a frame pointer's two words (a trap's call sites in
+    `rt/src/unwind.rs`, `whereabouts.rs`) going by the table instead: under Windows LLVM's
+    frame pointer is not at the caller's saved one; and a trap's sites for a call LLVM
+    inlined, which has no return address, from its inlining records;
+  - `throw` and `raise` behind one entry (one takes its caller's frame pointer, the other
+    keeps the registers itself);
+  - AArch64: `raise` and the landing in the runtime are not written (the reading of an ELF
+    object's frames is, and tested on bytes); Mach-O objects, whose unwind information is
+    compact and whose relocations are pairs, and COFF for AArch64 are not read.
 
 **P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; L)
 - `async` functions as `asyncio` awaitables, on Moddil's executor.

@@ -123,6 +123,19 @@ problem, which is exactly the supply-chain concern of [Package management and su
     runtime or C calls compiled code (an entry, a task's code, drop glue, an `#[export]`) is a
     shim that catches any exception and returns its status, so unwinding never crosses a frame
     of Rust or C, and a trap at the C ABI is as before (`ffi.export.3`).
+  - **Through LLVM's code** the same exceptions are `invoke` and `landingpad`, with a
+    personality of ours that nothing calls: LLVM then writes the Itanium ABI's call-site
+    tables on every OS (under Windows after a function's unwind codes, with no funclets), and
+    the runtime's own unwinder lands at the pads. Once an object is generated, the compiler
+    reads out of its unwind sections (`.eh_frame`; `.pdata` and `.xdata`) where each
+    function's frame is from its frame pointer and where its prologue saved each
+    callee-saved register, and its call sites with pads, and writes them as the table the
+    runtime walks by: LLVM keeps values in those registers across a call that may unwind, so
+    a pad is given them back as its frame had them. The runtime reads no DWARF and calls no
+    system unwinder, so the walk is the same on a task's stack. The task's block is not in a
+    register reserved for it there (LLVM reserves none on x86-64): it is a parameter every
+    function passes on in a register of its own (`swiftself`: `r13`, `x20`), which is
+    callee-saved, so a pad has it back with the rest.
   - **On WASM** the exceptions are the exception-handling proposal's (exnref), with two tags, a
     trap's that ends the run and unwinding's, each carrying the status. The runtime's `throw`
     is translated to a `throw`, and a `try_call` to its call in a `try_table` that catches the

@@ -447,6 +447,11 @@ mod tests {
         names
     }
 
+    /// What only a program LLVM compiled calls ([`crate::landing`]), which is linked against
+    /// the exports: no JIT binds them and no WASM module imports them, so the table, which
+    /// Cranelift's lowering declares its calls from, does not name them.
+    const LINKED_ONLY: [&str; 2] = ["moddil_rt_raise", "moddil_rt_register_frames"];
+
     /// The table names what the functions are exported as, each once: a WASM module and a built
     /// program link against the exports, a JIT binds the table.
     #[test]
@@ -459,6 +464,10 @@ mod tests {
             .collect();
         let table: BTreeSet<String> = bound.iter().map(|n| n.to_string()).collect();
         assert_eq!(table.len(), bound.len(), "a symbol bound twice");
-        assert_eq!(table, exported());
+        let mut exported = exported();
+        for name in LINKED_ONLY {
+            assert!(exported.remove(name), "`{name}` is not exported");
+        }
+        assert_eq!(table, exported);
     }
 }

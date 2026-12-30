@@ -29,6 +29,8 @@ pub mod frames;
 pub mod half;
 mod hash;
 pub mod host;
+#[cfg(target_arch = "x86_64")]
+pub mod landing;
 pub mod num;
 #[cfg(not(target_arch = "wasm32"))]
 mod numa;

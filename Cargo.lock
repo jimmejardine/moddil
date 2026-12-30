@@ -1222,6 +1222,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moddil-llvm"
+version = "0.0.0"
+dependencies = [
+ "corosensei",
+ "moddil-rt",
+ "object",
+]
+
+[[package]]
 name = "moddil-lsp"
 version = "0.0.0"
 dependencies = [

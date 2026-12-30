@@ -102,6 +102,15 @@ the host takes it once a run ends.
   cleanup, or a shim's catch), its stack and frame pointers restored, in inline assembly for
   x86-64 and AArch64, with the pinned register pointing at the task's block again. On WASM
   the engine unwinds, by its own exceptions.
+- **Unwinding through LLVM's code** ([`src/landing.rs`](src/landing.rs); x86-64 only so far):
+  its functions keep values in callee-saved registers across a call that may unwind, and
+  under Windows a frame pointer points into the frame's locals, so each function's row of a
+  table (`register_frames`; `moddil-llvm` makes it from the object) says where its frame is
+  from its frame pointer. `raise` keeps the callee-saved registers as its caller has them;
+  the walk gives back, frame by frame, what each prologue saved, and lands at the first
+  landing pad for the status with the registers and stack pointer that frame had at its
+  call, the status and whether the pad catches in the two registers a `landingpad` reads. It
+  reads no DWARF, and nothing but the frames, so it works on a task's stack.
 - **A task's frames** ([`src/frames.rs`](src/frames.rs)): each task has a block of words that
   compiled code reaches by a register no function uses for anything else (`r15`, `x21`; a
   word of a WASM module's data). The code counts how deep its calls are there, inline, and
