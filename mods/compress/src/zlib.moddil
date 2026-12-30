@@ -1,0 +1,60 @@
+//! zlib (RFC 1950): a DEFLATE stream after two bytes that say so, and before the Adler-32 of
+//! what it holds.
+
+use mod::flate::{Reader, inflate_from};
+use mod::{CompressError, Level, adler32, byte, deflate};
+
+/// `bytes` as a zlib stream.
+pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
+    // DEFLATE with a window of 32 KiB, and how hard it was made: the two are a multiple of 31.
+    let how: u8 = match level {
+        Level::Stored => 1,
+        Level::Fast   => 94,
+        Level::Best   => 218,
+    };
+    let mut out: Vec<u8> = [120, how];
+    for b in deflate(bytes, level) {
+        out.push(b);
+    }
+    let sum = adler32(bytes);
+    for k in 0..4 {
+        out.push(((sum >> (8 * (3 - k))) & 255).truncate::<u8>());
+    }
+    out
+}
+
+/// The bytes the zlib stream `bytes` holds. Fails if it ends early, is not zlib, needs a
+/// dictionary, or holds bytes its checksum is not of.
+pub fn decompress(bytes: &[u8]) -> Vec<u8> with fail(CompressError) {
+    stream(bytes, None)?
+}
+
+/// `decompress`, failing with `TooLarge` if the stream holds more than `most` bytes.
+pub fn decompress_within(bytes: &[u8], most: int) -> Vec<u8> with fail(CompressError)
+    requires most >= 0
+{
+    stream(bytes, Some(most))?
+}
+
+fn stream(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) {
+    if bytes.len() < 2 {
+        fail(CompressError::Truncated);
+    }
+    let (method, flags) = (byte(bytes[0]), byte(bytes[1]));
+    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 {
+        fail(CompressError::Invalid("no zlib header".to_string()));
+    }
+    if flags & 32 != 0 {
+        fail(CompressError::Invalid("a zlib stream that needs a dictionary".to_string()));
+    }
+    let mut r = Reader::new(2);
+    let out = inflate_from(bytes, &mut r, most)?;
+    if r.at + 4 > bytes.len() {
+        fail(CompressError::Truncated);
+    }
+    let sum = (byte(bytes[r.at]) << 24) | (byte(bytes[r.at + 1]) << 16) | (byte(bytes[r.at + 2]) << 8) | byte(bytes[r.at + 3]);
+    if sum != adler32(out.as_slice()) {
+        fail(CompressError::Checksum);
+    }
+    out
+}

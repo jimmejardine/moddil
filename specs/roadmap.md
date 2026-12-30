@@ -450,8 +450,10 @@ one's body checks them all again, where a query a call graph's component would c
 
 **P132. Mods a program expects to find** (`mods/`; each M, one an agent;
 [`stdlib.md`](stdlib.md), [`data.md`](data.md)):
-- compression written in Moddil (deflate and gzip, then zstd; `examples/zlib` wraps C's), and
-  `tar` and `zip` over it;
+- compression, further: `mods/compress` has DEFLATE, gzip and zlib written in Moddil, for a
+  whole message in memory. Left: zstd; `tar` and `zip` over them; compressing and
+  decompressing a stream (a `Reader` and a `Writer` of the `fs` mod's kind) with a window, not
+  the whole message; a decoder by tables, not a bit at a time, and lazy matching;
 - `serde`'s other formats: TOML (the manifest's is parsed in Rust), CSV, CBOR;
 - a terminal: its size, raw mode, keys and colours, and a text UI over it (the one UI library
   Moddil has: [`ui.md`](ui.md) leaves windows to the platform);

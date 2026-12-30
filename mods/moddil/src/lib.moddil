@@ -4,6 +4,7 @@
 
 pub use alloc;
 pub use collections;
+pub use compress;
 pub use sync;
 pub use rand;
 pub use serde;

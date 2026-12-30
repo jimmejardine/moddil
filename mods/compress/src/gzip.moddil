@@ -1,0 +1,113 @@
+//! gzip (RFC 1952): a DEFLATE stream after a header, and before the CRC-32 and the length of
+//! what it holds. A file may be several such members, one after another: their bytes together.
+
+use mod::flate::{Reader, inflate_from};
+use mod::{CompressError, Level, byte, crc32, deflate};
+
+/// `bytes` as a gzip file of one member, with no name and no time.
+pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
+    // The magic number, DEFLATE, no flags, no time, no extra flags, an OS not said.
+    let mut out: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+    for b in deflate(bytes, level) {
+        out.push(b);
+    }
+    four(&mut out, crc32(bytes));
+    four(&mut out, bytes.len() % 4294967296);
+    out
+}
+
+/// The bytes the gzip file `bytes` holds. Fails if it ends early, is not gzip, or holds bytes
+/// its checksum or its length is not of.
+pub fn decompress(bytes: &[u8]) -> Vec<u8> with fail(CompressError) {
+    members(bytes, None)?
+}
+
+/// `decompress`, failing with `TooLarge` if the file holds more than `most` bytes.
+pub fn decompress_within(bytes: &[u8], most: int) -> Vec<u8> with fail(CompressError)
+    requires most >= 0
+{
+    members(bytes, Some(most))?
+}
+
+fn members(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) {
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0;
+    loop {
+        let mut r = Reader::new(header(bytes, at)?);
+        let left = match most {
+            Some(most) => Some(most - out.len()),
+            None       => None,
+        };
+        let member = inflate_from(bytes, &mut r, left)?;
+        if r.at + 8 > bytes.len() {
+            fail(CompressError::Truncated);
+        }
+        if read_four(bytes, r.at) != crc32(member.as_slice()) || read_four(bytes, r.at + 4) != member.len() % 4294967296 {
+            fail(CompressError::Checksum);
+        }
+        for b in member {
+            out.push(b);
+        }
+        at = r.at + 8;
+        if at == bytes.len() {
+            return out;
+        }
+    }
+}
+
+/// Where the DEFLATE stream of the member at `at` begins: after its header, with what the
+/// header's flags say follows it.
+fn header(bytes: &[u8], at: int) -> int with fail(CompressError) {
+    if at + 10 > bytes.len() {
+        fail(CompressError::Truncated);
+    }
+    if bytes[at] != 31 || bytes[at + 1] != 139 {
+        fail(CompressError::Invalid("no gzip header".to_string()));
+    }
+    if bytes[at + 2] != 8 {
+        fail(CompressError::Invalid("a gzip member that is not DEFLATE's".to_string()));
+    }
+    let flags = byte(bytes[at + 3]);
+    if flags & 224 != 0 {
+        fail(CompressError::Invalid("a gzip header with flags that mean nothing".to_string()));
+    }
+    let mut next = at + 10;
+    // An extra field, after its length.
+    if flags & 4 != 0 {
+        if next + 2 > bytes.len() {
+            fail(CompressError::Truncated);
+        }
+        next += 2 + byte(bytes[next]) + byte(bytes[next + 1]) * 256;
+    }
+    // The file's name, then a comment: each ends with a zero byte.
+    for flag in [8, 16] {
+        if flags & flag != 0 {
+            while next < bytes.len() && bytes[next] != 0 {
+                next += 1;
+            }
+            next += 1;
+        }
+    }
+    // A checksum of the header.
+    if flags & 2 != 0 {
+        next += 2;
+    }
+    if next > bytes.len() {
+        fail(CompressError::Truncated);
+    }
+    next
+}
+
+/// Appends the 32 bits of `v`, lowest byte first.
+fn four(out: &mut Vec<u8>, v: int) {
+    for k in 0..4 {
+        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
+    }
+}
+
+/// The 32 bits at `at`, lowest byte first.
+fn read_four(bytes: &[u8], at: int) -> int
+    requires at + 4 <= bytes.len()
+{
+    byte(bytes[at]) | (byte(bytes[at + 1]) << 8) | (byte(bytes[at + 2]) << 16) | (byte(bytes[at + 3]) << 24)
+}

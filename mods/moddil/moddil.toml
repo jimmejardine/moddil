@@ -7,6 +7,7 @@ edition = "2027"
 [dependencies]
 alloc = { path = "../alloc" }
 collections = { path = "../collections" }
+compress = { path = "../compress" }
 sync = { path = "../sync" }
 rand = { path = "../rand" }
 serde = { path = "../serde" }

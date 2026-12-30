@@ -1,0 +1,79 @@
+//! Compression (`stdlib.md`): DEFLATE (RFC 1951), written in Moddil, and the two formats that
+//! wrap it: zlib (RFC 1950, `zlib`) and gzip (RFC 1952, `gzip`). Each compresses and
+//! decompresses a whole message held in memory.
+//!
+//! What is decompressed is checked: a stream that ends early, one that is not its format's, and
+//! one whose checksum is not its bytes' each fail, and so does one that gives more bytes than
+//! its reader allows (`inflate_within`, `decompress_within`), which is how a small message that
+//! unpacks to gigabytes is refused.
+
+pub use mod::flate::{deflate, inflate, inflate_within};
+
+/// How hard `deflate` works.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Level {
+    /// The bytes as they are, in blocks: larger than the message by a few bytes.
+    Stored,
+    /// Repeats found near by, written with the format's fixed codes.
+    Fast,
+    /// Repeats looked for further, written with codes made for the message; or with the fixed
+    /// codes, or stored, where that is shorter.
+    Best,
+}
+
+/// Why bytes could not be decompressed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompressError {
+    /// The stream ends before its end is marked.
+    Truncated,
+    /// The stream is not its format's: what is wrong with it.
+    Invalid(String),
+    /// The bytes are not the ones the stream's checksum was made of.
+    Checksum,
+    /// The stream gives more bytes than its reader allows.
+    TooLarge,
+}
+
+impl Display for CompressError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            CompressError::Truncated     => out.write_str("the compressed stream ends early"),
+            CompressError::Invalid(what) => out.write_str(fmt"not a compressed stream: {what}".as_str()),
+            CompressError::Checksum      => out.write_str("the bytes are not what the checksum was made of"),
+            CompressError::TooLarge      => out.write_str("the stream gives more bytes than allowed"),
+        }
+    }
+}
+
+/// `b` as an `int`.
+pub(mod) fn byte(b: u8) -> int {
+    b.saturate::<int>()
+}
+
+/// The CRC-32 of `bytes` (gzip's, and zip's and PNG's): a number of 32 bits.
+pub fn crc32(bytes: &[u8]) -> int {
+    let mut table: Vec<int> = Vec::with_capacity(256);
+    for n in 0..256 {
+        let mut c = n;
+        for _ in 0..8 {
+            c = if c & 1 == 1 { 3988292384 ^ (c >> 1) } else { c >> 1 };
+        }
+        table.push(c);
+    }
+    let mut crc = 4294967295;
+    for b in bytes {
+        crc = table[(crc ^ byte(*b)) & 255] ^ (crc >> 8);
+    }
+    crc ^ 4294967295
+}
+
+/// The Adler-32 of `bytes` (zlib's): a number of 32 bits.
+pub fn adler32(bytes: &[u8]) -> int {
+    let mut a = 1;
+    let mut b = 0;
+    for x in bytes {
+        a = (a + byte(*x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    b * 65536 + a
+}

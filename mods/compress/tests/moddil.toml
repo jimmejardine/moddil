@@ -1,0 +1,6 @@
+[mod]
+name = "compress_tests"
+edition = "2027"
+
+[dependencies]
+compress = { path = ".." }

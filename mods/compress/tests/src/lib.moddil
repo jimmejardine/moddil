@@ -1,0 +1,188 @@
+use compress::{CompressError, Level, adler32, crc32, deflate, gzip, inflate, inflate_within, zlib};
+
+const SMALL: &str = "hello hello hello hello";
+
+const TEXT: &str = "It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness, it was the spring of hope, it was the winter of despair.";
+
+/// Streams zlib made (`zlib.compressobj`): `SMALL` stored and in the fixed codes, and `TEXT`
+/// in codes made for it; then `TEXT` as gzip, with a file's name, and as zlib.
+const STORED: &str = "011700e8ff68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f";
+
+const FIXED: &str = "cb48cdc9c957c8402701";
+
+const MADE: &str = "75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00";
+
+const GZIP: &str = "1f8b08080100000000ff74616c652e7478740075cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00794a1b381e010000";
+
+const ZLIB: &str = "78da75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff0012356468";
+
+/// The bytes `hex` writes, two digits each.
+fn bytes_of(hex: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut high = -1;
+    for b in hex.as_bytes() {
+        let c = b.saturate::<int>();
+        let digit = if c >= 97 { c - 87 } else { c - 48 };
+        if high < 0 {
+            high = digit;
+        } else {
+            out.push((high * 16 + digit).truncate::<u8>());
+            high = -1;
+        }
+    }
+    out
+}
+
+/// `bytes` as hex.
+fn hex_of(bytes: &[u8]) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    for b in bytes {
+        let v = b.saturate::<int>();
+        out.push(digits[v / 16]);
+        out.push(digits[v % 16]);
+    }
+    String::from_utf8(out) ?! "hex digits are text"
+}
+
+fn text_of(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes) ?! "the tests' messages are text"
+}
+
+/// `n` bytes with no pattern a repeat finds: a generator's.
+fn noise(n: int) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    let mut x = 12345;
+    for _ in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        out.push((x >> 16 & 255).truncate::<u8>());
+    }
+    out
+}
+
+test "the checksums are zlib's" {
+    (crc32(TEXT.as_bytes()), adler32(TEXT.as_bytes()), crc32("".as_bytes()), adler32("".as_bytes()))  // => (941312633, 305489000, 0, 1)
+}
+
+test "inflate reads each kind of block zlib writes" {
+    let stored = text_of(inflate(bytes_of(STORED).as_slice())?);
+    let fixed = text_of(inflate(bytes_of(FIXED).as_slice())?);
+    let made = text_of(inflate(bytes_of(MADE).as_slice())?);
+    (stored.as_str() == SMALL, fixed.as_str() == SMALL, made.as_str() == TEXT)  // => (true, true, true)
+}
+
+test "what deflate writes, inflate reads, at each level" {
+    let mut seen = String::new();
+    for level in [Level::Stored, Level::Fast, Level::Best] {
+        let packed = deflate(TEXT.as_bytes(), level);
+        let back = text_of(inflate(packed.as_slice())?);
+        seen.push_str(fmt"{packed.len()}:{back.as_str() == TEXT} ".as_str());
+    }
+    // The best level's is as short as zlib's own best for this message.
+    seen  // => "291:true 140:true 121:true "
+}
+
+test "deflate writes what zlib reads" {
+    // Read back by zlib's `decompress` as the message, when it was noted, as each level's
+    // streams of the other tests' messages were.
+    hex_of(deflate(SMALL.as_bytes(), Level::Fast).as_slice())  // => "cb48cdc9c957c02001"
+    ;
+    // A message too short for codes of its own to pay is written with the fixed ones.
+    hex_of(deflate(SMALL.as_bytes(), Level::Best).as_slice())  // => "cb48cdc9c957c02001"
+    ;
+    hex_of(deflate("".as_bytes(), Level::Stored).as_slice())  // => "010000ffff"
+    ;
+    hex_of(deflate("".as_bytes(), Level::Fast).as_slice())  // => "0300"
+}
+
+test "bytes of every value, and messages with nothing to find" {
+    let mut all: Vec<u8> = Vec::new();
+    for round in 0..3 {
+        for b in 0..256 {
+            all.push(((b * (round + 1)) % 256).truncate::<u8>());
+        }
+    }
+    let noisy = noise(3000);
+    let mut seen = String::new();
+    for level in [Level::Stored, Level::Fast, Level::Best] {
+        let a = deflate(all.as_slice(), level);
+        let b = deflate(noisy.as_slice(), level);
+        let same = inflate(a.as_slice())? == all && inflate(b.as_slice())? == noisy;
+        seen.push_str(fmt"{same} ".as_str());
+    }
+    // What does not compress is stored, at the best level.
+    (seen, deflate(noisy.as_slice(), Level::Best).len())  // => ("true true true ", 3005)
+}
+
+test "a long message of repeats, past a stored block's length and the window" {
+    let mut long: Vec<u8> = Vec::with_capacity(70000);
+    for i in 0..70000 {
+        long.push((i % 251 + i / 40000).truncate::<u8>());
+    }
+    let stored = deflate(long.as_slice(), Level::Stored);
+    let best = deflate(long.as_slice(), Level::Best);
+    (stored.len(), best.len() < 1000, inflate(stored.as_slice())? == long, inflate(best.as_slice())? == long)  // => (70010, true, true, true)
+}
+
+test "gzip and zlib wrap it, and read zlib's own" {
+    let from_gzip = text_of(gzip::decompress(bytes_of(GZIP).as_slice())?);
+    let from_zlib = text_of(zlib::decompress(bytes_of(ZLIB).as_slice())?);
+    (from_gzip.as_str() == TEXT, from_zlib.as_str() == TEXT)  // => (true, true)
+    ;
+    let g = gzip::compress(TEXT.as_bytes(), Level::Best);
+    let z = zlib::compress(TEXT.as_bytes(), Level::Best);
+    (text_of(gzip::decompress(g.as_slice())?).as_str() == TEXT, text_of(zlib::decompress(z.as_slice())?).as_str() == TEXT, g.len() < 200, z.len() < 200)  // => (true, true, true, true)
+    ;
+    // A gzip file of two members is their bytes together.
+    let mut two = gzip::compress("one, ".as_bytes(), Level::Fast);
+    for b in gzip::compress("two".as_bytes(), Level::Stored) {
+        two.push(b);
+    }
+    text_of(gzip::decompress(two.as_slice())?)  // => "one, two"
+}
+
+/// What reading `bytes` with `read` fails with, as text.
+fn refused(r: Result<Vec<u8>, CompressError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+test "what is not a stream is refused" {
+    let made = bytes_of(MADE);
+    refused(try { inflate(&made.as_slice()[0..40])? })  // => "the compressed stream ends early"
+    ;
+    refused(try { inflate(bytes_of("07").as_slice())? })  // => "not a compressed stream: a block of no kind"
+    ;
+    refused(try { inflate(bytes_of("010100ffff00").as_slice())? })  // => "not a compressed stream: a stored block whose two lengths differ"
+    ;
+    // A repeat of bytes before the first: the fixed codes' length 3 at distance 1.
+    refused(try { inflate(bytes_of("030200").as_slice())? })  // => "not a compressed stream: a repeat of bytes before the first"
+    ;
+    refused(try { inflate_within(made.as_slice(), 100)? })  // => "the stream gives more bytes than allowed"
+    ;
+    refused(try { inflate_within(made.as_slice(), 286)? })  // => "read"
+}
+
+test "a wrapper checks its header and its checksum" {
+    let mut g = bytes_of(GZIP);
+    let n = g.len();
+    g[n - 6] = 0;
+    refused(try { gzip::decompress(g.as_slice())? })  // => "the bytes are not what the checksum was made of"
+    ;
+    refused(try { gzip::decompress(bytes_of(ZLIB).as_slice())? })  // => "not a compressed stream: no gzip header"
+    ;
+    refused(try { gzip::decompress(&bytes_of(GZIP).as_slice()[0..n - 3])? })  // => "the compressed stream ends early"
+    ;
+    refused(try { gzip::decompress_within(bytes_of(GZIP).as_slice(), 10)? })  // => "the stream gives more bytes than allowed"
+    ;
+    let mut z = bytes_of(ZLIB);
+    let m = z.len();
+    z[m - 1] = 0;
+    refused(try { zlib::decompress(z.as_slice())? })  // => "the bytes are not what the checksum was made of"
+    ;
+    refused(try { zlib::decompress(bytes_of(GZIP).as_slice())? })  // => "not a compressed stream: no zlib header"
+    ;
+    refused(try { zlib::decompress(bytes_of("78bb").as_slice())? })  // => "not a compressed stream: a zlib stream that needs a dictionary"
+}

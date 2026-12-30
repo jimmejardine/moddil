@@ -115,6 +115,7 @@ c_projects! {
 projects! {
     alloc => "mods/alloc/tests",
     collections => "mods/collections/tests",
+    compress => "mods/compress/tests",
     crypto => "mods/crypto/tests",
     crypto_api => "mods/crypto/api-tests",
     crypto_vectors => "mods/crypto/vectors",
