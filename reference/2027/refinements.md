@@ -32,7 +32,9 @@ Generic code no call reaches has no instance, and is not checked.
 `&X` to a `&T`), the base's
 methods and operators apply to it and give values of the base (`p + 1` is an `int`), and it has
 every trait its base has, unless it has an impl of its own of it (**refine.own.1**). An `X` is
-not made from a `T` by conversion (E0201): only as the rules below say.
+not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&mut T`
+only where it is lent to a call (**refine.base.3**), and nowhere else (E0201): not in a `let`
+with the base's type, a field, a tuple, a function's result or an argument of a closure's call.
 
 **refine.base.2** A trait an `X` has from its base has functions written for the base, which do
 not know `p`. So what such a function makes of an `X` is checked when it returns: its result, if
@@ -42,7 +44,49 @@ where self > 0;`, `Pos::default()` traps, where `int`'s is `0`. So does the call
 whose `T` is the refinement (`T::default()`), and in a function the trait itself gives a body. A
 refinement of a refinement is asked each predicate. `Clone` and `Copy` are not asked, a copy
 being the value it is of; nor is an impl of the refinement's own (`refine.own.1`), which makes
-its values as any code does.
+its values as any code does. A call that fails is checked as one that returns: what it changed
+is asked before the error goes on.
+
+A result the trait declares as a type that holds `Self`s is checked too, each `Self` in it
+where it is: in a tuple, an array, a struct's fields, the variant an enum holds (`Option<Self>`,
+`Result<Self, E>`), a `Vec`, a `Box`, a slice or a `Buf`, behind a borrow, and in any of those
+inside another (`Option<Vec<(int, Self)>>`). So is what an argument declared as a `&mut` borrow
+of such a type borrows (`fn fill(out: &mut Vec<Self>)`). A `Self` is not reached, and not asked,
+inside a closure, a `dyn` value, an `impl Trait`, an associated type, a raw pointer or what one
+points to (an `Rc`), or a type that holds itself (a list's next node).
+
+Through `dyn` the same holds: the function a refinement has for a `dyn Tr` of its base's trait
+`Tr`, where it takes `&mut self`, calls the base's and then asks `p`, and the call traps where
+the `dyn` value's method was called (`d.change(0)`, for `d: &mut dyn Change` of a `Pos`, or a
+`Box<dyn Change>` that holds one).
+
+**refine.base.3** A refined value lent mutably as its base is checked when the call it was lent
+to returns: if `p` does not hold of it then, the call traps, `refinement broken`, at the call.
+It is lent so by
+
+- a method of its base that takes `&mut self`, called on it (`v.clear()`, for a `v` of `type
+  NonEmpty = Vec<int> where self.len() > 0;`);
+- a `&mut` borrow of it given to a function, where the parameter is a `&mut` borrow of its base
+  (`fill(&mut v)`, `Vec::push(&mut v, 1)`);
+- a `&mut` borrow of a part of it, an element or what a method of its base reaches, given to a
+  function (`set(&mut v[0], 1)`, `v[0].clear()`);
+- a write to a part of it, which is checked once the write is made (`v[0] = 1`, `v[0] -= 1`).
+
+Wherever the value is: a local, a field, an element, what a `&mut X` borrows or a `Box` holds.
+A refinement of a refinement is asked each predicate, and a call that fails is checked as one
+that returns. The function called is one that names its function (a path, a method): a closure's
+call lends nothing (**refine.base.1**).
+
+A `&mut` borrow of a part of a refined value that outlives the call is an error (E0322), since
+nothing would check a write through it: one kept in a `let` (`let first = &mut v[0];`), and a
+call lent the value that gives a view back (`v.iter_mut()`, `v.get_mut(0)`,
+`v.as_mut_slice()`) or is given another `&mut` view that could keep it. The changed value is
+made from its base with `X::new` instead.
+
+Not yet checked: a view a function of the base's trait gives of a refined value in generic
+code or through `dyn` (`fn first<V: IndexMut<int>>(v: &mut V) -> &mut V::Output`, called with a
+refined `Vec`), which a write through then changes unasked; and a refined value changed in an
+isolated scope that the check then traps in (`task.isolate.1`), which is left as changed.
 
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its

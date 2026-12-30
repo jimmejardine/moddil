@@ -196,6 +196,7 @@ impl Builder<'_> {
         let b = self.temp(Ty::reference(mutable, callee.args()[0].clone()));
         self.cfg.assign(b, Rvalue::Ref(mutable, place));
         let r = self.temp(Ty::reference(mutable, target));
+        self.placing = mutable;
         self.call_into(
             None,
             callee,
@@ -268,6 +269,7 @@ impl Builder<'_> {
                 let i = self.operand(index, &[]);
                 let r = self.temp(Ty::reference(mutable, self.ty(e)));
                 let range = self.range(e);
+                self.placing = mutable;
                 self.call_into(
                     None,
                     callee,
@@ -377,6 +379,7 @@ impl Builder<'_> {
                 ),
             );
             let r = self.temp(Ty::reference(mutable, self.ty(e)));
+            self.placing = mutable;
             self.call_into(
                 None,
                 callee,
@@ -402,6 +405,7 @@ impl Builder<'_> {
             let b = self.temp(Ty::reference(mutable, base_ty));
             self.cfg.assign(b, Rvalue::Ref(mutable, p));
             let r = self.temp(Ty::reference(mutable, self.ty(e)));
+            self.placing = mutable;
             self.call_into(
                 None,
                 callee,

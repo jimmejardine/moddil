@@ -1,19 +1,72 @@
-// covers: type.ptr.1, expr.unsafe.1, refine.new.1, expr.index.1, trap.1
+// covers: type.ptr.1, expr.unsafe.1, refine.new.1, refine.base.3, expr.index.1, trap.1
 
 // A refined value written through a raw pointer is whatever was written: a compiler that
-// takes a refinement's predicate for a fact where `new` gave the value keeps the check of a
-// use after the write.
+// takes a refinement's predicate for a fact where the value was found to be of it keeps the
+// check of a use after the write. And since `unsafe` code can leave such a value anywhere, a
+// parameter, a call's result, a field and an element of a refined type are not known to be of
+// it by their type.
 
 type Index = int where 0 <= self && self < 10;
 
+struct Slot {
+    at: Index,
+}
+
+// The address of what `p` borrows. The call is lent the value and checks it when it returns
+// (`refine.base.3`); what is written through the address later is not asked.
+fn raw(p: &mut int) -> *mut int {
+    p
+}
+
 fn written_raw(a: &[int; 10], n: int, v: int) -> int {
     let mut i = Index::new(n) ?! "an index";
-    let base: &mut int = &mut i;
-    let p: *mut int = base;
+    let p = raw(&mut i);
     unsafe("p points to i, which nothing else reaches meanwhile") {
         *p = v;
     }
     a[i]  //~ trap
+}
+
+// An `Index` that need not be one.
+fn broken(v: int) -> Index {
+    let mut i: Index = 0;
+    let p = raw(&mut i);
+    unsafe("p points to i, which nothing else reaches meanwhile") {
+        *p = v;
+    }
+    i
+}
+
+// A parameter of the type is whatever its caller had.
+fn given(a: &[int; 10], i: Index) -> int {
+    a[i]  //~ trap
+}
+
+// So is a call's result.
+fn returned(a: &[int; 10], v: int) -> int {
+    let i = broken(v);
+    a[i]  //~ trap
+}
+
+// And a field.
+fn in_a_field(a: &[int; 10], v: int) -> int {
+    let s = Slot { at: broken(v) };
+    a[s.at]  //~ trap
+}
+
+// And an element.
+fn in_an_array(a: &[int; 10], v: int) -> int {
+    let first: Index = 0;
+    let both = [first, broken(v)];
+    a[both[1]]  //~ trap
+}
+
+// The value is of the refinement where `new` gave it, and not after it is written again.
+fn written_again(a: &[int; 10], n: int, v: int) -> int {
+    let mut i = Index::new(n) ?! "an index";
+    let first = a[i];
+    i = broken(v);
+    first + a[i]  //~ trap
 }
 
 test "a refined value written through a raw pointer is not of its refinement" {
@@ -21,4 +74,39 @@ test "a refined value written through a raw pointer is not of its refinement" {
     written_raw(&a, 3, 4)  // => 7
     ;
     written_raw(&a, 3, 10)
+}
+
+test "a parameter is whatever its caller had" {
+    let a = [7; 10];
+    given(&a, 9)  // => 7
+    ;
+    given(&a, broken(10))
+}
+
+test "a call's result is whatever the function made" {
+    let a = [7; 10];
+    returned(&a, 9)  // => 7
+    ;
+    returned(&a, 12)
+}
+
+test "a field is whatever it was given" {
+    let a = [7; 10];
+    in_a_field(&a, 2)  // => 7
+    ;
+    in_a_field(&a, 0 - 2)
+}
+
+test "an element is whatever it was given" {
+    let a = [7; 10];
+    in_an_array(&a, 2)  // => 7
+    ;
+    in_an_array(&a, 99)
+}
+
+test "one written again is the new value" {
+    let a = [7; 10];
+    written_again(&a, 1, 2)  // => 14
+    ;
+    written_again(&a, 1, 10)
 }

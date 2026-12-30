@@ -12,9 +12,22 @@ use super::places::Found;
 use super::scopes::{LoopCx, ScopeItem};
 use super::{Builder, fn_name};
 use crate::{
-    AggregateKind, AssertPart, Const, Local, Operand, Place, Rvalue, Statement, Terminator,
+    AggregateKind, AssertPart, BinOp, Const, Local, Operand, Place, Rvalue, Statement, Terminator,
     TrapClass, UnOp,
 };
+
+/// What a call of a trait's function may leave that is not of its type (`refine.base.2`).
+struct Inherited {
+    /// `Self`: a refinement that has the trait from its base, or a type that may be one.
+    ty: Ty,
+    /// What the function may change: a place lent by `&mut`, of the type the trait declares
+    /// it, which holds a `Self`.
+    changed: Vec<(Place, Ty)>,
+    /// The result's type as the trait declares it, if it holds a `Self`.
+    result: Option<Ty>,
+    /// The call's type arguments, which the declared types are of.
+    targs: Vec<Ty>,
+}
 
 impl Builder<'_> {
     /// Evaluates `e` and stores its value in `dest`. A part of an `assert`'s condition is
@@ -902,6 +915,7 @@ impl Builder<'_> {
         // A field changed in place: the invariants of the structs it is in
         // (`contract.invariant.1`).
         self.changed_in_place(&changed, range);
+        self.written_in_place(&changed, range);
         self.cfg
             .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
     }
@@ -968,10 +982,20 @@ impl Builder<'_> {
             }
             None => base.clone(),
         };
+        // What the dereference gives, if that is of a refinement the method's base is lent
+        // as (`b.clear()`, `b` a `Box` of a refined `Vec`): the call checks it
+        // (`refine.base.3`).
+        let given = (self.items.fns.get(callee.func() as usize))
+            .map(|f| self.solver.deep(&f.ret.subst(callee.args())));
+        let target = match given {
+            Some(Ty::Ref(_, t)) if matches!(&*t, Ty::Refined(..)) => (*t).clone(),
+            _ => target,
+        };
         let b = self.temp(Ty::reference(mutable, base));
         self.cfg.assign(b, Rvalue::Ref(mutable, place));
         let r = self.temp(Ty::reference(mutable, target.clone()));
         let range = self.range(e);
+        self.placing = mutable;
         self.call_into(
             None,
             callee,
@@ -1838,7 +1862,10 @@ impl Builder<'_> {
     ) {
         let name = fn_name(self.items, callee.func());
         let dest_taint = dest.clone();
-        let inherited = self.inherited(&callee, &args, &dest);
+        let mut args = args;
+        let inherited = self.inherited(&callee, &mut args);
+        let mut lent = self.lent_as_base(&callee, &mut args);
+        let placing = std::mem::take(&mut self.placing);
         let fails = self.fx.fns[callee.func() as usize]
             .fails
             .subst(callee.args());
@@ -1848,7 +1875,6 @@ impl Builder<'_> {
         let made = edge.is_some().then(|| self.made(&callee)).flatten();
         // A `scope` whose call is not marked is not isolated, the checker found
         // (`task.isolate.1`): the call says so itself, whatever gave `isolate` its value.
-        let mut args = args;
         if edge.is_none()
             && self.items.prelude_fn("scope") == Some(callee.func())
             && let Some(isolate) = args.get_mut(crate::SCOPE_ISOLATE)
@@ -1877,15 +1903,143 @@ impl Builder<'_> {
         if let (Some((err, action)), Some(b)) = (edge, error_bb) {
             self.cfg.continue_in(b);
             self.cfg.alloc_result(&Place::local(err));
+            // A call that fails may have changed what it was lent before it did: that is
+            // asked on this way out too.
+            if !placing {
+                if let Some(this) = &inherited {
+                    for (of, declared) in &this.changed {
+                        self.kept_in(this, of.clone(), declared, range, &mut Vec::new());
+                    }
+                }
+                self.kept_each(lent.clone(), range);
+            }
             self.on_error_block(err, action);
             self.cfg.continue_in(target);
         }
         // Where a refinement's `new` gives a value, its predicate held of it.
         if let Some(ty) = made {
-            self.mark(&ty, dest_taint, range);
+            self.mark(&ty, dest_taint.clone(), range);
         }
-        if let Some((ty, borrows)) = inherited {
-            self.kept(&ty, borrows, range);
+        // A call that gives a place to write (`v[i]`'s `index_mut`) has changed nothing yet:
+        // what it was lent is asked once the place is written (`refine.base.3`).
+        if placing {
+            if let Some(this) = inherited {
+                let whole = |d: &Ty| matches!(d, Ty::Param(0, _));
+                lent.extend(
+                    (this.changed.into_iter())
+                        .filter(|(_, d)| whole(d))
+                        .map(|(of, _)| (this.ty.clone(), of)),
+                );
+            }
+            if !lent.is_empty() {
+                self.lent_on.insert(dest_taint.local, lent);
+            }
+            return;
+        }
+        if let Some(this) = inherited {
+            for (of, declared) in &this.changed {
+                self.kept_in(&this, of.clone(), declared, range, &mut Vec::new());
+            }
+            if let Some(declared) = &this.result {
+                self.kept_in(&this, dest_taint, declared, range, &mut Vec::new());
+            }
+        }
+        // What the call was lent as its base is asked now (`refine.base.3`).
+        self.kept_each(lent, range);
+    }
+
+    /// The refined values a call of `callee` with `args` is lent as less than they are, each
+    /// with its type, innermost first (`refine.base.3`): what an argument that is a `&mut`
+    /// borrow points to, if that is a refined value where the function takes its base's; each
+    /// refined value the place borrowed is a part of; and the ones a borrow the place is
+    /// reached through was lent (`v[i].push(x)`). An argument that borrows one and is not a
+    /// borrow just taken is lent again for the call, so that the value can be read after it.
+    fn lent_as_base(&mut self, callee: &Callee, args: &mut [Operand]) -> Vec<(Ty, Place)> {
+        let items = self.items;
+        let sig = &items.fns[callee.func() as usize];
+        let mut lent = Vec::new();
+        for (k, arg) in args.iter_mut().enumerate() {
+            let (Operand::Copy(p) | Operand::Move(p)) = &*arg else {
+                continue;
+            };
+            if !p.projection.is_empty() {
+                continue;
+            }
+            let local = p.local;
+            let param = (sig.params.get(k)).map(|p| self.solver.deep(&p.ty.subst(callee.args())));
+            let of = match self.cfg.mut_borrow_of(local) {
+                Some(of) => of,
+                None => {
+                    // A view given whole (`it.for_each(f)`, `it` an iterator over a refined
+                    // value's parts) lends what it was lent.
+                    if let Some(on) = self.lent_on.get(&local) {
+                        lent.extend(on.iter().cloned());
+                    }
+                    let ty = self.cfg.place_ty(items, &Place::local(local));
+                    let Ty::Ref(true, inner) = self.solver.deep(&ty) else {
+                        continue;
+                    };
+                    let as_base = matches!(&*inner, Ty::Refined(..))
+                        && !matches!(&param, Some(Ty::Ref(_, t)) if **t == *inner);
+                    if !as_base {
+                        continue;
+                    }
+                    let Some(param) = param.clone() else { continue };
+                    let again = self.temp(param);
+                    let of = Place::local(local).deref();
+                    self.cfg.assign(again, Rvalue::Ref(true, of.clone()));
+                    *arg = Operand::Move(Place::local(again));
+                    of
+                }
+            };
+            for n in (0..=of.projection.len()).rev() {
+                let part = Place {
+                    local: of.local,
+                    projection: of.projection[..n].to_vec(),
+                };
+                let ty = self.solver.deep(&self.cfg.place_ty(items, &part));
+                if !matches!(ty, Ty::Refined(..)) {
+                    continue;
+                }
+                // Lent as what it is, the function keeps it so.
+                let whole = n == of.projection.len();
+                if whole && matches!(&param, Some(Ty::Ref(_, t)) if **t == ty) {
+                    continue;
+                }
+                lent.push((ty, part));
+            }
+            if let Some(on) = self.lent_on.get(&of.local) {
+                lent.extend(on.iter().cloned());
+            }
+        }
+        lent
+    }
+
+    /// The value at `place` has been written in place (`v[i] = x`): each refined value it is
+    /// a part of, innermost first, and each one a borrow it is reached through was lent, is
+    /// asked its predicate (`refine.base.3`).
+    pub(super) fn written_in_place(&mut self, place: &Place, range: TextRange) {
+        let mut lent = Vec::new();
+        for n in (0..place.projection.len()).rev() {
+            let part = Place {
+                local: place.local,
+                projection: place.projection[..n].to_vec(),
+            };
+            let ty = self.solver.deep(&self.cfg.place_ty(self.items, &part));
+            if matches!(ty, Ty::Refined(..)) {
+                lent.push((ty, part));
+            }
+        }
+        if let Some(on) = self.lent_on.get(&place.local) {
+            lent.extend(on.iter().cloned());
+        }
+        self.kept_each(lent, range);
+    }
+
+    /// [`Builder::kept`] of each of `lent`, a place with its type.
+    fn kept_each(&mut self, lent: Vec<(Ty, Place)>, range: TextRange) {
+        for (ty, place) in lent {
+            self.kept(&ty, vec![place], range);
         }
     }
 
@@ -1971,25 +2125,23 @@ impl Builder<'_> {
     }
 
     /// What a call of `callee` may leave that is not of its type (`refine.base.2`): `Self`,
-    /// if it may be a refinement that has the trait from its base, with a borrow of each
-    /// value of it the function makes (its result, `dest`) or may change (what an argument
-    /// that is a `&mut Self` borrows).
-    fn inherited(
-        &mut self,
-        callee: &Callee,
-        args: &[Operand],
-        dest: &Place,
-    ) -> Option<(Ty, Vec<Place>)> {
+    /// if it may be a refinement that has the trait from its base, with what the function
+    /// may change of it (what an argument the trait declares a `&mut` borrow of a type that
+    /// holds `Self` borrows, with that type as declared) and whether its result holds one.
+    fn inherited(&mut self, callee: &Callee, args: &mut [Operand]) -> Option<Inherited> {
         let Callee::Trait { func, args: targs } = callee else {
             return None;
         };
         let items = self.items;
         let sig = &items.fns[*func as usize];
-        let this = |t: &Ty| matches!(t, Ty::Param(0, _));
-        let changed: Vec<usize> = (0..sig.params.len().min(args.len()))
-            .filter(|&k| matches!(&sig.params[k].ty, Ty::Ref(true, t) if this(t)))
+        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(0, _)));
+        let changed: Vec<(usize, Ty)> = (0..sig.params.len().min(args.len()))
+            .filter_map(|k| match &sig.params[k].ty {
+                Ty::Ref(true, t) if holds(t) => Some((k, (**t).clone())),
+                _ => None,
+            })
             .collect();
-        if !this(&sig.ret) && changed.is_empty() {
+        if !holds(&sig.ret) && changed.is_empty() {
             return None;
         }
         let tr = items.trait_ref_of(*func, targs)?;
@@ -2016,22 +2168,185 @@ impl Builder<'_> {
             return None;
         }
         let mut borrows = Vec::new();
-        for k in changed {
-            // The argument is a temporary holding the `&mut` borrow just taken: what it
-            // borrowed is borrowed again once the call has given the borrow up.
-            let (Operand::Copy(p) | Operand::Move(p)) = &args[k] else {
-                continue;
-            };
-            if p.projection.is_empty()
-                && let Some(of) = self.cfg.mut_borrow_of(p.local)
-            {
-                borrows.push(of);
+        for (k, declared) in changed {
+            if let Some(of) = self.lent_place(&mut args[k]) {
+                borrows.push((of, declared));
             }
         }
-        if this(&sig.ret) {
-            borrows.push(dest.clone());
+        Some(Inherited {
+            ty,
+            changed: borrows,
+            result: holds(&sig.ret).then(|| sig.ret.clone()),
+            targs: targs.clone(),
+        })
+    }
+
+    /// The place the `&mut` borrow `arg`, an argument of a call about to be made, lends: what
+    /// it was just made a borrow of, or what it points to, the borrow then lent again for the
+    /// call so that the place can be read once the call returns. `None` if `arg` is no local
+    /// holding a `&mut` borrow.
+    fn lent_place(&mut self, arg: &mut Operand) -> Option<Place> {
+        let (Operand::Copy(p) | Operand::Move(p)) = &*arg else {
+            return None;
+        };
+        if !p.projection.is_empty() {
+            return None;
         }
-        Some((ty, borrows))
+        let local = p.local;
+        if let Some(of) = self.cfg.mut_borrow_of(local) {
+            return Some(of);
+        }
+        let ty = self.cfg.place_ty(self.items, &Place::local(local));
+        let Ty::Ref(true, _) = self.solver.norm(&ty) else {
+            return None;
+        };
+        let again = self.temp(ty);
+        let of = Place::local(local).deref();
+        self.cfg.assign(again, Rvalue::Ref(true, of.clone()));
+        *arg = Operand::Move(Place::local(again));
+        Some(of)
+    }
+
+    /// Asks each `Self` in the value at `place`, of type `declared` as the trait's function
+    /// declares it (`Option<Self>`, `(Self, int)`, `Vec<Self>`), whether it is a `ty`
+    /// (`refine.base.2`): the walk drop glue makes of the type, through a tuple's and a
+    /// struct's fields, the variant an enum holds, an array's, a slice's and a `Buf`'s
+    /// elements and a borrow. A type it cannot enter (a closure, a `dyn` value, an `impl
+    /// Trait`, an associated type, a raw pointer, a type inside itself) is left unasked.
+    fn kept_in(
+        &mut self,
+        this: &Inherited,
+        place: Place,
+        declared: &Ty,
+        range: TextRange,
+        within: &mut Vec<u32>,
+    ) {
+        if !declared.any(&|t| matches!(t, Ty::Param(0, _))) {
+            return;
+        }
+        let items = self.items;
+        match declared {
+            Ty::Param(0, _) => self.kept(&this.ty, vec![place], range),
+            Ty::Tuple(ts) => {
+                for (i, t) in ts.iter().enumerate() {
+                    self.kept_in(this, place.field(i as u32), t, range, within);
+                }
+            }
+            Ty::Ref(_, t) => self.kept_in(this, place.deref(), t, range, within),
+            Ty::Array(t, _) | Ty::Slice(t) => self.kept_in_each(this, &place, t, range, within),
+            Ty::Buf(t) => {
+                let as_slice = (0..items.fns.len() as u32).find(|&f| {
+                    items.fns[f as usize].name == "as_slice"
+                        && matches!(
+                            crate::intrinsic::intrinsic(items, f),
+                            Some(crate::Intrinsic::Buf(_))
+                        )
+                });
+                let Some(func) = as_slice else { return };
+                let elem = self.solver.deep(&t.subst(&this.targs));
+                let buf = self.temp(Ty::reference(
+                    false,
+                    Ty::Buf(std::sync::Arc::new(elem.clone())),
+                ));
+                self.cfg.assign(buf, Rvalue::Ref(false, place));
+                let all = self.temp(Ty::reference(
+                    false,
+                    Ty::Slice(std::sync::Arc::new(elem.clone())),
+                ));
+                self.call_into(
+                    None,
+                    Callee::Fn {
+                        func,
+                        args: vec![elem],
+                    },
+                    Place::local(all),
+                    vec![Operand::Move(Place::local(buf))],
+                    range,
+                );
+                self.kept_in_each(this, &Place::local(all).deref(), t, range, within);
+            }
+            Ty::Adt(a, ..) if !within.contains(a) && !items.is_packed(declared) => {
+                within.push(*a);
+                let def = &items.adts[*a as usize];
+                if def.is_enum {
+                    let d = self.temp(Ty::Int);
+                    self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
+                    let join = self.cfg.new_block();
+                    for v in 0..def.variants.len() as u32 {
+                        let fields = items.field_types(declared, v);
+                        if !fields
+                            .iter()
+                            .any(|t| t.any(&|t| matches!(t, Ty::Param(0, _))))
+                        {
+                            continue;
+                        }
+                        let is = self.temp(Ty::Bool);
+                        self.cfg.assign(
+                            is,
+                            Rvalue::Binary(
+                                BinOp::Eq,
+                                Operand::Copy(Place::local(d)),
+                                Operand::Const(Const::Int(i64::from(v))),
+                            ),
+                        );
+                        let other = self.cfg.new_block();
+                        self.cfg.branch(Operand::Copy(Place::local(is)), other);
+                        let held = place.downcast(v);
+                        for (i, t) in fields.iter().enumerate() {
+                            self.kept_in(this, held.field(i as u32), t, range, within);
+                        }
+                        self.cfg.terminate_into(Terminator::Goto(join), other);
+                    }
+                    self.cfg.terminate_into(Terminator::Goto(join), join);
+                } else {
+                    for (i, t) in items.field_types(declared, 0).iter().enumerate() {
+                        self.kept_in(this, place.field(i as u32), t, range, within);
+                    }
+                }
+                within.pop();
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Builder::kept_in`] of each element, of declared type `elem`, of the array or slice
+    /// at `all`: a loop over an index.
+    fn kept_in_each(
+        &mut self,
+        this: &Inherited,
+        all: &Place,
+        elem: &Ty,
+        range: TextRange,
+        within: &mut Vec<u32>,
+    ) {
+        let n = self.temp(Ty::Int);
+        self.cfg.assign(n, Rvalue::Len(all.clone()));
+        let i = self.temp(Ty::Int);
+        self.cfg
+            .assign(i, Rvalue::Use(Operand::Const(Const::Int(0))));
+        let head = self.cfg.new_block();
+        self.cfg.terminate_into(Terminator::Goto(head), head);
+        let more = self.temp(Ty::Bool);
+        self.cfg.assign(
+            more,
+            Rvalue::Binary(
+                BinOp::Lt,
+                Operand::Copy(Place::local(i)),
+                Operand::Copy(Place::local(n)),
+            ),
+        );
+        let done = self.cfg.new_block();
+        self.cfg.branch(Operand::Copy(Place::local(more)), done);
+        self.kept_in(this, all.index(i), elem, range, within);
+        self.cfg.assign(
+            i,
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Place::local(i)),
+                Operand::Const(Const::Int(1)),
+            ),
+        );
+        self.cfg.terminate_into(Terminator::Goto(head), done);
     }
 
     /// Traps unless each of `borrows` points to a value of `ty` (`refine.base.2`): the

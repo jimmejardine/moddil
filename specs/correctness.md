@@ -117,7 +117,13 @@ let q: Port = 8080;           // literal checked at compile time
   the newtype and the `where` clause that failed. A newtype that wants its own error writes an
   ordinary constructor (`fn parse(s: &str) -> Port with fail(PortError)`) that checks first, so the
   `where` form stays one line.
-- "Parse, don't validate": once you hold a `Port`, the invariant holds, and it is never checked again.
+- "Parse, don't validate": once you hold a `Port`, the invariant holds, and it is not checked
+  where the value is used. Outside `unsafe`, code that could change a refined value through its
+  base is checked where it does: a refined value lent mutably as its base (a `&mut self` method of
+  the base, a `&mut` borrow given to a function) is checked when the call it was lent to returns,
+  and so is what a function of its base's trait made, directly or through `dyn`; a `&mut` borrow
+  of it as its base that outlives a call is a compile error (`reference/2027/refinements.md`,
+  **refine.base.2**, **refine.base.3**, which also lists what is not checked yet).
 - Construction from untrusted input fails with a typed error, so R3 forces callers to handle bad input.
 - These are the natural boundary between *errors* (bad input) and *bugs* (a broken contract inside
   trusted code).

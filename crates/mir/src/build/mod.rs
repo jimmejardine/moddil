@@ -476,6 +476,13 @@ struct Builder<'a> {
     evidence: HashMap<usize, Place>,
     /// Where the handlers each `with` installs are: by the `with` and the handler's index.
     installed: HashMap<(ExprId, usize), Place>,
+    /// For a local holding a view a call gave: the refined values that call was lent as less
+    /// than they are, which the view may still borrow (`refine.base.3`). They are asked their
+    /// predicates when something is written through it.
+    lent_on: HashMap<Local, Vec<(Ty, Place)>>,
+    /// Set for the call built next, if it gives a place that is about to be written or lent
+    /// (`index_mut`, `deref_mut`): it is asked nothing itself.
+    placing: bool,
     /// In a closure's body: where each local of the enclosing body it captures is.
     captured: HashMap<hir::LocalId, Place>,
     /// Whether the body built is a closure's, whose returns check none of its function's
@@ -540,6 +547,8 @@ impl<'a> Builder<'a> {
             installed: HashMap::new(),
             uncoerced: None,
             unconverted: None,
+            lent_on: HashMap::new(),
+            placing: false,
             captured: HashMap::new(),
             in_closure: false,
             db,

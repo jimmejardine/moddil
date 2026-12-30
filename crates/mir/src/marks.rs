@@ -2,16 +2,14 @@
 //! with a [`Statement::Assume`], and the predicate becomes a fact for the checks a body's
 //! conditions prove (`crate::proven`; `specs/performance.md`: Checks and their elision).
 //!
-//! **Why a mark and not the type.** A place of a refined type is not known to hold a value its
-//! predicate holds of. MIR holds a refined value as its base, and puts what a function of the
-//! base's trait made in its place before it is asked the predicate (`refine.base.2`); a
-//! `&mut` borrow of one is given as a borrow of its base, and a method of the base that takes
-//! `&mut self` is called on one, with nothing asked after either; a result that holds a `Self`
-//! inside another type and a `&mut self` method called through `dyn` are not asked either
-//! (`specs/roadmap.md`, P135). So a parameter, a call's result and a field of a refined type
-//! are **not** marked: nothing there shows the predicate holds. A mark is made only where the
-//! body itself has just seen the predicate hold of the value, at the three places the builder
-//! asks it:
+//! **Why a mark and not the type.** A place of a refined type is not taken to hold a value its
+//! predicate holds of. Safe code keeps it so (`refine.base.2`, `refine.base.3`: what a
+//! function of the base's trait made, and what a call was lent as its base, are asked the
+//! predicate when the call returns), but `unsafe` code writes what it will through a raw
+//! pointer, and MIR holds a refined value as its base, in a place a check may be reached
+//! before. So a parameter, a call's result and a field of a refined type are **not** marked:
+//! a mark is made only where the body itself has just seen the predicate hold of the value,
+//! at the places the builder asks it:
 //!
 //! - the result of the refinement's `new`, where the call returns without an error
 //!   (`refine.new.1`: the compiler writes `new`'s body, which gives the value back only once
@@ -21,6 +19,8 @@
 //!   the refinement (`refine.base.2`, [`crate::TrapClass::Refinement`]): one mark for the
 //!   refinement and one for each refinement it is of, all of which the check asked. Not in
 //!   generic code, where the type is not known to be a refinement;
+//! - a refined value a call was lent as its base, or whose part was written, past the check
+//!   that follows the call or the write (`refine.base.3`);
 //! - the value a pattern `q: X` matched, on the way the predicate held (`refine.pat.1`,
 //!   `refine.pat.2`).
 //!

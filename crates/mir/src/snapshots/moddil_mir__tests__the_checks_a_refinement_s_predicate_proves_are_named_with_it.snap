@@ -9,4 +9,5 @@ matched: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 started: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 stepped: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 doubled: division by zero: `1000 / d`: `where self > 0` of `Pos`
+changed: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 small_fits: overflow: `s + 240`: `where self < 10` of `Small`

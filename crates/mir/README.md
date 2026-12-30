@@ -370,15 +370,13 @@ by a `NonZero`, the sum of two `Percent`s.
 
 - **The invariant: a mark, never the type.** The pass learns a predicate from a mark
   (`Statement::Assume`) the builder made, and from nothing else: not from the type of a
-  place. A place of a refined type is not known to hold a value its predicate holds of. MIR
-  holds a refined value as its base, and what a function of the base's trait made is in its
-  place before it is asked the predicate (`refine.base.2`); a `&mut` borrow of one is given
-  as a `&mut` of its base and written through; a method of the base that takes `&mut self`
-  is called on one (a `Vec`'s `clear` on a `Vec` refined not to be empty); a result holding
-  a `Self` inside another type and a `&mut self` method through `dyn` are not asked either
-  (P135); `unsafe` code writes anything. So nothing is marked because of its type: not a
-  parameter on entry, a call's result, a field, an element, what a borrow reaches, a
-  `static`, or what C or a builtin gave.
+  place. A place of a refined type is not taken to hold a value its predicate holds of. Safe
+  code keeps it so: what a function of the base's trait made (`refine.base.2`) and a refined
+  value a call was lent as its base (`refine.base.3`) are asked the predicate when the call
+  returns. But `unsafe` code writes anything through a raw pointer, and MIR holds a refined
+  value as its base, in its place before it is asked. So nothing is marked because of its
+  type: not a parameter on entry, a call's result, a field, an element, what a borrow
+  reaches, a `static`, or what C or a builtin gave.
 - **Where a mark is made**, each a place where the body itself has just seen the predicate
   hold of the value, with nothing run between that and the mark:
   - the result of the refinement's `new` (and of `Refined::refine`, which is it) where the
@@ -390,6 +388,8 @@ by a `NonZero`, the sum of two `Percent`s.
     for each it is of: between the base's write and that check there is none, so a trap,
     an unwinding or a `defer` that reads the place there reads it with no fact. Not in
     generic code, where the type is not known to be a refinement;
+  - a refined value a call was lent as its base, or a part of which was written, past the
+    check that follows the call or the write (`refine.base.3`);
   - the value a pattern `q: X` matched, on the way its predicate held (`refine.pat.1`).
 
   A literal of a refined type needs none (its value is a constant), and a `let x: X;`

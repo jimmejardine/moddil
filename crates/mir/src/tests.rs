@@ -2510,8 +2510,7 @@ fn doubled(n: int) -> int with fail(RefinementError) {
 }
 fn written(a: &[int; 10], n: int, v: int) -> int with fail(RefinementError) {
     let mut i = Index::new(n)?;
-    let base: &mut int = &mut i;
-    *base = v;
+    i = broken(v);
     a[i]
 }
 fn changed(a: &[int; 10], n: int, v: int) -> int with fail(RefinementError) {
@@ -2654,8 +2653,10 @@ fn a_mark_makes_no_code() {
                 "{}: a predicate is called",
                 body.name
             );
-            // (But where it is asked of what the base's function left: `refine.base.2`.)
-            let asks = ["started", "stepped", "doubled"].contains(&body.name.as_str());
+            // (But where it is asked of what the base's function left, `refine.base.2`, or
+            // of what a call was lent as its base, `refine.base.3`.)
+            let asks = ["started", "stepped", "doubled", "changed", "broken"]
+                .contains(&body.name.as_str());
             let within = put_in[b].map(|k| body.inlined[k as usize].name.as_str());
             assert!(
                 asks || !within.is_some_and(predicate),
@@ -2676,9 +2677,10 @@ fn the_checks_a_refinement_s_predicate_proves_are_named_with_it() {
 }
 
 /// What a mark does not prove is kept (`crate::marks`): the functions of [`MARKED`] with the
-/// checks left in each. A value written through a borrow of its base or changed by a callee,
-/// a parameter and a call's result of the type, and a predicate the pass does not read (a
-/// remainder, another number type) keep their checks.
+/// checks left in each. A value written again from a call's result, a parameter and a call's
+/// result of the type, and a predicate the pass does not read (a remainder, another number
+/// type) keep their checks. One a callee was lent as its base is checked when the call
+/// returns (`refine.base.3`), and is of the refinement from there.
 #[test]
 fn what_a_refinement_s_predicate_does_not_prove_is_kept() {
     insta::assert_snapshot!(checks_left(MARKED));

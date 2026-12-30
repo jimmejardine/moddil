@@ -1,0 +1,147 @@
+// covers: refine.base.2, trap.1
+
+// What a function of its base's trait makes inside another type is checked where it is.
+
+type Pos = int where self > 0;
+
+#[derive(Debug)]
+struct Bad {}
+
+#[derive(Debug)]
+struct Wrap<T> {
+    name: String,
+    held: T,
+}
+
+#[derive(Debug)]
+enum Either<T> {
+    One(T),
+    Two(int, T),
+    Neither,
+}
+
+trait Make {
+    fn maybe(n: int) -> Option<Self>;
+    fn tried(n: int) -> Result<Self, String>;
+    fn pair(n: int) -> (Self, int);
+    fn many(n: int) -> Vec<Self>;
+    fn wrapped(n: int) -> Wrap<Self>;
+    fn either(n: int) -> Either<Self>;
+    fn nested(n: int) -> Option<Vec<(int, Self)>>;
+    fn both(n: int) -> [Self; 2];
+    fn boxed(n: int) -> Box<Self>;
+    fn fill(out: &mut Vec<Self>, n: int);
+    fn or_fail(n: int) -> Option<Self> with fail(Bad);
+}
+
+impl Make for int {
+    fn maybe(n: int) -> Option<int> {
+        Some(n)
+    }
+    fn tried(n: int) -> Result<int, String> {
+        Ok(n)
+    }
+    fn pair(n: int) -> (int, int) {
+        (n, n)
+    }
+    fn many(n: int) -> Vec<int> {
+        let v: Vec<int> = [1, 2, n];
+        v
+    }
+    fn wrapped(n: int) -> Wrap<int> {
+        Wrap { name: "w".to_string(), held: n }
+    }
+    fn either(n: int) -> Either<int> {
+        if n > 10 { Either::Neither } else { Either::Two(0, n) }
+    }
+    fn nested(n: int) -> Option<Vec<(int, int)>> {
+        let v: Vec<(int, int)> = [(0, 1), (0, n)];
+        Some(v)
+    }
+    fn both(n: int) -> [int; 2] {
+        [1, n]
+    }
+    fn boxed(n: int) -> Box<int> {
+        Box::new(n)
+    }
+    fn fill(out: &mut Vec<int>, n: int) {
+        out.push(n);
+    }
+    fn or_fail(n: int) -> Option<int> with fail(Bad) {
+        if n > 10 {
+            fail(Bad {});
+        }
+        Some(n)
+    }
+}
+
+fn generic<T: Make>(n: int) -> Option<T> {
+    T::maybe(n)  //~ trap
+}
+
+test "one that holds a value of the refinement is given" {
+    let a: Option<Pos> = Pos::maybe(1);
+    let b: Result<Pos, String> = Pos::tried(1);
+    let c: (Pos, int) = Pos::pair(1);
+    let d: Vec<Pos> = Pos::many(1);
+    let e: Wrap<Pos> = Pos::wrapped(1);
+    let f: Option<Vec<(int, Pos)>> = Pos::nested(1);
+    let g: [Pos; 2] = Pos::both(1);
+    let h: Box<Pos> = Pos::boxed(1);
+    let i: Either<Pos> = Pos::either(1);
+    let j: Either<Pos> = Pos::either(11);
+    let mut v: Vec<Pos> = [];
+    Pos::fill(&mut v, 3);
+    let k: Option<Pos> = generic(4);
+    let l: Option<Pos> = Pos::or_fail(2) ?! "two is small";
+    d.len() + v.len()  // => 4
+}
+
+test "in an `Option`" {
+    let a: Option<Pos> = Pos::maybe(0);  //~ trap
+}
+
+test "in a `Result`" {
+    let a: Result<Pos, String> = Pos::tried(0);  //~ trap
+}
+
+test "in a tuple" {
+    let a: (Pos, int) = Pos::pair(0);  //~ trap
+}
+
+test "in a `Vec`" {
+    let a: Vec<Pos> = Pos::many(0);  //~ trap
+}
+
+test "in a struct" {
+    let a: Wrap<Pos> = Pos::wrapped(0);  //~ trap
+}
+
+test "in an enum" {
+    let a: Either<Pos> = Pos::either(0);  //~ trap
+}
+
+test "in one inside another" {
+    let a: Option<Vec<(int, Pos)>> = Pos::nested(0);  //~ trap
+}
+
+test "in an array" {
+    let a: [Pos; 2] = Pos::both(0);  //~ trap
+}
+
+test "in a box" {
+    let a: Box<Pos> = Pos::boxed(0);  //~ trap
+}
+
+test "in what it was given a `&mut` borrow of" {
+    let mut v: Vec<Pos> = [];
+    Pos::fill(&mut v, 0);  //~ trap
+}
+
+test "in what a call that can fail gave" {
+    let a: Option<Pos> = Pos::or_fail(0) ?! "zero is small";  //~ trap
+}
+
+test "in generic code" {
+    let i: Option<Pos> = generic(0);
+}

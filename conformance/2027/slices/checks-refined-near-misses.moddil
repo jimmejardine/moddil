@@ -1,10 +1,9 @@
-// covers: refine.new.1, refine.base.1, refine.base.2, refine.pat.1, refine.generic.1, refine.inline.1, refine.lit.1, expr.index.1, trap.1
+// covers: refine.new.1, refine.base.3, refine.pat.1, contract.certain.1, refine.generic.1, refine.inline.1, refine.lit.1, expr.index.1, trap.1
 
 // What a refinement's predicate seems to prove, and does not: each function here holds a
-// check that a compiler which takes the predicate for a fact must keep. A value of a refined
-// type need not be one its predicate holds of (its base's `&mut` borrow writes it, a function
-// of its base's trait may give one inside another type), so only a value just found to be of
-// the refinement is known to be, and only until it is written.
+// check that a compiler which takes the predicate for a fact must keep. Only a value just
+// found to be of the refinement is known to be, and only until it is written: what `unsafe`
+// code leaves in a place of a refined type is in `unsafe/refined`.
 
 type Index = int where 0 <= self && self < 10;
 type Even = int where self % 2 == 0;
@@ -33,104 +32,8 @@ impl HasMax for Twenty {
 
 type Below<T: HasMax> = int where 0 <= self && self < T::max();
 
-trait Step {
-    fn maybe(n: int) -> Option<Self>;
-}
-
-impl Step for int {
-    fn maybe(n: int) -> Option<int> {
-        Some(n)
-    }
-}
-
-trait Change {
-    fn change(&mut self, to: int);
-}
-
-impl Change for int {
-    fn change(&mut self, to: int) {
-        *self = to;
-    }
-}
-
-struct Slot {
-    at: Index,
-}
-
 fn set(p: &mut int, v: int) {
     *p = v;
-}
-
-// Written through a borrow of its base, with nothing asked.
-fn written_as_its_base(a: &[int; 10], n: int, v: int) -> int {
-    let mut i = Index::new(n) ?! "an index";
-    let base: &mut int = &mut i;
-    *base = v;
-    a[i]  //~ trap
-}
-
-// Changed by a function given that borrow.
-fn changed_by_a_callee(a: &[int; 10], n: int, v: int) -> int {
-    let mut i = Index::new(n) ?! "an index";
-    set(&mut i, v);
-    a[i]  //~ trap
-}
-
-// Changed by a method of its base's trait called through `dyn`, which asks nothing.
-fn changed_through_dyn(a: &[int; 10], n: int, v: int) -> int {
-    let mut i = Index::new(n) ?! "an index";
-    {
-        let d: &mut dyn Change = &mut i;
-        d.change(v);
-    }
-    a[i]  //~ trap
-}
-
-// A parameter of the type is whatever its caller had.
-fn given(a: &[int; 10], i: Index) -> int {
-    a[i]  //~ trap
-}
-
-fn broken(v: int) -> Index {
-    let mut i: Index = 0;
-    set(&mut i, v);
-    i
-}
-
-// So is a call's result.
-fn returned(a: &[int; 10], v: int) -> int {
-    let i = broken(v);
-    a[i]  //~ trap
-}
-
-// And a field.
-fn in_a_field(a: &[int; 10], v: int) -> int {
-    let s = Slot { at: broken(v) };
-    a[s.at]  //~ trap
-}
-
-// And an element.
-fn in_an_array(a: &[int; 10], v: int) -> int {
-    let first: Index = 0;
-    let both = [first, broken(v)];
-    a[both[1]]  //~ trap
-}
-
-// What its base's function gives inside another type is not asked the predicate.
-fn inside_an_option(a: &[int; 10], v: int) -> int {
-    let found: Option<Index> = Index::maybe(v);
-    match found {
-        Some(i) => a[i],  //~ trap
-        None    => 0,
-    }
-}
-
-// The value is of the refinement where `new` gave it, and not after it is written again.
-fn written_again(a: &[int; 10], n: int, v: int) -> int {
-    let mut i = Index::new(n) ?! "an index";
-    let first = a[i];
-    i = broken(v);
-    first + a[i]  //~ trap
 }
 
 // Of one refinement, not of another of the same base.
@@ -167,74 +70,39 @@ fn below<T: HasMax>(a: &[int; 10], n: int) -> int {
     a[i]  //~ trap
 }
 
-// One written in a type is checked as a literal, and is then a value as any other.
-fn written_in_a_type(a: &[int; 10], v: int) -> int {
-    let mut i: (int where 0 <= self && self < 10) = 3;
-    set(&mut i, v);
+// One a callee was lent as its base is checked when the call returns, of its own refinement:
+// that says nothing of another's bounds.
+fn changed_by_a_callee(a: &[int; 10], n: int, v: int) -> int {
+    let mut p = Pos::new(n) ?! "positive";
+    set(&mut p, v);
+    a[p]  //~ trap
+}
+
+// A predicate whose arithmetic wraps holds of the greatest `int`, whose `self +% 1` is the
+// least.
+type Wrapped = int where 0 <= self && self +% 1 < 10;
+
+fn a_wrapped_index(a: &[int; 10], n: int) -> int {
+    let i = Wrapped::new(n) ?! "below nine, or the greatest";
     a[i]  //~ trap
 }
 
-test "one written through a borrow of its base is not of it" {
-    let a = [0; 10];
-    written_as_its_base(&a, 3, 4)  // => 0
-    ;
-    written_as_its_base(&a, 3, 50)
+// The arm of a pattern no value reaches is not reported for what would trap in it
+// (`contract.certain.1`): `y` is 100, never a `Low`.
+type Low = int where self < 5;
+
+fn in_a_dead_arm(a: &[int; 10]) -> int {
+    let y = 100;
+    match y {
+        q: Low => a[y],
+        _      => 0,
+    }
 }
 
-test "nor one a callee changed" {
-    let a = [0; 10];
-    changed_by_a_callee(&a, 3, 4)  // => 0
-    ;
-    changed_by_a_callee(&a, 3, 0 - 1)
-}
-
-test "nor one changed through `dyn`" {
-    let a = [0; 10];
-    changed_through_dyn(&a, 3, 4)  // => 0
-    ;
-    changed_through_dyn(&a, 3, 10)
-}
-
-test "a parameter is whatever its caller had" {
-    let a = [7; 10];
-    given(&a, 9)  // => 7
-    ;
-    given(&a, broken(10))
-}
-
-test "a call's result is whatever the function made" {
-    let a = [7; 10];
-    returned(&a, 9)  // => 7
-    ;
-    returned(&a, 12)
-}
-
-test "a field is whatever it was given" {
-    let a = [7; 10];
-    in_a_field(&a, 2)  // => 7
-    ;
-    in_a_field(&a, 0 - 2)
-}
-
-test "an element is whatever it was given" {
-    let a = [7; 10];
-    in_an_array(&a, 2)  // => 7
-    ;
-    in_an_array(&a, 99)
-}
-
-test "one inside what its base's function gave is not asked" {
-    let a = [7; 10];
-    inside_an_option(&a, 2)  // => 7
-    ;
-    inside_an_option(&a, 10)
-}
-
-test "one written again is the new value" {
-    let a = [7; 10];
-    written_again(&a, 1, 2)  // => 14
-    ;
-    written_again(&a, 1, 10)
+// As the branch of an `if` the same comparison decides is not.
+fn in_a_dead_branch(a: &[int; 10]) -> int {
+    let y = 100;
+    if y < 5 { a[y] } else { 0 }
 }
 
 test "a refinement says nothing of another's bounds" {
@@ -274,9 +142,23 @@ test "a generic refinement's bounds are its instance's" {
     below::<Twenty>(&a, 15)
 }
 
-test "one written in a type is a value as any other" {
+test "one a callee changed is of its own refinement alone" {
     let a = [7; 10];
-    written_in_a_type(&a, 4)  // => 7
+    changed_by_a_callee(&a, 3, 4)  // => 7
     ;
-    written_in_a_type(&a, 40)
+    changed_by_a_callee(&a, 3, 40)
+}
+
+test "a predicate whose arithmetic wraps" {
+    let a = [7; 10];
+    a_wrapped_index(&a, 8)  // => 7
+    ;
+    a_wrapped_index(&a, 9223372036854775807)
+}
+
+test "what would trap where no value comes is not reported" {
+    let a = [7; 10];
+    in_a_dead_arm(&a)  // => 0
+    ;
+    in_a_dead_branch(&a)  // => 0
 }

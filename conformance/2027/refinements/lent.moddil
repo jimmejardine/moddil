@@ -1,0 +1,208 @@
+// covers: refine.base.1, refine.base.3, trap.1
+
+// A refined value lent mutably as its base is checked when the call it was lent to returns.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 100;
+type NonEmpty = Vec<int> where self.len() > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Rows = Vec<Vec<int>> where self.len() > 0 && self[0].len() > 0;
+
+#[derive(Debug)]
+struct Bad {}
+
+struct Slot {
+    at: Pos,
+    rest: int,
+}
+
+fn set(p: &mut int, v: int) {
+    *p = v;
+}
+
+fn set_or_fail(p: &mut int, v: int) with fail(Bad) {
+    *p = v;
+    if v < 0 {
+        fail(Bad {});
+    }
+}
+
+fn emptied(v: &mut Vec<int>) -> int {
+    let n = v.len();
+    v.clear();
+    n
+}
+
+fn through(h: &mut Head) {
+    h.pop();  //~ trap
+}
+
+fn raise(p: &mut Pos, v: Pos) {
+    *p = v;
+}
+
+fn as_int(p: Pos) -> int {
+    p
+}
+
+test "a method of its base that takes `&mut self` is checked when it returns" {
+    let mut v = NonEmpty::new([1, 2]) ?! "two";
+    v.push(3);
+    v.pop();
+    v.len()  // => 2
+    ;
+    v.clear();  //~ trap
+}
+
+test "one that leaves the predicate true changes the value" {
+    let mut h = Head::new([1, 2]) ?! "its head is positive";
+    h.push(0);
+    h.insert(0, 7);
+    h[0] + h.len()  // => 11
+    ;
+    h.insert(0, 0);  //~ trap
+}
+
+test "a function given a borrow of it as its base" {
+    let mut p: Pos = 5;
+    set(&mut p, 9);
+    as_int(p)  // => 9
+    ;
+    set(&mut p, 0);  //~ trap
+}
+
+test "a function of its base named with the type" {
+    let mut v = NonEmpty::new([1]) ?! "one";
+    Vec::push(&mut v, 2);
+    emptied(&mut v);  //~ trap
+}
+
+test "an element written where it is" {
+    let mut h = Head::new([1, 2]) ?! "its head is positive";
+    h[1] = -5;
+    h[0] = 4;
+    h[0] + h[1]  // => -1
+    ;
+    h[0] = -1;  //~ trap
+}
+
+test "an element changed by a compound assignment" {
+    let mut h = Head::new([8, 2]) ?! "its head is positive";
+    h[0] -= 5;
+    h[0]  // => 3
+    ;
+    h[0] -= 5;  //~ trap
+}
+
+test "an element lent to a call" {
+    let mut h = Head::new([1, 2]) ?! "its head is positive";
+    set(&mut h[1], 0);
+    set(&mut h[0], 6);
+    h[0]  // => 6
+    ;
+    set(&mut h[0], 0);  //~ trap
+}
+
+test "a part of a part" {
+    let mut r = Rows::new([[1], [2]]) ?! "a row with a cell";
+    r[1].clear();
+    r[0].push(4);
+    r[0].len()  // => 2
+    ;
+    r[0].clear();  //~ trap
+}
+
+test "a field of a refined type" {
+    let mut s = Slot { at: 3, rest: 0 };
+    set(&mut s.rest, -1);
+    set(&mut s.at, 4);
+    as_int(s.at)  // => 4
+    ;
+    set(&mut s.at, -4);  //~ trap
+}
+
+test "each refinement it is of is asked" {
+    let mut b = Big::new(500) ?! "it is over a hundred";
+    raise(&mut b, 200);
+    as_int(b)  // => 200
+    ;
+    raise(&mut b, 50);  //~ trap
+}
+
+test "through a borrow of the refined value" {
+    let mut h = Head::new([1, 2]) ?! "its head is positive";
+    {
+        let r = &mut h;
+        r.push(3);
+        r.len()  // => 3
+        ;
+    }
+    through(&mut h);
+    through(&mut h);
+    h.len()  // => 1
+    ;
+    through(&mut h);
+}
+
+test "through a pattern's binding" {
+    let three: Pos = 3;
+    let mut o = Some(three);
+    if let Some(x) = &mut o {
+        set(x, 8);
+    }
+    let n: int = o ?! "it is there";
+    n  // => 8
+    ;
+    if let Some(x) = &mut o {
+        set(x, 0);  //~ trap
+    }
+}
+
+test "in a loop over borrows of the elements" {
+    let one: Pos = 1;
+    let mut v: Vec<Pos> = [one, one];
+    for p in &mut v {
+        set(p, 2);
+    }
+    as_int(v[0]) + as_int(v[1])  // => 4
+    ;
+    for p in &mut v {
+        set(p, 0);  //~ trap
+    }
+}
+
+test "in a box" {
+    let mut b: Box<Head> = Box::new(Head::new([1]) ?! "its head is positive");
+    b.push(2);
+    b.len()  // => 2
+    ;
+    b.clear();  //~ trap
+}
+
+test "in a closure" {
+    let mut h = Head::new([1, 2]) ?! "its head is positive";
+    let mut write = |v: int| {
+        h[0] = v;  //~ trap
+    };
+    write(3);
+    write(-3);
+}
+
+test "a call that fails is asked too" {
+    let mut p: Pos = 5;
+    set_or_fail(&mut p, 2) ?! "two is not negative";
+    as_int(p)  // => 2
+    ;
+    let r = try {
+        set_or_fail(&mut p, -2)?  //~ trap
+    };
+}
+
+test "in generic code" {
+    let mut p: Pos = 5;
+    cleared(&mut p);
+}
+
+fn cleared<T: Default>(v: &mut T) {
+    *v = T::default();  //~ trap
+}

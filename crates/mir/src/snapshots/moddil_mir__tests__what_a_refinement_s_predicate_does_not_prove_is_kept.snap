@@ -15,7 +15,7 @@ doubled:
 written:
     index out of bounds: `a[i]`
 changed:
-    index out of bounds: `a[i]`
+    refinement broken: `set(&mut i, v)`
 given:
     index out of bounds: `a[i]`
 small:
@@ -34,9 +34,10 @@ bump:
 new:
 new:
 twice:
+broken:
+    refinement broken: `set(&mut i, v)`
 set:
 new:
-broken:
 new:
 holds:
 holds:
