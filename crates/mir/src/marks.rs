@@ -252,7 +252,11 @@ fn plain(body: &Body, region: &Region, before: usize, cond: Local) -> bool {
             Statement::Assign(to, r) => {
                 let writes = !to.is_indirect() && (own(to.local) || *to == Place::local(cond));
                 let value = match r {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) => reads(a),
+                    // `!`, of a `bool` or of bits. Not a negation, which is arithmetic: `-x`
+                    // of the least value wraps to itself. (A
+                    // negative number written out is one value.)
+                    Rvalue::Use(a) | Rvalue::Unary(crate::UnOp::Not, a) => reads(a),
+                    Rvalue::Unary(crate::UnOp::Neg, a) => matches!(a, Operand::Const(_)),
                     // A comparison, or `&`, `|` or `^`. Not arithmetic: what is left of it
                     // here is unchecked, so it wraps (`+%`), and a sum that wraps is not the
                     // sum the pass's facts are of.
