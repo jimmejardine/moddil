@@ -209,7 +209,9 @@ to a point:
   that did not overflow, an `assert`, a `requires`.
 - A write ends the facts of what it may change. An assignment ends those of the place
   assigned, and, if it is through a borrow or to a local whose address is taken, those of
-  every term in memory but another field of the same value. A call, a drop or a `select` ends
+  every term in memory but another field of the same value, and but what the value written
+  cannot hold: a number written through a borrow changes no length and no integer of another
+  type, so `v[i] = x` leaves what is known of `v.len()`. A call, a drop or a `select` ends
   those of every term in memory. The length of a slice is in its borrow, so that of a borrow
   in a local of the body's own outlives calls and writes to the slice's elements.
   `x = x + c` that cannot wrap moves `x`'s facts by `c`.
@@ -223,12 +225,16 @@ to a point:
 
 What is proven: an index (`0 <= i < len`), a part (`0 <= a <= b <= len`), a divisor that is
 not zero, the overflow check of a sum, a difference or a product whose operands' ranges keep
-it an `int` (of a division: not `MIN / -1`), and any other comparison of `int`s asserted.
+it in its type (of a division: not the least value by -1), and any other comparison of
+integers asserted. A quotient and a remainder are bounded by their operands' ranges, and a
+number as a wider type is the number it was.
 
 Its limits, each of which keeps the check:
 
-- **`int` only.** No other number type is followed (their comparisons are unsigned or
-  narrower), and nothing through a raw pointer or an element of a slice.
+- **Integers of 64 bits at most.** `int`, and a sized integer (`u8`, `i32`, `u64`, one of an
+  odd width), each within its own type's bounds. Not `usize` and `isize`, whose width is the
+  target's, not the 128-bit ones, and no float; and nothing through a raw pointer or an
+  element of a slice. The checks that cannot pass (E1104) are found for `int` alone.
 - **One function, with the small ones put into it** ([Small bodies put into their
   callers](#small-bodies-put-into-their-callers)): an index into a `Vec` under a comparison
   with its `len`, and the position of a slice's iterator, are checks of the caller's body by

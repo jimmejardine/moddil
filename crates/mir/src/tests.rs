@@ -1576,6 +1576,74 @@ fn checks_a_condition_proves_are_removed() {
     ));
 }
 
+/// A sized integer's arithmetic is checked against its own type's bounds, and a condition
+/// proves it as it does an `int`'s: the first functions keep no check. The last keep theirs:
+/// nothing bounds the operand, the type is as wide as a pointer (the target's to say), or its
+/// sums are more than the pass holds.
+#[test]
+fn checks_of_sized_integers_are_proven_by_their_types_bounds() {
+    insta::assert_snapshot!(checks_left(
+        "fn narrow(a: u8, b: u8) -> u8 {\n\
+         if a < b { a + 1 } else { 0 }\n\
+         }\n\
+         fn down(x: u16) -> u16 {\n\
+         if x > 0 { x - 1 } else { 0 }\n\
+         }\n\
+         fn big(x: u64) -> u64 {\n\
+         if x < 18000000000000000000 { x + 1 } else { x }\n\
+         }\n\
+         fn signed(x: i8) -> i8 {\n\
+         if x > -100 { x - 28 } else { x }\n\
+         }\n\
+         fn product(x: u32, y: u32) -> u32 {\n\
+         if x < 1000 && y < 1000 { x * y } else { 0 }\n\
+         }\n\
+         fn quotient(x: u32, y: u32) -> u32 {\n\
+         if y != 0 { x / y } else { 0 }\n\
+         }\n\
+         fn remainder(x: u32, b: u8) -> u32 {\n\
+         let wide: u32 = b;\n\
+         x % 1000 + wide\n\
+         }\n\
+         fn counted(n: u8) -> u8 {\n\
+         let mut i: u8 = 0;\n\
+         let mut last: u8 = 0;\n\
+         while i < n { last = i; i += 1; }\n\
+         last\n\
+         }\n\
+         fn unbounded(x: u8) -> u8 {\n\
+         x + 1\n\
+         }\n\
+         fn past_the_type(x: u8) -> u8 {\n\
+         if x < 250 { x + 7 } else { 0 }\n\
+         }\n\
+         fn below_zero(x: u16) -> u16 {\n\
+         x - 1\n\
+         }\n\
+         fn least_by_minus_one(x: i32, y: i32) -> i32 {\n\
+         if y != 0 { x / y } else { 0 }\n\
+         }\n\
+         fn pointer_sized(a: usize, b: usize) -> usize {\n\
+         if a < b { a + 1 } else { 0 }\n\
+         }\n\
+         fn main() {\n\
+         narrow(1, 2);\n\
+         down(1);\n\
+         big(1);\n\
+         signed(1);\n\
+         product(1, 2);\n\
+         quotient(1, 2);\n\
+         remainder(1, 2);\n\
+         counted(3);\n\
+         unbounded(1);\n\
+         past_the_type(1);\n\
+         below_zero(1);\n\
+         least_by_minus_one(1, 2);\n\
+         pointer_sized(1, 2);\n\
+         }",
+    ));
+}
+
 /// A check stays where the facts do not reach it: each function here is a near miss, and
 /// keeps the check a condition does not prove.
 #[test]
@@ -1592,7 +1660,7 @@ fn checks_no_condition_proves_are_kept() {
          while i <= xs.len() { sum = sum +% xs[i]; i += 1; }\n\
          sum\n\
          }\n\
-         fn another_type(a: u8, b: u8) -> u8 {\n\
+         fn another_type(a: u128, b: u128) -> u128 {\n\
          if a < b { a + 1 } else { 0 }\n\
          }\n\
          fn wrapped(xs: &[int], i: int) -> int {\n\
@@ -1655,7 +1723,7 @@ fn checks_no_condition_proves_are_kept() {
          let (mut i, mut j) = (0, 0);\n\
          may_be_negative(&a[..], 1);\n\
          one_past(&a[..]);\n\
-         let (x, y): (u8, u8) = (1, 2);\n\
+         let (x, y): (u128, u128) = (1, 2);\n\
          another_type(x, y);\n\
          wrapped(&a[..], 1);\n\
          another_slice(&a[..], 1);\n\
@@ -1874,7 +1942,13 @@ fn certain(text: &str) -> Vec<String> {
         .map(|d| {
             assert_eq!(d.code, moddil_sema::Code::E1104, "{d:?}");
             let at = &text[d.range.start as usize..d.range.end as usize];
-            format!("`{at}`: {}", d.message)
+            // A second label, at the clause a call breaks.
+            let labels: String = (d.labels.iter())
+                .map(|(r, what)| {
+                    format!(" [{what}: `{}`]", &text[r.start as usize..r.end as usize])
+                })
+                .collect();
+            format!("`{at}`: {}{labels}", d.message)
         })
         .collect()
 }
@@ -1904,11 +1978,11 @@ fn i() -> Span { Span { lo: 5, hi: 1 } }
     );
     let expected = [
         "`withdraw(acct, -5)`: this call breaks `requires amount > 0` of `withdraw` whenever \
-         it runs: `withdraw`'s `amount` is -5",
+         it runs: `withdraw`'s `amount` is -5 [the clause it breaks: `amount > 0`]",
         "`withdraw(&mut acct, 50)`: this call breaks `requires amount <= acct.balance` of \
-         `withdraw` whenever it runs: `withdraw`'s `amount` is 50 and its `acct.balance` is 10",
+         `withdraw` whenever it runs: `withdraw`'s `amount` is 50 and its `acct.balance` is 10 [the clause it breaks: `amount <= acct.balance`]",
         "`first(&xs[0..0])`: this call breaks `requires xs.len() > 0` of `first` whenever it \
-         runs: `first`'s `xs.len()` is 0",
+         runs: `first`'s `xs.len()` is 0 [the clause it breaks: `xs.len() > 0`]",
         "`a[5]`: this traps whenever it runs, index out of bounds: index 5 of an array of \
          length 3",
         "`xs[xs.len()]`: this traps whenever it runs, index out of bounds: the index is not \
@@ -1975,7 +2049,7 @@ fn g() -> int { let a = [1, 2, 3]; f(&a[..], 9).len() }
         "`xs[result]`: this traps whenever it runs, index out of bounds, whichever way control \
          comes to it: the index is not below the length of a slice; or index -1 of a slice",
         "`pat((3, 3))`: this call breaks `requires x < y` of `pat` whenever it runs: `pat`'s \
-         `x` is 3 and its `y` is 3",
+         `x` is 3 and its `y` is 3 [the clause it breaks: `x < y`]",
     ];
     assert_eq!(found, expected);
 }
@@ -2270,12 +2344,13 @@ fn given(a: &[int; 10], i: Index) -> int { a[i] }
 fn returned(a: &[int; 10], v: int) -> int { let i = broken(v); a[i] }
 fn even(a: &[int; 10], n: int) -> int with fail(RefinementError) { let i = Even::new(n)?; a[i] }
 fn small(n: u8) -> u8 with fail(RefinementError) { let s = Small::new(n)?; s + 250 }
+fn small_fits(n: u8) -> u8 with fail(RefinementError) { let s = Small::new(n)?; s + 240 }
 fn main() -> int {
     let a = [0; 10];
     let n = at(&a, 1) ?! \"\" +% remainder(7, 2) ?! \"\" +% together(1, 2) ?! \"\";
     let m = matched(&a, 3) +% started(&a) +% stepped(&a, 1) ?! \"\" +% doubled(200) ?! \"\";
     let k = written(&a, 1, 2) ?! \"\" +% changed(&a, 1, 2) ?! \"\" +% given(&a, 3);
-    let s = small(1) ?! \"\";
+    let s = small(1) ?! \"\" +% small_fits(1) ?! \"\";
     n +% m +% k +% returned(&a, 1) +% even(&a, 2) ?! \"\" +% s.to::<int>() ?! \"\"
 }";
 

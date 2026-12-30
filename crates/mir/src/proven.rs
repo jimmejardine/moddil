@@ -6,8 +6,9 @@
 //! [`elide`] follows what is known of the body's `int` values and its slices' lengths through
 //! the blocks that are not cleanup code, as **facts** that hold on every path to a point:
 //!
-//! - a **term** is the `int` at a place, or the length of the slice a borrow at a place points
-//!   to. The place is a local or a part of one reached by fields, variants and borrows. A
+//! - a **term** is the integer at a place (an `int`, or a sized one of 64 bits at most that is
+//!   not as wide as a pointer, each between its type's bounds), or the length of the slice a
+//!   borrow at a place points to. The place is a local or a part of one reached by fields, variants and borrows. A
 //!   term is **in memory** if its place is reached through a borrow or is in a local whose
 //!   address is taken, and **the body's own** otherwise: only an assignment of the body's to
 //!   its local changes that one;
@@ -19,7 +20,9 @@
 //!   (an index in bounds, a sum that did not overflow, a `requires`);
 //! - a write ends the facts of the terms it may change: an assignment, those of the place
 //!   assigned and, through a borrow or to a local whose address is taken, every term in
-//!   memory but another field of the same value; a call, a drop or a `select`, every term in
+//!   memory but another field of the same value, and but what the value written cannot hold
+//!   (a number written through a borrow changes no length, and no integer of another type);
+//!   a call, a drop or a `select`, every term in
 //!   memory (the length of a slice is in its borrow, so one in a local of the body's own
 //!   outlives a call). `x = x + c` that cannot wrap moves `x`'s facts by `c` instead;
 //! - where paths meet, a fact both give is kept, with the weaker constant, so a loop's
@@ -28,9 +31,10 @@
 //!
 //! A check is proven where the facts at it give its condition: an index `0 <= i < len`, a
 //! part `0 <= a <= b <= len`, a divisor other than zero, a sum, difference or product whose
-//! operands' ranges keep it an `int`, or any other comparison of `int`s asserted. Arithmetic
-//! and comparisons are followed on `int` alone: no other number type, and nothing through a
-//! raw pointer. The body every instance shares, which the MIR interpreter runs, keeps every
+//! operands' ranges keep it in its type, or any other comparison of integers asserted. A
+//! quotient and a remainder are within what their operands' ranges give, and a number as a
+//! wider type is the number it was. Nothing is followed through a raw pointer, and the pass
+//! that finds the checks that cannot pass follows `int` alone. The body every instance shares, which the MIR interpreter runs, keeps every
 //! check.
 //!
 //! One function of the prelude is known by what it does: a slice's `len`. A `for` over
@@ -391,6 +395,10 @@ struct TermData {
     /// Whether that is in memory: reached through a borrow, or in a local whose address is
     /// taken.
     memory: bool,
+    /// The least and the greatest value it can have: its type's, and for a length, zero and
+    /// the greatest `int`.
+    least: i128,
+    greatest: i128,
 }
 
 /// The terms of a body, each made the first time a place is asked about.
@@ -400,18 +408,14 @@ struct Terms {
 }
 
 impl Terms {
-    /// The least value a term can have: a length is not negative.
+    /// The least value a term can have: its type's, and a slice's length is not negative.
     fn least(&self, t: Term) -> i128 {
-        match t {
-            ZERO => 0,
-            t if self.data[t.0 as usize].kind == Kind::Len => 0,
-            _ => MIN,
-        }
+        self.data[t.0 as usize].least
     }
 
     /// The greatest.
-    fn greatest(t: Term) -> i128 {
-        if t == ZERO { 0 } else { MAX }
+    fn greatest(&self, t: Term) -> i128 {
+        self.data[t.0 as usize].greatest
     }
 }
 
@@ -501,11 +505,11 @@ struct Reach {
 
 impl Reach {
     /// The least `c` for `x - t <= c`, for each term `t`.
-    fn from(&self, x: Term) -> Rc<From> {
+    fn from(&self, terms: &Terms, x: Term) -> Rc<From> {
         if let Some(known) = self.from.borrow().iter().find(|f| f.of == x) {
             return known.clone();
         }
-        let from = Rc::new(self.steps.from(x));
+        let from = Rc::new(self.steps.from(terms, x));
         self.from.borrow_mut().push(from.clone());
         from
     }
@@ -555,7 +559,7 @@ impl Steps {
         Steps {
             steps: (le.iter()).map(|(&(a, b), &c)| (at(a), at(b), c)).collect(),
             bounds: (nodes.iter())
-                .map(|&t| (Terms::greatest(t), -terms.least(t)))
+                .map(|&t| (terms.greatest(t), -terms.least(t)))
                 .collect(),
             zero: at(ZERO) as usize,
             nodes,
@@ -563,12 +567,12 @@ impl Steps {
     }
 
     /// The least `c` for `x - t <= c`, for each term `t`.
-    fn from(&self, x: Term) -> From {
+    fn from(&self, terms: &Terms, x: Term) -> From {
         let mut far: Vec<Option<i128>> = vec![None; self.nodes.len()];
         match self.nodes.binary_search(&x) {
             Ok(at) => far[at] = Some(0),
             // A term no fact names is between what every such term is.
-            Err(_) => far[self.zero] = Some(Terms::greatest(x)),
+            Err(_) => far[self.zero] = Some(terms.greatest(x)),
         }
         for _ in 0..self.nodes.len() {
             let mut changed = false;
@@ -644,7 +648,7 @@ impl<'a> Gaps<'a> {
     fn gap_of(&mut self, x: Term, y: Term) -> i128 {
         let (a, b) = (self.st.canon(x), self.st.canon(y));
         if self.last.as_ref().is_none_or(|l| l.of != a.term) {
-            self.last = Some(self.reach.from(a.term));
+            self.last = Some(self.reach.from(self.terms, a.term));
         }
         let from = self.last.as_ref().expect("made");
         from.to(&self.reach.steps, self.terms, b.term) + a.add - b.add
@@ -662,7 +666,7 @@ impl State {
 
     /// Notes `x - y <= c`, unless it says nothing new.
     fn note_le(&mut self, terms: &Terms, x: Term, y: Term, c: i128) {
-        if x == y || c >= Terms::greatest(x) - terms.least(y) {
+        if x == y || c >= terms.greatest(x) - terms.least(y) {
             return;
         }
         match self.le.get(&(x, y)) {
@@ -710,10 +714,10 @@ impl State {
             return 0;
         }
         if self.le.is_empty() {
-            return Terms::greatest(x) - terms.least(y);
+            return terms.greatest(x) - terms.least(y);
         }
         let reach = self.le.reach(terms);
-        reach.from(x).to(&reach.steps, terms, y)
+        reach.from(terms, x).to(&reach.steps, terms, y)
     }
 
     /// The least `c` the facts give for `a - b <= c`.
@@ -732,11 +736,11 @@ impl State {
             return (a.add, a.add);
         }
         if self.le.is_empty() {
-            return (terms.least(a.term) + a.add, Terms::greatest(a.term) + a.add);
+            return (terms.least(a.term) + a.add, terms.greatest(a.term) + a.add);
         }
         let reach = self.le.reach(terms);
-        let least = -reach.from(ZERO).to(&reach.steps, terms, a.term);
-        let greatest = reach.from(a.term).to(&reach.steps, terms, ZERO);
+        let least = -reach.from(terms, ZERO).to(&reach.steps, terms, a.term);
+        let greatest = reach.from(terms, a.term).to(&reach.steps, terms, ZERO);
         (least + a.add, greatest + a.add)
     }
 
@@ -1040,7 +1044,7 @@ enum Cond {
     SpanOk(Lin, Lin, Lin),
     /// `a op b` overflows, of `int`s: each a term and a constant, if it is one the facts
     /// speak of.
-    Overflows(BinOp, Option<Lin>, Option<Lin>),
+    Overflows(BinOp, Option<Lin>, Option<Lin>, (i128, i128)),
     /// The enum in this local, the result of a `Range`'s `next`, holds this variant.
     Variant(Local, i64),
 }
@@ -1052,7 +1056,7 @@ impl Cond {
         match self {
             Cond::Compare(_, a, b) | Cond::InBounds(a, b) => lin(a) || lin(b),
             Cond::SpanOk(a, b, c) => lin(a) || lin(b) || lin(c),
-            Cond::Overflows(_, a, b) => a.iter().chain(b).any(lin),
+            Cond::Overflows(_, a, b, _) => a.iter().chain(b).any(lin),
             Cond::Variant(..) => false,
         }
     }
@@ -1176,6 +1180,8 @@ impl<'a, 'db> Pass<'a, 'db> {
                     kind: Kind::Int,
                     place: Place::local(Local(u32::MAX)),
                     memory: false,
+                    least: 0,
+                    greatest: 0,
                 }],
                 ids: HashMap::new(),
             },
@@ -1329,16 +1335,19 @@ impl<'a, 'db> Pass<'a, 'db> {
             return *known;
         }
         let found = self.storage(place).and_then(|(ty, memory)| {
-            let fits = match (&ty, kind) {
-                (Ty::Int, Kind::Int) | (Ty::Buf(_), Kind::BufLen) => true,
-                (Ty::Ref(_, t), Kind::Len) => matches!(**t, Ty::Slice(_)),
-                _ => false,
+            let bounds = match (&ty, kind) {
+                (_, Kind::Int) => self.bounds(&ty),
+                (Ty::Buf(_), Kind::BufLen) => Some((MIN, MAX)),
+                (Ty::Ref(_, t), Kind::Len) if matches!(**t, Ty::Slice(_)) => Some((0, MAX)),
+                _ => None,
             };
-            fits.then(|| {
+            bounds.map(|(least, greatest)| {
                 self.terms.data.push(TermData {
                     kind,
                     place: place.clone(),
                     memory,
+                    least,
+                    greatest,
                 });
                 Term((self.terms.data.len() - 1) as u32)
             })
@@ -1347,10 +1356,48 @@ impl<'a, 'db> Pass<'a, 'db> {
         found
     }
 
-    /// The `int` an operand gives, as the facts speak of it.
+    /// The least and the greatest value of an integer type the pass follows: `int`, and for
+    /// the pass that removes checks a sized integer of 64 bits at most, whose arithmetic is
+    /// checked against its own bounds. Not one as wide as a pointer, which is the target's to
+    /// say, and not a wider one, whose sums an `i128` does not hold.
+    fn bounds(&self, ty: &Ty) -> Option<(i128, i128)> {
+        match self.plain(ty.clone()) {
+            Ty::Int => Some((MIN, MAX)),
+            Ty::Num(n)
+                if self.removes() && !n.is_float() && !n.is_pointer_sized() && n.bits() <= 64 =>
+            {
+                Some(n.int_range())
+            }
+            _ => None,
+        }
+    }
+
+    /// The bounds of the type of an integer operand, if the pass follows it.
+    fn bounds_of(&self, o: &Operand) -> Option<(i128, i128)> {
+        match o {
+            Operand::Const(Const::Int(_)) => Some((MIN, MAX)),
+            Operand::Const(Const::Num(n, _)) => self.bounds(&Ty::Num(*n)),
+            Operand::Const(_) => None,
+            Operand::Copy(p) | Operand::Move(p) => self.bounds(&self.body.place_ty(self.items, p)),
+        }
+    }
+
+    /// The integer an operand gives, as the facts speak of it.
     fn lin(&mut self, st: &State, o: &Operand) -> Option<Lin> {
         match o {
             Operand::Const(Const::Int(c)) => Some(Lin::constant(i128::from(*c))),
+            // A sized integer's bits, two's complement for a signed one.
+            Operand::Const(Const::Num(n, bits)) => {
+                self.bounds(&Ty::Num(*n))?;
+                let width = n.bits();
+                let value = (*bits & (u128::MAX >> (128 - width))) as i128;
+                let negative = n.is_signed() && value >> (width - 1) != 0;
+                Some(Lin::constant(if negative {
+                    value - (1i128 << width)
+                } else {
+                    value
+                }))
+            }
             Operand::Const(_) => None,
             Operand::Copy(p) | Operand::Move(p) => self.term(Kind::Int, p).map(|t| st.canon(t)),
         }
@@ -1359,16 +1406,6 @@ impl<'a, 'db> Pass<'a, 'db> {
     /// The `int` in a local.
     fn local_lin(&mut self, st: &State, l: Local) -> Option<Lin> {
         self.lin(st, &Operand::Copy(Place::local(l)))
-    }
-
-    /// Whether an operand is an `int`.
-    fn is_int(&self, o: &Operand) -> bool {
-        match o {
-            Operand::Const(c) => matches!(c, Const::Int(_)),
-            Operand::Copy(p) | Operand::Move(p) => {
-                self.plain(self.body.place_ty(self.items, p)) == Ty::Int
-            }
-        }
     }
 
     /// The length of the slice or array at `place`.
@@ -1405,6 +1442,7 @@ impl<'a, 'db> Pass<'a, 'db> {
 
     /// `a + b` or `a - b` as a term and a constant, where the facts say it does not wrap.
     fn sum(&mut self, st: &State, op: BinOp, a: &Operand, b: &Operand) -> Option<Lin> {
+        let (lo, hi) = self.bounds_of(a).or_else(|| self.bounds_of(b))?;
         let (a, b) = (self.lin(st, a)?, self.lin(st, b)?);
         let sum = match op {
             BinOp::Add if b.term == ZERO => a.plus(b.add),
@@ -1414,14 +1452,14 @@ impl<'a, 'db> Pass<'a, 'db> {
             _ => return None,
         };
         let (least, greatest) = st.range(&self.terms, sum);
-        (MIN <= least && greatest <= MAX).then_some(sum)
+        (lo <= least && greatest <= hi).then_some(sum)
     }
 
-    /// The range of an `int` operand: every `int`'s, for one the facts do not speak of.
-    fn range(&mut self, st: &State, o: &Option<Lin>) -> (i128, i128) {
+    /// The range of an integer operand: `all`, its type's, for one the facts do not speak of.
+    fn range(&mut self, st: &State, o: &Option<Lin>, all: (i128, i128)) -> (i128, i128) {
         match o {
             Some(l) => st.range(&self.terms, *l),
-            None => (MIN, MAX),
+            None => all,
         }
     }
 
@@ -1433,7 +1471,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         let d = &self.terms.data[t.0 as usize];
         let w_memory = w.is_indirect() || self.taken[w.local.index()];
         if d.place.local != w.local {
-            return w_memory && d.memory;
+            return w_memory && d.memory && self.may_hold(w, d);
         }
         // By the paths from the one local: the term reads its own place, and each borrow on
         // the way there.
@@ -1447,7 +1485,40 @@ impl<'a, 'db> Pass<'a, 'db> {
             }
         }
         // Through another borrow of the same memory: not of another field of one value.
-        w_memory && d.memory && !other_field(&w.projection, path)
+        w_memory && d.memory && !other_field(&w.projection, path) && self.may_hold(w, d)
+    }
+
+    /// Whether the value written to `w` may hold the term `t`, which is somewhere else in
+    /// memory: not if `w`, reached through borrows alone, is a number, a `bool` or a `char`,
+    /// unless the term is an integer of that type (told by its bounds). A length is in a
+    /// borrow of a slice or in a `Buf`, and no borrow of a number points there, so `v[i] = x`
+    /// leaves what is known of `v.len()`. Through a raw pointer anything may be written.
+    fn may_hold(&self, w: &Place, t: &TermData) -> bool {
+        let Some(local) = self.body.locals.get(w.local.index()) else {
+            return true;
+        };
+        let mut ty = local.ty.clone();
+        let mut variant = 0;
+        for proj in &w.projection {
+            if *proj == Projection::Deref && !matches!(ty, Ty::Ref(..)) {
+                return true;
+            }
+            match Body::project(self.items, &ty, &mut variant, proj) {
+                Some(t) => ty = t,
+                None => return true,
+            }
+        }
+        while matches!(ty, Ty::Refined(..)) {
+            ty = self.items.base(&ty);
+        }
+        match ty {
+            Ty::Int => t.kind == Kind::Int && (t.least, t.greatest) == (MIN, MAX),
+            Ty::Num(n) => {
+                t.kind == Kind::Int && !n.is_float() && (t.least, t.greatest) == n.int_range()
+            }
+            Ty::Bool | Ty::Char | Ty::Unit => false,
+            _ => true,
+        }
     }
 
     /// A write to `w`: the end of the facts of what it may change, but `keep`.
@@ -1583,6 +1654,8 @@ impl<'a, 'db> Pass<'a, 'db> {
             /// A `bool` local's value, with what holds where it is true and where it is
             /// false.
             Flagged(Flag, Vec<(Term, i128)>),
+            /// An integer between two constants.
+            Between(i128, i128),
             Unknown,
         }
         let value = match r {
@@ -1617,6 +1690,38 @@ impl<'a, 'db> Pass<'a, 'db> {
             Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) => {
                 self.sum(st, *op, a, b).map_or(Value::Unknown, Value::Int)
             }
+            // A quotient is no further from zero than what is divided, and a remainder
+            // nearer to it than the divisor: of what is not negative by what is positive,
+            // neither is negative, however the two round.
+            Rvalue::Binary(op @ (BinOp::Div | BinOp::Rem), a, b) if self.removes() => {
+                match self.bounds_of(a).zip(self.bounds_of(b)) {
+                    Some((all, same)) if all == same => {
+                        let (a, b) = (self.lin(st, a), self.lin(st, b));
+                        let ((a0, a1), (b0, b1)) =
+                            (self.range(st, &a, all), self.range(st, &b, all));
+                        let most = if *op == BinOp::Div {
+                            a0.abs().max(a1.abs())
+                        } else {
+                            b0.abs().max(b1.abs()) - 1
+                        };
+                        if a0 >= 0 && b0 > 0 {
+                            let most = if *op == BinOp::Div {
+                                a1 / b0
+                            } else {
+                                most.min(a1)
+                            };
+                            Value::Between(0, most)
+                        } else {
+                            Value::Between(-most, most)
+                        }
+                    }
+                    _ => Value::Unknown,
+                }
+            }
+            // A number as a wider type is the number it was.
+            Rvalue::Widen(a, to) if self.removes() && self.bounds(to).is_some() => {
+                self.lin(st, a).map_or(Value::Unknown, Value::Int)
+            }
             Rvalue::Binary(
                 op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge),
                 a,
@@ -1644,9 +1749,12 @@ impl<'a, 'db> Pass<'a, 'db> {
                     _ => Value::Unknown,
                 }
             }
-            Rvalue::Overflows(op, a, b) if self.is_int(a) && self.is_int(b) => {
-                Value::Cond(Cond::Overflows(*op, self.lin(st, a), self.lin(st, b)))
-            }
+            Rvalue::Overflows(op, a, b) => match (self.bounds_of(a), self.bounds_of(b)) {
+                (Some(all), Some(same)) if all == same => {
+                    Value::Cond(Cond::Overflows(*op, self.lin(st, a), self.lin(st, b), all))
+                }
+                _ => Value::Unknown,
+            },
             Rvalue::InBounds(i, p) => match (self.lin(st, i), self.len_of(st, p)) {
                 (Some(i), Some(len)) => Value::Cond(Cond::InBounds(i, len)),
                 _ => Value::Unknown,
@@ -1747,6 +1855,13 @@ impl<'a, 'db> Pass<'a, 'db> {
                     && whole
                 {
                     st.cases.insert(to.local, vec![(v, Vec::new())]);
+                }
+            }
+            Value::Between(least, greatest) => {
+                if let Some(t) = self.term(Kind::Int, to) {
+                    let t = Lin { term: t, add: 0 };
+                    st.note_lin_le(&self.terms, t, Lin::constant(greatest));
+                    st.note_lin_le(&self.terms, Lin::constant(least), t);
                 }
             }
             Value::Points(of) if whole && of.local != to.local => {
@@ -1879,7 +1994,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 st.note_lin_le(terms, *b, *len);
             }
             // A sum with a constant that did not overflow bounds the other operand.
-            (Cond::Overflows(op @ (BinOp::Add | BinOp::Sub), a, b), false) => {
+            (Cond::Overflows(op @ (BinOp::Add | BinOp::Sub), a, b, (lo, hi)), false) => {
                 let (x, c) = match (op, a, b) {
                     (_, Some(x), Some(c)) if c.term == ZERO => {
                         (*x, if *op == BinOp::Add { c.add } else { -c.add })
@@ -1887,8 +2002,8 @@ impl<'a, 'db> Pass<'a, 'db> {
                     (BinOp::Add, Some(c), Some(x)) if c.term == ZERO => (*x, c.add),
                     _ => return,
                 };
-                st.note_lin_le(terms, x.plus(c), Lin::constant(MAX));
-                st.note_lin_le(terms, Lin::constant(MIN), x.plus(c));
+                st.note_lin_le(terms, x.plus(c), Lin::constant(*hi));
+                st.note_lin_le(terms, Lin::constant(*lo), x.plus(c));
             }
             (Cond::Variant(of, v), holds) => {
                 // What holds where the local holds the variant it is now known to: the one
@@ -1938,15 +2053,20 @@ impl<'a, 'db> Pass<'a, 'db> {
                     && st.le(&self.terms, *a, *b)
                     && st.le(&self.terms, *b, *len)
             }
-            (Cond::Overflows(op, a, b), false) => {
-                let ((a0, a1), (b0, b1)) = (self.range(st, a), self.range(st, b));
-                let fits = |x: i128| (MIN..=MAX).contains(&x);
+            (Cond::Overflows(op, a, b, all), false) => {
+                let (lo, hi) = *all;
+                let ((a0, a1), (b0, b1)) = (self.range(st, a, *all), self.range(st, b, *all));
+                let fits = |x: i128| (lo..=hi).contains(&x);
+                // A product of two `u64`s may be more than an `i128` holds.
+                let product = |x: i128, y: i128| x.checked_mul(y).is_some_and(fits);
                 match op {
                     BinOp::Add => fits(a0 + b0) && fits(a1 + b1),
                     BinOp::Sub => fits(a0 - b1) && fits(a1 - b0),
-                    BinOp::Mul => [a0 * b0, a0 * b1, a1 * b0, a1 * b1].into_iter().all(fits),
-                    // `MIN / -1` alone.
-                    BinOp::Div => a0 > MIN || b0 > -1 || b1 < -1,
+                    BinOp::Mul => {
+                        product(a0, b0) && product(a0, b1) && product(a1, b0) && product(a1, b1)
+                    }
+                    // The least value by -1 alone, which an unsigned type has none of.
+                    BinOp::Div => lo >= 0 || a0 > lo || b0 > -1 || b1 < -1,
                     _ => false,
                 }
             }

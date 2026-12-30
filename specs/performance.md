@@ -268,7 +268,7 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   lists them for the functions of the mod its `main` and its tests reach, each with its
   place, its class, its source and why it was left: an index nothing shows is not negative
   or is below the length, a sum nothing bounds, a comparison no condition gives, a condition
-  the pass does not follow (another number type's, or a call's result). A check removed
+  the pass does not follow (a float's or a wide integer's, or a call's result). A check removed
   because of what a function called ensures is listed too, as removed, with the `ensures`
   that proves it (`` `ensures 0 <= result` of `find` ``), and so is one removed because of
   a refinement's predicate (`` `where self != 0` of `NonZero` ``). The language server does

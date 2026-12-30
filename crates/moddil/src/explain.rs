@@ -23,7 +23,7 @@ pub(crate) fn run(checked: &Checked, item: Option<&str>) -> Result<ExitCode, Str
         let (name, text) = &files[e.file as usize];
         // What it comes from, once for the pieces of each attribute or literal.
         if last != Some((e.file, e.origin)) {
-            let line = moddil_syntax::line_col(text, e.origin.start).0 + 1;
+            let line = moddil_syntax::line_col(text, e.origin.start).0;
             let from = text
                 .get(e.origin.start as usize..e.origin.end as usize)
                 .unwrap_or_default();

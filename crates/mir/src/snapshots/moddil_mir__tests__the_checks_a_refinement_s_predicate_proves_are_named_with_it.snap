@@ -8,4 +8,5 @@ together: overflow: `p + q`: `where 0 <= self && self <= 100` of `Percent`
 matched: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 started: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
 stepped: index out of bounds: `a[i]`: `where 0 <= self && self < 10` of `Index`
-doubled: division by zero: `1000 / d`:
+doubled: division by zero: `1000 / d`: 
+small_fits: overflow: `s + 240`: `where self < 10` of `Small`

@@ -12,6 +12,10 @@
   examples on each runtime, the browser and Python tests), `tour` and `examples`.
 - If the change touches the CLI (`crates/moddil`), `mods/`, `tour/` or `examples/`, run the
   `test` step while working too: `quick` does not exercise them.
+- If the change touches what removes checks from compiled code (`crates/mir/src/proven.rs` and
+  the files under `proven/`, `marks.rs`, `inline.rs`), run `python tools/ci.py verify` too: the
+  tests that run compiled code, with each check the pass proved kept, so a run traps where the
+  pass was wrong.
 - Run the steps inside WSL (`--wsl`) only when the change has Linux-specific parts.
 - The `fmt` step also checks the Moddil sources (the prelude, `core`, `mods/`, `tour/`, `examples/`,
   `conformance/`) are in `moddil fmt`'s layout: format a `.moddil` file you write or change with

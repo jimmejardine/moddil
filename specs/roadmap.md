@@ -477,19 +477,19 @@ proven checks kept. Left:
   place's type, which a parameter, a call's result, a field and an element would need: a
   refined place can hold a value its predicate does not hold of (P135, and below);
 - no fact from a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a
-  division; from a base that is not `int` (`u8 where self <= 100`); or in generic code after
+  division; from a base as wide as a pointer or wider than 64 bits; or in generic code after
   `refine.base.2`'s check. A small body put into its caller loses its marks. E1104 and the
   reading of `ensures` do not follow them. `perf checks` does not name the refinement through
   a chain of two. Marks taken out leave empty blocks and unused temporaries in an instance;
-- the number types other than `int`: each type's bounds at the pass's uses of the least and
-  greatest `int`, a `u64` constant above `int`'s greatest, and conversions as known calls;
-- a `Vec`'s length after a write to an element or a call given the `Vec` by `&mut` alone
-  (`while i < v.len() { v[i] = …; i += 1 }` keeps the step's overflow check);
+- the number types, further: `usize` and `isize` (their width is the target's), the 128-bit
+  integers, and the conversions `to`, `truncate` and `saturate` as known calls;
+- a `Vec`'s length after a call given the `Vec` by `&mut` alone, and after a write of a
+  value that is not a number (a struct of two `int`s) to an element;
 - a user's function put into its caller (a debugger then needs inlining records), and a
   callee that can fail, loops or has cleanup; `to` folded in MIR (the back end lowers it in
   place, and "a hash over bytes" kept its cost);
 - `perf checks` for a library's function no test reaches and for closures, and in the
-  language server; `moddil explain` adds 1 to a line that is 1-based already;
+  language server;
 - the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
   (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
   side, the cause not found;
@@ -513,10 +513,10 @@ proven checks kept. Left:
   a clause after one that may trap as it is evaluated;
 - E1104 is silent in a `test`'s body (no mark says a test expects its trap: an attribute
   would let the others be checked), in a closure's, and in every arm under `if const`, the
-  one taken too; its message names the clause but has no second label at it;
+  one taken too; its second label, at the clause a call breaks, is only for a clause in the
+  call's own file;
 - `moddil check` is 4 to 7% slower with E1104 (a `Mono` a function, and each callee's HIR
-  lowered to see whether it has a `requires`: a flag in the item tree would do), not profiled;
-- `CLAUDE.md`'s steps before a commit do not name `verify`.
+  lowered to see whether it has a `requires`: a flag in the item tree would do), not profiled.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),

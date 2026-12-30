@@ -1,0 +1,22 @@
+---
+source: crates/mir/src/tests.rs
+expression: "checks_left(\"fn narrow(a: u8, b: u8) -> u8 {\\n\\\n         if a < b { a + 1 } else { 0 }\\n\\\n         }\\n\\\n         fn down(x: u16) -> u16 {\\n\\\n         if x > 0 { x - 1 } else { 0 }\\n\\\n         }\\n\\\n         fn big(x: u64) -> u64 {\\n\\\n         if x < 18000000000000000000 { x + 1 } else { x }\\n\\\n         }\\n\\\n         fn signed(x: i8) -> i8 {\\n\\\n         if x > -100 { x - 28 } else { x }\\n\\\n         }\\n\\\n         fn product(x: u32, y: u32) -> u32 {\\n\\\n         if x < 1000 && y < 1000 { x * y } else { 0 }\\n\\\n         }\\n\\\n         fn quotient(x: u32, y: u32) -> u32 {\\n\\\n         if y != 0 { x / y } else { 0 }\\n\\\n         }\\n\\\n         fn remainder(x: u32, b: u8) -> u32 {\\n\\\n         let wide: u32 = b;\\n\\\n         x % 1000 + wide\\n\\\n         }\\n\\\n         fn counted(n: u8) -> u8 {\\n\\\n         let mut i: u8 = 0;\\n\\\n         let mut last: u8 = 0;\\n\\\n         while i < n { last = i; i += 1; }\\n\\\n         last\\n\\\n         }\\n\\\n         fn unbounded(x: u8) -> u8 {\\n\\\n         x + 1\\n\\\n         }\\n\\\n         fn past_the_type(x: u8) -> u8 {\\n\\\n         if x < 250 { x + 7 } else { 0 }\\n\\\n         }\\n\\\n         fn below_zero(x: u16) -> u16 {\\n\\\n         x - 1\\n\\\n         }\\n\\\n         fn least_by_minus_one(x: i32, y: i32) -> i32 {\\n\\\n         if y != 0 { x / y } else { 0 }\\n\\\n         }\\n\\\n         fn pointer_sized(a: usize, b: usize) -> usize {\\n\\\n         if a < b { a + 1 } else { 0 }\\n\\\n         }\\n\\\n         fn main() {\\n\\\n         narrow(1, 2);\\n\\\n         down(1);\\n\\\n         big(1);\\n\\\n         signed(1);\\n\\\n         product(1, 2);\\n\\\n         quotient(1, 2);\\n\\\n         remainder(1, 2);\\n\\\n         counted(3);\\n\\\n         unbounded(1);\\n\\\n         past_the_type(1);\\n\\\n         below_zero(1);\\n\\\n         least_by_minus_one(1, 2);\\n\\\n         pointer_sized(1, 2);\\n\\\n         }\",)"
+---
+narrow:
+down:
+big:
+signed:
+product:
+quotient:
+remainder:
+counted:
+unbounded:
+    overflow: `x + 1`
+past_the_type:
+    overflow: `x + 7`
+below_zero:
+    overflow: `x - 1`
+least_by_minus_one:
+    overflow: `x / y`
+pointer_sized:
+    overflow: `a + 1`

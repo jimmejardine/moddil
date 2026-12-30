@@ -52,6 +52,9 @@ pub(super) struct Report<'db> {
     /// The checks that cleanup code has a copy of, which is not followed: by their places
     /// and classes.
     unwinding: HashSet<(TextRange, TrapClass)>,
+    /// Where the `requires` a call breaks is written, if in the body's own file: by the
+    /// call's place and the function it runs.
+    clauses: HashMap<(TextRange, u32), TextRange>,
     /// For a `bool` local a call gave that is known to be false: what is known of the
     /// condition the callee gave ([`Summary::result`]).
     told: HashMap<Local, String>,
@@ -184,12 +187,13 @@ pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Dia
         loud: loud(body),
         seen: Vec::new(),
         unwinding: unwinding(body),
+        clauses: HashMap::new(),
         told: HashMap::new(),
     });
     pass.run();
     let report = pass.report.take();
     report
-        .map(|r| reports(&r.seen, &r.unwinding))
+        .map(|r| reports(&r.seen, &r.unwinding, &r.clauses))
         .unwrap_or_default()
 }
 
@@ -215,7 +219,11 @@ fn unwinding(body: &Body) -> HashSet<(TextRange, TrapClass)> {
 /// whichever way control comes to it. Every copy of it a path comes to is refuted, one of
 /// them where it is reported, and cleanup code has none. Where the copies know different
 /// values, the message gives each.
-fn reports(seen: &[Seen], unwinding: &HashSet<(TextRange, TrapClass)>) -> Vec<Diagnostic> {
+fn reports(
+    seen: &[Seen],
+    unwinding: &HashSet<(TextRange, TrapClass)>,
+    clauses: &HashMap<(TextRange, u32), TextRange>,
+) -> Vec<Diagnostic> {
     let mut checks: Vec<(TextRange, TrapClass, u32)> =
         seen.iter().map(|s| (s.range, s.class, s.callee)).collect();
     checks.sort_by_key(|(range, class, callee)| (range.start, range.end, *class as u8, *callee));
@@ -260,7 +268,11 @@ fn reports(seen: &[Seen], unwinding: &HashSet<(TextRange, TrapClass)>) -> Vec<Di
                 .collect::<Vec<_>>()
                 .join("; or "),
         };
-        out.push(Diagnostic::error(Code::E1104, check.0, message));
+        let mut d = Diagnostic::error(Code::E1104, check.0, message);
+        if let Some(&clause) = clauses.get(&(check.0, check.2)) {
+            d = d.with_label(clause, "the clause it breaks");
+        }
+        out.push(d);
     }
     out
 }
@@ -420,8 +432,8 @@ impl<'db> Pass<'_, 'db> {
                     || st.le(&self.terms, b.plus(1), *a)
                     || st.le(&self.terms, len.plus(1), *b)
             }
-            (Cond::Overflows(op, a, b), true) => {
-                let ((a0, a1), (b0, b1)) = (self.range(st, a), self.range(st, b));
+            (Cond::Overflows(op, a, b, all), true) => {
+                let ((a0, a1), (b0, b1)) = (self.range(st, a, *all), self.range(st, b, *all));
                 match op {
                     BinOp::Add => a0 + b0 > MAX || a1 + b1 < MIN,
                     BinOp::Sub => a0 - b1 > MAX || a1 - b0 < MIN,
@@ -711,14 +723,14 @@ impl<'db> Pass<'_, 'db> {
                     }
                 }
             }
-            Cond::Overflows(op, a, b) => {
+            Cond::Overflows(op, a, b, all) => {
                 let sign = match op {
                     BinOp::Add => "+",
                     BinOp::Sub => "-",
                     BinOp::Mul => "*",
                     _ => "/",
                 };
-                let (a, b) = (self.range(st, a), self.range(st, b));
+                let (a, b) = (self.range(st, a, *all), self.range(st, b, *all));
                 match (say(a, MIN), say(b, MIN)) {
                     (Some(x), Some(y)) if a.0 == a.1 && b.0 == b.1 => {
                         format!("`{x} {sign} {y}` is not an `int`")
@@ -875,6 +887,11 @@ impl<'db> Pass<'_, 'db> {
                     clause.written()
                 );
                 self.see(b, (range, TrapClass::Precondition, f), Some((what, known)));
+                // A second label at the clause, where the one file has both.
+                let same_file = self.items.fns[f as usize].src == self.body.src;
+                if let Some(report) = self.report.as_mut().filter(|_| same_file) {
+                    report.clauses.insert((range, f), clause.range);
+                }
                 st.dead = true;
                 may_pass = false;
                 break;

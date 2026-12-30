@@ -20,6 +20,7 @@ given:
     index out of bounds: `a[i]`
 small:
     overflow: `s + 250`
+small_fits:
 returned:
     index out of bounds: `a[i]`
 even:

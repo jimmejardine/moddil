@@ -5,7 +5,6 @@ expression: "checks_left(\"fn below_len(v: &Vec<int>) -> int {\\n\\\n         le
 below_len:
 for_range:
 written:
-    overflow: `i += 1`
 own:
 compared:
 iterated:

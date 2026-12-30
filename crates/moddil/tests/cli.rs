@@ -1845,7 +1845,11 @@ fn explain_prints_an_items_expansion() {
     let out = moddil(&["explain"], &path);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("// add: #[around(plain)]"), "{stdout}");
+    // With the line its attribute is on, counted from 1.
+    assert!(
+        stdout.contains("// add: #[around(plain)] (") && stdout.contains("explain.moddil:2)"),
+        "{stdout}"
+    );
     assert!(stdout.contains("struct __Args_add<P0, P1> {"), "{stdout}");
     assert!(
         stdout.contains("plain(&__INFO_add, add::Args { a, b }, |add::Args { a, b }| { a + b })"),

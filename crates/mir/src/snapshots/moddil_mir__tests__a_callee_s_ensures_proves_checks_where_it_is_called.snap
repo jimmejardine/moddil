@@ -22,4 +22,3 @@ head:
 halved:
     precondition broken: `n >= 0`
     postcondition broken: `result <= old(n)`
-    postcondition broken: `result >= 0`
