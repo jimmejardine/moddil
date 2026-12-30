@@ -479,20 +479,43 @@ one's body checks them all again, where a query a call graph's component would c
 
 **P135. A refined value that breaks its predicate, what is left** (`crates/sema`, `crates/mir`;
 M; [`correctness.md`: Refinement types](correctness.md)). A refined value lent as its base, a
-part of it written, and what a function of its base's trait makes or changes are checked
-(`refine.base.1` to `refine.base.3`); a borrow that could outlive the check is E0322; a trait
-whose functions put a value of the refinement where it could not be asked is not inherited;
-and no isolated scope takes a `refinement broken` or an `invariant broken` trap. Left, before
-the checks pass trusts a refined place by its type:
+part of it written (an element or a slice), and what a function of its base's trait makes or
+changes are checked (`refine.base.1` to `refine.base.3`); a borrow that could outlive the
+check is E0322; a trait whose functions put a value of the refinement where it could not be
+asked, or hand a base's value out, is not inherited; a base holds no shared state
+(`refine.shared.1`); and no isolated scope takes a `refinement broken` or an `invariant
+broken` trap. Left, before the checks pass trusts a refined place by its type:
 - not shown closed: a refinement in an `extern` function's result or a callback's argument
-  (FFI), and a predicate over a base with shared state that changes (none is reachable from
-  a predicate today, which is compile-time code: to keep so);
-- the rules that refuse are wider than they need be: a refined iterator is no `Iterator`, a
-  refined map no `Map` (its `insert` gives an `Option<V>`, a type the trait does not know),
-  and a trait with a function generic in its result is refused whatever its bounds; E0322
-  stays conservative for a call through a trait or with bounded type parameters;
+  (FFI); and a generic refinement whose predicate reads its type parameter through a bound
+  (`type AllAlive<T: Alive> = Vec<T> where self[0].alive();`), made in generic code of that
+  code's own type parameter and reached with a type of shared state (a `Weak<int>`): E1105 is
+  asked where the arguments are types, not for each instance of generic code, as a literal's
+  E1101 is (`refine.generic.1`); a bound like `Owned` would say it in the signature;
+- the rules that refuse are wider than they need be. A refined iterator is no `Iterator`
+  (`fn total(it: impl Iterator<Item = int>)` refuses one, though `for x in it` and `it.next()`
+  run): its `next` gives an associated type, taken for a view of the iterator, which
+  `view.borrow.1` says it is not unless the trait says `from`; it was inherited before P135,
+  and could be again for a base that holds no `&mut` borrow. A refined map is no `Map` (its
+  `insert` gives an `Option<V>`, a type the trait does not know), and a trait with a function
+  generic in its result is refused whatever its bounds. A trait with a function one of whose
+  own bounds names `Self` is refused whole, `where Self: Default` among them, which is sound
+  where the refinement has that trait from its base too. A trait with a const that holds
+  `Self` is refused, where the const's value could be asked the predicate when compiling, as a
+  literal is. A base that holds a `dyn` value, a closure or a raw pointer is refused
+  (E1105) whatever the predicate reads. E0322 stays conservative for a call through a trait
+  or with bounded type parameters;
+- what a refined value cannot be used as, though its base can, all older than P135's checks:
+  a refined `Vec` or array is not iterated by borrow (`for x in &h`: `&Head` is no
+  `IntoIterator`), nor is a `&Head` a `&[int]` (E0201); a refined struct's fields are not
+  read (`g.x` is E0107) nor is it destructured (E0201); `swap(&mut p, &mut z)` is E0201 where `swap(&mut z, &mut p)` is
+  accepted, the type parameter being taken from the first argument; a literal is taken as a
+  refinement in a `Vec` (`let v: Vec<Pos> = [1, 2];`) and not in an array, an `Option` or a
+  `Box` (`[Pos; 2] = [1, 2]`, `Some(3)`, `Box::new(3)`: E0201);
 - no isolated scope takes the two traps wherever they are raised, also for a value made and
-  dropped inside the scope: telling a value that lives outside apart was not tried.
+  dropped inside the scope: telling a value that lives outside apart was not tried;
+- a channel carries only what is `Owned` (`task.channel.4`), so no `Box<dyn Fn()>`, which may
+  borrow a handler: whether a stored closure that borrows none should be `Owned`, or the
+  borrow checker should tie a channel's two ends together, is not decided.
 
 To measure: every `clone` of a type parameter asks `__inherited<T>`, its cost not measured,
 as the interpreter's rows of the benchmarks were not after this work. Small: a closure's call
@@ -551,6 +574,28 @@ while building P141:
 - `Box<T>` has no `Debug` or `Clone`, `int` no `min`, `max` or `abs`, `&str` no
   `strip_suffix`, a slice's `Iter` no `enumerate`; and a reserved word used as a name
   (`from`, `view`, `default`, `unit`) is a syntax error that does not say it is one.
+
+**P144. A struct's invariant that is left broken** (`crates/sema`, `crates/mir`, the runners;
+L; [`correctness.md`](correctness.md); `contract.invariant.1`). A struct with an `invariant`
+is asked it where a literal makes one, a field is written, a `&mut self` method of its own
+returns and a call lent a field returns. A value its invariant does not hold of is left by:
+- a `&mut self` method of its own, or a call lent a field, that is left other than by
+  returning: it fails (`?`), a closure it was given `escape`s through it, its task is
+  cancelled inside it, or another trap is raised in it in an isolated scope, which goes on
+  holding the struct. A refined value is asked on each of these ways out (`refine.base.3`,
+  the cleanup of the call in `crates/mir` `build/`): an invariant is not;
+- a borrow of a field that outlives the check: `let r = &mut v.a; *r = 99;`, a pattern that
+  binds fields through a `&mut` borrow (`match &mut v { Inv { a, b } => … }`, `let Inv { a,
+  b } = &mut v;`), a call lent a field that gives back a view of it (`v.items.iter_mut()`,
+  `as_mut_slice`), and a method of its own that gives a field's borrow to a closure that
+  keeps it. A refined value's are E0322;
+- functions of its own that are not `&mut self` methods: a function of its impl given a
+  `&mut` borrow of one (`Inv::set(&mut v, 99)`), a method that takes `self` by value and
+  gives the changed struct back, and a function of a trait's impl for it that makes one
+  (`Inv::make(99)`): its own code is trusted to keep the invariant, and only a `&mut self`
+  method is asked on return.
+Until these are closed, the checks pass may not take a struct's invariant as a fact by a
+place's type, as it may not a refinement's predicate (P135). Tests for each on every runner.
 
 ## Potential roadmap
 
