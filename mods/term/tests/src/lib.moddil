@@ -1,0 +1,113 @@
+//! The tests of `term`, against the terminal in memory.
+
+use term::{Event, MemTty, Terminal};
+
+/// The events a terminal gives for `tty`'s script, each as it is shown, with a space between.
+pub(mod) fn events_of(tty: &mut MemTty) -> String {
+    let mut term = Terminal::open(tty);
+    let mut out = String::new();
+    loop {
+        match term.event() {
+            Some(event) => {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&event.to_string());
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+/// The events of `bytes` arriving at once.
+pub(mod) fn keys(text: &str) -> String {
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text(text);
+    events_of(&mut tty)
+}
+
+/// The events of `text`'s bytes arriving one at a time.
+pub(mod) fn keys_split(text: &str) -> String {
+    let mut tty = MemTty::new(80, 24);
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        tty.send(&bytes[i..i + 1]);
+    }
+    events_of(&mut tty)
+}
+
+/// What a screen of `width` by `height` shows after `bytes` are written to it, as its lines
+/// without the spaces at their ends: a terminal that knows the cursor's position
+/// (`ESC [ row ; column H`) and clearing the screen (`ESC [ 2 J`), takes every other control
+/// sequence as done, and writes the rest as text, a wide character over two cells.
+pub(mod) fn played(bytes: &[u8], width: int, height: int) -> Vec<String> {
+    let text = term::visible(bytes);
+    let mut cells: Vec<String> = Vec::new();
+    for _ in 0..width * height {
+        cells.push(" ".to_string());
+    }
+    let (mut x, mut y) = (0, 0);
+    let mut rest = text.as_str();
+    loop {
+        // Text up to the next sequence, which `visible` shows as `\e[`.
+        let (plain, more) = match rest.split_once("\\e[") {
+            Some((plain, after)) => (plain, Some(after)),
+            None                 => (rest, None),
+        };
+        for c in plain.chars() {
+            let w = term::char_width(c);
+            if w > 0 && x + w <= width && y < height {
+                cells[y * width + x] = c.to_string();
+                if w == 2 {
+                    cells[y * width + x + 1] = String::new();
+                }
+            }
+            x += w;
+        }
+        let Some(after) = more else {
+            break;
+        };
+        // The sequence: its parameters, up to the letter that ends it.
+        let mut numbers: Vec<int> = [0];
+        let mut end = ' ';
+        let mut used = 0;
+        for c in after.chars() {
+            used += c.len_utf8();
+            let n = c.code();
+            if n >= 48 && n <= 57 {
+                let last = numbers.len() - 1;
+                numbers[last] = numbers[last] * 10 + n - 48;
+            } else if c == ';' {
+                numbers.push(0);
+            } else if n >= 64 {
+                end = c;
+                break;
+            }
+        }
+        if end == 'H' && numbers.len() == 2 {
+            y = numbers[0] - 1;
+            x = numbers[1] - 1;
+        } else if end == 'J' {
+            for cell in &mut cells {
+                *cell = " ".to_string();
+            }
+        }
+        rest = after.bytes_between(used, after.len());
+    }
+    let mut lines = Vec::new();
+    for row in 0..height {
+        let mut line = String::new();
+        let mut kept = 0;
+        for column in 0..width {
+            let cell = &cells[row * width + column];
+            line.push_str(cell);
+            if cell.as_str() != " " {
+                kept = line.len();
+            }
+        }
+        line.cut(kept);
+        lines.push(line);
+    }
+    lines
+}

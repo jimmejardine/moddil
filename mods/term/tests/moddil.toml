@@ -1,0 +1,6 @@
+[mod]
+name = "term_tests"
+edition = "2027"
+
+[dependencies]
+term = { path = ".." }

@@ -1,0 +1,685 @@
+//! What a terminal sends, as events: the bytes of its input decoded into keys with their
+//! modifiers, pasted text, mouse reports and focus changes. A `Decoder` is given the bytes as
+//! they arrive, in whatever pieces, and gives the events they make; what a piece leaves
+//! unfinished (half a character, the start of an escape sequence) waits for the next.
+
+use mod::Size;
+
+/// A key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Key {
+    /// A character, as it was typed: with Ctrl, the letter without it (`Ctrl+c` is `Char('c')`).
+    Char(char),
+    Enter,
+    Tab,
+    Backspace,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    /// A function key: `F(1)` to `F(12)`.
+    F(int),
+}
+
+/// The modifier keys held with a key or a mouse button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mods {
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+}
+
+impl Mods {
+    /// None held.
+    pub const NONE: Mods = Mods { shift: false, alt: false, ctrl: false };
+    pub const SHIFT: Mods = Mods { shift: true, alt: false, ctrl: false };
+    pub const ALT: Mods = Mods { shift: false, alt: true, ctrl: false };
+    pub const CTRL: Mods = Mods { shift: false, alt: false, ctrl: true };
+
+    /// Whether none is held.
+    pub fn is_none(&self) -> bool {
+        !self.shift && !self.alt && !self.ctrl
+    }
+
+    /// The modifiers of an xterm modifier parameter: one more than shift (1), alt (2) and
+    /// ctrl (4) added up.
+    fn from_param(p: int) -> Mods {
+        let bits = if p < 1 { 0 } else { p - 1 };
+        Mods { shift: bits & 1 != 0, alt: bits & 2 != 0, ctrl: bits & 4 != 0 }
+    }
+
+    /// The modifiers of an SGR mouse report's button number.
+    fn from_mouse(b: int) -> Mods {
+        Mods { shift: b & 4 != 0, alt: b & 8 != 0, ctrl: b & 16 != 0 }
+    }
+}
+
+impl Display for Mods {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        if self.ctrl {
+            out.write_str("Ctrl+");
+        }
+        if self.alt {
+            out.write_str("Alt+");
+        }
+        if self.shift {
+            out.write_str("Shift+");
+        }
+    }
+}
+
+/// A key pressed, with the modifiers held.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub mods: Mods,
+}
+
+impl KeyEvent {
+    /// `key` with no modifier.
+    pub fn plain(key: Key) -> KeyEvent {
+        KeyEvent { key, mods: Mods::NONE }
+    }
+
+    /// `key` with `mods`.
+    pub fn new(key: Key, mods: Mods) -> KeyEvent {
+        KeyEvent { key, mods }
+    }
+
+    /// Whether it is `key` with no modifier.
+    pub fn is(&self, key: Key) -> bool {
+        self.key == key && self.mods.is_none()
+    }
+
+    /// Whether it is character `c` with Ctrl alone.
+    pub fn is_ctrl(&self, c: char) -> bool {
+        self.key == Key::Char(c) && self.mods.ctrl && !self.mods.alt && !self.mods.shift
+    }
+
+    /// The character it types: a `Char` with no Ctrl or Alt.
+    pub fn typed(&self) -> Option<char> {
+        match self.key {
+            Key::Char(c) => if self.mods.ctrl || self.mods.alt { None } else { Some(c) },
+            _            => None,
+        }
+    }
+}
+
+/// A key as `Ctrl+Alt+Shift+Name`: a character as itself (`Space` for a space), the others by
+/// their names.
+impl Display for KeyEvent {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        Display::fmt(&self.mods, out);
+        match self.key {
+            Key::Char(' ') => out.write_str("Space"),
+            Key::Char(c)   => out.write_char(c),
+            Key::Enter     => out.write_str("Enter"),
+            Key::Tab       => out.write_str("Tab"),
+            Key::Backspace => out.write_str("Backspace"),
+            Key::Escape    => out.write_str("Escape"),
+            Key::Up        => out.write_str("Up"),
+            Key::Down      => out.write_str("Down"),
+            Key::Left      => out.write_str("Left"),
+            Key::Right     => out.write_str("Right"),
+            Key::Home      => out.write_str("Home"),
+            Key::End       => out.write_str("End"),
+            Key::PageUp    => out.write_str("PageUp"),
+            Key::PageDown  => out.write_str("PageDown"),
+            Key::Insert    => out.write_str("Insert"),
+            Key::Delete    => out.write_str("Delete"),
+            Key::F(n)      => out.write_fmt(fmt"F{n}"),
+        }
+    }
+}
+
+/// A mouse button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+impl Display for Button {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(match self {
+            Button::Left   => "Left",
+            Button::Middle => "Middle",
+            Button::Right  => "Right",
+        });
+    }
+}
+
+/// What the mouse did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MouseKind {
+    Press(Button),
+    Release(Button),
+    /// Moved with a button held.
+    Drag(Button),
+    /// Moved with none held.
+    Move,
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
+}
+
+/// A mouse report: what it did, the cell it was over (from 0, the top left), and the
+/// modifiers held.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mouse {
+    pub kind: MouseKind,
+    pub column: int,
+    pub row: int,
+    pub mods: Mods,
+}
+
+/// Something a terminal reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Key(KeyEvent),
+    Mouse(Mouse),
+    /// Text pasted, where bracketed paste is on.
+    Paste(String),
+    FocusGained,
+    FocusLost,
+    /// The terminal's size changed, to this.
+    Resize(Size),
+    /// The time a read was given passed with nothing arriving (`Terminal::event_within`).
+    Tick,
+}
+
+impl Event {
+    /// A key with no modifier, as an event.
+    pub fn key(key: Key) -> Event {
+        Event::Key(KeyEvent::plain(key))
+    }
+}
+
+/// An event in a line of text: a key as `KeyEvent` shows it, the others by name with what
+/// they carry (`Press(Left)@3,4`, `Paste("text")`, `Resize(80x24)`).
+impl Display for Event {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            Event::Key(k)   => Display::fmt(k, out),
+            Event::Mouse(m) => {
+                Display::fmt(&m.mods, out);
+                match m.kind {
+                    MouseKind::Press(b)   => out.write_fmt(fmt"Press({b})"),
+                    MouseKind::Release(b) => out.write_fmt(fmt"Release({b})"),
+                    MouseKind::Drag(b)    => out.write_fmt(fmt"Drag({b})"),
+                    MouseKind::Move       => out.write_str("Move"),
+                    MouseKind::WheelUp    => out.write_str("WheelUp"),
+                    MouseKind::WheelDown  => out.write_str("WheelDown"),
+                    MouseKind::WheelLeft  => out.write_str("WheelLeft"),
+                    MouseKind::WheelRight => out.write_str("WheelRight"),
+                }
+                out.write_fmt(fmt"@{m.column},{m.row}");
+            }
+            Event::Paste(text) => out.write_fmt(fmt"Paste({text:?})"),
+            Event::FocusGained => out.write_str("FocusGained"),
+            Event::FocusLost   => out.write_str("FocusLost"),
+            Event::Resize(s)   => out.write_fmt(fmt"Resize({s.columns}x{s.rows})"),
+            Event::Tick        => out.write_str("Tick"),
+        }
+    }
+}
+
+/// The most bytes of one paste that are kept, unless a decoder is told otherwise: the rest of
+/// a longer one is left out.
+pub const PASTE_LIMIT: int = 1_048_576;
+
+/// The most bytes of a control sequence's parameters: a longer one is not a sequence.
+const SEQUENCE_LIMIT: int = 64;
+
+const ESC: int = 27;
+
+/// What ends a bracketed paste: `ESC [ 2 0 1 ~`.
+const PASTE_END: [int; 6] = [27, 91, 50, 48, 49, 126];
+
+/// What the front of the bytes is.
+enum Parsed {
+    /// Not yet known: more bytes are needed.
+    More,
+    /// Nothing: so many bytes to leave out.
+    Skip(int),
+    /// An event, made of so many bytes.
+    Got(int, Event),
+    /// The start of a paste, of so many bytes.
+    PasteStart(int),
+}
+
+/// Bytes to events.
+pub struct Decoder {
+    /// The bytes not yet decoded: the front of something unfinished.
+    pending: Vec<u8>,
+    /// Inside a bracketed paste, what has been pasted so far.
+    paste: Option<Vec<u8>>,
+    paste_limit: int,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder { pending: Vec::new(), paste: None, paste_limit: PASTE_LIMIT }
+    }
+
+    /// Sets the most bytes of one paste that are kept (`PASTE_LIMIT` unless set).
+    pub fn set_paste_limit(&mut self, limit: int)
+        requires limit >= 0
+    {
+        self.paste_limit = limit;
+    }
+
+    /// Whether bytes wait that more bytes, or time passing (`flush`), would make an event of:
+    /// an `ESC` that may be the Escape key or the start of a sequence, or part of a character.
+    pub fn is_waiting(&self) -> bool {
+        !self.pending.is_empty() && self.paste.is_none()
+    }
+
+    /// Decodes `bytes`, which arrived after those given before, adding the events they
+    /// complete to `out`.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<Event>) {
+        self.pending.extend_from_slice(bytes);
+        self.decode(false, out);
+    }
+
+    /// Says that time has passed with no more bytes: what waits is taken as it is. An `ESC`
+    /// alone is the Escape key, `ESC` and a character that key with Alt, an unfinished
+    /// sequence is left out, and part of a character is U+FFFD.
+    pub fn flush(&mut self, out: &mut Vec<Event>) {
+        self.decode(true, out);
+    }
+
+    fn decode(&mut self, last: bool, out: &mut Vec<Event>) {
+        let mut at = 0;
+        loop {
+            if self.paste.is_some() {
+                at = self.pasting(at, out);
+                if self.paste.is_some() {
+                    break;
+                }
+            }
+            if at >= self.pending.len() {
+                break;
+            }
+            match parse(&self.pending.as_slice()[at..], last, false) {
+                Parsed::More          => break,
+                Parsed::Skip(n)       => at += n,
+                Parsed::Got(n, event) => {
+                    out.push(event);
+                    at += n;
+                }
+                Parsed::PasteStart(n) => {
+                    at += n;
+                    self.paste = Some(Vec::new());
+                }
+            }
+        }
+        if at >= self.pending.len() {
+            self.pending.clear();
+        } else if at > 0 {
+            self.pending = Vec::from_slice(&self.pending.as_slice()[at..]);
+        }
+    }
+
+    /// Inside a paste: moves the pending bytes from `at` into it, and if its end is among
+    /// them, adds the paste to `out`. Gives where the bytes after the paste start.
+    fn pasting(&mut self, at: int, out: &mut Vec<Event>) -> int {
+        let Some(mut pasted) = replace(&mut self.paste, None) else {
+            return at;
+        };
+        let start = if pasted.len() > 5 { pasted.len() - 5 } else { 0 };
+        let before = pasted.len();
+        pasted.extend_from_slice(&self.pending.as_slice()[at..]);
+        match find_paste_end(pasted.as_slice(), start) {
+            Some(end) => {
+                let kept = if end > self.paste_limit { self.paste_limit } else { end };
+                out.push(Event::Paste(lossy(&pasted.as_slice()[..kept])));
+                at + (end + 6 - before)
+            }
+            None => {
+                // Past the limit, only the last bytes are kept, where the end may have begun.
+                if pasted.len() > self.paste_limit + 5 {
+                    let tail = Vec::from_slice(&pasted.as_slice()[pasted.len() - 5..]);
+                    pasted.truncate(self.paste_limit);
+                    pasted.extend_from_slice(tail.as_slice());
+                }
+                self.paste = Some(pasted);
+                self.pending.len()
+            }
+        }
+    }
+}
+
+/// Where `ESC [ 2 0 1 ~` first is in `bytes`, looking from `from`.
+fn find_paste_end(bytes: &[u8], start: int) -> Option<int> {
+    let mut i = start;
+    while i + 6 <= bytes.len() {
+        let mut k = 0;
+        while k < 6 && byte(bytes, i + k) == PASTE_END[k] {
+            k += 1;
+        }
+        if k == 6 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn byte(bytes: &[u8], i: int) -> int {
+    bytes[i].saturate::<int>()
+}
+
+fn key(n: int, key: Key, mods: Mods) -> Parsed {
+    Parsed::Got(n, Event::Key(KeyEvent { key, mods }))
+}
+
+/// The front of `buf`, which is not empty. `last` says no more bytes are coming for now;
+/// `nested` that an `ESC` came before it, so another is not looked into.
+fn parse(buf: &[u8], last: bool, nested: bool) -> Parsed {
+    if byte(buf, 0) != ESC {
+        return parse_plain(buf, last);
+    }
+    if buf.len() == 1 || nested {
+        return if last || nested { key(1, Key::Escape, Mods::NONE) } else { Parsed::More };
+    }
+    match byte(buf, 1) {
+        // `[`: a control sequence.
+        91 => parse_csi(buf, last),
+        // `O`: a single shift.
+        79 => parse_ss3(buf, last),
+        // `ESC` again: Alt with what follows.
+        27 => match parse(&buf[1..], last, buf.len() > 2 && byte(buf, 2) == ESC) {
+            Parsed::Got(n, Event::Key(k)) => key(n + 1, k.key, Mods { shift: k.mods.shift, alt: true, ctrl: k.mods.ctrl }),
+            Parsed::More                  => Parsed::More,
+            Parsed::Skip(n)               => Parsed::Skip(n + 1),
+            _                             => key(1, Key::Escape, Mods::NONE),
+        },
+        _ => match parse_plain(&buf[1..], last) {
+            Parsed::Got(n, Event::Key(k)) => key(n + 1, k.key, Mods { shift: k.mods.shift, alt: true, ctrl: k.mods.ctrl }),
+            Parsed::More                  => Parsed::More,
+            _                             => key(1, Key::Escape, Mods::NONE),
+        },
+    }
+}
+
+/// A control byte or a character at the front of `buf`.
+fn parse_plain(buf: &[u8], last: bool) -> Parsed {
+    let b = byte(buf, 0);
+    match b {
+        13       => key(1, Key::Enter, Mods::NONE),
+        9        => key(1, Key::Tab, Mods::NONE),
+        127      => key(1, Key::Backspace, Mods::NONE),
+        27       => key(1, Key::Escape, Mods::NONE),
+        0        => key(1, Key::Char(' '), Mods::CTRL),
+        1..=26   => key(1, Key::Char(char::from_code(b + 96) ?! "a letter"), Mods::CTRL),
+        28..=31  => key(1, Key::Char(char::from_code(b + 64) ?! "an ASCII character"), Mods::CTRL),
+        32..=126 => key(1, Key::Char(char::from_code(b) ?! "an ASCII character"), Mods::NONE),
+        _        => {
+            let need = utf8_len(buf, 0);
+            if need == 0 {
+                key(1, Key::Char('\u{FFFD}'), Mods::NONE)
+            } else if need > buf.len() {
+                if last { key(buf.len(), Key::Char('\u{FFFD}'), Mods::NONE) } else { Parsed::More }
+            } else {
+                match char_of(&buf[..need]) {
+                    Some(c) => key(need, Key::Char(c), Mods::NONE),
+                    None    => key(1, Key::Char('\u{FFFD}'), Mods::NONE),
+                }
+            }
+        }
+    }
+}
+
+/// How many bytes the character whose first byte is at `at` has, by that byte, or 0 if it
+/// starts none, or one of the bytes after it that are there continues none.
+fn utf8_len(buf: &[u8], at: int) -> int {
+    let b = byte(buf, at);
+    let need = if b < 128 { 1 } else if b >= 194 && b <= 223 { 2 } else if b >= 224 && b <= 239 { 3 } else if b >= 240 && b <= 244 { 4 } else { 0 };
+    let mut k = 1;
+    while k < need && at + k < buf.len() {
+        let c = byte(buf, at + k);
+        if c < 128 || c > 191 {
+            return 0;
+        }
+        k += 1;
+    }
+    need
+}
+
+/// The one character `bytes` are, if they are one in UTF-8.
+fn char_of(bytes: &[u8]) -> Option<char> {
+    let text = try { str::from_utf8(bytes)? } catch {
+        _ => return None,
+    };
+    text.chars().next()
+}
+
+/// `bytes` as text, U+FFFD standing for each byte that is not UTF-8.
+pub(mod) fn lossy(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let need = utf8_len(bytes, at);
+        let c = if need == 0 || at + need > bytes.len() { None } else { char_of(&bytes[at..at + need]) };
+        match c {
+            Some(c) => {
+                out.push(c);
+                at += need;
+            }
+            None => {
+                out.push('\u{FFFD}');
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The numbers of a control sequence's parameters, `buf` from `from` to `to`: digits with `;`
+/// between. A number left out is 0, and what follows a `:` in one is left out.
+fn params(buf: &[u8], start: int, to: int) -> Vec<int> {
+    let mut out = Vec::new();
+    let mut n = 0;
+    let mut sub = false;
+    let mut i = start;
+    while i < to {
+        let b = byte(buf, i);
+        if b == 59 {
+            out.push(n);
+            n = 0;
+            sub = false;
+        } else if b == 58 {
+            sub = true;
+        } else if b >= 48 && b <= 57 && !sub && n < 100_000_000 {
+            n = n * 10 + (b - 48);
+        }
+        i += 1;
+    }
+    out.push(n);
+    out
+}
+
+/// Parameter `i` of `ps`, or `or` if it is not there or is 0.
+fn param(ps: &Vec<int>, i: int, or: int) -> int {
+    if i < ps.len() && ps[i] != 0 { ps[i] } else { or }
+}
+
+/// `ESC [` and what follows: a control sequence.
+fn parse_csi(buf: &[u8], last: bool) -> Parsed {
+    let mut i = 2;
+    while i < buf.len() && byte(buf, i) >= 48 && byte(buf, i) <= 63 {
+        i += 1;
+    }
+    let params_end = i;
+    while i < buf.len() && byte(buf, i) >= 32 && byte(buf, i) <= 47 {
+        i += 1;
+    }
+    if i >= buf.len() {
+        if i - 2 > SEQUENCE_LIMIT {
+            return Parsed::Skip(i);
+        }
+        if !last {
+            return Parsed::More;
+        }
+        // Alt with `[`, if that is all there is; else a sequence cut short.
+        return if buf.len() == 2 { key(2, Key::Char('['), Mods::ALT) } else { Parsed::Skip(buf.len()) };
+    }
+    let end = byte(buf, i);
+    if end < 64 || end > 126 {
+        return Parsed::Skip(i);
+    }
+    let n = i + 1;
+    if i - 2 > SEQUENCE_LIMIT {
+        return Parsed::Skip(n);
+    }
+    // The Linux console's F1 to F5: `ESC [ [ A` to `E`.
+    if end == 91 && i == 2 {
+        if buf.len() <= n {
+            return if last { Parsed::Skip(n) } else { Parsed::More };
+        }
+        let f = byte(buf, n) - 64;
+        return if f >= 1 && f <= 5 { key(n + 1, Key::F(f), Mods::NONE) } else { Parsed::Skip(n) };
+    }
+    let first = if params_end > 2 { byte(buf, 2) } else { 0 };
+    // `<`: a mouse report.
+    if first == 60 {
+        return if params_end == i && (end == 77 || end == 109) { mouse(params(buf, 3, params_end), end == 77, n) } else { Parsed::Skip(n) };
+    }
+    // Another private marker, or intermediate bytes: a report that is no key.
+    if first >= 61 || params_end != i {
+        return Parsed::Skip(n);
+    }
+    let ps = params(buf, 2, params_end);
+    let mods = Mods::from_param(param(&ps, 1, 1));
+    let bare = params_end == 2;
+    // A key named by its last byte has no first parameter but 1, and a modifier is at most 16:
+    // anything else is a report (the cursor's position ends in `R`, as F3 does).
+    if end < 126 && end != 117 && (param(&ps, 0, 1) != 1 || param(&ps, 1, 1) > 16 || ps.len() > 2) {
+        return Parsed::Skip(n);
+    }
+    match end {
+        65  => key(n, Key::Up, mods),
+        66  => key(n, Key::Down, mods),
+        67  => key(n, Key::Right, mods),
+        68  => key(n, Key::Left, mods),
+        72  => key(n, Key::Home, mods),
+        70  => key(n, Key::End, mods),
+        80  => key(n, Key::F(1), mods),
+        81  => key(n, Key::F(2), mods),
+        82  => key(n, Key::F(3), mods),
+        83  => key(n, Key::F(4), mods),
+        90  => key(n, Key::Tab, Mods { shift: true, alt: mods.alt, ctrl: mods.ctrl }),
+        73  => if bare { Parsed::Got(n, Event::FocusGained) } else { Parsed::Skip(n) },
+        79  => if bare { Parsed::Got(n, Event::FocusLost) } else { Parsed::Skip(n) },
+        117 => coded(n, param(&ps, 0, 0), mods),
+        126 => match param(&ps, 0, 0) {
+            1 | 7   => key(n, Key::Home, mods),
+            2       => key(n, Key::Insert, mods),
+            3       => key(n, Key::Delete, mods),
+            4 | 8   => key(n, Key::End, mods),
+            5       => key(n, Key::PageUp, mods),
+            6       => key(n, Key::PageDown, mods),
+            11..=15 => key(n, Key::F(ps[0] - 10), mods),
+            17..=21 => key(n, Key::F(ps[0] - 11), mods),
+            23 | 24 => key(n, Key::F(ps[0] - 12), mods),
+            // xterm's `modifyOtherKeys`: `ESC [ 27 ; modifiers ; code ~`.
+            27  => coded(n, param(&ps, 2, 0), mods),
+            200 => Parsed::PasteStart(n),
+            _   => Parsed::Skip(n),
+        },
+        _ => Parsed::Skip(n),
+    }
+}
+
+/// A key given by its character's code, as `ESC [ code ; modifiers u` gives it.
+fn coded(n: int, code: int, mods: Mods) -> Parsed {
+    match code {
+        13      => key(n, Key::Enter, mods),
+        9       => key(n, Key::Tab, mods),
+        27      => key(n, Key::Escape, mods),
+        8 | 127 => key(n, Key::Backspace, mods),
+        // The private-use codes are keys with no character.
+        57344..=63743 => Parsed::Skip(n),
+        _             => match char::from_code(code) {
+            Some(c) => if code >= 32 { key(n, Key::Char(c), mods) } else { Parsed::Skip(n) },
+            None    => Parsed::Skip(n),
+        },
+    }
+}
+
+/// An SGR mouse report: `ESC [ < button ; column ; row M`, or `m` for a release.
+fn mouse(ps: Vec<int>, pressed: bool, n: int) -> Parsed {
+    if ps.len() != 3 {
+        return Parsed::Skip(n);
+    }
+    let b = ps[0];
+    let button = match b & 3 {
+        0 => Some(Button::Left),
+        1 => Some(Button::Middle),
+        2 => Some(Button::Right),
+        _ => None,
+    };
+    let kind = if b & 64 != 0 {
+        match b & 3 {
+            0 => MouseKind::WheelUp,
+            1 => MouseKind::WheelDown,
+            2 => MouseKind::WheelLeft,
+            _ => MouseKind::WheelRight,
+        }
+    } else if b & 32 != 0 {
+        match button {
+            Some(button) => MouseKind::Drag(button),
+            None         => MouseKind::Move,
+        }
+    } else {
+        match button {
+            Some(button) => if pressed { MouseKind::Press(button) } else { MouseKind::Release(button) },
+            None         => return Parsed::Skip(n),
+        }
+    };
+    let column = if ps[1] < 1 { 0 } else { ps[1] - 1 };
+    let row = if ps[2] < 1 { 0 } else { ps[2] - 1 };
+    Parsed::Got(n, Event::Mouse(Mouse { kind, column, row, mods: Mods::from_mouse(b) }))
+}
+
+/// `ESC O` and what follows: a single shift, as the keypad's keys and F1 to F4 are sent.
+fn parse_ss3(buf: &[u8], last: bool) -> Parsed {
+    let mut i = 2;
+    while i < buf.len() && i < 8 && (byte(buf, i) == 59 || (byte(buf, i) >= 48 && byte(buf, i) <= 57)) {
+        i += 1;
+    }
+    if i >= buf.len() {
+        if !last {
+            return Parsed::More;
+        }
+        return if buf.len() == 2 { key(2, Key::Char('O'), Mods::ALT) } else { Parsed::Skip(buf.len()) };
+    }
+    let ps = params(buf, 2, i);
+    // `ESC O 5 P` and `ESC O 1 ; 5 P` both say Ctrl.
+    let mods = Mods::from_param(if ps.len() > 1 { param(&ps, 1, 1) } else { param(&ps, 0, 1) });
+    let n = i + 1;
+    match byte(buf, i) {
+        65 => key(n, Key::Up, mods),
+        66 => key(n, Key::Down, mods),
+        67 => key(n, Key::Right, mods),
+        68 => key(n, Key::Left, mods),
+        72 => key(n, Key::Home, mods),
+        70 => key(n, Key::End, mods),
+        77 => key(n, Key::Enter, mods),
+        80 => key(n, Key::F(1), mods),
+        81 => key(n, Key::F(2), mods),
+        82 => key(n, Key::F(3), mods),
+        83 => key(n, Key::F(4), mods),
+        _  => Parsed::Skip(i),
+    }
+}

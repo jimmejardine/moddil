@@ -9,6 +9,7 @@ alloc = { path = "../alloc" }
 collections = { path = "../collections" }
 compress = { path = "../compress" }
 image = { path = "../image" }
+term = { path = "../term" }
 sync = { path = "../sync" }
 rand = { path = "../rand" }
 serde = { path = "../serde" }

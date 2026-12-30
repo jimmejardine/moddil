@@ -1,0 +1,1170 @@
+//! A text UI, declarative: the program's `view` is a function from its state to a tree of
+//! `Element`s, which a `Ui` lays out and draws into a `Buffer`; an event changes the state,
+//! the view is made again, and the terminal is sent the difference (`Terminal::draw`). `run`
+//! is that loop.
+//!
+//! An element is made by one of `Element`'s functions (`text`, `list`, `table`, `input`,
+//! `progress`, `tabs`, `scroll`, `row`, `column`, `spacer`) and shaped by its methods: its
+//! length in its row or column (`fixed`, `percent`, `flex`; its content's unless one is
+//! said), a border with a title, padding, a style. One given an `id` can have the focus, which
+//! Tab and Shift+Tab move.
+//!
+//! What a widget shows is the program's state: `InputState` is a text input's text and
+//! cursor, `ListState` a list's selection, each changed by the keys given to its `handle`.
+//! Where a list or a scroll view is scrolled to is the `Ui`'s to keep, by the element's id.
+
+use mod::buffer::{Buffer, Rect};
+use mod::key::{Button, Event, Key, MouseKind};
+use mod::style::Style;
+use mod::width::{cells_of, text_width};
+use mod::{Terminal, Tty};
+use text::Graphemes;
+
+/// How long an element is in its row (its width) or its column (its height).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Len {
+    /// As long as its content: a text's lines or its longest line, one row for an input, a
+    /// progress bar or tabs. An element whose content has no length of its own (a list, a
+    /// table, a scroll view, a spacer, and what holds one) is `Flex(1)`.
+    Auto,
+    /// So many cells.
+    Fixed(int),
+    /// So many hundredths of the row or column.
+    Percent(int),
+    /// A share of what the others leave: in proportion to the number, among the flexible.
+    Flex(int),
+}
+
+/// Where a text's lines go in its width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// The line around an element.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Border {
+    None,
+    Plain,
+    Rounded,
+    Double,
+    Thick,
+    /// `+`, `-` and `|`.
+    Ascii,
+}
+
+impl Border {
+    /// Its characters: the corners (top left, top right, bottom left, bottom right), then
+    /// the horizontal and the vertical line.
+    fn chars(&self) -> [&str; 6] {
+        match self {
+            Border::None | Border::Plain => ["┌", "┐", "└", "┘", "─", "│"],
+            Border::Rounded              => ["╭", "╮", "╰", "╯", "─", "│"],
+            Border::Double               => ["╔", "╗", "╚", "╝", "═", "║"],
+            Border::Thick                => ["┏", "┓", "┗", "┛", "━", "┃"],
+            Border::Ascii                => ["+", "+", "+", "+", "-", "|"],
+        }
+    }
+}
+
+/// What an element is: made by `Element`'s functions.
+#[derive(Debug, Clone)]
+pub enum Kind {
+    Empty,
+    Text { text: String, align: Align, wrap: bool },
+    List { items: Vec<String>, selected: int },
+    Table { header: Vec<String>, rows: Vec<Vec<String>>, widths: Vec<Len>, selected: int },
+    Input { text: String, cursor: int, placeholder: String },
+    Progress { done: int, total: int, label: bool },
+    Tabs { titles: Vec<String>, selected: int },
+    /// A scroll view, of one element.
+    Scroll(Vec<Element>),
+    Row(Vec<Element>, int),
+    Column(Vec<Element>, int),
+}
+
+/// A part of a screen: a widget, or a row or column of elements.
+#[derive(Debug, Clone)]
+pub struct Element {
+    kind: Kind,
+    len: Len,
+    border: Border,
+    title: String,
+    pad_x: int,
+    pad_y: int,
+    style: Style,
+    id: String,
+}
+
+impl Element {
+    fn of(kind: Kind, len: Len) -> Element {
+        Element { kind, len, border: Border::None, title: String::new(), pad_x: 0, pad_y: 0, style: Style::PLAIN, id: String::new() }
+    }
+
+    /// Nothing: room between the others, as much as they leave (`Flex(1)`).
+    pub fn spacer() -> Element {
+        Element::of(Kind::Empty, Len::Flex(1))
+    }
+
+    /// `text`, a line for each of its lines, cut where its area ends. `wrap` breaks its
+    /// lines between words instead, and `align` says where they go.
+    pub fn text(text: &str) -> Element {
+        Element::of(Kind::Text { text: text.to_string(), align: Align::Left, wrap: false }, Len::Auto)
+    }
+
+    /// `items`, a row each, the one at `selected` shown reversed. It scrolls to keep the
+    /// selection in view; given an `id`, it stays scrolled where it was from frame to frame.
+    pub fn list(items: Vec<String>, selected: Option<int>) -> Element {
+        Element::of(Kind::List { items, selected: selected.unwrap_or(-1) }, Len::Auto)
+    }
+
+    /// A table: `header` in bold (no row, if it is empty), then `rows`, the one at
+    /// `selected` shown reversed, scrolling as a list does. Each column is as wide as its
+    /// widest cell unless `widths` says otherwise, with a space between two.
+    pub fn table(header: Vec<String>, rows: Vec<Vec<String>>, selected: Option<int>) -> Element {
+        Element::of(Kind::Table { header, rows, widths: Vec::new(), selected: selected.unwrap_or(-1) }, Len::Auto)
+    }
+
+    /// A line of text being edited: `state`'s text, scrolled sideways to keep its cursor in
+    /// view. With the focus, the terminal's cursor is shown at it.
+    pub fn input(state: &InputState) -> Element {
+        Element::of(Kind::Input { text: state.text.clone(), cursor: state.cursor, placeholder: String::new() }, Len::Auto)
+    }
+
+    /// A bar filled as far as `done` is of `total`.
+    pub fn progress(done: int, total: int) -> Element {
+        Element::of(Kind::Progress { done, total, label: false }, Len::Auto)
+    }
+
+    /// `titles` in a row, the one at `selected` shown reversed.
+    pub fn tabs(titles: Vec<String>, selected: int) -> Element {
+        Element::of(Kind::Tabs { titles, selected }, Len::Auto)
+    }
+
+    /// `child` at its content's height, seen through an area that may be shorter, scrolled
+    /// to where the `Ui` keeps for `id` (`Ui::scroll_by`, `Ui::scroll_to`).
+    pub fn scroll(id: &str, child: Element) -> Element {
+        let mut e = Element::of(Kind::Scroll([child]), Len::Auto);
+        e.id = id.to_string();
+        e
+    }
+
+    /// `children` side by side.
+    pub fn row(children: Vec<Element>) -> Element {
+        Element::of(Kind::Row(children, 0), Len::Auto)
+    }
+
+    /// `children` one under another.
+    pub fn column(children: Vec<Element>) -> Element {
+        Element::of(Kind::Column(children, 0), Len::Auto)
+    }
+
+    /// It, as long as `len` says in its row or column.
+    pub fn len(self, len: Len) -> Element {
+        let mut e = self;
+        e.len = len;
+        e
+    }
+
+    /// It, `n` cells long.
+    pub fn fixed(self, n: int) -> Element {
+        self.len(Len::Fixed(n))
+    }
+
+    /// It, `n` hundredths of its row or column long.
+    pub fn percent(self, n: int) -> Element {
+        self.len(Len::Percent(n))
+    }
+
+    /// It, taking `n` shares of what the others leave.
+    pub fn flex(self, n: int) -> Element {
+        self.len(Len::Flex(n))
+    }
+
+    /// It with a line around it; bold, when it has the focus.
+    pub fn border(self, border: Border) -> Element {
+        let mut e = self;
+        e.border = border;
+        e
+    }
+
+    /// It with `title` in the top of its border.
+    pub fn title(self, title: &str) -> Element {
+        let mut e = self;
+        e.title = title.to_string();
+        e
+    }
+
+    /// It with `x` empty columns at each side and `y` empty rows above and below, inside its
+    /// border.
+    pub fn padding(self, x: int, y: int) -> Element {
+        let mut e = self;
+        e.pad_x = if x < 0 { 0 } else { x };
+        e.pad_y = if y < 0 { 0 } else { y };
+        e
+    }
+
+    /// It in `style`: its text, its border and the cells it leaves empty.
+    pub fn style(self, style: Style) -> Element {
+        let mut e = self;
+        e.style = style;
+        e
+    }
+
+    /// It named `id`, so that it can have the focus (`Ui::focus`), and, for a list or a
+    /// table, so that where it is scrolled to is kept.
+    pub fn id(self, id: &str) -> Element {
+        let mut e = self;
+        e.id = id.to_string();
+        e
+    }
+
+    /// A text, with its lines where `align` says.
+    pub fn align(self, align: Align) -> Element {
+        let mut e = self;
+        if let Kind::Text { align: a, .. } = &mut e.kind {
+            *a = align;
+        }
+        e
+    }
+
+    /// A text, with its lines broken between words where its width ends (a word longer than
+    /// the width, inside it).
+    pub fn wrap(self) -> Element {
+        let mut e = self;
+        if let Kind::Text { wrap, .. } = &mut e.kind {
+            *wrap = true;
+        }
+        e
+    }
+
+    /// A row or a column, with `n` empty cells between each two of its children.
+    pub fn gap(self, n: int) -> Element {
+        let mut e = self;
+        match &mut e.kind {
+            Kind::Row(_, gap) | Kind::Column(_, gap) => *gap = if n < 0 { 0 } else { n },
+            _                                        => {}
+        }
+        e
+    }
+
+    /// A table, with its columns as wide as `widths` say, in order (`Auto`, a column's
+    /// widest cell, for those it does not reach).
+    pub fn widths(self, widths: Vec<Len>) -> Element {
+        let mut e = self;
+        if let Kind::Table { widths: w, .. } = &mut e.kind {
+            *w = widths;
+        }
+        e
+    }
+
+    /// An input, showing `text` dimmed while it is empty.
+    pub fn placeholder(self, text: &str) -> Element {
+        let mut e = self;
+        if let Kind::Input { placeholder, .. } = &mut e.kind {
+            *placeholder = text.to_string();
+        }
+        e
+    }
+
+    /// A progress bar, with how far it is as a percentage after it.
+    pub fn label(self) -> Element {
+        let mut e = self;
+        if let Kind::Progress { label, .. } = &mut e.kind {
+            *label = true;
+        }
+        e
+    }
+
+    /// Whether it can have the focus: it has an id, and is not a scroll view, whose id only
+    /// names where it is scrolled to.
+    fn focusable(&self) -> bool {
+        if self.id.is_empty() {
+            return false;
+        }
+        match &self.kind {
+            Kind::Scroll(_) => false,
+            _               => true,
+        }
+    }
+
+    /// The cells its border and padding take along one axis.
+    fn frame(&self, vertical: bool) -> int {
+        let line = if self.border == Border::None { 0 } else { 2 };
+        line + 2 * (if vertical { self.pad_y } else { self.pad_x })
+    }
+
+    /// How long its content makes it along one axis, its border and padding with it, given
+    /// `cross` cells along the other; `None` if its content has no length of its own.
+    fn measure(&self, vertical: bool, cross: int) -> Option<int> {
+        let inner_cross = max(0, cross - self.frame(!vertical));
+        let content = match &self.kind {
+            Kind::Empty | Kind::List { .. } | Kind::Table { .. } | Kind::Scroll(_) => return None,
+            Kind::Text { text, wrap, .. }                                          => {
+                if vertical {
+                    lines_of(text, inner_cross, *wrap).len()
+                } else {
+                    let mut widest = 0;
+                    for line in lines_of(text, 0, false) {
+                        widest = max(widest, text_width(&line));
+                    }
+                    widest
+                }
+            }
+            Kind::Input { .. } | Kind::Progress { .. } | Kind::Tabs { .. } => {
+                if vertical {
+                    1
+                } else {
+                    return None;
+                }
+            }
+            Kind::Row(children, gap)    => measure_children(children, *gap, false, vertical, inner_cross)?,
+            Kind::Column(children, gap) => measure_children(children, *gap, true, vertical, inner_cross)?,
+        };
+        Some(content + self.frame(vertical))
+    }
+}
+
+fn max(a: int, b: int) -> int {
+    if a > b { a } else { b }
+}
+
+fn min(a: int, b: int) -> int {
+    if a < b { a } else { b }
+}
+
+/// How long the children of a row (or a column, if `stacked`) make it along one axis, given
+/// `cross` cells along the other; `None` if one of them is flexible there.
+fn measure_children(children: &Vec<Element>, gap: int, stacked: bool, vertical: bool, cross: int) -> Option<int> {
+    if stacked == vertical {
+        // Along its own axis: its children's lengths together.
+        let mut total = if children.is_empty() { 0 } else { gap * (children.len() - 1) };
+        for child in children {
+            total += match child.len {
+                Len::Fixed(n) => max(0, n),
+                Len::Auto     => child.measure(vertical, cross)?,
+                _             => return None,
+            };
+        }
+        Some(total)
+    } else {
+        // Across it: its longest child, each as long as the layout makes it along the axis.
+        let sizes = split(children, gap, stacked, cross, 0);
+        let mut longest = 0;
+        for i in 0..children.len() {
+            longest = max(longest, children[i].measure(vertical, sizes[i])?);
+        }
+        Some(longest)
+    }
+}
+
+/// The lengths of the children of a row (or a column, if `stacked`) of `total` cells, with
+/// `cross` cells along the other axis: the fixed, the percentages and the contents' first,
+/// each no more than is left; then what is left shared among the flexible.
+fn split(children: &Vec<Element>, gap: int, stacked: bool, total: int, cross: int) -> Vec<int> {
+    let n = children.len();
+    let mut sizes: Vec<int> = Vec::filled(0, n);
+    let mut weights: Vec<int> = Vec::filled(0, n);
+    let mut left = max(0, total - if n > 1 { gap * (n - 1) } else { 0 });
+    let mut shares = 0;
+    for i in 0..n {
+        let want = match children[i].len {
+            Len::Fixed(n)   => Some(n),
+            Len::Percent(p) => Some(total * max(0, min(p, 100)) / 100),
+            Len::Auto       => children[i].measure(stacked, cross),
+            Len::Flex(_)    => None,
+        };
+        match want {
+            Some(want) => {
+                sizes[i] = max(0, min(want, left));
+                left -= sizes[i];
+            }
+            None => {
+                weights[i] = match children[i].len {
+                    Len::Flex(w) => max(0, w),
+                    _            => 1,
+                };
+                shares += weights[i];
+            }
+        }
+    }
+    if shares > 0 {
+        let mut given = 0;
+        for i in 0..n {
+            sizes[i] += left * weights[i] / shares;
+            given += left * weights[i] / shares;
+        }
+        // The cells the division left over go to the first flexible ones, one each.
+        let mut i = 0;
+        while given < left && i < n {
+            if weights[i] > 0 {
+                sizes[i] += 1;
+                given += 1;
+            }
+            i += 1;
+        }
+    }
+    sizes
+}
+
+/// The lines `text` is drawn as: its own, and with `wrap`, each broken between words so that
+/// none is wider than `width`, a word wider than that inside it.
+fn lines_of(text: &str, width: int, wrap: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    loop {
+        let (line, more) = match rest.split_once("\n") {
+            Some((line, after)) => (line, Some(after)),
+            None                => (rest, None),
+        };
+        if wrap && width > 0 {
+            wrap_line(line, width, &mut out);
+        } else {
+            out.push(line.to_string());
+        }
+        match more {
+            Some(after) => rest = after,
+            None        => break,
+        }
+    }
+    out
+}
+
+/// Adds `line`, broken so that no part is wider than `width`, to `out`.
+fn wrap_line(line: &str, width: int, out: &mut Vec<String>) {
+    let mut cur = String::new();
+    let mut cur_width = 0;
+    let mut broken = false;
+    // The last space of `cur`: where it is, in bytes, and how wide `cur` is before it.
+    let mut space_at = -1;
+    let mut space_width = 0;
+    for (g, w) in cells_of(line) {
+        let is_space = g.as_str() == " ";
+        if cur_width + w > width && !cur.is_empty() {
+            broken = true;
+            if is_space {
+                out.push(replace(&mut cur, String::new()));
+                cur_width = 0;
+                space_at = -1;
+                continue;
+            }
+            if space_at >= 0 {
+                let tail = cur.as_str().bytes_between(space_at + 1, cur.len()).to_string();
+                cur.cut(space_at);
+                out.push(replace(&mut cur, tail));
+                cur_width -= space_width + 1;
+                space_at = -1;
+            }
+            if cur_width + w > width && !cur.is_empty() {
+                out.push(replace(&mut cur, String::new()));
+                cur_width = 0;
+            }
+        }
+        if is_space {
+            // A line does not start with the space it was broken at.
+            if cur.is_empty() && broken {
+                continue;
+            }
+            space_at = cur.len();
+            space_width = cur_width;
+        }
+        cur.push_str(&g);
+        cur_width += w;
+    }
+    out.push(cur);
+}
+
+/// A text input's state: its text, and where its cursor is, counted in graphemes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputState {
+    text: String,
+    cursor: int,
+}
+
+impl InputState {
+    /// Empty.
+    pub fn new() -> InputState {
+        InputState { text: String::new(), cursor: 0 }
+    }
+
+    /// Holding `text`, the cursor after it.
+    pub fn with_text(text: &str) -> InputState {
+        InputState { text: text.to_string(), cursor: text.grapheme_count() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// How many graphemes are before the cursor.
+    pub fn cursor(&self) -> int {
+        self.cursor
+    }
+
+    /// Replaces its text, the cursor after it.
+    pub fn set_text(&mut self, text: &str) {
+        self.text = text.to_string();
+        self.cursor = text.grapheme_count();
+    }
+
+    /// Empties it.
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+    }
+
+    /// Puts `text` in at the cursor, which is after it then.
+    pub fn insert(&mut self, text: &str) {
+        let parts = self.text.as_str().graphemes();
+        let at = max(0, min(self.cursor, parts.len()));
+        let mut before = join(&parts, 0, at);
+        before.push_str(text);
+        self.cursor = before.as_str().grapheme_count();
+        before.push_str(&join(&parts, at, parts.len()));
+        self.text = before;
+    }
+
+    /// Takes out the graphemes from `a` up to `b`, and puts the cursor at `a`.
+    fn remove(&mut self, a: int, b: int) {
+        let parts = self.text.as_str().graphemes();
+        let a = max(0, min(a, parts.len()));
+        let b = max(a, min(b, parts.len()));
+        let mut text = join(&parts, 0, a);
+        text.push_str(&join(&parts, b, parts.len()));
+        self.text = text;
+        self.cursor = a;
+    }
+
+    /// Where the word before the cursor starts: past the spaces before the cursor, then
+    /// back to the space before those.
+    fn word_before(&self) -> int {
+        let parts = self.text.as_str().graphemes();
+        let mut i = max(0, min(self.cursor, parts.len()));
+        while i > 0 && parts[i - 1].as_str() == " " {
+            i -= 1;
+        }
+        while i > 0 && parts[i - 1].as_str() != " " {
+            i -= 1;
+        }
+        i
+    }
+
+    /// Where the word after the cursor ends.
+    fn word_after(&self) -> int {
+        let parts = self.text.as_str().graphemes();
+        let mut i = max(0, min(self.cursor, parts.len()));
+        while i < parts.len() && parts[i].as_str() == " " {
+            i += 1;
+        }
+        while i < parts.len() && parts[i].as_str() != " " {
+            i += 1;
+        }
+        i
+    }
+
+    /// Does what `event` says to a line of text, and says whether it was one of its keys:
+    /// a character typed or text pasted (its line breaks as spaces) goes in at the cursor;
+    /// Backspace and Delete take out the grapheme before and after it; Left, Right, Home and
+    /// End (Ctrl+A, Ctrl+E) move it, with Ctrl or Alt Left and Right a word (Alt+B, Alt+F);
+    /// Ctrl+W and Alt+Backspace take out the word before it, Ctrl+U all before it, Ctrl+K
+    /// all after.
+    pub fn handle(&mut self, event: &Event) -> bool {
+        let count = self.text.as_str().grapheme_count();
+        let key = match event {
+            Event::Key(key)    => *key,
+            Event::Paste(text) => {
+                let mut line = String::new();
+                for c in text.chars() {
+                    if c.code() >= 32 && c.code() != 127 {
+                        line.push(c);
+                    } else if c == '\n' || c == '\t' {
+                        line.push(' ');
+                    }
+                }
+                self.insert(&line);
+                return true;
+            }
+            _ => return false,
+        };
+        if let Some(c) = key.typed() {
+            self.insert(&c.to_string());
+            return true;
+        }
+        let word = key.mods.ctrl || key.mods.alt;
+        let at = self.cursor;
+        match key.key {
+            Key::Backspace => {
+                if word {
+                    let from_word = self.word_before();
+                    self.remove(from_word, at);
+                } else if at > 0 {
+                    self.remove(at - 1, at);
+                }
+            }
+            Key::Delete => {
+                let to = if word { self.word_after() } else { at + 1 };
+                self.remove(at, to);
+            }
+            Key::Left    => self.cursor = if word { self.word_before() } else { max(0, at - 1) },
+            Key::Right   => self.cursor = if word { self.word_after() } else { min(count, at + 1) },
+            Key::Home    => self.cursor = 0,
+            Key::End     => self.cursor = count,
+            Key::Char(c) => {
+                if key.mods.ctrl && !key.mods.alt {
+                    match c {
+                        'a' => self.cursor = 0,
+                        'e' => self.cursor = count,
+                        'u' => self.remove(0, at),
+                        'k' => self.remove(at, count),
+                        'w' => {
+                            let from_word = self.word_before();
+                            self.remove(from_word, at);
+                        }
+                        _ => return false,
+                    }
+                } else if key.mods.alt && !key.mods.ctrl {
+                    match c {
+                        'b' => self.cursor = self.word_before(),
+                        'f' => self.cursor = self.word_after(),
+                        _   => return false,
+                    }
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// `parts` from `a` up to `b`, as one text.
+fn join(parts: &Vec<String>, a: int, b: int) -> String {
+    let mut out = String::new();
+    let mut i = max(0, a);
+    while i < b && i < parts.len() {
+        out.push_str(&parts[i]);
+        i += 1;
+    }
+    out
+}
+
+/// A list's state: which of its items is selected.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListState {
+    selected: int,
+}
+
+impl ListState {
+    /// With the first item selected.
+    pub fn new() -> ListState {
+        ListState { selected: 0 }
+    }
+
+    /// The selected item's place: `None` for a list of `count` items that has none there.
+    pub fn selected(&self, count: int) -> Option<int> {
+        if self.selected >= 0 && self.selected < count { Some(self.selected) } else { None }
+    }
+
+    /// Selects the item at `i`.
+    pub fn select(&mut self, i: int) {
+        self.selected = max(0, i);
+    }
+
+    /// Does what `event` says to a list of `count` items, and says whether it was one of its
+    /// keys: Up and Down (and the mouse's wheel) select the item before and after, PageUp and
+    /// PageDown ten away, Home and End the first and the last.
+    pub fn handle(&mut self, event: &Event, count: int) -> bool {
+        let by = match event {
+            Event::Key(key) => {
+                if !key.mods.is_none() {
+                    return false;
+                }
+                match key.key {
+                    Key::Up       => -1,
+                    Key::Down     => 1,
+                    Key::PageUp   => -10,
+                    Key::PageDown => 10,
+                    Key::Home     => -count,
+                    Key::End      => count,
+                    _             => return false,
+                }
+            }
+            Event::Mouse(m) => match m.kind {
+                MouseKind::WheelUp   => -1,
+                MouseKind::WheelDown => 1,
+                _                    => return false,
+            },
+            _ => return false,
+        };
+        self.selected = max(0, min(count - 1, min(self.selected, count - 1) + by));
+        true
+    }
+}
+
+/// The most rows of a scroll view's content that are drawn.
+const SCROLL_ROWS: int = 4096;
+
+/// What draws elements, and keeps what lasts from one frame to the next: which element has
+/// the focus, and where each list and scroll view is scrolled to.
+pub struct Ui {
+    /// The id of the element with the focus, or empty.
+    focus: String,
+    /// The ids that can have the focus, in the order of the last frame's elements, and where
+    /// each was drawn.
+    order: Vec<String>,
+    areas: Vec<Rect>,
+    /// The ids of the scrolled, and the first row each shows.
+    scrolled: Vec<String>,
+    offsets: Vec<int>,
+    /// Where the focused input's cursor is, or -1.
+    cursor_column: int,
+    cursor_row: int,
+}
+
+impl Ui {
+    pub fn new() -> Ui {
+        Ui { focus: String::new(), order: Vec::new(), areas: Vec::new(), scrolled: Vec::new(), offsets: Vec::new(), cursor_column: -1, cursor_row: -1 }
+    }
+
+    /// The id of the element with the focus; empty if none has it.
+    pub fn focus(&self) -> &str {
+        &self.focus
+    }
+
+    /// Gives the focus to the element named `id`. If the next frame has none of that name,
+    /// its first that can have the focus gets it.
+    pub fn set_focus(&mut self, id: &str) {
+        self.focus = id.to_string();
+    }
+
+    /// Whether the last frame had an element that can have the focus.
+    pub fn can_focus(&self) -> bool {
+        !self.order.is_empty()
+    }
+
+    /// Moves the focus to the next element of the last frame that can have it, after the
+    /// last the first.
+    pub fn focus_next(&mut self) {
+        self.move_focus(1);
+    }
+
+    /// Moves the focus to the element before, before the first the last.
+    pub fn focus_previous(&mut self) {
+        self.move_focus(-1);
+    }
+
+    fn move_focus(&mut self, by: int) {
+        let n = self.order.len();
+        if n == 0 {
+            return;
+        }
+        let mut at = if by > 0 { -1 } else { 0 };
+        for i in 0..n {
+            if self.order[i] == self.focus {
+                at = i;
+            }
+        }
+        self.focus = self.order[(at + by + n) % n].clone();
+    }
+
+    /// Where the last frame drew the element named `id`, if it can have the focus and was
+    /// drawn.
+    pub fn area_of(&self, id: &str) -> Option<Rect> {
+        for i in 0..self.areas.len() {
+            if self.order[i].as_str() == id {
+                return Some(self.areas[i]);
+            }
+        }
+        None
+    }
+
+    /// The id of the element that can have the focus drawn at `column` of `row` in the last
+    /// frame: the innermost, if one is in another.
+    pub fn id_at(&self, column: int, row: int) -> Option<&str> {
+        let mut found = None;
+        for i in 0..self.areas.len() {
+            if self.areas[i].contains(column, row) {
+                found = Some(self.order[i].as_str());
+            }
+        }
+        found
+    }
+
+    /// Where the terminal's cursor goes, a column and a row: at the cursor of the input
+    /// with the focus, if the last frame drew it.
+    pub fn cursor(&self) -> Option<(int, int)> {
+        if self.cursor_column >= 0 { Some((self.cursor_column, self.cursor_row)) } else { None }
+    }
+
+    /// The first row the list, table or scroll view named `id` shows.
+    pub fn scroll_of(&self, id: &str) -> int {
+        for i in 0..self.scrolled.len() {
+            if self.scrolled[i].as_str() == id {
+                return self.offsets[i];
+            }
+        }
+        0
+    }
+
+    /// Scrolls the one named `id` so that its first row shown is `row`: the next frame
+    /// keeps it within its content.
+    pub fn scroll_to(&mut self, id: &str, row: int) {
+        if id.is_empty() {
+            return;
+        }
+        for i in 0..self.scrolled.len() {
+            if self.scrolled[i].as_str() == id {
+                self.offsets[i] = row;
+                return;
+            }
+        }
+        self.scrolled.push(id.to_string());
+        self.offsets.push(row);
+    }
+
+    /// Scrolls the one named `id` by `rows`, down or (negative) up.
+    pub fn scroll_by(&mut self, id: &str, rows: int) {
+        let row = self.scroll_of(id) + rows;
+        self.scroll_to(id, row);
+    }
+
+    /// Draws `root` over all of `buffer`.
+    pub fn render(&mut self, root: &Element, buffer: &mut Buffer) {
+        self.order.clear();
+        self.areas.clear();
+        self.cursor_column = -1;
+        self.cursor_row = -1;
+        // The focus is one of the frame's elements: the first, if it was none of them.
+        let mut ids = Vec::new();
+        collect(root, &mut ids);
+        if !ids.contains(&self.focus) {
+            self.focus = match ids.first() {
+                Some(id) => id.clone(),
+                None     => String::new(),
+            };
+        }
+        let area = buffer.area();
+        self.draw(root, area, buffer);
+    }
+
+    /// The first row a list of `count` rows shows in `height` rows, so that row `selected`
+    /// is among them: from where the one named `id` was, as little further as that takes.
+    fn window(&mut self, id: &str, count: int, height: int, selected: int) -> int {
+        let mut first = self.scroll_of(id);
+        if selected >= 0 {
+            if selected >= first + height {
+                first = selected - height + 1;
+            }
+            if selected < first {
+                first = selected;
+            }
+        }
+        first = max(0, min(first, count - height));
+        self.scroll_to(id, first);
+        first
+    }
+
+    fn draw(&mut self, el: &Element, area: Rect, buf: &mut Buffer) {
+        if area.is_empty() {
+            return;
+        }
+        let focused = el.focusable() && el.id == self.focus;
+        if el.focusable() {
+            self.order.push(el.id.clone());
+            self.areas.push(area);
+        }
+        if el.style != Style::PLAIN {
+            buf.fill(area, el.style);
+        }
+        let mut inner = area;
+        if el.border != Border::None {
+            let style = if focused { el.style.bold() } else { el.style };
+            draw_border(el.border, &el.title, area, style, buf);
+            inner = inner.shrink(1, 1, 1, 1);
+        }
+        inner = inner.shrink(el.pad_x, el.pad_y, el.pad_x, el.pad_y);
+        if inner.is_empty() {
+            return;
+        }
+        match &el.kind {
+            Kind::Empty                      => {}
+            Kind::Text { text, align, wrap } => {
+                let lines = lines_of(text, inner.width, *wrap);
+                for i in 0..min(lines.len(), inner.height) {
+                    let free = inner.width - text_width(&lines[i]);
+                    let indent = match align {
+                        Align::Left   => 0,
+                        Align::Center => max(0, free / 2),
+                        Align::Right  => max(0, free),
+                    };
+                    buf.print_in(inner, inner.x + indent, inner.y + i, &lines[i], el.style);
+                }
+            }
+            Kind::List { items, selected } => {
+                let first = self.window(&el.id, items.len(), inner.height, *selected);
+                for i in first..min(items.len(), first + inner.height) {
+                    let row = Rect::new(inner.x, inner.y + i - first, inner.width, 1);
+                    let style = if i == *selected { el.style.reverse() } else { el.style };
+                    if i == *selected {
+                        buf.fill(row, style);
+                    }
+                    buf.print_in(row, row.x, row.y, &items[i], style);
+                }
+            }
+            Kind::Table { header, rows, widths, selected } => {
+                let columns = table_columns(header, rows, widths, inner.width);
+                let mut body = inner;
+                if !header.is_empty() {
+                    draw_cells(header, &columns, Rect::new(inner.x, inner.y, inner.width, 1), el.style.bold(), buf);
+                    body = inner.shrink(0, 1, 0, 0);
+                }
+                let first = self.window(&el.id, rows.len(), body.height, *selected);
+                for i in first..min(rows.len(), first + body.height) {
+                    let row = Rect::new(body.x, body.y + i - first, body.width, 1);
+                    let style = if i == *selected { el.style.reverse() } else { el.style };
+                    if i == *selected {
+                        buf.fill(row, style);
+                    }
+                    draw_cells(&rows[i], &columns, row, style, buf);
+                }
+            }
+            Kind::Input { text, cursor, placeholder } => {
+                let row = Rect::new(inner.x, inner.y, inner.width, 1);
+                let mut before = 0;
+                let mut n = 0;
+                for (_, w) in cells_of(text) {
+                    if n < *cursor {
+                        before += w;
+                    }
+                    n += 1;
+                }
+                // Scrolled so that the cursor's cell is the last, if it would be past it.
+                let hidden = max(0, before - row.width + 1);
+                if text.is_empty() {
+                    buf.print_in(row, row.x, row.y, placeholder, el.style.dim());
+                } else {
+                    buf.print_in(row, row.x - hidden, row.y, text, el.style);
+                }
+                if focused {
+                    self.cursor_column = row.x + before - hidden;
+                    self.cursor_row = row.y;
+                }
+            }
+            Kind::Progress { done, total, label } => {
+                let part = if *total <= 0 { 0 } else { max(0, min(*done, *total)) };
+                let whole = max(1, *total);
+                let labelled = *label && inner.width > 5;
+                let bar = if labelled { inner.width - 5 } else { inner.width };
+                let filled = bar * part / whole;
+                for i in 0..bar {
+                    buf.print_in(inner, inner.x + i, inner.y, if i < filled { "█" } else { "░" }, el.style);
+                }
+                if labelled {
+                    let percent = 100 * part / whole;
+                    buf.print_in(inner, inner.x + bar, inner.y, &fmt" {percent:>3}%", el.style);
+                }
+            }
+            Kind::Tabs { titles, selected } => {
+                let mut x = inner.x;
+                for i in 0..titles.len() {
+                    if i > 0 {
+                        x = buf.print_in(inner, x, inner.y, "│", el.style);
+                    }
+                    let style = if i == *selected { el.style.reverse() } else { el.style };
+                    let title = &titles[i];
+                    x = buf.print_in(inner, x, inner.y, &fmt" {title} ", style);
+                }
+            }
+            Kind::Scroll(children) => {
+                let child = &children[0];
+                let tall = min(SCROLL_ROWS, max(inner.height, child
+                    .measure(true, inner.width)
+                    .unwrap_or(inner.height)));
+                let first = self.window(&el.id, tall, inner.height, -1);
+                let mut page = Buffer::new(inner.width, tall);
+                if el.style != Style::PLAIN {
+                    let all = page.area();
+                    page.fill(all, el.style);
+                }
+                // What the child draws is at its place on the page: moved to the screen's
+                // after, and left out where it is scrolled out of view.
+                let was = self.areas.len();
+                let (column, row) = (self.cursor_column, self.cursor_row);
+                self.cursor_column = -1;
+                let all = page.area();
+                self.draw(child, all, &mut page);
+                for i in was..self.areas.len() {
+                    let a = self.areas[i];
+                    self.areas[i] = Rect::new(a.x + inner.x, a.y - first + inner.y, a.width, a.height).intersect(inner);
+                }
+                if self.cursor_column >= 0 && self.cursor_row >= first && self.cursor_row < first + inner.height {
+                    self.cursor_column += inner.x;
+                    self.cursor_row += inner.y - first;
+                } else {
+                    self.cursor_column = column;
+                    self.cursor_row = row;
+                }
+                buf.copy_from(&page, Rect::new(0, first, inner.width, inner.height), inner, inner.x, inner.y);
+            }
+            Kind::Row(children, gap) => {
+                let sizes = split(children, *gap, false, inner.width, inner.height);
+                let mut x = inner.x;
+                for i in 0..children.len() {
+                    self.draw(&children[i], Rect::new(x, inner.y, sizes[i], inner.height), buf);
+                    x += sizes[i] + *gap;
+                }
+            }
+            Kind::Column(children, gap) => {
+                let sizes = split(children, *gap, true, inner.height, inner.width);
+                let mut y = inner.y;
+                for i in 0..children.len() {
+                    self.draw(&children[i], Rect::new(inner.x, y, inner.width, sizes[i]), buf);
+                    y += sizes[i] + *gap;
+                }
+            }
+        }
+    }
+}
+
+/// Adds the ids of `el` and the elements in it that can have the focus to `ids`, in order.
+fn collect(el: &Element, ids: &mut Vec<String>) {
+    if el.focusable() {
+        ids.push(el.id.clone());
+    }
+    match &el.kind {
+        Kind::Scroll(children) | Kind::Row(children, _) | Kind::Column(children, _) => {
+            for child in children {
+                collect(child, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Draws a border around `area`, with `title` in its top.
+fn draw_border(border: Border, title: &str, area: Rect, style: Style, buf: &mut Buffer) {
+    let chars = border.chars();
+    let (right, bottom) = (area.right() - 1, area.bottom() - 1);
+    for x in area.x + 1..right {
+        buf.print_in(area, x, area.y, chars[4], style);
+        buf.print_in(area, x, bottom, chars[4], style);
+    }
+    for y in area.y + 1..bottom {
+        buf.print_in(area, area.x, y, chars[5], style);
+        buf.print_in(area, right, y, chars[5], style);
+    }
+    buf.print_in(area, area.x, area.y, chars[0], style);
+    buf.print_in(area, right, area.y, chars[1], style);
+    buf.print_in(area, area.x, bottom, chars[2], style);
+    buf.print_in(area, right, bottom, chars[3], style);
+    if !title.is_empty() {
+        buf.print_in(Rect::new(area.x + 1, area.y, area.width - 2, 1), area.x + 1, area.y, &fmt" {title} ", style);
+    }
+}
+
+/// Where a table's columns are in `width` cells: each one's first cell, then its width.
+fn table_columns(header: &Vec<String>, rows: &Vec<Vec<String>>, widths: &Vec<Len>, width: int) -> Vec<int> {
+    let mut n = max(header.len(), widths.len());
+    for row in rows {
+        n = max(n, row.len());
+    }
+    // Each column as an element of a row: a spacer of the column's length.
+    let mut columns = Vec::new();
+    for c in 0..n {
+        let len = if c < widths.len() { widths[c] } else { Len::Auto };
+        let len = match len {
+            Len::Auto => {
+                let mut widest = if c < header.len() { text_width(&header[c]) } else { 0 };
+                for row in rows {
+                    if c < row.len() {
+                        widest = max(widest, text_width(&row[c]));
+                    }
+                }
+                Len::Fixed(widest)
+            }
+            other => other,
+        };
+        columns.push(Element::spacer().len(len));
+    }
+    let sizes = split(&columns, 1, false, width, 1);
+    let mut out = Vec::new();
+    let mut x = 0;
+    for size in sizes {
+        out.push(x);
+        out.push(size);
+        x += size + 1;
+    }
+    out
+}
+
+/// Draws a table's row: each of `cells` in its column of `row`.
+fn draw_cells(cells: &Vec<String>, columns: &Vec<int>, row: Rect, style: Style, buf: &mut Buffer) {
+    for c in 0..min(cells.len(), columns.len() / 2) {
+        let cell = Rect::new(row.x + columns[c * 2], row.y, columns[c * 2 + 1], 1).intersect(row);
+        buf.print_in(cell, cell.x, cell.y, &cells[c], style);
+    }
+}
+
+/// What `run` does after an event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Flow {
+    /// Draws the state again and waits for the next event.
+    Continue,
+    /// Ends.
+    Quit,
+}
+
+/// Runs a program on `term`: draws `view_of(&state)` over the whole screen, then for each
+/// event calls `update`, which changes the state and says whether to go on, and draws the
+/// view again, the terminal being sent only what changed. It ends when `update` says `Quit`
+/// or the terminal is gone, and gives the state as it is then.
+///
+/// Tab and Shift+Tab move the focus among the view's elements that can have it, and a press
+/// of the left button gives it to the one pressed; `update` is not given a Tab that moved
+/// it. `update` is given the `Ui`, to ask which element has the focus (`Ui::focus`) and to
+/// move it or scroll.
+pub fn run<T: Tty, S>(term: &mut Terminal<T>, state: S, view_of: impl Fn(&S) -> Element, update: impl FnMut(&mut S, &Event, &mut Ui) -> Flow) -> S with suspend {
+    let mut state = state;
+    let mut ui = Ui::new();
+    loop {
+        let size = term.size();
+        let mut frame = Buffer::new(max(0, size.columns), max(0, size.rows));
+        let root = view_of(&state);
+        ui.render(&root, &mut frame);
+        term.draw(frame, ui.cursor());
+        let Some(event) = term.event() else {
+            break;
+        };
+        match &event {
+            Event::Key(key) => {
+                if key.key == Key::Tab && !key.mods.ctrl && !key.mods.alt && ui.can_focus() {
+                    if key.mods.shift {
+                        ui.focus_previous();
+                    } else {
+                        ui.focus_next();
+                    }
+                    continue;
+                }
+            }
+            Event::Mouse(m) => {
+                if m.kind == MouseKind::Press(Button::Left) {
+                    let pressed = match ui.id_at(m.column, m.row) {
+                        Some(id) => id.to_string(),
+                        None     => String::new(),
+                    };
+                    if !pressed.is_empty() {
+                        ui.set_focus(&pressed);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if update(&mut state, &event, &mut ui) == Flow::Quit {
+            break;
+        }
+    }
+    state
+}

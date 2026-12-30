@@ -1,0 +1,385 @@
+//! A terminal, and a text UI over it.
+//!
+//! A terminal is reached through `Tty`, four things an OS's terminal does: reading the bytes
+//! that have arrived, writing bytes, its size, and raw mode. `OsTty` is the OS's, which the
+//! root capability `TermRoot` opens; `MemTty` is one in memory, with its input scripted and
+//! its output kept, which is what tests run against.
+//!
+//! Over a `Tty`, a `Terminal` is a session: raw mode while it lives, its input decoded into
+//! `Event`s (keys with their modifiers, pasted text, the mouse, focus, a new size), and its
+//! output written as the fewest escape sequences: styles and colours, the cursor, the
+//! alternate screen. Dropping it puts the terminal back as it was, also when the code using it
+//! fails.
+//!
+//! A `Buffer` is a screen of cells, each a grapheme with its width and style, that text is
+//! drawn into; `Terminal::draw` writes only the cells that changed since the frame before.
+//!
+//! `ui` is a text UI over these, declarative: a function from the program's state to a tree
+//! of `Element`s (rows and columns of text, lists, tables, inputs, …), drawn into a buffer;
+//! events change the state, and `run` draws the difference.
+
+pub use mod::buffer::{Buffer, Cell, Rect};
+pub use mod::key::{Button, Decoder, Event, Key, KeyEvent, Mods, Mouse, MouseKind};
+pub use mod::mem::{MemTty, visible};
+pub use mod::os::{OsTty, TermRoot};
+pub use mod::style::{Color, Style};
+pub use mod::width::{char_width, grapheme_width, text_width};
+
+use mod::style::{put, put_int};
+
+/// A terminal's size, in cells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Size {
+    pub columns: int,
+    pub rows: int,
+}
+
+/// What a read of a terminal gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Input {
+    /// The bytes that have arrived: one at least.
+    Bytes(Vec<u8>),
+    /// The terminal's size changed.
+    Resized,
+    /// The time given passed with nothing arriving.
+    Idle,
+    /// There is no more input: the terminal is gone.
+    Closed,
+}
+
+/// A terminal, as the OS gives it: what a `Terminal` runs over.
+pub trait Tty {
+    /// The bytes that have arrived on its input and were not read yet, waiting until there are
+    /// some; or `Resized`, once for each change of its size; or `Idle`, if `within` is given
+    /// and passes first; or `Closed`, when no more can arrive.
+    fn read(&mut self, within: Option<Duration>) -> Input with suspend;
+
+    /// Writes `bytes` to it, all of them, in order. What cannot be written (the terminal is
+    /// gone) is left out.
+    fn write(&mut self, bytes: &[u8]);
+
+    /// Its size now.
+    fn size(&mut self) -> Size;
+
+    /// Sets raw mode on or off: on, its input arrives as it is typed, a key at a time, not
+    /// echoed and with no key handled by the OS (Ctrl+C is a byte, not a signal), and its
+    /// output is written as it is given. Setting it as it already is does nothing.
+    fn set_raw(&mut self, on: bool);
+}
+
+/// A borrowed terminal is a terminal.
+impl<T: Tty> Tty for &mut T {
+    fn read(&mut self, within: Option<Duration>) -> Input with suspend {
+        (**self).read(within)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        (**self).write(bytes);
+    }
+
+    fn size(&mut self) -> Size {
+        (**self).size()
+    }
+
+    fn set_raw(&mut self, on: bool) {
+        (**self).set_raw(on);
+    }
+}
+
+/// How long an `ESC` waits for the rest of a sequence before it is the Escape key.
+pub const ESCAPE_WAIT: Duration = Duration::millis(50);
+
+/// A session with a terminal: raw mode from `open` until it is dropped, when what the session
+/// changed is put back: the plain style, the mouse, bracketed paste and focus reports off, the
+/// cursor shown, the main screen.
+///
+/// What it writes is kept until `flush`, or the next wait for an event.
+///
+/// It owns its terminal. A borrowed one is a `Tty` too, so `Terminal::open(&mut tty)` is a
+/// session after which `tty` is there to use again, as a test does with a `MemTty`; that
+/// session is a view, which keeps borrowed whatever its methods are passed by borrow.
+pub struct Terminal<T: Tty> {
+    tty: T,
+    decoder: Decoder,
+    /// The events decoded and not yet given, from `next` on.
+    events: Vec<Event>,
+    next: int,
+    escape_wait: Duration,
+    /// What is written and not yet flushed.
+    out: Vec<u8>,
+    /// The style the terminal writes in.
+    style: Style,
+    alt_screen: bool,
+    cursor_hidden: bool,
+    mouse: bool,
+    paste: bool,
+    focus: bool,
+    /// The frame `draw` last drew, if the screen still shows it.
+    shown: Option<Buffer>,
+    /// Where `draw` last left the cursor, or -1 if it has moved since.
+    cursor_column: int,
+    cursor_row: int,
+}
+
+impl<T: Tty> Terminal<T> {
+    /// Starts a session with `tty`, setting raw mode.
+    pub fn open(tty: T) -> Terminal<T> {
+        let mut tty = tty;
+        tty.set_raw(true);
+        Terminal { tty, decoder: Decoder::new(), events: Vec::new(), next: 0, escape_wait: ESCAPE_WAIT, out: Vec::new(), style: Style::PLAIN, alt_screen: false, cursor_hidden: false, mouse: false, paste: false, focus: false, shown: None, cursor_column: -1, cursor_row: -1 }
+    }
+
+    /// The terminal under the session.
+    pub fn tty(&mut self) -> &mut T {
+        &mut self.tty
+    }
+
+    /// Its size now.
+    pub fn size(&mut self) -> Size {
+        self.tty.size()
+    }
+
+    /// Sets how long an `ESC` waits for the rest of a sequence (`ESCAPE_WAIT` unless set).
+    pub fn set_escape_wait(&mut self, wait: Duration) {
+        self.escape_wait = wait;
+    }
+
+    /// Writes `text` where the cursor is, in the style set.
+    pub fn print(&mut self, text: &str) {
+        self.cursor_column = -1;
+        put(&mut self.out, text);
+    }
+
+    /// Sets the style of what is written from now on, writing only what differs from the
+    /// style set before.
+    pub fn set_style(&mut self, style: Style) {
+        style.change_from(&self.style, &mut self.out);
+        self.style = style;
+    }
+
+    /// Moves the cursor to `column` of `row`, both from 0 at the top left.
+    pub fn move_to(&mut self, column: int, row: int)
+        requires column >= 0 && row >= 0
+    {
+        self.cursor_column = -1;
+        put(&mut self.out, "\x1B[");
+        put_int(&mut self.out, row + 1);
+        put(&mut self.out, ";");
+        put_int(&mut self.out, column + 1);
+        put(&mut self.out, "H");
+    }
+
+    /// Hides the cursor.
+    pub fn hide_cursor(&mut self) {
+        if !self.cursor_hidden {
+            put(&mut self.out, "\x1B[?25l");
+            self.cursor_hidden = true;
+        }
+    }
+
+    /// Shows the cursor.
+    pub fn show_cursor(&mut self) {
+        if self.cursor_hidden {
+            put(&mut self.out, "\x1B[?25h");
+            self.cursor_hidden = false;
+        }
+    }
+
+    /// Clears the screen, in the plain style, which is the style set after it. The cursor
+    /// stays where it is.
+    pub fn clear(&mut self) {
+        self.set_style(Style::PLAIN);
+        self.shown = None;
+        put(&mut self.out, "\x1B[2J");
+    }
+
+    /// Clears the line the cursor is on, in the plain style, which is the style set after it.
+    pub fn clear_line(&mut self) {
+        self.set_style(Style::PLAIN);
+        put(&mut self.out, "\x1B[2K");
+    }
+
+    /// Changes to the alternate screen, which a full-screen program draws on: the main
+    /// screen, with what was on it, is back when the session leaves it or ends.
+    pub fn enter_alt_screen(&mut self) {
+        if !self.alt_screen {
+            put(&mut self.out, "\x1B[?1049h");
+            self.alt_screen = true;
+            self.shown = None;
+        }
+    }
+
+    /// Changes back to the main screen.
+    pub fn leave_alt_screen(&mut self) {
+        if self.alt_screen {
+            put(&mut self.out, "\x1B[?1049l");
+            self.alt_screen = false;
+            self.shown = None;
+        }
+    }
+
+    /// Asks for the mouse: its buttons, wheel and moves come as `Event::Mouse` (SGR reports).
+    pub fn enable_mouse(&mut self) {
+        if !self.mouse {
+            put(&mut self.out, "\x1B[?1000h\x1B[?1002h\x1B[?1003h\x1B[?1006h");
+            self.mouse = true;
+        }
+    }
+
+    /// Gives the mouse back to the terminal.
+    pub fn disable_mouse(&mut self) {
+        if self.mouse {
+            put(&mut self.out, "\x1B[?1006l\x1B[?1003l\x1B[?1002l\x1B[?1000l");
+            self.mouse = false;
+        }
+    }
+
+    /// Asks for pasted text apart from typed text: it comes as `Event::Paste`.
+    pub fn enable_paste(&mut self) {
+        if !self.paste {
+            put(&mut self.out, "\x1B[?2004h");
+            self.paste = true;
+        }
+    }
+
+    /// Has pasted text come as if typed again.
+    pub fn disable_paste(&mut self) {
+        if self.paste {
+            put(&mut self.out, "\x1B[?2004l");
+            self.paste = false;
+        }
+    }
+
+    /// Asks to be told when the terminal gains and loses the focus: `Event::FocusGained` and
+    /// `Event::FocusLost`.
+    pub fn enable_focus(&mut self) {
+        if !self.focus {
+            put(&mut self.out, "\x1B[?1004h");
+            self.focus = true;
+        }
+    }
+
+    /// Stops the focus reports.
+    pub fn disable_focus(&mut self) {
+        if self.focus {
+            put(&mut self.out, "\x1B[?1004l");
+            self.focus = false;
+        }
+    }
+
+    /// Makes the screen show `buffer`, which the session keeps, and flushes: only the cells that differ from the frame
+    /// drawn before are written (`Buffer::write_changes`), or all of it, the screen cleared
+    /// first, if none was, the buffer's size is another, or `clear`, `redraw` or a change of
+    /// screen came between. The cursor is then shown at `cursor`, a column and a row, or
+    /// hidden if there is none. A frame that changes nothing writes nothing.
+    pub fn draw(&mut self, buffer: Buffer, cursor: Option<(int, int)>) {
+        let mut changes: Vec<u8> = Vec::new();
+        let shown = match &self.shown {
+            Some(b) => Some(b),
+            None    => None,
+        };
+        buffer.write_changes(shown, &mut self.style, &mut changes);
+        // The cursor is hidden while the cells are written, so it is not seen crossing them.
+        if !changes.is_empty() {
+            self.hide_cursor();
+            self.out.extend_from_slice(changes.as_slice());
+            self.cursor_column = -1;
+        }
+        match cursor {
+            Some((column, row)) => {
+                if self.cursor_column != column || self.cursor_row != row {
+                    self.move_to(if column < 0 { 0 } else { column }, if row < 0 { 0 } else { row });
+                    self.cursor_column = column;
+                    self.cursor_row = row;
+                }
+                self.show_cursor();
+            }
+            None => self.hide_cursor(),
+        }
+        if changes.is_empty() && self.shown.is_some() {
+            self.flush();
+            return;
+        }
+        self.shown = Some(buffer);
+        self.flush();
+    }
+
+    /// Forgets the frame drawn, so the next `draw` writes all of its buffer.
+    pub fn redraw(&mut self) {
+        self.shown = None;
+    }
+
+    /// Writes to the terminal what was written to the session since the last flush.
+    pub fn flush(&mut self) {
+        if !self.out.is_empty() {
+            self.tty.write(self.out.as_slice());
+            self.out.clear();
+        }
+    }
+
+    /// The next event, waiting for it, or `None` when the terminal is gone. What was written
+    /// is flushed first.
+    pub fn event(&mut self) -> Option<Event> with suspend {
+        self.read_event(None)
+    }
+
+    /// The next event, or `Event::Tick` if none comes within `d`, or `None` when the
+    /// terminal is gone. What was written is flushed first.
+    pub fn event_within(&mut self, d: Duration) -> Option<Event> with suspend {
+        self.read_event(Some(d))
+    }
+
+    fn read_event(&mut self, within: Option<Duration>) -> Option<Event> with suspend {
+        self.flush();
+        loop {
+            if self.next < self.events.len() {
+                let event = self.events[self.next].clone();
+                self.next += 1;
+                return Some(event);
+            }
+            self.events.clear();
+            self.next = 0;
+            // While part of a sequence waits, the rest is given only so long to come.
+            let waiting = self.decoder.is_waiting();
+            let wait = if waiting {
+                match within {
+                    Some(d) => Some(if d.nanos() < self.escape_wait.nanos() { d } else { self.escape_wait }),
+                    None    => Some(self.escape_wait),
+                }
+            } else {
+                within
+            };
+            match self.tty.read(wait) {
+                Input::Bytes(bytes) => self.decoder.feed(bytes.as_slice(), &mut self.events),
+                Input::Resized      => self.events.push(Event::Resize(self.tty.size())),
+                Input::Idle         => {
+                    if waiting {
+                        self.decoder.flush(&mut self.events);
+                    } else {
+                        return Some(Event::Tick);
+                    }
+                }
+                Input::Closed => {
+                    self.decoder.flush(&mut self.events);
+                    if self.events.is_empty() {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Puts the terminal back as the session found it.
+impl<T: Tty> Drop for Terminal<T> {
+    fn drop(mut self) {
+        self.set_style(Style::PLAIN);
+        self.disable_mouse();
+        self.disable_paste();
+        self.disable_focus();
+        self.show_cursor();
+        self.leave_alt_screen();
+        self.flush();
+        self.tty.set_raw(false);
+    }
+}

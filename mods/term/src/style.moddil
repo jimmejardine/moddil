@@ -1,0 +1,241 @@
+//! How a cell looks: its colours and attributes, and the escape sequences (SGR) that change a
+//! terminal from one style to another.
+
+/// A colour of text or of its background.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Color {
+    /// The terminal's own.
+    Default,
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+    /// One of the 256 of the palette.
+    Indexed(u8),
+    /// Red, green and blue.
+    Rgb(u8, u8, u8),
+}
+
+impl Color {
+    /// Its place among the sixteen, if it is one of them.
+    fn of_sixteen(&self) -> Option<int> {
+        Some(match self {
+            Color::Black         => 0,
+            Color::Red           => 1,
+            Color::Green         => 2,
+            Color::Yellow        => 3,
+            Color::Blue          => 4,
+            Color::Magenta       => 5,
+            Color::Cyan          => 6,
+            Color::White         => 7,
+            Color::BrightBlack   => 8,
+            Color::BrightRed     => 9,
+            Color::BrightGreen   => 10,
+            Color::BrightYellow  => 11,
+            Color::BrightBlue    => 12,
+            Color::BrightMagenta => 13,
+            Color::BrightCyan    => 14,
+            Color::BrightWhite   => 15,
+            _                    => return None,
+        })
+    }
+
+    /// Adds the SGR codes that set it to `codes`: the text's colour from `base` 30, the
+    /// background's from 40.
+    fn codes(&self, base: int, codes: &mut Codes) {
+        match self {
+            Color::Default    => codes.add(base + 9),
+            Color::Indexed(n) => {
+                codes.add(base + 8);
+                codes.add(5);
+                codes.add(n.saturate::<int>());
+            }
+            Color::Rgb(r, g, b) => {
+                codes.add(base + 8);
+                codes.add(2);
+                codes.add(r.saturate::<int>());
+                codes.add(g.saturate::<int>());
+                codes.add(b.saturate::<int>());
+            }
+            _ => {
+                let n = self.of_sixteen() ?! "the other colours are of the sixteen";
+                codes.add(if n < 8 { base + n } else { base + 52 + n });
+            }
+        }
+    }
+}
+
+/// A style: colours and attributes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Style {
+    pub fg: Color,
+    pub bg: Color,
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub reverse: bool,
+    pub strikethrough: bool,
+}
+
+impl Style {
+    /// The terminal's own colours, and no attribute.
+    pub const PLAIN: Style = Style { fg: Color::Default, bg: Color::Default, bold: false, dim: false, italic: false, underline: false, reverse: false, strikethrough: false };
+
+    /// The plain style, to build on: `Style::new().fg(Color::Red).bold()`.
+    pub fn new() -> Style {
+        Style::PLAIN
+    }
+
+    /// It with text of colour `color`.
+    pub fn fg(self, color: Color) -> Style {
+        let mut s = self;
+        s.fg = color;
+        s
+    }
+
+    /// It with a background of colour `color`.
+    pub fn bg(self, color: Color) -> Style {
+        let mut s = self;
+        s.bg = color;
+        s
+    }
+
+    pub fn bold(self) -> Style {
+        let mut s = self;
+        s.bold = true;
+        s
+    }
+
+    pub fn dim(self) -> Style {
+        let mut s = self;
+        s.dim = true;
+        s
+    }
+
+    pub fn italic(self) -> Style {
+        let mut s = self;
+        s.italic = true;
+        s
+    }
+
+    pub fn underline(self) -> Style {
+        let mut s = self;
+        s.underline = true;
+        s
+    }
+
+    pub fn reverse(self) -> Style {
+        let mut s = self;
+        s.reverse = true;
+        s
+    }
+
+    pub fn strikethrough(self) -> Style {
+        let mut s = self;
+        s.strikethrough = true;
+        s
+    }
+
+    /// It with what `over` sets laid over it: `over`'s colours where they are not `Default`,
+    /// and each attribute either has.
+    pub fn patch(self, over: Style) -> Style {
+        Style { fg: if over.fg == Color::Default { self.fg } else { over.fg }, bg: if over.bg == Color::Default { self.bg } else { over.bg }, bold: self.bold || over.bold, dim: self.dim || over.dim, italic: self.italic || over.italic, underline: self.underline || over.underline, reverse: self.reverse || over.reverse, strikethrough: self.strikethrough || over.strikethrough }
+    }
+
+    /// Adds to `out` the escape sequence that changes a terminal writing in style `was` to
+    /// write in this one: the codes of what differs only, `ESC [ 0 m` to go back to plain,
+    /// and nothing if they are the same.
+    pub fn change_from(&self, was: &Style, out: &mut Vec<u8>) {
+        if *self == *was {
+            return;
+        }
+        if *self == Style::PLAIN {
+            put(out, "\x1B[0m");
+            return;
+        }
+        let mut codes = Codes { out, any: false };
+        // 22 turns off bold and dim both, so the one that stays is set again.
+        if (was.bold && !self.bold) || (was.dim && !self.dim) {
+            codes.add(22);
+            if self.bold {
+                codes.add(1);
+            }
+            if self.dim {
+                codes.add(2);
+            }
+        } else {
+            if self.bold && !was.bold {
+                codes.add(1);
+            }
+            if self.dim && !was.dim {
+                codes.add(2);
+            }
+        }
+        codes.toggle(was.italic, self.italic, 3);
+        codes.toggle(was.underline, self.underline, 4);
+        codes.toggle(was.reverse, self.reverse, 7);
+        codes.toggle(was.strikethrough, self.strikethrough, 9);
+        if self.fg != was.fg {
+            self.fg.codes(30, &mut codes);
+        }
+        if self.bg != was.bg {
+            self.bg.codes(40, &mut codes);
+        }
+        codes.end();
+    }
+}
+
+/// The codes of one SGR sequence, written as they are added.
+view Codes {
+    out: &mut Vec<u8>,
+    any: bool,
+}
+
+impl Codes {
+    fn add(&mut self, code: int) {
+        put(self.out, if self.any { ";" } else { "\x1B[" });
+        put_int(self.out, code);
+        self.any = true;
+    }
+
+    /// Adds the code that turns an attribute on (`code`) or off (20 more), if it changes.
+    fn toggle(&mut self, was: bool, now: bool, code: int) {
+        if now && !was {
+            self.add(code);
+        } else if was && !now {
+            self.add(code + 20);
+        }
+    }
+
+    fn end(&mut self) {
+        if self.any {
+            put(self.out, "m");
+        }
+    }
+}
+
+/// Adds `text`'s bytes to `out`.
+pub(mod) fn put(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// Adds `n`, which is not negative, to `out` in decimal.
+pub(mod) fn put_int(out: &mut Vec<u8>, n: int) {
+    if n >= 10 {
+        put_int(out, n / 10);
+    }
+    out.push((48 + n % 10).truncate::<u8>());
+}

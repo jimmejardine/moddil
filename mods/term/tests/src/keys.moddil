@@ -1,0 +1,178 @@
+//! Bytes to events.
+
+use mod::{events_of, keys, keys_split};
+use term::{Decoder, Event, Key, KeyEvent, MemTty, Mods, Terminal};
+
+test "printable characters, and UTF-8 split across reads" {
+    keys("aZ ~")  // => "a Z Space ~"
+    ;
+    keys("h\u{e9}\u{4e16}\u{1F600}")  // => "h é 世 😀"
+    ;
+    keys_split("h\u{e9}\u{4e16}\u{1F600}!")  // => "h é 世 😀 !"
+}
+
+test "bytes that are not UTF-8 are U+FFFD" {
+    let mut tty = MemTty::new(80, 24);
+    // A continuation byte alone, an overlong form, a surrogate, and a lead cut short by `a`.
+    tty.send(&[128, 192, 175, 237, 160, 128, 226, 130, 97]);
+    events_of(&mut tty)  // => "� � � � � � � � a"
+}
+
+test "the keys that are one byte" {
+    keys("\r\t\x7F")  // => "Enter Tab Backspace"
+    ;
+    keys("\x01\x03\x1A\0\n\x08\x1F")  // => "Ctrl+a Ctrl+c Ctrl+z Ctrl+Space Ctrl+j Ctrl+h Ctrl+_"
+}
+
+test "Escape alone is told from a sequence by time" {
+    // At the end of the input, and before a pause: the key.
+    keys("\x1B")  // => "Escape"
+    ;
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("\x1B");
+    tty.pause();
+    tty.send_text("[A");
+    events_of(&mut tty)  // => "Escape [ A"
+    ;
+    // With the rest in the next read: the sequence.
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("\x1B");
+    tty.send_text("[");
+    tty.send_text("A");
+    events_of(&mut tty)  // => "Up"
+    ;
+    keys_split("\x1B[1;5C\x1BOP\x1B[15~")  // => "Ctrl+Right F1 F5"
+}
+
+test "Alt is ESC before the key" {
+    keys("\x1Ba\x1B\r\x1B\x7F\x1B\x01")  // => "Alt+a Alt+Enter Alt+Backspace Ctrl+Alt+a"
+    ;
+    keys("\x1B\u{e9}")  // => "Alt+é"
+    ;
+    keys("\x1B\x1B[A\x1B\x1B")  // => "Alt+Up Alt+Escape"
+    ;
+    // `ESC [` and `ESC O` with nothing after them in time.
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("\x1B[");
+    tty.pause();
+    tty.send_text("\x1BO");
+    events_of(&mut tty)  // => "Alt+[ Alt+O"
+}
+
+test "arrows and the editing keys" {
+    keys("\x1B[A\x1B[B\x1B[C\x1B[D\x1B[H\x1B[F")  // => "Up Down Right Left Home End"
+    ;
+    keys("\x1BOA\x1BOB\x1BOC\x1BOD\x1BOH\x1BOF")  // => "Up Down Right Left Home End"
+    ;
+    keys("\x1B[1~\x1B[2~\x1B[3~\x1B[4~\x1B[5~\x1B[6~\x1B[7~\x1B[8~")  // => "Home Insert Delete End PageUp PageDown Home End"
+    ;
+    keys("\x1B[Z")  // => "Shift+Tab"
+}
+
+test "function keys" {
+    keys("\x1BOP\x1BOQ\x1BOR\x1BOS")  // => "F1 F2 F3 F4"
+    ;
+    keys("\x1B[11~\x1B[12~\x1B[13~\x1B[14~\x1B[15~\x1B[17~\x1B[18~\x1B[19~\x1B[20~\x1B[21~\x1B[23~\x1B[24~")  // => "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12"
+    ;
+    keys("\x1B[P\x1B[1;2Q\x1B[[A\x1B[[E")  // => "F1 Shift+F2 F1 F5"
+}
+
+test "modifiers in a sequence's parameter" {
+    keys("\x1B[1;2A\x1B[1;3B\x1B[1;5C\x1B[1;6D\x1B[1;7H\x1B[1;8F")  // => "Shift+Up Alt+Down Ctrl+Right Ctrl+Shift+Left Ctrl+Alt+Home Ctrl+Alt+Shift+End"
+    ;
+    keys("\x1B[3;5~\x1B[5;3~\x1B[15;2~\x1B[24;5~")  // => "Ctrl+Delete Alt+PageUp Shift+F5 Ctrl+F12"
+    ;
+    keys("\x1BO5P\x1BO1;2S")  // => "Ctrl+F1 Shift+F4"
+}
+
+test "keys given by their code" {
+    // `CSI u`, and xterm's `modifyOtherKeys`.
+    keys("\x1B[97;5u\x1B[13;2u\x1B[9;5u\x1B[127;3u\x1B[27u")  // => "Ctrl+a Shift+Enter Ctrl+Tab Alt+Backspace Escape"
+    ;
+    keys("\x1B[27;5;13~\x1B[27;6;65~")  // => "Ctrl+Enter Ctrl+Shift+A"
+}
+
+test "bracketed paste" {
+    keys("a\x1B[200~hi\r\n\x1B[A there\x1B[201~b")  // => "a Paste(\"hi\\r\\n\\u{1b}[A there\") b"
+    ;
+    keys_split("\x1B[200~h\u{e9}\x1B[201~\x1B[A")  // => "Paste(\"hé\") Up"
+    ;
+    keys("\x1B[200~\x1B[201~\x1B[201~x")  // => "Paste(\"\") x"
+}
+
+test "a paste is cut at its limit" {
+    let mut d = Decoder::new();
+    d.set_paste_limit(8);
+    let mut out: Vec<Event> = Vec::new();
+    d.feed("\x1B[200~abcd".as_bytes(), &mut out);
+    d.feed("efghijklmnop".as_bytes(), &mut out);
+    d.feed("qrstuvwxyz\x1B[20".as_bytes(), &mut out);
+    d.feed("1~z".as_bytes(), &mut out);
+    out  // => [Event::Paste("abcdefgh"), Event::Key(KeyEvent { key: Key::Char('z'), mods: Mods { shift: false, alt: false, ctrl: false } })]
+}
+
+test "mouse reports" {
+    keys("\x1B[<0;5;3M\x1B[<0;5;3m\x1B[<2;1;1M\x1B[<1;80;24M")  // => "Press(Left)@4,2 Release(Left)@4,2 Press(Right)@0,0 Press(Middle)@79,23"
+    ;
+    keys("\x1B[<32;6;3M\x1B[<35;7;3M")  // => "Drag(Left)@5,2 Move@6,2"
+    ;
+    keys("\x1B[<64;2;2M\x1B[<65;2;2M\x1B[<66;2;2M\x1B[<67;2;2M")  // => "WheelUp@1,1 WheelDown@1,1 WheelLeft@1,1 WheelRight@1,1"
+    ;
+    keys("\x1B[<4;1;1M\x1B[<16;1;1M\x1B[<28;1;1M\x1B[<72;3;4M")  // => "Shift+Press(Left)@0,0 Ctrl+Press(Left)@0,0 Ctrl+Alt+Shift+Press(Left)@0,0 Alt+WheelUp@2,3"
+    ;
+    keys_split("\x1B[<0;12;7Mx")  // => "Press(Left)@11,6 x"
+}
+
+test "focus, and a new size" {
+    keys("\x1B[I\x1B[O")  // => "FocusGained FocusLost"
+    ;
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("a");
+    tty.resize(100, 30);
+    tty.send_text("b");
+    let mut term = Terminal::open(&mut tty);
+    (term.event(), term.event(), term.size())  // => (Some(Event::Key(KeyEvent { key: Key::Char('a'), mods: Mods { shift: false, alt: false, ctrl: false } })), Some(Event::Resize(Size { columns: 100, rows: 30 })), Size { columns: 100, rows: 30 })
+}
+
+test "what is no key is left out" {
+    // A cursor position report, a device's answer, an unknown final byte, a sequence too long.
+    keys("a\x1B[12;40R\x1B[?1;2c\x1B[>0;10;1c\x1B[5n\x1B[1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1Ab")  // => "a b"
+    ;
+    // A sequence cut short by time, and one by a byte that is in none.
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("\x1B[1;5");
+    tty.pause();
+    tty.send_text("x\x1B[1\x01y");
+    events_of(&mut tty)  // => "x Ctrl+a y"
+}
+
+test "a time with nothing is a tick" {
+    let mut tty = MemTty::new(80, 24);
+    tty.pause();
+    tty.send_text("a");
+    let mut term = Terminal::open(&mut tty);
+    let first = term.event_within(Duration::millis(100));
+    let second = term.event_within(Duration::millis(100));
+    (first == Some(Event::Tick), second == Some(Event::key(Key::Char('a'))), term.event_within(Duration::millis(100)))  // => (true, true, None)
+}
+
+test "a decoder by itself" {
+    let mut d = Decoder::new();
+    let mut out: Vec<Event> = Vec::new();
+    d.feed(&[27], &mut out);
+    let waiting = d.is_waiting();
+    d.feed(&[91, 49, 59], &mut out);
+    let none_yet = out.is_empty();
+    d.feed(&[53, 67], &mut out);
+    (waiting, none_yet, out.len() == 1 && out[0] == Event::Key(KeyEvent::new(Key::Right, Mods::CTRL)), d.is_waiting())  // => (true, true, true, false)
+}
+
+test "raw mode is on for the session, and off after it" {
+    let mut tty = MemTty::new(80, 24);
+    let during = {
+        let term = Terminal::open(&mut tty);
+        let _ = &term;
+        true
+    };
+    (during, tty.is_raw())  // => (true, false)
+}

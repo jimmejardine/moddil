@@ -1,0 +1,104 @@
+//! The OS's terminal, as a `Tty`: standard input and output (`core::os`, `os.term.1`).
+
+use core::os;
+use mod::{Input, Size, Tty};
+
+/// The terminal a program was started in: a root capability, which `main` takes.
+#[root_capability]
+pub struct TermRoot {
+    handle: int,
+}
+
+impl TermRoot {
+    /// The terminal, or `None` if the program has none (as under `moddil test`, or in a
+    /// page).
+    pub fn open(&self) -> Option<OsTty> {
+        let id = os::term_open();
+        if id < 0 {
+            return None;
+        }
+        Some(OsTty { id, arrivals: os::arrivals(id), size: os_size() })
+    }
+}
+
+/// How often a read that waits looks whether the terminal's size has changed.
+const SIZE_CHECK: Duration = Duration::millis(250);
+
+/// The size a terminal is taken to have when the OS knows none (output that is no terminal).
+const NO_SIZE: Size = Size { columns: 80, rows: 24 };
+
+/// The terminal's size, as the OS has it now.
+fn os_size() -> Size {
+    let packed = os::term_size();
+    if packed <= 0 { NO_SIZE } else { Size { columns: packed / 65536, rows: packed % 65536 } }
+}
+
+/// The OS's terminal. Dropping it gives the terminal up, as the OS found it.
+pub struct OsTty {
+    id: int,
+    /// How many bytes have arrived, each time some do; no sender once input ends.
+    arrivals: Receiver<int>,
+    /// Its size when a read last looked.
+    size: Size,
+}
+
+impl Tty for OsTty {
+    /// The OS says nothing when the size changes, so a read that waits looks every quarter
+    /// second, and gives `Resized` when it has.
+    fn read(&mut self, within: Option<Duration>) -> Input with suspend {
+        let mut left = within;
+        loop {
+            let now = os_size();
+            if now != self.size {
+                self.size = now;
+                return Input::Resized;
+            }
+            // Wait for bytes: as long as was asked, but no longer than to the next look.
+            let (wait, last) = match left {
+                Some(d) => if d.nanos() <= SIZE_CHECK.nanos() { (d, true) } else { (SIZE_CHECK, false) },
+                None    => (SIZE_CHECK, false),
+            };
+            let arrived = select {
+                n = self.arrivals.recv() => Some(n),
+                _ = timer(wait).recv() => None,
+            };
+            match arrived {
+                Some(Some(n)) => {
+                    let mut buf: Vec<u8> = Vec::filled(0, n);
+                    let got = os::take(self.id, buf.as_mut_slice());
+                    if got > 0 {
+                        buf.truncate(got);
+                        return Input::Bytes(buf);
+                    }
+                }
+                Some(None) => return Input::Closed,
+                None       => {
+                    if last {
+                        return Input::Idle;
+                    }
+                    if let Some(d) = left {
+                        left = Some(d - SIZE_CHECK);
+                    }
+                }
+            }
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        os::send(self.id, bytes);
+    }
+
+    fn size(&mut self) -> Size {
+        os_size()
+    }
+
+    fn set_raw(&mut self, on: bool) {
+        os::term_raw(if on { 1 } else { 0 });
+    }
+}
+
+impl Drop for OsTty {
+    fn drop(self) {
+        os::close(self.id);
+    }
+}

@@ -1,0 +1,342 @@
+//! A screen of cells that text is drawn into, and the difference between two of them as
+//! what a terminal is to be sent.
+
+use mod::style::{Style, put, put_int};
+use mod::width::cells_of;
+
+/// A rectangle of cells: `width` by `height`, its top left at column `x` of row `y`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: int,
+    pub y: int,
+    pub width: int,
+    pub height: int,
+}
+
+impl Rect {
+    /// A rectangle; one of a negative width or height has none.
+    pub fn new(x: int, y: int, width: int, height: int) -> Rect {
+        Rect { x, y, width: if width < 0 { 0 } else { width }, height: if height < 0 { 0 } else { height } }
+    }
+
+    /// The column after its last.
+    pub fn right(&self) -> int {
+        self.x + self.width
+    }
+
+    /// The row after its last.
+    pub fn bottom(&self) -> int {
+        self.y + self.height
+    }
+
+    /// Whether it has no cell.
+    pub fn is_empty(&self) -> bool {
+        self.width <= 0 || self.height <= 0
+    }
+
+    /// Whether the cell at `column` of `row` is in it.
+    pub fn contains(&self, column: int, row: int) -> bool {
+        column >= self.x && column < self.right() && row >= self.y && row < self.bottom()
+    }
+
+    /// The cells in both it and `other`.
+    pub fn intersect(&self, other: Rect) -> Rect {
+        let x = if self.x > other.x { self.x } else { other.x };
+        let y = if self.y > other.y { self.y } else { other.y };
+        let right = if self.right() < other.right() { self.right() } else { other.right() };
+        let bottom = if self.bottom() < other.bottom() { self.bottom() } else { other.bottom() };
+        Rect::new(x, y, right - x, bottom - y)
+    }
+
+    /// It without `left` columns, `top` rows, `right` columns and `bottom` rows at its edges.
+    pub fn shrink(&self, left: int, top: int, right: int, bottom: int) -> Rect {
+        let left = if left > self.width { self.width } else { left };
+        let top = if top > self.height { self.height } else { top };
+        Rect::new(self.x + left, self.y + top, self.width - left - right, self.height - top - bottom)
+    }
+}
+
+/// The most cells that are the same, between two that differ on a row, that are written again
+/// to save moving the cursor.
+const GAP: int = 4;
+
+/// One cell of a screen: a grapheme, how many cells it takes, and its style. The cell after
+/// a grapheme two cells wide is that grapheme's second half: its text is empty and its
+/// width 0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    pub text: String,
+    pub width: int,
+    pub style: Style,
+}
+
+impl Cell {
+    /// A space in `style`.
+    fn blank(style: Style) -> Cell {
+        Cell { text: " ".to_string(), width: 1, style }
+    }
+
+    /// Whether it is a space in the plain style, as a cleared screen's cells are.
+    fn is_blank(&self) -> bool {
+        self.width == 1 && self.text.as_str() == " " && self.style == Style::PLAIN
+    }
+}
+
+/// A screen of cells: `width` columns by `height` rows, each a space in the plain style until
+/// something is drawn over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Buffer {
+    width: int,
+    height: int,
+    cells: Vec<Cell>,
+}
+
+impl Buffer {
+    /// A blank screen of `width` by `height` cells.
+    pub fn new(width: int, height: int) -> Buffer
+        requires width >= 0 && height >= 0
+    {
+        let mut cells = Vec::with_capacity(width * height);
+        for _ in 0..width * height {
+            cells.push(Cell::blank(Style::PLAIN));
+        }
+        Buffer { width, height, cells }
+    }
+
+    pub fn width(&self) -> int {
+        self.width
+    }
+
+    pub fn height(&self) -> int {
+        self.height
+    }
+
+    /// All of it, as a rectangle.
+    pub fn area(&self) -> Rect {
+        Rect::new(0, 0, self.width, self.height)
+    }
+
+    /// The cell at `column` of `row`, or `None` outside it.
+    pub fn cell(&self, column: int, row: int) -> Option<&Cell> {
+        if column < 0 || column >= self.width || row < 0 || row >= self.height {
+            return None;
+        }
+        self.cells.get(row * self.width + column)
+    }
+
+    /// Makes every cell a space in the plain style.
+    pub fn clear(&mut self) {
+        for cell in &mut self.cells {
+            *cell = Cell::blank(Style::PLAIN);
+        }
+    }
+
+    /// Takes apart what is at cell `i`, so that it can be written over: a wide grapheme one
+    /// of whose halves it is becomes two spaces.
+    fn free(&mut self, i: int) {
+        let x = i % self.width;
+        if self.cells[i].width == 0 && x > 0 {
+            let style = self.cells[i - 1].style;
+            self.cells[i - 1] = Cell::blank(style);
+        }
+        if self.cells[i].width == 2 && x + 1 < self.width {
+            let style = self.cells[i + 1].style;
+            self.cells[i + 1] = Cell::blank(style);
+        }
+    }
+
+    /// Puts grapheme `text`, `width` cells wide, at `column` of `row`, which are inside it
+    /// with room for the width.
+    fn put(&mut self, column: int, row: int, text: &str, width: int, style: Style) {
+        let i = row * self.width + column;
+        self.free(i);
+        if width == 2 {
+            self.free(i + 1);
+            self.cells[i + 1] = Cell { text: String::new(), width: 0, style };
+        }
+        self.cells[i] = Cell { text: text.to_string(), width, style };
+    }
+
+    /// Draws `text` in `style` on `row`, from `column` on, as far as the buffer goes. Gives
+    /// the column after the text's last cell, as if all of it had been drawn.
+    pub fn print(&mut self, column: int, row: int, text: &str, style: Style) -> int {
+        self.print_in(self.area(), column, row, text, style)
+    }
+
+    /// Draws `text` in `style` on `row`, from `column` on, only in the cells that are in
+    /// `clip`: what falls outside it is not drawn, and a grapheme two cells wide that is half
+    /// in is a space there. A grapheme that takes no cell (a control character) is left out,
+    /// but a tab, which is one space. Gives the column after the text's last cell, as if all
+    /// of it had been drawn.
+    pub fn print_in(&mut self, clip: Rect, column: int, row: int, text: &str, style: Style) -> int {
+        let clip = clip.intersect(self.area());
+        let mut x = column;
+        let visible = row >= clip.y && row < clip.bottom();
+        for (g, w) in cells_of(text) {
+            if visible && x + w > clip.x && x < clip.right() {
+                if x >= clip.x && x + w <= clip.right() {
+                    self.put(x, row, &g, w, style);
+                } else {
+                    let at = if x < clip.x { clip.x } else { x };
+                    self.put(at, row, " ", 1, style);
+                }
+            }
+            x += w;
+        }
+        x
+    }
+
+    /// Makes each cell of `area` that is in it a space in `style`.
+    pub fn fill(&mut self, area: Rect, style: Style) {
+        let area = area.intersect(self.area());
+        for row in area.y..area.bottom() {
+            for column in area.x..area.right() {
+                self.put(column, row, " ", 1, style);
+            }
+        }
+    }
+
+    /// Lays `style` over the style of each cell of `area` that is in it (`Style::patch`),
+    /// leaving its text.
+    pub fn restyle(&mut self, area: Rect, style: Style) {
+        let area = area.intersect(self.area());
+        for row in area.y..area.bottom() {
+            for column in area.x..area.right() {
+                let i = row * self.width + column;
+                self.cells[i].style = self.cells[i].style.patch(style);
+            }
+        }
+    }
+
+    /// Copies the cells of `other` in `source` onto it, `source`'s top left going to `column`
+    /// of `row`; what falls outside it, or outside `clip`, is left out.
+    pub fn copy_from(&mut self, other: &Buffer, source: Rect, clip: Rect, column: int, row: int) {
+        let source = source.intersect(other.area());
+        let clip = clip.intersect(self.area());
+        for dy in 0..source.height {
+            let y = row + dy;
+            if y < clip.y || y >= clip.bottom() {
+                continue;
+            }
+            for dx in 0..source.width {
+                let x = column + dx;
+                let cell = &other.cells[(source.y + dy) * other.width + source.x + dx];
+                if x < clip.x || x >= clip.right() {
+                    continue;
+                }
+                // Half of a wide grapheme at an edge is a space.
+                let cut = (cell.width == 0 && (dx == 0 || x == clip.x)) || (cell.width == 2 && (dx + 1 >= source.width || x + 1 >= clip.right()));
+                if cut {
+                    self.put(x, y, " ", 1, cell.style);
+                } else if cell.width > 0 {
+                    self.put(x, y, &cell.text, cell.width, cell.style);
+                }
+            }
+        }
+    }
+
+    /// The text of `row`, without the spaces at its end.
+    pub fn line(&self, row: int) -> String
+        requires row >= 0 && row < self.height
+    {
+        let mut out = String::new();
+        let mut kept = 0;
+        for column in 0..self.width {
+            let cell = &self.cells[row * self.width + column];
+            out.push_str(&cell.text);
+            if cell.width > 0 && cell.text.as_str() != " " {
+                kept = out.len();
+            }
+        }
+        out.cut(kept);
+        out
+    }
+
+    /// Its text, a row a line, without the spaces at each line's end.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for row in 0..self.height {
+            out.push(self.line(row));
+        }
+        out
+    }
+
+    /// Its text as one, each row a line ending in `\n`, without the spaces at each line's
+    /// end.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for row in 0..self.height {
+            out.push_str(&self.line(row));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Whether the cells of `row` from column `a` up to `b` all have style `style`.
+    fn plain_run(&self, row: int, a: int, b: int, style: Style) -> bool {
+        for k in a..b {
+            if self.cells[row * self.width + k].style != style {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Adds to `out` what makes a terminal showing `shown` show this buffer: for each run of
+    /// cells that differ, the cursor moved there (unless it is there already, or so near on the
+    /// row that writing the cells between again is shorter), the style
+    /// changed to theirs (only what differs, `Style::change_from`) and their text. With
+    /// nothing shown, or a buffer of another size, the screen is cleared first and all that
+    /// is not blank is written. `style` is the style the terminal writes in, before and
+    /// after.
+    pub fn write_changes(&self, shown: Option<&Buffer>, style: &mut Style, out: &mut Vec<u8>) {
+        let shown = match shown {
+            Some(b) => if b.width == self.width && b.height == self.height { Some(b) } else { None },
+            None    => None,
+        };
+        if shown.is_none() {
+            Style::PLAIN.change_from(style, out);
+            *style = Style::PLAIN;
+            put(out, "\x1B[2J");
+        }
+        // Where the terminal's cursor is, once something has been written.
+        let mut at_x = -1;
+        let mut at_y = -1;
+        for y in 0..self.height {
+            let mut x = 0;
+            while x < self.width {
+                let i = y * self.width + x;
+                let cell = &self.cells[i];
+                if cell.width == 0 {
+                    x += 1;
+                    continue;
+                }
+                let same = match shown {
+                    Some(b) => b.cells[i] == *cell,
+                    None    => cell.is_blank(),
+                };
+                if !same {
+                    if at_y == y && at_x < x && x - at_x <= GAP && self.plain_run(y, at_x, x, *style) {
+                        // A few cells that are the same, in the style being written: writing
+                        // them again is shorter than moving the cursor over them.
+                        for k in at_x..x {
+                            put(out, &self.cells[y * self.width + k].text);
+                        }
+                    } else if at_x != x || at_y != y {
+                        put(out, "\x1B[");
+                        put_int(out, y + 1);
+                        put(out, ";");
+                        put_int(out, x + 1);
+                        put(out, "H");
+                    }
+                    cell.style.change_from(style, out);
+                    *style = cell.style;
+                    put(out, &cell.text);
+                    at_x = x + cell.width;
+                    at_y = y;
+                }
+                x += cell.width;
+            }
+        }
+    }
+}

@@ -1,0 +1,396 @@
+//! The text UI: layout, the widgets, the focus, and the loop.
+
+use term::ui::{Align, Border, Element, Flow, InputState, Len, ListState, Ui, run};
+use mod::played;
+use term::{Buffer, Color, Event, Key, KeyEvent, MemTty, Mods, Rect, Style, Terminal};
+
+/// `el` drawn on a screen of `width` by `height`, as its lines.
+fn show(el: Element, width: int, height: int) -> Vec<String> {
+    let mut buffer = Buffer::new(width, height);
+    Ui::new().render(&el, &mut buffer);
+    buffer.lines()
+}
+
+fn texts(items: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        out.push(item.to_string());
+    }
+    out
+}
+
+test "a text, cut where its area ends" {
+    show(Element::text("hello\nthe wide world"), 9, 3)  // => ["hello", "the wide", ""]
+}
+
+test "a text wrapped between words" {
+    show(Element::text("the quick brown fox jumps over the lazy dog").wrap(), 11, 5)  // => ["the quick", "brown fox", "jumps over", "the lazy", "dog"]
+    ;
+    // A word longer than the width is broken inside; a line break is kept.
+    show(Element::text("an incomprehensible word\n\nend").wrap(), 8, 6)  // => ["an", "incompre", "hensible", "word", "", "end"]
+    ;
+    // Wide graphemes are two cells each.
+    show(Element::text("\u{4e16}\u{754c} \u{4e16}\u{754c}\u{4e16}").wrap(), 5, 3)  // => ["世界", "世界", "世"]
+}
+
+test "a text aligned" {
+    show(Element::column([Element::text("left"), Element::text("mid").align(Align::Center), Element::text("right").align(Align::Right)]), 11, 3)  // => ["left", "    mid", "      right"]
+}
+
+test "a column gives each text its lines, and a spacer the rest" {
+    show(Element::column([Element::text("top"), Element::spacer(), Element::text("one\ntwo"), Element::text("bottom")]), 8, 6)  // => ["top", "", "", "one", "two", "bottom"]
+}
+
+test "a row of fixed, percentage and flexible lengths" {
+    let cell = |name: &str| Element::text(name).border(Border::Ascii);
+    show(Element::row([cell("a").fixed(5), cell("b").percent(25), cell("c").flex(1), cell("d").flex(2)]), 40, 3)  // => ["+---++--------++-------++--------------+", "|a  ||b       ||c      ||d             |", "+---++--------++-------++--------------+"]
+    ;
+    // What does not fit gets what is left, and then nothing.
+    show(Element::row([Element::text("abcdef").fixed(4), Element::text("ghijkl").fixed(4), Element::text("mnop")]), 6, 1)  // => ["abcdgh"]
+    ;
+    // A gap between the children.
+    show(Element::row([Element::text("a"), Element::text("b"), Element::text("c")]).gap(2), 10, 1)  // => ["a  b  c"]
+}
+
+test "borders, titles and padding" {
+    show(Element::text("hi")
+        .border(Border::Plain)
+        .title("T")
+        .padding(1, 0), 10, 3)  // => ["┌ T ─────┐", "│ hi     │", "└────────┘"]
+    ;
+    show(Element::row([Element::text("a").border(Border::Rounded), Element::text("b").border(Border::Double), Element::text("c").border(Border::Thick)]), 9, 3)  // => ["╭─╮╔═╗┏━┓", "│a│║b║┃c┃", "╰─╯╚═╝┗━┛"]
+    ;
+    // A bordered column is as tall as what is in it; a long title is cut at the corner.
+    show(Element::column([Element::column([Element::text("one"), Element::text("two")])
+        .border(Border::Plain)
+        .title("a long title"), Element::text("after")]), 9, 6)  // => ["┌ a long┐", "│one    │", "│two    │", "└───────┘", "after", ""]
+}
+
+test "a nested layout" {
+    let side = Element::column([Element::text("menu"), Element::text("- a"), Element::text("- b")])
+        .border(Border::Plain)
+        .fixed(8);
+    let main = Element::column([Element::text("title").align(Align::Center), Element::text("body text that wraps around").wrap()
+        .border(Border::Plain)
+        .flex(1), Element::text("status")]);
+    show(Element::row([side, main]), 24, 7)  // => ["┌──────┐     title", "│menu  │┌──────────────┐", "│- a   ││body text that│", "│- b   ││wraps around  │", "│      ││              │", "│      │└──────────────┘", "└──────┘status"]
+}
+
+test "a style fills its element, and its text has it" {
+    let mut buffer = Buffer::new(6, 2);
+    let warn = Style::new()
+        .fg(Color::Black)
+        .bg(Color::Yellow);
+    Ui::new().render(&Element::column([Element::text("hi").style(warn), Element::text("x")]), &mut buffer);
+    (buffer
+        .cell(0, 0)
+        .map(|c| c.style) == Some(warn), buffer
+        .cell(5, 0)
+        .map(|c| c.style) == Some(warn), buffer
+        .cell(0, 1)
+        .map(|c| c.style) == Some(Style::new()))  // => (true, true, true)
+}
+
+test "a list shows its selection, and scrolls to keep it in view" {
+    let items = texts(&["zero", "one", "two", "three", "four", "five", "six"]);
+    let mut ui = Ui::new();
+    let mut draw = |selected: int| {
+        let mut buffer = Buffer::new(6, 3);
+        ui.render(&Element::list(items.clone(), Some(selected)).id("l"), &mut buffer);
+        let reversed = buffer
+            .cell(0, 0)
+            .map(|c| c.style.reverse) == Some(true);
+        (buffer.lines(), reversed)
+    };
+    draw(0)  // => (["zero", "one", "two"], true)
+    ;
+    draw(2)  // => (["zero", "one", "two"], false)
+    ;
+    // Past the last row shown: scrolled just far enough.
+    draw(4)  // => (["two", "three", "four"], false)
+    ;
+    // Back up inside what is shown: not scrolled.
+    draw(3)  // => (["two", "three", "four"], false)
+    ;
+    draw(1)  // => (["one", "two", "three"], true)
+    ;
+    draw(6)  // => (["four", "five", "six"], false)
+}
+
+test "a list's state follows the keys" {
+    let mut s = ListState::new();
+    let mut seen: Vec<int> = Vec::new();
+    for key in [Key::Down, Key::Down, Key::Up, Key::End, Key::Down, Key::PageUp, Key::Home, Key::Up] {
+        s.handle(&Event::key(key), 15);
+        seen.push(s
+            .selected(15)
+            .unwrap_or(-1));
+    }
+    (seen, s.handle(&Event::key(Key::Enter), 15), ListState::new().selected(0))  // => ([1, 2, 1, 14, 14, 4, 0, 0], false, None)
+}
+
+test "a table" {
+    let header = texts(&["name", "qty", "note"]);
+    let rows: Vec<Vec<String>> = [texts(&["apple", "3", "red"]), texts(&["kiwi", "12", "green and small"]), texts(&["fig", "7", ""])];
+    show(Element::table(header.clone(), rows.clone(), Some(1)), 22, 5)  // => ["name  qty note", "apple 3   red", "kiwi  12  green and sm", "fig   7", ""]
+    ;
+    // Widths given: fixed, then what is left shared.
+    show(Element::table(header.clone(), rows.clone(), None).widths([Len::Fixed(3), Len::Flex(1), Len::Flex(1)]), 15, 3)  // => ["nam qty   note", "app 3     red", "kiw 12    green"]
+    ;
+    // More rows than fit: scrolled to the selection, under the header.
+    show(Element::table(header, rows, Some(2)), 22, 3)  // => ["name  qty note", "kiwi  12  green and sm", "fig   7"]
+}
+
+test "an input shows its text, and its cursor when it has the focus" {
+    let mut ui = Ui::new();
+    let mut buffer = Buffer::new(12, 3);
+    let name = InputState::with_text("ada");
+    ui.render(&Element::input(&name)
+        .id("name")
+        .border(Border::Plain), &mut buffer);
+    (buffer.lines(), ui.cursor(), ui.focus() == "name")  // => (["┌──────────┐", "│ada       │", "└──────────┘"], Some((4, 1)), true)
+    ;
+    // Longer than its width: scrolled so the cursor is the last cell.
+    let long = InputState::with_text("abcdefghijklmnop");
+    let mut buffer = Buffer::new(8, 1);
+    ui.render(&Element::input(&long).id("name"), &mut buffer);
+    (buffer.lines(), ui.cursor())  // => (["jklmnop"], Some((7, 0)))
+    ;
+    // Empty: its placeholder; without the focus, no cursor.
+    let mut buffer = Buffer::new(8, 1);
+    ui.render(&Element::input(&InputState::new()).placeholder("name?"), &mut buffer);
+    (buffer.lines(), ui.cursor())  // => (["name?"], None)
+}
+
+/// `state` after the keys `script` makes, as its text with `|` at the cursor.
+fn edited(state: InputState, script: &str) -> String {
+    let mut state = state;
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text(script);
+    let mut term = Terminal::open(&mut tty);
+    loop {
+        match term.event() {
+            Some(event) => state.handle(&event),
+            None        => break,
+        };
+    }
+    let mut probe = state.clone();
+    probe.handle(&Event::Key(KeyEvent::new(Key::Char('k'), Mods::CTRL)));
+    let before = probe.text().to_string();
+    let after = state.text().as_bytes();
+    let rest = String::from_utf8(Vec::from_slice(&after[before.len()..])) ?! "the text after the cursor is text";
+    fmt"{before}|{rest}"
+}
+
+test "an input's editing keys" {
+    edited(InputState::new(), "hello")  // => "hello|"
+    ;
+    // Left twice, a character, Home, a character, End, Backspace.
+    edited(InputState::new(), "abc\x1B[D\x1B[DX\x1B[HY\x1B[F\x7F")  // => "YaXb|"
+    ;
+    // Delete, and Ctrl+A, Ctrl+E.
+    edited(InputState::with_text("abcd"), "\x01\x1B[3~\x05!")  // => "bcd!|"
+    ;
+    // A word back and forward (Ctrl+Left, Alt+f), and words taken out (Ctrl+W, Alt+Backspace).
+    edited(InputState::with_text("one two three"), "\x1B[1;5D\x1B[1;5D")  // => "one |two three"
+    ;
+    edited(InputState::with_text("one two three"), "\x01\x1Bf\x1Bf")  // => "one two| three"
+    ;
+    edited(InputState::with_text("one two three"), "\x17\x1B\x7F")  // => "one |"
+    ;
+    // Ctrl+U takes out all before the cursor, Ctrl+K all after.
+    edited(InputState::with_text("one two"), "\x1B[D\x1B[D\x1B[D\x15")  // => "|two"
+    ;
+    edited(InputState::with_text("one two"), "\x1B[D\x1B[D\x1B[D\x0B")  // => "one |"
+    ;
+    // Graphemes, not characters: a flag and an accented letter go in one step each.
+    edited(InputState::with_text("a\u{1F1EB}\u{1F1F7}e\u{301}"), "\x7F\x7Fb")  // => "ab|"
+    ;
+    // A paste goes in as one line.
+    edited(InputState::with_text("ab"), "\x1B[D\x1B[200~x\r\ny\x1B[201~")  // => "ax y|b"
+    ;
+    // Keys that are not its own are left to the program.
+    (InputState::new().handle(&Event::key(Key::Enter)), InputState::new().handle(&Event::key(Key::Up)), InputState::new().handle(&Event::FocusLost))  // => (false, false, false)
+}
+
+test "a progress bar" {
+    show(Element::column([Element::progress(0, 10), Element::progress(5, 10), Element::progress(10, 10), Element::progress(1, 3).label(), Element::progress(7, 0)]), 15, 5)  // => ["░░░░░░░░░░░░░░░", "███████░░░░░░░░", "███████████████", "███░░░░░░░  33%", "░░░░░░░░░░░░░░░"]
+}
+
+test "tabs" {
+    let mut buffer = Buffer::new(20, 1);
+    Ui::new().render(&Element::tabs(texts(&["Files", "Edit", "Help"]), 1), &mut buffer);
+    (buffer.lines(), buffer
+        .cell(1, 0)
+        .map(|c| c.style.reverse), buffer
+        .cell(8, 0)
+        .map(|c| c.style.reverse))  // => ([" Files │ Edit │ Help"], Some(false), Some(true))
+}
+
+test "a scroll view shows part of what is taller than it" {
+    let body = || Element::column([Element::text("one"), Element::text("two"), Element::text("three"), Element::text("four"), Element::text("five")]);
+    let mut ui = Ui::new();
+    let mut draw = |by: int| {
+        ui.scroll_by("s", by);
+        let mut buffer = Buffer::new(7, 4);
+        ui.render(&Element::scroll("s", body()).border(Border::Plain), &mut buffer);
+        (buffer.lines(), ui.scroll_of("s"))
+    };
+    draw(0)  // => (["┌─────┐", "│one  │", "│two  │", "└─────┘"], 0)
+    ;
+    draw(2)  // => (["┌─────┐", "│three│", "│four │", "└─────┘"], 2)
+    ;
+    // Not past its end, nor before its start.
+    draw(9)  // => (["┌─────┐", "│four │", "│five │", "└─────┘"], 3)
+    ;
+    draw(-9)  // => (["┌─────┐", "│one  │", "│two  │", "└─────┘"], 0)
+}
+
+test "the focus moves among the elements that can have it" {
+    let screen = Element::column([Element::input(&InputState::new())
+        .id("name")
+        .border(Border::Plain), Element::text("not focusable"), Element::row([Element::list(texts(&["a"]), None)
+        .id("left")
+        .border(Border::Plain), Element::list(texts(&["b"]), None)
+        .id("right")
+        .border(Border::Plain)])]);
+    let mut ui = Ui::new();
+    let mut buffer = Buffer::new(20, 7);
+    ui.render(&screen, &mut buffer);
+    let mut seen: Vec<String> = [ui.focus().to_string()];
+    ui.focus_next();
+    seen.push(ui.focus().to_string());
+    ui.focus_next();
+    seen.push(ui.focus().to_string());
+    ui.focus_next();
+    seen.push(ui.focus().to_string());
+    ui.focus_previous();
+    seen.push(ui.focus().to_string());
+    // The focused element's border is bold in the next frame, and it is found by its cells.
+    let mut buffer = Buffer::new(20, 7);
+    ui.render(&screen, &mut buffer);
+    (seen, buffer
+        .cell(10, 4)
+        .map(|c| c.style.bold), buffer
+        .cell(0, 4)
+        .map(|c| c.style.bold), ui
+        .id_at(3, 5)
+        .map(|id| id.to_string()), ui.id_at(3, 3).is_none(), ui.area_of("right") == Some(Rect::new(10, 4, 10, 3)))  // => (["name", "left", "right", "name", "right"], Some(true), Some(false), Some("left"), true, true)
+}
+
+/// A program's state: a list of things to do, with a line to add one.
+struct Todo {
+    entry: InputState,
+    items: Vec<String>,
+    list: ListState,
+    log: Vec<String>,
+}
+
+fn todo_view(s: &Todo) -> Element {
+    let count = s.items.len();
+    Element::column([Element::input(&s.entry)
+        .id("entry")
+        .placeholder("what next?")
+        .border(Border::Plain)
+        .title("New"), Element::list(s.items.clone(), s.list.selected(count))
+        .id("items")
+        .border(Border::Plain)
+        .title("Todo")
+        .flex(1), Element::text(&fmt"{count} to do")])
+}
+
+fn todo_update(s: &mut Todo, event: &Event, ui: &mut Ui) -> Flow {
+    if let Event::Key(key) = event {
+        if key.is_ctrl('q') {
+            return Flow::Quit;
+        }
+    }
+    if ui.focus() == "entry" {
+        if let Event::Key(key) = event {
+            if key.is(Key::Enter) && !s.entry.text().is_empty() {
+                s.items.push(s.entry.text().to_string());
+                s.entry.clear();
+                return Flow::Continue;
+            }
+        }
+        s.entry.handle(event);
+    } else {
+        if let Event::Key(key) = event {
+            if key.is(Key::Delete) {
+                if let Some(i) = s.list.selected(s.items.len()) {
+                    s.log.push(s.items.remove(i));
+                }
+                return Flow::Continue;
+            }
+        }
+        s.list.handle(event, s.items.len());
+    }
+    Flow::Continue
+}
+
+test "the loop: keys change the state, and the screen shows it" {
+    let mut tty = MemTty::new(20, 8);
+    // Two entries typed, Tab to the list, Down, Delete, Shift+Tab back, a third, Ctrl+Q;
+    // the `x` after it is never read.
+    tty.send_text("milk\rbre");
+    tty.send_text("ad\r");
+    tty.send_text("\t\x1B[B\x1B[3~");
+    tty.send_text("\x1B[Zeggs\r\x1B[Ztea");
+    tty.send_text("\x11x");
+    let mut term = Terminal::open(tty);
+    let state = run(&mut term, Todo { entry: InputState::new(), items: Vec::new(), list: ListState::new(), log: Vec::new() }, todo_view, todo_update);
+    (state.items, state.log, state.entry.text().to_string())  // => (["milk", "eggs"], ["bread"], "")
+}
+
+test "the loop draws each state, and the terminal shows the last" {
+    let mut tty = MemTty::new(20, 8);
+    tty.send_text("milk\reg");
+    tty.send_text("\t");
+    let mut term = Terminal::open(tty);
+    run(&mut term, Todo { entry: InputState::new(), items: Vec::new(), list: ListState::new(), log: Vec::new() }, todo_view, todo_update);
+    // What the terminal was sent, played onto a screen.
+    played(term.tty().written(), 20, 8)  // => ["┌ New ─────────────┐", "│eg                │", "└──────────────────┘", "┌ Todo ────────────┐", "│milk              │", "│                  │", "└──────────────────┘", "1 to do"]
+}
+
+test "the loop sends only what a key changed" {
+    let mut tty = MemTty::new(20, 8);
+    tty.send_text("a");
+    tty.send_text("b");
+    let mut term = Terminal::open(tty);
+    run(&mut term, Todo { entry: InputState::new(), items: Vec::new(), list: ListState::new(), log: Vec::new() }, todo_view, todo_update);
+    // After the first frame, which ends with the cursor shown in the input: the frame after
+    // `a`, which writes over the placeholder, and the one after `b`, one cell.
+    let written = term.tty().written_text();
+    after(&written, "0 to do")  // => "\\e[2;2H\\e[?25h\\e[?25l\\e[2;2Ha         \\e[2;3H\\e[?25h\\e[?25l\\e[2;3Hb\\e[2;4H\\e[?25h"
+}
+
+/// What comes after `mark` in `text`.
+fn after(text: &str, mark: &str) -> String {
+    match text.split_once(mark) {
+        Some((_, rest)) => rest.to_string(),
+        None            => "(no mark)".to_string(),
+    }
+}
+
+test "the loop follows a new size, and a click gives the focus" {
+    let mut tty = MemTty::new(20, 8);
+    tty.send_text("\x1B[<0;3;5M");
+    tty.resize(12, 5);
+    let mut term = Terminal::open(tty);
+    let mut focus = String::new();
+    let mut sizes: Vec<int> = Vec::new();
+    run(&mut term, 0, |_: &int| Element::column([Element::input(&InputState::new())
+        .id("entry")
+        .border(Border::Plain), Element::list(Vec::new(), None)
+        .id("items")
+        .border(Border::Plain)
+        .flex(1)]), |_: &mut int, event: &Event, ui: &mut Ui| {
+        focus = ui.focus().to_string();
+        if let Event::Resize(size) = event {
+            sizes.push(size.columns);
+            sizes.push(size.rows);
+        }
+        Flow::Continue
+    });
+    (focus, sizes, played(term.tty().written(), 12, 5))  // => ("items", [12, 5], ["┌──────────┐", "│          │", "└──────────┘", "┌──────────┐", "└──────────┘"])
+}

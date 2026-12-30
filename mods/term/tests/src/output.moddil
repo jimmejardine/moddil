@@ -1,0 +1,140 @@
+//! What a session writes: styles, the cursor, the screens, and what it puts back.
+
+use term::{Color, MemTty, Style, Terminal};
+
+/// What changing a terminal from style `a` to `b` writes.
+fn change(a: Style, b: Style) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    b.change_from(&a, &mut out);
+    term::visible(out.as_slice())
+}
+
+test "a style from plain" {
+    let plain = Style::new();
+    change(plain, plain)  // => ""
+    ;
+    change(plain, plain.bold())  // => "\\e[1m"
+    ;
+    change(plain, plain.dim().italic().underline().reverse().strikethrough())  // => "\\e[2;3;4;7;9m"
+    ;
+    change(plain, plain
+        .fg(Color::Red)
+        .bg(Color::Blue))  // => "\\e[31;44m"
+    ;
+    change(plain, plain
+        .fg(Color::BrightBlack)
+        .bg(Color::BrightWhite))  // => "\\e[90;107m"
+    ;
+    change(plain, plain
+        .fg(Color::Indexed(208))
+        .bg(Color::Indexed(17)))  // => "\\e[38;5;208;48;5;17m"
+    ;
+    change(plain, plain
+        .fg(Color::Rgb(255, 128, 0))
+        .bg(Color::Rgb(0, 0, 1)))  // => "\\e[38;2;255;128;0;48;2;0;0;1m"
+}
+
+test "only what differs between two styles is written" {
+    let a = Style::new().fg(Color::Red).bold().underline();
+    change(a, a)  // => ""
+    ;
+    change(a, a.italic())  // => "\\e[3m"
+    ;
+    change(a, a.fg(Color::Green))  // => "\\e[32m"
+    ;
+    change(a, Style::new().fg(Color::Red).bold())  // => "\\e[24m"
+    ;
+    change(a, Style::new().bold().underline())  // => "\\e[39m"
+    ;
+    change(a.bg(Color::Cyan), a)  // => "\\e[49m"
+    ;
+    // Bold and dim are turned off together, so the one that stays is set again.
+    change(Style::new().bold().dim(), Style::new().dim().fg(Color::Red))  // => "\\e[22;2;31m"
+    ;
+    change(Style::new().bold(), Style::new().dim())  // => "\\e[22;2m"
+    ;
+    change(a, Style::new())  // => "\\e[0m"
+}
+
+test "a style patched with another" {
+    let base = Style::new()
+        .fg(Color::Red)
+        .bg(Color::Black)
+        .bold();
+    let over = Style::new().fg(Color::Green).underline();
+    base.patch(over) == Style::new()
+        .fg(Color::Green)
+        .bg(Color::Black)
+        .bold()
+        .underline()  // => true
+}
+
+test "the cursor, the screens and the modes" {
+    let mut tty = MemTty::new(80, 24);
+    {
+        let mut term = Terminal::open(&mut tty);
+        term.enter_alt_screen();
+        term.hide_cursor();
+        term.clear();
+        term.move_to(0, 0);
+        term.print("top");
+        term.move_to(9, 4);
+        term.set_style(Style::new().fg(Color::Yellow));
+        term.print("here");
+        term.set_style(Style::new().fg(Color::Yellow).bold());
+        term.print("!");
+        term.clear_line();
+        term.enable_mouse();
+        term.enable_paste();
+        term.enable_focus();
+        // Asked for twice, each is written once.
+        term.hide_cursor();
+        term.enter_alt_screen();
+        term.enable_mouse();
+        term.flush();
+    }
+    tty.written_text()  // => "\\e[?1049h\\e[?25l\\e[2J\\e[1;1Htop\\e[5;10H\\e[33mhere\\e[1m!\\e[0m\\e[2K\\e[?1000h\\e[?1002h\\e[?1003h\\e[?1006h\\e[?2004h\\e[?1004h\\e[?1006l\\e[?1003l\\e[?1002l\\e[?1000l\\e[?2004l\\e[?1004l\\e[?25h\\e[?1049l"
+}
+
+test "nothing is written before a flush, or a wait for an event" {
+    let mut tty = MemTty::new(80, 24);
+    tty.send_text("a");
+    {
+        let mut term = Terminal::open(&mut tty);
+        term.print("one");
+        let _ = term.event();
+        term.print("two");
+    }
+    tty.written_text()  // => "onetwo"
+}
+
+struct Failed {}
+
+/// A session that changes all it can, then fails.
+fn failing(tty: &mut MemTty) with fail(Failed) {
+    let mut term = Terminal::open(tty);
+    term.enter_alt_screen();
+    term.hide_cursor();
+    term.enable_mouse();
+    term.set_style(Style::new().reverse());
+    term.print("x");
+    term.flush();
+    fail(Failed {});
+}
+
+test "a session that fails puts the terminal back" {
+    let mut tty = MemTty::new(80, 24);
+    let failed = try { failing(&mut tty)? }.is_err();
+    (failed, tty.is_raw(), tty.written_text())  // => (true, false, "\\e[?1049h\\e[?25l\\e[?1000h\\e[?1002h\\e[?1003h\\e[?1006h\\e[7mx\\e[0m\\e[?1006l\\e[?1003l\\e[?1002l\\e[?1000l\\e[?25h\\e[?1049l")
+}
+
+test "a session that changed nothing writes nothing" {
+    let mut tty = MemTty::new(80, 24);
+    {
+        let mut term = Terminal::open(&mut tty);
+        term.show_cursor();
+        term.leave_alt_screen();
+        term.disable_mouse();
+    }
+    (tty.is_raw(), tty.written().len())  // => (false, 0)
+}

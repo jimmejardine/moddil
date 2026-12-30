@@ -1,0 +1,7 @@
+[mod]
+name = "moddil.com/term"
+edition = "2027"
+capabilities = ["os"]
+
+[dependencies]
+text = { path = "../text" }

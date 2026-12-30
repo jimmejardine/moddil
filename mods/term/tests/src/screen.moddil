@@ -1,0 +1,181 @@
+//! Widths, the buffer of cells, and the difference between two frames.
+
+use term::{Buffer, Color, MemTty, Rect, Style, Terminal, char_width, grapheme_width, text_width, visible};
+
+test "the widths of characters" {
+    (char_width('a'), char_width('\u{e9}'), char_width('\u{4e16}'), char_width('\u{301}'), char_width('\n'), char_width('\u{1F600}'), char_width('\u{FF21}'), char_width('\u{200D}'))  // => (1, 1, 2, 0, 0, 2, 2, 0)
+}
+
+test "the widths of graphemes and of text" {
+    // A letter with a combining accent, a flag, a family joined, a heart shown as an emoji,
+    // a Hangul syllable in parts, a keycap.
+    (grapheme_width("e\u{301}"), grapheme_width("\u{1F1EB}\u{1F1F7}"), grapheme_width("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"), grapheme_width("\u{2764}\u{FE0F}"), grapheme_width("\u{1112}\u{1161}\u{11AB}"), grapheme_width("1\u{FE0F}\u{20E3}"))  // => (1, 2, 2, 2, 2, 2)
+    ;
+    (text_width(""), text_width("hello"), text_width("\u{4e16}\u{754c}!"), text_width("cafe\u{301}"), text_width("a\u{1F600}b"), text_width("\u{1F1EB}\u{1F1F7}\u{1F1E9}\u{1F1EA}"))  // => (0, 5, 5, 4, 4, 4)
+}
+
+test "text drawn into a buffer" {
+    let mut b = Buffer::new(10, 3);
+    let after = b.print(1, 0, "hello", Style::new());
+    b.print(0, 1, "\u{4e16}\u{754c} ok", Style::new());
+    b.print(8, 2, "cut off", Style::new());
+    (after, b.lines())  // => (6, [" hello", "世界 ok", "        cu"])
+}
+
+test "a wide grapheme is two cells, and is not left in halves" {
+    let mut b = Buffer::new(6, 1);
+    b.print(0, 0, "\u{4e16}\u{754c}\u{4e16}", Style::new());
+    let cells = (b
+        .cell(0, 0)
+        .map(|c| c.width), b
+        .cell(1, 0)
+        .map(|c| c.width), b.cell(6, 0).is_none());
+    // Over the second half of the first and the first half of the third.
+    b.print(1, 0, "abc", Style::new());
+    let over = b.line(0);
+    // A wide one over two narrow ones, and one with no room at the edge.
+    b.print(2, 0, "\u{754c}", Style::new());
+    b.print(5, 0, "\u{754c}", Style::new());
+    (cells, over, b.line(0))  // => ((Some(2), Some(0), true), " abc世", " a界")
+}
+
+test "text clipped to a rectangle" {
+    let mut b = Buffer::new(12, 3);
+    let clip = Rect::new(2, 1, 5, 1);
+    // Starts left of the rectangle and ends right of it.
+    let after = b.print_in(clip, 0, 1, "abcdefghij", Style::new());
+    // Not on a row of the rectangle.
+    b.print_in(clip, 2, 0, "above", Style::new());
+    b.print_in(clip, 2, 2, "below", Style::new());
+    (after, b.lines())  // => (10, ["", "  cdefg", ""])
+    ;
+    // A wide grapheme half inside, at each edge, is a space.
+    let mut b = Buffer::new(8, 1);
+    b.fill(b.area(), Style::new());
+    b.print(0, 0, "........", Style::new());
+    b.print_in(Rect::new(2, 0, 4, 1), 1, 0, "\u{4e16}ab\u{754c}", Style::new());
+    b.line(0)  // => ".. ab .."
+}
+
+test "control characters are left out of what is drawn, and a tab is a space" {
+    let mut b = Buffer::new(10, 1);
+    let after = b.print(0, 0, "a\x1B[2J\tb\r\nc", Style::new());
+    (after, b.line(0))  // => (7, "a[2J bc")
+}
+
+test "fill, restyle and copy" {
+    let mut b = Buffer::new(6, 2);
+    b.print(0, 0, "abcdef", Style::new().fg(Color::Red));
+    b.fill(Rect::new(1, 0, 2, 5), Style::new().bg(Color::Blue));
+    b.restyle(Rect::new(4, 0, 9, 1), Style::new().bold());
+    let styles = (b
+        .cell(0, 0)
+        .map(|c| c.style) == Some(Style::new().fg(Color::Red)), b
+        .cell(1, 1)
+        .map(|c| c.style) == Some(Style::new().bg(Color::Blue)), b
+        .cell(5, 0)
+        .map(|c| c.style) == Some(Style::new().fg(Color::Red).bold()));
+    let mut to = Buffer::new(5, 2);
+    to.copy_from(&b, Rect::new(3, 0, 3, 1), to.area(), 1, 1);
+    (styles, b.lines(), to.lines())  // => ((true, true, true), ["a  def", ""], ["", " def"])
+}
+
+/// What drawing `next` on a terminal showing `shown` writes.
+fn changes(shown: &Buffer, next: &Buffer) -> String {
+    let mut style = Style::new();
+    let mut out: Vec<u8> = Vec::new();
+    next.write_changes(Some(shown), &mut style, &mut out);
+    visible(out.as_slice())
+}
+
+test "the difference of two frames writes only the cells that changed" {
+    let mut a = Buffer::new(20, 4);
+    a.print(0, 0, "name: ada", Style::new());
+    a.print(0, 2, "count: 1", Style::new());
+    let mut b = a.clone();
+    changes(&a, &b)  // => ""
+    ;
+    b.print(7, 2, "2", Style::new());
+    changes(&a, &b)  // => "\\e[3;8H2"
+    ;
+    // Two runs far apart on a row, and one on another: the cursor moves between them.
+    let mut far = a.clone();
+    far.print(0, 2, "C", Style::new());
+    far.print(7, 2, "2", Style::new());
+    far.print(0, 3, "ok", Style::new());
+    changes(&a, &far)  // => "\\e[3;1HC\\e[3;8H2\\e[4;1Hok"
+    ;
+    // Two runs with a few cells between: those are written again, which is shorter.
+    let mut c = a.clone();
+    c.print(0, 0, "NAME", Style::new());
+    c.print(6, 0, "bob", Style::new());
+    changes(&a, &c)  // => "\\e[1;1HNAME: bob"
+}
+
+test "the difference of two frames changes the style only where it differs" {
+    let a = Buffer::new(10, 2);
+    let mut b = a.clone();
+    let red = Style::new().fg(Color::Red);
+    b.print(0, 0, "ab", red);
+    b.print(2, 0, "cd", red.bold());
+    b.print(0, 1, "ef", red.bold());
+    b.print(2, 1, "g", Style::new());
+    changes(&a, &b)  // => "\\e[1;1H\\e[31mab\\e[1mcd\\e[2;1Hef\\e[0mg"
+    ;
+    // A cell whose style alone changed is written again.
+    let mut c = b.clone();
+    c.restyle(Rect::new(1, 0, 1, 1), Style::new().underline());
+    changes(&b, &c)  // => "\\e[1;2H\\e[4;31mb"
+}
+
+test "the difference of two frames with wide graphemes" {
+    let mut a = Buffer::new(8, 1);
+    a.print(0, 0, "ab\u{4e16}cd", Style::new());
+    let mut b = Buffer::new(8, 1);
+    b.print(0, 0, "a\u{754c}xcd", Style::new());
+    changes(&a, &b)  // => "\\e[1;2H界x"
+    ;
+    changes(&b, &a)  // => "\\e[1;2Hb世"
+}
+
+test "a terminal draws the first frame whole, then the differences" {
+    let mut term = Terminal::open(MemTty::new(10, 2));
+    let mut frame = Buffer::new(10, 2);
+    frame.print(0, 0, "one", Style::new().bold());
+    term.draw(frame.clone(), None);
+    term.tty().written_text()  // => "\\e[?25l\\e[2J\\e[1;1H\\e[1mone"
+    ;
+    // The same frame again writes nothing.
+    term.tty().take_written();
+    term.draw(frame.clone(), None);
+    term.tty().written_text()  // => ""
+    ;
+    // A change, and a cursor to show.
+    frame.print(0, 1, "two", Style::new());
+    term.draw(frame.clone(), Some((3, 1)));
+    term.tty().written_text()  // => "\\e[2;1H\\e[0mtwo\\e[2;4H\\e[?25h"
+    ;
+    // Only the cursor moves.
+    term.tty().take_written();
+    term.draw(frame.clone(), Some((0, 1)));
+    term.tty().written_text()  // => "\\e[2;1H"
+    ;
+    // A change with the cursor shown hides it while the cells are written.
+    term.tty().take_written();
+    frame.print(9, 0, "!", Style::new());
+    term.draw(frame.clone(), Some((0, 1)));
+    term.tty().written_text()  // => "\\e[?25l\\e[1;10H!\\e[2;1H\\e[?25h"
+    ;
+    // Told to draw it all again, it does.
+    term.tty().take_written();
+    term.redraw();
+    term.draw(frame.clone(), None);
+    term.tty().written_text()  // => "\\e[?25l\\e[2J\\e[1;1H\\e[1mone\\e[1;10H\\e[0m!\\e[2;1Htwo"
+    ;
+    // A frame of another size is drawn whole.
+    term.tty().take_written();
+    let mut small = Buffer::new(4, 1);
+    small.print(0, 0, "tiny", Style::new());
+    term.draw(small, None);
+    term.tty().written_text()  // => "\\e[2J\\e[1;1Htiny"
+}

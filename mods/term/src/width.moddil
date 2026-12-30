@@ -1,0 +1,108 @@
+//! How many cells text takes on a terminal: a grapheme takes none, one or two.
+
+use mod::widths::{WIDE, ZERO};
+use text::Graphemes;
+
+/// The version of Unicode whose widths the mod knows.
+pub fn unicode_version() -> &str {
+    mod::widths::VERSION
+}
+
+/// Whether `cp` is in one of `ranges`: firsts and lasts, in order.
+fn within<const N: int>(ranges: &[int; N], cp: int) -> bool {
+    let mut lo = 0;
+    let mut hi = N / 2;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if cp < ranges[mid * 2] {
+            hi = mid;
+        } else if cp > ranges[mid * 2 + 1] {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// How many cells `c` takes by itself: 0 for a control character, a mark that combines with
+/// the character before it or a format character; 2 for a wide one (East Asian wide and full
+/// width, most emoji); else 1.
+pub fn char_width(c: char) -> int {
+    let cp = c.code();
+    if cp < 127 {
+        return if cp < 32 { 0 } else { 1 };
+    }
+    if cp < 160 {
+        return 0;
+    }
+    if cp < 768 {
+        return 1;
+    }
+    if within(&ZERO, cp) { 0 } else if within(&WIDE, cp) { 2 } else { 1 }
+}
+
+/// How many cells the grapheme `g` takes: its characters' together, but 2 at most (a flag's
+/// two letters, a family's people joined), and 2 for one shown as an emoji (U+FE0F).
+pub fn grapheme_width(g: &str) -> int {
+    let mut total = 0;
+    for c in g.chars() {
+        if c.code() == 65039 && total > 0 {
+            return 2;
+        }
+        total += char_width(c);
+    }
+    if total > 2 { 2 } else { total }
+}
+
+/// Whether every byte of `text` is a printable ASCII character: then each is a grapheme of
+/// one cell.
+pub(mod) fn is_simple(text: &str) -> bool {
+    for b in text.as_bytes() {
+        let b = b.saturate::<int>();
+        if b < 32 || b > 126 {
+            return false;
+        }
+    }
+    true
+}
+
+/// How many cells `text` takes on one line: its graphemes' widths together.
+pub fn text_width(text: &str) -> int {
+    if is_simple(text) {
+        return text.len();
+    }
+    let bounds = text.grapheme_bounds();
+    let mut total = 0;
+    let mut i = 0;
+    while i + 1 < bounds.len() {
+        total += grapheme_width(text.bytes_between(bounds[i], bounds[i + 1]));
+        i += 1;
+    }
+    total
+}
+
+/// The graphemes of `text` that take a cell, each with its width, in order: those that take
+/// none (control characters) are left out.
+pub(mod) fn cells_of(text: &str) -> Vec<(String, int)> {
+    let mut out = Vec::new();
+    if is_simple(text) {
+        for c in text.chars() {
+            out.push((c.to_string(), 1));
+        }
+        return out;
+    }
+    let bounds = text.grapheme_bounds();
+    let mut i = 0;
+    while i + 1 < bounds.len() {
+        let g = text.bytes_between(bounds[i], bounds[i + 1]);
+        let w = grapheme_width(g);
+        if w > 0 {
+            out.push((g.to_string(), w));
+        } else if g == "\t" {
+            out.push((" ".to_string(), 1));
+        }
+        i += 1;
+    }
+    out
+}

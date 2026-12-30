@@ -1,0 +1,135 @@
+//! A terminal in memory: its input a script, its output kept.
+
+use mod::key::lossy;
+use mod::{Input, Size, Tty};
+
+/// A terminal in memory, for tests: its reads give what was scripted, in order, then
+/// `Closed`; what is written to it is kept.
+pub struct MemTty {
+    /// What its reads give, in order, from `at` on: `Idle` for a pause, and for each
+    /// `Resized` the next of `sizes`.
+    script: Vec<Input>,
+    at: int,
+    sizes: Vec<Size>,
+    resized: int,
+    written: Vec<u8>,
+    size: Size,
+    raw: bool,
+}
+
+impl MemTty {
+    /// One of `columns` by `rows` cells, with nothing to read.
+    pub fn new(columns: int, rows: int) -> MemTty
+        requires columns >= 0 && rows >= 0
+    {
+        MemTty { script: Vec::new(), at: 0, sizes: Vec::new(), resized: 0, written: Vec::new(), size: Size { columns, rows }, raw: false }
+    }
+
+    /// Adds `bytes` to its input: what one read gives.
+    pub fn send(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.script.push(Input::Bytes(Vec::from_slice(bytes)));
+        }
+    }
+
+    /// Adds `text`'s bytes to its input: what one read gives.
+    pub fn send_text(&mut self, text: &str) {
+        self.send(text.as_bytes());
+    }
+
+    /// Adds a pause to its input: a time with nothing arriving, longer than any a read
+    /// waits. A read given a time gives `Idle` there; one given none waits it out.
+    pub fn pause(&mut self) {
+        self.script.push(Input::Idle);
+    }
+
+    /// Adds a change of its size to its input: a read there gives `Resized`, and its size is
+    /// `columns` by `rows` from then.
+    pub fn resize(&mut self, columns: int, rows: int)
+        requires columns >= 0 && rows >= 0
+    {
+        self.script.push(Input::Resized);
+        self.sizes.push(Size { columns, rows });
+    }
+
+    /// What was written to it, since `take_written` last took it.
+    pub fn written(&self) -> &[u8] {
+        self.written.as_slice()
+    }
+
+    /// What was written to it, as text, each control character shown by an escape: `ESC` as
+    /// `\e`, the others as `\xHH`, and `\\` for `\`.
+    pub fn written_text(&self) -> String {
+        visible(self.written.as_slice())
+    }
+
+    /// Takes what was written to it, leaving none.
+    pub fn take_written(&mut self) -> Vec<u8> {
+        replace(&mut self.written, Vec::new())
+    }
+
+    /// Whether raw mode is on.
+    pub fn is_raw(&self) -> bool {
+        self.raw
+    }
+}
+
+/// `bytes` as text a test can state: `\e` for `ESC`, `\r` and `\n`, `\xHH` for the other
+/// control bytes, `\\` for `\`, and U+FFFD for what is not UTF-8.
+pub fn visible(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let text = lossy(bytes);
+    for c in text.chars() {
+        let n = c.code();
+        if n == 27 {
+            out.push_str("\\e");
+        } else if n == 13 {
+            out.push_str("\\r");
+        } else if n == 10 {
+            out.push_str("\\n");
+        } else if n == 92 {
+            out.push_str("\\\\");
+        } else if n < 32 || n == 127 {
+            out.push_str(&fmt"\\x{n:02x}");
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+impl Tty for MemTty {
+    fn read(&mut self, within: Option<Duration>) -> Input with suspend {
+        while self.at < self.script.len() {
+            let i = self.at;
+            self.at += 1;
+            match &self.script[i] {
+                Input::Bytes(bytes) => return Input::Bytes(bytes.clone()),
+                Input::Resized      => {
+                    self.size = self.sizes[self.resized];
+                    self.resized += 1;
+                    return Input::Resized;
+                }
+                Input::Idle => {
+                    if within.is_some() {
+                        return Input::Idle;
+                    }
+                }
+                Input::Closed => return Input::Closed,
+            }
+        }
+        Input::Closed
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.written.extend_from_slice(bytes);
+    }
+
+    fn size(&mut self) -> Size {
+        self.size
+    }
+
+    fn set_raw(&mut self, on: bool) {
+        self.raw = on;
+    }
+}
