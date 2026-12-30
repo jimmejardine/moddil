@@ -1,4 +1,4 @@
-// covers: err.set.2
+// covers: err.set.2, err.set.1
 
 struct NotFound;
 struct Denied;
@@ -41,5 +41,81 @@ fn some(p: Late | Held) -> int {
     match p {  //~ E0208
         Held { who: 1 } => 1,
         Late { .. }     => 0,
+    }
+}
+
+// A set holds one instance of a generic type (`err.set.1`), also where a call makes it: one
+// a generic function lists beside its closure's errors, one an adapter's `Fails` joins, and
+// one a function's inferred errors come to.
+struct W<T> {
+    v: T,
+}
+
+fn odd(n: int) -> int with fail(W<bool>) {
+    if n % 2 == 1 {
+        fail(W { v: true });
+    }
+    n
+}
+
+fn big(n: int) -> int with fail(W<int>) {
+    if n > 9 {
+        fail(W { v: n });
+    }
+    n
+}
+
+fn run<T, F: Fn() -> int>(f: F, t: T, mine: bool) -> int with fail(F::Fails | W<T>) {
+    if mine {
+        fail(W { v: t });
+    }
+    f()
+}
+
+fn listed(n: int) -> int {
+    try { run(|| odd(n)?, 40, false)? } catch {  //~ E0508
+        W { v } => 1,
+    }
+}
+
+// The same instance twice is one member.
+fn same(n: int) -> int {
+    try { run(|| odd(n)?, false, n > 5)? } catch {
+        W { v } => if v { 1 } else { 0 },
+    }
+}
+
+struct Count {
+    n: int,
+}
+
+impl Iterator for Count {
+    type Item = int;
+    type Fails = W<int>;
+    fn next(&mut self) -> Option<int> with fail(W<int>) {
+        self.n += 1;
+        Some(big(self.n)?)
+    }
+}
+
+fn adapted() -> int {
+    let mut t = 0;
+    for x in (Count { n: 0 }).map(|x| odd(x)?)? {  //~ E0508
+        t += x;
+    }
+    t
+}
+
+fn both<F: Fn() -> int, G: Fn() -> int>(f: F, g: G) -> int {
+    f() + g()
+}
+
+fn wrapped<F: Fn() -> int, G: Fn() -> int>(f: F, g: G) -> int {
+    both(f, g)
+}
+
+fn inferred(n: int) -> int {
+    try { wrapped(|| odd(n)?, || big(n)?)? } catch {  //~ E0508
+        W { v } => 1,
     }
 }

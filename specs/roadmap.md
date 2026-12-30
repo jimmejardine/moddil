@@ -519,13 +519,6 @@ signature is E0102; a trap's written reason (`?! "m"`, `unreachable("m")`) is pr
 `moddil run` and `moddil test` only, not by a built executable or WASM outside the CLI; the
 new rules have conformance cases but no unit tests in `crates/sema`.
 
-**P136. Patterns that move, what is left** (`crates/sema`, `crates/mir`; M). A member's struct
-pattern matches a set that names a closure's errors, and a part moved out of a member is
-dropped once. Left:
-- a set that holds two instances of one generic type (`F::Fails | Wrapper<T>` where `F` fails
-  with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
-  tests the struct or enum alone. Not tested.
-
 **P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L). `type Of<T>;`
 in a trait, over types and consts, with bounds, defined by each impl and named `F::Of<int>`
 ([`types.md`: Generic associated types](types.md#generic-associated-types)): the trait solver's
