@@ -786,6 +786,9 @@ impl Validator<'_> {
             return true;
         }
         match (&got, &want) {
+            // A `&mut` borrow is given where a shared one is wanted (`borrow.coerce.1`):
+            // a result, a `let` with a type, a field.
+            (Ty::Ref(true, a), Ty::Ref(false, b)) => self.fits(a, b),
             // A borrow is given as a raw pointer (`type.ptr.1`).
             (Ty::Ref(_, a), Ty::Ptr(_, b)) | (Ty::Ptr(true, a), Ty::Ptr(false, b)) => a == b,
             // An error moves between an error set and a set or a type of its members, as a

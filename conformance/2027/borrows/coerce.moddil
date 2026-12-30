@@ -1,0 +1,56 @@
+// covers: borrow.coerce.1
+
+// A `&mut` borrow where a `&` one is expected, wherever that is.
+
+trait Peek {
+    fn peek(&mut self) -> &int;
+}
+
+impl Peek for int {
+    fn peek(&mut self) -> &int {
+        self
+    }
+}
+
+view Seen {
+    r: &int,
+}
+
+fn shared(p: &mut int) -> &int {
+    p
+}
+
+fn read(r: &int) -> int {
+    *r
+}
+
+test "as a function's result" {
+    let mut n = 4;
+    *shared(&mut n)  // => 4
+}
+
+test "as a method's result, `self` given" {
+    let mut n = 4;
+    let m = *n.peek();
+    m  // => 4
+}
+
+test "in a `let` with a type" {
+    let mut n = 4;
+    let p = &mut n;
+    let q: &int = p;
+    *q + 1  // => 5
+}
+
+test "in a view's field" {
+    let mut n = 4;
+    let p = &mut n;
+    let v = Seen { r: p };
+    *v.r + 2  // => 6
+}
+
+test "as an argument" {
+    let mut n = 4;
+    let p = &mut n;
+    read(p) + 3  // => 7
+}

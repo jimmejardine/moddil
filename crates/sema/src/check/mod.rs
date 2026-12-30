@@ -1286,7 +1286,9 @@ impl Checker<'_> {
         let e = self.norm(expected);
         match (&f, &e) {
             (Ty::Never | Ty::Error, _) | (_, Ty::Error) => true,
-            (Ty::Ref(true, a), Ty::Ref(false, b)) | (Ty::Ptr(true, a), Ty::Ptr(false, b)) => {
+            (Ty::Ref(true, a), Ty::Ref(false, b)) | (Ty::Ptr(true, a), Ty::Ptr(false, b))
+                if !matches!(self.norm(a), Ty::Refined(..)) || self.solver.can_unify(a, b) =>
+            {
                 self.solver.unify(a, b)
             }
             // A borrow where a raw pointer is wanted (`type.ptr.1`): `&T` as `*const T`, and
