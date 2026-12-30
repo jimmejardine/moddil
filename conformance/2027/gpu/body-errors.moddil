@@ -106,16 +106,6 @@ fn reads_a_string(p: &Owned, out: &mut Tile) {  //~ E0221
     out.x = p.name.len();
 }
 
-// Text's characters are not a kernel's.
-#[kernel]
-fn reads_chars(p: &Name, out: &mut Tile) {  //~ E0221
-    let mut cs = p.name.chars();
-    out.x = match cs.next() {
-        Some(c) => c.code(),
-        None    => 0,
-    };
-}
-
 // What needs Unicode's tables is the CPU's.
 #[kernel]
 fn trims(p: &Name, out: &mut Tile) {

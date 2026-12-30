@@ -9,6 +9,7 @@ use moddil_sema::{Def, Item, Num, Ty};
 use moddil_syntax::TextRange;
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, Statement as S};
 
+use super::convert::Converted;
 use super::{Cap, FnLowering};
 use crate::types::{SLICE_DATA, SLICE_LEN, SLICE_START};
 
@@ -102,8 +103,8 @@ impl FnLowering<'_, '_, '_> {
                     })
                 }
             }
-            // A character is read by an iterator, which is changed as it goes (`chars`); the
-            // rest make text, or need Unicode's tables.
+            // A character at a byte is `char_at`'s; the rest make text, or need Unicode's
+            // tables.
             StrOp::CharAtByte
             | StrOp::FloatBits
             | StrOp::HalfBits
@@ -112,6 +113,22 @@ impl FnLowering<'_, '_, '_> {
             | StrOp::Trim
             | StrOp::UpperText => return Ok(None),
         }))
+    }
+
+    /// The character that starts at byte `vals[1]` of text `vals[0]`: whether one does, and
+    /// it (`core::gpu::text_char`, ordinary Moddil).
+    pub(super) fn char_at(&mut self, vals: &[Handle<Expression>]) -> Result<Converted, String> {
+        let (Some(text), Some(at)) = (vals.first(), vals.get(1)) else {
+            return Err("text and a byte".to_string());
+        };
+        let caps = [Some(Cap::Memory), None];
+        let value = self.call_text("text_char", vec![*text, *at], &caps)?;
+        let none = self.w.lit(Literal::U32(u32::MAX));
+        let fits = self.w.bin(BinaryOperator::NotEqual, value, none);
+        Ok(Converted {
+            fits: Some(fits),
+            value,
+        })
     }
 
     /// `a op b` on text: `==` and the comparisons, by how the two compare.

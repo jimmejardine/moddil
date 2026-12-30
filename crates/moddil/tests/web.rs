@@ -611,16 +611,18 @@ fn a_kernel_reads_text_on_webgpu_page(dom: &str) {
     assert!(dom.contains("an empty text agrees: 12768"), "{dom}");
     // `!=`, the comparisons, `cmp`, `starts_with`, `is_empty` and a slice of its bytes.
     assert!(dom.contains("comparisons agree: 173 215 170"), "{dom}");
+    // `chars` and `char_indices`, of characters of one to four bytes.
+    assert!(dom.contains("characters agree: 250 44 0"), "{dom}");
     // Each trap, on `runner`: its kind, its line and column (a part's are the text's, where
     // the part is taken) and its tile. The last is a function of the prelude that fails where
     // the kernel's `?!` said it would not: an unexpected error, at the `?!`.
     let trapped = |runner: &str| {
         let traps = [
-            "index out of bounds at src/main.moddil:62:13, \
+            "index out of bounds at src/main.moddil:63:13, \
              in the kernel instance of the tile at (16, 0)",
-            "assertion failed at src/main.moddil:70:17, \
+            "assertion failed at src/main.moddil:71:17, \
              in the kernel instance of the tile at (0, 8)",
-            "unexpected error at src/main.moddil:80:16, \
+            "unexpected error at src/main.moddil:81:16, \
              in the kernel instance of the tile at (8, 0)",
         ];
         (traps.iter().enumerate())

@@ -29,7 +29,7 @@ Python teams and backend teams come before the browser
 - `&mut` in a kernel, further: a borrow a function gives back (`iter_mut`, `as_mut`), one of a
   slice, and a slice of an array kept in a value (so a `for` over an array's elements).
 - Enums in a kernel's parameters and in a `Vec`'s elements (`Option<f32>`), and with them a
-  `String` of the parameters; text in a `Vec`'s elements; `chars()` (`char_at_byte`); more than four
+  `String` of the parameters; text in a `Vec`'s elements; more than four
   `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
   packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
   `Vec`s today.

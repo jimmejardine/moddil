@@ -209,3 +209,40 @@ test "a kernel compares texts each way, and calls what the prelude writes over t
     ;
     compared("ab", "ab")  // => 170
 }
+
+// A grey of the text's characters: the sum of their codes, how many bytes they take, and
+// where the last `é` starts, read by `chars` and `char_indices`.
+#[kernel]
+fn letters(p: &Cut, out: &mut Tile) {
+    let mut sum = 0;
+    let mut bytes = 0;
+    for c in p.text.chars() {
+        sum += c.code();
+        bytes += c.len_utf8();
+    }
+    let mut at = 0;
+    for (i, c) in p.text.char_indices() {
+        if c == 'é' {
+            at = i.offset();
+        }
+    }
+    let n = (sum + bytes * 7 + at * 31) % 256;
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 255.0));
+}
+
+fn lettered(text: &str) -> int {
+    let mut image = Image::new(8, 8);
+    let p = Cut { text };
+    with Gpu = (Simulator {}) {
+        scope(|s| launch_in(s, letters, &p, &mut image));
+    }
+    red(&image) / 64
+}
+
+test "a kernel reads text's characters, of one to four bytes each" {
+    lettered("aé€𝄞z")  // => 250
+    ;
+    lettered("éé")  // => 44
+    ;
+    lettered("")  // => 0
+}

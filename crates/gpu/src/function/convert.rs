@@ -479,6 +479,19 @@ impl FnLowering<'_, '_, '_> {
                     value: lo,
                 }
             }
+            // How many bytes its code takes in UTF-8.
+            CharOp::LenUtf8 => {
+                let mut n = self.u32_lit(4);
+                for (below, bytes) in [(0x10000, 3), (0x800, 2), (0x80, 1)] {
+                    let (limit, fewer) = (self.u32_lit(below), self.u32_lit(bytes));
+                    let small = self.w.bin(B::Less, v, limit);
+                    n = self.select(small, fewer, n);
+                }
+                Converted {
+                    fits: None,
+                    value: self.wide_of_u32(n)?,
+                }
+            }
             other => return Err(format!("`{}` of a `char` in a kernel", other.name())),
         })
     }

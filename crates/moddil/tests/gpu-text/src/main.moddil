@@ -1,6 +1,7 @@
 // Run in a browser by `tests/web.rs`: a kernel reads text on the GPU (`gpu.text.1`), a `&str`
 // of its parameters from a buffer of its own and a literal from its own code: its bytes, its
-// length, whether two are equal and which is first, and parts of it, checked as on the CPU.
+// length, whether two are equal and which is first, its characters, and parts of it, checked
+// as on the CPU.
 
 use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
@@ -126,6 +127,33 @@ fn compared(a: &str, b: &str) -> int with Gpu, suspend {
     image.summary().0 / 64
 }
 
+/// A grey of the text's characters: the sum of their codes, how many bytes they take, and
+/// where the last `é` starts, read by `chars` and `char_indices`.
+#[kernel]
+fn letters(p: &Cut, out: &mut Tile) {
+    let mut sum = 0;
+    let mut bytes = 0;
+    for c in p.text.chars() {
+        sum += c.code();
+        bytes += c.len_utf8();
+    }
+    let mut at = 0;
+    for (i, c) in p.text.char_indices() {
+        if c == 'é' {
+            at = i.offset();
+        }
+    }
+    let n = (sum + bytes * 7 + at * 31) % 256;
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 255.0));
+}
+
+/// What `letters` says of `text`, on the `Gpu` installed.
+fn lettered(text: &str) -> int with Gpu, suspend {
+    let mut image = Image::new(8, 8);
+    gpu::launch(letters, &Cut { text }, &mut image);
+    image.summary().0 / 64
+}
+
 fn same(a: &Image, b: &Image) -> bool {
     let (x, y) = (a.summary(), b.summary());
     x.0 == y.0 && x.1 == y.1 && x.2 == y.2 && a.pixel(1, 0) == b.pixel(1, 0) && a.pixel(9, 5) == b.pixel(9, 5)
@@ -197,6 +225,11 @@ fn main(gpu: GpuRoot) {
     let on_cpu = with Gpu = gpu::simulator() { (compared("abc", "abd"), compared("zb", ""), compared("ab", "ab")) };
     let word = if on_gpu.0 == on_cpu.0 && on_gpu.1 == on_cpu.1 && on_gpu.2 == on_cpu.2 { "agree" } else { "differ" };
     log.info(fmt"comparisons {word}: {on_gpu.0} {on_gpu.1} {on_gpu.2}");
+    // Its characters, of one to four bytes each, and of no text.
+    let on_gpu = with Gpu = &gpu { (lettered("aé€𝄞z"), lettered("éé"), lettered("")) };
+    let on_cpu = with Gpu = gpu::simulator() { (lettered("aé€𝄞z"), lettered("éé"), lettered("")) };
+    let word = if on_gpu.0 == on_cpu.0 && on_gpu.1 == on_cpu.1 && on_gpu.2 == on_cpu.2 { "agree" } else { "differ" };
+    log.info(fmt"characters {word}: {on_gpu.0} {on_gpu.1} {on_gpu.2}");
     // A check of text that fails traps its instance, where the kernel made it, naming the
     // tile, on the GPU as on the CPU: a byte past the end, a part whose ends are out of
     // order, and a part by its offsets that `?!` said was one.

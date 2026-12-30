@@ -46,6 +46,12 @@ impl FnLowering<'_, '_, '_> {
                         Some(self.wide_of_i32(n)?)
                     }
                     Intrinsic::Buf(BufOp::AsSlice) => Some(*vals.first().ok_or("a `Buf`")?),
+                    // The character at a byte, if one starts there (`chars` reads by it).
+                    Intrinsic::Str(moddil_mir::StrOp::CharAtByte) => {
+                        let c = self.char_at(&vals)?;
+                        self.store_option(dest, &to, c)?;
+                        return Ok(None);
+                    }
                     Intrinsic::Str(op) => self.text(op, args, &vals, &to)?,
                     // Where a `catch` arm begins and ends: it takes the errors suppressed with
                     // the one it catches (`err.suppressed.1`), and a kernel keeps none.
@@ -102,7 +108,7 @@ impl FnLowering<'_, '_, '_> {
                         }
                         Some(c.value)
                     }
-                    Intrinsic::Char(op @ (CharOp::Code | CharOp::FromCode)) => {
+                    Intrinsic::Char(op @ (CharOp::Code | CharOp::FromCode | CharOp::LenUtf8)) => {
                         let c = self.char_converted(op, &vals)?;
                         if op == CharOp::FromCode {
                             self.store_option(dest, &to, c)?;

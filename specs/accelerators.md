@@ -357,11 +357,11 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
       beside them and one of the four buffers; a literal's bytes are constants in the
       kernel's WGSL (an array each thread has, all the kernel's literals one after
       another), so literals take no buffer and the host is told nothing of them.
-    - Comparing two texts, and the check of a part, are functions of `core::gpu` written in
+    - Comparing two texts, the check of a part, and reading a character are functions of
+      `core::gpu` written in
       Moddil, as an `int`'s operations are, so the GPU gives what the CPU gives.
     - *Why read-only:* a kernel has no memory to make text in. So a `String`, `fmt` and
-      what else allocates stay E0221, as do `chars()` (its iterator is borrowed with
-      `&mut`) and what needs Unicode's tables. A `String` of the parameters is refused
+      what else allocates stay E0221, as does what needs Unicode's tables. A `String` of the parameters is refused
       too: it is an enum (bytes inline, or on the heap), and enums in parameters are not
       decoded yet;
   - `dyn` in a kernel is refused, and stays so (E0221, with why): it is the kernel effect

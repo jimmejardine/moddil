@@ -88,12 +88,13 @@ struct, a tuple or an array in them) and string literals. Text is its bytes
 ([Text](text.md), **text.bytes.1**), and a kernel has its length (`len`), its bytes (`as_bytes`,
 indexed and sliced as a `Vec<u8>`'s are, and `byte_at`), whether two texts are equal (`==`,
 `!=`) and which is first (`<`, `<=`, `>`, `>=`, `cmp`), byte by byte, parts of it (`&s[a..b]`,
-between two of its positions, **text.pos.1**), and what the prelude writes over those
-(`is_empty`, `starts_with`, `find`), each checked as on the CPU: a byte past the end, and a part
+between two of its positions, **text.pos.1**), its characters (`chars`, `char_indices`, and a
+`char`'s `code` and `len_utf8`), and what the prelude writes over those (`is_empty`,
+`starts_with`, `find`), each checked as on the CPU: a byte past the end, and a part
 whose positions are out of order, trap the instance (**gpu.trap.1**). A
 kernel only reads text and makes none: a `String` (one it makes, or one in its parameters),
-`fmt` and what else allocates are errors (E0221), as are a text's characters (`chars`,
-`char_indices`) and what needs Unicode's tables (`trim`, the case mappings). On a GPU a `&str` of the parameters is one
+`fmt` and what else allocates are errors (E0221), as is what needs Unicode's tables (`trim`,
+the case mappings, what kind a character is). On a GPU a `&str` of the parameters is one
 of their memories, a buffer of its bytes (**gpu.memory.2**), of the four they may hold; a
 literal's bytes are constants in the kernel's WGSL, and take no buffer.
 
