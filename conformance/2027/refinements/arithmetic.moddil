@@ -1,0 +1,55 @@
+// covers: refine.base.1, expr.arith.overflow.1, expr.arith.div-zero.1
+
+// Arithmetic on refined integers is its base's: the result is the base's, and it traps where
+// the base's would.
+
+type Pos = int where self > 0;
+type Any = int where self == self;
+
+fn sum(a: Pos, b: Pos) -> int {
+    a + b  //~ trap
+}
+
+fn product(a: Pos, b: Pos) -> int {
+    a * b  //~ trap
+}
+
+fn quotient(a: Any, b: Any) -> int {
+    a / b  //~ trap
+}
+
+fn remainder(a: Any, b: Any) -> int {
+    a % b  //~ trap
+}
+
+fn wrapped(a: Pos, b: Pos) -> int {
+    a +% b
+}
+
+test "the base's operators give the base's values" {
+    sum(3, 4)  // => 7
+    ;
+    product(3, 4)  // => 12
+    ;
+    quotient(13, 4)  // => 3
+    ;
+    remainder(13, 4)  // => 1
+    ;
+    wrapped(9223372036854775807, 1)  // => -9223372036854775808
+}
+
+test "a sum of refined integers that overflows traps" {
+    sum(9223372036854775807, 1);
+}
+
+test "a product of refined integers that overflows traps" {
+    product(4611686018427387904, 2);
+}
+
+test "a refined integer divided by zero traps" {
+    quotient(1, 0);
+}
+
+test "the remainder of a refined integer by zero traps" {
+    remainder(1, 0);
+}

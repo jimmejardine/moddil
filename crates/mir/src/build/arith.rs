@@ -46,6 +46,12 @@ impl Builder<'_> {
             op_hir,
             BinaryOp::WrapAdd | BinaryOp::WrapSub | BinaryOp::WrapMul
         );
+        // A refined operand is its base's (`refine.base.1`).
+        let mut ty = ty.clone();
+        while matches!(ty, Ty::Refined(..)) {
+            ty = self.items.base(&ty);
+        }
+        let ty = &ty;
         // An integer of any width traps on overflow and on division by zero; a float does not
         // (`num.ops.1`).
         let int = match ty {
