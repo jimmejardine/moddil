@@ -71,15 +71,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 - A dependency's own code is checked through the program's calls of it; a mod cannot yet say
   of itself that it is checked, for every program that uses it.
 
-**P112. A release build's lines in debuggers, what is left** (`crates/native`; M). gdb on
-Linux shows the statement that failed at a trap and at its throw. Left, none of which runs on
-the machines the work was done on:
-- Windows has no line table until there is a PDB (the lines are then kept for COFF too);
-- lldb, and macOS's Mach-O through `dsymutil` (the same lines are kept), have not been looked
-  at; CI's Linux runner skips the gdb test where gdb is not installed;
-- what a call costs has not been run on AArch64 Linux (the block's register is `x21`; WSL has
-  no emulator or target for it). macOS's CI runs it on AArch64.
-
 The parallel runtime is built (`runtime.md`); P41 has its benchmarks. WASM stays
 single-threaded; Web Workers come later.
 
@@ -99,17 +90,6 @@ single-threaded; Web Workers come later.
 - Sends without a copy (`io_uring`'s `SEND_ZC`), past a size: to be measured on a machine
   with a network card, since through the loopback the kernel copies all the same.
 
-**P141. Spans, what is left** (`crates/rt`, `crates/interp`, `crates/native`, the prelude; M;
-[`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).
-`span`, `span_with`, the `Tracer` handler and `mods/trace` are built (`obs.span.1` to
-`obs.span.4`). Left:
-- a scope and a task as spans a tracer is told of by themselves: a task's beginning and end are
-  the runtime's to tell (each back end's entry of a task, and the interpreter's), where a
-  tracer is a `&dyn Tracer` of the program's;
-- a span's fields as named arguments with their types (`span("request", id: rid)`), which the
-  log's events have none of either ([Compile-time interned events](observability.md#compile-time-interned-events)): fields are texts;
-- `metric`; trace context across `Remote` calls, which comes with `Remote`.
-
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).
 
@@ -117,34 +97,6 @@ The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
 in `crates/mir` (an instance's body, its calls, drops, glue and data, the list of what to
 compile and its shims), so that LLVM's lowering selects instructions and no more:
-
-**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
-`crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
-(`moddil_layout::TargetSpec`, `moddil build --target`), and one that is not the host's is refused
-by name. A cross build needs:
-- the runtime library a target (`moddil-rt-main` built for it, found by its triple), and a C
-  compiler, sysroot and linker a target (where `host_only` refuses today, in `ffi` and
-  `link.rs`); Cranelift built with every architecture; a const's value a target (P98);
-  `moddil fetch` and the manifest's checks taking a target; a Python of the target's for wheels;
-- processor levels (`+v3`, `+v4`: Cranelift has the presets, C needs its flag) and
-  `#[multiversion]`; `+native` for CMake parts and for C that MSVC compiles;
-- `--wasm` as a target's name; `linux-x86_64` as `targets.md` means it (static, no libc: the
-  name gives the host's glibc or musl today);
-- not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
-
-**P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
-From `ci.py bench`'s tables (`crates/native/benches`):
-- the MIR interpreter takes 140 to 1,000 times the compiled code (370 the geometric mean of
-  the kernels). A profile (`samply`, with the linker's map for names) now shows no one cost:
-  a statement's operands are found by matching on the MIR each time, a struct or an array
-  read is copied whole out of its place (a `Value` is a tree), each call makes a `Vec` of
-  its frame's locals, and the pending destructors are asked about before every statement.
-  Next is a form of a body decoded once (operands as slots, a place's steps laid out);
-- "a box's allocation and free" costs 60 to 77 ns run alone and 246 in a whole run of the
-  table on Windows, past its ceiling of 220 there (not on GitHub's runner). No one benchmark
-  before it does it: after any one it costs 76 to 110 (`-- "an rc|a box"` runs the two), after
-  three 119, and the runtime keeps only a count of the allocations, so it is the process's heap
-  as the runs before left it. Each benchmark in a process of its own, or the heap looked into.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
 instance MIR; on one pinned LLVM major version, upgraded about
@@ -375,6 +327,43 @@ and gets a test. Run when asked, not on every CI run.
 - Any input, valid or not, must never make the compiler panic.
 - Failures shrunk to a small program, which joins the conformance suite.
 
+**P112. A release build's lines in debuggers, what is left** (`crates/native`; M). gdb on
+Linux shows the statement that failed at a trap and at its throw. Left, none of which runs on
+the machines the work was done on:
+- Windows has no line table until there is a PDB (the lines are then kept for COFF too);
+- lldb, and macOS's Mach-O through `dsymutil` (the same lines are kept), have not been looked
+  at; CI's Linux runner skips the gdb test where gdb is not installed;
+- what a call costs has not been run on AArch64 Linux (the block's register is `x21`; WSL has
+  no emulator or target for it). macOS's CI runs it on AArch64.
+
+**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
+`crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
+(`moddil_layout::TargetSpec`, `moddil build --target`), and one that is not the host's is refused
+by name. A cross build needs:
+- the runtime library a target (`moddil-rt-main` built for it, found by its triple), and a C
+  compiler, sysroot and linker a target (where `host_only` refuses today, in `ffi` and
+  `link.rs`); Cranelift built with every architecture; a const's value a target (P98);
+  `moddil fetch` and the manifest's checks taking a target; a Python of the target's for wheels;
+- processor levels (`+v3`, `+v4`: Cranelift has the presets, C needs its flag) and
+  `#[multiversion]`; `+native` for CMake parts and for C that MSVC compiles;
+- `--wasm` as a target's name; `linux-x86_64` as `targets.md` means it (static, no libc: the
+  name gives the host's glibc or musl today);
+- not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
+
+**P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
+From `ci.py bench`'s tables (`crates/native/benches`):
+- the MIR interpreter takes 140 to 1,000 times the compiled code (370 the geometric mean of
+  the kernels). A profile (`samply`, with the linker's map for names) now shows no one cost:
+  a statement's operands are found by matching on the MIR each time, a struct or an array
+  read is copied whole out of its place (a `Value` is a tree), each call makes a `Vec` of
+  its frame's locals, and the pending destructors are asked about before every statement.
+  Next is a form of a body decoded once (operands as slots, a place's steps laid out);
+- "a box's allocation and free" costs 60 to 77 ns run alone and 246 in a whole run of the
+  table on Windows, past its ceiling of 220 there (not on GitHub's runner). No one benchmark
+  before it does it: after any one it costs 76 to 110 (`-- "an rc|a box"` runs the two), after
+  three 119, and the runtime keeps only a count of the allocations, so it is the process's heap
+  as the runs before left it. Each benchmark in a process of its own, or the heap looked into.
+
 **P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
 attributes its template reads, each key with what it is written on and the type of its value:
@@ -514,6 +503,17 @@ in a trait, over types and consts, with bounds, defined by each impl and named `
 ([`types.md`: Generic associated types](types.md#generic-associated-types)): the trait solver's
 projection, coherence, a trait with one not `dyn`-compatible, and `moddil doc`'s pages. No mod
 needs one yet: build it when one does.
+
+**P141. Spans, what is left** (`crates/rt`, `crates/interp`, `crates/native`, the prelude; M;
+[`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).
+`span`, `span_with`, the `Tracer` handler and `mods/trace` are built (`obs.span.1` to
+`obs.span.4`). Left:
+- a scope and a task as spans a tracer is told of by themselves: a task's beginning and end are
+  the runtime's to tell (each back end's entry of a task, and the interpreter's), where a
+  tracer is a `&dyn Tracer` of the program's;
+- a span's fields as named arguments with their types (`span("request", id: rid)`), which the
+  log's events have none of either ([Compile-time interned events](observability.md#compile-time-interned-events)): fields are texts;
+- `metric`; trace context across `Remote` calls, which comes with `Remote`.
 
 ## Potential roadmap
 
