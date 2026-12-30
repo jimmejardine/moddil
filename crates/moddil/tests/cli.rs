@@ -2091,7 +2091,7 @@ fn cli_refuses_fields_it_cannot_take() {
     assert!(stderr.contains("moddil: 13 errors"), "{stderr}");
 }
 
-/// A program whose arguments are a struct (`mods/cli`, `Args::parsed`), on every runner: it
+/// A program whose arguments are a struct (`mods/cli`, `Args::parsed_env`), on every runner: it
 /// runs with them; `--help` writes the help made from the doc comments and exits with 0; and
 /// arguments that are not the struct's write the error and the usage line and exit with
 /// `ExitCode::Usage`, 64.
@@ -2116,20 +2116,21 @@ fn a_programs_arguments_are_a_struct_everywhere() {
     )
     .expect("written");
     const HELP: &str = "Usage: greet [OPTIONS] <NAME>\n\nGreets someone.\n\nArguments:\n  \
-        <NAME>  Who to greet.\n\nOptions:\n  -c, --count <COUNT>  How many times. [default: 1]\n      \
-        --loud           Say it loudly.\n  -h, --help           Print this help.\n";
+        <NAME>  Who to greet.\n\nOptions:\n  -c, --count <COUNT>  How many times. [default: 1] \
+        [env: GREET_COUNT]\n      --loud           Say it loudly.\n  -h, --help           Print this help.\n";
     for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
-        let run = |args: &[&str]| {
-            let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-                .args(how)
-                .arg(&dir)
-                .arg("--")
-                .args(args)
-                .output()
-                .expect("moddil runs");
+        let run_in = |args: &[&str], count: Option<&str>| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+            cmd.args(how).arg(&dir).arg("--").args(args);
+            cmd.env_remove("GREET_COUNT");
+            if let Some(n) = count {
+                cmd.env("GREET_COUNT", n);
+            }
+            let out = cmd.output().expect("moddil runs");
             let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
             (out.status.code(), stderr)
         };
+        let run = |args: &[&str]| run_in(args, None);
         let (code, said) = run(&["ada", "-c", "2", "--loud"]);
         if said.contains("no Node") {
             eprintln!("skipped {how:?}: {said}");
@@ -2141,6 +2142,28 @@ fn a_programs_arguments_are_a_struct_everywhere() {
             "{how:?}"
         );
         assert_eq!(run(&["--help"]), (Some(0), HELP.to_string()), "{how:?}");
+        // An argument not given is what the environment says (`os.env.1`): over the default,
+        // under the command line, and checked as the argument is.
+        assert_eq!(
+            run_in(&["ada"], Some("3")),
+            (Some(0), "hello, ada\n".repeat(3)),
+            "{how:?}"
+        );
+        assert_eq!(
+            run_in(&["ada", "-c", "1"], Some("3")),
+            (Some(0), "hello, ada\n".to_string()),
+            "{how:?}"
+        );
+        assert_eq!(
+            run_in(&["ada"], Some("many")),
+            (
+                Some(64),
+                "error: `--count`: `many` is no `int`\n\n\
+                 Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
+                    .to_string()
+            ),
+            "{how:?}"
+        );
         assert_eq!(
             run(&["ada", "--cuont", "2"]),
             (

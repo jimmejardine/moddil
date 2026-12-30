@@ -19,6 +19,15 @@ pub fn arg_len(i: int) -> int;
 #[intrinsic]
 pub fn arg_copy(i: int, out: &mut [u8]);
 
+// The length in bytes of the value of the environment's variable `name`, or -1 if it has none
+// (`os.env.1`).
+#[intrinsic]
+pub fn env_len(name: &str) -> int;
+
+// Copies the value of the environment's variable `name` into `out`, which is as long as it.
+#[intrinsic]
+pub fn env_copy(name: &str, out: &mut [u8]);
+
 // Writes `text` to standard error.
 #[intrinsic]
 pub fn write_stderr(text: &str);

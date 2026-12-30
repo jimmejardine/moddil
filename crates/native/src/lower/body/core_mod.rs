@@ -375,6 +375,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.rt_call(f, &[i, p, n]);
                 Ok(())
             }
+            OsOp::EnvLen => {
+                let (p, n) = self.text(&args[0])?;
+                let r = self.rt_call(f, &[p, n]).expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            OsOp::EnvCopy => {
+                let (p, n) = self.text(&args[0])?;
+                let (q, m) = self.text(&args[1])?;
+                self.rt_call(f, &[p, n, q, m]);
+                Ok(())
+            }
             OsOp::WriteStderr | OsOp::TaskTreeCopy => {
                 let (p, n) = self.text(&args[0])?;
                 self.rt_call(f, &[p, n]);
@@ -547,6 +558,8 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::ArgCount => RtFn::OsArgCount,
         OsOp::ArgLen => RtFn::OsArgLen,
         OsOp::ArgCopy => RtFn::OsArgCopy,
+        OsOp::EnvLen => RtFn::OsEnvLen,
+        OsOp::EnvCopy => RtFn::OsEnvCopy,
         OsOp::WriteStderr => RtFn::OsWriteStderr,
         OsOp::TaskTreeLen => RtFn::OsTaskTreeLen,
         OsOp::TaskTreeCopy => RtFn::OsTaskTreeCopy,

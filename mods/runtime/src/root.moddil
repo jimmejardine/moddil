@@ -104,12 +104,49 @@ impl Args {
             }
         }
     }
+
+    /// [`Args::parsed`], an argument not given being what `env` has for the variable it reads
+    /// (`#[arg(env = "…")]`), if that is set.
+    pub fn parsed_env<T: Cli>(&self, env: &Env) -> T with err: Stderr, fail(ExitCode) {
+        let mut vars: Vec<(String, String)> = Vec::new();
+        for name in T::env_names() {
+            if let Some(value) = env.var(&name) {
+                vars.push((name, value));
+            }
+        }
+        try { T::parse_env_or_stop(self.all().as_slice(), vars.as_slice())? } catch {
+            stop => {
+                eprintln(stop.text);
+                fail(stop.code)
+            }
+        }
+    }
 }
 
 /// The environment's variables.
 #[root_capability]
 pub struct Env {
     handle: int,
+}
+
+impl Env {
+    /// The value of the variable `name`, if it is set and is text (`os.env.1`).
+    pub fn var(&self, name: &str) -> Option<String> {
+        let n = os::env_len(name);
+        if n < 0 {
+            return None;
+        }
+        let mut buf: Vec<u8> = Vec::with_capacity(n);
+        let mut k = 0;
+        while k < n {
+            buf.push(0);
+            k += 1;
+        }
+        os::env_copy(name, buf.as_mut_slice());
+        try { Some(String::from_utf8(buf)?) } catch {
+            _ => None,
+        }
+    }
 }
 
 /// Standard input, output and error.

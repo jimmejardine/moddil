@@ -421,8 +421,9 @@ Left:
 - an `Option` or a `Vec` of a refinement, and a refinement marked `#[default]`: a template
   makes a refined value only of the field's own type (`f.new`; a type as a value, P125);
 - help on standard output, which `Stdio` does not have (P145);
-- a value from the environment, which no OS operation reads yet, and `#[derive(Config)]`'s
-  layers over it.
+- `#[derive(Config)]`: the layer of a configuration file between the defaults and the
+  environment, `Secret<T>` fields read from neither the command line nor help, the
+  variables' names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),

@@ -36,6 +36,10 @@ mod native {
                 .unwrap_or_default()
         }
 
+        pub(crate) fn env(&self, name: &str) -> Option<Vec<u8>> {
+            self.0.env(name).map(String::into_bytes)
+        }
+
         pub(crate) fn listen(&mut self, port: u16) -> i64 {
             self.0.listen(port).map_or(-1, |h| h as i64)
         }
@@ -302,6 +306,8 @@ mod host {
         fn moddil_host_os_arg_count() -> u32;
         fn moddil_host_os_arg_len(i: u32) -> u32;
         fn moddil_host_os_arg_copy(i: u32, out: *mut u8);
+        fn moddil_host_os_env_len(p: *const u8, n: u32) -> i32;
+        fn moddil_host_os_env_copy(p: *const u8, n: u32, out: *mut u8);
         fn moddil_host_os_write_stderr(p: *const u8, n: u32);
         fn moddil_host_os_random() -> f64;
         fn moddil_host_os_now() -> f64;
@@ -430,6 +436,19 @@ mod host {
                 let mut v = vec![0u8; n];
                 moddil_host_os_arg_copy(i as u32, v.as_mut_ptr());
                 v
+            }
+        }
+
+        pub(crate) fn env(&self, name: &str) -> Option<Vec<u8>> {
+            // SAFETY: the buffer is as long as the host says the value is.
+            unsafe {
+                let n = moddil_host_os_env_len(name.as_ptr(), name.len() as u32);
+                if n < 0 {
+                    return None;
+                }
+                let mut v = vec![0u8; n as usize];
+                moddil_host_os_env_copy(name.as_ptr(), name.len() as u32, v.as_mut_ptr());
+                Some(v)
             }
         }
 

@@ -1,9 +1,11 @@
-// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2, os.web.1, os.web.2
+// covers: os.1, os.cap.1, os.test.1, os.env.1, os.clock.1, os.file.2, os.web.1, os.web.2
 
 use core::os;
 
 test "a test has no OS" {
     os::arg_count()  // => 0
+    ;
+    os::env_len("PATH")  // => -1
     ;
     os::listen(80)  // => -1
     ;

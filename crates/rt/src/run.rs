@@ -1496,6 +1496,34 @@ pub unsafe extern "C" fn os_arg_copy(i: u64, out: *mut u8, n: u64) {
     unsafe { std::ptr::copy_nonoverlapping(arg.as_ptr(), out, k) };
 }
 
+/// `core::os::env_len`: the length of the value of the variable named by the `n` bytes of
+/// text at `p`, or -1.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[unsafe(export_name = "moddil_rt_os_env_len")]
+pub unsafe extern "C" fn os_env_len(p: *const u8, n: u64) -> i64 {
+    // SAFETY: the caller gives `n` bytes of text at `p`.
+    let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) };
+    with_os(|os| os.and_then(|os| os.env(name))).map_or(-1, |v| v.len() as i64)
+}
+
+/// `core::os::env_copy`: that value into the `m` bytes at `out`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8, and `out` to `m` writable bytes.
+#[unsafe(export_name = "moddil_rt_os_env_copy")]
+pub unsafe extern "C" fn os_env_copy(p: *const u8, n: u64, out: *mut u8, m: u64) {
+    // SAFETY: the caller gives `n` bytes of text at `p`.
+    let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) };
+    let value = with_os(|os| os.and_then(|os| os.env(name))).unwrap_or_default();
+    let k = value.len().min(m as usize);
+    // SAFETY: the caller gives `m` bytes at `out`.
+    unsafe { std::ptr::copy_nonoverlapping(value.as_ptr(), out, k) };
+}
+
 /// `core::os::write_stderr`: the `n` bytes of text at `p`.
 ///
 /// # Safety

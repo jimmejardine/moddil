@@ -5,7 +5,7 @@ The standard runtime mod builds the root capabilities over it
 ([`specs/lifecycle.md`](../../specs/lifecycle.md)), so an application reaches the OS only through
 what `main` is given. Added in M2 slice M2d.
 
-**os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), standard error
+**os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), its environment's variables (`env_len`, `env_copy`, **os.env.1**), standard error
 (`write_stderr`), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,
 nanoseconds since 1970-01-01T00:00:00 UTC, **os.clock.1**), TCP connections on the local machine
 (`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `unsent`, `room`, `close`), signals (`signals`: 1 for
@@ -36,6 +36,11 @@ and written through `io_uring`, where the kernel has it (5.11 or later, and does
 as a container's seccomp filter may): what a worker's tasks write goes to the kernel in one call
 when the worker has no task left to run, and after 61 tasks, or 10 ms, at the latest.
 `MODDIL_NET_IO=epoll` in the environment has no `io_uring` used for them.
+
+**os.env.1** `env_len(name)` is the length in bytes of the value of the environment's variable
+`name`, or -1 if it is not set or its value is not text; `env_copy(name, out)` copies the value
+into `out`, which is as long. As WASM the variables are the host's: Node's, and none in a
+browser.
 
 **os.clock.1** `wall_clock()` is the system's real time, which the system can set back, so two
 readings need not be in order; the root capability `Clock` reads it (`unix_nanos()`, and `now()`
@@ -238,7 +243,7 @@ as it was found; it gives 0, or -1 if standard input is not a terminal. The term
 when it is closed. As WASM a built program has Node's terminal; a page has none, nor has a
 program under `moddil run --wasm`, whose standard input is the runner's.
 
-**os.test.1** Under `moddil test` there is no OS: there are no arguments, `listen`, `connect` and
+**os.test.1** Under `moddil test` there is no OS: there are no arguments, no variable of the environment is set, `listen`, `connect` and
 `term_open` give -1, `term_size` gives 0, `term_raw` gives -1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
 `arrivals` have no sender, no signal comes, and the file functions, `file_root` among them, give
 `NO_FS` (**os.file.2**). A test's time is virtual (**task.timer.1**).

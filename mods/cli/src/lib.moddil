@@ -22,7 +22,9 @@
 //! `-` for `_`), `value = "…"` (what its value is called in help), `default = …` (a
 //! literal, read as the argument's text is), `count` (on an `int`: a switch, and the field
 //! is how many times it is written, `-vvv`) and `global` (the command's subcommands take the
-//! flag too, however deep: `tool build -v` as `tool -v build`). On a type or a variant, `name = "…"` is the
+//! flag too, however deep: `tool build -v` as `tool -v build`) and `env = "NAME"` (where it
+//! is not given, it is the environment's variable `NAME`, if that is set: over a default,
+//! under the command line; `Cli::parse_env` is given the variables). On a type or a variant, `name = "…"` is the
 //! command's name.
 //!
 //! A command line is read as others are. A flag's value is the argument after it, whatever it
@@ -80,6 +82,8 @@ pub struct Arg {
     /// Its field's own default as help shows it, if the field has one that can be shown:
     /// where it is not given, the field is that value.
     pub fallback: Option<String>,
+    /// The environment's variable it is read from where it is not given, if it has one.
+    pub env: Option<String>,
     /// Whether it is a switch that is counted: `-vvv` is 3.
     pub count: bool,
     /// Whether the command's subcommands take it too.
@@ -96,7 +100,7 @@ impl Arg {
     /// The argument for the field `field` of type `ty`: a flag that must be given, named as
     /// the field with `-` for `_`, its value called the field's name in capitals.
     pub fn new(field: &str, ty: &str, doc: &str) -> Arg {
-        Arg { field: field.to_string(), name: dashed(field), short: None, positional: false, switch: false, many: false, required: true, default: None, fallback: None, count: false, global: false, value: field.to_uppercase(), wanted: value_type(ty).to_string(), doc: doc.to_string() }
+        Arg { field: field.to_string(), name: dashed(field), short: None, positional: false, switch: false, many: false, required: true, default: None, fallback: None, env: None, count: false, global: false, value: field.to_uppercase(), wanted: value_type(ty).to_string(), doc: doc.to_string() }
     }
 
     /// How an error and a usage line name it: `--name`, or `<VALUE>` for a position.
@@ -272,6 +276,12 @@ fn described(a: &Arg) -> String {
         out.push(' ');
     }
     out.push_str(&more);
+    if let Some(e) = &a.env {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&fmt"[env: {e}]");
+    }
     out
 }
 
@@ -600,7 +610,8 @@ enum Scan {
 // Reads `args` from `start` on as `cmd`'s, written as `path`.
 // `inherited` are the flags of the commands it is under that their subcommands take, and
 // `at` is left the usage line of the command an error is in.
-fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<Arg>, at: &mut String) -> Scan with fail(CliError) {
+// `vars` are the environment's variables the command reads, each with its value.
+fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<Arg>, vars: &[(String, String)], at: &mut String) -> Scan with fail(CliError) {
     *at = cmd.usage(path);
     let mut found = Found { name: cmd.name.clone(), usage: cmd.usage(path), given: Vec::new(), sub: Vec::new() };
     // After `--` every argument is bare.
@@ -680,7 +691,7 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<
                     passed.push(g.clone());
                 }
             }
-            match scan(sub, &fmt"{path} {sub.name}", args, i, &passed, at)? {
+            match scan(sub, &fmt"{path} {sub.name}", args, i, &passed, vars, at)? {
                 Scan::Help(text) => return Scan::Help(text),
                 Scan::Found(f)   => {
                     let mut f = f;
@@ -697,6 +708,17 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<
         }
     }
     for arg in cmd.args.iter() {
+        // Not given, it is what the environment says, if it reads it and that says anything:
+        // a switch is on for `1` or `true`.
+        if found.of(&arg.field).is_none() {
+            if let Some(value) = env_value(arg, vars) {
+                if !arg.switch {
+                    found.add(arg, value)?;
+                } else if value == "1" || value == "true" {
+                    found.add(arg, "")?;
+                }
+            }
+        }
         if found.of(&arg.field).is_none() {
             if let Some(d) = &arg.default {
                 found.add(arg, d)?;
@@ -729,6 +751,35 @@ fn short_among(args: &Vec<Arg>, more: &Vec<Arg>, c: char) -> Option<&Arg> {
         }
     }
     None
+}
+
+// What `vars` has for the variable `arg` reads, if it reads one.
+fn env_value(arg: &Arg, vars: &[(String, String)]) -> Option<&str> {
+    let name: &str = match &arg.env {
+        Some(n) => n,
+        None    => return None,
+    };
+    for v in vars.iter() {
+        let own: &str = &v.0;
+        if own == name {
+            return Some(v.1.as_str());
+        }
+    }
+    None
+}
+
+// The variables `cmd` and its subcommands read, into `out`.
+fn env_names_of(cmd: &Command, out: &mut Vec<String>) {
+    for a in cmd.args.iter() {
+        if let Some(e) = &a.env {
+            if !out.contains(e) {
+                out.push(e.clone());
+            }
+        }
+    }
+    for c in cmd.commands.iter() {
+        env_names_of(c, out);
+    }
 }
 
 // Whether `g` is one of `inherited`, and whether `cmd` has an argument of the field `field`.
@@ -862,8 +913,23 @@ pub trait Cli {
     /// [`Cli::parse`], which leaves in `usage` the usage line of the command an error is in:
     /// the program's, or a subcommand's.
     fn parse_at(args: &[String], usage: &mut String) -> Parsed<Self> with fail(CliError) {
+        Self::parse_env(args, &[], usage)?
+    }
+
+    /// The environment's variables the type's arguments are read from where they are not
+    /// given (`#[arg(env = "…")]`), which [`Cli::parse_env`] is given the values of.
+    fn env_names() -> Vec<String> {
+        let mut out = Vec::new();
+        env_names_of(&Self::command(), &mut out);
+        out
+    }
+
+    /// [`Cli::parse_at`], with `vars`: the environment's variables that are set, each with
+    /// its value. An argument not given that reads one of them is its value, read as the
+    /// argument's text is; one given is what the command line says.
+    fn parse_env(args: &[String], vars: &[(String, String)], usage: &mut String) -> Parsed<Self> with fail(CliError) {
         let cmd = Self::command();
-        let f = match scan(&cmd, &cmd.name, args, 0, &Vec::new(), usage)? {
+        let f = match scan(&cmd, &cmd.name, args, 0, &Vec::new(), vars, usage)? {
             Scan::Help(text) => return Parsed::Help(text),
             Scan::Found(f)   => f,
         };
@@ -885,8 +951,14 @@ pub trait Cli {
 
     /// `args` as a value of the type, or what the program says and exits with instead.
     fn parse_or_stop(args: &[String]) -> Self with fail(Stop) {
+        Self::parse_env_or_stop(args, &[])?
+    }
+
+    /// [`Cli::parse_or_stop`], with the environment's variables as [`Cli::parse_env`] takes
+    /// them.
+    fn parse_env_or_stop(args: &[String], vars: &[(String, String)]) -> Self with fail(Stop) {
         let mut usage = String::new();
-        match try { Self::parse_at(args, &mut usage)? } catch {
+        match try { Self::parse_env(args, vars, &mut usage)? } catch {
             e => fail(Stop { text: fmt"error: {e}\n\n{usage}\n\nFor more, try `--help`.", code: ExitCode::Usage }),
         } {
             Parsed::Args(value) => value,
@@ -925,7 +997,7 @@ pub fn optional_command_of<S, T: Cli, F: Fn(&S) -> &Option<T>>(pick: F) -> Comma
 /// subcommand for each variant, named as the variant in small letters with `-` between its
 /// words (`AddUser` is `add-user`): a variant's named fields are its arguments, and its
 /// positional fields are of types that derive `Cli`, whose arguments they bring.
-#[reads(arg(positional: () on field, command: () on field, count: () on field, global: () on field, short: char on field, value: str on field, default on field, name: str))]
+#[reads(arg(positional: () on field, command: () on field, count: () on field, global: () on field, env: str on field, short: char on field, value: str on field, default on field, name: str))]
 pub const fn cli(t: type) -> Impl<Cli> {
     impl Cli for t {
         fn command() -> Command {
@@ -1016,6 +1088,12 @@ pub const fn cli(t: type) -> Impl<Cli> {
                                 if const f.implements(Display) {
                                     a.fallback = Some(fmt"{f.default()}");
                                 }
+                            }
+                            if const f.has_attr("env") {
+                                if const f.has_attr("count") {
+                                    f.error("a switch counted is not read from the environment");
+                                }
+                                a.env = Some(f.attr("env").to_string());
                             }
                             if const f.has_attr("global") {
                                 if const f.has_attr("positional") {
@@ -1111,6 +1189,12 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             if const f.implements(Display) {
                                 a.fallback = Some(fmt"{f.default()}");
                             }
+                        }
+                        if const f.has_attr("env") {
+                            if const f.has_attr("count") {
+                                f.error("a switch counted is not read from the environment");
+                            }
+                            a.env = Some(f.attr("env").to_string());
                         }
                         if const f.has_attr("global") {
                             if const f.has_attr("positional") {

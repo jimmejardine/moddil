@@ -1,9 +1,10 @@
-// A program whose arguments are a struct (`moddil/cli`): `Args::parsed` gives it, or says why
-// not on standard error and gives the code to exit with.
+// A program whose arguments are a struct (`moddil/cli`): `Args::parsed_env` gives it, an
+// argument not given being what the environment says, or says why not on standard error and
+// gives the code to exit with.
 
 use moddil::cli::Cli;
 use moddil::io::{Stderr, eprintln};
-use moddil::root::{Args, Stdio};
+use moddil::root::{Args, Env, Stdio};
 
 /// Greets someone.
 #[derive(Cli)]
@@ -13,15 +14,15 @@ struct Greet {
     #[arg(positional)]
     name: String,
     /// How many times.
-    #[arg(short = 'c', default = 1)]
-    count: int,
+    #[arg(short = 'c', env = "GREET_COUNT")]
+    count: int = 1,
     /// Say it loudly.
     loud: bool,
 }
 
-fn main(args: Args, stdio: Stdio) -> ExitCode {
+fn main(args: Args, env: Env, stdio: Stdio) -> ExitCode {
     with Stderr = stdio.err {
-        let greet: Greet = try { args.parsed()? } catch {
+        let greet: Greet = try { args.parsed_env(&env)? } catch {
             code => return code,
         };
         let mut i = 0;

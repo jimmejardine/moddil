@@ -54,6 +54,8 @@ ops! {
         ArgCount = "arg_count",
         ArgLen = "arg_len",
         ArgCopy = "arg_copy",
+        EnvLen = "env_len",
+        EnvCopy = "env_copy",
         WriteStderr = "write_stderr",
         TaskTreeLen = "task_tree_len",
         TaskTreeCopy = "task_tree_copy",

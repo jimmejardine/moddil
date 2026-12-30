@@ -467,6 +467,11 @@ function osImports(ctx) {
     return id;
   };
   const argBytes = (i) => new TextEncoder().encode(os.args[i] ?? '');
+  // The value of an environment variable: Node has them, a browser none.
+  const envBytes = (p, n) => {
+    const v = node ? process.env[text(p, n)] : undefined;
+    return v === undefined ? null : new TextEncoder().encode(v);
+  };
   const poll = async (ms) => {
     if (os.events.length === 0) {
       await new Promise((r) => {
@@ -487,6 +492,9 @@ function osImports(ctx) {
     moddil_host_os_arg_count: () => os.args.length,
     moddil_host_os_arg_len: (i) => argBytes(i).length,
     moddil_host_os_arg_copy: (i, out) => new Uint8Array(memory.buffer).set(argBytes(i), out),
+    moddil_host_os_env_len: (p, n) => envBytes(p, n)?.length ?? -1,
+    moddil_host_os_env_copy: (p, n, out) =>
+      new Uint8Array(memory.buffer).set(envBytes(p, n) ?? new Uint8Array(0), out),
     moddil_host_os_write_stderr: (p, n) => {
       if (!node) return console.error(text(p, n));
       // Written before this returns: a worker's `process.stderr` is written by the main

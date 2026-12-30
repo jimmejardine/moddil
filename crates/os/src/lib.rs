@@ -113,6 +113,11 @@ impl Os {
         &self.args
     }
 
+    /// The value of the environment's variable `name`, if it has one that is text.
+    pub fn env(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
     /// Listens on `port` of the local machine; its id.
     ///
     /// # Errors

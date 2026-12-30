@@ -426,6 +426,24 @@ impl Machine<'_> {
                 }
                 Value::Unit
             }
+            OsOp::EnvLen => {
+                let found = match self.stack.deref(&values[0]) {
+                    Value::Str(name) => self.sched.os().and_then(|os| os.env(&name)),
+                    _ => None,
+                };
+                Value::Int(found.map_or(-1, |v| v.len() as i64))
+            }
+            OsOp::EnvCopy => {
+                let found = match self.stack.deref(&values[0]) {
+                    Value::Str(name) => self.sched.os().and_then(|os| os.env(&name)),
+                    _ => None,
+                };
+                if let Value::Ref(p, _) = &values[1] {
+                    let value = found.unwrap_or_default();
+                    self.store_bytes(p, value.bytes().map(byte).collect());
+                }
+                Value::Unit
+            }
             OsOp::WriteStderr => {
                 if let Value::Str(s) = self.stack.deref(&values[0]) {
                     moddil_os::write_stderr(&s);

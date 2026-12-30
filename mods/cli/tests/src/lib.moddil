@@ -352,7 +352,7 @@ test "help lists subcommands, and a subcommand's is its own" {
 test "a type's command says what it takes" {
     let cmd = Greet::command();
     assert(is(&cmd.name, "greet") && cmd.args.len() == 6 && cmd.commands.is_empty());
-    assert(cmd.args[1] == Arg { field: "count".to_string(), name: "count".to_string(), short: Some('c'), positional: false, switch: false, many: false, required: true, default: Some("1".to_string()), fallback: None, count: false, global: false, value: "COUNT".to_string(), wanted: "int".to_string(), doc: "How many times.".to_string() });
+    assert(cmd.args[1] == Arg { field: "count".to_string(), name: "count".to_string(), short: Some('c'), positional: false, switch: false, many: false, required: true, default: Some("1".to_string()), fallback: None, env: None, count: false, global: false, value: "COUNT".to_string(), wanted: "int".to_string(), doc: "How many times.".to_string() });
     assert(is(&cmd.args[3].wanted, "String") && is(&cmd.args[4].wanted, "String") && cmd.args[4].many);
     assert(is(&cmd.args[5].name, "dry-run") && cmd.args[5].switch);
     let notes = Notes::command();
@@ -492,4 +492,54 @@ test "an error says the usage line of the command it is in" {
     assert(is(&stopped::<Tool>("build one"), "error: `<NAME>` is required\n\nUsage: tool build one [OPTIONS] <NAME>\n\nFor more, try `--help`."));
     assert(is(&stopped::<Tool>("build -j x all"), "error: `--jobs`: `x` is no `int`\n\nUsage: tool build [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
     assert(is(&stopped::<Tool>("build"), "error: a command is required\n\nUsage: tool build [OPTIONS] <COMMAND>\n\nFor more, try `--help`."));
+}
+
+/// Arguments the environment gives.
+#[derive(Cli, Debug, PartialEq)]
+struct Served {
+    /// Where it listens.
+    #[arg(env = "SERVED_PORT")]
+    port: Port = 8080,
+    #[arg(env = "SERVED_HOST")]
+    host: String,
+    #[arg(env = "SERVED_QUIET")]
+    quiet: bool,
+    #[arg(env = "SERVED_TAG")]
+    tag: Option<String>,
+}
+
+fn vars(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for p in pairs.iter() {
+        out.push((p.0.to_string(), p.1.to_string()));
+    }
+    out
+}
+
+fn served(text: &str, pairs: &[(&str, &str)]) -> Result<Served, CliError> {
+    let mut usage = String::new();
+    try {
+        match Served::parse_env(args(text).as_slice(), vars(pairs).as_slice(), &mut usage)? {
+            Parsed::Args(s) => s,
+            Parsed::Help(_) => unreachable("no help is asked for"),
+        }
+    }
+}
+
+test "an argument not given is what the environment says: over a default, under the command line" {
+    let names = Served::env_names();
+    assert(names.len() == 4 && names[0] == "SERVED_PORT".to_string());
+    let got = served("--host a", &[]) ?! "the host is given";
+    assert(got == Served { host: "a".to_string(), quiet: false, tag: None });
+    let got = served("", &[("SERVED_HOST", "h"), ("SERVED_PORT", "9"), ("SERVED_QUIET", "1"), ("SERVED_TAG", "t")]) ?! "the environment gives them";
+    assert(got == Served { port: (Port::new(9) ?! "a port"), host: "h".to_string(), quiet: true, tag: Some("t".to_string()) });
+    let got = served("--port 7 --host c", &[("SERVED_HOST", "h"), ("SERVED_PORT", "9"), ("SERVED_QUIET", "0")]) ?! "given";
+    assert(got == Served { port: (Port::new(7) ?! "a port"), host: "c".to_string(), quiet: false, tag: None });
+}
+
+test "what the environment says is checked as the argument is, and help names the variable" {
+    assert(served("", &[]) == Err(CliError::Missing { arg: "--host".to_string() }));
+    assert(served("--host a", &[("SERVED_PORT", "0")]) == Err(CliError::Refused { arg: "--port".to_string(), value: "0".to_string(), clause: "1 <= self && self <= 65535".to_string() }));
+    assert(served("--host a", &[("SERVED_PORT", "x")]) == Err(CliError::Invalid { arg: "--port".to_string(), value: "x".to_string(), wanted: "Port".to_string() }));
+    assert(is(&Served::help(), "Usage: served [OPTIONS] --host <HOST>\n\nArguments the environment gives.\n\nOptions:\n      --port <PORT>  Where it listens. [default: 8080] [env: SERVED_PORT]\n      --host <HOST>  [required] [env: SERVED_HOST]\n      --quiet        [env: SERVED_QUIET]\n      --tag <TAG>    [env: SERVED_TAG]\n  -h, --help         Print this help."));
 }
