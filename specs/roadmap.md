@@ -26,15 +26,14 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
-- `&mut` in a kernel beyond its tile (E0221 today, a borrow being lowered as a copy), and so
-  `for` loops, iterators and `FnMut` closures: copy in and out, or pointer parameters.
+- `&mut` in a kernel, further: a borrow a function gives back (`iter_mut`, `as_mut`), one of a
+  slice, and a slice of an array kept in a value (so a `for` over an array's elements).
 - Enums in a kernel's parameters and in a `Vec`'s elements (`Option<f32>`), and with them a
-  `String` of the parameters; text in a `Vec`'s elements; `chars()`, which needs the `&mut`
-  above; more than four `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
+  `String` of the parameters; text in a `Vec`'s elements; `chars()` (`char_at_byte`); more than four
+  `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
   packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
   `Vec`s today.
-- Still not a kernel's: a `const` (E0221), NaN and infinity written as literals, `is_nan`,
-  `is_finite`, `to_bits` and `log10`, and a method called on an error set (its `Display`).
+- Still not a kernel's: a method called on an error set (its `Display`).
 - A denormal in a GPU's arithmetic may be taken as 0 (Chrome's software adapter does), so
   `ceil` or a comparison of one differs from the CPU's; only conversions to integers are exact
   (`gpu.int.1`). `Tile::set` outside the tile looks different on the two sides (read, not run).
@@ -48,8 +47,7 @@ Python teams and backend teams come before the browser
 - `launch_in`, further: a `Task` to join, and a device as an argument
   (`launch_in(s, g0, …)`).
 - Untested: a launch cancelled while the GPU runs it (the release before its completion); a
-  built program's trap note (seen by hand). Not run: a hardware GPU (the tests use Chrome's
-  software adapter), macOS, Linux.
+  built program's trap note (seen by hand). Not run: macOS, Linux.
 - A program that only shows its frames checks for traps every 30th dispatch, now a readback
   of one word per tile.
 

@@ -317,7 +317,12 @@ type KernelPage = (&'static str, &'static str, fn(&str));
 
 /// The kernel tests' pages (`tests/<project>`, built as `<name>.mjs`), each with what its DOM
 /// must say once it has run.
-const KERNEL_PAGES: [KernelPage; 7] = [
+const KERNEL_PAGES: [KernelPage; 8] = [
+    (
+        "gpu-borrows",
+        "borrows",
+        a_kernel_changes_values_through_borrows_on_webgpu_page,
+    ),
     (
         "gpu-checks",
         "checks",
@@ -661,6 +666,47 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu_page(dom: &str) {
                 in the kernel instance of the tile at (8, 8)";
     assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
     assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
+    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+}
+
+/// On WebGPU (SwiftShader's, in a headless Chrome), a kernel changes values through `&mut`
+/// borrows as on the CPU (`gpu.kernel.2`): `tests/gpu-borrows`' kernel, a row a way (`for`
+/// loops over a range and a `Vec`'s elements, functions given a borrow of a local, a field
+/// and an element, closures that change what they captured, called there, by a function
+/// given one and through a borrow of one), gives the simulator's image, pixel for pixel; and
+/// a check that fails in a loop fails its isolated scope where the loop makes it.
+#[test]
+fn a_kernel_changes_values_through_borrows_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-borrows", "borrows", Adapter::Software);
+    a_kernel_changes_values_through_borrows_on_webgpu_page(&dom);
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_changes_values_through_borrows_on_webgpu_page(dom: &str) {
+    let said = |start: &str| {
+        let line = dom.lines().find_map(|l| l.split_once(start));
+        let (_, said) = line.unwrap_or_else(|| panic!("no `{start}`: {dom}"));
+        said.split('<').next().expect("its text").trim().to_string()
+    };
+    assert_eq!(said("borrows: "), "0 pixels differ, 53466", "{dom}");
+    // Consts, a NaN and an infinity the kernel makes, and what a float is.
+    assert_eq!(said("floats: "), "0 pixels differ, 60288", "{dom}");
+    let tile = "index out of bounds at src/main.moddil:128:17, \
+                in the kernel instance of the tile at (8, 8)";
+    assert_eq!(said("trapped: "), tile, "{dom}");
+    assert_eq!(said("on the CPU: "), tile, "{dom}");
     assert!(dom.contains("[info] done") && !dom.contains("not reached"));
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("no WebGPU adapter: the CPU simulator drew");

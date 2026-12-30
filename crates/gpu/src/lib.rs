@@ -14,8 +14,9 @@
 //!   `core::gpu::WideInt`, its two words, and each operation on it a call of that module's
 //!   functions for it (`gpu.int.1`); `f32` and `bool` are themselves, `i8` to `i32` an `i32`, `u8`
 //!   to `u32` a `u32`; structs and tuples are structs, an enum a struct of its tag and every
-//!   variant's fields; an array an array; a borrow is the value it borrows (kernel code only reads
-//!   through shared borrows), and the tile (`&mut Tile`) is its position.
+//!   variant's fields; an array an array; a borrow is the value it borrows, a `&mut` one a copy
+//!   written back where it was borrowed after each change through it (`gpu.borrow.1`,
+//!   `function::borrow`), and the tile (`&mut Tile`) is its position.
 //! - **Closures** (`gpu.closure.1`): a closure is what it captured, a tuple, and a call of one is
 //!   a call of its body, which its type names, whatever value keeps it. A field with no value (a
 //!   closure that captured nothing, a `()`) is no member of its struct.
@@ -305,6 +306,7 @@ fn lower(
         fns: HashMap::new(),
         sited: HashSet::new(),
         results: HashMap::new(),
+        outs: HashMap::new(),
         failures: Failures::default(),
         at: None,
         sites: Vec::new(),
@@ -398,6 +400,9 @@ struct Lowering<'a> {
     /// What the slice each instance gives is a slice of, once worked out (`None` meanwhile, and
     /// for one that gives none).
     results: HashMap<Instance, Option<Cap>>,
+    /// For each function with parameters that hold a `&mut` borrow, the variables it leaves
+    /// them in as it returns (`function::borrow`).
+    outs: HashMap<Handle<Function>, function::Outs>,
     /// The variables a failure is passed in, from the function that fails to its caller.
     failures: Failures,
     /// The statement being lowered: where an error is.
@@ -443,8 +448,11 @@ impl Lowering<'_> {
                 return Ok(*h);
             }
         }
-        let (f, sited) = function::lower(self, &body, caps, from)?;
+        let (f, sited, outs) = function::lower(self, &body, caps, from)?;
         let h = self.module.functions.append(f, U);
+        if !outs.is_empty() {
+            self.outs.insert(h, outs);
+        }
         if sited {
             self.sited.insert(h);
         } else {

@@ -7,7 +7,10 @@ use moddil_mir::{
     RuntimeOp, SliceOp, TileOp,
 };
 use moddil_sema::{Callee, Ty};
-use naga::{Expression, Function, Handle, Literal, MathFunction, Statement as S, UnaryOperator};
+use naga::{
+    BinaryOperator, Expression, Function, Handle, Literal, MathFunction, ScalarKind,
+    Statement as S, UnaryOperator,
+};
 
 use super::FnLowering;
 use super::convert::Converted;
@@ -25,6 +28,7 @@ impl FnLowering<'_, '_, '_> {
     ) -> Result<Option<Handle<Expression>>, String> {
         let what = self.l.mono.call(callee, &[]);
         let to = self.place_ty(dest);
+        let written = dest;
         let dest = self.place(dest)?.map(|(p, _)| p);
         let mut vals = Vec::new();
         for a in args {
@@ -47,6 +51,37 @@ impl FnLowering<'_, '_, '_> {
                     // the one it catches (`err.suppressed.1`), and a kernel keeps none.
                     Intrinsic::Runtime(RuntimeOp::Catch(CatchOp::Begin | CatchOp::End)) => {
                         return Ok(None);
+                    }
+                    // What a float is, read from its bits: a GPU's compiler may take a
+                    // comparison of a NaN for what it is of a number.
+                    Intrinsic::Float(_, op @ (FloatOp::IsNan | FloatOp::IsFinite)) => {
+                        let bits = self.w.bits_as(vals[0], ScalarKind::Uint);
+                        let no_sign = self.w.lit(Literal::U32(0x7FFF_FFFF));
+                        let size = self.w.bin(BinaryOperator::And, bits, no_sign);
+                        let infinity = self.w.lit(Literal::U32(0x7F80_0000));
+                        let how = match op {
+                            FloatOp::IsNan => BinaryOperator::Greater,
+                            _ => BinaryOperator::Less,
+                        };
+                        Some(self.w.bin(how, size, infinity))
+                    }
+                    Intrinsic::Float(_, FloatOp::ToBits) => {
+                        Some(self.w.bits_as(vals[0], ScalarKind::Uint))
+                    }
+                    Intrinsic::Float(_, FloatOp::FromBits) => {
+                        Some(self.w.bits_as(vals[0], ScalarKind::Float))
+                    }
+                    // The logarithm to base 2, which a GPU has, times that of 2 to base 10.
+                    Intrinsic::Float(_, FloatOp::Log10) => {
+                        let log2 = self.w.emit(Expression::Math {
+                            fun: MathFunction::Log2,
+                            arg: vals[0],
+                            arg1: None,
+                            arg2: None,
+                            arg3: None,
+                        });
+                        let of_two = self.w.lit(Literal::F32(std::f32::consts::LOG10_2));
+                        Some(self.w.bin(BinaryOperator::Multiply, log2, of_two))
                     }
                     Intrinsic::Float(_, op) => math_function(op).map(|fun| {
                         self.w.emit(Expression::Math {
@@ -158,6 +193,7 @@ impl FnLowering<'_, '_, '_> {
         };
         if let (Some(p), Some(v)) = (dest, result) {
             self.w.store(p, v);
+            self.written(written)?;
         }
         Ok(None)
     }
@@ -219,7 +255,9 @@ impl FnLowering<'_, '_, '_> {
         let arg_caps = self.arg_caps(args);
         let h = self.function(instance.item, &instance.targs, &arg_caps)?;
         let valued = self.l.module.functions[h].result.is_some();
-        Ok(self.call_function(h, vals, valued))
+        let result = self.call_function(h, vals, valued);
+        self.take_outs(h, args)?;
+        Ok(result)
     }
 
     /// Calls `function` with `arguments`: its value, if it gives one (`valued`). This function

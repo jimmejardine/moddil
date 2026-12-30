@@ -6,7 +6,8 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
 thread per pixel in M2g; launches that do not wait, `launch_in`, the `Vec`s of a kernel's
-parameters, closures kept in values, text, and conversions checked as on the CPU, in P21.
+parameters, closures kept in values, text, conversions checked as on the CPU, and `&mut`
+borrows of a kernel's own values, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -30,9 +31,8 @@ enums of them, arrays of them, the `Vec`s of its parameters (**gpu.memory.1**), 
 reads (**gpu.text.1**). A slice is
 of an array the kernel has, its own or one in its parameters (`&p.weights[2..]`), or of such a
 `Vec`; its length and its elements are read as on the CPU. A slice kept in a value (a struct's
-field) is of a `Vec`. Only the tile is borrowed with `&mut`: a kernel changes nothing else
-through a borrow, so it calls no function that does, and has no `for` loop, whose iterator is
-changed so. A kernel holds no `dyn`: its code is for the types it names, a GPU calling no
+field) is of a `Vec`. A kernel changes its own values through `&mut` borrows
+(**gpu.borrow.1**), so it has `for` loops, whose iterators are changed so. A kernel holds no `dyn`: its code is for the types it names, a GPU calling no
 function by a value, so nothing there says which type a `dyn`'s value has, whether the kernel
 makes the `dyn` or its parameters hold one (`&dyn Trait`, `Box<dyn Trait>`); values of several
 kinds are an enum's. Anything else in a kernel (a `Vec` it makes, a `String`, `dyn`) is an
@@ -43,8 +43,18 @@ struct or a tuple, what another closure captured, an argument, a function's resu
 and a function named as a value, which is a closure that calls it. A closure's type says which
 closure it is, so the call is of its body, as on the CPU, given what it captured: a function
 taking one (`F: Fn(f32) -> f32`) is the kernel's for each closure it is given. A closure may be
-written in a closure. One that changes what it captured is not a kernel's: calling it borrows it
-with `&mut` (**gpu.kernel.2**). A `dyn Fn` is a `dyn`.
+written in a closure, and may change what it captured (`FnMut`, **gpu.borrow.1**). A `dyn Fn`
+is a `dyn`.
+
+**gpu.borrow.1** A kernel borrows its own values with `&mut`: a local, a field of one, an
+element of an array of its own, and it gives such a borrow to a function, which changes the
+value through it, as on the CPU; a closure that changes what it captured is called, given to a
+function, or borrowed so itself. On a GPU a borrow is a copy of what it borrows, written back
+where it was borrowed after each change made through it, so the kernel must know where that is
+when it is compiled: a `&mut` borrow a function gives back (`fn first(xs: &mut [int; 3]) ->
+&mut int`), one of one place or another chosen as the kernel runs, and one of a slice (itself a
+copy of its array) are errors (E0221). What the parameters hold is borrowed shared, and only
+read (**gpu.memory.1**).
 
 **gpu.memory.1** A kernel reads the `Vec`s of its parameters: a `Vec` that is a field of them, or
 of a struct, a tuple or an array in them, whose elements are what the parameters themselves may
@@ -83,8 +93,7 @@ between two of its positions, **text.pos.1**), and what the prelude writes over 
 whose positions are out of order, trap the instance (**gpu.trap.1**). A
 kernel only reads text and makes none: a `String` (one it makes, or one in its parameters),
 `fmt` and what else allocates are errors (E0221), as are a text's characters (`chars`,
-`char_indices`), read by an iterator that is changed as it goes (**gpu.kernel.2**), and what
-needs Unicode's tables (`trim`, the case mappings). On a GPU a `&str` of the parameters is one
+`char_indices`) and what needs Unicode's tables (`trim`, the case mappings). On a GPU a `&str` of the parameters is one
 of their memories, a buffer of its bytes (**gpu.memory.2**), of the four they may hold; a
 literal's bytes are constants in the kernel's WGSL, and take no buffer.
 
@@ -145,7 +154,9 @@ overflow included. The sized numbers a GPU has are its own (`i32`, `u32`, `f32`)
 checked as on the CPU; a narrower one (`i8`, `i16`, `u8`, `u16`) is held in 32 bits and is
 always a value of its type. A float's arithmetic is the GPU's own: its functions are the GPU's,
 and a number too small for an exponent (below 2^-126) may be 0 to it. A NaN differs from every
-float, itself included (`x != x`), as on the CPU.
+float, itself included (`x != x`), as on the CPU; `is_nan`, `is_finite`, `to_bits` and
+`from_bits` are of a float's bits, the same on every GPU, and `log10` is the GPU's logarithm.
+A kernel reads the program's consts (**comptime.static.1**), each worked out where it is read.
 
 **gpu.convert.1** A kernel converts between its numbers (`int`, `i8`, `i16`, `i32`, `u8`, `u16`,
 `u32` and `f32`) as the CPU does ([Numbers](numbers.md), **num.convert.1**, **num.round.1**),

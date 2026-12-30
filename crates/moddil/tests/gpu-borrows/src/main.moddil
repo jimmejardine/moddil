@@ -1,0 +1,188 @@
+// Run in a browser by `tests/web.rs`: what a kernel changes through `&mut` borrows on the GPU
+// (`gpu.borrow.1`), as on the CPU: `for` loops, functions given a borrow, and closures that
+// change what they captured; and consts and what a float is (`gpu.kernel.2`).
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
+
+struct Ramp {
+    width: int,
+    weights: [f32; 4],
+    lifts: Vec<f32>,
+}
+
+struct Pair {
+    a: int,
+    b: f32,
+}
+
+fn float(i: int) -> f32 {
+    i.to::<f32>() ?! "a small number"
+}
+
+fn bump(n: &mut int) {
+    *n += 1;
+}
+
+/// Changes both fields, one through a borrow of its own.
+fn grow(pair: &mut Pair, by: f32) {
+    pair.a += 2;
+    scale(&mut pair.b, by);
+}
+
+fn scale(x: &mut f32, by: f32) {
+    *x = *x * by;
+}
+
+/// Calls `f` three times, given by value.
+fn thrice<F: FnMut()>(mut f: F) {
+    f();
+    f();
+    f();
+}
+
+/// Calls `f` twice, through a borrow.
+fn twice<F: FnMut(int)>(f: &mut F) {
+    (*f)(1);
+    (*f)(2);
+}
+
+/// A row a way of changing a value through a borrow.
+#[kernel]
+fn borrows(p: &Ramp, out: &mut Tile) {
+    let w = float(p.width);
+    let (x, y) = (out.x, out.y);
+    // A `for` over a range, one that indexes an array, and one over a `Vec`'s elements.
+    let mut steps = 0;
+    for i in 0..5 {
+        steps += i;
+    }
+    let mut weight = 0.0;
+    for i in 0..4 {
+        weight += p.weights[i];
+    }
+    let mut lift = 0.0;
+    for v in p.lifts.as_slice() {
+        lift += *v;
+    }
+    // A function given a borrow of a local, of a field and of an element.
+    let mut n = x;
+    bump(&mut n);
+    bump(&mut n);
+    let mut pair = Pair { a: 1, b: 0.5 };
+    grow(&mut pair, 0.5);
+    let mut cells = [1, 2, 3];
+    let at = y % 3;
+    bump(&mut cells[at]);
+    // Closures that change what they captured, called here, by a function given one, and by
+    // one given a borrow of one.
+    let mut count = 0;
+    let mut tick = || count += 1;
+    tick();
+    tick();
+    let mut threes = 0;
+    thrice(|| threes += 2);
+    let mut sum = 0;
+    let mut add = |k: int| sum += k * 10;
+    twice(&mut add);
+    twice(&mut add);
+    out.each(|px, py| {
+        let v = float(x + px) / w;
+        Rgba8::grey(match (y + py) % 8 {
+            0 => v * float(steps) / 10.0,
+            1 => v * weight,
+            2 => v * lift,
+            3 => float(n - x) / 4.0,
+            4 => float(pair.a) * pair.b,
+            5 => float(cells[0] + cells[1] * 2 + cells[2] * 4) / 32.0,
+            6 => float(count + threes) / 16.0,
+            _ => float(sum) / 80.0,
+        })
+    });
+}
+
+const GAIN: f32 = 0.5;
+
+const STEPS: [f32; 3] = [0.25, 0.5, 0.75];
+
+/// What a float is, its bits, a logarithm to base 10, and consts: a NaN and an infinity the
+/// kernel makes, and the parameters' number.
+#[kernel]
+fn floats(p: &Ramp, out: &mut Tile) {
+    let v = p.weights[0];
+    let nan: f32 = 0.0 / 0.0;
+    let inf: f32 = 1.0 / 0.0;
+    let a: f32 = if nan.is_nan() && !v.is_nan() { 0.25 } else { 0.0 };
+    let b: f32 = if inf.is_finite() || !v.is_finite() { 0.0 } else { 0.25 };
+    let c: f32 = if v.to_bits() == 1040187392 && inf > v { 0.25 } else { 0.0 };
+    let hundred: f32 = 100.0;
+    let d = hundred.log10() / 16.0 + f32::from_bits(1040187392);
+    out.each(|px, _| Rgba8::grey((a + b + c + d) * GAIN + STEPS[px % 3] / 4.0));
+}
+
+/// A check that fails in a loop: the fourth of the three lifts, in the tile at (8, 8).
+#[kernel]
+fn past(p: &Ramp, out: &mut Tile) {
+    let most = if out.x == 8 && out.y == 8 { 4 } else { 3 };
+    let mut lift = 0.0;
+    for k in 0..most {
+        lift += p.lifts[k];
+    }
+    out.each(|_, _| Rgba8::grey(lift));
+}
+
+fn same(a: &Image, b: &Image) -> int {
+    let mut differ = 0;
+    for y in 0..a.height() {
+        for x in 0..a.width() {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                differ += 1;
+            }
+        }
+    }
+    differ
+}
+
+fn main(gpu: GpuRoot) {
+    let p = Ramp { width: 24, weights: [0.125, 0.25, 0.125, 0.25], lifts: [0.5, 0.125, 0.25] };
+    let mut on_gpu = Image::new(24, 16);
+    let mut on_cpu = Image::new(24, 16);
+    with Gpu = &gpu {
+        gpu::launch(borrows, &p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(borrows, &p, &mut on_cpu);
+    }
+    let (r, _, _) = on_gpu.summary();
+    let differ = same(&on_gpu, &on_cpu);
+    log.info(fmt"borrows: {differ} pixels differ, {r}");
+    with Gpu = &gpu {
+        gpu::launch(floats, &p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(floats, &p, &mut on_cpu);
+    }
+    let (r, _, _) = on_gpu.summary();
+    let differ = same(&on_gpu, &on_cpu);
+    log.info(fmt"floats: {differ} pixels differ, {r}");
+    // A check that fails in a loop traps its instance where the loop makes it.
+    with Gpu = &gpu {
+        try {
+            scope(|s| {
+                launch_in(s, past, &p, &mut on_gpu);
+            }, isolate: true)?;
+            log.info(fmt"not reached");
+        } catch {
+            t => log.info(fmt"trapped: {t}"),
+        }
+    }
+    with Gpu = gpu::simulator() {
+        try {
+            scope(|s| {
+                launch_in(s, past, &p, &mut on_cpu);
+            }, isolate: true)?;
+        } catch {
+            t => log.info(fmt"on the CPU: {t}"),
+        }
+    }
+    log.info(fmt"done");
+}

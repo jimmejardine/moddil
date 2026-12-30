@@ -209,6 +209,18 @@ impl FnLowering<'_, '_, '_> {
                     let bits = self.w.lit(Literal::U32(*bits as u32));
                     Some(self.w.bits_as(bits, ScalarKind::Float))
                 }
+                // A NaN and the infinities are written as no WGSL literal, nor as an
+                // expression a browser works out as it compiles: their bits, from a variable.
+                Const::Num(Num::F32, bits) if !f32::from_bits(*bits as u32).is_finite() => {
+                    let u32t = self.l.types.scalar(naga::Scalar::U32);
+                    let held = self.w.local(format!("f{}", self.temps), u32t);
+                    self.temps += 1;
+                    let at = self.w.add(Expression::LocalVariable(held));
+                    let bits = self.w.lit(Literal::U32(*bits as u32));
+                    self.w.store(at, bits);
+                    let bits = self.w.load(at);
+                    Some(self.w.bits_as(bits, ScalarKind::Float))
+                }
                 Const::Num(n, bits) => Some(self.w.lit(match n {
                     Num::F32 => Literal::F32(f32::from_bits(*bits as u32)),
                     // Its bits are those of its width: a narrower one's sign is its highest.

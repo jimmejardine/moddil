@@ -46,36 +46,30 @@ fn reads_five(p: &Five, out: &mut Tile) {  //~ E0221
     out.x = p.e.len();
 }
 
-// A borrow is its value in a kernel, so what is done through a `&mut` one, as an iterator's
-// `next` does, would be done to a copy: only the tile is borrowed so.
-#[kernel]
-fn loops_with_for(p: &Words, out: &mut Tile) {
-    let mut sum = 0;
-    for i in 0..4 {  //~ E0221
-        sum += i;
-    }
-    out.x = sum;
-}
-
-fn bump(n: &mut int) {
-    *n += 1;
+// A `&mut` borrow is a copy written back where it was borrowed (`gpu.kernel.2`), which a
+// kernel must know when it is compiled: not one a function gives back, and not one of a
+// slice, which is itself a copy of its array.
+fn first(xs: &mut [int; 3]) -> &mut int {
+    &mut xs[0]
 }
 
 #[kernel]
-fn changes_through_a_borrow(p: &int, out: &mut Tile) {
-    let mut n = *p;
-    bump(&mut n);  //~ E0221
-    out.x = n;
+fn takes_a_borrow_back(p: &int, out: &mut Tile) {
+    let mut cells = [1, 2, 3];
+    let r = first(&mut cells);  //~ E0221
+    *r = *p;
+    out.x = cells[0];
 }
 
-// A closure that changes what it captured is borrowed with `&mut` to be called
-// (`gpu.closure.1`).
+fn zero(xs: &mut [int]) {
+    xs[0] = 0;
+}
+
 #[kernel]
-fn counts_in_a_closure(p: &int, out: &mut Tile) {
-    let mut n = *p;
-    let mut bump = || n += 1;  //~ E0221
-    bump();
-    out.x = n;
+fn changes_a_slice(p: &int, out: &mut Tile) {
+    let mut cells = [*p, 2, 3];
+    zero(&mut cells[..]);  //~ E0221
+    out.x = cells[0];
 }
 
 view Name {
@@ -112,11 +106,11 @@ fn reads_a_string(p: &Owned, out: &mut Tile) {  //~ E0221
     out.x = p.name.len();
 }
 
-// Text's characters are read by an iterator, which is changed as it goes.
+// Text's characters are not a kernel's.
 #[kernel]
-fn reads_chars(p: &Name, out: &mut Tile) {
+fn reads_chars(p: &Name, out: &mut Tile) {  //~ E0221
     let mut cs = p.name.chars();
-    out.x = match cs.next() {  //~ E0221
+    out.x = match cs.next() {
         Some(c) => c.code(),
         None    => 0,
     };

@@ -20,14 +20,6 @@ impl FnLowering<'_, '_, '_> {
                 let v = self.operand(op)?;
                 self.error_as(v, &from, ty)?
             }
-            // A borrow is the value it borrows, so what is done through a `&mut` one would be
-            // done to a copy. The tile is where it is, and its pixels the image's.
-            Rvalue::Ref(true, place) if !self.l.types.is_tile(&self.place_ty(place)) => {
-                let t = self.l.types.plain(&self.place_ty(place));
-                return Err(format!(
-                    "a `&mut` borrow of a `{t}` in a kernel: only its tile is borrowed so"
-                ));
-            }
             // A part of an array or slice, borrowed: a slice.
             Rvalue::Ref(_, place)
                 if matches!(place.projection.last(), Some(Projection::Subslice(..))) =>
@@ -84,6 +76,17 @@ impl FnLowering<'_, '_, '_> {
                     }
                     _ => self.w.lit(Literal::Bool(t.adt() == Some(*adt))),
                 })
+            }
+            // A const's value (`comptime.static.1`): what its function gives, which a kernel
+            // works out where it reads it. A borrow of it is the value.
+            Rvalue::StaticRef(callee) => {
+                let (func, targs) = (self.l.mono.constant(callee, &[]))
+                    .ok_or("a trait's const for a type without it")?;
+                let h = self.function(moddil_sema::Item::Fn(func), &targs, &[])?;
+                if self.l.module.functions[h].result.is_none() {
+                    return Ok(None);
+                }
+                Some(self.call_value(h, Vec::new()))
             }
             Rvalue::InBounds(i, place) => Some(self.in_bounds(i, place)?),
             Rvalue::SpanOk(a, b, place) => Some(self.span_ok(a, b, place)?),

@@ -2,6 +2,7 @@
 //! its control flow, structured where its shape fits ([`crate::structure`]) and otherwise a loop
 //! over a switch on the block to run next.
 //!
+//! - [`borrow`]: `&mut` borrows, copied in and written back.
 //! - [`caps`]: what each slice is a slice of.
 //! - [`place`]: places, and the operands read from them.
 //! - [`rvalue`]: what an assignment computes.
@@ -13,6 +14,7 @@
 //! - [`tile`]: the tile's `set` and `each`.
 //! - [`trap`]: checks, and stopping when one failed.
 
+mod borrow;
 mod call;
 mod caps;
 mod convert;
@@ -32,6 +34,10 @@ use naga::{
 };
 
 pub(crate) use caps::Cap;
+
+/// The parameters of a lowered function that hold a `&mut` borrow, by local, each with the
+/// variable the function leaves it in as it returns.
+pub(crate) type Outs = Vec<(usize, Handle<naga::GlobalVariable>)>;
 
 use crate::structure::{self, Exit};
 use crate::write::Writer;
@@ -60,7 +66,7 @@ pub(crate) fn lower(
     body: &Body,
     arg_caps: &[Option<Cap>],
     caller: Tracked,
-) -> Result<(Function, bool), String> {
+) -> Result<(Function, bool, Outs), String> {
     // Until its statements: an error is the kernel's, not a statement's.
     l.at = None;
     let mut f = FnLowering {
@@ -73,9 +79,12 @@ pub(crate) fn lower(
         caller,
         sited: false,
         temps: 0,
+        borrows: Default::default(),
     };
     f.caps = f.find_caps(arg_caps);
     f.declare_locals()?;
+    f.find_borrows()?;
+    f.declare_outs()?;
     let mut stmts = f.take_arguments()?;
     let (blocks, exits) = f.blocks()?;
     stmts.extend(f.control_flow(blocks, &exits));
@@ -86,7 +95,8 @@ pub(crate) fn lower(
         stmts.extend(f.fresh_return());
     }
     let sited = f.sited;
-    Ok((f.w.finish(stmts), sited))
+    let outs = std::mem::take(&mut f.borrows.outs);
+    Ok((f.w.finish(stmts), sited, outs))
 }
 
 /// One function's body being lowered.
@@ -106,6 +116,8 @@ struct FnLowering<'l, 'a, 'b> {
     sited: bool,
     /// How many variables it has for elements read from the CPU's memory.
     temps: usize,
+    /// Its `&mut` borrows: where each copy is written back.
+    borrows: borrow::Borrows,
 }
 
 impl FnLowering<'_, '_, '_> {
@@ -352,6 +364,7 @@ impl FnLowering<'_, '_, '_> {
                 };
                 if let Some(v) = self.rvalue(rv, &ty)? {
                     self.w.store(ptr, v);
+                    self.written(place)?;
                 }
                 Ok(())
             }
@@ -368,9 +381,15 @@ impl FnLowering<'_, '_, '_> {
                 let c = self.operand(cond)?.ok_or("a condition")?;
                 Exit::Branch(c, then.index(), else_.index())
             }
-            Terminator::Return => Exit::Return(self.var_value(0)),
+            Terminator::Return => {
+                self.leave_outs();
+                Exit::Return(self.var_value(0))
+            }
             Terminator::Trap(class, _) => self.abort(*class),
-            Terminator::Fail(error) => self.fail(error)?,
+            Terminator::Fail(error) => {
+                self.leave_outs();
+                self.fail(error)?
+            }
             Terminator::Unreachable | Terminator::Resume | Terminator::Escape { .. } => {
                 self.abort(TrapClass::Unreachable)
             }
