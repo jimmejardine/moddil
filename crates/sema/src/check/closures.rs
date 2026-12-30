@@ -175,6 +175,26 @@ impl Checker<'_> {
             Some(sig) => sig,
             None => self.closure_hint(hint.as_ref(), params.len()),
         };
+        // What its callers see of it: the trait's method, or the bound it is written for.
+        let seen = self.seen_hint.take().or_else(|| match &hint {
+            Some(h) if !matches!(h, Ty::Dyn(..)) => {
+                let h = self.norm(h);
+                // Each bound on the type says a part: `Fn(&S) -> &T` is a bound for the
+                // parameters and one, `FnOnce`'s, for the result.
+                let of: Vec<_> = (self.bound_seen.iter())
+                    .filter(|(t, ..)| self.solver.norm(t) == h)
+                    .collect();
+                let gives = of.iter().any(|(_, _, gives)| *gives);
+                (of.iter().find(|(_, seen, _)| seen.len() == params.len()))
+                    .map(|(_, seen, _)| (seen.clone(), gives))
+            }
+            _ => None,
+        });
+        if let Some(seen) = seen
+            && seen.0.len() == params.len()
+        {
+            self.out.closure_seen.insert(e, seen);
+        }
         let mut ptys = Vec::new();
         for (i, (pat, ty)) in params.iter().enumerate() {
             let t = match ty {
@@ -283,17 +303,35 @@ impl Checker<'_> {
                 .collect();
             let ret = sig.ret.subst(&args);
             let fails = sig.fails.subst(&args);
+            let seen = (sig.params.iter().skip(1))
+                .map(|p| self.items.seen_as(&p.ty))
+                .collect();
+            let gives =
+                self.items.is_view(&sig.ret) || matches!(sig.ret, Ty::Opaque(_)) || sig.ret_lends;
             self.sig_hint = Some((params, Some(ret)));
+            self.seen_hint = Some((seen, gives));
             let t = self.infer(closure);
             self.anon_fails.push((closure, fails));
             out.push((func, t));
         }
-        Ty::Anon(Arc::new(crate::ty::AnonTy {
+        let made = Ty::Anon(Arc::new(crate::ty::AnonTy {
             owner: self.owner,
             expr: index(e) as u32,
             trait_ref: trait_ref.clone(),
             methods: out.into(),
-        }))
+        }));
+        // What the trait asks of a type that implements it, by what the type holds: asked of
+        // the impl, once what it captures is known.
+        for sup in crate::traits::with_supertraits(self.items, &made, trait_ref) {
+            if [Lang::Owned, Lang::Copy, Lang::Clone]
+                .into_iter()
+                .any(|l| self.items.lang(l) == Some(sup.trait_))
+            {
+                let range = self.range(e);
+                self.require(made.clone(), sup, range);
+            }
+        }
+        made
     }
 
     /// A call of a closure, or of a value of a type parameter bounded by a closure trait
@@ -840,11 +878,11 @@ impl Checker<'_> {
                 );
             }
         }
-        // `Copy` and `Clone` asked of a closure before its captures were known, asked again
-        // (`expr.closure.copy.1`).
+        // `Copy`, `Clone` and `Owned` asked of a closure before its captures were known,
+        // asked again (`expr.closure.copy.1`, `alloc.owned.1`).
         for (t, tr, range) in std::mem::take(&mut self.copy_reqs) {
             let t = f(&self.solver.deep(&t));
-            if !t.any(&|x| matches!(x, Ty::Closure(_))) {
+            if !t.any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_))) {
                 continue;
             }
             let Some(trait_ref) = self.items.traits.get(tr as usize).map(|d| TraitRef {
@@ -856,14 +894,17 @@ impl Checker<'_> {
             };
             if self.solver.implements(&t, &trait_ref) == crate::traits::Answer::No {
                 let shown = self.show(&t);
+                let why = if self.items.lang(Lang::Owned) == Some(tr) {
+                    "a closure is `Owned` only if it borrows nothing: each local it uses is \
+                     moved in, and holds no borrow itself"
+                } else {
+                    "a closure is `Copy` and `Clone` only if it changes nothing it holds and \
+                     holds only `Copy` values"
+                };
                 self.report(
                     Code::E0402,
                     range,
-                    format!(
-                        "`{shown}` does not implement `{}`: a closure is `Copy` and `Clone` only \
-                         if it changes nothing it holds and holds only `Copy` values",
-                        trait_ref.name
-                    ),
+                    format!("`{shown}` does not implement `{}`: {why}", trait_ref.name),
                 );
             }
         }

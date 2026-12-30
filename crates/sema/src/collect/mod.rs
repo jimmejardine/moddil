@@ -1883,6 +1883,8 @@ impl Collector<'_> {
                     continue;
                 }
                 let name = self.tree.fns[f].name.clone();
+                // As visible as the function: its type is one the function's signature names.
+                let vis = self.tree.fns[f].vis;
                 defaults[k + skip] = Some(self.tree.fns.len() as u32);
                 let hidden = format!("{name}::{}", param.name.clone().unwrap_or_default());
                 self.tree.fns.push(FnSig {
@@ -1893,7 +1895,7 @@ impl Collector<'_> {
                     default_arg: true,
                     is_const: true,
                     const_item: true,
-                    ..FnSig::free(hidden, src, module, Vis::Pub)
+                    ..FnSig::free(hidden, src, module, vis)
                 });
             }
             if defaults.iter().any(Option::is_some) {

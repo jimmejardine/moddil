@@ -1,0 +1,21 @@
+// covers: expr.call.default.1
+//
+// A default that is a shared borrow borrows static data, which outlives each call.
+
+fn count(fields: &[int] = &[]) -> int {
+    fields.len()
+}
+
+fn ends(fields: &[int] = &[4, 5, 6]) -> int {
+    fields[0] + fields[2]
+}
+
+fn named(name: &str = "none") -> int {
+    name.len()
+}
+
+test "a default that borrows an array" {
+    // Other values on the stack, where a default made for the call would be.
+    let w: Vec<int> = [70, 80, 90];
+    count() + count(&w[..]) + ends() + ends(&w[..]) + named()  // => 177
+}

@@ -1462,3 +1462,89 @@ fn f(h: &mut Two, p: &mut Big, v: &Vec<int>) -> int {
         &[("E0201", 3)],
     );
 }
+
+/// `Owned` is asked of the whole type (`alloc.owned.1`): of each type argument whatever the
+/// fields show, however deep, of a closure's and an anonymous impl's captures, and of a `dyn`
+/// value by its trait alone.
+#[test]
+fn owned_is_asked_of_the_whole_type() {
+    let keep =
+        "fn keep<T: Owned>(x: T) -> T { x }\nstruct Wrap<T> { v: T } struct Ghost<T> { n: int }\n";
+    let asked = |body: &str| format!("{keep}fn f() {{ let n = 3;\n{body} }}");
+    let refused = |body: &str| err(&asked(body), &[("E0402", 4)]);
+    // A borrow in a field, behind a raw pointer (`Rc`, `Weak`), in the runtime (a channel's
+    // end) and in a type argument no field holds.
+    refused("keep(Wrap { v: &n });");
+    refused("keep((&n).to_rc());");
+    refused("keep((&n).to_rc().weak());");
+    refused("let g: Ghost<&int> = Ghost { n: 1 }; keep(g);");
+    ok(&asked(
+        "keep(Wrap { v: n }); keep(n.to_rc()); keep(Some(Some([n, n])));",
+    ));
+    // Twenty types deep, past where a walk that counted its depth stopped.
+    let deep = |inner: &str| {
+        let ty = format!("{}{inner}{}", "Option<".repeat(20), ">".repeat(20));
+        format!("{keep}fn f() {{ let n = 3;\nlet x: {ty} = None; keep(x); }}")
+    };
+    err(&deep("&int"), &[("E0402", 4)]);
+    ok(&deep("int"));
+    // A type that holds itself with other arguments is asked each of them once.
+    ok(&format!(
+        "{keep}struct Tree<T> {{ v: T, kids: Vec<Tree<T>> }}\nfn f() {{ keep(Tree {{ v: 1, kids: [] }}); }}"
+    ));
+    err(
+        &format!(
+            "{keep}struct Tree<T> {{ v: T, kids: Vec<Tree<T>> }}\nfn f() {{ let n = 3;\nkeep(Tree {{ v: &n, kids: [] }}); }}"
+        ),
+        &[("E0402", 5)],
+    );
+    // A closure by what it captures, once that is known; a `dyn` value by its trait.
+    refused("let xs: Vec<int> = [1]; keep(|| xs.len());");
+    ok(&asked("keep(|| n + 1);"));
+    err(
+        &format!("{keep}trait Plain {{ fn go(&self); }}\nfn f(p: Box<dyn Plain>) {{ keep(p); }}"),
+        &[("E0402", 4)],
+    );
+    ok(&format!(
+        "{keep}trait Runs: Owned {{ fn go(&self); }}\nfn f(p: Box<dyn Runs>) {{ keep(p); }}"
+    ));
+    // A trait that asks `Owned` of its types asks it of an anonymous impl's captures.
+    err(
+        &format!(
+            "{keep}trait Runs: Owned {{ fn go(&mut self); }}\nfn f() {{ let mut x = 1;\nlet i = impl Runs {{ fn go(&mut self) {{ x = 2; }} }}; }}"
+        ),
+        &[("E0402", 5)],
+    );
+}
+
+/// A cell changed through a shared borrow holds no borrow (`core.cell.2`): the bound is the
+/// struct's, so it is asked wherever the type is written.
+#[test]
+fn a_cell_holds_no_borrow() {
+    let cell = "use core::cell::UnsafeCell;\n";
+    err(
+        &format!("{cell}struct Open<T> {{\nv: UnsafeCell<T> }}"),
+        &[("E0402", 3)],
+    );
+    ok(&format!(
+        "{cell}struct Shut<T: Owned> {{ v: UnsafeCell<T> }}"
+    ));
+    err(
+        &format!("{cell}fn f(n: &int) {{\nlet c = UnsafeCell::new(n); }}"),
+        &[("E0402", 3), ("E0402", 3)],
+    );
+}
+
+/// The walks over a type that answer for what it holds follow a refinement to its base and
+/// do not stop at a depth: a struct that holds a refinement of itself (E0211), and a linear
+/// value nested past sixteen types.
+#[test]
+fn type_walks_reach_the_whole_type() {
+    err(
+        "#[derive(Debug)]\nstruct Chain { n: int, next: Option<Link> }\ntype Link = Chain where self.n > 0;",
+        &[("E0211", 2)],
+    );
+    ok(
+        "#[derive(Debug)]\nstruct Chain { n: int, next: Vec<Link> }\ntype Link = Chain where self.n > 0;",
+    );
+}

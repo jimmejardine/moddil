@@ -4,11 +4,13 @@
 
 // A value that may be changed through a shared borrow of it, by way of the raw pointer `get`
 // gives. Nothing checks that those changes do not race: the code that uses `get` must.
-pub struct UnsafeCell<T> {
+// What it holds holds no borrow (`core.cell.2`): a borrow put there through a shared borrow
+// of the cell is one nothing could follow to where the cell is read.
+pub struct UnsafeCell<T: Owned> {
     value: T,
 }
 
-impl<T> UnsafeCell<T> {
+impl<T: Owned> UnsafeCell<T> {
     pub fn new(value: T) -> UnsafeCell<T> {
         UnsafeCell { value }
     }

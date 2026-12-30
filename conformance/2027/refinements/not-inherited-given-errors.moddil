@@ -14,7 +14,7 @@ struct Q {
     v: int,
 }
 
-struct Cell<T> {
+struct Cell<T: Owned> {
     v: UnsafeCell<T>,
 }
 
@@ -67,7 +67,7 @@ trait Receives {
 }
 
 // A cell changed through a shared borrow, and an `Rc`.
-trait Stores {
+trait Stores: Owned {
     fn store(c: &Cell<Self>);
 }
 

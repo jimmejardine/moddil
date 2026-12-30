@@ -1,8 +1,10 @@
-// covers: refine.base.1, refine.base.3
+// covers: refine.base.1, refine.base.3, core.cell.2
 //
-// A cell changed through a shared borrow is where a borrow could be kept, and where a base's
-// value could be put: a call lent a refined value is given none that could keep the borrow, and
-// a trait that gives its functions one of `Self` is not inherited.
+// A cell changed through a shared borrow holds no borrow (`core.cell.2`), so none is where a
+// borrow of a refined value could be kept: a cell of a borrow is refused where it is written,
+// and a call lent a refined value beside a cell is given nothing that keeps the borrow. A cell
+// is where a base's value could be put, so a trait that gives its functions one of `Self` is
+// not inherited.
 
 use core::cell::UnsafeCell;
 use sync::{AtomicRc, Mutex, RwLock};
@@ -10,12 +12,12 @@ use sync::{AtomicRc, Mutex, RwLock};
 type Pos = int where self > 0;
 type Head = Vec<int> where self.len() > 0 && self[0] > 0;
 
-/// A cell of its own.
-view Slot<T> {
+/// A cell of its own, of what holds no borrow.
+struct Slot<T: Owned> {
     v: UnsafeCell<Option<T>>,
 }
 
-impl<T> Slot<T> {
+impl<T: Owned> Slot<T> {
     fn put(&self, x: T) {
         let p = self.v.get();
         unsafe("nothing else borrows the cell") {
@@ -24,16 +26,9 @@ impl<T> Slot<T> {
     }
 }
 
-fn stash(s: &Slot<&mut int>, x: &mut int) {
-    s.put(x);
-}
-
-fn lock_in(m: &Mutex<Option<&mut int>>, x: &mut int) with suspend {
-    *m.lock() = Some(x);
-}
-
-fn write_in(m: &RwLock<Vec<&mut int>>, x: &mut int) with suspend {
-    m.write().push(x);
+// A cell of a type not known to hold no borrow.
+struct Open<T> {
+    v: UnsafeCell<T>,  //~ E0402
 }
 
 fn count(m: &Mutex<int>, x: &mut int) with suspend {
@@ -41,36 +36,37 @@ fn count(m: &Mutex<int>, x: &mut int) with suspend {
     *x += 1;
 }
 
-// A borrow of a refined value, or of a part of one, lent beside a cell that could keep it.
-fn kept_in_a_cell(p: &mut Pos, h: &mut Head) with suspend {
-    let s: Slot<&mut int> = Slot { v: UnsafeCell::new(None) };
-    s.put(p);              //~ E0322
-    stash(&s, p);          //~ E0322
-    stash(&s, &mut h[0]);  //~ E0322
-    let m: Mutex<Option<&mut int>> = Mutex::new(None);
-    lock_in(&m, p);  //~ E0322
-    let all: RwLock<Vec<&mut int>> = RwLock::new(Vec::new());
-    write_in(&all, &mut h[0]);  //~ E0322
-    // A cell that holds no borrow keeps none.
+fn a_cell_of_a_borrow(p: &mut Pos, h: &mut Head) with suspend {
+    let s: Slot<&mut int> = Slot { v: UnsafeCell::new(None) };  //~ E0402 E0402 E0402
+    let m: Mutex<Option<&mut int>> = Mutex::new(None);          //~ E0402 E0402
+    let all: RwLock<Vec<&int>> = RwLock::new(Vec::new());       //~ E0402 E0402
+    let n = 1;
+    let f = Mutex::new(|| n + h.len());  //~ E0402
+}
+
+// A cell that holds no borrow keeps none.
+fn beside_a_cell(p: &mut Pos, h: &mut Head) with suspend {
+    let s: Slot<int> = Slot { v: UnsafeCell::new(None) };
+    s.put(*p);
     let n = Mutex::new(0);
     count(&n, p);
     count(&n, &mut h[0]);
 }
 
 // A trait whose functions are given a cell of `Self` could put a base's value in it.
-trait Locks {
+trait Locks: Owned {
     fn fill(m: &Mutex<Self>) with suspend;
 }
 
-trait Writes {
+trait Writes: Owned {
     fn write(m: &RwLock<Self>) with suspend;
 }
 
-trait Swaps {
+trait Swaps: Owned {
     fn swap(a: &AtomicRc<Self>);
 }
 
-trait Makes {
+trait Makes: Owned {
     fn locked() -> Mutex<Self>;
 }
 

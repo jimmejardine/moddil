@@ -1,0 +1,19 @@
+// covers: expr.call.default.1
+
+view Held {
+    v: &mut Vec<int>,
+}
+
+// A default made at each call holds no borrow of a value made for it.
+fn held(h: Held = Held { v: &mut Vec::new() }) -> int {  //~ E0308
+    h.v.len()
+}
+
+// Nor does one that is a shared borrow, of a value that is dropped, as a const's.
+fn count(v: &Vec<int> = &Vec::new()) -> int {  //~ E0308
+    v.len()
+}
+
+fn uses() -> int {
+    held() + count()
+}

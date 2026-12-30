@@ -190,6 +190,10 @@ pub struct Inference {
     try_errors: HashMap<ExprId, Ty>,
     evidence: EvidenceMap,
     dyn_coercions: HashMap<ExprId, Ty>,
+    /// For a closure written for a bound, or a method of an anonymous impl: what the bound,
+    /// or the trait's method, declares of each parameter, and whether it declares a result
+    /// that holds a borrow (`view.borrow.2`).
+    closure_seen: HashMap<ExprId, (Vec<crate::Seen>, bool)>,
     /// The functions named where a C function pointer is wanted (`type.fnptr.1`), by the
     /// expression naming them.
     fn_ptrs: HashMap<ExprId, u32>,
@@ -384,6 +388,13 @@ impl Inference {
     /// `dyn` borrow type.
     pub fn dyn_coercion(&self, e: ExprId) -> Option<&Ty> {
         self.dyn_coercions.get(&e)
+    }
+
+    /// What its callers see of the closure at `e`, if it was written for a bound or is a
+    /// method of an anonymous impl: of each parameter, and whether its result is declared to
+    /// hold a borrow (`view.borrow.2`).
+    pub fn closure_seen(&self, e: ExprId) -> Option<&(Vec<crate::Seen>, bool)> {
+        self.closure_seen.get(&e)
     }
 
     /// For a function named where a C function pointer is wanted (`type.fnptr.1`): the
@@ -719,6 +730,8 @@ impl<'a> Checker<'a> {
             lending: HashSet::new(),
             stored_ctx: Vec::new(),
             bound_control: Vec::new(),
+            bound_seen: Vec::new(),
+            seen_hint: None,
             opaque_hint: None,
             spawns: Vec::new(),
             result_closures: HashSet::new(),
@@ -934,7 +947,17 @@ impl<'a> Checker<'a> {
     /// what was received, an `Option` of what the receiver carries.
     fn selectable_parts(&mut self, parts: crate::hir::SelectParts) {
         let items = self.items;
+        // The two parts are the function's own code, given its own parameters: what its
+        // callers see of them is what they see of the function (`view.borrow.2`).
+        let mut seen: Vec<crate::Seen> = match self.owner {
+            Item::Fn(i) => (items.fns[i as usize].params.iter())
+                .map(|p| items.seen_as(&p.ty))
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.seen_hint = Some((seen.clone(), true));
         let chan = self.infer(parts.chan);
+        self.seen_hint = None;
         let received = match &chan {
             Ty::Closure(c) => match self.norm(&c.ret) {
                 Ty::Ref(_, r) => match self.norm(&r) {
@@ -957,7 +980,9 @@ impl<'a> Checker<'a> {
                         .collect(),
                     _ => Vec::new(),
                 };
+                seen.push(items.seen_as(&t));
                 params.push(t);
+                self.seen_hint = Some((seen, true));
                 self.sig_hint = Some((params, Some(self.fn_ret.clone())));
                 self.infer(parts.done);
             }
@@ -1159,6 +1184,12 @@ struct Checker<'a> {
     /// The types a call's closure bounds bound, with the control effects each lists
     /// (`expr.closure.control.1`): a closure checked as one of them has its control met there.
     bound_control: Vec<(Ty, crate::Control)>,
+    /// The types a call's closure bounds bound, with what each bound declares of the
+    /// closure's parameters, and whether it declares a result that holds a borrow
+    /// (`view.borrow.2`).
+    bound_seen: Vec<(Ty, Vec<crate::Seen>, bool)>,
+    /// What the trait's method declares, for the method of an anonymous impl checked next.
+    seen_hint: Option<(Vec<crate::Seen>, bool)>,
     /// For a function whose result is `impl Fn…`: the type its body gives, and the closure
     /// type as a stored one's, which a closure written for it takes (`expr.closure.result.1`).
     opaque_hint: Option<(Ty, Ty)>,
@@ -1659,8 +1690,9 @@ impl Checker<'_> {
         ) {
             self.kind_reqs.push((ty.clone(), trait_ref.trait_, range));
         }
-        if self.items.lang(Lang::Copy) == Some(trait_ref.trait_)
-            || self.items.lang(Lang::Clone) == Some(trait_ref.trait_)
+        if [Lang::Copy, Lang::Clone, Lang::Owned]
+            .into_iter()
+            .any(|l| self.items.lang(l) == Some(trait_ref.trait_))
         {
             self.copy_reqs.push((ty.clone(), trait_ref.trait_, range));
         }

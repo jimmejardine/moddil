@@ -23,3 +23,20 @@ fn arena_vec(s: &mut Scratch) -> int {
     });
     v.len()
 }
+
+// An `Rc`'s value is in memory the allocator gave too, as is what holds an `Rc`.
+struct Shared {
+    r: Rc<int>,
+}
+
+fn leak_rc(tmp: &Arena) -> Rc<int> {
+    with Alloc = tmp {  //~ E0310
+        5.to_rc()
+    }
+}
+
+fn leak_in_a_struct(tmp: &Arena) -> Option<Shared> {
+    with Alloc = tmp {  //~ E0310
+        Some(Shared { r: 5.to_rc() })
+    }
+}

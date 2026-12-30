@@ -1,0 +1,45 @@
+// covers: alloc.owned.1
+//
+// What is `Owned`: what holds no borrow, however it is nested, and a closure that owns what it
+// uses.
+
+fn keep<T: Owned>(x: T) -> T {
+    x
+}
+
+struct Node {
+    v: int,
+    next: Option<Box<Node>>,
+}
+
+struct Tree<T> {
+    v: T,
+    kids: Vec<Tree<T>>,
+}
+
+trait Runs: Owned {
+    fn run(&self) -> int;
+}
+
+test "values that hold no borrow" {
+    let a = keep(Node { v: 1, next: Some(Box::new(Node { v: 2, next: None })) });
+    let b = keep(Tree { v: "x".to_string(), kids: [] });
+    let c = keep(3.to_rc());
+    let d = keep(Some(Some(Some([1, 2, 3]))));
+    a.v + b.kids.len() + *c + (if d.is_some() { 1 } else { 0 })  // => 5
+}
+
+test "a closure that owns what it uses" {
+    let n = 3;
+    let f = keep(|| n + 1);
+    let r: Box<dyn Runs> = Box::new(impl Runs {
+        fn run(&self) -> int {
+            n * 2
+        }
+    });
+    let r = keep(r);
+    let (tx, rx) = channel(1);
+    tx.send(f) ?! "the channel is open";
+    let g = rx.recv() ?! "a closure was sent";
+    g() + r.run()  // => 10
+}

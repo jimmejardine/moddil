@@ -200,6 +200,23 @@ impl Checker<'_> {
             if p.control != 0 {
                 self.bound_control.push((ty.clone(), p.control));
             }
+            // What a closure bound declares of the closure's parameters and result, as the
+            // function wrote it (`view.borrow.2`).
+            if self.closure_trait(tr.trait_).is_some() {
+                let seen = match p.trait_ref.args.first() {
+                    Some(Ty::Tuple(ts)) => ts.iter().map(|t| self.items.seen_as(t)).collect(),
+                    _ => Vec::new(),
+                };
+                // A result declared a view may hold what the closure was lent; so may what
+                // is made of a lender's item, which borrows the lender as the item does
+                // (`iter.lend.2`).
+                let gives =
+                    p.assoc.iter().any(|(i, t)| {
+                        *i == 0 && (self.items.is_view(t) || matches!(t, Ty::Opaque(_)))
+                    }) || matches!(p.trait_ref.args.first(), Some(Ty::Tuple(ts))
+                    if ts.iter().any(|t| self.items.lent_item(t)));
+                self.bound_seen.push((ty.clone(), seen, gives));
+            }
             for (i, fixed) in &p.assoc {
                 let name = self.items.traits[tr.trait_ as usize].assoc[*i as usize]
                     .0
@@ -688,7 +705,13 @@ impl Checker<'_> {
         }
         // A literal whose type nothing else gives yet has its default here (`num.lit.1`).
         self.solver.table.default_literal(&rt);
-        let r = self.norm(&rt);
+        // What a borrow points to is looked through too: a closure's parameter, a `&mut Head`
+        // by the bound it is given for, whose `Head` is known only once the call's other
+        // arguments are (`refine.base.1`).
+        let r = match self.norm(&rt) {
+            Ty::Ref(m, to) => Ty::Ref(m, std::sync::Arc::new(self.norm(&to))),
+            r => r,
+        };
         match r {
             Ty::Error | Ty::Never => {
                 for &a in args {
@@ -1135,8 +1158,15 @@ fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> boo
                 .flat_map(|v| v.fields.iter())
                 .any(|f| secret_in(items, &f.ty, seen))
         }
-        Ty::Tuple(ts) => ts.iter().any(|x| secret_in(items, x, seen)),
-        Ty::Array(x, _) | Ty::Slice(x) | Ty::Ref(_, x) => secret_in(items, x, seen),
+        Ty::Tuple(ts) | Ty::Errors(ts) => ts.iter().any(|x| secret_in(items, x, seen)),
+        Ty::Array(x, _)
+        | Ty::Slice(x)
+        | Ty::Buf(x)
+        | Ty::Quantity(x, _)
+        | Ty::Ptr(_, x)
+        | Ty::Ref(_, x) => secret_in(items, x, seen),
+        // A refinement of a secret is one.
+        Ty::Refined(..) => secret_in(items, &items.base(t), seen),
         _ => false,
     }
 }

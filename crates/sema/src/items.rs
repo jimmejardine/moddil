@@ -351,6 +351,25 @@ pub enum Container {
     Trait(u32),
 }
 
+/// What the callers of a function see of one of its parameters, by the type its signature
+/// declares for it (`view.borrow.2`): the trait's, for an impl's method, and the bound's, for
+/// a closure. A borrow the signature declares is **lent**: its callers may make it for the
+/// call alone. A borrow in a value of a type the signature does not know (a type parameter,
+/// `Self`) is the caller's to keep track of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// It is declared a borrow (`&T`, `&mut T`): the borrow itself is lent.
+    pub passed: bool,
+    /// What it holds, or what the borrow it is points to holds, is declared to hold borrows
+    /// (a view, a `Vec<&int>`): those are lent too.
+    pub held: bool,
+    /// It is declared a `&mut` borrow of a type that holds borrows: its callers take what it
+    /// points to to keep what the other arguments borrow.
+    pub keeps_passed: bool,
+    /// What it holds is declared to hold such a `&mut` borrow.
+    pub keeps_held: bool,
+}
+
 /// Why a refinement does not have a trait from its base ([`ItemTree::not_inherited`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotInherited {
@@ -2083,12 +2102,14 @@ impl ItemTree {
     }
 
     /// Whether a value of type `ty` may hold memory an allocator gave (`alloc.view.1`): a
-    /// buffer, or a borrow (which may point into one), anywhere in it; or a type not known yet.
+    /// buffer, a borrow or a raw pointer (which may point into one: an `Rc`'s value is behind
+    /// one), anywhere in it; or a type not known yet.
     pub fn may_own_heap(&self, ty: &Ty) -> bool {
         self.type_has(ty, &mut Vec::new(), &|t| {
             matches!(
                 t,
                 Ty::Buf(_)
+                    | Ty::Ptr(..)
                     | Ty::Ref(..)
                     | Ty::Dyn(..)
                     | Ty::Param(..)
@@ -2184,30 +2205,256 @@ impl ItemTree {
         })
     }
 
-    /// Whether `ty`, or a type it holds by value (its fields, elements and captures), is one
-    /// `hit` says; `seen` the structs and enums already looked into.
-    fn type_has(&self, ty: &Ty, seen: &mut Vec<u32>, hit: &dyn Fn(&Ty) -> bool) -> bool {
+    /// Whether `ty`, or a type it holds (its fields, elements and captures, and its type
+    /// arguments, which it may hold where no field shows: behind a raw pointer, as an `Rc`
+    /// does, or in the runtime, as a channel's end does), is one `hit` says. Not what a
+    /// borrow or a raw pointer written in it points to: `hit` says so of those itself.
+    /// `seen` holds the structs and enums being looked into, each with its arguments: an
+    /// `Option<Option<W>>` is looked into twice. A type that holds itself with ever other
+    /// arguments is taken to hold one, past a depth.
+    fn type_has(&self, ty: &Ty, seen: &mut Vec<Ty>, hit: &dyn Fn(&Ty) -> bool) -> bool {
         if hit(ty) {
             return true;
         }
         match ty {
             Ty::Tuple(ts) | Ty::Errors(ts) => ts.iter().any(|t| self.type_has(t, seen, hit)),
-            Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) => self.type_has(t, seen, hit),
+            Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) | Ty::Quantity(t, _) => {
+                self.type_has(t, seen, hit)
+            }
             Ty::Closure(c) => c.captures.iter().any(|t| self.type_has(t, seen, hit)),
+            Ty::Anon(a) => a.captures().iter().any(|t| self.type_has(t, seen, hit)),
             Ty::Refined(..) => self.type_has(&self.base(ty), seen, hit),
-            Ty::Adt(a, ..) => {
-                if seen.contains(a) {
+            Ty::Adt(a, _, args) => {
+                if seen.contains(ty) {
                     return false;
                 }
-                seen.push(*a);
+                if seen.len() > 64 {
+                    return true;
+                }
+                seen.push(ty.clone());
                 let n = self.adts[*a as usize].variants.len() as u32;
-                (0..n).any(|v| {
+                let found = (0..n).any(|v| {
                     self.field_types(ty, v)
                         .iter()
                         .any(|t| self.type_has(t, seen, hit))
-                })
+                }) || args.iter().any(|t| self.type_has(t, seen, hit));
+                seen.pop();
+                found
             }
             _ => false,
+        }
+    }
+
+    /// Whether a borrow can be put, through a value of type `ty`, in a place that outlives
+    /// the value: it holds a `&mut` borrow of what holds borrows (`view.borrow.1`: a `&mut
+    /// Vec<&int>`, a view with one in a field, a closure that captured one).
+    pub fn may_take_borrow(&self, ty: &Ty) -> bool {
+        let hit = |t: &Ty| matches!(t, Ty::Ref(true, to) if self.is_view(to));
+        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+    }
+
+    /// Whether a value of type `holder` can hold a borrow of a place of type `of`, or of a
+    /// part of it: `holder` holds a borrow of a type `of` holds by value, behind a raw
+    /// pointer or behind a `&mut` borrow (a slice's of what holds its elements, a `&str` of
+    /// what holds bytes), or either holds a type not known here. An `Option<&int>` holds no
+    /// borrow of another `Option<&int>`, whose `int` is not its own.
+    pub fn may_borrow_of(&self, holder: &Ty, of: &Ty) -> bool {
+        let mut borrowed = Vec::new();
+        let mut unknown = false;
+        self.borrowed_types(holder, &mut Vec::new(), &mut borrowed, &mut unknown);
+        unknown || self.holds_one_of(of, &borrowed, &mut Vec::new())
+    }
+
+    /// The types a value of type `ty` holds borrows of, into `out`; `unknown` if it holds a
+    /// type not known here.
+    fn borrowed_types(&self, ty: &Ty, seen: &mut Vec<Ty>, out: &mut Vec<Ty>, unknown: &mut bool) {
+        match ty {
+            Ty::Ref(_, to) => {
+                if matches!(**to, Ty::Dyn(..)) {
+                    *unknown = true;
+                }
+                out.push(self.bare(to));
+                self.borrowed_types(to, seen, out, unknown);
+            }
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => {
+                *unknown = true;
+            }
+            Ty::Closure(c) => {
+                for t in c.captures.iter() {
+                    self.borrowed_types(t, seen, out, unknown);
+                }
+            }
+            Ty::Anon(a) => {
+                for t in a.captures().iter() {
+                    self.borrowed_types(t, seen, out, unknown);
+                }
+            }
+            Ty::Tuple(ts) | Ty::Errors(ts) => {
+                for t in ts.iter() {
+                    self.borrowed_types(t, seen, out, unknown);
+                }
+            }
+            Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) | Ty::Quantity(t, _) | Ty::Ptr(_, t) => {
+                self.borrowed_types(t, seen, out, unknown);
+            }
+            Ty::Refined(..) => self.borrowed_types(&self.base(ty), seen, out, unknown),
+            Ty::Adt(a, _, args) => {
+                if seen.contains(ty) {
+                    return;
+                }
+                if seen.len() > 64 {
+                    *unknown = true;
+                    return;
+                }
+                seen.push(ty.clone());
+                let before = out.len();
+                for v in 0..self.adts[*a as usize].variants.len() as u32 {
+                    for t in self.field_types(ty, v) {
+                        self.borrowed_types(&t, seen, out, unknown);
+                    }
+                }
+                for t in args.iter() {
+                    self.borrowed_types(t, seen, out, unknown);
+                }
+                seen.pop();
+                // A view that shows no borrow holds them where its type does not say: a
+                // scope's handle, which holds what its tasks borrow.
+                if self.adts[*a as usize].is_view && out.len() == before {
+                    *unknown = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `ty` with each refinement and quantity in it as its base.
+    fn bare(&self, ty: &Ty) -> Ty {
+        match ty {
+            Ty::Refined(..) => self.bare(&self.base(ty)),
+            Ty::Quantity(t, _) => self.bare(t),
+            t => t.map(&mut |x| self.bare(x)),
+        }
+    }
+
+    /// Whether a place of type `ty` holds a value of one of `types`, where a borrow of the
+    /// place can reach: by value, behind a raw pointer or a `&mut` borrow. Or a type not
+    /// known here.
+    fn holds_one_of(&self, ty: &Ty, types: &[Ty], seen: &mut Vec<Ty>) -> bool {
+        let plain = self.bare(ty);
+        let is = types.iter().any(|t| match (t, &plain) {
+            (Ty::Slice(e), Ty::Array(x, _) | Ty::Slice(x) | Ty::Buf(x)) => **e == **x,
+            (Ty::Str, Ty::Str | Ty::Array(..) | Ty::Slice(_) | Ty::Buf(_)) => true,
+            (t, p) => t == p,
+        });
+        if is {
+            return true;
+        }
+        match ty {
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
+            Ty::Closure(c) => (c.captures.iter()).any(|t| self.holds_one_of(t, types, seen)),
+            Ty::Anon(a) => (a.captures().iter()).any(|t| self.holds_one_of(t, types, seen)),
+            Ty::Tuple(ts) | Ty::Errors(ts) => ts.iter().any(|t| self.holds_one_of(t, types, seen)),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Buf(t)
+            | Ty::Quantity(t, _)
+            | Ty::Ptr(_, t)
+            | Ty::Ref(true, t) => self.holds_one_of(t, types, seen),
+            Ty::Refined(..) => self.holds_one_of(&self.base(ty), types, seen),
+            Ty::Adt(a, _, args) => {
+                if seen.contains(ty) {
+                    return false;
+                }
+                if seen.len() > 64 {
+                    return true;
+                }
+                seen.push(ty.clone());
+                let n = self.adts[*a as usize].variants.len() as u32;
+                let found = (0..n).any(|v| {
+                    self.field_types(ty, v)
+                        .iter()
+                        .any(|t| self.holds_one_of(t, types, seen))
+                }) || args.iter().any(|t| self.holds_one_of(t, types, seen));
+                seen.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is not known to hold a borrow, and may: it is or holds a type not known
+    /// here (a type parameter, an associated type, a `dyn` value, an `impl Trait`).
+    pub fn may_be_view(&self, ty: &Ty) -> bool {
+        self.may_be_view_but(ty, &[])
+    }
+
+    /// [`ItemTree::may_be_view`], where the types `owned` are known to hold no borrow: a bound
+    /// in scope says they are `Owned` (`alloc.owned.1`). So is a `dyn Trait` whose trait has
+    /// `Owned` as a supertrait.
+    pub fn may_be_view_but(&self, ty: &Ty, owned: &[Ty]) -> bool {
+        match ty {
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) => !owned.contains(ty),
+            Ty::Dyn(d, _) => !self.lang(Lang::Owned).is_some_and(|o| {
+                crate::traits::with_supertraits(self, ty, d)
+                    .iter()
+                    .any(|t| t.trait_ == o)
+            }),
+            _ => {
+                // `map` gives each type directly inside this one.
+                let mut found = false;
+                let _ = ty.map(&mut |t| {
+                    found = found || self.may_be_view_but(t, owned);
+                    t.clone()
+                });
+                found
+            }
+        }
+    }
+
+    /// The types the bounds `preds` say hold no borrow: those bounded by `Owned`, or by a
+    /// trait that has it as a supertrait.
+    pub fn owned_by(&self, preds: &[Pred]) -> Vec<Ty> {
+        let Some(owned) = self.lang(Lang::Owned) else {
+            return Vec::new();
+        };
+        crate::traits::elaborate(self, preds)
+            .into_iter()
+            .filter(|p| p.trait_ref.trait_ == owned)
+            .map(|p| p.ty)
+            .collect()
+    }
+
+    /// Whether `ty` is the item of a lender, `L::Item` for an `L: Lender` (`iter.lend.1`): a
+    /// value that borrows the lender, lent to whatever is given it.
+    pub fn lent_item(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Assoc(a)
+            if self.lang(Lang::Lender) == Some(a.trait_ref.trait_) && &*a.name == "Item")
+    }
+
+    /// What the callers of a function see of a parameter it declares as `declared`
+    /// ([`Seen`]).
+    pub fn seen_as(&self, declared: &Ty) -> Seen {
+        let view = |t: &Ty| self.is_view(t) || matches!(t, Ty::Opaque(_));
+        match declared {
+            // A lender's item is lent, and kept nowhere.
+            item if self.lent_item(item) => Seen {
+                passed: true,
+                held: true,
+                keeps_passed: false,
+                keeps_held: false,
+            },
+            Ty::Ref(m, to) => Seen {
+                passed: true,
+                held: view(to),
+                keeps_passed: *m && view(to),
+                keeps_held: self.may_take_borrow(to),
+            },
+            other => Seen {
+                passed: false,
+                held: view(other),
+                keeps_passed: false,
+                keeps_held: self.may_take_borrow(other),
+            },
         }
     }
 

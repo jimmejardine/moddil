@@ -1,0 +1,155 @@
+// covers: view.borrow.2
+//
+// What `kept-errors.moddil` refuses, where the value borrowed outlives the place that keeps the
+// borrow: each is accepted, and the borrow is read where it was kept.
+
+view Slot {
+    r: &Vec<int>,
+}
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn put(slot: &mut Option<&Vec<int>>, v: &Vec<int>) {
+    *slot = Some(v);
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+test "a write through a borrow, a field, a box and an element" {
+    let v: Vec<int> = [7];
+    let w: Vec<int> = [0];
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let g = &mut o;
+        *g = Some(&v);
+    }
+    let mut s = Slot { r: &w };
+    {
+        let g = &mut s;
+        g.r = &v;
+    }
+    let mut b: Box<Option<&Vec<int>>> = Box::new(None);
+    *b = Some(&v);
+    let mut xs: Vec<&Vec<int>> = [&w];
+    xs[0] = &v;
+    first(&o) + s.r[0] + first(&*b) + xs[0][0]  // => 28
+}
+
+test "a write through a pattern's borrow and an iterator's item" {
+    let v: Vec<int> = [7];
+    let w: Vec<int> = [0];
+    let mut t = (&w, 1);
+    match &mut t {
+        (r, _) => {
+            *r = &v;
+        }
+    }
+    let mut xs: Vec<&Vec<int>> = [&w, &w];
+    for slot in xs.iter_mut() {
+        *slot = &v;
+    }
+    t.0[0] + xs[0][0] + xs[1][0]  // => 21
+}
+
+test "a write through a closure's capture and a view's field" {
+    let v: Vec<int> = [7];
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let mut f = || {
+            o = Some(&v);
+        };
+        f();
+    }
+    let mut p: Option<&Vec<int>> = None;
+    {
+        let out = Out { o: &mut p };
+        *out.o = Some(&v);
+    }
+    first(&o) + first(&p)  // => 14
+}
+
+test "what a call keeps: a parameter, replace, swap and push" {
+    let v: Vec<int> = [7];
+    let w: Vec<int> = [1];
+    let mut o: Option<&Vec<int>> = None;
+    put(&mut o, &v);
+    let mut p: Option<&Vec<int>> = None;
+    let old = replace(&mut p, Some(&v));
+    let mut a: Option<&Vec<int>> = Some(&v);
+    let mut b: Option<&Vec<int>> = Some(&w);
+    swap(&mut a, &mut b);
+    let mut xs: Vec<&Vec<int>> = [];
+    xs.push(&v);
+    first(&o) + first(&p) + first(&a) + first(&b) + xs[0][0] + (if old.is_none() { 0 } else { 100 })  // => 29
+}
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<&Vec<int>> for Out {
+    fn put(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);
+    }
+}
+
+fn fill<T, S: Sink<T>>(s: &mut S, t: T) {
+    s.put(t);
+}
+
+fn given_to_a_closure<T, F: FnMut(T)>(mut f: F, t: T) {
+    f(t);
+}
+
+test "what a bound's method and a closure are given, they may keep" {
+    let v: Vec<int> = [7];
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let mut out = Out { o: &mut o };
+        out.put(&v);
+        fill(&mut out, &v);
+    }
+    let mut p: Option<&Vec<int>> = None;
+    given_to_a_closure(|r| {
+        p = Some(r);
+    }, &v);
+    let mut kept: Vec<&int> = [];
+    for x in v.iter() {
+        given_to_a_closure(|r| kept.push(r), x);
+    }
+    first(&o) + first(&p) + *kept[0]  // => 21
+}
+
+fn with_a_local<R, F: Fn(&Vec<int>) -> R>(f: F) -> R {
+    let v: Vec<int> = [7, 8];
+    f(&v)
+}
+
+fn pick<T, R, F: Fn(T) -> R>(t: T, f: F) -> R {
+    f(t)
+}
+
+test "a closure's result: what it reads of what it is lent, and what it is given" {
+    let v: Vec<int> = [7];
+    let n = with_a_local(|v| v.len());
+    let r = pick(&v, |v| v);
+    n + r[0]  // => 9
+}
+
+test "an `Rc` of a borrow, and a task's result that borrows what outlives the scope" {
+    let v: Vec<int> = [7];
+    let r = (&v).to_rc();
+    let a = r.share();
+    let got = scope(|s| {
+        let t = s.spawn(|| &v);
+        t.join()
+    });
+    (*a)[0] + got[0]  // => 14
+}

@@ -1,0 +1,363 @@
+// covers: view.borrow.2
+//
+// A borrow written into a place through something that reaches the place: each form that can
+// write one, for each thing a borrow can be kept in. The value borrowed ends while the place
+// still holds the borrow (E0308), or is changed while it does (E0305).
+
+view Slot {
+    r: &Vec<int>,
+}
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+struct Pair {
+    a: int,
+    b: int,
+}
+
+fn through_a_borrow() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let g = &mut o;
+        *g = Some(&v);  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn through_a_field_of_a_borrow() {
+    let w: Vec<int> = [0];
+    let mut s = Slot { r: &w };
+    {
+        let v: Vec<int> = [1];
+        let g = &mut s;
+        g.r = &v;  //~ E0308
+    }
+    let n = s.r.len();
+}
+
+fn through_a_box() {
+    let mut b: Box<Option<&Vec<int>>> = Box::new(None);
+    {
+        let v: Vec<int> = [1];
+        *b = Some(&v);  //~ E0308
+    }
+    let n = b.is_some();
+}
+
+fn through_an_element() {
+    let w: Vec<int> = [0];
+    let mut xs: Vec<&Vec<int>> = [&w];
+    {
+        let v: Vec<int> = [1];
+        xs[0] = &v;  //~ E0308
+    }
+    let n = xs[0].len();
+}
+
+fn through_an_element_of_a_borrow() {
+    let w: Vec<int> = [0];
+    let mut xs: [&Vec<int>; 1] = [&w];
+    {
+        let v: Vec<int> = [1];
+        let g = &mut xs;
+        g[0] = &v;  //~ E0308
+    }
+    let n = xs[0].len();
+}
+
+fn through_a_pattern() {
+    let mut o: Option<&Vec<int>> = None;
+    let w: Vec<int> = [0];
+    let mut t = (&w, 1);
+    {
+        let v: Vec<int> = [1];
+        match &mut t {
+            (r, _) => {
+                *r = &v;  //~ E0308
+            }
+        }
+    }
+    let n = t.0.len();
+}
+
+fn through_an_iterator_s_item() {
+    let w: Vec<int> = [0];
+    let mut xs: Vec<&Vec<int>> = [&w];
+    {
+        let v: Vec<int> = [1];
+        for slot in xs.iter_mut() {
+            *slot = &v;  //~ E0308
+        }
+    }
+    let n = xs[0].len();
+}
+
+fn through_a_closure_s_capture() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let mut f = || {  //~ E0308
+            o = Some(&v);
+        };
+        f();
+    }
+    let n = o.is_some();
+}
+
+fn through_a_view_s_field() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let out = Out { o: &mut o };
+        *out.o = Some(&v);  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn changed_while_kept() {
+    let mut v: Vec<int> = [1];
+    let mut o: Option<&Vec<int>> = None;
+    let g = &mut o;
+    *g = Some(&v);
+    v.push(2);  //~ E0305
+    let n = o.is_some();
+}
+
+// What a function called may keep: its own local, never.
+fn a_local_through_a_parameter(slot: &mut Option<&Vec<int>>) {
+    let v: Vec<int> = [1];
+    *slot = Some(&v);  //~ E0308 E0308
+}
+
+fn a_local_through_a_view_parameter(out: Out) {
+    let v: Vec<int> = [1];
+    *out.o = Some(&v);  //~ E0308 E0308
+}
+
+fn a_local_by_replace(slot: &mut Option<&Vec<int>>) {
+    let v: Vec<int> = [1];
+    let old = replace(slot, Some(&v));  //~ E0308 E0308
+}
+
+fn a_local_by_swap(slot: &mut Option<&Vec<int>>) {
+    let v: Vec<int> = [1];
+    let mut mine = Some(&v);  //~ E0308
+    swap(slot, &mut mine);    //~ E0308
+}
+
+fn a_local_by_push(xs: &mut Vec<&Vec<int>>) {
+    let v: Vec<int> = [1];
+    xs.push(&v);  //~ E0308 E0308
+}
+
+// A call keeps what its arguments borrow in what another reaches.
+fn put(slot: &mut Option<&Vec<int>>, v: &Vec<int>) {
+    *slot = Some(v);
+}
+
+fn kept_by_a_call() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        put(&mut o, &v);  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn kept_by_a_call_through_a_view() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let out = Out { o: &mut o };
+        put(out.o, &v);  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn kept_by_replace() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let old = replace(&mut o, Some(&v));  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn kept_by_swap() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let mut mine = Some(&v);  //~ E0308
+        swap(&mut o, &mut mine);
+    }
+    let n = o.is_some();
+}
+
+fn kept_by_a_defer() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        let g = &mut o;
+        defer {
+            *g = Some(&v);  //~ E0308
+        }
+    }
+    let n = o.is_some();
+}
+
+// What a body is lent, it keeps only where its callers see it kept.
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<&Vec<int>> for Out {
+    fn put(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);
+    }
+}
+
+fn a_local_given_to_a_bound<S: Sink<&Vec<int>>>(s: &mut S) {
+    let v: Vec<int> = [1];
+    s.put(&v);  //~ E0308 E0308
+}
+
+fn a_local_given_to_a_dyn(s: &mut dyn Sink<&Vec<int>>) {
+    let v: Vec<int> = [1];
+    s.put(&v);  //~ E0308 E0308
+}
+
+trait Take {
+    fn take_it(&mut self, x: &Vec<int>);
+}
+
+impl Take for Out {
+    fn take_it(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);  //~ E0308
+    }
+}
+
+fn lent_to_a_closure<F: FnMut(&Vec<int>)>(mut f: F) {
+    let v: Vec<int> = [1];
+    f(&v);
+}
+
+fn a_closure_keeps_what_it_is_lent() {
+    let mut o: Option<&Vec<int>> = None;
+    lent_to_a_closure(|r| {
+        o = Some(r);  //~ E0308
+    });
+    let n = o.is_some();
+}
+
+fn given_to_a_closure<T, F: FnMut(T)>(mut f: F, t: T) {
+    f(t);
+}
+
+fn a_closure_keeps_what_it_is_given() {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [1];
+        given_to_a_closure(|r| {
+            o = Some(r);
+        }, &v);  //~ E0308
+    }
+    let n = o.is_some();
+}
+
+fn a_closure_not_known_keeps_a_local(f: impl FnMut(&Vec<int>)) {
+    let v: Vec<int> = [1];
+    given_to_a_closure(f, &v);  //~ E0308 E0308
+}
+
+// A borrow of what a parameter points to, in what that holds.
+view Own {
+    o: &mut Option<&Vec<int>>,
+    mine: Vec<int>,
+}
+
+fn tied_to_itself(w: &mut Own) {
+    *w.o = Some(&w.mine);  //~ E0308
+}
+
+// What a result may hold.
+trait Make<T> {
+    fn make(x: T) -> Self;
+}
+
+impl Make<&Vec<int>> for Slot {
+    fn make(x: &Vec<int>) -> Slot {
+        Slot { r: x }
+    }
+}
+
+fn a_result_not_known_to_borrow<S: Make<&Vec<int>>>(x: &Vec<int>) -> S {
+    S::make(x)  //~ E0308
+}
+
+fn a_local_in_a_result_not_known<S: Make<&Vec<int>>>() -> S {
+    let v: Vec<int> = [1];
+    S::make(&v)  //~ E0308
+}
+
+fn with_a_local<R, F: Fn(&Vec<int>) -> R>(f: F) -> R {
+    let v: Vec<int> = [1];
+    f(&v)
+}
+
+fn a_closure_gives_back_what_it_is_lent() {
+    let r = with_a_local(|v| v);  //~ E0308
+}
+
+// An `Rc` of a borrow holds it, as each handle shared from it does.
+fn kept_in_an_rc() {
+    let r;
+    {
+        let v: Vec<int> = [1, 2, 3];
+        r = (&v).to_rc();  //~ E0308
+    }
+    let n = (*r).len();
+}
+
+fn kept_in_a_shared_rc() {
+    let r;
+    {
+        let v: Vec<int> = [1, 2, 3];
+        let a = (&v).to_rc();  //~ E0308
+        r = a.share();
+    }
+    let n = (*r).len();
+}
+
+// A task's result holds what its closure gave, and a task writes where a closure does.
+fn a_task_s_result() with spawn, suspend {
+    let r = scope(|s| {
+        let v: Vec<int> = [1, 2, 3];
+        let t = s.spawn(|| &v);  //~ E0308 E0308
+        t.join()                 //~ E0308
+    });
+    let n = r.len();
+}
+
+fn a_task_s_own_local() with spawn, suspend {
+    let r = scope(|s| {
+        let t = s.spawn(|| {
+            let u: Vec<int> = [1];
+            &u  //~ E0308
+        });
+        t.join()
+    });
+    let n = r.len();
+}
+
+fn a_task_writes() with spawn, suspend {
+    let mut o: Option<&Vec<int>> = None;
+    scope(|s| {
+        s.spawn(|| {
+            let u: Vec<int> = [1];
+            o = Some(&u);  //~ E0308 E0308
+        });
+    });
+}

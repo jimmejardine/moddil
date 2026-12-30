@@ -137,8 +137,17 @@ through a borrow the caller lent cannot be such a place (E0317).
 
 **alloc.owned.1** The prelude's `Owned` is implemented by every type that holds no borrow
 anywhere: no `&` or `&mut`, no view, and no closure, `dyn` value or type argument that may hold
-one (a `dyn Trait` is `Owned` only if `Owned` is among its trait's supertraits). A raw pointer
-holds none. No impl of it is written; a type parameter bounded by it is `Owned`. `moddil/alloc`'s
+one. A struct's or an enum's type arguments are asked as its fields are, whatever the fields
+show: an `Rc<&int>` holds its `&int` behind a raw pointer and a `Sender<&int>` in the runtime,
+so neither is `Owned`. A closure is `Owned` only if it borrows nothing: each local it uses is
+moved in (a closure kept in a `Box<dyn …>`, **expr.closure.stored.1**, or one that moves the
+local out), and what is moved in is `Owned` itself; `|| n + 1`, which borrows `n`, is not. A
+`dyn Trait` is `Owned` only if `Owned` is among its trait's supertraits, and then every type
+made a `dyn` of it is asked (an anonymous impl that captures a borrow is refused, E0402); an
+`impl Trait + Owned` result is asked of what the function returns. A raw pointer holds none
+(nothing checks what it points to). A type that holds itself is asked once for each set of
+arguments, and one nested past a depth is not `Owned`. No impl of it is written; a type
+parameter bounded by it is `Owned`. `moddil/alloc`'s
 `Scratch::scope` gives back what its closure gives, which must be `Owned` (E0402): a count, or a
 `Vec<String>` made outside the arena, but not the arena, and not what it allocated (E0310, by
 **alloc.view.1**).

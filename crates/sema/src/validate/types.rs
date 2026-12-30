@@ -32,7 +32,9 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
                 })
             }
             Ty::Tuple(ts) => ts.iter().any(|x| reaches(tree, x, target, seen)),
-            Ty::Array(e, _) => reaches(tree, e, target, seen),
+            Ty::Array(e, _) | Ty::Quantity(e, _) => reaches(tree, e, target, seen),
+            // A refinement is its base, held as the base is.
+            Ty::Refined(..) => reaches(tree, &tree.base(t), target, seen),
             _ => false,
         }
     }

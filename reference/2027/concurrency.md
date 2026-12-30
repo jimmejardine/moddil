@@ -21,6 +21,17 @@ a handle that further tasks are spawned into; the code that called `scope` waits
 the scope to end, then the call gives `body`'s value, or fails with the scope's failure
 (**task.error.1**, **task.isolate.1**). `scope` needs `spawn` (**task.effects.1**).
 
+**task.scope.2** The handle and the tasks of a scope do not leave it. The handle is lent to
+`body` for the call, and a `Task` borrows the scope it was spawned into, as the handle does:
+neither is `body`'s value, nor kept in what `body` captured (E0308, **view.borrow.2**), so no
+task is joined, and none is spawned, once the scope has ended.
+
+```rust
+let t = scope(|s| s.spawn(|| 1));          // E0308: the task leaves its scope
+let mut keep = None;
+scope(|s| { keep = Some(s); });            // E0308: so does the handle
+```
+
 **task.spawn.1** `s.spawn(f)` starts a task running closure `f` (taking nothing), queued to run,
 and gives a `Task` for it. A call that passes a closure that can fail is marked, as any such call
 is (E0501, [Closures](expressions/closures.md)): so the scope's errors are those of its body and

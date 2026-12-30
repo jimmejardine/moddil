@@ -108,8 +108,9 @@ trait Lender {
         }
     }
 
-    // `f` of `init` and the first item, then of that result and the next, to the last.
-    fn fold<B>(self, init: B, f: impl FnMut(B, Self::Item) -> B) -> B with fail(Self::Fails) {
+    // `f` of `init` and the first item, then of that result and the next, to the last. The
+    // result holds no borrow (`alloc.owned.1`): an item borrows the lender, which ends here.
+    fn fold<B: Owned>(self, init: B, f: impl FnMut(B, Self::Item) -> B) -> B with fail(Self::Fails) {
         let mut it = self;
         let mut acc = init;
         while let Some(x) = it.next() {

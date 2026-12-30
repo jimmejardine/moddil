@@ -29,8 +29,9 @@ as a function does; a trait's method and a closure have none.
 ([Compile-time evaluation](../comptime.md)), naming no parameter, and its type names no type
 parameter, for now. One whose type is `Copy` is computed once, when compiling, as a const item's
 value is (`comptime.static.1`), so one that is a borrow (`fields: &[int] = &[]`) is a borrow of
-that. A trait's method's defaults are its impls' (`syntax.md`'s rule): an impl's
-method writes none of its own (E0216).
+that. Any other is computed at each call that leaves the argument out, and holds no borrow of a
+value made for it (E0308). A trait's method's defaults are its impls' (`syntax.md`'s rule): an
+impl's method writes none of its own (E0216).
 
 **expr.return.1** `return e` ends the function, with `e` as its result; `e` must have the result
 type (E0201). `return` alone means `return ()`. `return` has type `!`.

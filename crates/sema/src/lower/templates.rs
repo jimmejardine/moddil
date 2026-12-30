@@ -1108,11 +1108,13 @@ impl Lowerer<'_> {
             return e;
         }
         let (_, ty) = self.field_of(k);
-        let refined = match ty {
-            Ty::Refined(t, ..) => self.items.types[t as usize]
+        // The refinement's `new`, with the arguments the field's type gives the refinement
+        // (`NonEmpty<int>`'s `T`).
+        let refined = match &ty {
+            Ty::Refined(t, _, given) => self.items.types[*t as usize]
                 .refinement
                 .as_ref()
-                .map(|r| r.new),
+                .map(|r| (r.new, given.to_vec())),
             _ => None,
         };
         match (method, args) {
@@ -1151,11 +1153,11 @@ impl Lowerer<'_> {
                 }
             },
             ("new", [arg]) => match refined {
-                Some(new) => {
+                Some((new, given)) => {
                     let callee = self.alloc(
                         ExprKind::Fn {
                             func: new,
-                            args: Vec::new(),
+                            args: given,
                         },
                         range,
                     );

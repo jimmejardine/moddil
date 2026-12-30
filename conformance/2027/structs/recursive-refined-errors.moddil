@@ -1,0 +1,10 @@
+// covers: item.struct.recursive.1
+
+// A refinement is held as its base is: a struct that holds a refinement of itself holds itself.
+#[derive(Debug)]
+struct Chain {  //~ E0211
+    n: int,
+    next: Option<Link>,
+}
+
+type Link = Chain where self.n > 0;

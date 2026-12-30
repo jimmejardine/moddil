@@ -62,7 +62,7 @@ pub use explain::{Explained, explain};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
     FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Lang, ModDef,
-    ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind,
+    ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, Seen, SelfKind,
     Shape, Src, TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};

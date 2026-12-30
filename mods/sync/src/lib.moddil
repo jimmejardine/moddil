@@ -10,7 +10,7 @@ use core::cell::UnsafeCell;
 const EVERY: int = 1000000000000;
 
 /// A value behind a lock.
-pub struct Mutex<T> {
+pub struct Mutex<T: Owned> {
     /// 0 when free; when held, the holder's task number and one, times 4, plus 1, or plus 2 if a
     /// task may be parked waiting for it: a task parking on it lends the holder its urgency while
     /// it waits (`task.park.2`).
@@ -18,7 +18,7 @@ pub struct Mutex<T> {
     value: UnsafeCell<T>,
 }
 
-impl<T> Mutex<T> {
+impl<T: Owned> Mutex<T> {
     pub fn new(value: T) -> Mutex<T> {
         Mutex { state: UnsafeCell::new(0), value: UnsafeCell::new(value) }
     }
@@ -66,11 +66,11 @@ impl<T> Mutex<T> {
 }
 
 /// A held lock: dropping it unlocks it.
-pub view Guard<T> {
+pub view Guard<T: Owned> {
     mutex: &Mutex<T>,
 }
 
-impl<T> Deref for Guard<T> {
+impl<T: Owned> Deref for Guard<T> {
     type Output = T;
     fn deref(&self) -> &T {
         unsafe("the guard holds the lock, so nothing else reaches the value") {
@@ -79,7 +79,7 @@ impl<T> Deref for Guard<T> {
     }
 }
 
-impl<T> DerefMut for Guard<T> {
+impl<T: Owned> DerefMut for Guard<T> {
     fn deref_mut(&mut self) -> &mut T {
         unsafe("the guard holds the lock, so nothing else reaches the value") {
             &mut *self.mutex.value.get()
@@ -87,7 +87,7 @@ impl<T> DerefMut for Guard<T> {
     }
 }
 
-impl<T> Drop for Guard<T> {
+impl<T: Owned> Drop for Guard<T> {
     fn drop(self) {
         let p = self.mutex.state.get();
         if atomic::swap(p, 0, Ordering::Release) % 4 == 2 {
@@ -97,7 +97,7 @@ impl<T> Drop for Guard<T> {
 }
 
 /// A value many tasks read at once, or one task changes.
-pub struct RwLock<T> {
+pub struct RwLock<T: Owned> {
     /// How many tasks read the value, or -1 while one writes it.
     state: UnsafeCell<int>,
     /// The task that writes it, and one, or 0 for none: a task parking while one writes lends
@@ -106,7 +106,7 @@ pub struct RwLock<T> {
     value: UnsafeCell<T>,
 }
 
-impl<T> RwLock<T> {
+impl<T: Owned> RwLock<T> {
     pub fn new(value: T) -> RwLock<T> {
         RwLock { state: UnsafeCell::new(0), writer: UnsafeCell::new(0), value: UnsafeCell::new(value) }
     }
@@ -151,11 +151,11 @@ impl<T> RwLock<T> {
 }
 
 /// A read of an `RwLock`'s value: dropping it lets the value go.
-pub view ReadGuard<T> {
+pub view ReadGuard<T: Owned> {
     lock: &RwLock<T>,
 }
 
-impl<T> Deref for ReadGuard<T> {
+impl<T: Owned> Deref for ReadGuard<T> {
     type Output = T;
     fn deref(&self) -> &T {
         unsafe("the guard reads the value, so no task changes it") {
@@ -164,7 +164,7 @@ impl<T> Deref for ReadGuard<T> {
     }
 }
 
-impl<T> Drop for ReadGuard<T> {
+impl<T: Owned> Drop for ReadGuard<T> {
     fn drop(self) {
         let p = self.lock.state.get();
         // The last reader wakes the writers waiting for it.
@@ -175,11 +175,11 @@ impl<T> Drop for ReadGuard<T> {
 }
 
 /// A write of an `RwLock`'s value: dropping it lets the value go.
-pub view WriteGuard<T> {
+pub view WriteGuard<T: Owned> {
     lock: &RwLock<T>,
 }
 
-impl<T> Deref for WriteGuard<T> {
+impl<T: Owned> Deref for WriteGuard<T> {
     type Output = T;
     fn deref(&self) -> &T {
         unsafe("the guard writes the value, so nothing else reaches it") {
@@ -188,7 +188,7 @@ impl<T> Deref for WriteGuard<T> {
     }
 }
 
-impl<T> DerefMut for WriteGuard<T> {
+impl<T: Owned> DerefMut for WriteGuard<T> {
     fn deref_mut(&mut self) -> &mut T {
         unsafe("the guard writes the value, so nothing else reaches it") {
             &mut *self.lock.value.get()
@@ -196,7 +196,7 @@ impl<T> DerefMut for WriteGuard<T> {
     }
 }
 
-impl<T> Drop for WriteGuard<T> {
+impl<T: Owned> Drop for WriteGuard<T> {
     fn drop(self) {
         let p = self.lock.state.get();
         atomic::store(self.lock.writer.get(), 0, Ordering::Relaxed);
@@ -218,7 +218,7 @@ impl Condvar {
 
     /// Lets the lock go and waits for a notification, then takes the lock again. A waiter may
     /// wake without one, so it checks what it waits for in a loop.
-    pub fn wait<T>(&self, guard: Guard<T>) -> Guard<T> with suspend {
+    pub fn wait<T: Owned>(&self, guard: Guard<T>) -> Guard<T> with suspend {
         let p = self.seq.get();
         let seen = atomic::load(p, Ordering::Relaxed);
         let mutex = guard.mutex;
@@ -276,13 +276,13 @@ impl Once {
 /// An `Rc` that tasks load and replace through a shared borrow: a config snapshot, a link in a
 /// shared graph. Each operation holds a flag for the few instructions it takes to share or
 /// replace the `Rc` (one atomic operation, then the count), never across a suspension.
-pub struct AtomicRc<T> {
+pub struct AtomicRc<T: Owned> {
     /// 1 while an operation holds the `Rc`.
     busy: UnsafeCell<int>,
     rc: UnsafeCell<Rc<T>>,
 }
 
-impl<T> AtomicRc<T> {
+impl<T: Owned> AtomicRc<T> {
     pub fn new(rc: Rc<T>) -> AtomicRc<T> {
         AtomicRc { busy: UnsafeCell::new(0), rc: UnsafeCell::new(rc) }
     }

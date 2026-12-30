@@ -48,8 +48,10 @@ refills do, or `&mut` windows of a `Vec` it owns. `Item` is the borrow or view l
 `&mut [T]`). The lender stays borrowed while an item is used, so an item ends before the next is
 asked for (E0305), and before the lender is changed, moved or dropped (E0306). `count`,
 `for_each`, `fold`, `all` and `any` use one up, an item at a time; there is no `collect`, as the
-items cannot be held together. An iterator's own items are what it holds, not parts of itself
-(**view.borrow.1**).
+items cannot be held together. An item is lent to the closure it is given to, as a borrow is
+(**view.borrow.2**): the closure keeps it nowhere (`lines.for_each(|l| kept.push(l))` is E0308),
+and what `fold` gives holds no borrow (`fold<B: Owned>`, E0402), since the lender ends there.
+An iterator's own items are what it holds, not parts of itself (**view.borrow.1**).
 
 **iter.lend.2** `lender.map(f)` and `lender.filter(f)` are lenders too (`LendMap`, `LendFilter`),
 lazy as an iterator's adapters are (**iter.adapt.1**): `f` runs in `next`, once for each item

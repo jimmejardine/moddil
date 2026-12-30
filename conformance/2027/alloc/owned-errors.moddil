@@ -9,10 +9,81 @@ view Window {
     of: &int,
 }
 
+struct Wrap<T> {
+    v: T,
+}
+
+trait Runs: Owned {
+    fn run(&mut self);
+}
+
+trait Plain {
+    fn go(&self) -> int;
+}
+
 fn borrowed() -> int {
     let n = 3;
     let r = keep(&n);                 //~ E0402
     let w = keep(Window { of: &n });  //~ E0402
+    // A closure holds a copy of a `Copy` local it only reads: it borrows nothing.
     let f = keep(|| n + 1);
     *r
+}
+
+// A closure that borrows is not `Owned`, whatever it is kept in.
+fn a_closure_that_borrows() {
+    let mut total = 0;
+    let xs: Vec<int> = [1];
+    let f = keep(|| {  //~ E0402
+        total += 1;
+    });
+    let g = keep(|| xs.len());        //~ E0402
+    let h = keep(Some(|| xs.len()));  //~ E0402
+}
+
+// A type argument is asked whatever the fields show: behind a raw pointer, or in the runtime.
+fn behind_a_pointer() {
+    let n = 3;
+    let a = keep((&n).to_rc());                 //~ E0402
+    let b = keep(Wrap { v: &n });               //~ E0402
+    let (tx, rx) = channel::<Rc<&int>>(1);      //~ E0402
+    let (ty, ry) = channel::<Weak<&int>>(1);    //~ E0402
+    let (tz, rz) = channel::<Sender<&int>>(1);  //~ E0402
+}
+
+// Nested however deep.
+fn nested() {
+    let (tx, rx) = channel::<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<&mut int>>>>>>>>>>>>>>>>>>>>(1);  //~ E0402
+}
+
+// A `dyn` value is `Owned` only if its trait says so, and then each type made one is asked.
+fn a_dyn_value() {
+    let p: Box<dyn Plain> = Box::new(impl Plain {
+        fn go(&self) -> int {
+            1
+        }
+    });
+    let a = keep(p);  //~ E0402
+    let f: Rc<dyn Fn() -> int> = (|| 1).to_rc();
+    let b = keep(f);  //~ E0402
+    // A stored impl owns what it uses, and what it uses may be a borrow.
+    let mut x = 1;
+    let m = &mut x;
+    let r: Box<dyn Runs> = Box::new(impl Runs {  //~ E0402 E0802
+        fn run(&mut self) {
+            *m = -1;
+        }
+    });
+    // One that is not stored borrows what it changes.
+    let i = keep(impl Runs {  //~ E0402 E0402
+        fn run(&mut self) {
+            x = -1;
+        }
+    });
+}
+
+fn an_impl_result(x: &mut int) -> impl FnMut() + Owned {  //~ E0402
+    || {
+        *x = -1;
+    }
 }

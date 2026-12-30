@@ -1,0 +1,37 @@
+// covers: task.scope.2
+//
+// A scope's handle and its tasks do not leave the scope: neither is the body's value, nor kept
+// in what the body captured.
+
+fn a_task_leaves() -> int with spawn, suspend {
+    let t = scope(|s| s.spawn(|| 1));  //~ E0308
+    t.join()
+}
+
+fn a_task_leaves_unjoined() with spawn, suspend {
+    let t = scope(|s| s.spawn(|| 1));  //~ E0308
+}
+
+fn the_handle_leaves() with spawn, suspend {
+    let s2 = scope(|s| s);  //~ E0308
+}
+
+fn the_handle_is_kept() with spawn, suspend {
+    let mut keep: Option<&mut Scope> = None;
+    scope(|s| {
+        keep = Some(s);  //~ E0308
+    });
+}
+
+// Inside the scope, a task is joined and the handle is lent on.
+fn more(s: &mut Scope) -> int with spawn, suspend {
+    let t = s.spawn(|| 2);
+    t.join()
+}
+
+fn inside() -> int with spawn, suspend {
+    scope(|s| {
+        let t = s.spawn(|| 1);
+        t.join() + more(s)
+    })
+}

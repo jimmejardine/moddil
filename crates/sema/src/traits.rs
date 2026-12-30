@@ -862,8 +862,14 @@ impl<'a> Solver<'a> {
                 None => Answer::Yes(Source::Builtin),
             };
         }
-        // An anonymous impl implements its trait, and the trait's supertraits.
-        if let Ty::Anon(a) = &ty
+        // An anonymous impl implements its trait, and the trait's supertraits. What a type has
+        // by what it holds (`Owned`, `Copy`, `Clone`) it has by what it captures, as below:
+        // the trait's naming one as a supertrait asks it of the impl, and does not grant it.
+        let held = [Lang::Owned, Lang::Copy, Lang::Clone]
+            .into_iter()
+            .any(|l| self.is_lang(tr, l));
+        if !held
+            && let Ty::Anon(a) = &ty
             && let Some(own) = with_supertraits(self.tree, &ty, &a.trait_ref)
                 .into_iter()
                 .find(|t| t.trait_ == tr)
@@ -922,7 +928,7 @@ impl<'a> Solver<'a> {
         if self.is_lang(tr, Lang::Owned)
             && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
         {
-            return self.owned(&ty, 0);
+            return self.owned(&ty, &mut Vec::new());
         }
         if self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone) {
             match &ty {
@@ -1132,15 +1138,16 @@ impl<'a> Solver<'a> {
     /// Whether `ty` holds no borrow anywhere (`alloc.owned.1`): no `&` or `&mut`, no view, and no
     /// closure, `dyn` value or type argument that may hold one. A raw pointer holds none (nothing
     /// checks what it points to), and a `dyn Trait` only if `Owned` is among its trait's
-    /// supertraits.
-    fn owned(&mut self, ty: &Ty, depth: u32) -> Answer {
-        if depth > 16 {
-            return Answer::Yes(Source::Builtin);
-        }
+    /// supertraits. A struct's or an enum's type arguments are asked whatever its fields are:
+    /// an `Rc<&int>` holds its `&int` behind a raw pointer, and a channel's end holds what it
+    /// carries in the runtime. `seen` holds the types being asked, each with its arguments: a
+    /// type inside itself holds a borrow only if something else in it does. One that holds
+    /// itself with ever other arguments is not `Owned`, past a depth.
+    fn owned(&mut self, ty: &Ty, seen: &mut Vec<Ty>) -> Answer {
         let Some(owned) = self.tree.lang_ref(Lang::Owned) else {
             return Answer::No;
         };
-        let all = |this: &mut Self, ts: Vec<Ty>| {
+        let all = |this: &mut Self, ts: Vec<Ty>, seen: &mut Vec<Ty>| {
             let mut out = Answer::Yes(Source::Builtin);
             for t in ts {
                 let t = this.norm(&t);
@@ -1148,7 +1155,7 @@ impl<'a> Solver<'a> {
                     Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Infer(_) => {
                         this.implements(&t, &owned)
                     }
-                    _ => this.owned(&t, depth + 1),
+                    _ => this.owned(&t, seen),
                 };
                 match a {
                     Answer::No => return Answer::No,
@@ -1165,24 +1172,38 @@ impl<'a> Solver<'a> {
                 if def.is_view {
                     return Answer::No;
                 }
-                let fields: Vec<Ty> = def
+                if seen.contains(ty) {
+                    return Answer::Yes(Source::Builtin);
+                }
+                if seen.len() > 64 {
+                    return Answer::No;
+                }
+                let mut held: Vec<Ty> = def
                     .variants
                     .iter()
                     .flat_map(|v| &v.fields)
                     .map(|f| f.ty.subst(args))
                     .collect();
-                all(self, fields)
+                held.extend(args.iter().cloned());
+                seen.push(ty.clone());
+                let found = all(self, held, seen);
+                seen.pop();
+                found
             }
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => {
-                all(self, vec![(**t).clone()])
+                all(self, vec![(**t).clone()], seen)
             }
             Ty::Refined(..) => {
                 let base = self.tree.base(ty);
-                all(self, vec![base])
+                all(self, vec![base], seen)
             }
-            Ty::Tuple(ts) | Ty::Errors(ts) => all(self, ts.to_vec()),
-            Ty::Closure(c) => all(self, c.captures.to_vec()),
-            Ty::Anon(a) => all(self, a.captures().to_vec()),
+            Ty::Tuple(ts) | Ty::Errors(ts) => all(self, ts.to_vec(), seen),
+            // What it captures: a borrow of each place it borrows, which is not `Owned`, and
+            // each value it moves in. Its captures are not known while its body is checked,
+            // and none are listed: what it is asked then is asked again once they are
+            // (`Checker::finish_closures`).
+            Ty::Closure(c) => all(self, c.captures.to_vec(), seen),
+            Ty::Anon(a) => all(self, a.captures().to_vec(), seen),
             Ty::Dyn(d, _) => {
                 if with_supertraits(self.tree, ty, d)
                     .iter()
@@ -1210,28 +1231,32 @@ impl<'a> Solver<'a> {
     /// what generic code may do with one is found from its body.
     pub fn is_linear(&mut self, ty: &Ty) -> bool {
         let ty = self.deep(ty);
-        self.is_linear_inner(&ty, 0)
+        self.is_linear_inner(&ty, &mut Vec::new())
     }
 
-    fn is_linear_inner(&mut self, ty: &Ty, depth: u32) -> bool {
-        if depth > 16 {
-            return false;
+    /// `within` is the types being asked, outermost first: a type met again holds a linear
+    /// value only if what is asked of it already finds one, and one nested past any type
+    /// written is taken to.
+    fn is_linear_inner(&mut self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
+        if within.len() > 64 {
+            return true;
         }
         match ty {
-            Ty::Array(t, _) | Ty::Quantity(t, _) => self.is_linear_inner(t, depth + 1),
+            Ty::Array(t, _) | Ty::Quantity(t, _) => self.is_linear_inner(t, within),
             Ty::Refined(..) => {
                 let base = self.tree.base(ty);
-                self.is_linear_inner(&base, depth + 1)
+                self.is_linear_inner(&base, within)
             }
-            Ty::Errors(ts) | Ty::Tuple(ts) => ts.iter().any(|t| self.is_linear_inner(t, depth + 1)),
-            Ty::Closure(c) => c
-                .captures
-                .iter()
-                .any(|t| self.is_linear_inner(t, depth + 1)),
+            Ty::Errors(ts) | Ty::Tuple(ts) => ts.iter().any(|t| self.is_linear_inner(t, within)),
+            Ty::Closure(c) => (c.captures.iter()).any(|t| self.is_linear_inner(t, within)),
+            Ty::Anon(a) => (a.captures().iter()).any(|t| self.is_linear_inner(t, within)),
             Ty::Adt(a, _, args) => {
                 let def = &self.tree.adts[*a as usize];
                 if def.linear {
                     return true;
+                }
+                if within.contains(ty) {
+                    return false;
                 }
                 let fields: Vec<Ty> = def
                     .variants
@@ -1239,7 +1264,10 @@ impl<'a> Solver<'a> {
                     .flat_map(|v| &v.fields)
                     .map(|f| f.ty.subst(args))
                     .collect();
-                fields.iter().any(|t| self.is_linear_inner(t, depth + 1))
+                within.push(ty.clone());
+                let found = fields.iter().any(|t| self.is_linear_inner(t, within));
+                within.pop();
+                found
             }
             _ => false,
         }

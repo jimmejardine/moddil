@@ -77,7 +77,7 @@ and a code never changes meaning.
 | E0305 | Conflicting borrows | [borrow.rules.1](borrows.md) |
 | E0306 | Assignment to or move of a borrowed value | [borrow.rules.1](borrows.md), [borrow.guard.1](borrows.md) |
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
-| E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [alloc.view.1](alloc.md) |
+| E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
 | E0309 | A borrow, closure or view stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
 | E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given allocated, returned in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
 | E0311 | A type that cannot be `Copy` | [own.copy.derive.1](ownership.md) |
@@ -162,7 +162,7 @@ and a code never changes meaning.
 | E1012 | A tagged literal whose fields cannot be: the names are not distinct field names, or a type is not one a field can have | [comptime.tag.fields.2](comptime.md) |
 | E1013 | An attribute on a type, a field or a variant that no derive of the type reads, a key its derive does not declare or declares for something else (`on field`), a key twice, a value that is not a literal or not of the type the key is declared with, a path that names no function or no const, or gives type arguments it does not take, a function or a const of another signature or type than the key declares, or one a template refuses | [comptime.derive.reads.1](comptime.md), [comptime.derive.reads.2](comptime.md), [comptime.derive.reads.3](comptime.md), [comptime.derive.reads.4](comptime.md), [comptime.derive.reads.5](comptime.md), [comptime.derive.reads.6](comptime.md), [comptime.template.field.4](comptime.md) |
 | E1101 | A literal its refined type's predicate does not hold for | [refine.lit.1](refinements.md) |
-| E1102 | A contract or an invariant that is not pure | [contract.2](contracts.md), [contract.invariant.1](contracts.md) |
+| E1102 | A contract or an invariant that is not pure, or a refinement's predicate that is not a matter of the value alone | [contract.2](contracts.md), [contract.invariant.1](contracts.md), [refine.pure.1](refinements.md) |
 | E1103 | `old(e)` of a value that is not `Copy`, or with other than one value | [contract.old.1](contracts.md) |
 | E1104 | A check that cannot pass, so that it traps whenever it runs: a call that breaks a `requires`, an index or a part out of bounds, a division by zero, an overflow, a struct's invariant | [contract.certain.1](contracts.md), [trap.certain.1](traps.md) |
 | E1105 | A refinement whose base holds what can change with no `&mut` borrow of the value: a cell, a `Weak`, a channel's end, a raw pointer, a `dyn` value or a closure | [refine.shared.1](refinements.md) |

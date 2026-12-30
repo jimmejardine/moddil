@@ -52,6 +52,14 @@ compiled code keeps even if nothing reads the value after it: how a secret is wi
 the one way to change a value behind a shared borrow: `UnsafeCell::new(v)`, `c.get()`, a `*mut T`
 to its value even through `&c`, and `c.into_inner()`.
 
+**core.cell.2** What a cell holds holds no borrow: `UnsafeCell<T>` needs `T` to be the prelude's
+`Owned` (**alloc.owned.1**, E0402), and so does each type written over it (`moddil/sync`'s
+`Mutex<T>`, `RwLock<T>` and `AtomicRc<T>`, and generic code that makes one of a type parameter).
+A borrow put in a cell through a shared borrow of it (`*m.lock() = Some(&v)`) is one nothing
+follows: any holder of a shared borrow of the cell, or of an `Rc` that shares it, could take it
+out once `v` is gone, or use a `&mut` kept there while its value is used elsewhere. A cell shares
+what it owns: an `Rc<Mutex<Vec<String>>>`, not a `Mutex<&mut Vec<String>>`.
+
 **core.atomic.1** The `core` mod's `atomic` module ([source](core/atomic.moddil)) holds the atomic
 operations on a value behind a raw pointer, each with an `Ordering` (`Relaxed`, `Acquire`,
 `Release`, `AcqRel`, `SeqCst`; it is `Copy`): `load`, `store`, `swap`, `compare_exchange` (`Ok` with
