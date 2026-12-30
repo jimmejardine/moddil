@@ -1,0 +1,30 @@
+// covers: expr.call.rest.1
+
+#[rest(fields)]
+fn said(what: &str, fields: Vec<(&str, Field)>) -> int {
+    fields.len()
+}
+
+#[rest(missing)]  //~ E0215
+fn none(what: &str) -> int {
+    0
+}
+
+#[rest(what)]  //~ E0215
+fn not_last(what: Vec<(&str, int)>, n: int) -> int {
+    n
+}
+
+#[rest(n)]  //~ E0215
+fn not_a_list(n: int) -> int {
+    n
+}
+
+struct Other {}
+
+fn calls() {
+    said("a", id: 1, id: 2);               //~ E0215
+    said("a", id: Other {});               //~ E0201
+    said("a", fields: Vec::new(), id: 1);  //~ E0215
+    said("a", id: 1, "b");                 //~ E0215
+}

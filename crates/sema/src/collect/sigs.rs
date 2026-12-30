@@ -161,6 +161,25 @@ impl Collector<'_> {
                 "a `#[selectable]` function is one that waits: it needs `suspend`",
             ));
         }
+        // `#[rest(p)]` (`expr.call.rest.1`): `p` is the last parameter, a `Vec<(&str, T)>`.
+        let rest = attrs.rest.as_ref().and_then(|(p, at)| {
+            let k = params
+                .iter()
+                .position(|q| q.name.as_deref() == Some(p.as_str()))
+                .filter(|&k| k + 1 == params.len())
+                .filter(|&k| crate::items::rest_elem(&params[k].ty).is_some());
+            if k.is_none() {
+                ds.push(Diagnostic::error(
+                    Code::E0215,
+                    *at,
+                    format!(
+                        "`#[rest({p})]` names the function's last parameter, a \
+                         `Vec<(&str, T)>`: it has no such `{p}`"
+                    ),
+                ));
+            }
+            k.map(|k| k as u32)
+        });
         effect_names(&effects.effects, &mut names, &mut ds);
         self.reporter.report(src, origin, ds);
         FnSig {
@@ -191,6 +210,7 @@ impl Collector<'_> {
             opaque: ret.opaque,
             opaque_fn: ret.opaque_fn,
             selectable: attrs.selectable_at.is_some(),
+            rest,
             select_fns: None,
             select_part: None,
             kernel: attrs.kernel_at.is_some(),
@@ -647,6 +667,8 @@ struct FnAttrs {
     bounded: bool,
     /// `#[tag]` (`comptime.tag.1`).
     tag: bool,
+    /// `#[rest(p)]`'s `p`, and where the attribute is (`expr.call.rest.1`).
+    rest: Option<(String, TextRange)>,
     /// Each `#[around(w)]` (`attr.around.1`).
     around: Vec<TextRange>,
     /// `#[intrinsic]`, in the prelude only.
@@ -683,6 +705,16 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
             a.bounded = true;
         } else if path == ["tag"] && input.is_none() {
             a.tag = true;
+        } else if path == ["rest"]
+            && let Some(input) = &input
+        {
+            let name = input.text();
+            let name = name
+                .trim()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .trim();
+            a.rest = Some((name.to_string(), at));
         } else if path == ["selectable"] && input.is_none() {
             a.selectable_at = Some(at);
         } else if path == ["kernel"] && input.is_none() {

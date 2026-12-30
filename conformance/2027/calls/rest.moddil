@@ -1,0 +1,66 @@
+// covers: expr.call.rest.1, attr.rest.1
+
+#[rest(fields)]
+fn said(what: &str, times: int = 1, fields: Vec<(&str, Field)>) -> String {
+    let mut out = fmt"{what}x{times}";
+    for f in &fields {
+        out.push_str(fmt" {f.0}={f.1:?}".as_str());
+    }
+    out
+}
+
+#[rest(more)]
+fn sum(base: int, more: Vec<(&str, int)>) -> int {
+    let mut t = base;
+    for m in &more {
+        t += m.1;
+    }
+    t
+}
+
+struct Counter {
+    n: int,
+}
+
+impl Counter {
+    #[rest(by)]
+    fn add(&mut self, by: Vec<(&str, int)>) -> int {
+        for b in &by {
+            self.n += b.1;
+        }
+        self.n
+    }
+}
+
+fn next(n: &mut int) -> int {
+    *n += 1;
+    *n
+}
+
+test "the named arguments no parameter has the name of are the rest parameter's, in order" {
+    let rid = 7;
+    let who = "ann".to_string();
+    said("a", id: rid, user: who, ok: true, at: 1.5, lit: "x", given: Field::Int(3))  // => "ax1 id=Field::Int(7) user=Field::Text(\"ann\") ok=Field::Bool(true) at=Field::Float(1.5) lit=Field::Text(\"x\") given=Field::Int(3)"
+}
+
+test "a parameter's name is the parameter's, among them" {
+    said("a", n: 5, times: 2, m: 6)  // => "ax2 n=Field::Int(5) m=Field::Int(6)"
+}
+
+test "with none it is empty, and it may be given whole by its name" {
+    said("b")  // => "bx1"
+    ;
+    said("c", fields: [("k", Field::Int(1))])  // => "cx1 k=Field::Int(1)"
+}
+
+test "a value of the parameter's own type is passed as it is, and a method has one too" {
+    sum(1, a: 2, b: 3)  // => 6
+    ;
+    let mut c = Counter { n: 1 };
+    c.add(a: 2, b: 4)  // => 7
+}
+
+test "the arguments are evaluated once, in the order written" {
+    let mut n = 0;
+    sum(next(&mut n) * 100, a: next(&mut n) * 10, b: next(&mut n))  // => 123
+}

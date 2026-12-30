@@ -50,7 +50,7 @@ pub use check::contracts::{Contract, contracts};
 pub use check::units::ParseAs;
 pub use check::{
     ArgSlot, Callee, Capture, CaptureMode, Effects, Evidence, FnEffects, Inference, Propagated,
-    effects, infer, tuple_positions,
+    RestArgs, effects, infer, tuple_positions,
 };
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{

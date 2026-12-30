@@ -250,6 +250,51 @@ fn __event_text(args: &mut Vec<Field>, v: String) {
     args.push(Field::Text(v));
 }
 
+// What a value is made a `T` by where a `T` is wanted and a call may convert
+// (`expr.call.rest.1`): a named argument a `#[rest]` parameter takes.
+trait Into<T> {
+    fn into(self) -> T;
+}
+
+impl Into<Field> for int {
+    fn into(self) -> Field {
+        Field::Int(self)
+    }
+}
+
+impl Into<Field> for f64 {
+    fn into(self) -> Field {
+        Field::Float(self)
+    }
+}
+
+impl Into<Field> for bool {
+    fn into(self) -> Field {
+        Field::Bool(self)
+    }
+}
+
+impl Into<Field> for String {
+    fn into(self) -> Field {
+        Field::Text(self)
+    }
+}
+
+impl Into<Field> for &str {
+    fn into(self) -> Field {
+        Field::Text(self.to_string())
+    }
+}
+
+// The list a `#[rest]` parameter is passed, as a call makes it (`expr.call.rest.1`).
+fn __rest_new<T>() -> Vec<(&str, T)> {
+    Vec::new()
+}
+
+fn __rest_push<T>(list: &mut Vec<(&str, T)>, name: &str, value: T) {
+    list.push((name, value));
+}
+
 // A value a log event, a span or a measurement carries by name (`obs.field.1`): one of four
 // types, so what takes it can keep the type.
 #[derive(Debug, Clone, PartialEq)]
@@ -295,28 +340,32 @@ fn __logger_top() -> Option<&dyn Logger>;
 // Each takes the event's text and, by name, the fields it carries (`obs.field.1`):
 // `log.info(fmt"filled", fields: [("venue", Field::Text(v))])`.
 impl Log {
-    fn debug(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn debug(&self, msg: String, fields: Vec<(&str, Field)>) {
         match __logger_top() {
             Some(l) => l.event_with(__span_now(), LogLevel::Debug, msg.as_str(), fields.as_slice()),
             None    => self.stderr_debug(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn info(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn info(&self, msg: String, fields: Vec<(&str, Field)>) {
         match __logger_top() {
             Some(l) => l.event_with(__span_now(), LogLevel::Info, msg.as_str(), fields.as_slice()),
             None    => self.stderr_info(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn warn(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn warn(&self, msg: String, fields: Vec<(&str, Field)>) {
         match __logger_top() {
             Some(l) => l.event_with(__span_now(), LogLevel::Warn, msg.as_str(), fields.as_slice()),
             None    => self.stderr_warn(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn error(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn error(&self, msg: String, fields: Vec<(&str, Field)>) {
         match __logger_top() {
             Some(l) => l.event_with(__span_now(), LogLevel::Error, msg.as_str(), fields.as_slice()),
             None    => self.stderr_error(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
@@ -432,9 +481,11 @@ fn __span_begin(name: &str, fields: &[(&str, Field)]) -> __SpanEnd {
 
 // `body()`, as a span named `name` (`obs.span.1`): the span begins before the body runs and
 // ends when the body is left, however it is. It needs no effect, and changes nothing `body`
-// computes.
-fn span<F: FnOnce() -> R, R>(name: &str, body: F) -> R with fail(F::Fails) {
-    let mut end = __span_begin(name, &[]);
+// computes. The named arguments after the body are the fields the span carries
+// (`obs.field.1`): `span("request", || serve(), id: rid)`.
+#[rest(fields)]
+fn span<F: FnOnce() -> R, R>(name: &str, body: F, fields: Vec<(&str, Field)>) -> R with fail(F::Fails) {
+    let mut end = __span_begin(name, fields.as_slice());
     match try { body()? } {
         Ok(v)  => v,
         Err(e) => {
@@ -514,19 +565,22 @@ fn __meter_top() -> Option<&dyn Meter>;
 struct Metric;
 
 impl Metric {
-    fn count(&self, name: &str, by: int = 1, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn count(&self, name: &str, by: int = 1, fields: Vec<(&str, Field)>) {
         if let Some(m) = __meter_top() {
             m.count(name, by, fields.as_slice());
         }
     }
 
-    fn gauge(&self, name: &str, value: f64, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn gauge(&self, name: &str, value: f64, fields: Vec<(&str, Field)>) {
         if let Some(m) = __meter_top() {
             m.gauge(name, value, fields.as_slice());
         }
     }
 
-    fn observe(&self, name: &str, value: f64, fields: Vec<(&str, Field)> = Vec::new()) {
+    #[rest(fields)]
+    fn observe(&self, name: &str, value: f64, fields: Vec<(&str, Field)>) {
         if let Some(m) = __meter_top() {
             m.observe(name, value, fields.as_slice());
         }

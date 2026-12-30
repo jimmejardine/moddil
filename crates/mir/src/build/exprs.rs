@@ -1097,6 +1097,48 @@ impl Builder<'_> {
         self.call(e, dest, ops);
     }
 
+    /// The named arguments call `e` gives its function's `#[rest]` parameter
+    /// (`expr.call.rest.1`), as the `Vec<(&str, T)>` it is passed: each, taken from `taken`
+    /// (the call's arguments, already evaluated in the order written), with its name, made a
+    /// `T` by its `Into::into` if it is not one.
+    fn rest_list(&mut self, e: ExprId, taken: &mut [Option<Operand>], range: TextRange) -> Local {
+        let given = self.types.rest_args(e).expect("a checked call").clone();
+        let list = self.temp(given.ty.clone());
+        let new = Callee::Fn {
+            func: self.prelude_fn("__rest_new"),
+            args: vec![given.elem.clone()],
+        };
+        self.call_into(None, new, Place::local(list), Vec::new(), range);
+        for (name, i, convert) in given.args {
+            let mut value = taken[i].take().expect("an argument passed once");
+            if let Some(into) = convert {
+                let made = self.temp(given.elem.clone());
+                self.call_into(None, into, Place::local(made), vec![value], range);
+                value = Operand::Move(Place::local(made));
+            }
+            let out = self.temp(Ty::reference(true, given.ty.clone()));
+            self.cfg.assign(out, Rvalue::Ref(true, Place::local(list)));
+            let name = self.cfg.str_const(&name);
+            let done = self.temp(Ty::Unit);
+            let push = Callee::Fn {
+                func: self.prelude_fn("__rest_push"),
+                args: vec![given.elem.clone()],
+            };
+            self.call_into(
+                None,
+                push,
+                Place::local(done),
+                vec![
+                    Operand::Move(Place::local(out)),
+                    Operand::Const(name),
+                    value,
+                ],
+                range,
+            );
+        }
+        list
+    }
+
     /// Calls what `e` (a call, method call or operator) runs, with `args`, into `dest`.
     pub(super) fn call(&mut self, e: ExprId, dest: Local, mut args: Vec<Operand>) {
         let callee = self.types.callee(e).expect("a checked call").clone();
@@ -1124,6 +1166,10 @@ impl Builder<'_> {
                         };
                         self.call_into(None, callee, Place::local(t), Vec::new(), range);
                         args.push(Operand::Move(Place::local(t)));
+                    }
+                    moddil_sema::ArgSlot::Rest => {
+                        let list = self.rest_list(e, &mut taken, range);
+                        args.push(Operand::Move(Place::local(list)));
                     }
                 }
             }
@@ -1509,14 +1555,17 @@ impl Builder<'_> {
         // The message first, as written, and the fields after it if they are given: by name
         // or not, they are the second parameter.
         let pieces = match args.first().map(|a| &self.hir.exprs[*a].kind) {
-            Some(ExprKind::Fmt(pieces)) if args.len() <= 2 => pieces.clone(),
+            Some(ExprKind::Fmt(pieces)) => pieces.clone(),
             _ => return self.method_call(dest, e, receiver, args),
         };
-        if let Some(order) = self.types.arg_order(e)
-            && order.first() != Some(&moddil_sema::ArgSlot::Arg(0))
-        {
-            return self.method_call(dest, e, receiver, args);
-        }
+        // What the fields are: an argument, or the named ones the parameter takes
+        // (`expr.call.rest.1`), which may be none.
+        let order = self.types.arg_order(e).map(<[_]>::to_vec);
+        let fields = match order.as_deref() {
+            None if args.len() == 2 => moddil_sema::ArgSlot::Arg(1),
+            Some([moddil_sema::ArgSlot::Arg(0), fields]) => *fields,
+            _ => return self.method_call(dest, e, receiver, args),
+        };
         let template = crate::events::template(&pieces);
         let made = self.prelude_fn("__event_args");
         let values_ty = self.items.fns[made as usize].ret.clone();
@@ -1566,11 +1615,22 @@ impl Builder<'_> {
             Operand::Const(text),
             Operand::Move(Place::local(values)),
         ];
-        let to = if let Some(fields) = args.get(1) {
-            ops.push(self.operand(*fields, &[]));
-            "__log_event_with"
-        } else {
-            "__log_event"
+        // The arguments after the text, evaluated in the order written.
+        let mut taken: Vec<Option<Operand>> = vec![None];
+        taken.extend(self.operands(&args[1..]).into_iter().map(Some));
+        let to = match fields {
+            moddil_sema::ArgSlot::Arg(i) => {
+                ops.push(taken[i].take().expect("an argument passed once"));
+                "__log_event_with"
+            }
+            moddil_sema::ArgSlot::Rest
+                if self.types.rest_args(e).is_some_and(|r| !r.args.is_empty()) =>
+            {
+                let list = self.rest_list(e, &mut taken, range);
+                ops.push(Operand::Move(Place::local(list)));
+                "__log_event_with"
+            }
+            _ => "__log_event",
         };
         let to = self.prelude_fn(to);
         self.call_into(None, call(to), Place::local(dest), ops, range);

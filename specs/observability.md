@@ -41,7 +41,7 @@ Where they run:
 
 ```
 log.info(fmt"order {order.id} filled {qty} @ {price}")
-metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
+metric.count("orders.filled", venue: order.venue)
 ```
 
 - **Events have stable names:** the module path plus an optional `name:`, with typed
@@ -70,15 +70,15 @@ metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
   any block passed to a function is ([`closures.md`](closures.md): there are no trailing
   lambdas).
 - **Span fields carry request-scoped data** such as a request ID:
-  `span_with("request", &[("id", Field::Int(rid))], || { … })`. Every log line and trace inside
+  `span("request", || { … }, id: rid)`. Every log line and trace inside
   carries the span, and it never appears in a signature
   ([`effects-and-capabilities.md`: Context data](effects-and-capabilities.md#context-data)).
 - **Built so far**: a span's parent is the span its task is in, or the one the task was started
   in; a `Tracer` handler is told of each span's beginning and end, a scope's and a spawned
   task's among them (`mods/trace`); a logger is told the span of each event; a trap's report
   names the spans it happened in. Fields are typed values (`Field`), which a log event and a
-  measurement carry too, given as the argument named `fields`: any name as an argument of its
-  own (`span("request", id: rid)`) is not in the language.
+  measurement carry too, each given as a named argument of its own
+  (`span("request", || serve(), id: rid)`, `expr.call.rest.1`).
 - A tracer is told whether a span's body failed (`obs.span.6`), which `mods/trace` keeps and
   its exporter sends as the span's status.
 - `mods/trace`'s `otlp` writes the spans a `Collector` keeps and a `Registry`'s series as

@@ -446,7 +446,7 @@ impl Checker<'_> {
         }
         let named = args.iter().any(|a| self.body.labels.contains_key(a));
         let defaults = (offset..sig.params.len()).any(|k| self.items.default_of(func, k).is_some());
-        if named || defaults {
+        if named || defaults || sig.rest.is_some() {
             self.arranged_args(e, range, func, params, args, offset);
             return;
         }
@@ -906,6 +906,60 @@ impl Checker<'_> {
         Some((base, target))
     }
 
+    /// The named arguments `named` (each its name and its position in `args`) given to a
+    /// `#[rest]` parameter of type `ty`, a `Vec<(&str, T)>` (`expr.call.rest.1`): each is a
+    /// `T`, or a value of a type that is `Into<T>`, which the call converts.
+    fn rest_given(
+        &mut self,
+        ty: &Ty,
+        named: &[(String, usize)],
+        args: &[ExprId],
+    ) -> super::RestArgs {
+        let ty = self.norm(ty);
+        let elem = crate::items::rest_elem(&ty).map_or(Ty::Error, |t| self.norm(&t));
+        let into = self.op_trait(Lang::Into, "into");
+        let mut given = Vec::new();
+        for (name, i) in named {
+            let a = args[*i];
+            let found = self.infer(a);
+            let mut found = self.norm(&found);
+            // A number literal that is not to be a `T` is an `int` or an `f64`, as one is
+            // where nothing says its type.
+            if !matches!(elem, Ty::Int | Ty::Num(_))
+                && let Some(kind) = self.solver.table.lit_kind(&found)
+            {
+                let default = match kind {
+                    crate::Lit::Float => Ty::Num(crate::ty::Num::F64),
+                    _ => Ty::Int,
+                };
+                if self.coerce(&found, &default) {
+                    found = default;
+                }
+            }
+            let convert = into.as_ref().and_then(|(tr, m)| {
+                let tr = TraitRef {
+                    trait_: tr.trait_,
+                    name: tr.name.clone(),
+                    args: std::sync::Arc::from(vec![elem.clone()]),
+                };
+                (found != elem && matches!(self.solver.implements(&found, &tr), Answer::Yes(_)))
+                    .then(|| Callee::Trait {
+                        func: *m,
+                        args: vec![found.clone(), elem.clone()],
+                    })
+            });
+            if convert.is_none() && !self.coerce(&found, &elem) {
+                self.mismatch(a, &elem, &found);
+            }
+            given.push((name.clone(), *i, convert));
+        }
+        super::RestArgs {
+            ty,
+            elem,
+            args: given,
+        }
+    }
+
     /// The arguments of a call of `func` that names some, or leaves some out for their
     /// defaults (`expr.call.named.1`, `expr.call.default.1`): positional ones first, then named
     /// ones in any order, each matched with its parameter; `offset` parameters (a receiver) are
@@ -930,6 +984,12 @@ impl Checker<'_> {
         let mut next = 0;
         let mut extra = Vec::new();
         let mut misplaced = false;
+        // The `#[rest]` parameter, if it has one, and the named arguments it takes.
+        let rest = sig
+            .rest
+            .and_then(|k| (k as usize).checked_sub(offset))
+            .filter(|&k| k < params.len());
+        let mut rest_named: Vec<(String, usize)> = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match self.body.labels.get(&a).cloned() {
                 None => {
@@ -965,6 +1025,16 @@ impl Checker<'_> {
                             );
                             extra.push(a);
                         }
+                        None if rest.is_some_and(|k| slots[k].is_none()) => {
+                            if rest_named.iter().any(|(n, _)| *n == name) {
+                                self.report(
+                                    Code::E0215,
+                                    at,
+                                    format!("`{name}` is given more than once"),
+                                );
+                            }
+                            rest_named.push((name.clone(), i));
+                        }
                         None => {
                             self.report(
                                 Code::E0215,
@@ -999,6 +1069,14 @@ impl Checker<'_> {
                 Some(i) => {
                     self.check_arg(args[*i], &params[k]);
                     order.push(super::ArgSlot::Arg(*i));
+                }
+                None if rest == Some(k)
+                    && (!rest_named.is_empty()
+                        || self.items.default_of(func, k + offset).is_none()) =>
+                {
+                    let given = self.rest_given(&params[k], &rest_named, args);
+                    self.out.rest_args.insert(e, given);
+                    order.push(super::ArgSlot::Rest);
                 }
                 None => match self.items.default_of(func, k + offset) {
                     Some(d) => order.push(super::ArgSlot::Default(d)),

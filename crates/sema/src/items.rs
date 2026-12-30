@@ -426,6 +426,9 @@ pub struct FnSig {
     pub opaque_fn: Option<Ty>,
     /// Whether it is marked `#[selectable]`: a `select` arm may wait on it (`task.select.3`).
     pub selectable: bool,
+    /// For a function marked `#[rest(p)]` (`expr.call.rest.1`): the index of its parameter
+    /// `p`, a `Vec<(&str, T)>`, which takes the named arguments no parameter has the name of.
+    pub rest: Option<u32>,
     /// For a `#[selectable]` trait method, and each impl's: its two hidden parts, by index among
     /// the functions, which a `select` reaching it through a bound calls (`task.select.5`): the
     /// receiver it waits on, and the rest of its body with what was received.
@@ -573,6 +576,7 @@ impl FnSig {
             opaque: Vec::new(),
             opaque_fn: None,
             selectable: false,
+            rest: None,
             select_fns: None,
             select_part: None,
             kernel: false,
@@ -638,6 +642,22 @@ pub struct ParamSig {
     pub ty: Ty,
     /// Whether the pattern is more than a name or `_`, so the body destructures it.
     pub destructures: bool,
+}
+
+/// What each of the named arguments a `#[rest]` parameter of type `ty` takes is
+/// (`expr.call.rest.1`): `T`, if `ty` is `Vec<(&str, T)>`.
+#[must_use]
+pub(crate) fn rest_elem(ty: &Ty) -> Option<Ty> {
+    let Ty::Adt(_, name, args) = ty else {
+        return None;
+    };
+    let [Ty::Tuple(pair)] = &args[..] else {
+        return None;
+    };
+    match &pair[..] {
+        [Ty::Ref(false, s), t] if &**name == "Vec" && matches!(**s, Ty::Str) => Some(t.clone()),
+        _ => None,
+    }
 }
 
 /// A struct or an enum. A struct has exactly one variant, named like the struct.
@@ -1318,6 +1338,7 @@ lang! {
     Logger = "Logger",
     Tracer = "Tracer",
     Meter = "Meter",
+    Into = "Into",
     Error = "Error",
     Angle = "Angle",
     Rad = "rad",

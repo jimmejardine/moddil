@@ -54,6 +54,22 @@ pub enum ArgSlot {
     Arg(usize),
     /// The parameter's default: a call of this hidden const.
     Default(u32),
+    /// For a `#[rest]` parameter: the named arguments no parameter has the name of, which the
+    /// call's [`RestArgs`] lists (`expr.call.rest.1`).
+    Rest,
+}
+
+/// The named arguments a call gives its function's `#[rest]` parameter (`expr.call.rest.1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestArgs {
+    /// The parameter's type as the call has it, a `Vec<(&str, T)>`, and `T`.
+    pub ty: Ty,
+    /// `T`: what each argument is given as.
+    pub elem: Ty,
+    /// Each argument, in the order written: its name, its position among the call's
+    /// arguments (the receiver not counted), and, if it is not a `T`, the `Into<T>::into`
+    /// that makes it one.
+    pub args: Vec<(String, usize, Option<Callee>)>,
 }
 
 /// The function a call, method call or operator runs.
@@ -170,6 +186,7 @@ pub struct Inference {
     adjusts: HashMap<ExprId, Adjust>,
     propagated: HashMap<ExprId, Propagated>,
     arg_order: HashMap<ExprId, Vec<ArgSlot>>,
+    rest_args: HashMap<ExprId, RestArgs>,
     try_errors: HashMap<ExprId, Ty>,
     evidence: EvidenceMap,
     dyn_coercions: HashMap<ExprId, Ty>,
@@ -340,6 +357,11 @@ impl Inference {
     /// parameters (the receiver not counted), in order.
     pub fn arg_order(&self, e: ExprId) -> Option<&[ArgSlot]> {
         self.arg_order.get(&e).map(Vec::as_slice)
+    }
+
+    /// For a call that gives its function's `#[rest]` parameter named arguments: which.
+    pub fn rest_args(&self, e: ExprId) -> Option<&RestArgs> {
+        self.rest_args.get(&e)
     }
 
     /// For `e?` and `e ?! "…"`: what `e` is (a fallible call, a `Result` or an `Option`).

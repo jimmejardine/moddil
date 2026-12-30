@@ -72,8 +72,8 @@ it uses the one it keeps: a handler of an effect built inside another of the sam
 the one it replaces (a recorder, a fault injector).
 
 **obs.log.1** `log` is the prelude's write-only log: `log.debug(msg)`, `log.info(msg)`,
-`log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives) and, by name, the
-fields the event carries (**obs.field.1**), need no effect and
+`log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives) and, after it,
+the fields the event carries, each by its name (**obs.field.1**), need no effect and
 change nothing the program computes. With no logger installed (**obs.log.2**), each event goes to
 standard error with its level. A local or item called `log` shadows it.
 
@@ -107,8 +107,9 @@ every event.
 **obs.span.1** `span(name, body)` is `body()`, a closure with no parameters, run as a **span**
 named `name`: a part of the run that begins before the body runs and ends when the body is left,
 however it is (its end, a `return`, an error, an `escape`, a trap that unwinds it).
-`span_with(name, fields, body)` has it carry `fields`, a slice of `(&str, Field)` pairs: each a
-name and a value (**obs.field.1**), as a request's number. Both have the body's value, fail as it does, need no
+The named arguments after the body are the fields the span carries (**obs.field.1**), as a
+request's number: `span("request", || serve(), id: rid)`. `span_with(name, fields, body)` is a
+span given them as a slice of `(&str, Field)` pairs. Both have the body's value, fail as it does, need no
 effect of their own, and change nothing the body computes. A span has a number, its own in the
 run; the span it began in is its **parent**: the innermost one its task is in, and for a task in
 none, the one its starter was in when it started it. So spans follow the tasks: a task's spans
@@ -147,9 +148,12 @@ fail, nor did one left by a `return` or an `escape`; a scope's and a task's span
 
 **obs.field.1** A log event, a span and a measurement carry **fields**: each a name and a
 `Field`, which is `Int(int)`, `Float(f64)`, `Bool(bool)` or `Text(String)`, so what takes it has
-its type. A field is shown as its value is. The log's four calls and the three of `metric` take
-them as the argument named `fields`, a `Vec<(&str, Field)>` that is empty when left out:
-`log.info(fmt"filled", fields: [("venue", Field::Text(v)), ("qty", Field::Int(n))])`. A logger is
+its type. A field is shown as its value is. The log's four calls, the three of `metric` and
+`span` take them as named arguments of any name (**expr.call.rest.1**), each a `Field` or an
+`int`, an `f64`, a `bool`, a `String` or a `&str`, which is made one (`Into<Field>`):
+`log.info(fmt"filled", venue: v, qty: n)`, `metric.count("orders", venue: v)`,
+`span("request", || serve(), id: rid)`. Each may be given them whole instead, as its argument
+named `fields`, a `Vec<(&str, Field)>`. A logger is
 given an event's fields by `Logger::event_with(span, level, text, fields)`; unless a logger
 defines it, it is `event_in` (**obs.span.3**) of the text with each field after it as
 ` name=value`, which is also what goes to standard error with no logger installed.

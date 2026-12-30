@@ -1,4 +1,4 @@
-// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.span.6, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1
+// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.span.6, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1, expr.call.rest.1
 
 use core::cell::UnsafeCell;
 
@@ -414,4 +414,23 @@ test "a tracer is told whether a span's body failed" {
         traced("call", &[], || refused(1) ?! "one is not refused");
     }
     text  // => "try! outer! try! handles try call "
+}
+
+test "a span, an event and a measurement take their fields as named arguments" {
+    let (mut text, mut spans) = (String::new(), String::new());
+    let noted = Noted { text: &mut text };
+    let told = Told { text: &mut spans };
+    let (rid, venue) = (7, "x".to_string());
+    with Tracer = &told {
+        span("request", || 1, id: rid, fast: true);
+    }
+    with Logger = &noted {
+        log.info(fmt"filled", venue: venue.clone(), qty: 3);
+    }
+    with Meter = &noted {
+        metric.count("orders", venue: "x");
+        metric.count("orders", by: 2, venue: venue);
+        metric.gauge("depth", 1.5, book: 1);
+    }
+    (spans, text)  // => ("+request[id=7][fast=true] -request ", "log filled venue:text=x qty:int=3; count orders 1 venue:text=x; count orders 2 venue:text=x; gauge depth 1.5 book:int=1; ")
 }

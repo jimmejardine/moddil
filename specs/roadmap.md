@@ -521,9 +521,9 @@ needs one yet: build it when one does.
 [`observability.md`](observability.md)). Spans (a scope's and a task's too), typed fields,
 `metric`, the trace a call carries over HTTP and an exporter (`trace::otlp`) are built
 (`obs.span.1` to `obs.trace.1`). Left:
-- fields as arguments of any name (`span("request", id: rid)`, `metric.count("n", venue: v)`),
-  which needs a decision first: a parameter that takes the named arguments no other does; they
-  are the one argument `fields` today;
+- a `#[rest]` parameter (`expr.call.rest.1`) on a trait's method, so a handler's own
+  operations take fields by name, and `traced` and `span_in` taking theirs so (their body
+  comes last today);
 - interned events, further
   ([Compile-time interned events](observability.md#compile-time-interned-events); `obs.log.3`
   has the number, the template and the typed values): a name of an event's own (`name:`), so

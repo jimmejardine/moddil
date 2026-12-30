@@ -77,6 +77,9 @@ derived code. Where it was called is the call itself, not what is written around
 of `&v[i]` or of a `fmt"… {v[i]} …"`, the `s[a..b]` of `&s[a..b]`, on the line and at the column
 it starts. The attribute takes no arguments.
 
+**attr.rest.1** `#[rest(p)]` before a function has its last parameter `p` take the call's named
+arguments that are no parameter's (**expr.call.rest.1**).
+
 **attr.bounded.1** `#[bounded]` before a function says its loops are short: a runtime that runs
 tasks in parallel does not preempt them, as it may other loops at their back-edges, so a hot
 path pays no check ([`specs/runtime.md`](../../specs/runtime.md)). What the function does is
