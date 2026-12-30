@@ -1,0 +1,39 @@
+// covers: task.channel.4
+
+// What a channel carries holds no borrow: it keeps a value past the call that sent it.
+
+/// A view: it holds a borrow.
+view Window {
+    of: &int,
+}
+
+fn pipe<T: Owned>() -> (Sender<T>, Receiver<T>) {
+    channel::<T>(1)
+}
+
+fn open<T>() -> (Sender<T>, Receiver<T>) {
+    channel::<T>(1)  //~ E0402
+}
+
+// A borrow sent by a function that has returned would be received once its local is gone.
+fn sends(tx: &Sender<&mut int>) with suspend {
+    let mut z = 1;
+    try {
+        tx.send(&mut z)?;
+    } catch {
+        Closed => {}
+    }
+}
+
+fn main() with suspend {
+    let (tx, rx) = channel::<&mut int>(2);  //~ E0402
+    sends(&tx);
+    let n = 3;
+    let (a, b) = channel::<&int>(1);                  //~ E0402
+    let (c, d) = channel::<Window>(1);                //~ E0402
+    let (e, f) = channel::<Option<&mut int>>(1);      //~ E0402
+    let (g, h) = channel::<Box<dyn Fn() -> int>>(1);  //~ E0402
+    let (i, j) = pipe::<&int>();                      //~ E0402
+    let (k, l) = pipe::<Vec<String>>();
+    let (m, o) = channel::<(int, String)>(1);
+}

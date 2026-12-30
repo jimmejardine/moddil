@@ -8,7 +8,7 @@
 //! where one task runs at a time (`task.sched.1`).
 
 use core::cell::UnsafeCell;
-use net::{Conn, Listener, Net, NetError, Port, Roots};
+use net::{Conn, Keep, Listener, Net, NetError, Port, Roots};
 use rand::{Rand, Seeded, seeded};
 use time::{Timestamp, Virtual};
 
@@ -164,10 +164,8 @@ impl Net for Endpoint {
         let all = self.net.listening.get();
         let (mut mine, mut theirs) = Conn::pair();
         // Cut later, each end loses what it writes.
-        let (cut, a, b) = (self.net.cut.share(), self.addr.clone(), addr.to_string());
-        mine.lose(Box::new(|| !is_cut(&cut, &a, &b)));
-        let (cut, a, b) = (self.net.cut.share(), self.addr.clone(), addr.to_string());
-        theirs.lose(Box::new(|| !is_cut(&cut, &a, &b)));
+        mine.lose(Box::new(Uncut { cut: self.net.cut.share(), a: self.addr.clone(), b: addr.to_string() }));
+        theirs.lose(Box::new(Uncut { cut: self.net.cut.share(), a: self.addr.clone(), b: addr.to_string() }));
         let to = unsafe("one task runs at a time, and nothing else borrows the listeners") {
             let mut found = None;
             for (a, p, ids, conns) in &*all {
@@ -193,6 +191,32 @@ impl Net for Endpoint {
     }
 }
 
+/// Keeps what a connection between `a` and `b` writes while the network is not cut between
+/// them.
+struct Uncut {
+    cut: Rc<UnsafeCell<Vec<(String, String)>>>,
+    a: String,
+    b: String,
+}
+
+impl Keep for Uncut {
+    fn keep(&self) -> bool {
+        !is_cut(&self.cut, &self.a, &self.b)
+    }
+}
+
+/// Keeps a connection's writes but `per_mille` in a thousand, as its seeded source draws.
+struct Share {
+    rng: Seeded,
+    per_mille: int,
+}
+
+impl Keep for Share {
+    fn keep(&self) -> bool {
+        self.rng.below(1000) >= self.per_mille
+    }
+}
+
 /// A network that loses a share of the messages its connections send.
 pub struct Lossy<N> {
     per_mille: int,
@@ -213,9 +237,7 @@ impl<N: Net> Net for Lossy<N> {
             *p
         };
         // Each connection loses its own seeded share, so a run replays exactly.
-        let rng = seeded(n * 7919 + self.per_mille);
-        let per_mille = self.per_mille;
-        conn.lose(Box::new(|| rng.below(1000) >= per_mille));
+        conn.lose(Box::new(Share { rng: seeded(n * 7919 + self.per_mille), per_mille: self.per_mille }));
         conn
     }
 

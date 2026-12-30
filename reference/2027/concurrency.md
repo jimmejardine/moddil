@@ -103,6 +103,15 @@ prelude's `Closed`, and the values left in the channel are dropped, their destru
 **task.channel.3** The ends of a channel are values like any other: a task borrows them, or has
 them moved into its closure (`let tx = tx;`), so that the channel closes when the task ends.
 
+**task.channel.4** What a channel carries holds no borrow: `channel::<T>` needs `T` to be the
+prelude's `Owned` (**alloc.owned.1**, E0402), and so does generic code that makes one of a type
+parameter (`fn pipe<T: Owned>() -> (Sender<T>, Receiver<T>)`). A channel keeps a value past the
+call that sent it, for whoever holds the other end, which may be another task or a longer-lived
+function: a borrow sent through one (`tx.send(&mut x)`) could be received and used once `x` is
+gone, or while `x` is used. So a struct sent between tasks holds a closure as a `dyn` value of a
+trait with `Owned` as a supertrait, not as a `Box<dyn Fn()>`, which may borrow a handler
+(**expr.closure.stored.1**).
+
 **task.timer.1** A run's time is **virtual**: it starts at zero and moves only when every task
 waits, straight to the earliest timer, which fires then. `Duration` is a length of time
 (`Duration::seconds(n)`, `Duration::millis(n)`, `d.nanos()`); `timer(d)` is a `Receiver<()>`

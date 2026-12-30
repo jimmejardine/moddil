@@ -203,9 +203,16 @@ struct Receiver<T> {
 }
 
 // A channel holding up to `capacity` values; with capacity 0, a `send` waits until its value is
-// received.
+// received. What it carries holds no borrow (`task.channel.4`): the channel keeps a value past
+// the call that sent it, for whoever holds the other end.
+fn channel<T: Owned>(capacity: int) -> (Sender<T>, Receiver<T>) {
+    __channel(capacity)
+}
+
+// The channel itself, of any type: the prelude's own carry what their callers gave them to
+// give back (`parallel_map`'s results), and are gone before the call returns.
 #[intrinsic]
-fn channel<T>(capacity: int) -> (Sender<T>, Receiver<T>);
+fn __channel<T>(capacity: int) -> (Sender<T>, Receiver<T>);
 
 // Tells the scheduler the running task holds an end of channel `id`, a sender (`sends`) or the
 // receiver, or is `lent` it: what a deadlock's report follows from a task waiting on the channel
@@ -458,7 +465,7 @@ impl<T> [T] {
             out
         } else {
             let next = __indices(n);
-            let (done, results) = channel::<(int, U)>(n);
+            let (done, results) = __channel::<(int, U)>(n);
             scope(|s| {
                 let mut started = 0;
                 while started < n && started < limit {
@@ -530,7 +537,7 @@ impl<T> [T] {
     {
         let n = self.len();
         let next = __indices(n);
-        let (failed, failures) = channel::<(int, E)>(n);
+        let (failed, failures) = __channel::<(int, E)>(n);
         scope(|s| {
             let mut started = 0;
             while started < n && (limit == 0 || started < limit) {

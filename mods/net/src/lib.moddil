@@ -127,7 +127,26 @@ pub enum Link {
 pub struct Conn {
     link: Link,
     /// For a connection that loses what it sends: whether to send the next write.
-    keep: Option<Box<dyn Fn() -> bool>>,
+    keep: Option<Box<dyn Keep>>,
+}
+
+/// What says whether a connection that loses what it sends sends its next write. It holds no
+/// borrow, as a connection does not: one is sent between tasks.
+pub trait Keep: Owned {
+    /// Whether to send the next write.
+    fn keep(&self) -> bool;
+}
+
+/// Sends a write only if both say to.
+struct Both {
+    first: Box<dyn Keep>,
+    second: Box<dyn Keep>,
+}
+
+impl Keep for Both {
+    fn keep(&self) -> bool {
+        self.first.keep() && self.second.keep()
+    }
 }
 
 impl Conn {
@@ -145,10 +164,10 @@ impl Conn {
 
     /// From now on, sends only the writes `keep` says to; the rest are lost. With a `keep`
     /// already, a write is sent only if both say to.
-    pub fn lose(&mut self, keep: Box<dyn Fn() -> bool>) {
+    pub fn lose(&mut self, keep: Box<dyn Keep>) {
         match replace(&mut self.keep, None) {
             Some(first) => {
-                let both: Box<dyn Fn() -> bool> = Box::new(|| (*first)() && (*keep)());
+                let both: Box<dyn Keep> = Box::new(Both { first, second: keep });
                 self.keep = Some(both);
             }
             None => self.keep = Some(keep),
@@ -161,7 +180,7 @@ impl Stream for Conn {
     /// Sends `bytes`, unless the connection loses them.
     fn write(&self, bytes: &[u8]) with suspend, fail(NetError) {
         let lost = match &self.keep {
-            Some(keep) => !(**keep)(),
+            Some(keep) => !keep.keep(),
             None       => false,
         };
         if lost {

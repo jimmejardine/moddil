@@ -195,7 +195,7 @@ ops! {
         Spawn = "spawn" in "Scope",
         Stop = "stop" in "Scope",
         Join = "join" in "Task",
-        Channel = "channel",
+        Channel = "__channel",
         Timer = "__timer",
         Elapsed = "__elapsed",
         Send = "send" in "Sender",
