@@ -1,0 +1,18 @@
+// covers: num.convert.1, refine.base.1
+
+// A conversion gives a number type, which a refinement of one is not: its base is converted
+// to, and the value given where the refinement is expected is asked the predicate.
+
+type Pos = int where self > 0;
+type Small = u8 where self < 10;
+
+fn main() {
+    let z = 0;
+    let a: Pos = z.truncate();             //~ E0402
+    let b: Pos = z.wrap();                 //~ E0402
+    let c: Pos = z.saturate();             //~ E0402
+    let d: Option<Pos> = z.checked_to();   //~ E0402
+    let e = z.to::<Small>() ?! "it fits";  //~ E0402
+    let f = Small::new(z.truncate::<u8>()) ?! "it is under ten";
+    let g = Pos::new(z.wrap::<int>() + 1) ?! "it is positive";
+}

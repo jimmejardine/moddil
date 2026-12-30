@@ -783,6 +783,12 @@ impl<'a> Solver<'a> {
                 if let Some(own) = self.own_impl(&ty, trait_ref) {
                     return own;
                 }
+                // But a number type, which a conversion gives (`num.convert.1`), it is not:
+                // a conversion's result is its base, of which the refinement is then made
+                // (`refine.base.1`).
+                if self.is_lang(tr, Lang::Number) {
+                    return Answer::No;
+                }
                 let base = self.tree.base(&ty);
                 match self.implements(&base, trait_ref) {
                     Answer::No => {}

@@ -1366,6 +1366,7 @@ lang! {
     Default = "Default",
     RefinementError = "RefinementError",
     Refined = "Refined",
+    Number = "Number",
     Trapped = "Trapped",
     String = "String",
     StringRepr = "StringRepr",
