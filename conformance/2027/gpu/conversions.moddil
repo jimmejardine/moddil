@@ -6,7 +6,7 @@
 // (`gpu.test.1`), so each kernel runs on the CPU, which is what a GPU is held to: a browser's
 // test compares the two, value by value.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -983,16 +983,16 @@ fn drawn(kind: int, v: int, f: f32) -> Image {
     with Gpu = (Simulator {}) {
         scope(|s| {
             match kind {
-                0 => s.launch(of_int, &p, &mut image),
-                1 => s.launch(of_i8, &p, &mut image),
-                2 => s.launch(of_i16, &p, &mut image),
-                3 => s.launch(of_i32, &p, &mut image),
-                4 => s.launch(of_u8, &p, &mut image),
-                5 => s.launch(of_u16, &p, &mut image),
-                6 => s.launch(of_u32, &p, &mut image),
-                7 => s.launch(of_f32, &p, &mut image),
-                8 => s.launch(of_char, &p, &mut image),
-                _ => s.launch(of_literals, &p, &mut image),
+                0 => launch_in(s, of_int, &p, &mut image),
+                1 => launch_in(s, of_i8, &p, &mut image),
+                2 => launch_in(s, of_i16, &p, &mut image),
+                3 => launch_in(s, of_i32, &p, &mut image),
+                4 => launch_in(s, of_u8, &p, &mut image),
+                5 => launch_in(s, of_u16, &p, &mut image),
+                6 => launch_in(s, of_u32, &p, &mut image),
+                7 => launch_in(s, of_f32, &p, &mut image),
+                8 => launch_in(s, of_char, &p, &mut image),
+                _ => launch_in(s, of_literals, &p, &mut image),
             }
         });
     }
@@ -1015,7 +1015,7 @@ fn tried(which: int, v: int, f: f32, fine_v: int, fine_f: f32) -> String {
     let r = with Gpu = (Simulator {}) {
         try {
             scope(|s| {
-                s.launch(fails, &p, &mut image);
+                launch_in(s, fails, &p, &mut image);
             }, isolate: true)?
         }
     };

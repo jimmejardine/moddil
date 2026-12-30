@@ -4,7 +4,7 @@
 // and the two images are compared; another fails a conversion its `?!` said would not fail, in
 // one tile's instance, which traps on the GPU as it does on the CPU (`gpu.trap.1`).
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 /// The values converted, and which conversion `fails` fails, in the tile at (`x`, `y`).
 struct Table {
@@ -1096,7 +1096,7 @@ fn tried(p: &Table) -> String with Gpu, spawn, suspend {
     let mut image = Image::new(24, 16);
     try {
         scope(|s| {
-            s.launch(fails, p, &mut image);
+            launch_in(s, fails, p, &mut image);
         }, isolate: true)?;
         fmt"drawn"
     } catch {

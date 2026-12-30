@@ -1,7 +1,7 @@
 // Run in a browser by `tests/web.rs`: kernels launched into a scope run on the GPU while the
 // scope's body goes on, each launch in buffers of its own (`gpu.launch.1`).
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 struct Ramp {
     width: int,
@@ -47,9 +47,9 @@ fn main(gpu: GpuRoot) {
     with Gpu = &gpu {
         scope(|s| {
             // Three launches, started one after another: none waits for the one before.
-            s.launch(ramp, &near, &mut a);
-            s.launch(ramp, &far, &mut b);
-            s.launch(ramp, &far, &mut c);
+            launch_in(s, ramp, &near, &mut a);
+            launch_in(s, ramp, &far, &mut b);
+            launch_in(s, ramp, &far, &mut c);
             log.info(fmt"launched");
             // The body goes on while the GPU works: each launch's task waits alone.
             while steps < 3 {
@@ -65,9 +65,9 @@ fn main(gpu: GpuRoot) {
     let mut c_cpu = Image::new(24, 16);
     with Gpu = gpu::simulator() {
         scope(|s| {
-            s.launch(ramp, &near, &mut a_cpu);
-            s.launch(ramp, &far, &mut b_cpu);
-            s.launch(ramp, &far, &mut c_cpu);
+            launch_in(s, ramp, &near, &mut a_cpu);
+            launch_in(s, ramp, &far, &mut b_cpu);
+            launch_in(s, ramp, &far, &mut c_cpu);
         });
     }
     let word = if same(&a, &a_cpu) && same(&b, &b_cpu) && same(&c, &c_cpu) && !same(&a, &c) { "agree" } else { "differ" };
@@ -84,9 +84,9 @@ fn main(gpu: GpuRoot) {
     with Gpu = &gpu {
         try {
             scope(|s| {
-                s.launch(ramp, &far, &mut e);
+                launch_in(s, ramp, &far, &mut e);
                 yield_now();
-                s.launch(overflows, &over, &mut d);
+                launch_in(s, overflows, &over, &mut d);
             }, isolate: true)?;
             log.info(fmt"not reached");
         } catch {
@@ -97,7 +97,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = gpu::simulator() {
         try {
             scope(|s| {
-                s.launch(overflows, &over, &mut d);
+                launch_in(s, overflows, &over, &mut d);
             }, isolate: true)?;
         } catch {
             t => log.info(fmt"on the CPU: {t}"),

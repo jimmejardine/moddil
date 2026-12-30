@@ -429,6 +429,17 @@ impl Lowerer<'_> {
         if module != Some("os") && module != Some("gpu") {
             return;
         }
+        // A function of `core::gpu` that needs the `Gpu` effect reaches a GPU only through
+        // the handler installed, which a mod with the capability made: any mod names it
+        // (`gpu.cap.1`).
+        if module == Some("gpu")
+            && let Some(Def::Trait(gpu)) = self.items.core_item("gpu", "Gpu")
+        {
+            let needs = |e: &crate::EffectSig| matches!(&e.ty, Ty::Dyn(t, _) if t.trait_ == gpu);
+            if self.items.fns[func as usize].effects.iter().any(needs) {
+                return;
+            }
+        }
         let here = &self.items.modules[self.types.module as usize];
         let allowed = self
             .items

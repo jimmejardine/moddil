@@ -5,7 +5,7 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 `present` over it, which run a kernel on the CPU where there is no GPU
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
-thread per pixel in M2g; launches that do not wait, `s.launch`, the `Vec`s of a kernel's
+thread per pixel in M2g; launches that do not wait, `launch_in`, the `Vec`s of a kernel's
 parameters, closures kept in values, text, and conversions checked as on the CPU, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
@@ -127,7 +127,7 @@ machine. It needs `Gpu` and `suspend`, and returns once the image is drawn. `pre
 &mut image)` shows what the kernel draws instead: on the GPU with no copy back (`image` is left
 as it was), else drawn on the CPU into `image` and shown.
 
-**gpu.launch.2** `s.launch(k, &params, &mut image)`, the prelude's `Scope::launch`, starts a task
+**gpu.launch.2** `launch_in(s, k, &params, &mut image)`, `core::gpu`'s, starts a task
 of scope `s` ([Concurrency](concurrency.md), **task.spawn.1**) that runs `launch(k, &params, &mut
 image)`, and does not wait for it: it gives nothing, and needs `Gpu` and `spawn`. The launch is a
 task as any other of the scope: it is queued, runs when the running task suspends, and the scope
@@ -190,9 +190,9 @@ which a trap is noted as in the instance for the tile at (`x`, `y`).
 
 **gpu.cap.1** A mod names a function of `core::gpu` only if its manifest lists the `os` capability
 (E0220), as for `core::os` (**os.cap.1**); its types and traits (`Tile`, `Pixel`, `Rgba8`, `Image`,
-`Gpu`, `Simulator`) are named by any mod, their methods called, and `s.launch` is the prelude's:
-none of them reaches a GPU but through a `Gpu` handler, which only a mod with the capability
-makes of the machine's.
+`Gpu`, `Simulator`) are named by any mod, their methods called, and so are its functions that need the `Gpu`
+effect (`launch`, `present`, `launch_in`): none of them reaches a GPU but through a `Gpu`
+handler, which only a mod with the capability makes of the machine's.
 
 **gpu.test.1** Under `moddil test` there is no GPU and no window: no launch starts (`start` and
 `dispatch` give 0 and `No`), `show` does nothing and `frame` asks to stop, so a test runs kernels on the

@@ -303,11 +303,89 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
     assert_eq!(nums.len(), 3, "{line}");
 }
 
+/// Which WebGPU adapter a page's kernels run on.
+#[derive(Clone, Copy, PartialEq)]
+enum Adapter {
+    /// SwiftShader's, which every machine with Chrome has.
+    Software,
+    /// The machine's GPU, where it has one Chrome gives a page.
+    Hardware,
+}
+
+/// A kernel test's page: its project, its name, and what checks its DOM.
+type KernelPage = (&'static str, &'static str, fn(&str));
+
+/// The kernel tests' pages (`tests/<project>`, built as `<name>.mjs`), each with what its DOM
+/// must say once it has run.
+const KERNEL_PAGES: [KernelPage; 7] = [
+    (
+        "gpu-checks",
+        "checks",
+        a_kernel_on_webgpu_has_64_bit_ints_and_traps_page,
+    ),
+    (
+        "gpu-launch",
+        "launch",
+        kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu_page,
+    ),
+    (
+        "gpu-memory",
+        "memory",
+        a_kernel_reads_the_vecs_of_its_parameters_on_webgpu_page,
+    ),
+    ("gpu-text", "text", a_kernel_reads_text_on_webgpu_page),
+    (
+        "gpu-values",
+        "values",
+        a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu_page,
+    ),
+    (
+        "gpu-traps",
+        "traps",
+        every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu_page,
+    ),
+    (
+        "gpu-convert",
+        "convert",
+        every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu_page,
+    ),
+];
+
+/// The kernel tests' pages on the machine's own GPU, where Chrome gives a page one: each
+/// says what it says on the software adapter, which is what the CPU simulator draws. Skipped,
+/// saying so, on a machine without one.
+#[test]
+fn kernels_run_on_a_hardware_gpu_as_on_the_simulator() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    for (project, name, holds) in KERNEL_PAGES {
+        let dom = on_webgpu(chrome, project, name, Adapter::Hardware);
+        let Some((_, adapter)) = dom.split_once("data-gpu-adapter=\"") else {
+            eprintln!("skipped: Chrome gives a page no WebGPU adapter here");
+            return;
+        };
+        let adapter = adapter.split('"').next().unwrap_or_default();
+        if !adapter.starts_with("hardware") {
+            eprintln!("skipped: no hardware GPU, the adapter is `{adapter}`");
+            return;
+        }
+        eprintln!("{project} on `{adapter}`");
+        holds(&dom);
+    }
+}
+
 /// The page of `tests/<project>`, built for a browser as `<name>.mjs`, once it has run in
-/// `chrome`, headless, with SwiftShader's WebGPU: its DOM, with what the program logged.
-fn on_webgpu(chrome: &Path, project: &str, name: &str) -> String {
+/// `chrome`, headless, with `adapter`'s WebGPU (SwiftShader's, or the machine's GPU's): its
+/// DOM, with what the program logged.
+fn on_webgpu(chrome: &Path, project: &str, name: &str, adapter: Adapter) -> String {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
+        .join(if adapter == Adapter::Hardware {
+            "web-gpu"
+        } else {
+            "web"
+        })
         .join(project);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -335,11 +413,17 @@ fn on_webgpu(chrome: &Path, project: &str, name: &str) -> String {
                 "--no-first-run",
                 "--no-sandbox",
                 "--enable-unsafe-webgpu",
-                "--use-webgpu-adapter=swiftshader",
-                // Chrome 159 gives no software adapter without being asked for it.
-                "--enable-unsafe-swiftshader",
-                "--enable-features=Vulkan",
             ])
+            .args(match adapter {
+                Adapter::Software => &[
+                    "--use-webgpu-adapter=swiftshader",
+                    // Chrome 159 gives no software adapter without being asked for it.
+                    "--enable-unsafe-swiftshader",
+                    "--enable-features=Vulkan",
+                ][..],
+                // A headless Chrome uses the machine's GPU only if told to.
+                Adapter::Hardware => &["--enable-gpu", "--ignore-gpu-blocklist"][..],
+            })
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg(format!("http://127.0.0.1:{port}/{name}.html"))
             .stdout(Stdio::null())
@@ -360,7 +444,16 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-checks", "checks");
+    a_kernel_on_webgpu_has_64_bit_ints_and_traps_page(&on_webgpu(
+        chrome,
+        "gpu-checks",
+        "checks",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_on_webgpu_has_64_bit_ints_and_traps_page(dom: &str) {
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("skipped: no WebGPU adapter");
         return;
@@ -398,7 +491,16 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-launch", "launch");
+    kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu_page(&on_webgpu(
+        chrome,
+        "gpu-launch",
+        "launch",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu_page(dom: &str) {
     // The scope's body went on after its launches, and each image is its own launch's.
     let at = |text: &str| {
         dom.find(text)
@@ -445,7 +547,16 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-memory", "memory");
+    a_kernel_reads_the_vecs_of_its_parameters_on_webgpu_page(&on_webgpu(
+        chrome,
+        "gpu-memory",
+        "memory",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu_page(dom: &str) {
     assert!(dom.contains("vecs agree: 25137 21410 4591"), "{dom}");
     assert!(dom.contains("a changed vec agrees: 21285"), "{dom}");
     // A slice a view borrows (the middle of a `Vec`) and what `Box`es own cross as `Vec`s do.
@@ -486,7 +597,11 @@ fn a_kernel_reads_text_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-text", "text");
+    a_kernel_reads_text_on_webgpu_page(&on_webgpu(chrome, "gpu-text", "text", Adapter::Software));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_reads_text_on_webgpu_page(dom: &str) {
     assert!(dom.contains("texts agree: 16960 15000 18384"), "{dom}");
     assert!(dom.contains("an empty text agrees: 12768"), "{dom}");
     // `!=`, the comparisons, `cmp`, `starts_with`, `is_empty` and a slice of its bytes.
@@ -531,7 +646,16 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-values", "values");
+    a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu_page(&on_webgpu(
+        chrome,
+        "gpu-values",
+        "values",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu_page(dom: &str) {
     assert!(dom.contains("closures agree: 37221"), "{dom}");
     let tile = "index out of bounds at src/main.moddil:72:27, \
                 in the kernel instance of the tile at (8, 8)";
@@ -563,7 +687,16 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-traps", "traps");
+    every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu_page(&on_webgpu(
+        chrome,
+        "gpu-traps",
+        "traps",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu_page(dom: &str) {
     // What the program logged of kernel `name` on `runner`.
     let said = |name: &str, runner: &str| {
         let start = format!("{name} on the {runner}: ");
@@ -618,7 +751,16 @@ fn every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dom = on_webgpu(chrome, "gpu-convert", "convert");
+    every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu_page(&on_webgpu(
+        chrome,
+        "gpu-convert",
+        "convert",
+        Adapter::Software,
+    ));
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu_page(dom: &str) {
     let said = |start: &str| {
         let line = dom.lines().find_map(|l| l.split_once(start));
         let (_, said) = line.unwrap_or_else(|| panic!("no `{start}`: {dom}"));

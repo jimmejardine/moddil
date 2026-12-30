@@ -45,14 +45,8 @@ Python teams and backend teams come before the browser
 - Untested: `i8`, `i16` and `u16` fields of the parameters; a `for` loop's failure on a GPU
   before it was refused. Not measured: how much lowering a tracked function per call site grows
   a kernel's WGSL.
-- `s.launch`, further: a `Task` to join, and a device as an argument (`s.launch(g0, …)`). It is
-  `Scope::launch` in the prelude over `core::gpu`; as a trait's method it would need a decision:
-  may a trait's method list a handler effect (`with Gpu, spawn`), reversing `eff.method.1` and
-  "captured when the handler is built" ([`effects-and-capabilities.md`](effects-and-capabilities.md),
-  which rejects "meeting a value's needs where it is called")? If so: is the trait still usable
-  as `dyn` and as an effect; what a `&dyn Trait` or `T: Trait` call needs; may an impl list
-  fewer effects; do anonymous impls and closures made into the trait carry them; and what
-  becomes of E0603 and E0604.
+- `launch_in`, further: a `Task` to join, and a device as an argument
+  (`launch_in(s, g0, …)`).
 - Untested: a launch cancelled while the GPU runs it (the release before its completion); a
   built program's trap note (seen by hand). Not run: a hardware GPU (the tests use Chrome's
   software adapter), macOS, Linux.

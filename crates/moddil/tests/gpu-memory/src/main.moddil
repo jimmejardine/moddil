@@ -2,7 +2,7 @@
 // each from a buffer of its own that a launch's start fills (`gpu.memory.1`), and an index past
 // a `Vec`'s end traps there as on the CPU.
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 /// A mark on the image: where it is, and how bright.
 struct Mark {
@@ -132,9 +132,9 @@ fn main(gpu: GpuRoot) {
     let mut c = Image::new(24, 16);
     with Gpu = &gpu {
         scope(|s| {
-            s.launch(chart, &few, &mut a);
-            s.launch(chart, &some, &mut b);
-            s.launch(chart, &many, &mut c);
+            launch_in(s, chart, &few, &mut a);
+            launch_in(s, chart, &some, &mut b);
+            launch_in(s, chart, &many, &mut c);
         });
     }
     let mut a_cpu = Image::new(24, 16);
@@ -184,7 +184,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = &gpu {
         try {
             scope(|s| {
-                s.launch(steps, &heights, &mut d);
+                launch_in(s, steps, &heights, &mut d);
             }, isolate: true)?;
             log.info(fmt"not reached");
         } catch {
@@ -194,7 +194,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = gpu::simulator() {
         try {
             scope(|s| {
-                s.launch(steps, &heights, &mut d);
+                launch_in(s, steps, &heights, &mut d);
             }, isolate: true)?;
         } catch {
             t => log.info(fmt"on the CPU: {t}"),
@@ -220,7 +220,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = &told {
         try {
             scope(|s| {
-                s.launch(steps, &six, &mut d);
+                launch_in(s, steps, &six, &mut d);
             }, isolate: true)?;
             log.info(fmt"drawn whole");
         } catch {

@@ -1,4 +1,4 @@
-use gpu::{Gpu, Image, Rgba8, Tile};
+use gpu::{Gpu, Image, Rgba8, Tile, launch_in};
 
 test "a pixel packs red lowest, alpha opaque" {
     assert(Rgba8::rgb(1.0, 0.0, 0.0).packed() == 4278190335);
@@ -137,8 +137,8 @@ test "launches into a scope are its tasks, and its end is the fence" {
     let mut went_on = false;
     with Gpu = gpu::simulator() {
         scope(|s| {
-            s.launch(ramp_each, &ramps, &mut a);
-            s.launch(stripes, &wide, &mut b);
+            launch_in(s, ramp_each, &ramps, &mut a);
+            launch_in(s, stripes, &wide, &mut b);
             // Neither has run yet: the call does not wait for its kernel.
             went_on = true;
         });

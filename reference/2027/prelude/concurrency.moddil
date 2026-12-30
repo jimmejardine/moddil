@@ -72,21 +72,6 @@ impl Scope {
     // Asks the scope's tasks to stop, the scopes inside it first (`task.stop.1`).
     #[intrinsic]
     fn stop(&self);
-
-    // Starts a task of the scope that runs `kernel` (a function marked `#[kernel]`) over `image`
-    // with `params`, as `core::gpu::launch` does (`gpu.launch.1`): on the GPU of the `Gpu`
-    // installed, or else on the CPU. The call does not wait for it: the scope keeps `params` and
-    // `image` until it ends, when the image is drawn.
-    fn launch<P, X: core::gpu::Pixel, const W: int, const H: int, K: Fn(&P, &mut core::gpu::Tile<X, W, H>)>(&mut self, kernel: K, params: &P, image: &mut core::gpu::Image) with core::gpu::Gpu, spawn {
-        self.spawn(__launch_task(kernel, params, image));
-    }
-}
-
-// What a launch's task runs: a closure that keeps the borrows `Scope::launch` was given, and the
-// `Gpu` it was called with.
-fn __launch_task<P, X: core::gpu::Pixel, const W: int, const H: int, K: Fn(&P, &mut core::gpu::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut core::gpu::Image) -> (impl FnOnce() with suspend) with core::gpu::Gpu {
-    // A kernel cannot fail (`gpu.kernel.1`), whatever its type's bound allows.
-    || core::gpu::launch(kernel, params, image) ?! "a kernel does not fail"
 }
 
 impl<F: FnOnce() -> T, T> Task<F, T> {

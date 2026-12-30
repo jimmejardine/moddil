@@ -2,8 +2,8 @@
 //! effect, and `launch`, which runs a `#[kernel]` over an image on the GPU, or on the CPU
 //! simulator where there is none. The simulator runs the same kernel, tile by tile, so an image is
 //! the same on every machine with no GPU. Images, the effect and `launch` are `core::gpu`'s, so
-//! the prelude's `Scope::launch` starts a kernel as a task of a scope (`gpu.launch.1`); this mod
-//! names them, and has the machine's GPU.
+//! `launch_in`, which starts a kernel as a task of a scope (`gpu.launch.2`), are `core::gpu`'s;
+//! this mod names them, and has the machine's GPU.
 
 use core::gpu as sys;
 
@@ -45,11 +45,18 @@ impl Gpu for GpuRoot {
 /// Runs `kernel` (a function marked `#[kernel]`) over `image`, one instance per tile, each given
 /// `params` and its tile: on the GPU if there is one, else on the CPU simulator. It returns once
 /// every instance has run: the image is drawn. Only the task that calls it waits for the GPU; to
-/// go on meanwhile, start it as a task of a scope, `s.launch(kernel, &params, &mut image)`
+/// go on meanwhile, start it as a task of a scope, `launch_in(s, kernel, &params, &mut image)`
 /// (`gpu.launch.1`). A check that fails in an instance on the GPU (an overflow, an index out of
 /// bounds, a failed `?!`) traps here, as the same check does on the CPU (`gpu.trap.1`).
 pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with Gpu, suspend {
     sys::launch(kernel, params, image);
+}
+
+/// Starts a task of scope `s` that runs `launch(kernel, &params, &mut image)`, and does not
+/// wait for it (`gpu.launch.2`): the scope keeps `params` and `image` until it ends, when the
+/// image is drawn.
+pub fn launch_in<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(s: &mut Scope, kernel: K, params: &P, image: &mut Image) with Gpu, spawn {
+    sys::launch_in(s, kernel, params, image);
 }
 
 /// Shows the image `kernel` draws with `params`, the size of `image`, on the screen: on the GPU,

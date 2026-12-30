@@ -251,6 +251,20 @@ pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W,
     simulate(kernel, params, image);
 }
 
+// Starts a task of scope `s` that runs `launch(kernel, params, image)`, and does not wait for
+// it (`gpu.launch.2`): the scope keeps `params` and `image` until it ends, when the image is
+// drawn. A function over the scope, as any mod's is that starts its work in one.
+pub fn launch_in<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(s: &mut Scope, kernel: K, params: &P, image: &mut Image) with Gpu, spawn {
+    s.spawn(launch_task(kernel, params, image));
+}
+
+// What a launch's task runs: a closure that keeps the borrows `launch_in` was given, and the
+// `Gpu` it was called with.
+fn launch_task<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) -> (impl FnOnce() with suspend) with Gpu {
+    // A kernel cannot fail (`gpu.kernel.1`), whatever its type's bound allows.
+    || launch(kernel, params, image) ?! "a kernel does not fail"
+}
+
 // Shows the image `kernel` draws with `params`, the size of `image`, on the screen: on the GPU,
 // straight to the screen, with no copy back (`image` is left as it was); without one, drawn on
 // the CPU into `image`, then shown.

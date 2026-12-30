@@ -1,7 +1,7 @@
 // Run in a browser by `tests/web.rs`: what a kernel keeps in values on the GPU. It calls the
 // closures it keeps in locals, fields and other closures (`gpu.closure.1`), as on the CPU.
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 struct Ramp {
     width: int,
@@ -96,7 +96,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = &gpu {
         try {
             scope(|s| {
-                s.launch(past, &p, &mut on_gpu);
+                launch_in(s, past, &p, &mut on_gpu);
             }, isolate: true)?;
             log.info(fmt"not reached");
         } catch {
@@ -106,7 +106,7 @@ fn main(gpu: GpuRoot) {
     with Gpu = gpu::simulator() {
         try {
             scope(|s| {
-                s.launch(past, &p, &mut on_cpu);
+                launch_in(s, past, &p, &mut on_cpu);
             }, isolate: true)?;
         } catch {
             t => log.info(fmt"on the CPU: {t}"),

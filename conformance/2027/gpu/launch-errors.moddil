@@ -2,7 +2,7 @@
 //
 // The ownership check runs once the types check, so these errors are in a file of their own.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -17,7 +17,7 @@ fn read_while_drawn() -> int with Gpu, spawn {
     let mut image = Image::new(8, 8);
     let p: f32 = 0.5;
     scope(|s| {
-        s.launch(fill, &p, &mut image);
+        launch_in(s, fill, &p, &mut image);
         image.width()  //~ E0305
     })
 }
@@ -27,7 +27,7 @@ fn changed_while_read() with Gpu, spawn {
     let mut image = Image::new(8, 8);
     let mut p: f32 = 0.5;
     scope(|s| {
-        s.launch(fill, &p, &mut image);
+        launch_in(s, fill, &p, &mut image);
         p = 1.0;  //~ E0306
     });
 }
@@ -37,7 +37,7 @@ fn body_local() with Gpu, spawn {
     let p: f32 = 0.5;
     scope(|s| {
         let mut image = Image::new(8, 8);
-        s.launch(fill, &p, &mut image);  //~ E0308
+        launch_in(s, fill, &p, &mut image);  //~ E0308
     });
 }
 
@@ -48,7 +48,7 @@ fn handler_inside_the_scope() with spawn {
     let p: f32 = 0.5;
     scope(|s| {
         with Gpu = (Simulator {}) {  //~ E0308
-            s.launch(fill, &p, &mut image);  //~ E0308
+            launch_in(s, fill, &p, &mut image);  //~ E0308
         }
     });
 }

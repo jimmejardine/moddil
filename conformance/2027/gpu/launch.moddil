@@ -3,7 +3,7 @@
 // A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU, as one on a
 // machine with no GPU does: the same code a launch on a GPU falls back to.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -34,8 +34,8 @@ test "a launch into a scope does not wait, and the scope's end is the fence" {
     let mut order: Vec<int> = [];
     with Gpu = (Simulator {}) {
         scope(|s| {
-            s.launch(ramp, &p, &mut a);
-            s.launch(ramp, &q, &mut b);
+            launch_in(s, ramp, &p, &mut a);
+            launch_in(s, ramp, &q, &mut b);
             // The launches are tasks, queued: the body goes on first.
             order.push(1);
             yield_now();
@@ -59,7 +59,7 @@ test "a launch's task is the scope's: its handler is the one around the scope" {
     with Gpu = (Simulator {}) {
         scope(|s| {
             s.spawn(|| yield_now());
-            s.launch(ramp, &p, &mut image);
+            launch_in(s, ramp, &p, &mut image);
         });
     }
     red(&image)  // => 7144
@@ -83,7 +83,7 @@ test "a launch that traps fails an isolated scope, at the kernel's check, naming
     let r = with Gpu = (Simulator {}) {
         try {
             scope(|s| {
-                s.launch(overflows, &p, &mut image);
+                launch_in(s, overflows, &p, &mut image);
             }, isolate: true)?
         }
     };

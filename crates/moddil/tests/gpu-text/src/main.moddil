@@ -2,7 +2,7 @@
 // of its parameters from a buffer of its own and a literal from its own code: its bytes, its
 // length, whether two are equal and which is first, and parts of it, checked as on the CPU.
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 /// What a banner says, and how: text the parameters borrow.
 view Banner {
@@ -138,11 +138,11 @@ fn tried(which: int, p: &Cut) -> String with Gpu, spawn, suspend {
     try {
         scope(|s| {
             if which == 0 {
-                s.launch(past, p, &mut image);
+                launch_in(s, past, p, &mut image);
             } else if which == 1 {
-                s.launch(backwards, p, &mut image);
+                launch_in(s, backwards, p, &mut image);
             } else {
-                s.launch(cut_short, p, &mut image);
+                launch_in(s, cut_short, p, &mut image);
             }
         }, isolate: true)?;
         fmt"drawn"
@@ -163,9 +163,9 @@ fn main(gpu: GpuRoot) {
     let mut c = Image::new(24, 16);
     with Gpu = &gpu {
         scope(|s| {
-            s.launch(banner, &bold, &mut a);
-            s.launch(banner, &light, &mut b);
-            s.launch(banner, &plain, &mut c);
+            launch_in(s, banner, &bold, &mut a);
+            launch_in(s, banner, &light, &mut b);
+            launch_in(s, banner, &plain, &mut c);
         });
     }
     let mut a_cpu = Image::new(24, 16);

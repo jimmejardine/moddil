@@ -102,10 +102,10 @@ fn main(devs: Devices, …) with Gpu, … {
     let mut b = g1.alloc::<f32>(n);                    // Buffer<f32, g1>
     let mut c = cpu.alloc::<f32>(n);                   // Buffer<f32, cpu>: host memory
     scope(|s| {
-        s.launch(g0,  step, &mut a);                   // the same kernel on three devices
-        s.launch(g1,  step, &mut b);
-        s.launch(cpu, step, &mut c);
-        // s.launch(g0, step, &mut b);                 // ✗ compile error: b belongs to g1
+        launch_in(s, g0,  step, &mut a);               // the same kernel on three devices
+        launch_in(s, g1,  step, &mut b);
+        launch_in(s, cpu, step, &mut c);
+        // launch_in(s, g0, step, &mut b);             // ✗ compile error: b belongs to g1
     });
     let a_host = a.to(cpu)?;                           // explicit transfer
 }
@@ -161,7 +161,7 @@ A kernel launch is a child task in a structured scope ([`concurrency.md`: Tasks 
 
 ```rust
 scope(|s| {
-    s.launch(g0, matmul::<128, 128, 32>, &a, &b, &mut c, grid: c.tiles(128, 128));
+    launch_in(s, g0, matmul::<128, 128, 32>, &a, &b, &mut c, grid: c.tiles(128, 128));
     prepare_next_batch(&mut d);                   // runs on the CPU while the GPU works
 });                                               // c is readable again here
 ```
@@ -291,16 +291,18 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   alone: a launch is started, with buffers of its own on the GPU, and its completion is an event
   the scheduler brings to the launching task, as a connection's arrivals are, so the program's
   other tasks run meanwhile.
-- **`s.launch(kernel, &params, &mut image)`** (P21) starts a launch as a child task of a scope:
+- **`launch_in(s, kernel, &params, &mut image)`** (P21) starts a launch as a child task of scope `s`:
   the call does not wait, the scope holds the parameters and the image until it ends, and its
   end is the fence. It takes no device yet (the `Gpu` installed is the device) and gives no
   handle to join.
-  - It is the prelude's `Scope::launch`, over `Image`, the `Gpu` effect and `launch`, which are
-    `core::gpu`'s; the `gpu` mod names them and has `GpuRoot`.
-  - *Why not a method the `gpu` mod gives `Scope`:* only the prelude gives `Scope` methods, and
-    a trait's method lists no handler effect
-    ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)),
-    while a launch needs `Gpu`.
+  - It is a function of `core::gpu` that takes the scope, over `Image`, the `Gpu` effect and
+    `launch`; the `gpu` mod names them and has `GpuRoot`.
+  - *Why a function and not a method of `Scope`:* a GPU is no more the prelude's than any
+    other device a mod drives, and a mod cannot give `Scope` a method that needs its effect:
+    only the prelude gives `Scope` methods, and a trait's method lists no handler effect
+    ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)).
+    A function that takes the scope lists whatever it needs, so every mod that starts work
+    in a scope does it the same way (`npu::infer_in(s, …)`).
 - **Parameters cross as bytes in Moddil's own layout**, decoded by the generated entry point, so the
   host and the kernel cannot disagree about a layout.
 - **Since M2g:**

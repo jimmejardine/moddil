@@ -3,7 +3,7 @@
 // same tile (`gpu.trap.1`, `gpu.trap.2`). And a function a kernel calls fails there as on the
 // CPU: its error goes where the call sends it.
 
-use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile, launch_in};
 
 /// What each kernel is given: in the tile at (`x`, `y`), its check fails.
 view At {
@@ -287,20 +287,20 @@ fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
     try {
         scope(|s| {
             match which {
-                0  => s.launch(overflows, p, &mut image),
-                1  => s.launch(divides, p, &mut image),
-                2  => s.launch(indexes, p, &mut image),
-                3  => s.launch(asserts, p, &mut image),
-                4  => s.launch(requires_even, p, &mut image),
-                5  => s.launch(ensures_positive, p, &mut image),
-                6  => s.launch(breaks_an_invariant, p, &mut image),
-                7  => s.launch(unexpected, p, &mut image),
-                8  => s.launch(unexpected_passed_on, p, &mut image),
-                9  => s.launch(unexpected_in_the_prelude, p, &mut image),
-                10 => s.launch(unexpected_none, p, &mut image),
-                11 => s.launch(reaches, p, &mut image),
-                12 => s.launch(breaks_a_refinement, p, &mut image),
-                _  => s.launch(unexpected_of_several, p, &mut image),
+                0  => launch_in(s, overflows, p, &mut image),
+                1  => launch_in(s, divides, p, &mut image),
+                2  => launch_in(s, indexes, p, &mut image),
+                3  => launch_in(s, asserts, p, &mut image),
+                4  => launch_in(s, requires_even, p, &mut image),
+                5  => launch_in(s, ensures_positive, p, &mut image),
+                6  => launch_in(s, breaks_an_invariant, p, &mut image),
+                7  => launch_in(s, unexpected, p, &mut image),
+                8  => launch_in(s, unexpected_passed_on, p, &mut image),
+                9  => launch_in(s, unexpected_in_the_prelude, p, &mut image),
+                10 => launch_in(s, unexpected_none, p, &mut image),
+                11 => launch_in(s, reaches, p, &mut image),
+                12 => launch_in(s, breaks_a_refinement, p, &mut image),
+                _  => launch_in(s, unexpected_of_several, p, &mut image),
             }
         }, isolate: true)?;
         fmt"drawn"

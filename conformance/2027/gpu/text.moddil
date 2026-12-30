@@ -4,7 +4,7 @@
 // read where it is: what a launch on a GPU, which copies a `&str`'s bytes to a buffer and has
 // a literal's in its own code, gives too.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -64,7 +64,7 @@ fn red(image: &Image) -> int {
 fn drawn(p: &Banner) -> Image {
     let mut image = Image::new(16, 8);
     with Gpu = (Simulator {}) {
-        scope(|s| s.launch(banner, p, &mut image));
+        scope(|s| launch_in(s, banner, p, &mut image));
     }
     image
 }
@@ -133,9 +133,9 @@ fn tried(which: int, p: &Cut) -> String {
         try {
             scope(|s| {
                 if which == 0 {
-                    s.launch(past, p, &mut image);
+                    launch_in(s, past, p, &mut image);
                 } else {
-                    s.launch(backwards, p, &mut image);
+                    launch_in(s, backwards, p, &mut image);
                 }
             }, isolate: true)?
         }
@@ -195,7 +195,7 @@ fn compared(a: &str, b: &str) -> int {
     let mut image = Image::new(8, 8);
     let p = Pair { a, b };
     with Gpu = (Simulator {}) {
-        scope(|s| s.launch(compare, &p, &mut image));
+        scope(|s| launch_in(s, compare, &p, &mut image));
     }
     red(&image) / 64
 }

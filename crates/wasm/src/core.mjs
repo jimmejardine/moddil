@@ -1293,6 +1293,13 @@ async function deviceOf(screen) {
       d.lost.then((info) => gpuFailed(`the GPU's device was lost (${info.reason})`, info));
       screen.device = d;
       screen.format = navigator.gpu.getPreferredCanvasFormat();
+      // For a test (and anyone curious): which adapter, and whether it is software's.
+      if (screen.page) {
+        const info = adapter.info ?? {};
+        const software = info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false;
+        const named = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ');
+        document.body.dataset.gpuAdapter = `${software ? 'software' : 'hardware'}: ${named}`;
+      }
     }
   } catch (e) {
     gpuFailed('no device of the GPU', e);

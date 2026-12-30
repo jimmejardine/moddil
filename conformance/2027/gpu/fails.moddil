@@ -4,7 +4,7 @@
 // it, as anywhere. A test has no GPU (`gpu.test.1`), so each kernel runs on the CPU, which is
 // what a GPU is held to.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -88,9 +88,9 @@ fn tried(which: int) -> String {
         try {
             scope(|s| {
                 match which {
-                    0 => s.launch(halves, &p, &mut image),
-                    1 => s.launch(quarters, &p, &mut image),
-                    _ => s.launch(requires_even, &p, &mut image),
+                    0 => launch_in(s, halves, &p, &mut image),
+                    1 => launch_in(s, quarters, &p, &mut image),
+                    _ => launch_in(s, requires_even, &p, &mut image),
                 }
             }, isolate: true)?
         }
@@ -114,7 +114,7 @@ test "a failure a kernel catches is no trap, and the error is the one raised" {
     let p = At { x: 0, y: 0 };
     with Gpu = (Simulator {}) {
         scope(|s| {
-            s.launch(catches, &p, &mut image);
+            launch_in(s, catches, &p, &mut image);
         });
     }
     let (r, _, _) = image.summary();
@@ -160,7 +160,7 @@ test "a refinement that what its base's function made breaks is broken at the ke
     let r = with Gpu = (Simulator {}) {
         try {
             scope(|s| {
-                s.launch(halves_an_even, &p, &mut image);
+                launch_in(s, halves_an_even, &p, &mut image);
             }, isolate: true)?
         }
     };
@@ -262,7 +262,7 @@ fn caught(n: int) -> int {
     let p = At { x: n, y: 0 };
     with Gpu = (Simulator {}) {
         scope(|s| {
-            s.launch(catches_several, &p, &mut image);
+            launch_in(s, catches_several, &p, &mut image);
         });
     }
     let (r, _, _) = image.summary();
@@ -293,7 +293,7 @@ test "a failure of several types that `?!` said would not happen is an unexpecte
     let r = with Gpu = (Simulator {}) {
         try {
             scope(|s| {
-                s.launch(quarters_a_small, &p, &mut image);
+                launch_in(s, quarters_a_small, &p, &mut image);
             }, isolate: true)?
         }
     };

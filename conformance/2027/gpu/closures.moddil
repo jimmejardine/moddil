@@ -3,7 +3,7 @@
 // A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU: the same
 // closures, called as a launch on a GPU calls them.
 
-use core::gpu::{Gpu, Image, Rgba8, Simulator};
+use core::gpu::{Gpu, Image, Rgba8, Simulator, launch_in};
 
 type Tile = core::gpu::Tile<Rgba8, 8, 8>;
 
@@ -74,7 +74,7 @@ test "a kernel calls the closures it keeps in values" {
     let p = Ramp { width: 8, lifts: [0.5, 1.0, 0.25] };
     let mut image = Image::new(8, 8);
     with Gpu = (Simulator {}) {
-        scope(|s| s.launch(curves, &p, &mut image));
+        scope(|s| launch_in(s, curves, &p, &mut image));
     }
     // At `x` 4, `v` is 0.5: raised twice, half its square, its square raised, a quarter of
     // its square, raised by a quarter, and times the lift at 4 (the second).
@@ -107,7 +107,7 @@ test "a check that fails in a closure traps where the closure makes it, naming t
     let r = with Gpu = (Simulator {}) {
         try {
             scope(|s| {
-                s.launch(past, &p, &mut image);
+                launch_in(s, past, &p, &mut image);
             }, isolate: true)?
         }
     };
