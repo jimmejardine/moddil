@@ -1,0 +1,127 @@
+use trace::{Collector, ToLog};
+
+fn priced(n: int) -> int {
+    span("price", || n * 3)
+}
+
+fn checkout(id: int) -> int with suspend {
+    span_with("checkout", &[("id", fmt"{id}")], || {
+        sleep(Duration::millis(2));
+        priced(id) + priced(id + 1)
+    })
+}
+
+test "a collector keeps the spans that ended, each in the span it began in" {
+    let c = Collector::new();
+    let mut total = 0;
+    with Tracer = &c {
+        total = span("request", || checkout(1) + checkout(2));
+    }
+    // Outside the block no tracer is told.
+    total += priced(1);
+    total  // => 27
+    ;
+    c.tree()  // => "request\n  checkout id=1\n    price\n    price\n  checkout id=2\n    price\n    price\n"
+    ;
+    let done = c.finished();
+    (done.len(), done[0].span.name.as_str(), done[6].span.name.as_str(), done[6].span.parent)  // => (7, "price", "request", None)
+    ;
+    // A span took as long as its body: here the two sleeps.
+    (done[2].took.nanos(), done[6].took.nanos())  // => (2000000, 4000000)
+}
+
+test "a task's spans begin in the span it was started in" {
+    let c = Collector::new();
+    with Tracer = &c {
+        span("batch", || {
+            scope(|s| {
+                s.spawn(|| checkout(1));
+                s.spawn(|| span("audit", || priced(5)));
+            });
+        });
+    }
+    c.tree()  // => "batch\n  checkout id=1\n    price\n    price\n  audit\n    price\n" (in parallel, also "batch\n  audit\n    price\n  checkout id=1\n    price\n    price\n")
+    ;
+    // Each span says the task it ran in: the two tasks' are not the batch's.
+    let done = c.finished();
+    let batch = done[done.len() - 1].span.task;
+    let mut others = 0;
+    for f in &done {
+        if f.span.task != batch {
+            others += 1;
+        }
+    }
+    others  // => 5
+}
+
+struct Refused {
+    id: int,
+}
+
+fn refused(id: int) -> int with fail(Refused) {
+    span("refused", || {
+        if id > 1 { fail(Refused { id }) }
+        id
+    })?
+}
+
+fn found(xs: &[int]) -> int {
+    for x in xs {
+        span("look", || if *x > 2 { escape *x });
+    }
+    0
+}
+
+test "a span ends however its body is left" {
+    let c = Collector::new();
+    let mut seen = 0;
+    with Tracer = &c {
+        seen += match try { refused(1)? + refused(2)? } {
+            Ok(n)  => n,
+            Err(e) => e.id * 10,
+        };
+        seen += found(&[1, 2, 3, 4][..]);
+    }
+    seen  // => 23
+    ;
+    c.tree()  // => "refused\nrefused\nlook\nlook\nlook\n"
+}
+
+/// Keeps the log's events, each with the span it was logged in.
+struct Lines {
+    lines: *mut Vec<String>,
+}
+
+impl Logger for Lines {
+    fn event(&self, level: LogLevel, text: &str) {
+        self.event_in(None, level, text);
+    }
+
+    fn event_in(&self, span: Option<int>, level: LogLevel, text: &str) {
+        let line = match span {
+            Some(_) => fmt"in a span: {text}",
+            None    => text.to_string(),
+        };
+        unsafe("the lines outlive the logger") {
+            (*self.lines).push(line);
+        }
+    }
+}
+
+test "a logger is told the span an event was logged in, and ToLog writes spans to the log" {
+    let lines = core::cell::UnsafeCell::new(Vec::new());
+    let l = Lines { lines: lines.get() };
+    let t = ToLog::new();
+    with Logger = l {
+        log.info("before".to_string());
+        with Tracer = &t {
+            span_with("job", &[("n", "4".to_string())], || {
+                log.info("working".to_string());
+                sleep(Duration::millis(3));
+            });
+        }
+    }
+    unsafe("the lines outlive the logger") {
+        (*lines.get()).clone()
+    }  // => ["before", "in a span: working", "in a span: span job (1) n=4 took 3000 us"]
+}

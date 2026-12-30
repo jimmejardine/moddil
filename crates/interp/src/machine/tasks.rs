@@ -996,6 +996,12 @@ impl Machine<'_> {
             t.waits = Some(format!("in the kernel instance of the tile at ({x}, {y})").into());
         }
         let me = self.stack.current();
+        // Or the spans it is in (`obs.span.4`).
+        if t.waits.is_none()
+            && let Some(note) = self.span_note(me)
+        {
+            t.waits = Some(note.into());
+        }
         if self.sched.unwinding(me) {
             return Some(Stop::Trap(t));
         }

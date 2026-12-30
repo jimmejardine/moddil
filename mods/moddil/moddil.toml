@@ -25,3 +25,4 @@ gpu = { path = "../gpu" }
 web = { path = "../web" }
 reflect = { path = "../reflect" }
 text = { path = "../text" }
+trace = { path = "../trace" }

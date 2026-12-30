@@ -25,6 +25,9 @@ pub(super) enum ScopeItem {
     /// A `with Logger` block's logger, popped off the task's stack of loggers however the block
     /// is left (`obs.log.2`).
     LoggerPop,
+    /// A `with Tracer` block's tracer, popped off the task's stack of tracers however the block
+    /// is left (`obs.span.2`).
+    TracerPop,
     /// A `catch` arm's suppressed errors, dropped however the arm is left (`err.suppressed.1`).
     CatchEnd,
     /// A function's postconditions and its struct's invariants (`contract.ensures.1`), held

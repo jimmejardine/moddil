@@ -75,6 +75,41 @@ impl Machine<'_> {
                 let top = self.loggers.get(&me).and_then(|v| v.last()).cloned();
                 self.natives.option_of(top)
             }
+            // The tracers in scope (`obs.span.2`), and the spans the task is in (`obs.span.1`).
+            AllocOp::TracerPush => {
+                self.tracers.entry(me).or_default().push(values[0].clone());
+                Value::Unit
+            }
+            AllocOp::TracerPop => {
+                if let Some(v) = self.tracers.get_mut(&me) {
+                    v.pop();
+                }
+                Value::Unit
+            }
+            AllocOp::TracerTop => {
+                let top = self.tracers.get(&me).and_then(|v| v.last()).cloned();
+                self.natives.option_of(top)
+            }
+            AllocOp::SpanPush => {
+                let name = match self.stack.deref(&values[0]) {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                self.spans_begun += 1;
+                let id = self.spans_begun;
+                self.spans.entry(me).or_default().push((id, Some(name)));
+                Value::Int(id)
+            }
+            AllocOp::SpanPop => {
+                if let Some(v) = self.spans.get_mut(&me) {
+                    v.pop();
+                }
+                Value::Unit
+            }
+            AllocOp::SpanTop => {
+                let top = self.spans.get(&me).and_then(|v| v.last());
+                Value::Int(top.map_or(0, |(id, _)| *id))
+            }
             // The interpreter's own memory does not run out before the host's does, so the one
             // that may give null gives what the other does.
             AllocOp::RawAlloc | AllocOp::RawTryAlloc => Value::Foreign(crate::cmem::raw_alloc(
@@ -105,10 +140,42 @@ impl Machine<'_> {
             .flatten()
     }
 
+    /// The spans task `t` is in, outermost first, for a trap's report (`obs.span.4`), as
+    /// `moddil-rt` says them: none if it is in none.
+    pub(super) fn span_note(&self, t: usize) -> Option<String> {
+        let spans = self.spans.get(&t).filter(|s| !s.is_empty())?;
+        let path: Vec<String> = spans
+            .iter()
+            .map(|(id, name)| match name {
+                Some(name) => format!("`{name}`"),
+                None => format!("{id}"),
+            })
+            .collect();
+        Some(format!("in span {}", path.join(" > ")))
+    }
+
     /// Task `t`, started by the running task, starts with its allocator in scope
     /// (`alloc.task.1`).
     pub(super) fn inherit_alloc(&mut self, t: usize) {
         let me = self.stack.current();
+        // Its tracer (`obs.span.2`), and the span it is started in (`obs.span.1`).
+        match self.tracers.get(&me).and_then(|v| v.last()).cloned() {
+            Some(top) => {
+                self.tracers.insert(t, vec![top]);
+            }
+            None => {
+                self.tracers.remove(&t);
+            }
+        }
+        match self.spans.get(&me).and_then(|v| v.last()) {
+            Some((id, _)) => {
+                let started_in = vec![(*id, None)];
+                self.spans.insert(t, started_in);
+            }
+            None => {
+                self.spans.remove(&t);
+            }
+        }
         // And its logger (`obs.log.2`).
         match self.loggers.get(&me).and_then(|v| v.last()).cloned() {
             Some(top) => {

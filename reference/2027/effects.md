@@ -82,6 +82,32 @@ the prelude's `Logger` (`fn event(&self, level: LogLevel, text: &str)`, `LogLeve
 starts in the block. The log stays ambient: no signature names `Logger`, and a logger returns
 nothing.
 
+**obs.span.1** `span(name, body)` is `body()`, a closure with no parameters, run as a **span**
+named `name`: a part of the run that begins before the body runs and ends when the body is left,
+however it is (its end, a `return`, an error, an `escape`, a trap that unwinds it).
+`span_with(name, fields, body)` has it carry `fields`, a slice of `(&str, String)` pairs: each a
+name and a text, as a request's number. Both have the body's value, fail as it does, need no
+effect of their own, and change nothing the body computes. A span has a number, its own in the
+run; the span it began in is its **parent**: the innermost one its task is in, and for a task in
+none, the one its starter was in when it started it. So spans follow the tasks: a task's spans
+begin in the span the task was started in.
+
+**obs.span.2** `with Tracer = t { … }` tells `t`, the prelude's `Tracer`, of each span the code
+its block runs begins and ends (`fn begin(&self, span: &Span)`, `fn end(&self, span: &Span)`),
+as a logger is told of the log's events (**obs.log.2**): the innermost installed is told, in the
+task and in the tasks it starts in the block. A `Span` is `{ id, parent, task, name, fields }`:
+its number, its parent's if it has one, the number of the task it runs in, its name and what it
+carries. Spans stay ambient: no signature names `Tracer`, a tracer returns nothing, and with none
+installed a span costs its number.
+
+**obs.span.3** A logger is told the span an event is logged in: the log calls
+`Logger::event_in(span, level, text)`, `span` being the number of the innermost span the task is
+in, or `None`; unless a logger defines it, it is `event(level, text)`.
+
+**obs.span.4** A trap in a span has a note (**trap.note.1**), unless it has another: `in span`,
+then the spans its task is in, outermost first, with ` > ` between: each by its name between
+backquotes, and the one the task was started in by its number.
+
 **eff.entry.1** An entry point (`main`, a test) has no effects: each need of its calls is met by a
 `with` inside it (E0602). It has the control effects, from the runtime.
 

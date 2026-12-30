@@ -133,6 +133,7 @@ projects! {
     sync => "mods/sync/tests",
     text => "mods/text/tests",
     time => "mods/time/tests",
+    trace => "mods/trace/tests",
     units => "mods/units/tests",
     simd => "mods/simd/tests",
     fs => "mods/fs/tests",

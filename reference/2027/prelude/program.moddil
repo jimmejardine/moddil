@@ -150,6 +150,12 @@ enum LogLevel {
 // it changes nothing the program computes.
 trait Logger {
     fn event(&self, level: LogLevel, text: &str);
+
+    // The event, with the number of the span it was logged in, if it was in one
+    // (`obs.span.3`): `event` of it, unless the logger says otherwise.
+    fn event_in(&self, span: Option<int>, level: LogLevel, text: &str) {
+        self.event(level, text);
+    }
 }
 
 // The running task's stack of loggers: `with Logger = h` pushes `h` before its block and pops it
@@ -167,28 +173,28 @@ fn __logger_top() -> Option<&dyn Logger>;
 impl Log {
     fn debug(&self, msg: String) {
         match __logger_top() {
-            Some(l) => l.event(LogLevel::Debug, msg.as_str()),
+            Some(l) => l.event_in(__span_now(), LogLevel::Debug, msg.as_str()),
             None    => self.stderr_debug(msg),
         }
     }
 
     fn info(&self, msg: String) {
         match __logger_top() {
-            Some(l) => l.event(LogLevel::Info, msg.as_str()),
+            Some(l) => l.event_in(__span_now(), LogLevel::Info, msg.as_str()),
             None    => self.stderr_info(msg),
         }
     }
 
     fn warn(&self, msg: String) {
         match __logger_top() {
-            Some(l) => l.event(LogLevel::Warn, msg.as_str()),
+            Some(l) => l.event_in(__span_now(), LogLevel::Warn, msg.as_str()),
             None    => self.stderr_warn(msg),
         }
     }
 
     fn error(&self, msg: String) {
         match __logger_top() {
-            Some(l) => l.event(LogLevel::Error, msg.as_str()),
+            Some(l) => l.event_in(__span_now(), LogLevel::Error, msg.as_str()),
             None    => self.stderr_error(msg),
         }
     }
@@ -205,6 +211,105 @@ impl Log {
 }
 
 const log: Log = Log;
+
+// A span (`obs.span.1`): a named part of a run, from where it begins to where it ends. Its
+// number is its own in the run; `parent` is the span it began in, which may be another task's
+// (the one its task was started in); `task` is the task it runs in; `fields` are what it was
+// given to carry, each a name and a text.
+#[derive(Debug, Clone)]
+struct Span {
+    id: int,
+    parent: Option<int>,
+    task: int,
+    name: String,
+    fields: Vec<(String, String)>,
+}
+
+// What is told of the spans (`obs.span.2`): `with Tracer = t { … }` tells `t` of each span the
+// code its block runs begins and ends, in this task and the tasks it starts. A tracer returns
+// nothing, so it changes nothing the program computes.
+trait Tracer {
+    fn begin(&self, span: &Span);
+    fn end(&self, span: &Span);
+}
+
+// The running task's stack of tracers: `with Tracer = t` pushes `t` before its block and pops
+// it after, however the block is left.
+#[intrinsic]
+fn __tracer_push(t: &dyn Tracer);
+
+#[intrinsic]
+fn __tracer_pop();
+
+// The innermost tracer installed, if any.
+#[intrinsic]
+fn __tracer_top() -> Option<&dyn Tracer>;
+
+// The running task's stack of spans: one begun, named `name`, whose number it gives; the
+// innermost ended; and the innermost's number, or 0 if the task is in none.
+#[intrinsic]
+fn __span_push(name: &str) -> int;
+
+#[intrinsic]
+fn __span_pop();
+
+#[intrinsic]
+fn __span_top() -> int;
+
+// The number of the span the running task is in, if it is in one.
+fn __span_now() -> Option<int> {
+    let id = __span_top();
+    if id == 0 { None } else { Some(id) }
+}
+
+// Ends the span it was made for, however that span's body is left: the tracer told of its
+// beginning is told of its end.
+struct __SpanEnd {
+    told: Option<Span>,
+}
+
+impl Drop for __SpanEnd {
+    fn drop(self) {
+        if let Some(span) = &self.told {
+            if let Some(t) = __tracer_top() {
+                t.end(span);
+            }
+        }
+        __span_pop();
+    }
+}
+
+// Begins a span named `name` with `fields`, in the span the task is in.
+fn __span_begin(name: &str, fields: &[(&str, String)]) -> __SpanEnd {
+    let parent = __span_now();
+    let id = __span_push(name);
+    match __tracer_top() {
+        Some(t) => {
+            let mut carried = Vec::new();
+            for f in fields {
+                carried.push((f.0.to_string(), f.1.clone()));
+            }
+            let span = Span { id, parent, task: __task_id(), name: name.to_string(), fields: carried };
+            t.begin(&span);
+            __SpanEnd { told: Some(span) }
+        }
+        None => __SpanEnd { told: None },
+    }
+}
+
+// `body()`, as a span named `name` (`obs.span.1`): the span begins before the body runs and
+// ends when the body is left, however it is. It needs no effect, and changes nothing `body`
+// computes.
+fn span<F: FnOnce() -> R, R>(name: &str, body: F) -> R with fail(F::Fails) {
+    let end = __span_begin(name, &[]);
+    body()?
+}
+
+// `span`, the span carrying `fields`: each a name and a text, as a request's number.
+fn span_with<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, String)], body: F) -> R with fail(F::Fails) {
+    let end = __span_begin(name, fields);
+    body()?
+}
 
 // The error `X::new(v)` fails with when `v` is not an `X` (`refine.new.1`): the refined type's
 // name, its `where` clause as written, and the value as `Debug` shows it.

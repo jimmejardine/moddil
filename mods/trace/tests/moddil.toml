@@ -1,0 +1,7 @@
+[mod]
+name = "trace_tests"
+edition = "2027"
+capabilities = ["unsafe"]
+
+[dependencies]
+trace = { path = ".." }

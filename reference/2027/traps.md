@@ -16,7 +16,8 @@ what waits for the runtimes, a `select` on a `#[selectable]` function (**task.se
 
 **trap.note.1** A trap may carry a **note**, made when it happens, of what the place of its check
 does not say: a deadlock's, what each task waits for; a trap's in a GPU kernel, which instance it
-was in ([GPU kernels](gpu.md), **gpu.trap.2**). The trap's report shows it after the place, and an
+was in ([GPU kernels](gpu.md), **gpu.trap.2**); another trap's in a span, the spans it was in
+([Effects](effects.md), **obs.span.4**). The trap's report shows it after the place, and an
 isolated scope's `Trapped` has it as `note` (**task.isolate.1**), but for a deadlock's. Most traps
 have none.
 

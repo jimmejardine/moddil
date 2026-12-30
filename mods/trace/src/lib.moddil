@@ -1,0 +1,172 @@
+//! Tracers (`observability.md`: Spans and context propagation): handlers for the prelude's
+//! `Tracer`, which `with Tracer = t { … }` tells of each span the code its block runs begins
+//! and ends (`obs.span.2`). `Collector` keeps the spans that ended, for a test or a report to
+//! read; `ToLog` writes each to the log.
+
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
+
+/// A span that ended: the span, when it began on the run's clock, and how long it took.
+#[derive(Debug, Clone)]
+pub struct Finished {
+    pub span: Span,
+    pub began: Duration,
+    pub took: Duration,
+}
+
+/// Keeps the spans that ended, in the order they did. Tasks that run at once may tell it of
+/// their spans: what it keeps is behind a lock held for a step, which no task waits long for.
+pub struct Collector {
+    /// 0 when free, 1 while a task reads or changes what it keeps.
+    held: UnsafeCell<int>,
+    /// The spans begun and not ended, each with when it began.
+    open: UnsafeCell<Vec<(int, Duration)>>,
+    done: UnsafeCell<Vec<Finished>>,
+}
+
+impl Collector {
+    pub fn new() -> Collector {
+        Collector { held: UnsafeCell::new(0), open: UnsafeCell::new(Vec::new()), done: UnsafeCell::new(Vec::new()) }
+    }
+
+    /// The spans that have ended, in the order they did.
+    pub fn finished(&self) -> Vec<Finished> {
+        self.lock();
+        let all = unsafe("the lock is held, so no other task reaches the spans") {
+            (*self.done.get()).clone()
+        };
+        self.unlock();
+        all
+    }
+
+    /// The spans that have ended as text, a line each in the order they began: its name, its
+    /// fields, and under it, two spaces further in, the spans that began in it, in whatever
+    /// task they ran.
+    pub fn tree(&self) -> String {
+        let mut all = self.finished();
+        all.sort_by_key(|f| f.span.id);
+        let mut out = String::new();
+        for f in &all {
+            if !inside(&all, f.span.parent) {
+                line(&all, f, 0, &mut out);
+            }
+        }
+        out
+    }
+
+    fn lock(&self) {
+        // A step's work: a task that finds it held looks again at once.
+        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+    }
+
+    fn unlock(&self) {
+        atomic::store(self.held.get(), 0, Ordering::Release);
+    }
+}
+
+/// Whether `parent` is one of `all`.
+fn inside(all: &Vec<Finished>, parent: Option<int>) -> bool {
+    match parent {
+        Some(p) => all.iter().any(|f| f.span.id == p),
+        None    => false,
+    }
+}
+
+/// `f`'s line, `depth` in, then those of the spans of `all` that began in it.
+fn line(all: &Vec<Finished>, f: &Finished, depth: int, out: &mut String) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+    out.push_str(f.span.name.as_str());
+    for field in &f.span.fields {
+        out.push_str(fmt" {field.0}={field.1}".as_str());
+    }
+    out.push_str("\n");
+    for child in all {
+        if child.span.parent == Some(f.span.id) {
+            line(all, child, depth + 1, out);
+        }
+    }
+}
+
+impl Tracer for Collector {
+    fn begin(&self, span: &Span) {
+        let now = elapsed();
+        self.lock();
+        unsafe("the lock is held, so no other task reaches the spans") {
+            (*self.open.get()).push((span.id, now));
+        }
+        self.unlock();
+    }
+
+    fn end(&self, span: &Span) {
+        let now = elapsed();
+        self.lock();
+        unsafe("the lock is held, so no other task reaches the spans") {
+            let open = &mut *self.open.get();
+            let mut began = now;
+            let mut i = 0;
+            while i < open.len() {
+                if open[i].0 == span.id {
+                    began = open.remove(i).1;
+                    break;
+                }
+                i += 1;
+            }
+            (*self.done.get()).push(Finished { span: span.clone(), began, took: now - began });
+        }
+        self.unlock();
+    }
+}
+
+/// Writes each span to the log as it ends: its name, its number, the span it began in, its
+/// fields, and how long it took.
+pub struct ToLog {
+    held: UnsafeCell<int>,
+    open: UnsafeCell<Vec<(int, Duration)>>,
+}
+
+impl ToLog {
+    pub fn new() -> ToLog {
+        ToLog { held: UnsafeCell::new(0), open: UnsafeCell::new(Vec::new()) }
+    }
+}
+
+impl Tracer for ToLog {
+    fn begin(&self, span: &Span) {
+        let now = elapsed();
+        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        unsafe("the lock is held, so no other task reaches the spans") {
+            (*self.open.get()).push((span.id, now));
+        }
+        atomic::store(self.held.get(), 0, Ordering::Release);
+    }
+
+    fn end(&self, span: &Span) {
+        let now = elapsed();
+        let mut began = now;
+        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        unsafe("the lock is held, so no other task reaches the spans") {
+            let open = &mut *self.open.get();
+            let mut i = 0;
+            while i < open.len() {
+                if open[i].0 == span.id {
+                    began = open.remove(i).1;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        atomic::store(self.held.get(), 0, Ordering::Release);
+        let mut text = fmt"span {span.name} ({span.id}";
+        if let Some(p) = span.parent {
+            text.push_str(fmt", in {p}".as_str());
+        }
+        text.push_str(")");
+        for field in &span.fields {
+            text.push_str(fmt" {field.0}={field.1}".as_str());
+        }
+        text.push_str(fmt" took {(now - began).nanos() / 1000} us".as_str());
+        log.info(text);
+    }
+}

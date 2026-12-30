@@ -1,0 +1,182 @@
+// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4
+
+use core::cell::UnsafeCell;
+
+/// Writes what it is told of each span: `+name` where one begins, `-name` where it ends, with
+/// whether it began in another and what it carries.
+struct Told {
+    text: *mut String,
+}
+
+impl Tracer for Told {
+    fn begin(&self, span: &Span) {
+        let mut line = fmt"+{span.name}";
+        if span.parent.is_some() {
+            line.push_str("^");
+        }
+        for f in &span.fields {
+            line.push_str(fmt"[{f.0}={f.1}]".as_str());
+        }
+        unsafe("the text outlives the tracer") {
+            (*self.text).push_str(line.as_str());
+            (*self.text).push_str(" ");
+        }
+    }
+
+    fn end(&self, span: &Span) {
+        unsafe("the text outlives the tracer") {
+            (*self.text).push_str(fmt"-{span.name} ".as_str());
+        }
+    }
+}
+
+fn priced(n: int) -> int {
+    span("price", || n * 3)
+}
+
+test "a span runs its body and has its value, with no tracer too" {
+    span("outer", || priced(2) + span_with("inner", &[("n", "3".to_string())], || priced(3)))  // => 15
+}
+
+test "a tracer is told of the spans its block's code begins and ends" {
+    let text = UnsafeCell::new(String::new());
+    let t = Told { text: text.get() };
+    let mut total = 0;
+    with Tracer = t {
+        total = span_with("order", &[("id", "7".to_string()), ("venue", "x".to_string())], || priced(1) + priced(2));
+    }
+    // Outside the block no tracer is told.
+    total += priced(3);
+    total  // => 18
+    ;
+    unsafe("the text outlives the tracer") {
+        (*text.get()).clone()
+    }  // => "+order[id=7][venue=x] +price^ -price +price^ -price -order "
+}
+
+struct Refused;
+
+fn refused(n: int) -> int with fail(Refused) {
+    span("try", || {
+        if n > 1 { fail(Refused) }
+        n
+    })?
+}
+
+fn first_large(xs: &[int]) -> int {
+    for x in xs {
+        span("look", || if *x > 1 { escape *x });
+    }
+    0
+}
+
+test "a span ends however its body is left" {
+    let text = UnsafeCell::new(String::new());
+    let t = Told { text: text.get() };
+    let mut seen = 0;
+    with Tracer = t {
+        seen += match try { refused(1)? + refused(2)? } {
+            Ok(n)  => n,
+            Err(_) => 10,
+        };
+        seen += first_large(&[1, 5, 9][..]);
+    }
+    seen  // => 15
+    ;
+    unsafe("the text outlives the tracer") {
+        (*text.get()).clone()
+    }  // => "+try -try +try -try +look -look +look -look "
+}
+
+test "a task's spans begin in the span it was started in, and its tracer is its starter's" {
+    let text = UnsafeCell::new(String::new());
+    let t = Told { text: text.get() };
+    with Tracer = t {
+        span("batch", || {
+            scope(|s| {
+                s.spawn(|| priced(1));
+            });
+        });
+        // A task started in no span begins its spans in none.
+        scope(|s| {
+            s.spawn(|| priced(2));
+        });
+    }
+    unsafe("the text outlives the tracer") {
+        (*text.get()).clone()
+    }  // => "+batch +price^ -price -batch +price -price "
+}
+
+/// Keeps whether each of the log's events was logged in a span.
+struct Marks {
+    text: *mut String,
+}
+
+impl Logger for Marks {
+    fn event(&self, level: LogLevel, text: &str) {
+        self.event_in(None, level, text);
+    }
+
+    fn event_in(&self, span: Option<int>, level: LogLevel, text: &str) {
+        let mark = if span.is_some() { "in:" } else { "out:" };
+        unsafe("the text outlives the logger") {
+            (*self.text).push_str(mark);
+            (*self.text).push_str(text);
+            (*self.text).push_str(" ");
+        }
+    }
+}
+
+test "a logger is told the span an event is logged in" {
+    let text = UnsafeCell::new(String::new());
+    let l = Marks { text: text.get() };
+    with Logger = l {
+        log.info("a".to_string());
+        span("job", || {
+            log.warn("b".to_string());
+            scope(|s| {
+                s.spawn(|| log.info("c".to_string()));
+            });
+        });
+        log.info("d".to_string());
+    }
+    unsafe("the text outlives the logger") {
+        (*text.get()).clone()
+    }  // => "out:a in:b in:c out:d "
+}
+
+fn third(v: &Vec<int>) -> int {
+    span_with("third", &[("of", fmt"{v.len()}")], || v[2])
+}
+
+test "a trap's report says the spans it happened in" {
+    let v = Vec::from_array([1, 2]);
+    let r = try { scope(|s| span("request", || third(&v)), isolate: true)? };
+    match r {
+        Ok(_)  => "".to_string(),
+        Err(e) => e.note,
+    }  // => "in span `request` > `third`"
+    ;
+    // A task says the span it was started in by its number, which a tracer was told.
+    let r = try {
+        scope(|s| span("batch", || {
+            scope(|inner| {
+                inner.spawn(|| span("item", || third(&v)));
+            });
+        }), isolate: true)?
+    };
+    match r {
+        Ok(_)  => "".to_string(),
+        Err(e) => e.note,
+    }  // => "in span 3 > `item` > `third`"
+}
+
+test "a trap outside every span says none" {
+    let v = Vec::from_array([1, 2]);
+    span("done", || 1);
+    let r = try { scope(|s| v[2], isolate: true)? };
+    match r {
+        Ok(_)  => "".to_string(),
+        Err(e) => e.note,
+    }  // => ""
+}

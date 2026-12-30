@@ -60,10 +60,17 @@ metric.count("orders.filled", 1, venue: order.venue)
 
 - **Every scope and task is a span** automatically. The structured-concurrency tree is the span tree,
   so parent/child relationships need no manual context passing.
-- Users add spans for logical operations (`span("checkout") { … }`).
-- **Span fields carry request-scoped data** such as a request ID: `span("request", id: rid) { … }`.
-  Every log line and trace inside carries it, and it never appears in a signature
+- Users add spans for logical operations: `span("checkout", || { … })`, the body a closure as
+  any block passed to a function is ([`closures.md`](closures.md): there are no trailing
+  lambdas).
+- **Span fields carry request-scoped data** such as a request ID:
+  `span_with("request", &[("id", fmt"{rid}")], || { … })`. Every log line and trace inside
+  carries the span, and it never appears in a signature
   ([`effects-and-capabilities.md`: Context data](effects-and-capabilities.md#context-data)).
+- **Built so far**: a span's parent is the span its task is in, or the one the task was started
+  in, so user spans follow the task tree; a `Tracer` handler is told of each span's beginning and
+  end (`mods/trace`); a logger is told the span of each event; a trap's report names the spans
+  it happened in. A scope or a task is not yet a span a tracer is told of by itself.
 - **GPU launches are spans** ([`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)).
 - **Calls through the `Remote` effect** ([Distributed and multi-tier programs](distribution.md)) carry W3C Trace Context automatically, so a
   trace follows a request from browser to API to worker.

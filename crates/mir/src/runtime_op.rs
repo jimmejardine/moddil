@@ -123,8 +123,9 @@ ops! {
 }
 
 ops! {
-    /// An operation on the allocators (`alloc.with.1`) and the loggers (`obs.log.2`) in scope,
-    /// on the ranges allocators own (`alloc.claim.1`), or on memory itself.
+    /// An operation on the allocators (`alloc.with.1`), the loggers (`obs.log.2`) and the
+    /// tracers (`obs.span.2`) in scope, on the spans the task is in (`obs.span.1`), on the
+    /// ranges allocators own (`alloc.claim.1`), or on memory itself.
     AllocOp {
         Push = "__alloc_push",
         PushNone = "__alloc_push_none",
@@ -137,6 +138,12 @@ ops! {
         LoggerPush = "__logger_push",
         LoggerPop = "__logger_pop",
         LoggerTop = "__logger_top",
+        TracerPush = "__tracer_push",
+        TracerPop = "__tracer_pop",
+        TracerTop = "__tracer_top",
+        SpanPush = "__span_push",
+        SpanPop = "__span_pop",
+        SpanTop = "__span_top",
         RawAlloc = "__raw_alloc",
         RawTryAlloc = "__raw_try_alloc",
         RawFree = "__raw_free",

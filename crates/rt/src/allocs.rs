@@ -3,7 +3,7 @@
 //! own, kept with its other state as it moves between threads ([`crate::run::TaskLocals`]), so
 //! it takes no lock; a spawned task starts with its spawner's innermost one (`alloc.task.1`).
 
-use crate::run::{ALLOCS, LOGGERS, ctx};
+use crate::run::{ALLOCS, LOGGERS, SPANS, TRACERS, ctx};
 
 /// `__alloc_push`: `with Alloc = a` installs `a`, whose `&dyn Alloc` is `data` and `vtable`.
 #[allow(unsafe_code)]
@@ -102,6 +102,121 @@ pub(crate) fn begin_logger(top: [u64; 2]) {
             a.push(top);
         }
     });
+}
+
+/// `__tracer_push`: `with Tracer = t` installs `t`, whose `&dyn Tracer` is `data` and `vtable`
+/// (`obs.span.2`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_tracer_push")]
+pub(crate) extern "C" fn tracer_push(data: u64, vtable: u64) {
+    TRACERS.with(|a| a.borrow_mut().push([data, vtable]));
+}
+
+/// `__tracer_pop`: the innermost one's block is left.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_tracer_pop")]
+pub(crate) extern "C" fn tracer_pop() {
+    TRACERS.with(|a| a.borrow_mut().pop());
+}
+
+/// `__tracer_top`: the innermost one, as an `Option<&dyn Tracer>` at `out` (two zero words for
+/// `None`), each word a pointer's width.
+///
+/// # Safety
+///
+/// `out` has room for two words.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_tracer_top")]
+pub(crate) unsafe extern "C" fn tracer_top(out: *mut usize) {
+    let top = tracer_top_words();
+    // SAFETY: as the caller says; the words were addresses, so they fit.
+    unsafe {
+        *out = top[0] as usize;
+        *out.add(1) = top[1] as usize;
+    }
+}
+
+/// The running task's innermost tracer, or zeros: what a task it starts begins with.
+pub(crate) fn tracer_top_words() -> [u64; 2] {
+    TRACERS
+        .with(|a| a.borrow().last().copied())
+        .unwrap_or([0, 0])
+}
+
+/// `__span_push`: the running task begins a span named by the `n` bytes of text at `name`
+/// (`obs.span.1`): its number, which no other span of the run has.
+///
+/// # Safety
+///
+/// `name` points to `n` bytes of UTF-8.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_span_push")]
+pub(crate) unsafe extern "C" fn span_push(name: *const u8, n: u64) -> i64 {
+    // SAFETY: as the caller says.
+    let name =
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, n as usize)) };
+    let id = ctx()
+        .spans
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    SPANS.with(|s| s.borrow_mut().push((id, Some(name.into()))));
+    id as i64
+}
+
+/// `__span_pop`: the innermost span ends.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_span_pop")]
+pub(crate) extern "C" fn span_pop() {
+    SPANS.with(|s| s.borrow_mut().pop());
+}
+
+/// `__span_top`: the number of the span the running task is in, or 0 if it is in none.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_span_top_of_task")]
+pub(crate) extern "C" fn span_top_of_task() -> i64 {
+    span_top() as i64
+}
+
+/// The number of the span the running task is in, or 0: what a task it starts begins in.
+pub(crate) fn span_top() -> u64 {
+    SPANS.with(|s| s.borrow().last().map_or(0, |(id, _)| *id))
+}
+
+/// A task begins, with tracer `top` in scope (zeros for none), in span `span` (0 for none).
+pub(crate) fn begin_spans(top: [u64; 2], span: u64) {
+    TRACERS.with(|a| {
+        let mut a = a.borrow_mut();
+        a.clear();
+        if top != [0, 0] {
+            a.push(top);
+        }
+    });
+    SPANS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.clear();
+        if span != 0 {
+            s.push((span, None));
+        }
+    });
+}
+
+/// The spans the running task is in, outermost first, for a trap's report (`obs.span.4`): each
+/// by its name, and the one the task was started in by its number; none if it is in none.
+pub(crate) fn span_note() -> Option<String> {
+    SPANS.with(|s| {
+        let s = s.borrow();
+        if s.is_empty() {
+            return None;
+        }
+        let path: Vec<String> = s
+            .iter()
+            .map(|(id, name)| match name {
+                Some(name) => format!("`{name}`"),
+                None => format!("{id}"),
+            })
+            .collect();
+        Some(format!("in span {}", path.join(" > ")))
+    })
 }
 
 /// The address ranges allocators own (`alloc.claim.1`): each range's start, with its end and its

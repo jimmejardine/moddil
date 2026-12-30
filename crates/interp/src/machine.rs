@@ -62,6 +62,13 @@ struct Machine<'a> {
     caught_notes: std::collections::HashMap<usize, Vec<Vec<String>>>,
     /// Each task's stack of loggers (`obs.log.2`), innermost last.
     loggers: std::collections::HashMap<usize, Vec<Value>>,
+    /// Each task's stack of tracers (`obs.span.2`), innermost last.
+    tracers: std::collections::HashMap<usize, Vec<Value>>,
+    /// The spans each task is in (`obs.span.1`), innermost last: each one's number, and its
+    /// name, which the one the task was started in has none of here.
+    spans: std::collections::HashMap<usize, Vec<(i64, Option<String>)>>,
+    /// How many spans the run has begun: the last one's number.
+    spans_begun: i64,
     /// The bodies run so far: asking the database for one costs more than most calls do.
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
     /// The bodies of the anonymous impls' methods called through `dyn` whose trait's method
@@ -230,6 +237,9 @@ impl<'a> Machine<'a> {
             caught: std::collections::HashMap::new(),
             caught_notes: std::collections::HashMap::new(),
             loggers: std::collections::HashMap::new(),
+            tracers: std::collections::HashMap::new(),
+            spans: std::collections::HashMap::new(),
+            spans_begun: 0,
             bodies: std::cell::RefCell::default(),
             thunks: std::cell::RefCell::default(),
             calls: std::collections::HashMap::new(),

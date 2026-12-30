@@ -106,12 +106,16 @@ single-threaded; Web Workers come later.
 - Sends without a copy (`io_uring`'s `SEND_ZC`), past a size: to be measured on a machine
   with a network card, since through the loopback the kernel copies all the same.
 
-**P141. Spans** (`reference/2027/prelude`, `crates/rt`, a handler mod in `mods/`; L;
+**P141. Spans, what is left** (`crates/rt`, `crates/interp`, `crates/native`, the prelude; M;
 [`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).
-No `span` is built. The ambient, write-only `span` effect (`span("checkout", id: rid) { … }`)
-and a mod that handles it; every scope and task a span, whose parent is the task tree's
-(`Introspect::tasks` has each task's scope and executor); the span a task is in, as a value
-its logs and a trap's report carry. Trace context across `Remote` calls comes with `Remote`.
+`span`, `span_with`, the `Tracer` handler and `mods/trace` are built (`obs.span.1` to
+`obs.span.4`). Left:
+- a scope and a task as spans a tracer is told of by themselves: a task's beginning and end are
+  the runtime's to tell (each back end's entry of a task, and the interpreter's), where a
+  tracer is a `&dyn Tracer` of the program's;
+- a span's fields as named arguments with their types (`span("request", id: rid)`), which the
+  log's events have none of either ([Compile-time interned events](observability.md#compile-time-interned-events)): fields are texts;
+- `metric`; trace context across `Remote` calls, which comes with `Remote`.
 
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).

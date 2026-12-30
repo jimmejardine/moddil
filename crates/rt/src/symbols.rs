@@ -4,7 +4,8 @@
 
 use crate::allocs::{
     alloc_pop, alloc_push, alloc_top, logger_pop, logger_push, logger_top, range_add, range_own,
-    range_owner, range_remove,
+    range_owner, range_remove, span_pop, span_push, span_top_of_task, tracer_pop, tracer_push,
+    tracer_top,
 };
 use crate::baton::DropFn;
 use crate::frames::frames;
@@ -204,6 +205,12 @@ runtime_fns! {
     LoggerPush = logger_push(u64, u64);
     LoggerPop = logger_pop();
     LoggerTop = logger_top(*mut usize);
+    TracerPush = tracer_push(u64, u64);
+    TracerPop = tracer_pop();
+    TracerTop = tracer_top(*mut usize);
+    SpanPush = span_push(*const u8, u64) -> i64;
+    SpanPop = span_pop();
+    SpanTop = span_top_of_task() -> i64;
 
     // The runtime a program installs, and its executors.
     InstallRuntime = install_runtime(i64, i64);

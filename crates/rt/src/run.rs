@@ -94,6 +94,8 @@ pub(crate) struct Ctx {
     pub(crate) parallel: AtomicBool,
     /// How many workers the parallel runtime has, if the run says (`[[exe]] cores`).
     cores: AtomicUsize,
+    /// How many spans the run has begun (`obs.span.1`): the last one's number.
+    pub(crate) spans: std::sync::atomic::AtomicU64,
 }
 
 impl Ctx {
@@ -121,6 +123,12 @@ thread_local! {
     /// The stack of loggers this thread's task installed (`obs.log.2`), each a `&dyn Logger`,
     /// innermost last.
     pub(crate) static LOGGERS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
+    /// The stack of tracers this thread's task installed (`obs.span.2`), each a `&dyn Tracer`,
+    /// innermost last.
+    pub(crate) static TRACERS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
+    /// The spans this thread's task is in (`obs.span.1`), innermost last: each one's number,
+    /// and its name, which the one the task was started in has none of here.
+    pub(crate) static SPANS: RefCell<Vec<(u64, Option<Box<str>>)>> = const { RefCell::new(Vec::new()) };
     /// The trace of the error this thread's task is raising (`err.trace.1`).
     pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
@@ -269,6 +277,8 @@ pub(crate) struct TaskLocals {
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
     loggers: Vec<[u64; 2]>,
+    tracers: Vec<[u64; 2]>,
+    spans: Vec<(u64, Option<Box<str>>)>,
     trace: Trace,
     aside: Vec<Trace>,
     caught: Vec<Vec<Kept>>,
@@ -282,6 +292,8 @@ pub(crate) fn save_locals() -> TaskLocals {
         computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
         allocs: ALLOCS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         loggers: LOGGERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        tracers: TRACERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        spans: SPANS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         caught: CAUGHT.with(|t| std::mem::take(&mut *t.borrow_mut())),
@@ -295,6 +307,8 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     COMPUTING.with(|c| *c.borrow_mut() = l.computing);
     ALLOCS.with(|a| *a.borrow_mut() = l.allocs);
     LOGGERS.with(|a| *a.borrow_mut() = l.loggers);
+    TRACERS.with(|a| *a.borrow_mut() = l.tracers);
+    SPANS.with(|a| *a.borrow_mut() = l.spans);
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
     CAUGHT.with(|t| *t.borrow_mut() = l.caught);
@@ -369,6 +383,7 @@ fn new_ctx() -> Arc<Ctx> {
         deferred: crate::deferred::Deferred::default(),
         parallel: AtomicBool::new(false),
         cores: AtomicUsize::new(0),
+        spans: std::sync::atomic::AtomicU64::new(0),
     })
 }
 
@@ -681,7 +696,10 @@ pub fn last_trapped() -> Option<Trapped> {
 pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8 {
     let stack = crate::frames::call_sites();
     // The kernel instance it is in, if it is in one: no longer, as the trap leaves it.
-    let note = INSTANCE.with(Cell::take).map(|(x, y)| instance_note(x, y));
+    let note = INSTANCE
+        .with(Cell::take)
+        .map(|(x, y)| instance_note(x, y))
+        .or_else(crate::allocs::span_note);
     let waits = waits.or_else(|| note.clone());
     let t = Trapped {
         site,
@@ -851,6 +869,10 @@ pub(crate) struct Start {
     alloc: [u64; 2],
     /// The logger in scope where it was started, or zeros (`obs.log.2`).
     logger: [u64; 2],
+    /// The tracer in scope where it was started, or zeros (`obs.span.2`).
+    tracer: [u64; 2],
+    /// The span it was started in, or 0 (`obs.span.1`).
+    span: u64,
 }
 
 /// Task `t`'s code, run in its turn, to its end; then the turn is given on (or the run aborted).
@@ -859,6 +881,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     let mut err = vec![0u128; (spec.err as usize).div_ceil(16).max(1)];
     crate::allocs::begin(spec.alloc);
     crate::allocs::begin_logger(spec.logger);
+    crate::allocs::begin_spans(spec.tracer, spec.span);
     c.deferred.open(t);
     let mut status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
     // What other tasks queued to it is dropped as it ends: a trap there ends the run.
@@ -929,6 +952,8 @@ fn spec_of(spec: &TaskSpec) -> Start {
         err: spec.err,
         alloc: crate::allocs::top(),
         logger: crate::allocs::logger_top_words(),
+        tracer: crate::allocs::tracer_top_words(),
+        span: crate::allocs::span_top(),
     }
 }
 

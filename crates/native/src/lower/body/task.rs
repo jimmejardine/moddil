@@ -339,10 +339,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// to `d`.
     fn alloc_op(&mut self, op: AllocOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
         match op {
-            AllocOp::Push | AllocOp::LoggerPush => {
+            AllocOp::Push | AllocOp::LoggerPush | AllocOp::TracerPush => {
                 let f = match op {
                     AllocOp::Push => RtFn::AllocPush,
-                    _ => RtFn::LoggerPush,
+                    AllocOp::LoggerPush => RtFn::LoggerPush,
+                    _ => RtFn::TracerPush,
                 };
                 let [data, vt] = self.dyn_words(&args[0])?;
                 self.rt_call(f, &[data, vt]);
@@ -357,10 +358,31 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             AllocOp::LoggerPop => {
                 self.rt_call(RtFn::LoggerPop, &[]);
             }
-            AllocOp::Top | AllocOp::LoggerTop => {
+            AllocOp::TracerPop => {
+                self.rt_call(RtFn::TracerPop, &[]);
+            }
+            // The spans the task is in (`obs.span.1`).
+            AllocOp::SpanPush => {
+                let Val::Mem(w) = self.operand(&args[0])? else {
+                    return Err("a span's name not as a `&str`".to_string());
+                };
+                let p = self.load_word(w, 0);
+                let n = self.load_len(w, self.wide_at(wide::META));
+                let id = self.rt_call(RtFn::SpanPush, &[p, n]).expect("its number");
+                self.write(d, Val::Scalar(id))?;
+            }
+            AllocOp::SpanPop => {
+                self.rt_call(RtFn::SpanPop, &[]);
+            }
+            AllocOp::SpanTop => {
+                let id = self.rt_call(RtFn::SpanTop, &[]).expect("a span's number");
+                self.write(d, Val::Scalar(id))?;
+            }
+            AllocOp::Top | AllocOp::LoggerTop | AllocOp::TracerTop => {
                 let f = match op {
                     AllocOp::Top => RtFn::AllocTop,
-                    _ => RtFn::LoggerTop,
+                    AllocOp::LoggerTop => RtFn::LoggerTop,
+                    _ => RtFn::TracerTop,
                 };
                 let a = self.addr_of(d)?;
                 self.rt_call(f, &[a]);
