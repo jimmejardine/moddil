@@ -1,0 +1,109 @@
+// covers: err.set.2
+
+#[derive(Debug, Clone, PartialEq)]
+struct EA {
+    n: int,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct EB {
+    why: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct EC;
+
+fn tell(e: EA | EB) -> String {
+    match e {
+        EA { n }   => fmt"a{n}",
+        EB { why } => why,
+    }
+}
+
+struct Kept {
+    last: Option<EA | EB>,
+    all: Vec<EA | EB | EC>,
+}
+
+enum Outcome {
+    Done(int),
+    Failed(EA | EB),
+}
+
+test "a member's error is widened where a value holding the set is built" {
+    // A variant's field.
+    let mut first: Option<EA | EB> = None;
+    first = Some(EA { n: 1 });
+    let second: Option<EA | EB> = Some(EB { why: "b".to_string() });
+    let shown = match (first, second) {
+        (Some(a), Some(b)) => fmt"{tell(a)} {tell(b)}",
+        _                  => "none".to_string(),
+    };
+    shown  // => "a1 b"
+    ;
+    // A tuple's and an array's elements.
+    let pair: (int, EA | EB) = (7, EA { n: 2 });
+    let both: [EA | EB; 2] = [EB { why: "x".to_string() }, EA { n: 3 }];
+    let [x, y] = both;
+    fmt"{pair.0} {tell(pair.1)} {tell(x)} {tell(y)}"  // => "7 a2 x a3"
+    ;
+    // A struct's fields, a `Vec`'s elements, and a smaller set for a larger.
+    let small: EA | EB = EA { n: 4 };
+    let kept = Kept { last: Some(EB { why: "k".to_string() }), all: [EC, small, EA { n: 5 }] };
+    let mut seen = 0;
+    for e in kept.all {
+        seen += match e {
+            EA { n } => n,
+            EB(_)    => 100,
+            EC(_)    => 1000,
+        };
+    }
+    let last = match kept.last {
+        Some(e) => tell(e),
+        None    => "none".to_string(),
+    };
+    (last, seen)  // => ("k", 1009)
+    ;
+    // An enum of the program's.
+    let out = [Outcome::Failed(EA { n: 6 }), Outcome::Done(1), Outcome::Failed(EB { why: "o".to_string() })];
+    let mut told: Vec<String> = [];
+    for o in out {
+        told.push(match o {
+            Outcome::Done(n)   => fmt"{n}",
+            Outcome::Failed(e) => tell(e),
+        });
+    }
+    told  // => ["a6", "1", "o"]
+    ;
+    // Nested: a tuple in an `Option` in a `Result`.
+    let deep: Result<Option<(EA | EB, int)>, EA | EB> = Ok(Some((EA { n: 8 }, 1)));
+    let also: Result<Option<(EA | EB, int)>, EA | EB> = Err(EB { why: "e".to_string() });
+    let shown = match (deep, also) {
+        (Ok(Some((a, _))), Err(b)) => fmt"{tell(a)} {tell(b)}",
+        _                          => "none".to_string(),
+    };
+    shown  // => "a8 e"
+}
+
+fn fails(n: int) -> int with fail(EA) {
+    fail(EA { n })
+}
+
+test "an error caught is kept as its set" {
+    let mut kept: Vec<EA | EB> = [];
+    let mut last: Option<EA | EB> = None;
+    for i in 0..2 {
+        match try { fails(i)? } {
+            Ok(_)  => {}
+            Err(e) => {
+                kept.push(e.clone());
+                last = Some(e);
+            }
+        }
+    }
+    let shown = match last {
+        Some(e) => tell(e),
+        None    => "none".to_string(),
+    };
+    (kept.len(), shown)  // => (2, "a1")
+}

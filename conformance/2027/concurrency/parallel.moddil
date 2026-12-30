@@ -1,0 +1,178 @@
+// covers: task.map.1, task.map.2, task.each.1, task.reduce.1, task.first-ok.1
+
+#[derive(Debug, Clone, PartialEq)]
+struct Oops {
+    n: int,
+}
+
+// `x`, after `x` milliseconds; a negative one fails with its size, as late.
+fn after(x: int) -> int with suspend, fail(Oops) {
+    if x < 0 {
+        sleep(Duration::millis(-x));
+        fail(Oops { n: -x })
+    }
+    sleep(Duration::millis(x));
+    x
+}
+
+// Whether `body` ends within `ms` milliseconds.
+fn within(ms: int, body: impl FnOnce()) -> bool {
+    let r = try { timeout(Duration::millis(ms), body)? };
+    r.is_ok()
+}
+
+test "parallel_map of many items, each result in its item's place" {
+    let mut items: Vec<int> = [];
+    for i in 0..37 {
+        items.push(i);
+    }
+    let squares = items.parallel_map(|x| *x * *x);
+    (squares.len(), squares[0], squares[1], squares[18], squares[36])  // => (37, 0, 1, 324, 1296)
+    ;
+    // Results that own what they hold.
+    let names = ["a", "bb", "ccc"].parallel_map(|s| fmt"<{*s}>");
+    names  // => ["<a>", "<bb>", "<ccc>"]
+    ;
+    [7].parallel_map(|x| *x + 1)  // => [8]
+}
+
+test "parallel_map's calls run at once, however the items are halved" {
+    let waits = [3, 3, 3, 3, 3, 3, 3];
+    (within(2, || {
+        waits.parallel_map(|w| sleep(Duration::millis(*w)));
+    }), within(4, || {
+        waits.parallel_map(|w| sleep(Duration::millis(*w)));
+    }))  // => (false, true)
+}
+
+test "parallel_map_all keeps each call's result, an error too, and cancels none" {
+    let waits = [2, -1, 4, -3];
+    let all = waits.parallel_map_all(|w| after(*w)?);
+    all  // => [Ok(2), Err(Oops { n: 1 }), Ok(4), Err(Oops { n: 3 })]
+    ;
+    let v: Vec<int> = [1, -1];
+    v.parallel_map_all(|w| after(*w)?, limit: 1)  // => [Ok(1), Err(Oops { n: 1 })]
+    ;
+    // Every call was made: the longest is what the call took.
+    (within(3, || {
+        waits.parallel_map_all(|w| after(*w)?);
+    }), within(5, || {
+        waits.parallel_map_all(|w| after(*w)?);
+    }))  // => (false, true)
+    ;
+    let none: Vec<int> = [];
+    none.parallel_map_all(|w| after(*w)?).len()  // => 0
+}
+
+test "parallel_for_each_mut changes each item in place" {
+    let mut xs = [1, 2, 3, 4, 5, 6, 7];
+    xs.parallel_for_each_mut(|x| {
+        *x *= 2;
+    });
+    xs  // => [2, 4, 6, 8, 10, 12, 14]
+    ;
+    let mut names: Vec<String> = ["a".to_string(), "b".to_string(), "c".to_string()];
+    names.parallel_for_each_mut(|s| s.push_str("!"));
+    names  // => ["a!", "b!", "c!"]
+    ;
+    let slice = &mut xs[1..3];
+    slice.parallel_for_each_mut(|x| {
+        *x = 0;
+    });
+    xs  // => [2, 0, 0, 8, 10, 12, 14]
+    ;
+    let mut none: Vec<int> = [];
+    none.parallel_for_each_mut(|x| {
+        *x = 1;
+    });
+    none  // => []
+}
+
+test "parallel_for_each_mut's calls run at once, a limit's runs one after another" {
+    let mut waits = [2, 2, 2, 2, 2, 2];
+    (within(1, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)))), within(3, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)))))  // => (false, true)
+    ;
+    // Two runs of three.
+    (within(5, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 2)), within(7, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 2)))  // => (false, true)
+    ;
+    // Four runs: of one, two, one and two.
+    (within(3, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 4)), within(5, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 4)))  // => (false, true)
+    ;
+    (within(11, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 1)), within(13, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 1)))  // => (false, true)
+    ;
+    (within(1, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 99)), within(3, || waits.parallel_for_each_mut(|w| sleep(Duration::millis(*w)), limit: 99)))  // => (false, true)
+}
+
+test "parallel_for_each_mut's first failure stops the rest" {
+    let mut waits = [9, -2, 8, -5];
+    let r = try {
+        waits.parallel_for_each_mut(|w| {
+            *w = after(*w)? + 100;
+        })?
+    };
+    r  // => Err(Oops { n: 2 })
+    ;
+    // None had ended before the failure.
+    waits  // => [9, -2, 8, -5]
+}
+
+test "parallel_reduce joins the halves' results, in the items' order" {
+    let xs = [1, 2, 3, 4, 5];
+    xs.parallel_reduce(0, |x| *x, |a, b| a + b)  // => 15
+    ;
+    let words = ["a", "b", "c", "d", "e"];
+    words.parallel_reduce(String::new(), |w| w.to_string(), |a, b| fmt"{a}{b}")  // => "abcde"
+    ;
+    // The calls of `combine` are the halves': of two and three, the three's of one and two.
+    words.parallel_reduce(String::new(), |w| w.to_string(), |a, b| fmt"({a}{b})")  // => "((ab)(c(de)))"
+    ;
+    let none: Vec<int> = [];
+    none.parallel_reduce(7, |x| *x, |a, b| a + b)  // => 7
+    ;
+    let v: Vec<int> = [4];
+    v.parallel_reduce(0, |x| *x * 2, |a, b| a + b)  // => 8
+}
+
+test "parallel_reduce's calls run at once, and its first failure stops the rest" {
+    let waits = [3, 3, 3, 3];
+    (within(2, || {
+        waits.parallel_reduce(0, |w| after(*w) ?! "none is negative", |a, b| a + b);
+    }), within(4, || {
+        waits.parallel_reduce(0, |w| after(*w) ?! "none is negative", |a, b| a + b);
+    }))  // => (false, true)
+    ;
+    let waits = [9, -2, 8, -5];
+    let r = try { waits.parallel_reduce(0, |w| after(*w)?, |a, b| a + b)? };
+    r  // => Err(Oops { n: 2 })
+}
+
+test "first_ok with a limit starts the next call when one fails" {
+    let waits = [-2, -3, 4, 1];
+    // All at once: the last is first to succeed.
+    let r = try { waits.first_ok(|w| after(*w)?)? };
+    r  // => Ok(1)
+    ;
+    // Two at once: the third starts when the first has failed, and succeeds before the fourth,
+    // which starts when the second has.
+    let r = try { waits.first_ok(|w| after(*w)?, limit: 2)? };
+    r  // => Ok(1)
+    ;
+    // One at a time: in the items' order.
+    let r = try { waits.first_ok(|w| after(*w)?, limit: 1)? };
+    r  // => Ok(4)
+    ;
+    (within(8, || {
+        waits.first_ok(|w| after(*w)?, limit: 1) ?! "one succeeds";
+    }), within(10, || {
+        waits.first_ok(|w| after(*w)?, limit: 1) ?! "one succeeds";
+    }))  // => (false, true)
+    ;
+    let v: Vec<int> = [-1, -2];
+    let r = try { v.first_ok(|w| after(*w)?, limit: 1)? };
+    r  // => Err(AllFailed { errors: [Oops { n: 1 }, Oops { n: 2 }] })
+}
+
+test "a limit below zero is refused" {
+    let items = [1, 2];
+    items.parallel_map_all(|x| *x, limit: -1);  //~ trap
+}

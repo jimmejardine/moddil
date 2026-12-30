@@ -1512,7 +1512,7 @@ test \"in turn\" {
 #[test]
 fn seeds_reorder_tasks_and_a_failure_names_its_seed() {
     let path = file("order.moddil", ORDER);
-    for runner in [&[][..], &["--interp"][..]] {
+    for runner in [&[][..], &["--interp"][..], &["--wasm"][..]] {
         let args = [&["test"][..], runner].concat();
         assert!(moddil(&args, &path).status.success());
         let args = [&["test", "--seeds", "10"][..], runner].concat();
@@ -1523,6 +1523,16 @@ fn seeds_reorder_tasks_and_a_failure_names_its_seed() {
             stdout.contains("failed with seed 1 (`--seed 1`)"),
             "{stdout}"
         );
+        // The seed it names gives that order again, and another seed another.
+        for (seed, found) in [
+            ("1", "found (Some(3), Some(2), Some(1))"),
+            ("2", "found (Some(2), Some(1), Some(3))"),
+        ] {
+            let args = [&["test", "--seed", seed][..], runner].concat();
+            let out = moddil(&args, &path);
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(said.contains(found), "{runner:?}, seed {seed}: {said}");
+        }
     }
 }
 

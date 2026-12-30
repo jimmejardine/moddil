@@ -21,6 +21,12 @@ fn not_an_error(x: int | Denied) -> int {  //~ E0508
     0
 }
 
+// What is not a member is not widened where a value holding the set is built.
+fn built() {
+    let kept: Option<NotFound | Denied> = Some(Other);  //~ E0201
+    let pair: (int, NotFound | Denied) = (1, Other);    //~ E0201
+}
+
 struct Held {
     who: int,
 }

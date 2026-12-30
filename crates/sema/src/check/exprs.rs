@@ -126,7 +126,10 @@ impl Checker<'_> {
             }
             ExprKind::Array(elements) => {
                 let elements = elements.clone();
-                let elem = self.solver.fresh_n(1).remove(0);
+                let elem = match self.set_hint(e) {
+                    Some(Ty::Array(t, _)) => (*t).clone(),
+                    _ => self.solver.fresh_n(1).remove(0),
+                };
                 for &x in &elements {
                     self.check(x, &elem);
                 }
@@ -198,7 +201,18 @@ impl Checker<'_> {
                 Ty::Error
             }
             ExprKind::Tuple(elements) => {
-                let ts: Vec<Ty> = elements.iter().map(|&x| self.infer(x)).collect();
+                let elements = elements.clone();
+                let ts: Vec<Ty> = match self.set_hint(e) {
+                    Some(Ty::Tuple(xs)) if xs.len() == elements.len() => elements
+                        .iter()
+                        .zip(xs.iter())
+                        .map(|(&x, t)| {
+                            self.check(x, t);
+                            t.clone()
+                        })
+                        .collect(),
+                    _ => elements.iter().map(|&x| self.infer(x)).collect(),
+                };
                 // A tuple holding a borrow is a view (`view.infect.1`).
                 let ts: Vec<Ty> = ts.iter().map(|t| self.norm(t)).collect();
                 Ty::tuple(ts)
@@ -432,6 +446,15 @@ impl Checker<'_> {
 
     /// A struct or variant built from its fields' values (`fields`, by index): each of its
     /// field's type, and visible here.
+    /// The type expected of `e`, if it is being built where one holding an error set is
+    /// (`err.set.2`).
+    fn set_hint(&mut self, e: ExprId) -> Option<Ty> {
+        match self.set_hint.take() {
+            Some((x, t)) if x == e => Some(t),
+            _ => None,
+        }
+    }
+
     fn adt_expr(
         &mut self,
         e: ExprId,
@@ -442,6 +465,11 @@ impl Checker<'_> {
     ) -> Ty {
         let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
         let ty = self.items.adts[adt as usize].ty_with(adt, args);
+        if let Some(x) = self.set_hint(e)
+            && self.solver.can_unify(&ty, &x)
+        {
+            self.solver.unify(&ty, &x);
+        }
         let types = self.items.field_types(&ty, variant);
         for &(i, value) in fields {
             let t = self.open_assoc(&types[i as usize], self.range(value));

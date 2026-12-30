@@ -138,8 +138,8 @@ impl's channel has a value or has no senders left; if it is chosen, the method i
 other, and receives what is there. (Should another task receive from the same channel first, the
 call waits for the next value, as the method would.)
 
-**task.together.1** The prelude's `all`, `race`, `first_ok`, `timeout` and `parallel_map` run
-closures as tasks, in the shapes a program would otherwise write over `scope`, `select` and timers
+**task.together.1** The prelude's `all`, `race`, `first_ok`, `timeout`, `parallel_map`,
+`parallel_map_all`, `parallel_for_each_mut` and `parallel_reduce` run closures as tasks, in the shapes a program would otherwise write over `scope`, `select` and timers
 each time. Each opens a scope of its own and gives no `Task`: its call ends once every task it
 started has, so a task it cancels (**task.cancel.1**) has unwound, its `defer`s, `errdefer`s and
 drops done, before the call gives its result or fails. A closure borrows as a task's does
@@ -166,6 +166,29 @@ call to fail cancels the others, and those not yet started are not made; the cal
 error. `limit: n` lets no more than `n` of the calls run at once (the next starts when one
 ends); without it, or with 0, all of them do. A negative `limit` breaks the method's `requires`
 ([Contracts](contracts.md)). `f` is an `Fn`, so the calls share what it captures, read-only.
+Without a limit the items are halved, and each half again, a task for each half down to one
+item, and each call's result is written to its item's place; with one, `n` tasks share the items
+out.
+
+**task.map.2** `items.parallel_map_all(f)` is `parallel_map` with each call's result kept as a
+value, `Ok` or `Err`: a `Vec<Result<U, E>>` in the items' order. No call cancels another, every
+one is made, and the call does not fail. It takes `limit` as `parallel_map` does.
+
+**task.each.1** `items.parallel_for_each_mut(f)`, for a `&mut` slice, an array or a `Vec`, calls
+`f` with a `&mut` borrow of each item, each call in a task: the items are halved as
+`parallel_map`'s are, each task's half its own to change. The first call to fail cancels the
+others, and the call fails with its error; what the calls that ended had changed stays changed.
+`limit: n` splits the items into `n` runs of as near one length as halving gives, a task for
+each, which takes its items in turn.
+
+**task.reduce.1** `items.parallel_reduce(identity, f, combine)` calls `f` with a borrow of each
+item, each call in a task, and joins the results with `combine`: an item's result is `f`'s, and
+a run's is `combine` of its two halves' results, the first half's first. The halves are of the
+items alone, at `len / 2`, so the calls of `combine` are the same every run and on every
+runtime, and a `combine` that is not exact (a sum of floats) gives the same result each time;
+it is to be associative only for the result to be that of the items in turn. With no items the
+result is `identity`, which is not used otherwise. The first call of `f` to fail cancels the
+others, and the call fails with its error.
 
 **task.race.1** `race(a, b)` runs `a` and `b`, which give the same type, as two tasks, and has
 the result of the first to end: its value, or its error, which the call fails with. The other is
@@ -178,7 +201,8 @@ is kept: if both fail, the call fails with the prelude's `AllFailed<E> { errors 
 each task's error in the order the closures were given, `E` being the closures' errors together.
 These are the call's only errors: a closure's own do not pass on. `items.first_ok(f)` is the same
 over the calls of `f`, one for each item, the errors in the items' order; with no items it fails
-with none.
+with none. `limit: n` there lets no more than `n` of the calls run at once, the next starting
+when one fails.
 
 **task.timeout.1** `timeout(d, body)` runs `body` as a task and gives its result, or fails with
 its error, if it ends before `d` has passed (**task.timer.1**); otherwise it cancels the task and
@@ -217,12 +241,14 @@ time (**task.sched.1**), where the next task to run is the one seed `n` picks fr
 with seed 0 it is the first, as when nothing is installed. A seed gives the same order every run.
 The runtime is installed by `main`'s outermost `with`, once and outside its closures, before any
 task runs; anywhere else is an error (E0611). `moddil test --seed n` runs the tests with seed `n`,
-and `--seeds n` with each seed up to `n`, naming one a test fails with. `with Runtime =
+and `--seeds n` with each seed up to `n`, naming one a test fails with: natively, on the
+interpreter and as WASM, where a seed picks the same order. `with Runtime =
 runtime::cpus::parallel(&cpus)` (or, natively, `--runtime parallel`) runs them under the
 **parallel runtime**: as many at once as the machine has cores (or as the executable's
 `[[exe]] cores` in the manifest says, under `moddil run` and `test` and in what `moddil build`
 builds), so the order they run in, and
 what depends on it, may differ from run to run, and the tasks share only what sync cells hold.
+A seed changes which ready task a worker takes there too, and repeats no order.
 The interpreter and WASM run its tasks one at a time, in an order it may also take.
 
 **task.executor.1** An `Executor` is where tasks run: a pool of threads with a priority, which

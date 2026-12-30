@@ -691,6 +691,7 @@ impl<'a> Checker<'a> {
             closure_calls: Vec::new(),
             stored: Vec::new(),
             boxed_hint: None,
+            set_hint: None,
             lend: None,
             lends_base: false,
             lending: HashSet::new(),
@@ -1112,6 +1113,9 @@ struct Checker<'a> {
     /// A closure passed to a call whose result is expected to be a `Box<dyn Fn…>`, and that
     /// `dyn` type, which gives the closure's parameters their types.
     boxed_hint: Option<(ExprId, Ty)>,
+    /// A struct, variant, tuple or array being built where a type holding an error set is
+    /// expected, and that type: its parts take their types from it (`err.set.2`).
+    set_hint: Option<(ExprId, Ty)>,
     /// The argument of a call about to be checked: a `&mut` borrow of a refined value may be
     /// lent as its base there, and nowhere else (`refine.base.1`).
     lend: Option<ExprId>,
@@ -1376,6 +1380,17 @@ impl Checker<'_> {
             && let Ty::Quantity(_, u) = self.norm(expected)
         {
             self.sum_target = Some((e, u));
+        }
+        // What is built where a type holding an error set is expected takes its parts' types
+        // from it, so a member's error among them is widened to the set (`err.set.2`).
+        if matches!(
+            self.body.exprs[e].kind,
+            ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_)
+        ) {
+            let x = self.norm(expected);
+            if x.any(&|t| matches!(t, Ty::Errors(_))) {
+                self.set_hint = Some((e, x));
+            }
         }
         let t = self.infer(e);
         self.unsized_value(e);

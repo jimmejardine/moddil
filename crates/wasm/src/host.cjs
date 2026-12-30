@@ -254,6 +254,8 @@ if (isMainThread) {
       } else if (cmd === 'release') {
         p.release();
         say({ s: 0 });
+      } else if (cmd === 'seed') {
+        p.seed(a);
       } else if (cmd === 'run') {
         await end(() => run(k, b, () => p.run(k)));
       } else if (cmd === 'main') {

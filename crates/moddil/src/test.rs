@@ -98,31 +98,44 @@ pub(crate) fn test(
             child::run(path, &tests, seeds, options, timeout, &name)
         }
         Runner::Wasm => {
-            let runs = moddil_wasm::Hosts::new()
-                .run_tests_within(&checked.db, program, &tests, hash_seed, timeout)
-                .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
-                    Stopped::Broken(why) => why,
-                    _ => unreachable!("a test's own stop is its run's"),
-                })?;
             // Its values as on wasm32 (`// => v (on wasm32, w)`).
             let runner = moddil_syntax::Runner {
                 parallel: false,
                 wasm32: true,
             };
-            tests
-                .iter()
-                .zip(runs)
-                .map(|(&i, (observed, result))| {
-                    let t = &items.tests[i as usize];
-                    let result = result.map_err(|stop| match (stop, timeout) {
-                        (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
-                            Stopped::Broken(timed_out(limit))
+            // Each test's run under the first seed it fails with, or the last (`under_seeds`).
+            let mut runs: Vec<Option<TestRun>> = tests.iter().map(|_| None).collect();
+            moddil_wasm::Hosts::new()
+                .run_tests_within(
+                    &checked.db,
+                    program,
+                    &tests,
+                    seeds,
+                    hash_seed,
+                    timeout,
+                    |k, seed, observed, result| {
+                        let t = &items.tests[tests[k] as usize];
+                        let result = result.map_err(|stop| match (stop, timeout) {
+                            (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
+                                Stopped::Broken(timed_out(limit))
+                            }
+                            (stop, _) => Stopped::wasm(&checked.db, program, stop),
+                        });
+                        let mut run = judged(files, t, &observed, result, runner);
+                        let passed = run.passed;
+                        if !passed && seed != 0 {
+                            run.line
+                                .push_str(&format!(" with seed {seed} (`--seed {seed}`)"));
                         }
-                        (stop, _) => Stopped::wasm(&checked.db, program, stop),
-                    });
-                    judged(files, t, &observed, result, runner)
-                })
-                .collect()
+                        runs[k] = Some(run);
+                        passed
+                    },
+                )
+                .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
+                    Stopped::Broken(why) => why,
+                    _ => unreachable!("a test's own stop is its run's"),
+                })?;
+            runs.into_iter().map(|r| r.expect("a seed")).collect()
         }
     };
     let mut failed = 0;

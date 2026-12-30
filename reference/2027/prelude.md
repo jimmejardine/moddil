@@ -19,7 +19,7 @@ behaviour are as written there. The files are one source, joined in this order:
 | [`collections.moddil`](prelude/collections.moddil) | collection literals, `Buf`, `Vec`, `replace` and `swap`, `int`'s `rotate_left`, `Wrapping` and `WrappingInt` (**num.wrap.2**) |
 | [`hash.moddil`](prelude/hash.moddil) | `Hash` and `Hasher` |
 | [`program.moddil`](prelude/program.moddil) | `ExitCode`, `Error` (**err.suppressed.2**), `Log`, `Logger` and `LogLevel` (**obs.log.2**), `Span`, `Tracer`, `span` and `span_with` (**obs.span.1**), `RefinementError` and `Refined`, `FnInfo`, `ParamInfo` and `DebugArgs`, `compile_error`, `TagFields` |
-| [`concurrency.moddil`](prelude/concurrency.moddil) | scopes and tasks, channels, `Duration` and timers, and tasks run together (`all`, `race`, `first_ok`, `timeout`, `parallel_map`) |
+| [`concurrency.moddil`](prelude/concurrency.moddil) | scopes and tasks, channels, `Duration` and timers, and tasks run together (`all`, `race`, `first_ok`, `timeout`, `parallel_map` and its relatives) |
 | [`derives.moddil`](prelude/derives.moddil) | the templates `#[derive]` instantiates for `Clone`, `PartialEq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Default` (**attr.derive.1**) |
 | [`alloc.moddil`](prelude/alloc.moddil) | `Alloc`, `OutOfMemory` and `System`, and how storage is made from the allocator in scope ([The allocator in scope](alloc.md)) |
 | [`units.moddil`](prelude/units.moddil) | the dimension `Angle` and its unit `rad` (**unit.angle.1**), and the rounding of an integer quantity's conversion ([Units of measure](units.md)) |

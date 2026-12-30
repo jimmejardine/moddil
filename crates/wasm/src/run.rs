@@ -800,23 +800,34 @@ impl Hosts {
         tests: &[u32],
         hash_seed: u64,
     ) -> Result<TestRuns, Wasm> {
-        self.run_tests_within(db, program, tests, hash_seed, None)
+        let mut out = Vec::new();
+        self.run_tests_within(db, program, tests, &[0], hash_seed, None, |_, _, o, r| {
+            out.push((o, r));
+            true
+        })?;
+        Ok(out)
     }
 
-    /// [`Hosts::run_tests`], each test stopped after `timeout`: one that runs past it ends
-    /// its host, and is [`Wasm::TimedOut`]; the next runs in a new host.
+    /// [`Hosts::run_tests`], each test run under each of `seeds` in turn (`task.runtime.1`:
+    /// the order its ready tasks take their turns in) and stopped after `timeout`: one that
+    /// runs past it ends its host, and is [`Wasm::TimedOut`]; the next runs in a new host.
+    /// `ran` is given each run as it ends (the test's place in `tests`, the seed, what it
+    /// observed and how it ended) and says whether the test goes on to its next seed.
     ///
     /// # Errors
     ///
     /// As [`Hosts::run_tests`].
+    #[allow(clippy::too_many_arguments)]
     pub fn run_tests_within(
         &self,
         db: &dyn Db,
         program: Program,
         tests: &[u32],
+        seeds: &[u64],
         hash_seed: u64,
         timeout: Option<std::time::Duration>,
-    ) -> Result<TestRuns, Wasm> {
+        mut ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
+    ) -> Result<(), Wasm> {
         let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
         let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
         // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`),
@@ -833,27 +844,32 @@ impl Hosts {
         } else {
             self.take(&c, seed)?
         });
-        let mut out = Vec::new();
         for (k, &os) in os.iter().enumerate() {
-            let h = match &mut host {
-                Some(h) => h,
-                None => host.insert(self.start(&c, seed)?),
-            };
-            let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
-            let (observed, mut result) = run_entry(&c, h, k, os.then_some("[]"));
-            if watch.is_some_and(Watchdog::fired) {
-                result = Err(Wasm::TimedOut);
+            for &order in seeds {
+                let h = match &mut host {
+                    Some(h) => h,
+                    None => host.insert(self.start(&c, seed)?),
+                };
+                // A host that has ended says so when the test is run.
+                let _ = h.send(&format!("seed {order}"));
+                let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
+                let (observed, mut result) = run_entry(&c, h, k, os.then_some("[]"));
+                if watch.is_some_and(Watchdog::fired) {
+                    result = Err(Wasm::TimedOut);
+                }
+                // A crash, or a test ended for its time, leaves the host in no state to go on.
+                if matches!(result, Err(Wasm::Crash(_) | Wasm::TimedOut)) {
+                    host = None;
+                }
+                if !ran(k, order, observed, result.map(|_| ())) {
+                    break;
+                }
             }
-            // A crash, or a test ended for its time, leaves the host in no state to go on.
-            if matches!(result, Err(Wasm::Crash(_) | Wasm::TimedOut)) {
-                host = None;
-            }
-            out.push((observed, result.map(|_| ())));
         }
         if !own && let Some(host) = host {
             self.keep(host);
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Runs `fn main()` (function `index`) of `program` in Node, in a host of its own: its

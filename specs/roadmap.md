@@ -471,19 +471,20 @@ one's body checks them all again, where a query a call graph's component would c
 - Zed, Neovim and Sublime Text beside VS Code, on the tree-sitter grammar and `moddil lsp`.
 
 **P134. Tasks run together, what is left** (the prelude, `crates/sema`; M;
-[`concurrency.md`](concurrency.md)). `all`, `race`, `first_ok`, `timeout` and `parallel_map`
-are the prelude's. Left:
-- `parallel_map` as the spec has it: a slice split in halves that workers steal, results
-  written to their places (a task an item or `limit` tasks today, over a queue of indices);
-  `parallel_map_all`, `parallel_for_each_mut`, `parallel_reduce` and `Split`; a `limit` on
-  `race` and `first_ok`;
-- what the library went around: an error of a set's member does not widen to the set where a
-  value is expected (`Option<EA | EB>` takes no `EA`); a task cannot capture a loop body's
-  local, a `Copy` one either (E0308); `first_ok` of closures that cannot fail still fails with
-  `AllFailed<!>`; `int` has no `MAX`;
-- `moddil test --seeds` with `--wasm` is refused, and whether a seed changes a run's order
-  under `--runtime parallel` is not shown; a tie (a body ending at its limit, two racers at one
-  instant) is either's, and not tested.
+[`concurrency.md`](concurrency.md)). The prelude has `all`, `race`, `first_ok`, `timeout`,
+`parallel_map`, `parallel_map_all`, `parallel_for_each_mut` and `parallel_reduce`. Left:
+- `parallel_map`'s output as uninitialised places, not `Option`s, and a grain size below which
+  a half is not split; `Split`, by which hash maps and trees take part;
+- to decide: a `limit` on a slice's `race`, which would race its first `limit` items alone; a
+  task cannot capture a loop body's local, a `Copy` one either (E0308), a closure borrowing
+  what it reads: whether one that only reads a `Copy` local holds a copy of it (then
+  `let f = || k; k = 2;` is no error, and `f` sees the old value), or says so where it is
+  written; `first_ok` of two closures that cannot fail still fails with `AllFailed<!>`, whose
+  `Vec` of errors is no empty type (an error of two fields, one a closure, would be);
+- an error whose type is a type parameter does not widen to a set that lists it (`Some(e)`,
+  `e` an `EA`, as an `Option<EA | EB>`), so `first_ok` keeps its `__widened`; a member's error
+  does (`err.set.2`);
+- `usize`, `isize` and the `uN` and `iN` widths have no `MIN` and `MAX`.
 
 **P135. A refined value that breaks its predicate, what is left** (`crates/sema`, `crates/mir`;
 M; [`correctness.md`: Refinement types](correctness.md)). A refined value lent as its base, a

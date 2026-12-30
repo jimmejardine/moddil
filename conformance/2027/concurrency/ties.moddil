@@ -1,0 +1,59 @@
+// covers: task.race.1, task.first-ok.1, task.timeout.1
+//
+// What ends at one instant with another is either's: each result is one of the two, whatever
+// order the tasks took their turns in.
+
+#[derive(Debug, Clone, PartialEq)]
+struct Oops {
+    n: int,
+}
+
+// `x`, after `ms` milliseconds.
+fn after(ms: int, x: int) -> int with suspend {
+    sleep(Duration::millis(ms));
+    x
+}
+
+fn late(ms: int, n: int) -> int with suspend, fail(Oops) {
+    sleep(Duration::millis(ms));
+    fail(Oops { n })
+}
+
+test "two racers that end at one instant: one of them wins" {
+    let won = race(|| after(2, 1), || after(2, 2));
+    won == 1 || won == 2  // => true
+    ;
+    let items = [5, 6, 7];
+    let won = items.race(|x| after(1, *x));
+    won >= 5 && won <= 7  // => true
+    ;
+    // A value and an error at one instant: the value, or the error.
+    let r = try { race(|| after(2, 1), || late(2, 9)?)? };
+    r == Ok(1) || r == Err(Oops { n: 9 })  // => true
+}
+
+test "two that succeed at one instant: first_ok gives one of them" {
+    let won = first_ok(|| after(2, 1), || after(2, 2)) ?! "both succeed";
+    won == 1 || won == 2  // => true
+    ;
+    // One failing as the other succeeds leaves the success.
+    let r = try { first_ok(|| late(2, 9)?, || after(2, 2))? };
+    r  // => Ok(2)
+}
+
+test "a body that ends just as its limit passes: its result, or `TimedOut`" {
+    let r = try { timeout(Duration::millis(2), || after(2, 7))? };
+    let shown = match r {
+        Ok(7)  => "in time",
+        Ok(_)  => "another value",
+        Err(_) => "timed out",
+    };
+    shown == "in time" || shown == "timed out"  // => true
+    ;
+    // A millisecond either side is not a tie.
+    let r = try { timeout(Duration::millis(3), || after(2, 7))? };
+    r.is_ok()  // => true
+    ;
+    let r = try { timeout(Duration::millis(1), || after(2, 7))? };
+    r.is_ok()  // => false
+}

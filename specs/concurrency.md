@@ -162,9 +162,10 @@ let pages = urls.parallel_map(|u| primary.fetch(u)?, limit: 8)?;     // each, ei
 
 ### Data parallelism: `parallel_map`
 
-A worked example, in the prelude in its first form (a task for each item, or `limit` tasks
-sharing the items out; the splitting, work stealing and uninitialised output of the sketch below
-are still to come, as are `parallel_map_all`, `parallel_for_each_mut` and `parallel_reduce`). It
+A worked example, in the prelude with `parallel_map_all`, `parallel_for_each_mut` and
+`parallel_reduce` (the items halved into tasks the runtime's workers take, each result written
+to its place, or `limit` tasks sharing the items out; the output's places are `Option`s until
+uninitialised slots are a type, and there is no grain size or `Split` yet). It
 needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)), shared borrows
 ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
 ([`closures.md`: Closure parameters: `Fn`, `FnMut`, `FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism

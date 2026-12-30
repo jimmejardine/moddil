@@ -1,0 +1,39 @@
+// covers: num.limits.1
+
+const TOP: u16 = u16::MAX;
+
+test "the least and the greatest of each integer type" {
+    (int::MIN, int::MAX)  // => (-9223372036854775808, 9223372036854775807)
+    ;
+    (i8::MIN, i8::MAX, i16::MIN, i16::MAX)  // => (-128, 127, -32768, 32767)
+    ;
+    (i32::MIN, i32::MAX)  // => (-2147483648, 2147483647)
+    ;
+    i128::MIN  // => -170141183460469231731687303715884105728
+    ;
+    i128::MAX  // => 170141183460469231731687303715884105727
+    ;
+    (u8::MIN, u8::MAX, u16::MAX, u32::MAX, u64::MIN)  // => (0, 255, 65535, 4294967295, 0)
+    ;
+    u64::MAX  // => 18446744073709551615
+    ;
+    u128::MAX  // => 340282366920938463463374607431768211455
+}
+
+test "a limit is a value of its type" {
+    let least: i8 = i8::MIN;
+    let wide: int = i32::MAX;
+    let byte: int = u8::MAX;
+    (least, wide + 1, byte + 1)  // => (-128, 2147483648, 256)
+    ;
+    int::MAX.checked_add(1)  // => None
+    ;
+    int::MAX +% 1 == int::MIN  // => true
+    ;
+    TOP  // => 65535
+}
+
+test "one past the greatest overflows" {
+    let top = int::MAX;
+    top + 1  //~ trap
+}

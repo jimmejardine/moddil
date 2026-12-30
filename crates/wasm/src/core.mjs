@@ -95,6 +95,8 @@ function entries(ctx) {
   const limit = prog.sp_limit.value;
   const rsp = rt.__stack_pointer.value;
   const data = ctx.bytes(L.dataFrom, L.dataTo - L.dataFrom);
+  // The seed the next runs' tasks take their turns by: 0, first in, first out.
+  let order = 0n;
   // A run starts afresh: the stacks, the data, the runtime's state.
   const begin = () => {
     prog.sp.value = sp;
@@ -102,6 +104,7 @@ function entries(ctx) {
     rt.__stack_pointer.value = rsp;
     new Uint8Array(memory.buffer).set(data, L.dataFrom);
     rt.moddil_wasm_begin();
+    if (order !== 0n) rt.moddil_wasm_seed(order);
     if (L.siteCount) rt.moddil_wasm_sites(L.siteCount, L.sites, L.strings);
   };
   const suffix = (k) => (k === 0 ? '' : '_' + k);
@@ -144,6 +147,10 @@ function entries(ctx) {
     live: () => Number(rt.moddil_wasm_live()),
     /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
     hashSeed: (s) => rt.moddil_wasm_hash_seed(BigInt(s)),
+    /** Sets the seed the next runs' tasks take their turns by, given as decimal text. */
+    seed: (s) => {
+      order = BigInt(s);
+    },
     /** Lets go of the suppressed errors the record gave, once shown (`moddil_wasm_release`). */
     release: () => rt.moddil_wasm_release(),
     /** What the run recorded, as words (`moddil_wasm_record`). */

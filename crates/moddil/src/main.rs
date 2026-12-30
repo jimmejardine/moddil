@@ -129,10 +129,10 @@ enum Command {
         on: On,
         /// Run each with this seed: its ready tasks run in the order it picks, and with 0 (the
         /// default), first in, first out. A failure under `--seeds` names its seed for this.
-        #[arg(long, default_value_t = 0, conflicts_with = "wasm")]
+        #[arg(long, default_value_t = 0)]
         seed: u64,
         /// Run each with seeds 1 to `n` too, to find an order of its tasks it fails in.
-        #[arg(long, default_value_t = 0, conflicts_with_all = ["wasm", "seed"])]
+        #[arg(long, default_value_t = 0, conflicts_with = "seed")]
         seeds: u64,
         /// The hash seed their maps' order comes from (`coll.hash.2`). By default a fresh one
         /// each run, which it prints, so a test that depends on map order fails visibly.

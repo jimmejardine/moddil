@@ -433,27 +433,69 @@ fn timeout<F: FnOnce() -> T, T>(limit: Duration, body: F) -> T with spawn, suspe
 
 impl<T> [T] {
     // `f` of each item, each call in a task, in the items' order (`task.map.1`). The first call
-    // to fail cancels the rest, and its error is the call's. No more than `limit` of the calls
-    // run at once; with 0, as many as there are items.
+    // to fail cancels the rest, and its error is the call's. Without a limit the items are
+    // halved, and each half again, a task for each half, down to one item, whose result its
+    // task writes to that item's place. With `limit`, that many tasks share the items out, each
+    // taking the next when its call ends, so no more than `limit` calls run at once.
     fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
         requires limit >= 0
     {
         let n = self.len();
-        let next = __indices(n);
-        let (done, results) = channel::<(int, U)>(n);
-        scope(|s| {
-            let mut started = 0;
-            while started < n && (limit == 0 || started < limit) {
-                s.spawn(|| {
-                    while let Some(i) = next.recv() {
-                        done.send((i, f(&self[i])?)) ?! "its receiver is held";
-                    }
-                })?;
-                started += 1;
+        if limit == 0 {
+            let mut places: Vec<Option<U>> = [];
+            let mut i = 0;
+            while i < n {
+                places.push(None);
+                i += 1;
             }
-        })?;
-        drop(done);
-        __in_order(n, results)
+            __map_halves(self, places.as_mut_slice(), &f)?;
+            let mut out: Vec<U> = [];
+            for place in places {
+                out.push(place ?! "a value for each item");
+            }
+            out
+        } else {
+            let next = __indices(n);
+            let (done, results) = channel::<(int, U)>(n);
+            scope(|s| {
+                let mut started = 0;
+                while started < n && started < limit {
+                    s.spawn(|| {
+                        while let Some(i) = next.recv() {
+                            done.send((i, f(&self[i])?)) ?! "its receiver is held";
+                        }
+                    })?;
+                    started += 1;
+                }
+            })?;
+            drop(done);
+            __in_order(n, results)
+        }
+    }
+
+    // As `parallel_map`, each call's result kept as a value, its error too (`task.map.2`): no
+    // call cancels another, and the call does not fail.
+    fn parallel_map_all<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<Result<U, E>> with spawn, suspend
+        requires limit >= 0
+    {
+        self.parallel_map(|x| try { f(x)? }, limit: limit)
+    }
+
+    // `f` of a `&mut` borrow of each item, each call in a task (`task.each.1`): the items are
+    // halved, each task's half its own to change. The first call to fail cancels the rest.
+    // With `limit`, the items are split into that many runs, a task for each.
+    fn parallel_for_each_mut<E>(&mut self, f: impl Fn(&mut T) with E, limit: int = 0) with spawn, suspend, E
+        requires limit >= 0
+    {
+        let n = self.len();
+        __each_mut(self, &f, if limit == 0 || limit > n { n } else { limit })?;
+    }
+
+    // `f` of each item, each call in a task, the results joined by `combine` (`task.reduce.1`):
+    // the two halves' results, each half's from its own halves', so the calls of `combine` are
+    // the same whatever runs the tasks. `identity` is the result of no items.
+    fn parallel_reduce<A, E>(&self, identity: A, f: impl Fn(&T) -> A with E, combine: impl Fn(A, A) -> A) -> A with spawn, suspend, E {
+        if self.len() == 0 { identity } else { __reduce_halves(self, &f, &combine)? }
     }
 
     // `f` of each item, each call in a task: the result of the first to end, its value or its
@@ -479,18 +521,23 @@ impl<T> [T] {
     // `f` of each item, each call in a task: the value of the first to succeed, the others
     // cancelled (`task.first-ok.1`). If every call fails, or there are no items, the call
     // fails with their errors.
-    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
+    // No more than `limit` of the calls run at once, the next starting when one fails; with
+    // 0, all of them do.
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> U with spawn, suspend, fail(AllFailed<E>)
+        requires limit >= 0
+    {
         let n = self.len();
         let next = __indices(n);
         let (failed, failures) = channel::<(int, E)>(n);
         scope(|s| {
             let mut started = 0;
-            while started < n {
+            while started < n && (limit == 0 || started < limit) {
                 s.spawn(|| {
-                    let i = next.recv() ?! "an index for each task";
-                    match try { f(&self[i])? } {
-                        Ok(v)  => escape v,
-                        Err(e) => failed.send((i, e)) ?! "its receiver is held",
+                    while let Some(i) = next.recv() {
+                        match try { f(&self[i])? } {
+                            Ok(v)  => escape v,
+                            Err(e) => failed.send((i, e)) ?! "its receiver is held",
+                        }
                     }
                 });
                 started += 1;
@@ -510,6 +557,25 @@ impl<T, const N: int> [T; N] {
         all.parallel_map(f, limit: limit)?
     }
 
+    fn parallel_map_all<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<Result<U, E>> with spawn, suspend
+        requires limit >= 0
+    {
+        let all: &[T] = &self[..];
+        all.parallel_map_all(f, limit: limit)
+    }
+
+    fn parallel_for_each_mut<E>(&mut self, f: impl Fn(&mut T) with E, limit: int = 0) with spawn, suspend, E
+        requires limit >= 0
+    {
+        let all: &mut [T] = &mut self[..];
+        all.parallel_for_each_mut(f, limit: limit)?;
+    }
+
+    fn parallel_reduce<A, E>(&self, identity: A, f: impl Fn(&T) -> A with E, combine: impl Fn(A, A) -> A) -> A with spawn, suspend, E {
+        let all: &[T] = &self[..];
+        all.parallel_reduce(identity, f, combine)?
+    }
+
     fn race<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, E
         requires N > 0
     {
@@ -517,9 +583,11 @@ impl<T, const N: int> [T; N] {
         all.race(f)?
     }
 
-    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> U with spawn, suspend, fail(AllFailed<E>)
+        requires limit >= 0
+    {
         let all: &[T] = &self[..];
-        all.first_ok(f)?
+        all.first_ok(f, limit: limit)?
     }
 }
 
@@ -530,14 +598,90 @@ impl<T> Vec<T> {
         self.as_slice().parallel_map(f, limit: limit)?
     }
 
+    fn parallel_map_all<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<Result<U, E>> with spawn, suspend
+        requires limit >= 0
+    {
+        self.as_slice().parallel_map_all(f, limit: limit)
+    }
+
+    fn parallel_for_each_mut<E>(&mut self, f: impl Fn(&mut T) with E, limit: int = 0) with spawn, suspend, E
+        requires limit >= 0
+    {
+        self.as_mut_slice().parallel_for_each_mut(f, limit: limit)?;
+    }
+
+    fn parallel_reduce<A, E>(&self, identity: A, f: impl Fn(&T) -> A with E, combine: impl Fn(A, A) -> A) -> A with spawn, suspend, E {
+        self.as_slice().parallel_reduce(identity, f, combine)?
+    }
+
     fn race<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, E
         requires self.len() > 0
     {
         self.as_slice().race(f)?
     }
 
-    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
-        self.as_slice().first_ok(f)?
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> U with spawn, suspend, fail(AllFailed<E>)
+        requires limit >= 0
+    {
+        self.as_slice().first_ok(f, limit: limit)?
+    }
+}
+
+// `f` of each of `items` into its place of `places`, which are as many: the two halves each in
+// a task, down to one item.
+fn __map_halves<T, U, E, F: Fn(&T) -> U with E>(items: &[T], places: &mut [Option<U>], f: &F) with spawn, suspend, E {
+    let n = items.len();
+    if n == 1 {
+        places[0] = Some((*f)(&items[0])?);
+    } else if n > 1 {
+        let mid = n / 2;
+        let (left, right) = places.split_at_mut(mid);
+        scope(|s| {
+            s.spawn(|| __map_halves(&items[..mid], left, f)?)?;
+            s.spawn(|| __map_halves(&items[mid..], right, f)?)?;
+        })?;
+    }
+}
+
+// `f` of each of `items`, changed in place by `tasks` tasks (no more than there are items):
+// the items split in two, the tasks with them, down to one task, which takes its items in turn.
+fn __each_mut<T, E, F: Fn(&mut T) with E>(items: &mut [T], f: &F, tasks: int) with spawn, suspend, E {
+    let n = items.len();
+    if tasks <= 1 {
+        let mut i = 0;
+        while i < n {
+            (*f)(&mut items[i])?;
+            i += 1;
+        }
+    } else {
+        let half = tasks / 2;
+        let (left, right) = items.split_at_mut(n * half / tasks);
+        scope(|s| {
+            s.spawn(|| __each_mut(left, f, half)?)?;
+            s.spawn(|| __each_mut(right, f, tasks - half)?)?;
+        })?;
+    }
+}
+
+// `f` of each of `items`, of which there is one at least, joined by `combine`: the two halves
+// each in a task, down to one item.
+fn __reduce_halves<T, A, E, F: Fn(&T) -> A with E, C: Fn(A, A) -> A>(items: &[T], f: &F, combine: &C) -> A with spawn, suspend, E {
+    let n = items.len();
+    if n == 1 {
+        (*f)(&items[0])?
+    } else {
+        let mid = n / 2;
+        let mut left: Option<A> = None;
+        let mut right: Option<A> = None;
+        scope(|s| {
+            s.spawn(|| {
+                left = Some(__reduce_halves(&items[..mid], f, combine)?);
+            })?;
+            s.spawn(|| {
+                right = Some(__reduce_halves(&items[mid..], f, combine)?);
+            })?;
+        })?;
+        (*combine)(left ?! "the half's task ended", right ?! "the half's task ended")
     }
 }
 

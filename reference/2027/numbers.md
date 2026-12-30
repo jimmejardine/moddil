@@ -107,6 +107,10 @@ shows `Wrapping(1)`). `WrappingInt`'s methods, `wrapping_add`, `wrapping_sub` an
 `a.checked_mul(b)` are `Some` of the result, or `None` where the operator would trap on
 overflow.
 
+**num.limits.1** `T::MIN` and `T::MAX`, for `T` one of `i8`, `i16`, `i32`, `int`, `i128`, `u8`,
+`u16`, `u32`, `u64` and `u128`, are the least and the greatest `T`: constants of the type
+(`int::MAX` is `9_223_372_036_854_775_807`, `u8::MIN` is `0`).
+
 **num.bits.1** On every integer type, `a.count_ones()` is how many of `a`'s bits are 1, as an
 `int`, in the type's width and two's complement: `(-1i8).count_ones()` is 8.
 

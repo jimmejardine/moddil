@@ -28,6 +28,10 @@ impl Display for RangeError {
 }
 
 impl int {
+    // The least and the greatest `int` (`num.limits.1`).
+    const MIN: int = -9_223_372_036_854_775_807 - 1;
+    const MAX: int = 9_223_372_036_854_775_807;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -96,6 +100,10 @@ impl int {
 }
 
 impl i8 {
+    // The least and the greatest `i8` (`num.limits.1`).
+    const MIN: i8 = -128;
+    const MAX: i8 = 127;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -164,6 +172,10 @@ impl i8 {
 }
 
 impl i16 {
+    // The least and the greatest `i16` (`num.limits.1`).
+    const MIN: i16 = -32_768;
+    const MAX: i16 = 32_767;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -232,6 +244,10 @@ impl i16 {
 }
 
 impl i32 {
+    // The least and the greatest `i32` (`num.limits.1`).
+    const MIN: i32 = -2_147_483_648;
+    const MAX: i32 = 2_147_483_647;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -300,6 +316,10 @@ impl i32 {
 }
 
 impl i128 {
+    // The least and the greatest `i128` (`num.limits.1`).
+    const MIN: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_727 - 1;
+    const MAX: i128 = 170_141_183_460_469_231_731_687_303_715_884_105_727;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -368,6 +388,10 @@ impl i128 {
 }
 
 impl u8 {
+    // The least and the greatest `u8` (`num.limits.1`).
+    const MIN: u8 = 0;
+    const MAX: u8 = 255;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -428,6 +452,10 @@ impl u8 {
 }
 
 impl u16 {
+    // The least and the greatest `u16` (`num.limits.1`).
+    const MIN: u16 = 0;
+    const MAX: u16 = 65_535;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -488,6 +516,10 @@ impl u16 {
 }
 
 impl u32 {
+    // The least and the greatest `u32` (`num.limits.1`).
+    const MIN: u32 = 0;
+    const MAX: u32 = 4_294_967_295;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -548,6 +580,10 @@ impl u32 {
 }
 
 impl u64 {
+    // The least and the greatest `u64` (`num.limits.1`).
+    const MIN: u64 = 0;
+    const MAX: u64 = 18_446_744_073_709_551_615;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
@@ -608,6 +644,10 @@ impl u64 {
 }
 
 impl u128 {
+    // The least and the greatest `u128` (`num.limits.1`).
+    const MIN: u128 = 0;
+    const MAX: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
+
     // The value as `Display` writes it.
     #[intrinsic]
     fn text(&self) -> &str;
