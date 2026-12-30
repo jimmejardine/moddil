@@ -1,0 +1,83 @@
+// covers: refine.base.1, refine.base.3
+
+type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+
+struct Slots {
+    kept: Vec<int>,
+}
+
+trait Slot {
+    fn slot(&mut self) -> &mut int;
+}
+
+impl Slot for int {
+    fn slot(&mut self) -> &mut int {
+        self
+    }
+}
+
+fn set(p: &mut int, v: int) {
+    *p = v;
+}
+
+fn first(v: &mut Vec<int>) -> &mut int {
+    &mut v[0]
+}
+
+fn stored(p: &mut Pos) {
+    let q: &mut int = p;  //~ E0201
+    *q = 0;
+}
+
+fn borrowed() {
+    let mut p: Pos = 1;
+    let q: &mut int = &mut p;  //~ E0201
+    *q = 0;
+}
+
+fn returned(p: &mut Pos) -> &mut int {
+    p  //~ E0201
+}
+
+fn in_a_tuple(p: &mut Pos) {
+    let t: (&mut int, int) = (p, 0);  //~ E0201
+}
+
+fn given_to_a_closure(p: &mut Pos) {
+    let write = |q: &mut int| {
+        *q = 0;
+    };
+    write(p);  //~ E0201
+}
+
+fn a_part_kept(h: &mut Head) {
+    let q = &mut h[0];  //~ E0322
+    *q = 0;
+}
+
+fn a_view_of_it(h: &mut Head) -> int {
+    let s = h.as_mut_slice();  //~ E0322
+    s[0] = 0;
+    for x in h.iter_mut() {  //~ E0322
+        *x = 0;
+    }
+    match h.get_mut(0) {  //~ E0322
+        Some(x) => *x,
+        None    => 0,
+    }
+}
+
+fn a_view_a_function_gives(h: &mut Head, p: &mut Pos) {
+    *first(h) = 0;  //~ E0322
+    *p.slot() = 0;  //~ E0322
+}
+
+// Lent to a call as what it is, it is a borrow as any other.
+fn as_itself(h: &mut Head, p: &mut Pos) -> int {
+    let q: &mut Pos = p;
+    *q = 4;
+    let r: &mut Head = h;
+    set(&mut *q, 5);
+    r.len()
+}

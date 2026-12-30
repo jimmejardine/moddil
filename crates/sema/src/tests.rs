@@ -1071,3 +1071,67 @@ fn an_error_in_a_template_names_the_type_it_was_made_for() {
         vec!["in the impls made for `A` and 2 other types"]
     );
 }
+
+/// A `&mut` borrow of a refined value is one of its base only as an argument of a call
+/// (`refine.base.1`, `refine.base.3`); a borrow of a part of one that outlives the call that
+/// checks it is E0322.
+#[test]
+fn a_refined_value_is_lent_as_its_base_only_to_a_call() {
+    let types = "type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+fn set(p: &mut int, v: int) { *p = v; }
+fn first(v: &mut Vec<int>) -> &mut int { &mut v[0] }
+fn grab(into: &mut Vec<&mut int>, p: &mut int) {}
+";
+    let with = |body: &str| format!("{types}{body}");
+    // Lent to a call: an argument, a receiver, a part, a write to a part.
+    ok(&with(
+        "fn f(p: &mut Pos, h: &mut Head) { set(p, 1); set(&mut *p, 2); h.push(1); \
+              Vec::push(h, 2); set(&mut h[0], 3); h[0] = 4; h[0] += 1; }",
+    ));
+    // As what it is, a borrow as any other.
+    ok(&with("fn f(p: &mut Pos) { let q: &mut Pos = p; *q = 3; }"));
+    // Anywhere else its base's borrow is not given.
+    err(
+        &with("fn f(p: &mut Pos) { let q: &mut int = p; }"),
+        &[("E0201", 6)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) -> &mut int { p }"),
+        &[("E0201", 6)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let t: (&mut int, int) = (p, 0); }"),
+        &[("E0201", 6)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let g = |q: &mut int| { *q = 0; }; g(p); }"),
+        &[("E0201", 6)],
+    );
+    // A borrow of a part that outlives the call.
+    err(
+        &with("fn f(h: &mut Head) { let q = &mut h[0]; *q = 0; }"),
+        &[("E0322", 6)],
+    );
+    err(
+        &with("fn f(h: &mut Head) { *first(h) = 0; }"),
+        &[("E0322", 6)],
+    );
+    err(
+        &with("fn f(h: &mut Head) { for x in h.iter_mut() { *x = 0; } }"),
+        &[("E0322", 6)],
+    );
+    err(
+        &with("fn f(h: &mut Head) { let s = h.as_mut_slice(); }"),
+        &[("E0322", 6)],
+    );
+    err(
+        &with("fn f(p: &mut Pos) { let mut kept: Vec<&mut int> = []; grab(&mut kept, p); }"),
+        &[("E0322", 6)],
+    );
+    // Of the base itself, nothing is asked.
+    ok(&with(
+        "fn f(v: &mut Vec<int>, n: &mut int) { let q = &mut v[0]; *q = 0; \
+              let m: &mut int = n; *first(v) = 0; }",
+    ));
+}

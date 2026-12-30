@@ -29,6 +29,7 @@ pub(crate) mod contracts;
 mod errors;
 mod exprs;
 mod finish;
+mod lent;
 pub(crate) mod linear;
 mod needs;
 mod operators;
@@ -690,6 +691,8 @@ impl<'a> Checker<'a> {
             closure_calls: Vec::new(),
             stored: Vec::new(),
             boxed_hint: None,
+            lend: None,
+            lends_base: false,
             lending: HashSet::new(),
             stored_ctx: Vec::new(),
             bound_control: Vec::new(),
@@ -874,6 +877,7 @@ impl<'a> Checker<'a> {
             } => body.exprs[*tail].range,
             _ => body.exprs[root].range,
         };
+        let hint = self.lent_as_base(t, ret);
         let t = self.show(t);
         // Of another dimension (`unit.conv.3`).
         let units = matches!(t, Ty::Quantity(..)) || matches!(ret, Ty::Quantity(..));
@@ -889,7 +893,7 @@ impl<'a> Checker<'a> {
         let mut d = Diagnostic::error(
             code,
             at,
-            format!("expected `{ret}` because of the return type, found `{t}`"),
+            format!("expected `{ret}` because of the return type, found `{t}`{hint}"),
         );
         if let Some(r) = self.ret_range {
             d = d.with_label(r, "the return type");
@@ -1108,6 +1112,11 @@ struct Checker<'a> {
     /// A closure passed to a call whose result is expected to be a `Box<dyn Fn…>`, and that
     /// `dyn` type, which gives the closure's parameters their types.
     boxed_hint: Option<(ExprId, Ty)>,
+    /// The argument of a call about to be checked: a `&mut` borrow of a refined value may be
+    /// lent as its base there, and nowhere else (`refine.base.1`).
+    lend: Option<ExprId>,
+    /// Whether the expression being coerced is such an argument.
+    lends_base: bool,
     /// The calls of `next` of the `for` loops over a lender (`expr.for.lend.1`).
     lending: HashSet<ExprId>,
     /// The closures being checked whose control effects are met by their type or bound,
@@ -1238,12 +1247,35 @@ impl Checker<'_> {
     }
 
     fn mismatch(&mut self, e: ExprId, expected: &Ty, found: &Ty) {
+        let hint = self.lent_as_base(found, expected);
         let (expected, found) = (self.show(expected), self.show(found));
         self.report(
             Code::E0201,
             self.range(e),
-            format!("expected `{expected}`, found `{found}`"),
+            format!("expected `{expected}`, found `{found}`{hint}"),
         );
+    }
+
+    /// What to say of a `&mut` borrow of a refined value found where one of its base is wanted
+    /// and it is no argument of a call (`refine.base.1`); nothing of other types.
+    fn lent_as_base(&mut self, found: &Ty, expected: &Ty) -> String {
+        let (Ty::Ref(true, a), Ty::Ref(true, b)) = (self.norm(found), self.norm(expected)) else {
+            return String::new();
+        };
+        let a = self.norm(&a);
+        let Ty::Refined(..) = &a else {
+            return String::new();
+        };
+        let base = self.items.base(&a);
+        if !self.solver.can_unify(&base, &b) {
+            return String::new();
+        }
+        let name = self.show(&a);
+        format!(
+            ": a `&mut` borrow of a `{name}` is lent as its base only to a call, which checks \
+             the value when it returns. Pass it to the call itself, or make the changed value \
+             with `{name}::new`"
+        )
     }
 
     /// Whether a value of type `found` can be used where `expected` is wanted, making them agree
@@ -1271,6 +1303,11 @@ impl Checker<'_> {
                     && matches!(self.norm(a), Ty::Refined(..))
                     && !self.solver.can_unify(a, b) =>
             {
+                // Lent by `&mut` as its base, it can be changed to a value that is not the
+                // refinement's: so only to a call, which asks when it returns.
+                if *n && !self.lends_base {
+                    return false;
+                }
                 let base = self.items.base(&self.norm(a));
                 self.solver.unify(&base, b)
             }
@@ -1289,7 +1326,15 @@ impl Checker<'_> {
         }
     }
 
+    /// [`Checker::check`] of an argument of a call, where a `&mut` borrow of a refined value
+    /// may be lent as its base (`refine.base.1`).
+    fn check_arg(&mut self, e: ExprId, expected: &Ty) -> Ty {
+        self.lend = Some(e);
+        self.check(e, expected)
+    }
+
     fn check(&mut self, e: ExprId, expected: &Ty) -> Ty {
+        let lent = self.lend.take() == Some(e);
         if matches!(self.body.exprs[e].kind, ExprKind::Closure { .. }) {
             // A closure boxed where a `Box<dyn Fn…>` is expected takes its types from that
             // (`expr.closure.stored.1`).
@@ -1335,11 +1380,14 @@ impl Checker<'_> {
         if self.fn_pointer(e, expected) {
             return t;
         }
-        if !self.unsize(e, &t, expected)
-            && !self.unit_coercion(e, &t, expected)
-            && !self.coerce(&t, expected)
-        {
-            self.unit_mismatch(e, expected, &t);
+        self.lend = None;
+        if !self.unsize(e, &t, expected) && !self.unit_coercion(e, &t, expected) {
+            self.lends_base = lent;
+            let ok = self.coerce(&t, expected);
+            self.lends_base = false;
+            if !ok {
+                self.unit_mismatch(e, expected, &t);
+            }
         }
         t
     }
@@ -1604,6 +1652,8 @@ impl Checker<'_> {
         self.finish_closures();
         let deferred = std::mem::take(&mut self.deferred);
         let ds = deferred.run(self.items, self.body, &self.out, &mut self.solver);
+        self.out.diagnostics.extend(ds);
+        let ds = lent::check(self.items, self.body, &self.out, &mut self.solver);
         self.out.diagnostics.extend(ds);
     }
 }

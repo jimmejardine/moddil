@@ -212,6 +212,10 @@ codes! {
     /// A `linear struct` without an `abandon`, or an `abandon` for a type that is not one
     /// (`lin.abandon.1`).
     E0321 = "abandon missing or misplaced",
+    /// A `&mut` borrow of a part of a refined value that is not an argument of a call, or a
+    /// call lent a refined value as its base that gives back a view, or is given one to keep
+    /// the borrow in (`refine.base.3`).
+    E0322 = "refined value's borrow outlives its check",
     /// A name used as a trait that is not one.
     E0401 = "not a trait",
     /// A type that does not implement a trait it must.

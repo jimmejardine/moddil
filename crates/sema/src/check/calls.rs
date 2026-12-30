@@ -419,7 +419,7 @@ impl Checker<'_> {
             }
             match params.get(i) {
                 Some(t) => {
-                    self.check(a, t);
+                    self.check_arg(a, t);
                 }
                 None => {
                     self.infer(a);
@@ -469,7 +469,7 @@ impl Checker<'_> {
         for (i, &a) in args.iter().enumerate() {
             match params.get(i) {
                 Some(t) => {
-                    self.check(a, t);
+                    self.check_arg(a, t);
                 }
                 None => {
                     self.infer(a);
@@ -959,7 +959,7 @@ impl Checker<'_> {
         for (k, slot) in slots.iter().enumerate() {
             match slot {
                 Some(i) => {
-                    self.check(args[*i], &params[k]);
+                    self.check_arg(args[*i], &params[k]);
                     order.push(super::ArgSlot::Arg(*i));
                 }
                 None => match self.items.default_of(func, k + offset) {
