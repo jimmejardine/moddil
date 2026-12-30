@@ -47,9 +47,11 @@ impl Gpu for GpuRoot {
 /// every instance has run: the image is drawn. Only the task that calls it waits for the GPU; to
 /// go on meanwhile, start it as a task of a scope, `launch_in(s, kernel, &params, &mut image)`
 /// (`gpu.launch.1`). A check that fails in an instance on the GPU (an overflow, an index out of
-/// bounds, a failed `?!`) traps here, as the same check does on the CPU (`gpu.trap.1`).
+/// bounds, a failed `?!`) traps here, as the same check does on the CPU (`gpu.trap.1`). It is a
+/// span, `gpu launch`, with the image's `width` and `height` (`obs.span.1`).
 pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with Gpu, suspend {
-    sys::launch(kernel, params, image);
+    let size = [("width", Field::Int(image.width())), ("height", Field::Int(image.height()))];
+    span_with("gpu launch", size.as_slice(), || sys::launch(kernel, params, image));
 }
 
 /// Starts a task of scope `s` that runs `launch(kernel, &params, &mut image)`, and does not

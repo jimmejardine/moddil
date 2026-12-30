@@ -1,0 +1,226 @@
+//! `trace::otlp`: the JSON of OpenTelemetry's protocol for spans and measurements, an exporter
+//! that posts it, here to a collector on a network of the test's own, and the answer to a
+//! Prometheus scrape.
+
+use net::http::{Handler, Request, Response, Status};
+use net::{Conn, Net, NetError};
+use trace::metrics::Registry;
+use trace::otlp::{self, ExportError, Exporter, Resource};
+use trace::{Collector, Finished};
+
+/// A span that ended, as a collector would keep it.
+fn ended(id: int, parent: Option<int>, trace: Option<(int, int)>, name: &str, fields: Vec<(String, Field)>, began: int, took: int) -> Finished {
+    Finished { span: Span { trace, id, parent, task: 1, name: name.to_string(), fields }, began: Duration::millis(began), took: Duration::millis(took), detached: false }
+}
+
+fn resource() -> Resource {
+    Resource::new("shop", 1700000000000000000)
+}
+
+test "spans as OTLP's JSON: ids as hex, times as strings, each field an attribute of its type" {
+    let trace = Some((81985529216486895, -2));
+    let mut fields = Vec::new();
+    fields.push(("id".to_string(), Field::Int(42)));
+    fields.push(("ratio".to_string(), Field::Float(0.5)));
+    fields.push(("ok".to_string(), Field::Bool(true)));
+    fields.push(("who".to_string(), Field::Text("a \"b\"\\\n\tc".to_string())));
+    let mut spans = Vec::new();
+    // A child ends before the span it began in.
+    spans.push(ended(2, Some(1), trace, "price", Vec::new(), 2, 3));
+    spans.push(ended(1, None, trace, "checkout", fields, 1, 5));
+    otlp::traces(&resource(), spans.as_slice())  // => "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"shop\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"moddil.com/trace\"},\"spans\":[{\"traceId\":\"0123456789abcdeffffffffffffffffe\",\"spanId\":\"0000000000000002\",\"parentSpanId\":\"0000000000000001\",\"name\":\"price\",\"kind\":1,\"startTimeUnixNano\":\"1700000000002000000\",\"endTimeUnixNano\":\"1700000000005000000\",\"attributes\":[],\"status\":{}},{\"traceId\":\"0123456789abcdeffffffffffffffffe\",\"spanId\":\"0000000000000001\",\"name\":\"checkout\",\"kind\":1,\"startTimeUnixNano\":\"1700000000001000000\",\"endTimeUnixNano\":\"1700000000006000000\",\"attributes\":[{\"key\":\"id\",\"value\":{\"intValue\":\"42\"}},{\"key\":\"ratio\",\"value\":{\"doubleValue\":0.5}},{\"key\":\"ok\",\"value\":{\"boolValue\":true}},{\"key\":\"who\",\"value\":{\"stringValue\":\"a \\\"b\\\"\\\\\\n\\u0009c\"}}],\"status\":{}}]}]}]}"
+}
+
+test "a span of no trace is sent as one of the run's trace" {
+    let mut spans = Vec::new();
+    spans.push(ended(8, Some(7), None, "tick", Vec::new(), 0, 1));
+    (resource().run_trace(), Resource::new("shop", 0).run_trace(), otlp::traces(&resource(), spans.as_slice()))  // => ("17979cfe362a00000000000000000001", "00000000000000000000000000000001", "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"shop\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"moddil.com/trace\"},\"spans\":[{\"traceId\":\"17979cfe362a00000000000000000001\",\"spanId\":\"0000000000000008\",\"parentSpanId\":\"0000000000000007\",\"name\":\"tick\",\"kind\":1,\"startTimeUnixNano\":\"1700000000000000000\",\"endTimeUnixNano\":\"1700000000001000000\",\"attributes\":[],\"status\":{}}]}]}]}")
+    ;
+    // No spans: a request with nothing in it.
+    otlp::traces(&resource(), &spans[0..0])  // => "{\"resourceSpans\":[]}"
+}
+
+test "a trace's first span here has no parent of another trace: the caller's span, or none" {
+    let c = Collector::new();
+    let caller = TraceContext { high: 1, low: 2, span: 255 };
+    with Tracer = &c {
+        span("serve", || {
+            // A call from another process: answered in the caller's trace.
+            span_in(caller, "http request", || span("work", || sleep(Duration::millis(2))));
+            // A trace begun here, in a span of none.
+            traced("job", &[], || span("step", || {}));
+        });
+    }
+    let done = c.take();
+    let mut said = Vec::new();
+    for f in &done {
+        said.push(fmt"{f.span.name} {f.detached}");
+    }
+    (said, c.finished().len())  // => (["work false", "http request true", "step false", "job true", "serve false"], 0)
+    ;
+    // "work", then "http request": the second's parent is the caller's span 255, not "serve".
+    otlp::traces(&resource(), &done[0..2])  // => "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"shop\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"moddil.com/trace\"},\"spans\":[{\"traceId\":\"00000000000000010000000000000002\",\"spanId\":\"0000000000000003\",\"parentSpanId\":\"0000000000000002\",\"name\":\"work\",\"kind\":1,\"startTimeUnixNano\":\"1700000000000000000\",\"endTimeUnixNano\":\"1700000000002000000\",\"attributes\":[],\"status\":{}},{\"traceId\":\"00000000000000010000000000000002\",\"spanId\":\"0000000000000002\",\"parentSpanId\":\"00000000000000ff\",\"name\":\"http request\",\"kind\":1,\"startTimeUnixNano\":\"1700000000000000000\",\"endTimeUnixNano\":\"1700000000002000000\",\"attributes\":[],\"status\":{}}]}]}]}"
+    ;
+    // "job" has no parent in its trace, and "step" has "job".
+    let job = otlp::traces(&resource(), &done[3..4]);
+    let step = otlp::traces(&resource(), &done[2..3]);
+    (job.as_str().find("parentSpanId").is_some(), step.as_str().find("\"parentSpanId\":\"0000000000000004\"").is_some())  // => (false, true)
+}
+
+fn measured() -> Registry {
+    let r = Registry::with_bounds([0.1, 1.0]);
+    with Meter = &r {
+        metric.count("orders.filled", 3, fields: [("venue", Field::Text("x".to_string())), ("n", Field::Int(7))]);
+        metric.count("orders.filled");
+        metric.gauge("book.depth", 2.5);
+        for took in [0.05, 0.25, 0.5, 4.0] {
+            metric.observe("request.seconds", took);
+        }
+    }
+    r
+}
+
+test "measurements as OTLP's JSON: a sum, a gauge and a histogram, cumulative" {
+    otlp::metrics(&resource(), &measured(), Duration::seconds(3))  // => "{\"resourceMetrics\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"shop\"}}]},\"scopeMetrics\":[{\"scope\":{\"name\":\"moddil.com/trace\"},\"metrics\":[{\"name\":\"orders.filled\",\"sum\":{\"dataPoints\":[{\"attributes\":[{\"key\":\"venue\",\"value\":{\"stringValue\":\"x\"}},{\"key\":\"n\",\"value\":{\"intValue\":\"7\"}}],\"startTimeUnixNano\":\"1700000000000000000\",\"timeUnixNano\":\"1700000003000000000\",\"asInt\":\"3\"},{\"attributes\":[],\"startTimeUnixNano\":\"1700000000000000000\",\"timeUnixNano\":\"1700000003000000000\",\"asInt\":\"1\"}],\"aggregationTemporality\":2,\"isMonotonic\":true}},{\"name\":\"book.depth\",\"gauge\":{\"dataPoints\":[{\"attributes\":[],\"timeUnixNano\":\"1700000003000000000\",\"asDouble\":2.5}]}},{\"name\":\"request.seconds\",\"histogram\":{\"dataPoints\":[{\"attributes\":[],\"startTimeUnixNano\":\"1700000000000000000\",\"timeUnixNano\":\"1700000003000000000\",\"count\":\"4\",\"sum\":4.8,\"bucketCounts\":[\"1\",\"2\",\"1\"],\"explicitBounds\":[0.1,1.0]}],\"aggregationTemporality\":2}}]}]}]}"
+    ;
+    otlp::metrics(&resource(), &Registry::new(), Duration::seconds(3))  // => "{\"resourceMetrics\":[]}"
+}
+
+/// A network of one collector, at `collector:4318`: each connection is handed to it.
+struct OneCollector {
+    conns: Sender<Conn>,
+}
+
+impl Net for OneCollector {
+    fn resolve(&self, host: &str) -> String {
+        host.to_string()
+    }
+
+    fn connect(&self, addr: &str, port: int) -> Conn with suspend, fail(NetError) {
+        if addr != "collector" || port != 4318 {
+            fail(NetError::new("nothing listens there"));
+        }
+        let (mine, theirs) = Conn::pair();
+        try { self.conns.send(theirs)? } catch {
+            Closed => fail(NetError::new("the collector is gone")),
+        }
+        mine
+    }
+}
+
+/// A collector: says what each request it takes was (its path, its content type, how its
+/// body begins), and refuses those under `/full`.
+struct Takes {
+    said: Sender<String>,
+}
+
+impl Handler for Takes {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        let kind = req
+            .header("content-type")
+            .unwrap_or("none");
+        let body = req.body();
+        let begins = body.between(body.start(), body
+            .find("[")
+            .unwrap_or(body.end()));
+        try { self.said.send(fmt"{req.path()} {kind} {begins} {body.len()}")? } catch {
+            _ => {}
+        };
+        if req.path().starts_with("/full/") { Response::status(Status::Other(503)) } else { Response::text(Status::Ok, "{}".to_string()) }
+    }
+}
+
+test "an exporter posts spans and measurements to a collector, and fails where it is refused" {
+    let (conns, incoming) = channel(4);
+    let net = OneCollector { conns };
+    let (said, heard) = channel(8);
+    let app = Takes { said };
+    let c = Collector::new();
+    with Tracer = &c {
+        traced("checkout", &[("id", Field::Int(1))], || span("price", || {}));
+    }
+    let r = measured();
+    let mut went = Vec::new();
+    scope(|s| {
+        s.spawn(
+            || {
+                // One connection each exporter: it keeps it for its next export.
+                for _ in 0..2 {
+                    if let Some(conn) = incoming.recv() {
+                        try { net::http::serve_connection(conn, &app)? } catch {
+                            _ => {}
+                        }
+                    }
+                }
+            },
+        );
+        with Net = &net {
+            let mut to = Exporter::new("http://collector:4318/", resource());
+            went.push(try {
+                to.spans(c.take().as_slice())?;
+                "sent".to_string()
+            } catch {
+                e => e.to_string(),
+            });
+            // The collector has them, so there is nothing more to send.
+            went.push(try {
+                to.spans(c.take().as_slice())?;
+                "sent".to_string()
+            } catch {
+                e => e.to_string(),
+            });
+            went.push(try {
+                to.metrics(&r)?;
+                "sent".to_string()
+            } catch {
+                e => e.to_string(),
+            });
+            drop(to);
+            let mut full = Exporter::new("http://collector:4318/full", resource());
+            went.push(try {
+                full.metrics(&r)?;
+                "sent".to_string()
+            } catch {
+                e => e.to_string(),
+            });
+            drop(full);
+            let mut nowhere = Exporter::new("http://elsewhere:4318", resource());
+            went.push(try {
+                nowhere.metrics(&r)?;
+                "sent".to_string()
+            } catch {
+                e => e.to_string(),
+            });
+        }
+    });
+    drop(app);
+    let mut took = Vec::new();
+    while let Some(line) = heard.recv() {
+        took.push(line);
+    }
+    went  // => ["sent", "sent", "sent", "the collector answered 503", "the export was not sent: nothing listens there"]
+    ;
+    took  // => ["/v1/traces application/json {\"resourceSpans\": 658", "/v1/metrics application/json {\"resourceMetrics\": 939", "/full/v1/metrics application/json {\"resourceMetrics\": 939"]
+}
+
+struct NotFound;
+
+impl Handler for NotFound {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        Response::status(Status::NotFound)
+    }
+}
+
+test "a scrape is answered with what the registry renders, at /metrics before a handler" {
+    let r = measured();
+    let answer = otlp::scrape(&r);
+    (answer.status() == Status::Ok, answer.body() == r.render().as_str(), answer.body().len())  // => (true, true, 304)
+    ;
+    let app = otlp::with_metrics(&r, NotFound);
+    let scraped = app.handle(&Request::get("/metrics".to_string()));
+    let other = app.handle(&Request::get("/orders".to_string()));
+    let posted = app.handle(&Request::post("/metrics", ""));
+    (scraped.status().code(), scraped.body() == r.render().as_str(), other.status().code(), posted.status().code())  // => (200, true, 404, 404)
+    ;
+    scraped.header("content-type")  // => Some("text/plain; version=0.0.4")
+}

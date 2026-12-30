@@ -5,3 +5,4 @@ capabilities = ["unsafe"]
 
 [dependencies]
 trace = { path = ".." }
+net = { path = "../../net" }

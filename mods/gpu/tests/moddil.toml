@@ -4,3 +4,4 @@ edition = "2027"
 
 [dependencies]
 gpu = { path = ".." }
+trace = { path = "../../trace" }

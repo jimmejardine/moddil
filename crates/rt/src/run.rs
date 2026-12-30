@@ -1742,37 +1742,41 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
 }
 
 /// `core::os::fetch` (`os.web.2`): request `method` (the `mn` bytes at `mp`) of the `bn` bytes
-/// at `bp` to the URL in the `un` bytes at `up`, through the host's `fetch`; the handle of the
+/// at `bp` to the URL in the `un` bytes at `up`, with the header lines in the `hn` bytes at
+/// `hp`, through the host's `fetch`; the handle of the
 /// connection its answer arrives on, or -1 where there is none (natively).
 ///
 /// # Safety
 ///
-/// `mp` and `up` point to `mn` and `un` bytes of UTF-8, and `bp` to `bn` bytes.
+/// `mp`, `up` and `hp` point to `mn`, `un` and `hn` bytes of UTF-8, and `bp` to `bn` bytes.
 #[unsafe(export_name = "moddil_rt_os_fetch")]
 pub unsafe extern "C" fn os_fetch(
     mp: *const u8,
     mn: u64,
     up: *const u8,
     un: u64,
+    hp: *const u8,
+    hn: u64,
     bp: *const u8,
     bn: u64,
 ) -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     let id: i64 = {
-        let _ = (mp, mn, up, un, bp, bn);
+        let _ = (mp, mn, up, un, hp, hn, bp, bn);
         -1
     };
     #[cfg(target_arch = "wasm32")]
     let id = {
-        // SAFETY: the caller gives the bytes at each pointer, the first two text.
-        let (method, url, body) = unsafe {
+        // SAFETY: the caller gives the bytes at each pointer, the first three text.
+        let (method, url, headers, body) = unsafe {
             (
                 std::str::from_utf8_unchecked(std::slice::from_raw_parts(mp, mn as usize)),
                 std::str::from_utf8_unchecked(std::slice::from_raw_parts(up, un as usize)),
+                std::str::from_utf8_unchecked(std::slice::from_raw_parts(hp, hn as usize)),
                 std::slice::from_raw_parts(bp, bn as usize),
             )
         };
-        with_net(-1, |n| n.fetch(method, url, body))
+        with_net(-1, |n| n.fetch(method, url, headers, body))
     };
     id as u64
 }

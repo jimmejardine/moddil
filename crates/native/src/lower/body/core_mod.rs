@@ -389,9 +389,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             OsOp::Fetch => {
                 let (mp, mn) = self.text(&args[0])?;
                 let (up, un) = self.text(&args[1])?;
-                let (bp, bn) = self.text(&args[2])?;
+                let (hp, hn) = self.text(&args[2])?;
+                let (bp, bn) = self.text(&args[3])?;
                 let r = self
-                    .rt_call(f, &[mp, mn, up, un, bp, bn])
+                    .rt_call(f, &[mp, mn, up, un, hp, hn, bp, bn])
                     .expect("a handle");
                 self.write(d, Val::Scalar(r))
             }

@@ -2,7 +2,8 @@
 //! `Tracer`, which `with Tracer = t { … }` tells of each span the code its block runs begins
 //! and ends (`obs.span.2`). `Collector` keeps the spans that ended, for a test or a report to
 //! read, and says how those of each name went; `ToLog` writes each to the log. `metrics` has
-//! the same for the prelude's `Meter`.
+//! the same for the prelude's `Meter`, and `otlp` sends what both keep to a collector
+//! (OpenTelemetry's protocol over HTTP) and answers a Prometheus scrape.
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
@@ -13,6 +14,18 @@ pub struct Finished {
     pub span: Span,
     pub began: Duration,
     pub took: Duration,
+    /// Whether the span it began in is not of its trace (`obs.trace.1`): the first span here of
+    /// a trace begun for it (`traced`) or come from another process (`span_in`).
+    pub detached: bool,
+}
+
+/// Whether two spans are of one trace, or both of none.
+fn same_trace(a: Option<(int, int)>, b: Option<(int, int)>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.0 == y.0 && x.1 == y.1,
+        (None, None)       => true,
+        _                  => false,
+    }
 }
 
 /// How the spans of one name went: how many ended, how long they took together, and the
@@ -30,8 +43,8 @@ pub struct Took {
 pub struct Collector {
     /// 0 when free, 1 while a task reads or changes what it keeps.
     held: UnsafeCell<int>,
-    /// The spans begun and not ended, each with when it began.
-    open: UnsafeCell<Vec<(int, Duration)>>,
+    /// The spans begun and not ended, each with when it began and the trace it is of.
+    open: UnsafeCell<Vec<(int, Duration, Option<(int, int)>)>>,
     done: UnsafeCell<Vec<Finished>>,
 }
 
@@ -45,6 +58,17 @@ impl Collector {
         self.lock();
         let all = unsafe("the lock is held, so no other task reaches the spans") {
             (*self.done.get()).clone()
+        };
+        self.unlock();
+        all
+    }
+
+    /// The spans that have ended, in the order they did, which it keeps no longer: what an
+    /// exporter sends, so that none is sent twice.
+    pub fn take(&self) -> Vec<Finished> {
+        self.lock();
+        let all = unsafe("the lock is held, so no other task reaches the spans") {
+            replace(&mut *self.done.get(), Vec::new())
         };
         self.unlock();
         all
@@ -128,7 +152,7 @@ impl Tracer for Collector {
         let now = elapsed();
         self.lock();
         unsafe("the lock is held, so no other task reaches the spans") {
-            (*self.open.get()).push((span.id, now));
+            (*self.open.get()).push((span.id, now, span.trace));
         }
         self.unlock();
     }
@@ -139,6 +163,7 @@ impl Tracer for Collector {
         unsafe("the lock is held, so no other task reaches the spans") {
             let open = &mut *self.open.get();
             let mut began = now;
+            let mut detached = false;
             let mut i = 0;
             while i < open.len() {
                 if open[i].0 == span.id {
@@ -147,7 +172,13 @@ impl Tracer for Collector {
                 }
                 i += 1;
             }
-            (*self.done.get()).push(Finished { span: span.clone(), began, took: now - began });
+            // The span it began in is still open: a span ends after those begun in it.
+            for o in open.iter() {
+                if Some(o.0) == span.parent && !same_trace(o.2, span.trace) {
+                    detached = true;
+                }
+            }
+            (*self.done.get()).push(Finished { span: span.clone(), began, took: now - began, detached });
         }
         self.unlock();
     }

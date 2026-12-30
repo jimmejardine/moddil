@@ -252,8 +252,9 @@ promise. It gives the bytes written, -1 if Web Crypto refused (a tag that does n
 key it does not take), or -2 where there is none: natively and in the MIR interpreter, whose code
 uses aws-lc (**comptime.target.1**). It is not the OS's, so it works under `moddil test` too.
 
-**os.web.2** `fetch(method, url, body)` is the host's `fetch` as WASM, where no TLS of the
-program's own runs: it sends the request and gives at once the handle of a connection, which
+**os.web.2** `fetch(method, url, headers, body)` is the host's `fetch` as WASM, where no TLS of the
+program's own runs: it sends the request, with the headers `headers` names a line each
+(`Name: value`, each ended by `\r\n`), and gives at once the handle of a connection, which
 receives the answer as one HTTP/1.1 message (its status line, its headers, a `Content-Length` that
 is its body's length as the host decoded it, and the body) and then ends; `arrivals`, `take` and
 `close` are a connection's (**os.1**), and closing it gives the request up. A request that fails

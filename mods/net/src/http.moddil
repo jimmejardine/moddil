@@ -118,6 +118,11 @@ impl Request {
         TraceContext::from_traceparent(self.header("traceparent")?)
     }
 
+    /// Its method, as sent: `GET`, `POST`.
+    pub fn method(&self) -> &str {
+        &self.method
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -150,25 +155,44 @@ pub struct Response {
     body: String,
     /// Where a redirect goes.
     location: Option<String>,
+    /// Its other headers, but the ones its sending writes (`Content-Length`, `Connection`).
+    headers: Vec<(String, String)>,
 }
 
 impl Response {
     /// A response with `status` and no body; `r.status()` reads it (`item.impl.same-name.1`).
     pub fn status(status: Status) -> Response {
-        Response { status, body: String::new(), location: None }
+        Response { status, body: String::new(), location: None, headers: Vec::new() }
     }
 
     pub fn text(status: Status, body: String) -> Response {
-        Response { status, body, location: None }
+        Response { status, body, location: None, headers: Vec::new() }
     }
 
     pub fn json<T: Serialize>(status: Status, value: &T) -> Response {
-        Response { status, body: json::encode(value), location: None }
+        Response { status, body: json::encode(value), location: None, headers: Vec::new() }
     }
 
     /// A redirect to `to`: its `Location`, and its body.
     pub fn redirect(status: Status, to: &Url) -> Response {
-        Response { status, body: to.as_str().to_string(), location: Some(to.as_str().to_string()) }
+        Response { status, body: to.as_str().to_string(), location: Some(to.as_str().to_string()), headers: Vec::new() }
+    }
+
+    /// It, with header `name` saying `value` too: its `Content-Type`, say.
+    pub fn with_header(self, name: &str, value: &str) -> Response {
+        let mut r = self;
+        r.headers.push((name.to_string(), value.to_string()));
+        r
+    }
+
+    /// Header `name`'s value (names compared without case), if it has the header.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        for h in &self.headers {
+            if h.0.to_lowercase() == name.to_lowercase() {
+                return Some(h.1.as_str());
+            }
+        }
+        None
     }
 
     /// Where a redirect goes.
@@ -194,6 +218,9 @@ impl Response {
         if let Some(l) = &self.location {
             out.push_str(fmt"Location: {l}\r\n".as_str());
         }
+        for h in &self.headers {
+            out.push_str(fmt"{h.0}: {h.1}\r\n".as_str());
+        }
         out.push_str("\r\n");
         out.push_str(&self.body);
         out
@@ -205,7 +232,16 @@ impl Response {
             Some((code, _)) => code,
             None            => rest,
         };
-        Some(Response { status: Status::from_code(code)?, body: m.body.clone(), location: m.header("location") })
+        // The headers a sending writes are not kept: sent again, it writes them anew.
+        let mut headers = Vec::new();
+        for h in &m.headers {
+            let name = h.0.to_lowercase();
+            let written = name.as_str() == "content-length" || name.as_str() == "connection" || name.as_str() == "location" || name.as_str() == "transfer-encoding";
+            if !written {
+                headers.push((h.0.clone(), h.1.clone()));
+            }
+        }
+        Some(Response { status: Status::from_code(code)?, body: m.body.clone(), location: m.header("location"), headers })
     }
 }
 
@@ -710,9 +746,10 @@ impl Client {
         // As WASM, where aws-lc's C does not run, `https` is the host's.
         if const target.arch == Arch::Wasm32 {
             if to.secure {
-                return self.fetched(method, url, body, None)?;
+                return self.fetched(method, url, headers.as_slice(), body, None)?;
             }
         }
+        let sent = headers.clone();
         let request = Request { method: method.to_string(), path: to.path.clone(), headers, body: body.to_string() }.to_text(&to.authority, self.keep);
         // The connection kept to this server is tried once: it may have been closed since.
         if let Some(wire) = self.kept_to(&to) {
@@ -735,7 +772,7 @@ impl Client {
                     // As WASM a host with no sockets (a browser) makes no connection: the
                     // request is its `fetch`, where it has one.
                     if const target.arch == Arch::Wasm32 {
-                        return self.fetched(method, url, body, Some(e))?;
+                        return self.fetched(method, url, sent.as_slice(), body, Some(e))?;
                     }
                     fail(e)
                 }
@@ -753,10 +790,10 @@ impl Client {
 
     /// The request through the host (`Net::fetch`). A network with no host to ask fails with
     /// `unconnected`, the error of the connection tried first, if one was.
-    fn fetched(&mut self, method: &str, url: &str, body: &str, unconnected: Option<HttpError>) -> Response with net: Net, suspend, fail(HttpError) {
+    fn fetched(&mut self, method: &str, url: &str, headers: &[(String, String)], body: &str, unconnected: Option<HttpError>) -> Response with net: Net, suspend, fail(HttpError) {
         let mut tries = 0;
         loop {
-            let conn = match try { net.fetch(method, url, body.as_bytes())? } {
+            let conn = match try { net.fetch(method, url, headers, body.as_bytes())? } {
                 Ok(conn) => conn,
                 Err(e)   => match unconnected {
                     Some(first) => fail(first),

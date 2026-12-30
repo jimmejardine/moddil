@@ -1,0 +1,403 @@
+//! Exporters (`observability.md`: Observability effects): what a `Collector` and a
+//! `metrics::Registry` keep, sent to an OpenTelemetry collector or read by Prometheus.
+//!
+//! `traces` and `metrics` write OpenTelemetry's protocol (OTLP) in its JSON encoding: the
+//! bodies of `ExportTraceServiceRequest` and `ExportMetricsServiceRequest`, where an id is hex
+//! digits, a 64-bit integer is a string and an enum is its number. An `Exporter` posts them to
+//! a collector's `/v1/traces` and `/v1/metrics` over `moddil.com/net`'s HTTP client. `scrape`
+//! answers a Prometheus scrape, and `with_metrics` puts it at `/metrics` before a handler.
+//!
+//! A span's time is on the run's clock (`elapsed`), and OTLP's is Unix time, so a `Resource`
+//! says when the run began. A span's id is its number in the run, as 16 hex digits, which is
+//! what a `traceparent` the run sent says too. A span of no trace (`obs.trace.1`) is sent as
+//! one of the run's own trace, since OTLP has no span without one: the id whose first 16 hex
+//! digits are the run's beginning and whose last are `0000000000000001`.
+
+use mod::Finished;
+use mod::metrics::{Kind, Registry, Series};
+use net::Net;
+use net::http::{Client, Handler, Request, Response, Status};
+
+/// The name the spans and measurements are said to come from (OTLP's instrumentation scope).
+const SCOPE: &str = "moddil.com/trace";
+
+/// What the spans and measurements sent are of: the service, and when its run began.
+#[derive(Debug, Clone)]
+pub struct Resource {
+    /// The service's name: OTLP's `service.name`.
+    pub service: String,
+    /// When the run's clock read zero, in nanoseconds since 1970-01-01T00:00:00 UTC: what
+    /// `core::os::wall_clock()` gives less `elapsed()`.
+    pub epoch: int,
+}
+
+impl Resource {
+    pub fn new(service: &str, epoch: int) -> Resource {
+        Resource { service: service.to_string(), epoch }
+    }
+
+    /// The trace the run's spans of no trace are sent as of: 32 hex digits, never all zeros.
+    pub fn run_trace(&self) -> String {
+        fmt"{hex16(self.epoch)}0000000000000001"
+    }
+
+    /// Its member of a request: `"resource":{…}`.
+    fn write(&self, out: &mut String) {
+        out.push_str("\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":");
+        quote(self.service.as_str(), out);
+        out.push_str("}}]}");
+    }
+}
+
+/// `spans` as the body of an OTLP trace export (`ExportTraceServiceRequest`, as JSON), in the
+/// order given. Each is an internal span (`kind` 1) with no status said (`status` `{}`): its
+/// `spanId` is its number, its `parentSpanId` the span it began in unless that is of another
+/// trace (`Finished::detached`), or, for a span a call from another process was answered in
+/// (`span_in`), the caller's span, which its `remote_parent` field says. Its other fields are
+/// its attributes, each of its type. No spans give `{"resourceSpans":[]}`.
+pub fn traces(resource: &Resource, spans: &[Finished]) -> String {
+    let mut out = String::new();
+    out.push_str("{\"resourceSpans\":[");
+    if spans.len() > 0 {
+        out.push_str("{");
+        resource.write(&mut out);
+        out.push_str(fmt",\"scopeSpans\":[{{\"scope\":{{\"name\":\"{SCOPE}\"}},\"spans\":[".as_str());
+        let mut first = true;
+        for f in spans {
+            if !first {
+                out.push_str(",");
+            }
+            first = false;
+            span_json(resource, f, &mut out);
+        }
+        out.push_str("]}]}");
+    }
+    out.push_str("]}");
+    out
+}
+
+/// One span of a trace export.
+fn span_json(resource: &Resource, f: &Finished, out: &mut String) {
+    let trace = match f.span.trace {
+        Some((high, low)) => fmt"{hex16(high)}{hex16(low)}",
+        None              => resource.run_trace(),
+    };
+    out.push_str(fmt"{{\"traceId\":\"{trace}\",\"spanId\":\"{hex16(f.span.id)}\"".as_str());
+    let remote = remote_parent(&f.span);
+    match (&remote, f.span.parent) {
+        (Some(p), _)    => out.push_str(fmt",\"parentSpanId\":\"{p}\"".as_str()),
+        (None, Some(p)) => {
+            if !f.detached {
+                out.push_str(fmt",\"parentSpanId\":\"{hex16(p)}\"".as_str());
+            }
+        }
+        (None, None) => {}
+    }
+    out.push_str(",\"name\":");
+    quote(f.span.name.as_str(), out);
+    let began = resource.epoch +% f.began.nanos();
+    let ended = began +% f.took.nanos();
+    out.push_str(fmt",\"kind\":1,\"startTimeUnixNano\":\"{began}\",\"endTimeUnixNano\":\"{ended}\",\"attributes\":[".as_str());
+    let mut first = true;
+    for field in &f.span.fields {
+        if remote.is_some() && field.0.as_str() == "remote_parent" {
+            continue;
+        }
+        if !first {
+            out.push_str(",");
+        }
+        first = false;
+        attribute(field.0.as_str(), &field.1, out);
+    }
+    out.push_str("],\"status\":{}}");
+}
+
+/// The caller's span a span answered a call from another process in, if it says one: its
+/// `remote_parent` field, where that is 16 hex digits.
+fn remote_parent(span: &Span) -> Option<String> {
+    for field in &span.fields {
+        if field.0.as_str() == "remote_parent" {
+            if let Field::Text(digits) = &field.1 {
+                let b = digits.as_bytes();
+                if b.len() == 16 && b.iter().all(|d| (*d >= 48 && *d <= 57) || (*d >= 97 && *d <= 102)) {
+                    return Some(digits.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// What `registry` keeps as the body of an OTLP metrics export
+/// (`ExportMetricsServiceRequest`, as JSON), read at `at` on the run's clock. A metric for
+/// each name and kind, in the order each was first measured, with a data point for each set
+/// of fields: a counter is a `sum` that only grows, a gauge a `gauge`, a histogram a
+/// `histogram` whose `explicitBounds` are the registry's and whose `bucketCounts` say how
+/// many observations fell between each two (one more than the bounds, the last for those
+/// above every bound). Sums and histograms are cumulative from the run's beginning
+/// (`aggregationTemporality` 2). A registry that has measured nothing gives
+/// `{"resourceMetrics":[]}`.
+pub fn metrics(resource: &Resource, registry: &Registry, at: Duration) -> String {
+    let all = registry.series();
+    let bounds = registry.bounds();
+    let mut out = String::new();
+    out.push_str("{\"resourceMetrics\":[");
+    if all.len() > 0 {
+        out.push_str("{");
+        resource.write(&mut out);
+        out.push_str(fmt",\"scopeMetrics\":[{{\"scope\":{{\"name\":\"{SCOPE}\"}},\"metrics\":[".as_str());
+        let times = fmt"\"startTimeUnixNano\":\"{resource.epoch}\",\"timeUnixNano\":\"{resource.epoch +% at.nanos()}\"";
+        let now = fmt"\"timeUnixNano\":\"{resource.epoch +% at.nanos()}\"";
+        let mut first = true;
+        for i in 0..all.len() {
+            // A metric is written where its first series is, with the others of its name.
+            if (0..i).any(|j| same_metric(&all[j], &all[i])) {
+                continue;
+            }
+            if !first {
+                out.push_str(",");
+            }
+            first = false;
+            out.push_str("{\"name\":");
+            quote(all[i].name.as_str(), &mut out);
+            out.push_str(match all[i].kind {
+                Kind::Counter   => ",\"sum\":{\"dataPoints\":[",
+                Kind::Gauge     => ",\"gauge\":{\"dataPoints\":[",
+                Kind::Histogram => ",\"histogram\":{\"dataPoints\":[",
+            });
+            let mut first_point = true;
+            for s in &all {
+                if !same_metric(s, &all[i]) {
+                    continue;
+                }
+                if !first_point {
+                    out.push_str(",");
+                }
+                first_point = false;
+                out.push_str("{\"attributes\":[");
+                let mut first_field = true;
+                for field in &s.fields {
+                    if !first_field {
+                        out.push_str(",");
+                    }
+                    first_field = false;
+                    attribute(field.0.as_str(), &field.1, &mut out);
+                }
+                out.push_str("],");
+                match s.kind {
+                    Kind::Counter => out.push_str(fmt"{times},\"asInt\":\"{s.count}\"}}".as_str()),
+                    Kind::Gauge   => {
+                        out.push_str(fmt"{now},\"asDouble\":".as_str());
+                        double(s.value, &mut out);
+                        out.push_str("}");
+                    }
+                    Kind::Histogram => {
+                        out.push_str(fmt"{times},\"count\":\"{s.count}\",\"sum\":".as_str());
+                        double(s.value, &mut out);
+                        out.push_str(",\"bucketCounts\":[");
+                        // The registry counts the observations at most each bound: a bucket
+                        // has those the bound before did not.
+                        let mut below = 0;
+                        for n in &s.within {
+                            out.push_str(fmt"\"{*n - below}\",".as_str());
+                            below = *n;
+                        }
+                        out.push_str(fmt"\"{s.count - below}\"],\"explicitBounds\":[".as_str());
+                        for b in 0..bounds.len() {
+                            if b > 0 {
+                                out.push_str(",");
+                            }
+                            double(bounds[b], &mut out);
+                        }
+                        out.push_str("]}");
+                    }
+                }
+            }
+            out.push_str(match all[i].kind {
+                Kind::Counter   => "],\"aggregationTemporality\":2,\"isMonotonic\":true}}",
+                Kind::Gauge     => "]}}",
+                Kind::Histogram => "],\"aggregationTemporality\":2}}",
+            });
+        }
+        out.push_str("]}]}");
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Whether two series are data points of one metric: one name, one kind.
+fn same_metric(a: &Series, b: &Series) -> bool {
+    a.kind == b.kind && a.name == b.name
+}
+
+/// A field as an OTLP attribute: `{"key":…,"value":{…}}`, the value of the field's type. An
+/// integer is a string there, as every 64-bit integer of OTLP's JSON is.
+fn attribute(name: &str, value: &Field, out: &mut String) {
+    out.push_str("{\"key\":");
+    quote(name, out);
+    out.push_str(",\"value\":{");
+    match value {
+        Field::Int(v)   => out.push_str(fmt"\"intValue\":\"{*v}\"".as_str()),
+        Field::Float(v) => {
+            out.push_str("\"doubleValue\":");
+            double(*v, out);
+        }
+        Field::Bool(v) => out.push_str(if *v { "\"boolValue\":true" } else { "\"boolValue\":false" }),
+        Field::Text(v) => {
+            out.push_str("\"stringValue\":");
+            quote(v.as_str(), out);
+        }
+    }
+    out.push_str("}}");
+}
+
+/// A number with a fraction, as JSON: one that is infinite or none is the string protobuf's
+/// JSON has for it.
+fn double(x: f64, out: &mut String) {
+    if x.is_finite() {
+        out.push_str(fmt"{x}".as_str());
+    } else if x != x {
+        out.push_str("\"NaN\"");
+    } else if x > 0.0 {
+        out.push_str("\"Infinity\"");
+    } else {
+        out.push_str("\"-Infinity\"");
+    }
+}
+
+/// `text` as a JSON string: `"`, `\` and the control characters escaped.
+fn quote(text: &str, out: &mut String) {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut bytes: Vec<u8> = Vec::with_capacity(text.len() + 2);
+    bytes.push(34);
+    for b in text.as_bytes() {
+        let c = b.saturate::<int>();
+        if c == 34 || c == 92 {
+            bytes.push(92);
+            bytes.push(*b);
+        } else if c == 10 {
+            bytes.push(92);
+            bytes.push(110);
+        } else if c < 32 {
+            // \u00XX
+            bytes.push(92);
+            bytes.push(117);
+            bytes.push(48);
+            bytes.push(48);
+            bytes.push(digits[c >> 4]);
+            bytes.push(digits[c & 15]);
+        } else {
+            bytes.push(*b);
+        }
+    }
+    bytes.push(34);
+    out.push_str((String::from_utf8(bytes) ?! "text with ASCII characters put for others is text").as_str());
+}
+
+/// The 64 bits of `v` as 16 hex digits.
+fn hex16(v: int) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(16);
+    for i in 0..16 {
+        out.push(digits[(v >> (60 - 4 * i)) & 15]);
+    }
+    String::from_utf8(out) ?! "hex digits are text"
+}
+
+/// Why an export failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExportError {
+    /// The request was not answered: why, as the HTTP client says it.
+    Unsent(String),
+    /// The collector answered with this status, which is not a success (200 to 299).
+    Refused(int),
+}
+
+impl Display for ExportError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            ExportError::Unsent(why)   => out.write_str(fmt"the export was not sent: {why}".as_str()),
+            ExportError::Refused(code) => out.write_str(fmt"the collector answered {code}".as_str()),
+        }
+    }
+}
+
+/// Sends spans and measurements to an OpenTelemetry collector: OTLP over HTTP, as JSON. It
+/// keeps its connection to the collector from one export to the next, as its `Client` does.
+/// An export is one request, sent when asked: nothing is batched, compressed or tried again
+/// beyond what the client is set to (`Client::with_retries`).
+pub struct Exporter {
+    /// Where the collector is: `http://host:4318`, with no path.
+    endpoint: String,
+    resource: Resource,
+    client: Client,
+}
+
+impl Exporter {
+    /// An exporter to the collector at `endpoint` (`http://host:4318`, or `https://`: the
+    /// paths `/v1/traces` and `/v1/metrics` are added to it), for what `resource` names.
+    pub fn new(endpoint: &str, resource: Resource) -> Exporter {
+        Exporter::with_client(endpoint, resource, Client::new())
+    }
+
+    /// `new`, sending through `client`: one made with the patience, the retries, the roots or
+    /// the headers (a collector's key) the collector needs.
+    pub fn with_client(endpoint: &str, resource: Resource, client: Client) -> Exporter {
+        // A `/` after the endpoint is not written twice.
+        let mut endpoint = endpoint.to_string();
+        if endpoint.ends_with("/") {
+            endpoint.pop();
+        }
+        Exporter { endpoint, resource, client }
+    }
+
+    /// Sends `spans` to the collector's `/v1/traces`; nothing is sent for none. With a
+    /// `Collector`, `e.spans(c.take().as_slice())` sends each span once. Fails if no answer
+    /// comes or the answer is not a success.
+    pub fn spans(&mut self, spans: &[Finished]) with net: Net, suspend, fail(ExportError) {
+        if spans.len() > 0 {
+            let body = traces(&self.resource, spans);
+            self.send("/v1/traces", body.as_str())?
+        }
+    }
+
+    /// Sends what `registry` keeps now to the collector's `/v1/metrics`; nothing is sent
+    /// while it has measured nothing. Fails if no answer comes or the answer is not a success.
+    pub fn metrics(&mut self, registry: &Registry) with net: Net, suspend, fail(ExportError) {
+        let body = metrics(&self.resource, registry, elapsed());
+        if body.as_str() != "{\"resourceMetrics\":[]}" { self.send("/v1/metrics", body.as_str())? }
+    }
+
+    fn send(&mut self, path: &str, body: &str) with net: Net, suspend, fail(ExportError) {
+        let url = fmt"{self.endpoint}{path}";
+        let answer = try { self.client.request("POST", url.as_str(), body, &[("Content-Type", "application/json")])? } catch {
+            e => fail(ExportError::Unsent(fmt"{e}")),
+        };
+        let code = answer.status().code();
+        if code < 200 || code > 299 { fail(ExportError::Refused(code)) }
+    }
+}
+
+/// The answer to a Prometheus scrape of `registry`: `200` with `Registry::render`'s text, as
+/// the text format's version 0.0.4.
+pub fn scrape(registry: &Registry) -> Response {
+    Response::text(Status::Ok, registry.render()).with_header("Content-Type", "text/plain; version=0.0.4")
+}
+
+/// A handler that answers a request for `/metrics` with `scrape`, and gives every other to
+/// `rest` (`with_metrics`).
+pub view Scraped<H> {
+    registry: &Registry,
+    rest: H,
+}
+
+/// `rest`, with `/metrics` answered by a scrape of `registry` before it.
+pub fn with_metrics<H: Handler>(registry: &Registry, rest: H) -> Scraped<H> {
+    Scraped { registry, rest }
+}
+
+impl<H: Handler> Handler for Scraped<H> {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        if req.method() == "GET" && req.path() == "/metrics" { scrape(self.registry) } else { self.rest.handle(req) }
+    }
+}

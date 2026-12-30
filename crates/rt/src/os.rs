@@ -317,6 +317,8 @@ mod host {
             mn: u32,
             up: *const u8,
             un: u32,
+            hp: *const u8,
+            hn: u32,
             bp: *const u8,
             bn: u32,
         ) -> i32;
@@ -458,7 +460,7 @@ mod host {
             })
         }
 
-        pub(crate) fn fetch(&mut self, method: &str, url: &str, body: &[u8]) -> i64 {
+        pub(crate) fn fetch(&mut self, method: &str, url: &str, headers: &str, body: &[u8]) -> i64 {
             // SAFETY: the text and the bytes live across the call, and the host copies them.
             i64::from(unsafe {
                 moddil_host_os_fetch(
@@ -466,6 +468,8 @@ mod host {
                     method.len() as u32,
                     url.as_ptr(),
                     url.len() as u32,
+                    headers.as_ptr(),
+                    headers.len() as u32,
                     body.as_ptr(),
                     body.len() as u32,
                 )

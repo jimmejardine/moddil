@@ -78,11 +78,12 @@ pub fn incoming(listener: int) -> Receiver<int>;
 #[intrinsic]
 pub fn connect(host: &str, port: int) -> int;
 
-// Sends request `method` of `body` to `url` through the host's `fetch` (`os.web.2`): the handle
+// Sends request `method` of `body` to `url`, with `headers` (a line each, `Name: value`, ended
+// by `\r\n`), through the host's `fetch` (`os.web.2`): the handle
 // of a connection that receives the answer as an HTTP/1.1 message and then ends (with nothing,
 // if the request failed), or -1 where there is no `fetch` (natively).
 #[intrinsic]
-pub fn fetch(method: &str, url: &str, body: &[u8]) -> int;
+pub fn fetch(method: &str, url: &str, headers: &str, body: &[u8]) -> int;
 
 // How many bytes connection `conn` receives, as they arrive; once it ends, the channel has no
 // sender.

@@ -34,6 +34,12 @@ fn main(args: Args, net: NetRoot) -> ExitCode {
         let there = fmt"http://127.0.0.1:{other}";
         log.info(fmt"get: {asked(&mut c, fmt"{here}/hello".as_str(), None)}");
         log.info(fmt"post: {asked(&mut c, fmt"{here}/echo".as_str(), Some("sent"))}");
+        // A header of the request's own reaches the server, through a page's `fetch` too.
+        let said = match try { c.request("GET", fmt"{here}/said".as_str(), "", [("X-Said", "yes")].as_slice())? } {
+            Ok(r)  => fmt"{r.status().code()} {r.body()}",
+            Err(e) => fmt"none ({e})",
+        };
+        log.info(fmt"said: {said}");
         log.info(fmt"missing: {asked(&mut c, fmt"{here}/nothing".as_str(), None)}");
         log.info(fmt"moved: {asked(&mut c, fmt"{here}/moved".as_str(), None)}");
         log.info(fmt"shared: {asked(&mut c, fmt"{there}/shared".as_str(), None)}");

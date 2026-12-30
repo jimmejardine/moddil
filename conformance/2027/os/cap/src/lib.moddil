@@ -106,5 +106,5 @@ test "Web Crypto as WASM, and none elsewhere" {
 // A test has no OS, so no host to send a request through, on any runner.
 test "a test has no host to fetch through" {
     let none: Vec<u8> = Vec::new();
-    os::fetch("GET", "https://localhost/", none.as_slice())  // => -1
+    os::fetch("GET", "https://localhost/", "", none.as_slice())  // => -1
 }

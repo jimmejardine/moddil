@@ -276,3 +276,22 @@ test "a kernel keeps closures in values and calls them" {
     assert(image.pixel(4, 4) == Rgba8::grey(0.75));
     assert(image.pixel(4, 5) == Rgba8::grey(0.75));
 }
+
+test "a launch is a span, with the image's size" {
+    let mut a = Image::new(10, 9);
+    let ramps = Ramp { width: 10 };
+    let spans = trace::Collector::new();
+    with Tracer = &spans {
+        with Gpu = gpu::simulator() {
+            gpu::launch(ramp_each, &ramps, &mut a);
+        }
+    }
+    let mut text = String::new();
+    for f in spans.finished() {
+        text.push_str(f.span.name.as_str());
+        for field in &f.span.fields {
+            text.push_str(fmt" {field.0}={field.1}".as_str());
+        }
+    }
+    text  // => "gpu launch width=10 height=9"
+}

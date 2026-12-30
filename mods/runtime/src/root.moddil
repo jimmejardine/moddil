@@ -354,8 +354,12 @@ impl Net for NetRoot {
     }
 
     /// The host's `fetch` (`os.web.2`): as WASM only.
-    fn fetch(&self, method: &str, url: &str, body: &[u8]) -> Conn with fail(NetError) {
-        let id = os::fetch(method, url, body);
+    fn fetch(&self, method: &str, url: &str, headers: &[(String, String)], body: &[u8]) -> Conn with fail(NetError) {
+        let mut lines = String::new();
+        for h in headers {
+            lines.push_str(fmt"{h.0}: {h.1}\r\n".as_str());
+        }
+        let id = os::fetch(method, url, lines.as_str(), body);
         if id < 0 { fail(NetError::new("there is no host to send the request through")) }
         Conn::os(id)
     }

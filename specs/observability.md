@@ -73,7 +73,10 @@ metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
   names the spans it happened in. Fields are typed values (`Field`), which a log event and a
   measurement carry too, given as the argument named `fields`: any name as an argument of its
   own (`span("request", id: rid)`) is not in the language.
-- **GPU launches are spans** ([`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)).
+- `mods/trace`'s `otlp` writes the spans a `Collector` keeps and a `Registry`'s series as
+  OTLP's JSON, posts them to a collector, and answers a Prometheus scrape.
+- **GPU launches are spans** (`gpu::launch` is the span `gpu launch`, with the image's size;
+  [`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)).
 - **Calls through the `Remote` effect** ([Distributed and multi-tier programs](distribution.md)) carry W3C Trace Context automatically, so a
   trace follows a request from browser to API to worker. Built: a call over HTTP is a span in
   the caller's trace, or in one begun for it (`traced`); every request `mods/net`'s HTTP client

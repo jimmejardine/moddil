@@ -24,6 +24,8 @@ pub struct Series {
     pub name: String,
     /// Its fields as written between a series' braces, `venue="x",side="buy"`: empty for none.
     pub labels: String,
+    /// Its fields as they were given, each with its type.
+    pub fields: Vec<(String, Field)>,
     pub kind: Kind,
     /// A counter's count, or how many observations a histogram has.
     pub count: int,
@@ -52,6 +54,11 @@ impl Registry {
     /// A registry whose histograms count observations at most each of `bounds`, which rise.
     pub fn with_bounds(bounds: Vec<f64>) -> Registry {
         Registry { held: UnsafeCell::new(0), series: UnsafeCell::new(Vec::new()), bounds }
+    }
+
+    /// Its histograms' bounds, rising.
+    pub fn bounds(&self) -> Vec<f64> {
+        self.bounds.clone()
     }
 
     /// Every series, in the order each was first measured.
@@ -129,7 +136,11 @@ impl Registry {
                 for _ in 0..self.bounds.len() {
                     within.push(0);
                 }
-                all.push(Series { name: name.to_string(), labels, kind, count: 0, value: 0.0, within });
+                let mut given = Vec::new();
+                for f in fields {
+                    given.push((f.0.to_string(), f.1.clone()));
+                }
+                all.push(Series { name: name.to_string(), labels, fields: given, kind, count: 0, value: 0.0, within });
             }
             change(&mut all[at]);
         }

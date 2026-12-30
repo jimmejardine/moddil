@@ -382,7 +382,12 @@ function termSocket() {
   };
 }
 
-function fetchSocket(method, url, body) {
+function fetchSocket(method, url, headerLines, body) {
+  // The request's headers, a line each; one the host refuses to set fails the request.
+  const headers = headerLines
+    .split('\r\n')
+    .filter((l) => l.includes(':'))
+    .map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]);
   const heard = {};
   const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
   const stop = new AbortController();
@@ -405,7 +410,7 @@ function fetchSocket(method, url, body) {
   (async () => {
     try {
       const bodiless = method === 'GET' || method === 'HEAD';
-      const r = await fetch(url, { method, body: bodiless ? undefined : body, redirect: 'manual', signal: stop.signal });
+      const r = await fetch(url, { method, headers, body: bodiless ? undefined : body, redirect: 'manual', signal: stop.signal });
       const got = new Uint8Array(await r.arrayBuffer());
       if (r.status >= 100) {
         let head = `HTTP/1.1 ${r.status} ${r.statusText || 'OK'}\r\n`;
@@ -520,9 +525,9 @@ function osImports(ctx) {
       if (!net) return -1;
       return addConn(net.connect(port, text(p, n)));
     },
-    moddil_host_os_fetch: (mp, mn, up, un, bp, bn) => {
+    moddil_host_os_fetch: (mp, mn, up, un, hp, hn, bp, bn) => {
       if (typeof fetch !== 'function') return -1;
-      return addConn(fetchSocket(text(mp, mn), text(up, un), bytes(bp, bn).slice()));
+      return addConn(fetchSocket(text(mp, mn), text(up, un), text(hp, hn), bytes(bp, bn).slice()));
     },
     moddil_host_os_take: (conn, out, n) => {
       const h = os.handles[conn];

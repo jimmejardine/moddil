@@ -223,8 +223,8 @@ impl<N: Net> Net for Lossy<N> {
         self.outer.roots()
     }
 
-    fn fetch(&self, method: &str, url: &str, body: &[u8]) -> Conn with fail(NetError) {
-        self.outer.fetch(method, url, body)?
+    fn fetch(&self, method: &str, url: &str, headers: &[(String, String)], body: &[u8]) -> Conn with fail(NetError) {
+        self.outer.fetch(method, url, headers, body)?
     }
 }
 

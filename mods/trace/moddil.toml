@@ -2,3 +2,7 @@
 name = "moddil.com/trace"
 edition = "2027"
 capabilities = ["unsafe"]
+
+[dependencies]
+# The exporters (`otlp`): the HTTP client that sends to a collector, and a scrape's response.
+net = { path = "../net" }

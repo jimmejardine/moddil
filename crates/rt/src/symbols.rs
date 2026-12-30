@@ -273,7 +273,7 @@ runtime_fns! {
     OsTermSize = os_term_size() -> u64;
     OsTermRaw = os_term_raw(u64) -> u64;
     OsConnect = os_connect(*const u8, u64, u64) -> u64;
-    OsFetch = os_fetch(*const u8, u64, *const u8, u64, *const u8, u64) -> u64;
+    OsFetch = os_fetch(*const u8, u64, *const u8, u64, *const u8, u64, *const u8, u64) -> u64;
     /// A channel the OS feeds: a listener's connections, a connection's arrivals, the signals,
     /// a connection's room to write.
     OsChannel = os_channel(u64, u64) -> u64;

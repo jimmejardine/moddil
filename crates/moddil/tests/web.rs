@@ -118,12 +118,15 @@ fn serve(dir: &Path) -> (u16, mpsc::Receiver<String>) {
                 }
                 // The headers, up to the blank line, keeping the body's length.
                 let mut length = 0;
+                let mut said = String::new();
                 let mut h = String::new();
                 while reader.read_line(&mut h).is_ok_and(|n| n > 2) {
-                    if let Some((name, value)) = h.split_once(':')
-                        && name.trim().eq_ignore_ascii_case("content-length")
-                    {
-                        length = value.trim().parse().unwrap_or(0);
+                    if let Some((name, value)) = h.split_once(':') {
+                        if name.trim().eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap_or(0);
+                        } else if name.trim().eq_ignore_ascii_case("x-said") {
+                            said = value.trim().to_string();
+                        }
                     }
                     h.clear();
                 }
@@ -135,6 +138,18 @@ fn serve(dir: &Path) -> (u16, mpsc::Receiver<String>) {
                     }
                     let _ = stream.write_all(
                         b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    );
+                    return;
+                }
+                if path == "/said" {
+                    let body = format!("said: {said}");
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n\
+                             connection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
                     );
                     return;
                 }
@@ -1108,6 +1123,7 @@ fn a_built_programs_http_requests_go_over_its_own_connections_in_node() {
         &[
             "[info] get: 200 hello",
             "[info] post: 200 echo: sent",
+            "[info] said: 200 said: yes",
             "[info] missing: 404 ",
             "[info] moved: 302 ",
             "[info] shared: 200 shared",
@@ -1169,6 +1185,7 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
         &[
             "[info] get: 200 hello",
             "[info] post: 200 echo: sent",
+            "[info] said: 200 said: yes",
             "[info] missing: 404 ",
             "[info] moved: none (no answer)",
             "[info] shared: 200 shared",
