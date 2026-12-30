@@ -1,0 +1,29 @@
+// covers: comptime.template.variant.1, comptime.template.if.1
+// An enum has variants, each with its number of fields, and no number of fields of its own; a
+// number is compared with an integer, and is no value.
+
+#[derive_by(counted)]
+trait Counted {
+    fn counted() -> int;
+}
+
+const fn counted(t: type) -> Impl<Counted> {
+    impl Counted for t {
+        fn counted() -> int {
+            if const t.field_count() == 1 {  //~ E1007
+                return 1;
+            }
+            inline for v in variants(t) {
+                if const v.field_count() {  //~ E1007
+                    return 2;
+                }
+            }
+            0
+        }
+    }
+}
+
+#[derive(Counted)]
+enum Token {
+    Word(String),
+}

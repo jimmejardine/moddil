@@ -24,10 +24,10 @@ test "an enum with a `tag` and a `content` round trips" {
     let back: Shape = json::decode(written)?;
     assert(back == Shape::Empty);
 
-    // Positional fields are a list, one field too.
+    // One positional field is its value, and several are a list.
     let text = json::encode(&Shape::Circle(3));
     let written: &str = &text;
-    assert(written == r#"{"kind":"circle","value":[3]}"#);
+    assert(written == r#"{"kind":"circle","value":3}"#);
     let back: Shape = json::decode(written)?;
     assert(back == Shape::Circle(3));
 
@@ -58,6 +58,12 @@ test "a content that is not its variant's is refused" {
     assert(r.is_err());
     let r = try {
         let s: Shape = json::decode(r#"{"kind":"circle","value":{"radius":4}}"#)?;
+        s
+    };
+    assert(r.is_err());
+    // One positional field is not read from a list of one.
+    let r = try {
+        let s: Shape = json::decode(r#"{"kind":"circle","value":[4]}"#)?;
         s
     };
     assert(r.is_err());
@@ -125,12 +131,13 @@ test "an `untagged` enum round trips" {
     let back: Answer = json::decode(written)?;
     assert(back == Answer::Pair(1, 2));
 
-    // A list whose first element is no number is not a `Pair`: it is the next that fits.
+    // A list whose first element is no number is not a `Pair`: it is the next that fits, a
+    // variant of one positional field, which is written as that field.
     let words: Vec<String> = ["a".to_string(), "b".to_string()];
     let a = Answer::Words(words);
     let text = json::encode(&a);
     let written: &str = &text;
-    assert(written == r#"[["a","b"]]"#);
+    assert(written == r#"["a","b"]"#);
     let back: Answer = json::decode(written)?;
     assert(back == a);
 

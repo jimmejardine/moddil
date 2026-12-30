@@ -1214,6 +1214,29 @@ impl Lowerer<'_> {
                 None => {}
             }
         }
+        // `v.field_count() == 1`: a variant's number of fields
+        // (`comptime.template.variant.1`).
+        let of_variant = crate::reflect::compare_count(e, |x| {
+            let ast::Expr::MethodCall(_) = x else {
+                return None;
+            };
+            if ast::member_name(x.syntax())?.text() != "field_count"
+                || first_arg(x.syntax()).is_some()
+            {
+                return None;
+            }
+            let v = self.reflected_variant(x.sub_exprs().first()?.syntax())?;
+            let adt = self.template_enum()?;
+            Some(Ok(self.items.variant(adt, v).fields.len() as i128))
+        });
+        match of_variant {
+            Some(Ok(b)) => return Some(b),
+            Some(Err((at, why))) => {
+                self.report(Code::E1007, at, why);
+                return None;
+            }
+            None => {}
+        }
         let subs = e.sub_exprs();
         let op = node
             .child_tokens()
@@ -1326,9 +1349,9 @@ impl Lowerer<'_> {
                  `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, \
                  `has_attr(\"k\")`, an attribute's text compared (`t.attr(\"k\") == \"…\"`), \
                  `t.is_enum()`, \
-                 `t.variant_count()` compared with an integer, `is_unit()` and \
-                 `is_positional()` of `t` or a variant `v`, `true` and `false`, with `!`, `&&` \
-                 and `||`",
+                 `t.variant_count()` or `field_count()` of `t` or a variant `v` compared \
+                 with an integer, `is_unit()` and `is_positional()` of `t` or `v`, `true` and \
+                 `false`, with `!`, `&&` and `||`",
             );
         }
         value

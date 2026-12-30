@@ -1,0 +1,108 @@
+// covers: comptime.template.variant.1, comptime.template.if.1, comptime.template.type.1
+
+/// How a value would be written: a variant of one positional field as that field alone.
+#[derive_by(shaped)]
+trait Shaped {
+    type Width;
+    fn shape(&self) -> String;
+    fn width() -> Self::Width;
+}
+
+struct One {}
+
+struct Several {}
+
+const fn shaped(t: type) -> Impl<Shaped> {
+    impl Shaped for t {
+        type Width = if const t.is_enum() { Several } else if const t.field_count() == 1 { One } else { Several };
+
+        fn shape(&self) -> String {
+            let mut out = String::new();
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        out.push_str(v.name);
+                        if const v.field_count() == 0 {
+                            out.push_str(" alone");
+                        } else if const v.is_positional() && v.field_count() == 1 {
+                            out.push_str(" of one");
+                        } else if const 2 <= v.field_count() {
+                            out.push_str(" of several");
+                        } else {
+                            out.push_str(" of one named");
+                        }
+                    }
+                }
+            } else {
+                out.push_str(t.name);
+                if const t.field_count() > 1 {
+                    out.push_str(" of several");
+                } else if const t.field_count() != 0 {
+                    out.push_str(" of one");
+                }
+            }
+            out
+        }
+
+        fn width() -> Self::Width {
+            if const t.is_enum() { Several {} } else if const t.field_count() == 1 { One {} } else { Several {} }
+        }
+    }
+}
+
+#[derive(Shaped)]
+enum Move {
+    Stay,
+    Up(int),
+    To(int, int),
+    Named { n: int },
+    Both { x: int, y: int },
+}
+
+#[derive(Shaped)]
+struct Unit;
+
+#[derive(Shaped)]
+struct Wrapper(int);
+
+#[derive(Shaped)]
+struct Point {
+    x: int,
+    y: int,
+}
+
+fn one(w: One) -> int {
+    1
+}
+
+fn several(w: Several) -> int {
+    2
+}
+
+test "a variant's number of fields decides" {
+    Move::Stay.shape()  // => "Stay alone"
+    ;
+    Move::Up(1).shape()  // => "Up of one"
+    ;
+    Move::To(1, 2).shape()  // => "To of several"
+    ;
+    Move::Named { n: 1 }.shape()  // => "Named of one named"
+    ;
+    Move::Both { x: 1, y: 2 }.shape()  // => "Both of several"
+    ;
+}
+
+test "a struct's number of fields decides, a type too" {
+    Unit.shape()  // => "Unit"
+    ;
+    Wrapper(1).shape()  // => "Wrapper of one"
+    ;
+    Point { x: 1, y: 2 }.shape()  // => "Point of several"
+    ;
+    one(Wrapper::width())  // => 1
+    ;
+    several(Point::width())  // => 2
+    ;
+    several(Move::width())  // => 2
+    ;
+}

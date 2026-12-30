@@ -22,8 +22,8 @@ pub(crate) type NotDecided = (TextRange, String);
 
 impl Reflected<'_> {
     /// The value of condition `e`: `true`, `false`, `!`, `&&`, `||` and parentheses over
-    /// `t.is_enum()`, `t.is_unit()`, `t.is_positional()` and `t.variant_count()` compared with
-    /// an integer.
+    /// `t.is_enum()`, `t.is_unit()`, `t.is_positional()`, and `t.variant_count()` or
+    /// `t.field_count()` compared with an integer.
     pub(crate) fn condition(&self, e: &ast::Expr) -> Result<bool, NotDecided> {
         let node = e.syntax();
         let subs = e.sub_exprs();
@@ -32,7 +32,7 @@ impl Reflected<'_> {
             (
                 node.text_range(),
                 "an `if const` type decides by the template's type: `t.variant_count()` \
-                 compared with an integer, `t.is_enum()`, `t.is_unit()` and \
+                 or `t.field_count()` compared with an integer, `t.is_enum()`, `t.is_unit()` and \
                  `t.is_positional()`, `true` and `false`, with `!`, `&&` and `||`"
                     .to_string(),
             )
@@ -85,55 +85,34 @@ impl Reflected<'_> {
         }))
     }
 
-    /// `t.variant_count()` compared with an integer by `==`, `!=`, `<`, `<=`, `>` or `>=`, on
-    /// either side: `None` if `e` is not such a comparison. An error for a type that is not an
-    /// enum.
+    /// `t.variant_count()` or `t.field_count()` compared with an integer by `==`, `!=`, `<`,
+    /// `<=`, `>` or `>=`, on either side: `None` if `e` is not such a comparison. An error for
+    /// a type that has no such number.
     pub(crate) fn count_compare(&self, e: &ast::Expr) -> Option<Result<bool, NotDecided>> {
-        if !matches!(e, ast::Expr::Bin(_) | ast::Expr::CompareChain(_)) {
-            return None;
-        }
-        let op = ast::operator(e.syntax())?.kind();
-        if !matches!(
-            op,
-            K::EQ_EQ | K::BANG_EQ | K::LT | K::LT_EQ | K::GT | K::GT_EQ
-        ) {
-            return None;
-        }
-        let [a, b] = e.sub_exprs().try_into().ok()?;
-        let (count_left, n) = match (self.is_count(&a), self.is_count(&b)) {
-            (true, false) => (true, integer(&b)?),
-            (false, true) => (false, integer(&a)?),
-            _ => return None,
-        };
-        let count = match self.ty {
-            Ty::Adt(a, ..) if self.tree.adts[*a as usize].is_enum => {
-                self.tree.adts[*a as usize].variants.len() as i128
-            }
-            _ => {
-                return Some(Err((
-                    e.syntax().text_range(),
-                    format!(
-                        "`{}.variant_count()` is an enum's number of variants, and `{}` is no \
-                         enum",
-                        self.var, self.ty
-                    ),
-                )));
-            }
-        };
-        let (x, y) = if count_left { (count, n) } else { (n, count) };
-        Some(Ok(match op {
-            K::EQ_EQ => x == y,
-            K::BANG_EQ => x != y,
-            K::LT => x < y,
-            K::LT_EQ => x <= y,
-            K::GT => x > y,
-            _ => x >= y,
-        }))
-    }
-
-    /// Whether `e` is `t.variant_count()`.
-    fn is_count(&self, e: &ast::Expr) -> bool {
-        self.method_of_t(e).is_some_and(|m| m == "variant_count")
+        compare_count(e, |x| {
+            let method = self.method_of_t(x)?;
+            let adt = match self.ty {
+                Ty::Adt(a, ..) => Some(&self.tree.adts[*a as usize]),
+                _ => None,
+            };
+            let count = match (method.as_str(), adt, self.ty) {
+                ("variant_count", Some(a), _) if a.is_enum => Ok(a.variants.len()),
+                ("field_count", Some(a), _) if !a.is_enum => Ok(a.variants[0].fields.len()),
+                ("field_count", None, Ty::Tuple(elems)) => Ok(elems.len()),
+                ("variant_count", ..) => Err(format!(
+                    "`{}.variant_count()` is an enum's number of variants, and `{}` is no enum",
+                    self.var, self.ty
+                )),
+                ("field_count", ..) => Err(format!(
+                    "`{}.field_count()` is a struct's number of fields, or a tuple's of \
+                     elements, and `{}` is neither: a variant `v` of an enum has \
+                     `v.field_count()`",
+                    self.var, self.ty
+                )),
+                _ => return None,
+            };
+            Some(count.map(|n| n as i128))
+        })
     }
 
     /// The name of the method `e` calls on `t` with no arguments, if it is such a call.
@@ -151,6 +130,44 @@ impl Reflected<'_> {
         }
         Some(ast::member_name(e.syntax())?.text().to_string())
     }
+}
+
+/// A count compared with an integer literal by `==`, `!=`, `<`, `<=`, `>` or `>=`, on either
+/// side, for `count` what says whether an expression is a count, and which: `None` if `e` is
+/// not such a comparison, and an error where the count is of something that has none.
+pub(crate) fn compare_count(
+    e: &ast::Expr,
+    count: impl Fn(&ast::Expr) -> Option<Result<i128, String>>,
+) -> Option<Result<bool, NotDecided>> {
+    if !matches!(e, ast::Expr::Bin(_) | ast::Expr::CompareChain(_)) {
+        return None;
+    }
+    let op = ast::operator(e.syntax())?.kind();
+    if !matches!(
+        op,
+        K::EQ_EQ | K::BANG_EQ | K::LT | K::LT_EQ | K::GT | K::GT_EQ
+    ) {
+        return None;
+    }
+    let [a, b] = e.sub_exprs().try_into().ok()?;
+    let (count_left, found, n) = match (count(&a), count(&b)) {
+        (Some(c), None) => (true, c, integer(&b)?),
+        (None, Some(c)) => (false, c, integer(&a)?),
+        _ => return None,
+    };
+    let found = match found {
+        Ok(c) => c,
+        Err(why) => return Some(Err((e.syntax().text_range(), why))),
+    };
+    let (x, y) = if count_left { (found, n) } else { (n, found) };
+    Some(Ok(match op {
+        K::EQ_EQ => x == y,
+        K::BANG_EQ => x != y,
+        K::LT => x < y,
+        K::LT_EQ => x <= y,
+        K::GT => x > y,
+        _ => x >= y,
+    }))
 }
 
 /// The value of integer literal `e` (`8`, `1_000`, `-1`).

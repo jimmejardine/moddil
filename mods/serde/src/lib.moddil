@@ -32,11 +32,12 @@ pub trait Serialize {
 ///   and the variant's named fields are the other members, so a variant may have fields; a
 ///   variant's own `rename_all` is the style of its fields' names;
 /// - `content = "value"` beside a `tag` writes a variant's fields in a member of their own,
-///   `{"type": "Moved", "value": …}`: an object of its named fields, or a list of its
-///   positional ones, one field too, and no member for a variant without fields;
-/// - `untagged` on an enum writes only that, an object, a list, or `null` for a variant
-///   without fields, and reads a value as the first variant, in the order declared, that it
-///   can be read as;
+///   `{"type": "Moved", "value": …}`: an object of its named fields, a list of its
+///   positional ones, or the value itself of its one positional field
+///   (`v.field_count()`), and no member for a variant without fields;
+/// - `untagged` on an enum writes only that, an object, a list, the one positional field's
+///   value, or `null` for a variant without fields, and reads a value as the first variant,
+///   in the order declared, that it can be read as;
 /// - `omit_none` on an `Option` field leaves its member out when it is `None`, and
 ///   `omit_empty` on a field with an `is_empty()`, text or a collection, when it is empty;
 /// - `skip` on a field leaves it out always;
@@ -66,19 +67,25 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                             if const v.is_unit() {
                                 out.null();
                             } else if const v.is_positional() {
-                                out.begin_list();
+                                if const v.field_count() != 1 {
+                                    out.begin_list();
+                                }
                                 inline for f in fields(v) {
                                     if const f.has_attr("rename") || f.has_attr("skip") || f.has_attr("omit_none") || f.has_attr("omit_empty") || f.has_attr("default") {
                                         f.error("a positional field is written by its place, always: it has `serialize_with` and `deserialize_with` only");
                                     }
-                                    out.item();
+                                    if const v.field_count() != 1 {
+                                        out.item();
+                                    }
                                     if const f.has_attr("serialize_with") {
                                         f.attr("serialize_with")(&self.[f], out);
                                     } else {
                                         self.[f].serialize(out);
                                     }
                                 }
-                                out.end_list();
+                                if const v.field_count() != 1 {
+                                    out.end_list();
+                                }
                             } else {
                                 out.begin_object();
                                 inline for f in fields(v) {
@@ -118,19 +125,25 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                             if const v.is_unit() {} else if const v.is_positional() {
                                 if const t.has_attr("content") {
                                     out.key(t.attr("content"));
-                                    out.begin_list();
+                                    if const v.field_count() != 1 {
+                                        out.begin_list();
+                                    }
                                     inline for f in fields(v) {
                                         if const f.has_attr("rename") || f.has_attr("skip") || f.has_attr("omit_none") || f.has_attr("omit_empty") || f.has_attr("default") {
                                             f.error("a positional field is written by its place, always: it has `serialize_with` and `deserialize_with` only");
                                         }
-                                        out.item();
+                                        if const v.field_count() != 1 {
+                                            out.item();
+                                        }
                                         if const f.has_attr("serialize_with") {
                                             f.attr("serialize_with")(&self.[f], out);
                                         } else {
                                             self.[f].serialize(out);
                                         }
                                     }
-                                    out.end_list();
+                                    if const v.field_count() != 1 {
+                                        out.end_list();
+                                    }
                                 } else {
                                     v.error("a variant with positional fields has no names for them beside the `tag`: the enum has a `content` too, or is `untagged`");
                                 }
@@ -267,8 +280,10 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                             if const v.is_unit() {
                                 if d.is_null() { Some(v.make()) } else { fail(DecodeError::new(String::from_str("expected `null`"))) }
                             } else if const v.is_positional() {
-                                d.list()?;
-                                Some(v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(d.element(f.name)?)? } else { d.item(f.name)? }, } })
+                                if const v.field_count() != 1 {
+                                    d.list()?;
+                                }
+                                Some(v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(if const v.field_count() == 1 { d.clone() } else { d.element(f.name)? })? } else if const v.field_count() == 1 { Deserialize::deserialize(d.clone())? } else { d.item(f.name)? }, } })
                             } else {
                                 d.object()?;
                                 Some(v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
@@ -316,8 +331,10 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                             } else if const v.is_positional() {
                                 if const t.has_attr("content") {
                                     let c = d.member(t.attr("content"))?;
-                                    c.list()?;
-                                    return v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(c.element(f.name)?)? } else { c.item(f.name)? }, } };
+                                    if const v.field_count() != 1 {
+                                        c.list()?;
+                                    }
+                                    return v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(if const v.field_count() == 1 { c.clone() } else { c.element(f.name)? })? } else if const v.field_count() == 1 { Deserialize::deserialize(c.clone())? } else { c.item(f.name)? }, } };
                                 } else {
                                     v.error("a variant with positional fields has no names for them beside the `tag`: the enum has a `content` too, or is `untagged`");
                                 }

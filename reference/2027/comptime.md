@@ -270,7 +270,9 @@ not written; of `t`, a field or a variant),
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
 does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
 instantiated for an enum), `t.variant_count()` (an enum's number of variants) compared with an
-integer by `==`, `!=`, `<`, `<=`, `>` or `>=` (E1007 for a struct), `t.is_unit()` and
+integer by `==`, `!=`, `<`, `<=`, `>` or `>=` (E1007 for a struct), `t.field_count()` (a
+struct's number of fields, or a tuple's of elements; E1007 for an enum) and `v.field_count()`
+(a variant's number of fields) compared the same way, `t.is_unit()` and
 `t.is_positional()` (whether a struct `t` has no fields, or positional ones), the same of a
 variant `v`, `v.is_default()` (whether `v` is marked
 `#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
@@ -279,8 +281,8 @@ and `||` (E1007). The right side of `&&` or `||` is asked only if the left does 
 
 **comptime.template.type.1** In a template, `if const c { A } else { B }` is a type, wherever
 a type is written: `A` if `c` holds and `B` if not, `else if const` continuing the chain. `c`
-asks only about the template's type: `t.variant_count()` compared with an integer, `t.is_enum()`,
-`t.is_unit()`, `t.is_positional()`, `true` and `false`, joined by `!`, `&&` and `||` (E1007).
+asks only about the template's type: `t.variant_count()` or `t.field_count()` compared with an
+integer, `t.is_enum()`, `t.is_unit()`, `t.is_positional()`, `true` and `false`, joined by `!`, `&&` and `||` (E1007).
 The `else` is required, and only the type chosen is part of the impl. Outside a template the
 condition is one on the target and the configuration (**comptime.config.type.1**).
 
@@ -359,6 +361,9 @@ these ways (E1007):
   written on the variant, as a field's are (**comptime.template.field.4**);
 - `v.name` is the variant's name, as text, `v.index` its place in that order, from 0, as an
   `int`, and `v.doc` its doc comment (**comptime.template.doc.1**);
+- `v.field_count()`, in `if const`, is its number of fields, compared with an integer
+  (**comptime.template.if.1**): a derive writes a variant of one positional field as that
+  field's value, as `moddil/serde` does, and one of several as a list;
 - `v.is(x)`, for `x` a `t` or a borrow of one, says whether `x` is that variant;
 - `inline for f in fields(v) { … }` is its block once for each of the variant's fields (named
   `0`, `1`, … if they are positional), with `f` a reflected field (**comptime.template.field.1**);

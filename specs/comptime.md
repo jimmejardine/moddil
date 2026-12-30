@@ -195,7 +195,8 @@ struct Order {
     match on the variant, trapping on another), and `v { [f]: e, … }` builds the variant, of any
     shape.
   - `v.index`, `t.name`, and `is_unit()`/`is_positional()` of `t` and `v` in `if const` give what
-    `Debug`, `Hash` and the orderings need.
+    `Debug`, `Hash` and the orderings need; `field_count()` of either, compared with an integer,
+    what a format needs to write a variant of one field as that field.
   - Templates cannot bind fields in patterns, so a variant is chosen by `v.is(x)` rather than by a
     match.
 - **`if v.is(x)` compiles to a match.** In a template, `if v.is(x) { a } else { b }` (`x` a name)

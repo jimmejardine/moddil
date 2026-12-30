@@ -372,8 +372,6 @@ Left:
 - A type as a value: a template has no way to use what `attr(…)` gives where a type or the
   start of a path is written. A trait's function (`int::default`) and a const of a type as
   values; effects other than `fail(E)` in a key's signature.
-- A variant's number of fields in reflection, so `serde` writes a variant of one positional
-  field as that value and not a list of one.
 - `serde`: a refined field the text leaves out (`#[default]`, `#[serde(skip)]`) is its type's
   default, which traps where it breaks the refinement and is no `DecodeError`: a template
   cannot ask `Default::default()` of the base and make the value with `new`. A tuple, a
