@@ -41,13 +41,12 @@ pub(crate) fn run(
     let main = checked.main_fn()?;
     let (db, program) = (&checked.db, checked.program);
     let result = match runner {
-        Runner::Native(options) => {
-            moddil_native::run_main(db, program, main, args, options).map_err(Stopped::native)
-        }
+        Runner::Native(options) => moddil_native::run_main(db, program, main, args, options)
+            .map_err(|stop| Stopped::native(db, program, stop)),
         Runner::Interp => interpreted(checked, main, args),
         Runner::Wasm => moddil_wasm::Hosts::new()
             .run_main(db, program, main, &args)
-            .map_err(Stopped::wasm),
+            .map_err(|stop| Stopped::wasm(db, program, stop)),
     };
     match result {
         // An `ExitCode` (`main.exit.1`): the number it stands for.

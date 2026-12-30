@@ -76,3 +76,46 @@ impl fmt::Display for TrapClass {
         f.write_str(self.name())
     }
 }
+
+/// The reason the trap of `class` at `range` of the program's file `file` was written with,
+/// if it is one written with a reason: `x ?! "reason"`, `unreachable("reason")`,
+/// `todo("reason")` (`trap.1`). Compiled code records where a trap is and what it is; the
+/// reason is the program's text, found here by a runner that reports the trap.
+pub fn reason(
+    db: &dyn moddil_sema::Db,
+    program: moddil_sema::Program,
+    class: TrapClass,
+    file: u32,
+    range: moddil_syntax::TextRange,
+) -> Option<String> {
+    use moddil_sema::hir::ExprKind;
+    use moddil_sema::{Item, Owner};
+    for owner in moddil_sema::owners(db, program) {
+        // The owner's body, then its closures'.
+        let mut bodies = vec![owner];
+        for (e, x) in moddil_sema::body(db, owner).body.exprs.iter() {
+            if let ExprKind::Closure { .. } = x.kind {
+                let item = Item::closure(owner.item(db), e.into_raw().into_u32());
+                bodies.push(Owner::new(db, program, item));
+            }
+        }
+        for o in bodies {
+            let Some(body) = crate::mir(db, o).as_ref() else {
+                continue;
+            };
+            if body.src.file() != Some(file) {
+                continue;
+            }
+            let found = body.blocks.iter().find_map(|b| match &b.terminator {
+                crate::Terminator::Trap(c, reason) if *c == class && b.terminator_span == range => {
+                    Some(reason.clone())
+                }
+                _ => None,
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
+}

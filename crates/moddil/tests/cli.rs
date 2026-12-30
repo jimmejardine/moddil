@@ -106,6 +106,45 @@ fn a_failed_assert_in_main_shows_its_parts_everywhere() {
     }
 }
 
+/// A trap written with a reason reports it (`trap.1`, `err.bang.1`) on every runtime: an error
+/// `?!` said cannot happen, a reached `unreachable` and a `todo`, in a function and in a closure.
+#[test]
+fn a_trap_s_reason_is_reported_everywhere() {
+    let cases = [
+        (
+            "type Pos = int where self > 0;
+             fn main() -> int { let p = Pos::new(0) ?! \"it is positive\"; p }\n",
+            "trap: unexpected error: it is positive",
+        ),
+        (
+            "fn main() -> int { let none: Option<int> = None;
+             let f = || none ?! \"in a closure\"; f() }\n",
+            "trap: unexpected error: in a closure",
+        ),
+        (
+            "fn main() -> int { unreachable(\"never here\") }\n",
+            "trap: unreachable: never here",
+        ),
+        (
+            "fn main() -> int { todo(\"later\") }\n",
+            "trap: not implemented yet: later",
+        ),
+    ];
+    for (k, (text, expected)) in cases.iter().enumerate() {
+        let path = file(&format!("reason{k}.moddil"), text);
+        for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+            let out = moddil(how, &path);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stderr.contains("no Node") {
+                eprintln!("skipped {how:?}: {stderr}");
+                continue;
+            }
+            assert_eq!(out.status.code(), Some(70), "{how:?}: {stderr}");
+            assert!(stderr.contains(expected), "{how:?}: {stderr}");
+        }
+    }
+}
+
 /// A `// =>` line is an expected value (`testing.md`: Examples are tests): a test fails where the
 /// value is another, or the line never runs, alike everywhere.
 #[test]

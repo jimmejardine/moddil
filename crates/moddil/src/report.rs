@@ -116,14 +116,38 @@ impl Stopped {
         }
     }
 
-    /// A stop in native code.
-    pub(crate) fn native(stop: moddil_native::Native) -> Stopped {
+    /// What a trap of `class` at `range` of file `file` is called: its class, and its reason
+    /// if it was written with one (`trap.1`), which compiled code does not carry.
+    fn what(
+        db: &dyn moddil_sema::Db,
+        program: moddil_sema::Program,
+        class: moddil_mir::TrapClass,
+        file: u32,
+        range: TextRange,
+    ) -> String {
+        use moddil_mir::TrapClass;
+        let written = matches!(
+            class,
+            TrapClass::Unexpected | TrapClass::Unreachable | TrapClass::Unimplemented
+        );
+        match written.then(|| moddil_mir::trap_reason(db, program, class, file, range)) {
+            Some(Some(reason)) if !reason.is_empty() => format!("{class}: {reason}"),
+            _ => class.to_string(),
+        }
+    }
+
+    /// A stop in native code, of `program`.
+    pub(crate) fn native(
+        db: &dyn moddil_sema::Db,
+        program: moddil_sema::Program,
+        stop: moddil_native::Native,
+    ) -> Stopped {
         use moddil_native::Native;
         match stop {
             Native::Trap(class, file, range, parts, waits) => Stopped::Trap {
                 file,
                 range,
-                what: class.to_string(),
+                what: Stopped::what(db, program, class, file, range),
                 parts,
                 waits,
             },
@@ -144,14 +168,18 @@ impl Stopped {
         }
     }
 
-    /// A stop of a WebAssembly run.
-    pub(crate) fn wasm(stop: moddil_wasm::Wasm) -> Stopped {
+    /// A stop of a WebAssembly run, of `program`.
+    pub(crate) fn wasm(
+        db: &dyn moddil_sema::Db,
+        program: moddil_sema::Program,
+        stop: moddil_wasm::Wasm,
+    ) -> Stopped {
         use moddil_wasm::Wasm;
         match stop {
             Wasm::Trap(class, file, range, parts, waits) => Stopped::Trap {
                 file,
                 range,
-                what: class.to_string(),
+                what: Stopped::what(db, program, class, file, range),
                 parts,
                 waits,
             },

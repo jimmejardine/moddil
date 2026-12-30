@@ -100,7 +100,7 @@ pub(crate) fn test(
         Runner::Wasm => {
             let runs = moddil_wasm::Hosts::new()
                 .run_tests_within(&checked.db, program, &tests, hash_seed, timeout)
-                .map_err(|e| match Stopped::wasm(e) {
+                .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
                     Stopped::Broken(why) => why,
                     _ => unreachable!("a test's own stop is its run's"),
                 })?;
@@ -118,7 +118,7 @@ pub(crate) fn test(
                         (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
                             Stopped::Broken(timed_out(limit))
                         }
-                        (stop, _) => Stopped::wasm(stop),
+                        (stop, _) => Stopped::wasm(&checked.db, program, stop),
                     });
                     judged(files, t, &observed, result, runner)
                 })

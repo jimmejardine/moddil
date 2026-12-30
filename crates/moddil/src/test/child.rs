@@ -62,11 +62,13 @@ pub(crate) fn serve(
                         // Under each seed: a time limit is each run's.
                         say(&format!("start {index} {seed}"));
                         let (observed, result) = tests.run(k, Options { seed, ..options });
-                        judged(files, t, &observed, result.map_err(Stopped::native), runner)
+                        let result = result.map_err(|stop| Stopped::native(db, program, stop));
+                        judged(files, t, &observed, result, runner)
                     }
                     Err(why) => {
                         say(&format!("start {index} {seed}"));
-                        judged(files, t, &[], Err(Stopped::native(why.clone())), runner)
+                        let why = Stopped::native(db, program, why.clone());
+                        judged(files, t, &[], Err(why), runner)
                     }
                 });
                 say(&format!(
