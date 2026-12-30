@@ -1,0 +1,88 @@
+// covers: refine.base.2, trap.1
+
+// A clone is the value it is of where the base's `clone` is derived; one written by hand is
+// asked the predicate.
+
+#[derive(Debug)]
+struct Pt {
+    x: int,
+}
+
+impl Clone for Pt {
+    fn clone(&self) -> Pt {
+        Pt { x: 0 - self.x }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Line {
+    from: Pt,
+    len: int,
+}
+
+#[derive(Debug, Clone)]
+struct Plain {
+    x: int,
+    name: String,
+}
+
+type Good = Pt where self.x > 0;
+type Low = Pt where self.x < 0;
+type Right = Line where self.from.x > 0;
+type Named = Plain where self.x > 0;
+type Pos = int where self > 0;
+
+#[derive(Debug, Clone)]
+struct Holder {
+    g: Good,
+}
+
+fn x_of(g: &Good) -> int {
+    let p: &Pt = g;
+    p.x
+}
+
+fn dup<T: Clone>(x: &T) -> T {
+    x.clone()  //~ trap
+}
+
+fn dup_ok<T: Clone>(x: &T) -> T {
+    x.clone()
+}
+
+test "a clone written by hand" {
+    let g = Good::new(Pt { x: 1 }) ?! "it is positive";
+    let h: Good = g.clone();  //~ trap
+}
+
+test "in generic code" {
+    let g = Good::new(Pt { x: 1 }) ?! "it is positive";
+    let h: Good = dup(&g);
+}
+
+test "of a `Vec` of them" {
+    let v: Vec<Good> = [Good::new(Pt { x: 1 }) ?! "it is positive"];
+    let w = v.clone();  //~ trap
+}
+
+test "of a struct that holds one, its own derived" {
+    let a = Holder { g: Good::new(Pt { x: 1 }) ?! "it is positive" };
+    let b = a.clone();  //~ trap
+}
+
+test "a derived clone of a base that holds one written by hand" {
+    let r = Right::new(Line { from: Pt { x: 1 }, len: 2 }) ?! "it is positive";
+    let s: Right = r.clone();  //~ trap
+}
+
+test "a derived clone is the value" {
+    let n = Named::new(Plain { x: 4, name: "four".to_string() }) ?! "it is positive";
+    let m: Named = n.clone();
+    let p: Pos = 3;
+    let q: Pos = p.clone();
+    let v: Vec<Pos> = [p, q];
+    let w = v.clone();
+    let k: Pos = dup_ok(&p);
+    let a: &Plain = &m;
+    a.x + w[1] + k  // => 10
+}

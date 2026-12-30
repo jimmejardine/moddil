@@ -1,0 +1,53 @@
+// covers: refine.base.1, refine.base.2
+
+// A trait whose functions take a `&mut Self` inside a value is not one a refinement has from
+// its base: what such a function changed could not be asked when it returns.
+
+type Pos = int where self > 0;
+
+trait Change {
+    fn opt(x: Option<&mut Self>);
+    fn pair(x: (&mut Self, int));
+    fn each(xs: Vec<&mut Self>);
+}
+
+impl Change for int {
+    fn opt(x: Option<&mut int>) {
+        if let Some(r) = x {
+            *r = 0;
+        }
+    }
+
+    fn pair(x: (&mut int, int)) {
+        *x.0 = x.1;
+    }
+
+    fn each(xs: Vec<&mut int>) {}
+}
+
+// One that takes it behind a borrow of its own is, and what it changed is asked.
+trait Fill {
+    fn fill(out: &mut Vec<Self>, n: int);
+}
+
+impl Fill for int {
+    fn fill(out: &mut Vec<int>, n: int) {
+        out.push(n);
+    }
+}
+
+fn changed<T: Change>(x: &mut T) {
+    T::opt(Some(x));
+}
+
+fn main() {
+    let mut p: Pos = 3;
+    Pos::opt(Some(&mut p));   //~ E0403
+    Pos::pair((&mut p, -1));  //~ E0403
+    changed(&mut p);          //~ E0402
+    let mut n = 3;
+    int::opt(Some(&mut n));
+    changed(&mut n);
+    let mut all: Vec<Pos> = [];
+    Pos::fill(&mut all, 4);
+}

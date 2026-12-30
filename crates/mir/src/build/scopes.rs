@@ -33,6 +33,11 @@ pub(super) enum ScopeItem {
     /// its body's scopes are left and its `defer` blocks have run, with its parameters not
     /// yet dropped. Not where it is left with an error.
     Ensures,
+    /// What the call being made was lent that must be asked a refinement's predicate when
+    /// the call is left ([`super::Builder::lent_asked`], by its index): held for the call
+    /// alone, so that unwinding from it (an `escape` through it, its task cancelled) asks as
+    /// its return does (`refine.base.3`).
+    Lent(u32),
 }
 
 /// An enclosing loop while its body is built.
@@ -144,6 +149,13 @@ impl Scopes {
             .expect("a scope")
             .push(self.nodes.len() as u32 - 1);
         self.open.last_mut().expect("a scope").push(item);
+    }
+
+    /// Takes the item added last to the innermost scope out of it: what is built from now on
+    /// does not hold it. Its node stays, for what was built while it was held.
+    pub(super) fn pop(&mut self) {
+        self.open.last_mut().expect("a scope").pop();
+        self.ids.last_mut().expect("a scope").pop();
     }
 
     /// Removes the temporaries added to the innermost scope since it had `mark` items, and

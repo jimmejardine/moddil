@@ -17,6 +17,7 @@ use crate::{
 };
 
 /// What a call of a trait's function may leave that is not of its type (`refine.base.2`).
+#[derive(Clone)]
 struct Inherited {
     /// `Self`: a refinement that has the trait from its base, or a type that may be one.
     ty: Ty,
@@ -25,8 +26,21 @@ struct Inherited {
     changed: Vec<(Place, Ty)>,
     /// The result's type as the trait declares it, if it holds a `Self`.
     result: Option<Ty>,
+    /// The errors it fails with as the trait declares them, if one holds a `Self`.
+    error: Option<Ty>,
     /// The call's type arguments, which the declared types are of.
     targs: Vec<Ty>,
+}
+
+/// What a call was lent, asked a refinement's predicate where the call is left by unwinding
+/// (`refine.base.3`).
+pub(super) struct Asked {
+    /// The call's source.
+    range: TextRange,
+    /// The refined values lent as their bases, each with its type.
+    lent: Vec<(Ty, Place)>,
+    /// What a function of the base's trait may have changed (`refine.base.2`).
+    inherited: Option<Inherited>,
 }
 
 impl Builder<'_> {
@@ -1881,6 +1895,21 @@ impl Builder<'_> {
         {
             *isolate = Operand::Const(Const::Bool(false));
         }
+        // What the call was lent is asked however it is left: where it returns and where it
+        // fails, below, and where it unwinds (an `escape` through it, its task cancelled), by
+        // the cleanup of an item the scope holds for the call alone.
+        let asked = !placing
+            && !self.cfg.cleanup
+            && (!lent.is_empty() || inherited.as_ref().is_some_and(|i| !i.changed.is_empty()));
+        if asked {
+            self.lent_asked.push(Asked {
+                range,
+                lent: lent.clone(),
+                inherited: inherited.clone(),
+            });
+            (self.scopes).push(ScopeItem::Lent(self.lent_asked.len() as u32 - 1));
+            self.cfg.node = self.scopes.node();
+        }
         let target = self.cfg.new_block();
         let error_bb = edge.as_ref().map(|_| self.cfg.new_block());
         let on_error = edge
@@ -1899,6 +1928,10 @@ impl Builder<'_> {
             },
             target,
         );
+        if asked {
+            self.scopes.pop();
+            self.cfg.node = self.scopes.node();
+        }
         self.cfg.alloc_result(&dest_taint);
         if let (Some((err, action)), Some(b)) = (edge, error_bb) {
             self.cfg.continue_in(b);
@@ -1912,6 +1945,12 @@ impl Builder<'_> {
                     }
                 }
                 self.kept_each(lent.clone(), range);
+                // And the error itself, where the trait declares one that holds `Self`.
+                if let Some(this) = &inherited
+                    && let Some(declared) = &this.error
+                {
+                    self.kept_in(this, Place::local(err), declared, range, &mut Vec::new());
+                }
             }
             self.on_error_block(err, action);
             self.cfg.continue_in(target);
@@ -1945,6 +1984,23 @@ impl Builder<'_> {
             }
         }
         // What the call was lent as its base is asked now (`refine.base.3`).
+        self.kept_each(lent, range);
+    }
+
+    /// Asks what call `k` of [`Builder::lent_asked`] was lent: its cleanup, where the call is
+    /// left by unwinding.
+    pub(super) fn ask_lent(&mut self, k: u32) {
+        let Asked {
+            range,
+            lent,
+            inherited,
+        } = &self.lent_asked[k as usize];
+        let (range, lent, inherited) = (*range, lent.clone(), inherited.clone());
+        if let Some(this) = &inherited {
+            for (of, declared) in &this.changed {
+                self.kept_in(this, of.clone(), declared, range, &mut Vec::new());
+            }
+        }
         self.kept_each(lent, range);
     }
 
@@ -2141,14 +2197,13 @@ impl Builder<'_> {
                 _ => None,
             })
             .collect();
-        if !holds(&sig.ret) && changed.is_empty() {
+        if !holds(&sig.ret) && !holds(&sig.fails) && changed.is_empty() {
             return None;
         }
         let tr = items.trait_ref_of(*func, targs)?;
-        // A clone is the value it is of, `refine` checks what it makes, and no refinement is
+        // A copy is the value it is of, `refine` checks what it makes, and no refinement is
         // of a closure.
         let exempt = [
-            Lang::Clone,
             Lang::Copy,
             Lang::Refined,
             Lang::Fn,
@@ -2167,6 +2222,14 @@ impl Builder<'_> {
         if !may {
             return None;
         }
+        // A clone is the value it is of where the base's `clone` is the compiler's or the
+        // prelude's all the way down; one written by hand gives what it will.
+        if items.lang(Lang::Clone) == Some(tr.trait_)
+            && matches!(ty, Ty::Refined(..))
+            && self.clones_as_it_is(&ty, &mut Vec::new())
+        {
+            return None;
+        }
         let mut borrows = Vec::new();
         for (k, declared) in changed {
             if let Some(of) = self.lent_place(&mut args[k]) {
@@ -2177,8 +2240,47 @@ impl Builder<'_> {
             ty,
             changed: borrows,
             result: holds(&sig.ret).then(|| sig.ret.clone()),
+            error: holds(&sig.fails).then(|| sig.fails.clone()),
             targs: targs.clone(),
         })
+    }
+
+    /// Whether a clone of a value of type `ty` is the value: its `Clone` is derived or the
+    /// prelude's, and so is that of each type it holds. Not a type not known here.
+    fn clones_as_it_is(&mut self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
+        let items = self.items;
+        match ty {
+            Ty::Refined(..) => {
+                let base = items.base(ty);
+                self.clones_as_it_is(&base, within)
+            }
+            Ty::Tuple(ts) => ts.iter().all(|t| self.clones_as_it_is(t, within)),
+            Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) => self.clones_as_it_is(t, within),
+            Ty::Adt(_, _, targs) => {
+                if within.contains(ty) {
+                    return true;
+                }
+                within.push(ty.clone());
+                let Some(tr) = items.lang_ref(Lang::Clone) else {
+                    return false;
+                };
+                let method = items.traits[tr.trait_ as usize].methods.first().copied();
+                let found = method.and_then(|m| self.solver.impl_method(m, ty, &tr));
+                let Some((f, _)) = found else { return false };
+                let sig = &items.fns[f as usize];
+                let own = sig.origin.is_some() || sig.src == moddil_sema::Src::Prelude;
+                let fields = (0..items.adts[ty.adt().expect("an adt") as usize]
+                    .variants
+                    .len())
+                    .flat_map(|v| items.field_types(ty, v as u32))
+                    .collect::<Vec<_>>();
+                own && targs.iter().all(|t| self.clones_as_it_is(t, within))
+                    && fields.iter().all(|t| self.clones_as_it_is(t, within))
+            }
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Dyn(..) | Ty::Closure(_) => false,
+            // A number, a `bool`, a `char`, `()`, a function pointer, a raw pointer.
+            _ => true,
+        }
     }
 
     /// The place the `&mut` borrow `arg`, an argument of a call about to be made, lends: what
@@ -2219,7 +2321,7 @@ impl Builder<'_> {
         place: Place,
         declared: &Ty,
         range: TextRange,
-        within: &mut Vec<u32>,
+        within: &mut Vec<Ty>,
     ) {
         if !declared.any(&|t| matches!(t, Ty::Param(0, _))) {
             return;
@@ -2265,8 +2367,41 @@ impl Builder<'_> {
                 );
                 self.kept_in_each(this, &Place::local(all).deref(), t, range, within);
             }
-            Ty::Adt(a, ..) if !within.contains(a) && !items.is_packed(declared) => {
-                within.push(*a);
+            // A refinement that holds `Self` (`NE<Self>`): its base is walked, and then it
+            // is asked its own predicate, which may be of what the elements are.
+            Ty::Refined(..) => {
+                let base = items.base(declared);
+                self.kept_in(this, place.clone(), &base, range, within);
+                let whole = self.solver.deep(&declared.subst(&this.targs));
+                self.kept(&whole, vec![place], range);
+            }
+            // The members of an error set that hold one: the error is one of them.
+            Ty::Errors(members) => {
+                let set = self.solver.deep(&self.cfg.place_ty(items, &place));
+                if !matches!(set, Ty::Errors(_)) {
+                    if let [only] = &members[..] {
+                        self.kept_in(this, place, only, range, within);
+                    }
+                    return;
+                }
+                let join = self.cfg.new_block();
+                for (k, member) in members.iter().enumerate() {
+                    let Some(adt) = member.adt() else { continue };
+                    if !member.any(&|t| matches!(t, Ty::Param(0, _))) {
+                        continue;
+                    }
+                    let is = self.temp(Ty::Bool);
+                    self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
+                    let other = self.cfg.new_block();
+                    self.cfg.branch(Operand::Copy(Place::local(is)), other);
+                    self.kept_in(this, place.downcast(k as u32), member, range, within);
+                    self.cfg.terminate_into(Terminator::Goto(join), other);
+                }
+                self.cfg.terminate_into(Terminator::Goto(join), join);
+            }
+            // (A type inside itself, as a list's next node is, is entered once.)
+            Ty::Adt(a, ..) if !within.contains(declared) && !items.is_packed(declared) => {
+                within.push(declared.clone());
                 let def = &items.adts[*a as usize];
                 if def.is_enum {
                     let d = self.temp(Ty::Int);
@@ -2317,7 +2452,7 @@ impl Builder<'_> {
         all: &Place,
         elem: &Ty,
         range: TextRange,
-        within: &mut Vec<u32>,
+        within: &mut Vec<Ty>,
     ) {
         let n = self.temp(Ty::Int);
         self.cfg.assign(n, Rvalue::Len(all.clone()));
@@ -2382,7 +2517,7 @@ impl Builder<'_> {
             // refinement it is of: the check asked them all. (Not where the type is a type
             // parameter, which need not be a refinement.)
             let mut of = ty.clone();
-            while matches!(of, Ty::Refined(..)) {
+            while matches!(of, Ty::Refined(..)) && !self.cfg.cleanup {
                 self.mark(&of, checked.clone(), range);
                 of = self.items.base(&of);
             }

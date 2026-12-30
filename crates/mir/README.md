@@ -533,10 +533,16 @@ destructor's call or their fields'.
 `glue::kept_thunk`; `refine.base.2`) is the body a refinement's vtable holds for a method of
 its base's trait that takes `&mut self` (`Slot::Kept`, from `Mono::kept`): it calls the base's
 method with what it was given, then asks the refinement's predicate of what `self` borrows
-(the prelude's `__inherited`), on the way the call returned and on the way it failed, and
-traps `TrapClass::Refinement` if it does not hold. The MIR interpreter, which calls a `dyn`
-method by its instance, makes the same check when that call's frame returns
+(the prelude's `__inherited`), on the way the call returned, on the way it failed and in the
+cleanup unwinding out of it runs, and traps `TrapClass::Refinement` if it does not hold. The
+MIR interpreter, which calls a `dyn` method by its instance, runs this body for such a call
 (`CallPlan::Kept`), so the trap is reported at the `dyn` call on every runner.
+
+**What a call was lent** (`refine.base.3`, `refine.base.2`) is asked on each way out of the
+call: after it, on its error edge, and in the cleanup of a scope item held for the call alone
+(`ScopeItem::Lent`), which unwinding from the call runs. What a `&mut` borrow lends is
+recorded where the borrow is made (`Cfg::mut_borrow_of`: a local assigned once, by a `&mut`
+borrow), so the other arguments' blocks do not lose it.
 
 **Rebias glue** (`Mono::code(&Code::Rebias(ty))`; `rc.task.2`) is the same walk with
 another leaf, for a value a task was moved: on each part that can own an `Rc`

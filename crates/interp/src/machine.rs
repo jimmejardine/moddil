@@ -66,7 +66,7 @@ struct Machine<'a> {
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
     /// The bodies of the anonymous impls' methods called through `dyn` whose trait's method
     /// has contracts ([`Machine::thunk`]).
-    thunks: std::cell::RefCell<std::collections::HashMap<(Ty, usize), &'a Body>>,
+    thunks: std::cell::RefCell<std::collections::HashMap<moddil_mir::Code, &'a Body>>,
     /// What each call run so far runs ([`moddil_mir::Mono::call`]), by where its callee is in
     /// its body (which lives as long as the machine) and the type arguments of the frame that
     /// made it: resolving one costs more than most calls do.
@@ -461,46 +461,19 @@ impl<'a> Machine<'a> {
     /// ([`moddil_mir::Code::AnonThunk`]). It is kept for as long as the process runs: a frame
     /// borrows its body, and there is one for each such method of the program.
     fn thunk(&self, ty: Ty, k: usize) -> &'a Body {
-        if let Some(found) = self.thunks.borrow().get(&(ty.clone(), k)) {
+        self.vtable_body(moddil_mir::Code::AnonThunk(ty, k))
+    }
+
+    /// The body a vtable holds as `code`, which is no item's: an anonymous impl's method's
+    /// ([`moddil_mir::Code::AnonThunk`]) or a refinement's ([`moddil_mir::Code::KeptThunk`]).
+    fn vtable_body(&self, code: moddil_mir::Code) -> &'a Body {
+        if let Some(found) = self.thunks.borrow().get(&code) {
             return found;
         }
-        let code = moddil_mir::Code::AnonThunk(ty.clone(), k);
         let made = (self.dispatch.mono().code(&code)).expect("a program with no errors");
         let found: &'a Body = Box::leak(Box::new((*made).clone()));
-        self.thunks.borrow_mut().insert((ty, k), found);
+        self.thunks.borrow_mut().insert(code, found);
         found
-    }
-
-    /// The error a call failed with goes where `ret` says, the frame that made the call now
-    /// the top one.
-    fn failed_to(&mut self, ret: Ret, error: Value) -> Option<Result<Value, Stop>> {
-        match ret {
-            Ret::To(_, _, Some((err, target))) => {
-                self.stack.store(&err, error);
-                self.stack.goto(target);
-                None
-            }
-            Ret::Task => {
-                self.sched.end(self.stack.current(), Outcome::Error(error));
-                self.switch_next().map(Err)
-            }
-            _ => unreachable!("a checked program handles every error"),
-        }
-    }
-
-    /// Asks refinement `ty`'s predicate of what `this` borrows, which a method of its base's
-    /// called through a `dyn` value may have changed (`refine.base.2`): the prelude's
-    /// `__refined`, after which the method's `outcome` goes where `ret` says.
-    fn ask_kept(&mut self, ty: Ty, this: Value, ret: Ret, outcome: Result<Value, Value>) {
-        let this = match this {
-            Value::Ref(at, _) => Value::Ref(at, false),
-            other => other,
-        };
-        let items = self.dispatch.mono().items();
-        let asked = items.prelude_fn("__refined").expect("the prelude's");
-        let code = self.body(Item::Fn(asked));
-        let ret = Ret::Asked(Box::new(ret), outcome);
-        self.stack.push(Frame::new(code, vec![this], vec![ty], ret));
     }
 
     /// Runs one statement, terminator or destructor call; the result once the run has ended.
@@ -724,27 +697,7 @@ impl<'a> Machine<'a> {
                     // Show borrows while what they point to still exists.
                     return Some(Ok(self.stack.shown(value)));
                 }
-                // A method of its base's called on a refinement through a `dyn` value: the
-                // value is asked the predicate before the call's result goes on.
-                if let Some((ty, this)) = self.stack.take_kept() {
-                    let ret = self.stack.pop();
-                    self.ask_kept(ty, this, ret, Ok(value));
-                    return None;
-                }
-                let (mut ret, mut value) = (self.stack.pop(), value);
-                if let Ret::Asked(to, outcome) = ret {
-                    if value != Value::Bool(true) {
-                        let at = self.stack.terminator_span();
-                        let t = self.trap(TrapClass::Refinement, Some(at), Vec::new());
-                        return Some(Err(Stop::Trap(t)));
-                    }
-                    match outcome {
-                        Ok(v) => (ret, value) = (*to, v),
-                        Err(error) => return self.failed_to(*to, error),
-                    }
-                }
-                match ret {
-                    Ret::Asked(..) => unreachable!("a predicate is asked once"),
+                match self.stack.pop() {
                     Ret::To(dest, target, _) => {
                         self.stack.store(&dest, value);
                         self.stack.goto(target);
@@ -784,13 +737,17 @@ impl<'a> Machine<'a> {
                             .into(),
                     }));
                 }
-                if let Some((ty, this)) = self.stack.take_kept() {
-                    let ret = self.stack.pop();
-                    self.ask_kept(ty, this, ret, Err(error));
-                    return None;
+                match self.stack.pop() {
+                    Ret::To(_, _, Some((err, target))) => {
+                        self.stack.store(&err, error);
+                        self.stack.goto(target);
+                    }
+                    Ret::Task => {
+                        self.sched.end(self.stack.current(), Outcome::Error(error));
+                        return self.switch_next().map(Err);
+                    }
+                    _ => unreachable!("a checked program handles every error"),
                 }
-                let ret = self.stack.pop();
-                return self.failed_to(ret, error);
             }
             Terminator::Trap(class, reason) => {
                 let mut t = self.trap(*class, None, Vec::new());
@@ -883,12 +840,9 @@ impl<'a> Machine<'a> {
                 self.stack.push(Frame::new(code, values, Vec::new(), ret));
                 return None;
             }
-            CallPlan::Kept(ty, instance, values) => {
-                let code = self.body(instance.item);
-                let this = values[0].clone();
-                let mut frame = Frame::new(code, values, instance.targs, ret);
-                frame.kept = Some(Box::new((ty, this)));
-                self.stack.push(frame);
+            CallPlan::Kept(code, values) => {
+                let code = self.vtable_body(code);
+                self.stack.push(Frame::new(code, values, Vec::new(), ret));
                 return None;
             }
             CallPlan::Intrinsic(which, values, type_args) => {

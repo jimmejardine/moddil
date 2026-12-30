@@ -10,12 +10,14 @@ started:
     refinement broken: `Index::start()`
 stepped:
     refinement broken: `i.bump(1)`
+    refinement broken: `i.bump(1)` (cleanup)
 doubled:
     refinement broken: `b.twice()`
 written:
     index out of bounds: `a[i]`
 changed:
     refinement broken: `set(&mut i, v)`
+    refinement broken: `set(&mut i, v)` (cleanup)
 given:
     index out of bounds: `a[i]`
 small:
@@ -36,6 +38,7 @@ new:
 twice:
 broken:
     refinement broken: `set(&mut i, v)`
+    refinement broken: `set(&mut i, v)` (cleanup)
 set:
 new:
 new:

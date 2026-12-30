@@ -88,3 +88,38 @@ test "the base's own value is not asked" {
     d.change(-5);
     d.get()  // => -5
 }
+
+trait Slow {
+    fn change_slowly(&mut self) with suspend;
+}
+
+impl Slow for int {
+    fn change_slowly(&mut self) with suspend {
+        *self = -1;
+        sleep(Duration::millis(100));
+        *self = 5;
+    }
+}
+
+test "a call that is cancelled is asked too" {
+    let mut p: Pos = 3;
+    let r = try {
+        timeout(Duration::millis(10), || {
+            let d: &mut dyn Slow = &mut p;
+            d.change_slowly();  //~ trap
+        })?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "a call that is not cancelled gives its value" {
+    let mut p: Pos = 3;
+    {
+        let d: &mut dyn Slow = &mut p;
+        d.change_slowly();
+    }
+    let n: int = p;
+    n  // => 5
+}

@@ -1013,9 +1013,7 @@ impl Machine<'_> {
     /// (`drop.trap.1`); a task's closure has unwound, and the task ends, cancelled.
     pub(super) fn resume(&mut self) -> Option<Stop> {
         match self.stack.pop() {
-            // (A predicate asked after a method through a `dyn` value unwinds as the
-            // method's call would.)
-            Ret::To(..) | Ret::Buf(..) | Ret::TryBuf(..) | Ret::Asked(..) => {
+            Ret::To(..) | Ret::Buf(..) | Ret::TryBuf(..) => {
                 self.stack.unwind_top(true);
                 None
             }

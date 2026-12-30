@@ -1,0 +1,362 @@
+// covers: refine.base.3, trap.1
+
+// What a call is lent is asked however the call is left, and whatever its other arguments are.
+
+type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Rows = Vec<Vec<int>> where self.len() > 0 && self[0].len() > 0 && self[0][0] > 0;
+
+struct Held {
+    r: Rows,
+}
+
+#[derive(Debug)]
+struct Bad {}
+
+fn as_int(p: Pos) -> int {
+    p
+}
+
+fn id(n: int) -> int {
+    n
+}
+
+fn set(p: &mut int, v: int) {
+    *p = v;
+}
+
+fn set2(p: &mut int, q: &mut int, v: int) {
+    *p = v;
+    *q = v;
+}
+
+fn maybe(n: int) -> Option<int> {
+    Some(n)
+}
+
+fn apply(p: &mut int, f: impl Fn()) {
+    *p = -1;
+    f();
+}
+
+fn poke(p: &mut Pos) -> int {
+    apply(  //~ trap
+        p, || { escape 7 },
+    );
+    0
+}
+
+fn poke_part(h: &mut Head) -> int {
+    apply(  //~ trap
+        &mut h[0], || { escape 7 },
+    );
+    0
+}
+
+fn kept(p: &mut Pos) -> int {
+    set(p, 4);
+    apply2(p, || { escape 7 });
+    0
+}
+
+fn apply2(p: &mut int, f: impl Fn()) {
+    *p = 9;
+    f();
+}
+
+fn slow(p: &mut int) with suspend {
+    *p = -1;
+    sleep(Duration::millis(100));
+    *p = 5;
+}
+
+trait Slow {
+    fn change(&mut self) with suspend;
+    fn leave(&mut self, f: impl Fn());
+}
+
+impl Slow for int {
+    fn change(&mut self) with suspend {
+        *self = -1;
+        sleep(Duration::millis(100));
+        *self = 5;
+    }
+
+    fn leave(&mut self, f: impl Fn()) {
+        *self = -1;
+        f();
+    }
+}
+
+fn left(p: &mut Pos) -> int {
+    p.leave(  //~ trap
+        || { escape 7 },
+    );
+    0
+}
+
+test "an argument after the borrow that is a call" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    set(&mut h[0], id(-1));  //~ trap
+}
+
+test "an argument after the borrow that is an if" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let c = h.len() > 1;
+    set(&mut h[0], if c { -1 } else { -2 });  //~ trap
+}
+
+test "an argument after the borrow that is a match" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let c = maybe(-4);
+    set(  //~ trap
+        &mut h[0], match c {
+            Some(n) => n,
+            None    => 1,
+        },
+    );
+}
+
+test "an argument after the borrow that unwraps" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    set(&mut h[0], maybe(-1) ?! "there is one");  //~ trap
+}
+
+test "an argument after the borrow with a lazy operator" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let c = h.len() > 1;
+    set(&mut h[0], if c && id(1) > 0 { -1 } else { 1 });  //~ trap
+}
+
+test "two borrows, the second of another value" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let mut k: Vec<int> = [-5];
+    swap(&mut h[0], &mut k[0]);  //~ trap
+}
+
+test "two borrows of parts" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let mut k: Vec<int> = [3, 4];
+    set2(&mut h[0], &mut k[1], -1);  //~ trap
+}
+
+test "a part replaced" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let old = replace(&mut h[0], id(-3));  //~ trap
+}
+
+test "an index that is a call's result" {
+    let mut r = Rows::new([[1], [2]]) ?! "its first is positive";
+    let w: Vec<int> = [7];
+    r[0][w.len() - 1] = -1;  //~ trap
+}
+
+test "an index read from another vector" {
+    let mut r = Rows::new([[1], [2]]) ?! "its first is positive";
+    let w: Vec<int> = [0];
+    r[0][w[0]] = -1;  //~ trap
+}
+
+test "a part changed in place, its index and value calls" {
+    let mut r = Rows::new([[1], [2]]) ?! "its first is positive";
+    r[0][id(0)] -= id(5);  //~ trap
+}
+
+test "a part of a part lent, its index a call" {
+    let mut r = Rows::new([[1], [2]]) ?! "its first is positive";
+    set(&mut r[0][id(0)], -1);  //~ trap
+}
+
+test "a part of a field's part" {
+    let mut s = Held { r: Rows::new([[1], [2]]) ?! "its first is positive" };
+    s.r[0][id(0)] = -1;  //~ trap
+}
+
+test "what holds after such a call is kept" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    set(&mut h[0], id(6));
+    let mut r = Rows::new([[1], [2]]) ?! "its first is positive";
+    r[0][id(0)] += id(5);
+    h[0] + r[0][0]  // => 12
+}
+
+test "an escape out of the call" {
+    let mut p: Pos = 3;
+    let n = poke(&mut p);
+}
+
+test "an escape out of a call lent a part" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    let n = poke_part(&mut h);
+}
+
+test "an escape out of a method of its base's trait" {
+    let mut p: Pos = 3;
+    let n = left(&mut p);
+}
+
+test "an escape that leaves a value of the refinement" {
+    let mut p: Pos = 3;
+    let n = kept(&mut p);
+    n + as_int(p)  // => 16
+}
+
+test "a call that is cancelled" {
+    let mut p: Pos = 3;
+    let r = try {
+        timeout(Duration::millis(10), || {
+            slow(&mut p);  //~ trap
+        })?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "a method of its base's trait that is cancelled" {
+    let mut p: Pos = 3;
+    let r = try {
+        timeout(Duration::millis(10), || {
+            p.change();  //~ trap
+        })?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "a call that is not cancelled in time" {
+    let mut p: Pos = 3;
+    let r = try {
+        timeout(Duration::millis(500), || {
+            slow(&mut p);
+        })?;
+        1
+    } catch {
+        _ => 0,
+    };
+    r + as_int(p)  // => 6
+}
+
+test "a task of a race that loses" {
+    let mut p: Pos = 3;
+    let n = race(|| {
+        slow(&mut p);  //~ trap
+        1
+    }, || {
+        sleep(Duration::millis(10));
+        2
+    });
+}
+
+test "a stop cancels nothing, so the call returns" {
+    let mut p: Pos = 3;
+    scope(|s| {
+        s.spawn(|| {
+            slow(&mut p);
+        });
+        sleep(Duration::millis(10));
+        s.stop();
+    });
+    as_int(p)  // => 5
+}
+
+test "a task whose scope fails" {
+    let mut p: Pos = 3;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                slow(&mut p);  //~ trap
+            });
+            sleep(Duration::millis(10));
+            fail(Bad {});
+        })?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+test "a task left by another's escape" {
+    let mut p: Pos = 3;
+    let n = found(&mut p);
+}
+
+fn found(p: &mut Pos) -> int {
+    scope(|s| {
+        s.spawn(|| {
+            slow(p);  //~ trap
+        });
+        s.spawn(|| {
+            sleep(Duration::millis(10));
+            escape 7
+        });
+    });
+    0
+}
+
+struct Owner {
+    h: Head,
+}
+
+impl Deref for Owner {
+    type Output = Head;
+    fn deref(&self) -> &Head {
+        &self.h
+    }
+}
+
+impl DerefMut for Owner {
+    fn deref_mut(&mut self) -> &mut Head {
+        &mut self.h
+    }
+}
+
+fn owner() -> Owner {
+    Owner { h: Head::new([1, 2]) ?! "its first is positive" }
+}
+
+test "a part of what a value dereferences to" {
+    let mut w = owner();
+    (*w)[id(0)] -= 5;  //~ trap
+}
+
+test "a method of the base on what a value dereferences to" {
+    let mut w = owner();
+    w.clear();  //~ trap
+}
+
+test "a part of what a value dereferences to, lent" {
+    let mut w = owner();
+    set(&mut (*w)[0], id(-1));  //~ trap
+}
+
+test "a part of what a box holds, lent" {
+    let mut b: Box<Head> = Box::new(Head::new([1, 2]) ?! "its first is positive");
+    set(&mut (*b)[0], id(-1));  //~ trap
+}
+
+test "a borrow in parentheses" {
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    set((&mut h[0]), id(-1));  //~ trap
+}
+
+fn broken(p: &mut int, v: &Vec<int>) -> int {
+    *p = -1;
+    let x = v[7];
+    *p = 5;
+    x
+}
+
+test "a trap inside the call, in an isolated scope" {
+    let mut p: Pos = 3;
+    let v: Vec<int> = [1, 2, 3];
+    let r = try {
+        scope(|s| {
+            broken(&mut p, &v);  //~ trap
+        }, isolate: true)?;
+        1
+    } catch {
+        _ => 0,
+    };
+}

@@ -145,3 +145,128 @@ test "in what a call that can fail gave" {
 test "in generic code" {
     let i: Option<Pos> = generic(0);
 }
+
+trait Deep {
+    fn twice(n: int) -> Option<Option<Self>>;
+    fn rows(n: int) -> Vec<Vec<Self>>;
+    fn boxes(n: int) -> Box<Box<Self>>;
+    fn wraps(n: int) -> Wrap<Wrap<Self>>;
+    fn fill_rows(out: &mut Vec<Vec<Self>>, n: int);
+    fn some(n: int) -> Filled<Self>;
+    fn failed(n: int) -> int with fail(Wrap<Self>);
+    fn failed_either(n: int) -> int with fail(Bad | Wrap<Self>);
+}
+
+type Filled<T> = Vec<T> where self.len() > 0;
+
+impl Deep for int {
+    fn twice(n: int) -> Option<Option<int>> {
+        Some(Some(n))
+    }
+
+    fn rows(n: int) -> Vec<Vec<int>> {
+        let v: Vec<Vec<int>> = [[1], [n]];
+        v
+    }
+
+    fn boxes(n: int) -> Box<Box<int>> {
+        Box::new(Box::new(n))
+    }
+
+    fn wraps(n: int) -> Wrap<Wrap<int>> {
+        Wrap { name: "outer".to_string(), held: Wrap { name: "inner".to_string(), held: n } }
+    }
+
+    fn fill_rows(out: &mut Vec<Vec<int>>, n: int) {
+        let v: Vec<int> = [n];
+        out.push(v);
+    }
+
+    fn some(n: int) -> Filled<int> {
+        Filled::new([1, n]) ?! "it has two"
+    }
+
+    fn failed(n: int) -> int with fail(Wrap<int>) {
+        fail(Wrap { name: "failed".to_string(), held: n })
+    }
+
+    fn failed_either(n: int) -> int with fail(Bad | Wrap<int>) {
+        if n > 100 {
+            fail(Bad {});
+        }
+        fail(Wrap { name: "failed".to_string(), held: n })
+    }
+}
+
+test "a type inside itself holds values of the refinement" {
+    let a: Option<Option<Pos>> = Pos::twice(2);
+    let b: Vec<Vec<Pos>> = Pos::rows(3);
+    let c: Box<Box<Pos>> = Pos::boxes(4);
+    let d: Wrap<Wrap<Pos>> = Pos::wraps(5);
+    let e: Filled<Pos> = Pos::some(6);
+    let mut f: Vec<Vec<Pos>> = [];
+    Pos::fill_rows(&mut f, 7);
+    let two = (a ?! "there is one") ?! "there is one";
+    as_int(two) + as_int(b[1][0]) + as_int(**c) + as_int(d.held.held) + as_int(e[1]) + as_int(f[0][0])  // => 27
+}
+
+test "in an `Option` in an `Option`" {
+    let a: Option<Option<Pos>> = Pos::twice(0);  //~ trap
+}
+
+test "in a `Vec` in a `Vec`" {
+    let a: Vec<Vec<Pos>> = Pos::rows(0);  //~ trap
+}
+
+test "in a box in a box" {
+    let a: Box<Box<Pos>> = Pos::boxes(0);  //~ trap
+}
+
+test "in a struct in the same struct" {
+    let a: Wrap<Wrap<Pos>> = Pos::wraps(0);  //~ trap
+}
+
+test "in a `Vec` in a `Vec` it was given a `&mut` borrow of" {
+    let mut a: Vec<Vec<Pos>> = [];
+    Pos::fill_rows(&mut a, 0);  //~ trap
+}
+
+test "in a refinement of what holds it" {
+    let v: Filled<Pos> = Pos::some(0);  //~ trap
+}
+
+test "in the error it fails with" {
+    let n = try {
+        Pos::failed(0)?  //~ trap
+    } catch {
+        Wrap { held, .. } => as_int(held),
+    };
+}
+
+test "in one of the errors it fails with" {
+    let n = try {
+        Pos::failed_either(0)?  //~ trap
+    } catch {
+        Wrap { held, .. } => as_int(held),
+        Bad {}            => 0,
+    };
+}
+
+test "an error that holds a value of the refinement is given" {
+    let a = try { Pos::failed(4)? } catch {
+        Wrap { held, .. } => as_int(held),
+    };
+    let b = try { Pos::failed_either(5)? } catch {
+        Wrap { held, .. } => as_int(held),
+        Bad {}            => 0,
+    };
+    let c = try { Pos::failed_either(500)? } catch {
+        Wrap { held, .. } => as_int(held),
+        Bad {}            => 1,
+    };
+    a + b + c  // => 10
+}
+
+fn as_int(p: Pos) -> int {
+    p
+}

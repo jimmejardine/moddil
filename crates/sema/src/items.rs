@@ -1781,6 +1781,23 @@ impl ItemTree {
         })
     }
 
+    /// Whether a function of trait `t` takes a `&mut` borrow of a type that holds `Self`
+    /// inside a parameter given by value (`fn opt(x: Option<&mut Self>)`): what it changes
+    /// through it cannot be asked a refinement's predicate when it returns, the value that
+    /// held the borrow being the function's by then. A refinement does not have such a trait
+    /// from its base (`refine.base.1`).
+    pub fn lends_inside(&self, t: u32) -> bool {
+        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(0, _)));
+        let inside = |t: &Ty| t.any(&|t| matches!(t, Ty::Ref(true, to) if holds(to)));
+        self.traits[t as usize].methods.iter().any(|&m| {
+            (self.fns[m as usize].params.iter()).any(|p| match &p.ty {
+                // Behind a borrow of its own, the walk of `refine.base.2` reaches it.
+                Ty::Ref(..) => false,
+                by_value => inside(by_value),
+            })
+        })
+    }
+
     /// Whether a value of type `ty` may hold memory an allocator gave (`alloc.view.1`): a
     /// buffer, or a borrow (which may point into one), anywhere in it; or a type not known yet.
     pub fn may_own_heap(&self, ty: &Ty) -> bool {

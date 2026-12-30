@@ -304,6 +304,10 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> 
         g.cur = cur;
         (Place::local(error), failed)
     });
+    // And where the method is left by unwinding (an `escape` through it, its task
+    // cancelled): the value is asked on that way out too.
+    let unwinding = g.cleanup(|g| ask(g));
+    let outer = std::mem::replace(&mut g.unwind, unwinding);
     g.goes_on(|target| Terminator::Call {
         callee,
         name: sig.name.clone(),
@@ -313,6 +317,7 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> 
         on_error,
         range: TextRange::default(),
     });
+    g.unwind = outer;
     ask(&mut g);
     let mut body = g.finish();
     body.fails = body.raised(items);

@@ -26,9 +26,10 @@ pub(crate) enum CallPlan {
     /// has contracts (`contract.trait.1`): the body its vtable would call
     /// ([`moddil_mir::Code::AnonThunk`]), which checks them around the method.
     Thunk(Ty, usize, Vec<Value>),
-    /// A method of its base's, called on a value of this refinement through a `dyn` value
-    /// (`refine.base.2`): the value is asked the predicate when the call returns.
-    Kept(Ty, Instance, Vec<Value>),
+    /// A method of its base's trait called on a value of a refinement through `dyn`
+    /// (`refine.base.2`): the body its vtable would call ([`moddil_mir::Code::KeptThunk`]),
+    /// which asks the predicate however the method is left.
+    Kept(moddil_mir::Code, Vec<Value>),
     /// A C function (`ffi.extern.1`).
     Foreign(u32, Vec<Value>),
     /// A stub mod's function without a body (`mod.stub.1`).
@@ -114,18 +115,12 @@ pub(crate) fn plan(
             }
             match held {
                 Some(t) => {
-                    let mut targs = targs.clone();
-                    let kept = mono.kept(*method, &t, &targs[1..]).map(|_| t.clone());
-                    targs[0] = t;
-                    match (
-                        plan(&mono.method(*method, targs), values, stack, mono),
-                        kept,
-                    ) {
-                        (CallPlan::Fn(instance, values), Some(t)) => {
-                            CallPlan::Kept(t, instance, values)
-                        }
-                        (other, _) => other,
+                    if let Some(code) = mono.kept(*method, &t, &targs[1..]) {
+                        return CallPlan::Kept(code, values);
                     }
+                    let mut targs = targs.clone();
+                    targs[0] = t;
+                    plan(&mono.method(*method, targs), values, stack, mono)
                 }
                 // The value does not say: the `dyn` type's own impl, if it has one.
                 None => plan(&mono.of_impl(*method, targs), values, stack, mono),

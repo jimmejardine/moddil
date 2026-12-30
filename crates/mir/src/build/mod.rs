@@ -483,6 +483,9 @@ struct Builder<'a> {
     /// Set for the call built next, if it gives a place that is about to be written or lent
     /// (`index_mut`, `deref_mut`): it is asked nothing itself.
     placing: bool,
+    /// What each call was lent that is asked where the call is left by unwinding
+    /// ([`ScopeItem::Lent`]).
+    lent_asked: Vec<exprs::Asked>,
     /// In a closure's body: where each local of the enclosing body it captures is.
     captured: HashMap<hir::LocalId, Place>,
     /// Whether the body built is a closure's, whose returns check none of its function's
@@ -549,6 +552,7 @@ impl<'a> Builder<'a> {
             unconverted: None,
             lent_on: HashMap::new(),
             placing: false,
+            lent_asked: Vec::new(),
             captured: HashMap::new(),
             in_closure: false,
             db,
@@ -731,7 +735,8 @@ impl Builder<'_> {
                 }
                 ScopeItem::Defer(body) => self.run_defer(body),
                 ScopeItem::ErrDefer(body) if error => self.run_errdefer(body),
-                ScopeItem::ErrDefer(_) => {}
+                // (A call that returned or failed asked what it was lent where it did.)
+                ScopeItem::ErrDefer(_) | ScopeItem::Lent(_) => {}
                 // Leaving with an error checks none (`contract.ensures.1`).
                 ScopeItem::Ensures if error => {}
                 ScopeItem::Ensures => self.ensures(),
@@ -1204,6 +1209,7 @@ impl Builder<'_> {
                         self.cfg.continue_in(join);
                     }
                 }
+                ScopeItem::Lent(k) => self.ask_lent(k),
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
