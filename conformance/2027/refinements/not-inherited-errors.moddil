@@ -1,0 +1,195 @@
+// covers: refine.base.1, refine.base.2
+
+// A refinement does not have a trait from its base where a function of the trait makes or
+// changes a value of it that the predicate could not be asked of.
+
+type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+
+// A `&mut` borrow of it inside a value given whole.
+trait Change {
+    fn opt(x: Option<&mut Self>);
+    fn pair(x: (&mut Self, int));
+    fn each(xs: Vec<&mut Self>);
+}
+
+impl Change for int {
+    fn opt(x: Option<&mut int>) {
+        if let Some(r) = x {
+            *r = 0;
+        }
+    }
+
+    fn pair(x: (&mut int, int)) {
+        *x.0 = x.1;
+    }
+
+    fn each(xs: Vec<&mut int>) {}
+}
+
+// A view of it given back.
+trait Slot {
+    fn slot(&mut self) -> &mut int;
+}
+
+impl Slot for int {
+    fn slot(&mut self) -> &mut int {
+        self
+    }
+}
+
+// A supertrait that is not inherited.
+trait Counted: Slot {
+    fn count(&self) -> int;
+}
+
+impl Counted for int {
+    fn count(&self) -> int {
+        *self
+    }
+}
+
+// An impl for every type that has one.
+trait Other {
+    fn other(&mut self) -> &mut int;
+}
+
+impl<T: Slot> Other for T {
+    fn other(&mut self) -> &mut int {
+        self.slot()
+    }
+}
+
+// A result of a type the trait does not know.
+trait Made {
+    fn made<R: Default>(&mut self) -> R;
+}
+
+impl Made for int {
+    fn made<R: Default>(&mut self) -> R {
+        R::default()
+    }
+}
+
+// A `Self` where the check does not go.
+struct Node<T> {
+    value: T,
+    next: Option<Box<Node<T>>>,
+}
+
+trait Deep {
+    fn shared(n: int) -> Rc<Self>;
+}
+
+trait Listed {
+    fn list(n: int) -> Node<Self>;
+}
+
+trait Later {
+    fn later(n: int) -> Box<dyn Fn() -> Self>;
+}
+
+trait Hidden {
+    fn hidden(n: int) -> impl Fn() -> Self;
+}
+
+impl Deep for int {
+    fn shared(n: int) -> Rc<int> {
+        n.to_rc()
+    }
+}
+
+impl Listed for int {
+    fn list(n: int) -> Node<int> {
+        Node { value: n, next: None }
+    }
+}
+
+impl Later for int {
+    fn later(n: int) -> Box<dyn Fn() -> int> {
+        Box::new(|| n)
+    }
+}
+
+impl Hidden for int {
+    fn hidden(n: int) -> impl Fn() -> int {
+        || n
+    }
+}
+
+// One that takes it behind a borrow of its own is inherited, and what it changed is asked.
+trait Fill {
+    fn fill(out: &mut Vec<Self>, n: int);
+    fn first(&mut self) -> int
+        where Self: Slot
+    {
+        *self.slot()
+    }
+}
+
+impl Fill for int {
+    fn fill(out: &mut Vec<int>, n: int) {
+        out.push(n);
+    }
+}
+
+fn changed<T: Change>(x: &mut T) {
+    T::opt(Some(x));
+}
+
+fn get<T: Slot>(x: &mut T) -> &mut int {
+    x.slot()
+}
+
+fn first<V: IndexMut<int>>(v: &mut V) -> &mut V::Output {
+    &mut v[0]
+}
+
+fn counted<T: Counted>(x: &mut T) -> int {
+    *x.slot() = 0;
+    x.count()
+}
+
+fn other<T: Other>(x: &mut T) {
+    *x.other() = 0;
+}
+
+fn made<T: Made>(x: &mut T) -> int {
+    x.made()
+}
+
+fn read<V: Index<int>>(v: &V) -> &V::Output {
+    &v[0]
+}
+
+fn main() {
+    let mut p: Pos = 3;
+    let mut h = Head::new([1, 2]) ?! "its first is positive";
+    Pos::opt(Some(&mut p));         //~ E0403
+    Pos::pair((&mut p, -1));        //~ E0403
+    changed(&mut p);                //~ E0402
+    *get(&mut p) = 0;               //~ E0402
+    *first(&mut h) = 0;             //~ E0402
+    let d: &mut dyn Slot = &mut p;  //~ E0402
+    counted(&mut p);                //~ E0402
+    other(&mut p);                  //~ E0402
+    made(&mut p);                   //~ E0402
+    let n = p.first();              //~ E0402
+    let a = Pos::shared(1);         //~ E0403
+    let b = Pos::list(1);           //~ E0403
+    let c = Pos::later(1);          //~ E0403
+    let e = Pos::hidden(1);         //~ E0403
+    // The base has them all.
+    let mut n = 3;
+    int::opt(Some(&mut n));
+    changed(&mut n);
+    *get(&mut n) = 0;
+    counted(&mut n);
+    other(&mut n);
+    let m = n.first();
+    let s = int::shared(1);
+    // And the refinement what could be asked: `Index`, and a `&mut` borrow of what holds it.
+    let mut all: Vec<Pos> = [];
+    Pos::fill(&mut all, 4);
+    let x = *read(&h) + h[0];
+}

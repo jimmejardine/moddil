@@ -327,6 +327,8 @@ impl Checker<'_> {
             self.solver.table = saved;
         }
         let mut found: Vec<(u32, Vec<Ty>)> = Vec::new();
+        // Why a refinement does not have the function from its base's trait, if that is why.
+        let mut refused = None;
         for (t, def) in items.traits.iter().enumerate() {
             let Some(&f) = def
                 .methods
@@ -348,6 +350,8 @@ impl Checker<'_> {
                 let mut args = vec![ty.clone()];
                 args.extend(trait_args);
                 found.push((f, args));
+            } else if refused.is_none() {
+                refused = self.solver.why_not_inherited(ty, &trait_ref);
             }
         }
         match found.len() {
@@ -359,7 +363,15 @@ impl Checker<'_> {
                     }
                     _ => (Code::E0403, "function"),
                 };
-                self.report(code, range, format!("`{t}` has no {what} called `{name}`"));
+                let why = match refused {
+                    Some(why) => format!(" ({why})"),
+                    None => String::new(),
+                };
+                self.report(
+                    code,
+                    range,
+                    format!("`{t}` has no {what} called `{name}`{why}"),
+                );
                 None
             }
             1 => {

@@ -679,10 +679,13 @@ impl Checker<'_> {
                 if matches!(self.out.index_calls.get(&e), Some(Callee::Trait { .. })) =>
             {
                 let bt = self.out.expr(base);
-                let bt = match self.norm(&bt) {
+                let mut bt = match self.norm(&bt) {
                     Ty::Ref(_, t) => (*t).clone(),
                     t => t,
                 };
+                while matches!(bt, Ty::Refined(..)) {
+                    bt = self.norm(&self.items.base(&bt));
+                }
                 let (name, method, how) = match self.body.exprs[e].kind {
                     ExprKind::Deref(_) => (Lang::DerefMut, "deref_mut", "through `*`"),
                     ExprKind::Slice { .. } => (Lang::IndexMut, "index_mut", "by a range"),
@@ -1032,6 +1035,9 @@ impl Checker<'_> {
             self.out.field_derefs.insert(e);
             bt = self.norm(inner);
         }
+        while matches!(bt, Ty::Refined(..)) {
+            bt = self.norm(&self.items.base(&bt));
+        }
         let ends = |cx: &mut Self, t: &Ty| {
             for x in [start, end].into_iter().flatten() {
                 cx.check(x, t);
@@ -1161,6 +1167,11 @@ impl Checker<'_> {
         if let Ty::Ref(_, inner) = &bt {
             self.out.field_derefs.insert(e);
             bt = self.norm(inner);
+        }
+        // A refined value is indexed as its base (`refine.base.1`): a write to an element
+        // is one to a part of it, checked once made (`refine.base.3`).
+        while matches!(bt, Ty::Refined(..)) {
+            bt = self.norm(&self.items.base(&bt));
         }
         match &bt {
             Ty::Error | Ty::Infer(_) | Ty::Array(..) | Ty::Slice(_) => {

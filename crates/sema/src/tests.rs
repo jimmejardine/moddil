@@ -1135,3 +1135,126 @@ fn grab(into: &mut Vec<&mut int>, p: &mut int) {}
               let m: &mut int = n; *first(v) = 0; }",
     ));
 }
+
+/// Which traits of its base a refinement has (`refine.base.1`): each one all of whose
+/// functions leave every value of the refinement where its predicate can be asked.
+#[test]
+fn a_refinement_inherits_only_what_can_be_checked() {
+    // `trait_` declares `Tr` and implements it for `int`; line 4 asks it of `Pos`.
+    let asked = |trait_: &str| {
+        format!(
+            "type Pos = int where self > 0;\nstruct Node<T> {{ v: T, next: Option<Box<Node<T>>> }}\n\
+             {trait_}\nfn need<T: Tr>() {{}} fn f() {{ need::<Pos>(); need::<int>(); }}"
+        )
+    };
+    let inherited = |trait_: &str| ok(&asked(trait_));
+    let refused = |trait_: &str| err(&asked(trait_), &[("E0402", 4)]);
+    // A result that is `Self`, or holds it where the check goes; a `&mut` borrow of such.
+    inherited("trait Tr { fn mk() -> Self; } impl Tr for int { fn mk() -> int { 1 } }");
+    inherited(
+        "trait Tr { fn mk() -> Option<Vec<(int, Self)>>; } \
+         impl Tr for int { fn mk() -> Option<Vec<(int, int)>> { None } }",
+    );
+    inherited(
+        "trait Tr { fn mk() -> Option<Option<Box<Self>>>; } \
+         impl Tr for int { fn mk() -> Option<Option<Box<int>>> { None } }",
+    );
+    inherited(
+        "trait Tr { fn ch(&mut self, n: int); } impl Tr for int { fn ch(&mut self, n: int) {} }",
+    );
+    inherited(
+        "trait Tr { fn fill(out: &mut Vec<Self>) -> int; } \
+         impl Tr for int { fn fill(out: &mut Vec<int>) -> int { 0 } }",
+    );
+    // An associated type is the base's, and holds no value of the refinement.
+    inherited(
+        "trait Tr { type Out; fn mk(&self) -> Self::Out; } \
+         impl Tr for int { type Out = int; fn mk(&self) -> int { 1 } }",
+    );
+    // A shared borrow changes nothing, whatever comes back.
+    inherited(
+        "trait Tr { fn at(&self) -> &int; } impl Tr for int { fn at(&self) -> &int { self } }",
+    );
+    // A view of what it was lent to change: a borrow, a view, an associated type, a type
+    // the trait does not know.
+    refused(
+        "trait Tr { fn at(&mut self) -> &mut int; } impl Tr for int { fn at(&mut self) -> &mut int { self } }",
+    );
+    refused(
+        "trait Tr { fn at(&mut self) -> Option<&mut int>; } \
+         impl Tr for int { fn at(&mut self) -> Option<&mut int> { Some(self) } }",
+    );
+    refused(
+        "trait Tr { type Out; fn at(&mut self) -> &mut Self::Out; } \
+         impl Tr for int { type Out = int; fn at(&mut self) -> &mut int { self } }",
+    );
+    refused(
+        "trait Tr { type Out; fn at(&mut self) -> Self::Out; } \
+         impl Tr for int { type Out = int; fn at(&mut self) -> int { 1 } }",
+    );
+    refused(
+        "trait Tr { fn at<R: Default>(&mut self) -> R; } \
+         impl Tr for int { fn at<R: Default>(&mut self) -> R { R::default() } }",
+    );
+    refused(
+        "trait Tr { fn at(x: &mut Vec<Self>) -> &mut int; } \
+         impl Tr for int { fn at(x: &mut Vec<int>) -> &mut int { &mut x[0] } }",
+    );
+    // A `&mut` borrow of it inside a value given whole.
+    refused(
+        "trait Tr { fn opt(x: Option<&mut Self>); } \
+         impl Tr for int { fn opt(x: Option<&mut int>) {} }",
+    );
+    // A `Self` where the check does not go.
+    refused(
+        "trait Tr { fn mk() -> Rc<Self>; } impl Tr for int { fn mk() -> Rc<int> { 1.to_rc() } }",
+    );
+    refused(
+        "trait Tr { fn mk() -> Node<Self>; } \
+         impl Tr for int { fn mk() -> Node<int> { Node { v: 1, next: None } } }",
+    );
+    refused(
+        "trait Tr { fn mk() -> Box<dyn Fn() -> Self>; } \
+         impl Tr for int { fn mk() -> Box<dyn Fn() -> int> { Box::new(|| 1) } }",
+    );
+    refused(
+        "trait Tr { fn mk() -> impl Fn() -> Self; } \
+         impl Tr for int { fn mk() -> impl Fn() -> int { || 1 } }",
+    );
+    refused(
+        "trait Tr { fn fill(out: &mut Node<Self>); } \
+         impl Tr for int { fn fill(out: &mut Node<int>) {} }",
+    );
+    refused(
+        "struct E<T> { held: Rc<T> } trait Tr { fn mk() -> int with fail(E<Self>); } \
+         impl Tr for int { fn mk() -> int with fail(E<int>) { 1 } }",
+    );
+    // A supertrait that is not inherited, and an impl for every type that has one.
+    refused(
+        "trait Up { fn at(&mut self) -> &mut int; } impl Up for int { fn at(&mut self) -> &mut int { self } } \
+         trait Tr: Up {} impl Tr for int {}",
+    );
+    refused(
+        "trait Up { fn n(&self) -> int; } impl Up for int { fn n(&self) -> int { 1 } } \
+         trait Tr { fn at(&mut self) -> &mut int; } impl<T: Up> Tr for T { fn at(&mut self) -> &mut int { unreachable(\"no\") } }",
+    );
+    // An impl of the refinement's own gives it the trait.
+    ok("type Pos = int where self > 0;\n\
+        trait Tr { fn mk() -> Rc<Self>; } impl Tr for int { fn mk() -> Rc<int> { 1.to_rc() } }\n\
+        impl Tr for Pos { fn mk() -> Rc<Pos> { let p: Pos = 1; p.to_rc() } }\n\
+        fn need<T: Tr>() {} fn f() { need::<Pos>(); }");
+    // The prelude's: read by index, not written through `IndexMut`; no number type.
+    let head = "type Head = Vec<int> where self.len() > 0;\n";
+    ok(&format!(
+        "{head}fn need<T: Index<int>>() {{}} fn f() {{ need::<Head>(); }}"
+    ));
+    err(
+        &format!("{head}fn need<T: IndexMut<int>>() {{}}\nfn f() {{ need::<Head>(); }}"),
+        &[("E0402", 3)],
+    );
+    // A write to an element is its base's, checked as a part's (`refine.base.3`).
+    ok(&format!(
+        "{head}fn f(h: &mut Head) -> int {{ h[0] = 1; h[0] += 1; h[0] }}"
+    ));
+    ok("type Arr = [int; 3] where self[0] > 0;\nfn f(a: &mut Arr) -> int { a[1] = 2; a[0] }");
+}

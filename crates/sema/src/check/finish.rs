@@ -59,10 +59,14 @@ impl Obligations {
                     Answer::Yes(_) => {}
                     Answer::No => {
                         if !ty.has_error() {
+                            let why = match solver.why_not_inherited(&ty, &tr) {
+                                Some(why) => format!(" ({why})"),
+                                None => String::new(),
+                            };
                             errors.push(Diagnostic::error(
                                 Code::E0402,
                                 o.range,
-                                format!("`{ty}` does not implement `{tr}`"),
+                                format!("`{ty}` does not implement `{tr}`{why}"),
                             ));
                         }
                     }

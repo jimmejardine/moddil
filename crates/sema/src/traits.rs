@@ -679,6 +679,44 @@ impl<'a> Solver<'a> {
         a
     }
 
+    /// Why `ty`, a refinement, does not have the trait `t` its base has, said for a message:
+    /// "`Pos` does not inherit `Slot` from `int`: its `slot` gives …". `None` if `ty` is no
+    /// refinement, its base does not have the trait either, or it has it.
+    pub fn why_not_inherited(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
+        let ty = self.norm(ty);
+        let Ty::Refined(..) = ty else { return None };
+        let no = self.tree.not_inherited(trait_ref.trait_)?;
+        let base = self.tree.base(&ty);
+        let saved = self.table.clone();
+        let has = self.implements(&base, trait_ref) != Answer::No;
+        self.table = saved;
+        if !has {
+            return None;
+        }
+        let of = &self.tree.traits[no.trait_ as usize].name;
+        let func = &self.tree.fns[no.func as usize].name;
+        let through = if no.trait_ == trait_ref.trait_ {
+            String::new()
+        } else {
+            format!(", through `{of}`")
+        };
+        let why = match no.why {
+            crate::items::Unasked::Inside => {
+                "takes a `&mut` borrow inside a value, so what it changes could not be checked"
+            }
+            crate::items::Unasked::View => {
+                "gives a view that could change the value after it is checked"
+            }
+            crate::items::Unasked::Unreached => {
+                "makes or changes a value where the check does not reach it"
+            }
+        };
+        Some(format!(
+            "`{ty}` does not inherit `{}` from `{base}`{through}: its `{func}` {why}",
+            trait_ref.name
+        ))
+    }
+
     /// Whether the refinement `ty` has `trait_ref` from its base (`refine.base.1`), and not by
     /// an impl of its own: what a function of the trait then makes of a `Self` is the base's
     /// to make, and is checked (`refine.base.2`).
@@ -783,9 +821,9 @@ impl<'a> Solver<'a> {
                 if let Some(own) = self.own_impl(&ty, trait_ref) {
                     return own;
                 }
-                // But a trait whose functions take a `&mut Self` inside a value, which
-                // nothing could check when they return.
-                if self.tree.lends_inside(trait_ref.trait_) {
+                // But a trait with a function whose values of the refinement could not all be
+                // asked the predicate.
+                if self.tree.not_inherited(trait_ref.trait_).is_some() {
                     return Answer::No;
                 }
                 // But a number type, which a conversion gives (`num.convert.1`), it is not:

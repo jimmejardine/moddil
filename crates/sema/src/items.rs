@@ -351,6 +351,33 @@ pub enum Container {
     Trait(u32),
 }
 
+/// Why a refinement does not have a trait from its base ([`ItemTree::not_inherited`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotInherited {
+    /// The trait the function is of: the trait asked about, or a supertrait of it.
+    pub trait_: u32,
+    /// The function.
+    pub func: u32,
+    /// What it does with a value of the refinement that could not be asked.
+    pub why: Unasked,
+}
+
+/// What a function of a base's trait does with a value of a refinement that the predicate
+/// could not be asked of (`refine.base.1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unasked {
+    /// It takes a `&mut` borrow of one inside a value it is given whole
+    /// (`x: Option<&mut Self>`), which is the function's own by the time it returns.
+    Inside,
+    /// It is lent one to change and gives back what may borrow it still (a `&mut` borrow, a
+    /// view, an associated type): a write through that comes after the check.
+    View,
+    /// It makes or changes one where the check does not go: behind a raw pointer (an
+    /// `Rc<Self>`), in a closure's or a `dyn` value's result, an `impl Trait`, or a type
+    /// inside itself (a list's next node).
+    Unreached,
+}
+
 /// How a method takes `self`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SelfKind {
@@ -1390,6 +1417,7 @@ lang! {
     RefinementError = "RefinementError",
     Refined = "Refined",
     Number = "Number",
+    ToRc = "ToRc",
     Trapped = "Trapped",
     String = "String",
     StringRepr = "StringRepr",
@@ -1857,21 +1885,98 @@ impl ItemTree {
         ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
     }
 
-    /// Whether a function of trait `t` takes a `&mut` borrow of a type that holds `Self`
-    /// inside a parameter given by value (`fn opt(x: Option<&mut Self>)`): what it changes
-    /// through it cannot be asked a refinement's predicate when it returns, the value that
-    /// held the borrow being the function's by then. A refinement does not have such a trait
-    /// from its base (`refine.base.1`).
-    pub fn lends_inside(&self, t: u32) -> bool {
+    /// Why a refinement does not have trait `t` from its base (`refine.base.1`), if it does
+    /// not: the first function of the trait, or of one of its supertraits, whose values of
+    /// the refinement could not all be asked its predicate (`refine.base.2`).
+    pub fn not_inherited(&self, t: u32) -> Option<NotInherited> {
         let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(0, _)));
         let inside = |t: &Ty| t.any(&|t| matches!(t, Ty::Ref(true, to) if holds(to)));
-        self.traits[t as usize].methods.iter().any(|&m| {
-            (self.fns[m as usize].params.iter()).any(|p| match &p.ty {
-                // Behind a borrow of its own, the walk of `refine.base.2` reaches it.
-                Ty::Ref(..) => false,
-                by_value => inside(by_value),
-            })
-        })
+        // What may borrow from a `&mut` argument, or hold what does: a `&mut` borrow, a
+        // closure, or a type not known in the trait (an associated type, a type parameter
+        // other than `Self`, a `dyn` value, an `impl Trait`).
+        let view = |t: &Ty| match t {
+            Ty::Param(i, _) => *i != 0,
+            other => matches!(
+                other,
+                Ty::Ref(true, _)
+                    | Ty::Closure(_)
+                    | Ty::Anon(_)
+                    | Ty::Dyn(..)
+                    | Ty::Opaque(_)
+                    | Ty::Assoc(_)
+            ),
+        };
+        for tr in self.supertraits_of(t) {
+            // The prelude's `ToRc` every type has by the prelude's one impl, whose `Rc` holds
+            // the value it was given: an `Rc<X>` of an `X`.
+            if self.lang(Lang::ToRc) == Some(tr) {
+                continue;
+            }
+            for &m in &self.traits[tr as usize].methods {
+                let sig = &self.fns[m as usize];
+                let found = |why| {
+                    Some(NotInherited {
+                        trait_: tr,
+                        func: m,
+                        why,
+                    })
+                };
+                // The borrows of what holds `Self` it is given to change.
+                let lent: Vec<&Ty> = (sig.params.iter())
+                    .filter_map(|p| match &p.ty {
+                        Ty::Ref(true, to) if holds(to) => Some(&**to),
+                        _ => None,
+                    })
+                    .collect();
+                if (sig.params.iter()).any(|p| !matches!(p.ty, Ty::Ref(..)) && inside(&p.ty)) {
+                    return found(Unasked::Inside);
+                }
+                if !lent.is_empty()
+                    && (sig.ret.any(&view) || self.type_has(&sig.ret, &mut Vec::new(), &view))
+                {
+                    return found(Unasked::View);
+                }
+                let walked = (lent.into_iter().chain([&sig.ret, &sig.fails]))
+                    .all(|t| self.selfs_reached(t, &mut Vec::new()));
+                if !walked {
+                    return found(Unasked::Unreached);
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether every `Self` a value of type `ty`, declared in a trait, holds is one the walk
+    /// of `refine.base.2` reaches: in a tuple, an array, a slice, a `Buf`, a struct's or an
+    /// enum's fields, behind a borrow, in a refinement's base or an error set's members. Not
+    /// behind a raw pointer (an `Rc`), in a closure's, a `dyn` value's or a function
+    /// pointer's types, an `impl Trait`, a packed struct, or a type inside itself. (An
+    /// associated type is its base's for a refinement, and holds none.)
+    fn selfs_reached(&self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
+        if !ty.any(&|t| matches!(t, Ty::Param(0, _))) {
+            return true;
+        }
+        match ty {
+            Ty::Param(0, _) | Ty::Assoc(_) => true,
+            Ty::Tuple(ts) => ts.iter().all(|t| self.selfs_reached(t, within)),
+            Ty::Ref(_, t) | Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) => {
+                self.selfs_reached(t, within)
+            }
+            Ty::Refined(..) => self.selfs_reached(&self.base(ty), within),
+            Ty::Errors(members) => {
+                (members.iter()).all(|m| m.adt().is_some() && self.selfs_reached(m, within))
+            }
+            Ty::Adt(a, ..) if !within.contains(ty) && !self.is_packed(ty) => {
+                within.push(ty.clone());
+                let variants = self.adts[*a as usize].variants.len() as u32;
+                let all = (0..variants).all(|v| {
+                    (self.field_types(ty, v).iter()).all(|t| self.selfs_reached(t, within))
+                });
+                within.pop();
+                all
+            }
+            _ => false,
+        }
     }
 
     /// Whether a value of type `ty` may hold memory an allocator gave (`alloc.view.1`): a
