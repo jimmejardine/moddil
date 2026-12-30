@@ -28,6 +28,10 @@ pub(super) struct Cfg {
     scope_of: HashMap<TextRange, ScopeId>,
     /// The allocators of the `with Alloc` blocks being built, innermost last (`alloc.view.1`).
     pub(super) alloc_in: Vec<Local>,
+    /// What each local was made a `&mut` borrow of, where it was assigned: `None` for one
+    /// assigned more than once, which may borrow one place or another
+    /// ([`Cfg::mut_borrow_of`]).
+    lends: HashMap<Local, Option<Place>>,
 }
 
 impl Cfg {
@@ -42,6 +46,7 @@ impl Cfg {
             lexical: vec![ScopeId::BODY],
             scope_of: HashMap::new(),
             alloc_in: Vec::new(),
+            lends: HashMap::new(),
         };
         cfg.current = cfg.new_block();
         cfg
@@ -237,7 +242,17 @@ impl Cfg {
             }),
             _ => None,
         };
-        self.push(Statement::Assign(dest.into(), r));
+        let dest = dest.into();
+        if dest.projection.is_empty() {
+            match (&r, self.lends.get_mut(&dest.local)) {
+                (_, Some(known)) => *known = None,
+                (Rvalue::Ref(true, from), None) => {
+                    self.lends.insert(dest.local, Some(from.clone()));
+                }
+                _ => {}
+            }
+        }
+        self.push(Statement::Assign(dest, r));
         if let Some(t) = taint {
             self.push(t);
         }
@@ -305,20 +320,14 @@ impl Cfg {
         self.body.place_ty(items, place)
     }
 
-    /// The place local `l` was last made a `&mut` borrow of in the current block, if it was.
+    /// The place local `l` was made a `&mut` borrow of, if it is a local assigned once, and
+    /// that with a borrow: a temporary made for an argument or a receiver. The record is made
+    /// where the borrow is, so what is evaluated after it (a later argument, an index) does
+    /// not lose it, though it ends the block. The place is as it was then: the builder's
+    /// index locals are temporaries of their own, and a local the place is reached through
+    /// is not assigned while it is borrowed.
     pub(super) fn mut_borrow_of(&self, l: Local) -> Option<Place> {
-        self.body.blocks[self.current.index()]
-            .statements
-            .iter()
-            .rev()
-            .find_map(|s| match s {
-                Statement::Assign(p, Rvalue::Ref(true, from))
-                    if p.local == l && p.projection.is_empty() =>
-                {
-                    Some(from.clone())
-                }
-                _ => None,
-            })
+        self.lends.get(&l).cloned().flatten()
     }
 
     /// Records the function's escape slot (`expr.escape.1`).
