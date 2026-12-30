@@ -364,7 +364,10 @@ these ways (E1007):
 - `v.field_count()`, in `if const`, is its number of fields, compared with an integer
   (**comptime.template.if.1**): a derive writes a variant of one positional field as that
   field's value, as `moddil/serde` does, and one of several as a list;
-- `v.is(x)`, for `x` a `t` or a borrow of one, says whether `x` is that variant;
+- `v.is(x)`, for `x` a `t` or a borrow of one, says whether `x` is that variant. Of an enum's
+  only variant it holds for every value, so the `else` of an `if v.is(x) { … } else { … }` is
+  then no part of the impl, as the branch an `if const` does not take is none
+  (**comptime.template.if.1**);
 - `inline for f in fields(v) { … }` is its block once for each of the variant's fields (named
   `0`, `1`, … if they are positional), with `f` a reflected field (**comptime.template.field.1**);
 - `x.[f]`, for such an `f` and `x` a borrow of a `t`, is that field of the value `x` points to,

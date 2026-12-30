@@ -455,6 +455,25 @@ impl Q {
     assert_eq!(reported("pr#\"ab{{c{1}de\"#"), "c{1}d");
 }
 
+/// An error evaluating finds in a derive function's template is reported once for the types
+/// whose impls have it, as the front end's are (`comptime.template.2`).
+#[test]
+fn an_evaluated_error_in_a_template_is_reported_once() {
+    let text = "type Small = int where self < 100;\n\
+        #[derive_by(least)]\ntrait Least {\n    fn least() -> Small;\n}\n\
+        const fn least(t: type) -> Impl<Least> {\n    impl Least for t {\n        \
+        fn least() -> Small {\n            300\n        }\n    }\n}\n\
+        #[derive(Least)]\nstruct A {}\n#[derive(Least)]\nstruct B {}\n\
+        #[derive(Least)]\nstruct C {}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
+    let d = diagnostics(&db, file);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, moddil_sema::Code::E1101);
+    let labels: Vec<&str> = d[0].labels.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(labels, ["in the impls made for `A` and 2 other types"]);
+}
+
 /// What generic code holds is checked for each instance the program reaches, and of a program
 /// of more instances than are walked, none is left unchecked without a word: a generic or
 /// trait's const, as a literal whose type is a type parameter, is an error (E1004) where it is.

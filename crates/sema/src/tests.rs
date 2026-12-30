@@ -1033,6 +1033,21 @@ fn a_trait_method_is_labelled_only_in_the_file_it_is_declared_in() {
     );
 }
 
+/// A wrapper's bound that a function's arguments do not have is said of `f::Args`, the name
+/// code has for them, and not of the hidden struct (`attr.around.args.1`).
+#[test]
+fn a_wrappers_bound_names_the_arguments_as_code_does() {
+    let text = "fn shown<A: Debug>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> int) -> int {\n\
+                let _ = f;\ninner(args)\n}\nstruct Opaque {\nn: int,\n}\n\
+                #[around(shown)]\nfn hidden(o: Opaque, n: int) -> int {\no.n + n\n}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "test.moddil".to_string(), text.to_string());
+    let ds = diagnostics(&db, file);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code.as_str(), "E0402");
+    assert_eq!(ds[0].message, "`hidden::Args` does not implement `Debug`");
+}
+
 /// An error in a derive function's template is reported once, and names the type its impl was
 /// made for, and how many others there are (`comptime.template.2`).
 #[test]

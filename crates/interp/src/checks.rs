@@ -127,7 +127,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     out.extend(check_instances(db, program, &generic, &mut sizes));
     out.extend(check_allocation(db, program));
     out.extend(check_predicates(db, program));
-    out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
+    // In order, and what a template's impls each have, once (`comptime.template.2`).
+    moddil_sema::settle(&mut out);
     out
 }
 

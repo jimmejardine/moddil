@@ -1,0 +1,24 @@
+// covers: comptime.template.2
+
+type Small = int where self < 100;
+
+#[derive_by(least)]
+trait Least {
+    fn least() -> Small;
+}
+
+// An error that evaluating finds in a template's impl, a literal that is no value of its
+// refinement, is reported in the template once for the types whose impls have it.
+const fn least(t: type) -> Impl<Least> {
+    impl Least for t {
+        fn least() -> Small {
+            300  //~ E1101
+        }
+    }
+}
+
+#[derive(Least)]
+struct First {}
+
+#[derive(Least)]
+struct Second {}

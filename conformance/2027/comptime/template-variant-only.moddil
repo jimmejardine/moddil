@@ -27,17 +27,39 @@ const fn named(t: type) -> Impl<Named> {
     }
 }
 
-#[derive(Named)]
+#[derive_by(chosen)]
+trait Chosen {
+    fn chosen(&self) -> int;
+}
+
+// With an `else`, which no value of an enum of one variant takes: it is no part of that impl.
+const fn chosen(t: type) -> Impl<Chosen> {
+    impl Chosen for t {
+        fn chosen(&self) -> int {
+            let mut n = 0;
+            inline for v in variants(t) {
+                if v.is(self) {
+                    n += 1;
+                } else {
+                    n += 10;
+                }
+            }
+            n
+        }
+    }
+}
+
+#[derive(Named, Chosen)]
 enum Alone {
     One,
 }
 
-#[derive(Named)]
+#[derive(Named, Chosen)]
 enum Holding {
     Held { n: int },
 }
 
-#[derive(Named)]
+#[derive(Named, Chosen)]
 enum Two {
     Left,
     Right(int),
@@ -51,4 +73,14 @@ test "an enum of one variant" {
     Two::Left.named()  // => "Left"
     ;
     Two::Right(1).named()  // => "with fields"
+}
+
+test "an `else` of an enum of one variant" {
+    Alone::One.chosen()  // => 1
+    ;
+    Holding::Held { n: 1 }.chosen()  // => 1
+    ;
+    Two::Left.chosen()  // => 11
+    ;
+    Two::Right(1).chosen()  // => 11
 }

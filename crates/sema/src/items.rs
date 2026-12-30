@@ -97,6 +97,20 @@ pub(crate) struct Counts {
 }
 
 impl ItemTree {
+    /// `ty` as a message names it: a hidden struct by what code names it by, a wrapped
+    /// function's arguments as `f::Args` (`attr.around.args.1`), which is that struct at the
+    /// function's parameters' types.
+    #[must_use]
+    pub fn named(&self, ty: &Ty) -> Ty {
+        match ty {
+            Ty::Adt(a, _, _) if self.adts[*a as usize].shown.is_some() => {
+                let shown = self.adts[*a as usize].shown.as_deref().unwrap_or_default();
+                Ty::Adt(*a, shown.into(), std::sync::Arc::new([]))
+            }
+            t => t.map(&mut |x| self.named(x)),
+        }
+    }
+
     /// How many items of each kind the tree holds.
     pub(crate) fn counts(&self) -> Counts {
         Counts {

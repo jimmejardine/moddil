@@ -446,12 +446,13 @@ impl Lowerer<'_> {
         });
         let yes = self.expr(then);
         let known = self.known.pop().expect("pushed above");
-        // An enum's only variant is every value of it: with no `else` written there is no arm
-        // for the others, which no value would reach (W0201, reported in the template).
+        // An enum's only variant is every value of it: there is no arm for the others, which
+        // no value would reach (W0201, reported in the template), so an `else` that is written
+        // is no part of the impl, as the branch an `if const` does not take is none.
         let only = self.items.adts[adt as usize].variants.len() == 1;
         let no = match subs.get(2) {
+            _ if only => None,
             Some(other) => Some(self.expr(other)),
-            None if only => None,
             None => Some(self.alloc(ExprKind::Unit, range)),
         };
         let fields = known

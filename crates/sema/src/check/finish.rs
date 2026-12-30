@@ -66,7 +66,10 @@ impl Obligations {
                             errors.push(Diagnostic::error(
                                 Code::E0402,
                                 o.range,
-                                format!("`{ty}` does not implement `{tr}`{why}"),
+                                format!(
+                                    "`{}` does not implement `{tr}`{why}",
+                                    solver.tree.named(&ty)
+                                ),
                             ));
                         }
                     }

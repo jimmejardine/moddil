@@ -378,9 +378,6 @@ Left:
   `Box<T>` and an untagged enum's variant with fields have no `Deserialize`.
 - `serde`: `f32` (the prelude has no `f64` to `f32` that may lose digits), and an enum with
   fields written under its variant's name, with no `tag` and no `untagged` (refused today).
-- `if v.is(x) { } else { }` in a template still warns (W0201) for an enum of one variant; the
-  error for a wrapper's bound names `__Args_f<…>` and not `f::Args`; the interpreter's own
-  checks report a template's error once for each type.
 
 **P126. Property tests, what is left** (`mods/prop`, `crates/sema`, `crates/moddil`; M;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
