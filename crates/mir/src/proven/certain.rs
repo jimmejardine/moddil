@@ -434,11 +434,15 @@ impl<'db> Pass<'_, 'db> {
             }
             (Cond::Overflows(op, a, b, all), true) => {
                 let ((a0, a1), (b0, b1)) = (self.range(st, a, *all), self.range(st, b, *all));
+                // Facts that contradict each other give no range: nothing is certain.
+                if a0 > a1 || b0 > b1 {
+                    return false;
+                }
                 // The type's bounds: the result is past one of them whatever the operands are.
                 let (lo, hi) = *all;
                 match op {
-                    BinOp::Add => a0 + b0 > hi || a1 + b1 < lo,
-                    BinOp::Sub => a0 - b1 > hi || a1 - b0 < lo,
+                    BinOp::Add => a0.saturating_add(b0) > hi || a1.saturating_add(b1) < lo,
+                    BinOp::Sub => a0.saturating_sub(b1) > hi || a1.saturating_sub(b0) < lo,
                     BinOp::Mul => {
                         let all =
                             [(a0, b0), (a0, b1), (a1, b0), (a1, b1)].map(|(x, y)| x.checked_mul(y));

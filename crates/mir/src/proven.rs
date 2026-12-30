@@ -482,6 +482,18 @@ struct State {
 /// A fact `x - y <= c`.
 type Le = (Term, Term, i128);
 
+/// The products of the ends of two ranges, which every product of two values in them is
+/// between: each the greatest or the least an `i128` holds where it would be past it (a
+/// range past an `int`'s is facts that contradict each other, or a sum's that may overflow).
+fn products((a0, a1): (i128, i128), (b0, b1): (i128, i128)) -> [i128; 4] {
+    [
+        a0.saturating_mul(b0),
+        a0.saturating_mul(b1),
+        a1.saturating_mul(b0),
+        a1.saturating_mul(b1),
+    ]
+}
+
 /// The facts `x - y <= c` of a state, with what was worked out of them ([`Reach`]) kept for
 /// the next question, until they change: they are read as the map they are, and changed
 /// through [`Facts::change`] alone, which ends what was worked out.
@@ -702,6 +714,13 @@ impl State {
     /// Notes `x - y <= c`, unless it says nothing new.
     fn note_le(&mut self, terms: &Terms, x: Term, y: Term, c: i128) {
         if x == y || c >= terms.greatest(x) - terms.least(y) {
+            return;
+        }
+        // No two values the terms can have are so: nothing comes here (`a > MAX` of an
+        // `int`). The fact is not kept: with what each term is between it would give ways
+        // round the steps that are shorter each time they are gone round, and no range.
+        if c < terms.least(x) - terms.greatest(y) {
+            self.dead = true;
             return;
         }
         match self.le.get(&(x, y)) {
@@ -2145,15 +2164,17 @@ impl<'a, 'db> Pass<'a, 'db> {
             (Cond::Overflows(op, a, b, all), false) => {
                 let (lo, hi) = *all;
                 let ((a0, a1), (b0, b1)) = (self.range(st, a, *all), self.range(st, b, *all));
+                // Facts that contradict each other give no range (the least above the
+                // greatest): nothing is proven from them.
+                if a0 > a1 || b0 > b1 {
+                    return false;
+                }
                 let fits = |x: i128| (lo..=hi).contains(&x);
-                // A product of two `u64`s may be more than an `i128` holds.
-                let product = |x: i128, y: i128| x.checked_mul(y).is_some_and(fits);
                 match op {
-                    BinOp::Add => fits(a0 + b0) && fits(a1 + b1),
-                    BinOp::Sub => fits(a0 - b1) && fits(a1 - b0),
-                    BinOp::Mul => {
-                        product(a0, b0) && product(a0, b1) && product(a1, b0) && product(a1, b1)
-                    }
+                    BinOp::Add => fits(a0.saturating_add(b0)) && fits(a1.saturating_add(b1)),
+                    BinOp::Sub => fits(a0.saturating_sub(b1)) && fits(a1.saturating_sub(b0)),
+                    // A product of two `u64`s may be more than an `i128` holds.
+                    BinOp::Mul => products((a0, a1), (b0, b1)).into_iter().all(fits),
                     // The least value by -1 alone, which an unsigned type has none of.
                     BinOp::Div => lo >= 0 || a0 > lo || b0 > -1 || b1 < -1,
                     _ => false,

@@ -2677,3 +2677,27 @@ fn the_checks_a_refinement_s_predicate_proves_are_named_with_it() {
 fn what_a_refinement_s_predicate_does_not_prove_is_kept() {
     insta::assert_snapshot!(checks_left(MARKED));
 }
+
+/// Facts that contradict each other (`a > i64::MAX`, then `a <= 10`) leave bounds no value
+/// has, the least above the greatest: the pass takes such a point for one control never
+/// comes to, and its arithmetic on the bounds does not overflow (a product of two bounds a
+/// 64-bit value cannot have does not fit 128 bits).
+#[test]
+fn bounds_no_value_has_prove_nothing_and_overflow_nothing() {
+    let left = checks_left(
+        "fn mul(a: int, b: int) -> int {
+    if a > 9223372036854775807 && a <= b && a <= 10 { a * b } else { 0 }
+}
+fn add(a: int, b: int) -> int {
+    if a > 9223372036854775807 && a <= b && a <= 10 { a + b } else { 0 }
+}
+fn sub(a: int, b: int) -> int {
+    if a > 9223372036854775807 && a <= b && a <= 10 { a - b } else { 0 }
+}
+fn shl(a: int, b: int) -> int {
+    if a > 9223372036854775807 && a <= b && a <= 10 { a << b } else { 0 }
+}
+fn main() -> int { mul(1, 2) +% add(1, 2) +% sub(1, 2) +% shl(1, 2) }",
+    );
+    assert!(left.contains("mul:"), "{left}");
+}
