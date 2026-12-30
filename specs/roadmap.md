@@ -453,12 +453,8 @@ one's body checks them all again, where a query a call graph's component would c
 `parallel_map`, `parallel_map_all`, `parallel_for_each_mut` and `parallel_reduce`. Left:
 - `parallel_map`'s output as uninitialised places, not `Option`s, and a grain size below which
   a half is not split; `Split`, by which hash maps and trees take part;
-- to decide: a `limit` on a slice's `race`, which would race its first `limit` items alone; a
-  task cannot capture a loop body's local, a `Copy` one either (E0308), a closure borrowing
-  what it reads: whether one that only reads a `Copy` local holds a copy of it (then
-  `let f = || k; k = 2;` is no error, and `f` sees the old value), or says so where it is
-  written; `first_ok` of two closures that cannot fail still fails with `AllFailed<!>`, whose
-  `Vec` of errors is no empty type (an error of two fields, one a closure, would be);
+- an anonymous impl's methods borrow each local they read, a `Copy` one that never changes
+  too, where a closure holds a copy (`expr.closure.capture.2`);
 - an error whose type is a type parameter does not widen to a set that lists it (`Some(e)`,
   `e` an `EA`, as an `Option<EA | EB>`), so `first_ok` keeps its `__widened`; a member's error
   does (`err.set.2`);

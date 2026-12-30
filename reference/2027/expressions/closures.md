@@ -42,11 +42,20 @@ value called is an error (E0203). A closure parameter can be called with `&mut` 
 declared `mut`.
 
 **expr.closure.capture.1** A closure **captures** the locals of the enclosing body that its body
-names: by a shared borrow if it only reads one, by an `&mut` borrow if it changes it (or calls it
+names: by a shared borrow if it only reads one (or by a copy, **expr.closure.capture.2**), by an
+`&mut` borrow if it changes it (or calls it
 through `&mut`), and by moving it in if it moves it out, which makes the closure `FnOnce`. A closure
 is second-class, as a borrow is ([Borrows](../borrows.md)): a value holding one is a view
 ([Views](../views.md)), a field of a struct or enum that is not a view cannot hold one (E0309), and
 the borrows it holds last as long as it does.
+
+**expr.closure.capture.2** A closure holds a copy, not a borrow, of a local it reads that is
+`Copy`, is not declared `mut`, and is only used by value in its body: named as a value, or a
+`Copy` field of it read (`k + p.y`). Such a local never changes, so the copy is the local's value
+whenever the closure runs, and the closure may outlive it: a task started in a loop holds the
+loop body's locals (`for i in 0..n { let k = i * 2; s.spawn(|| k + i); }`). A local declared
+`mut` is borrowed, as one the body borrows is (`&k`, `k.len()`, `xs[i]`), and so is each local
+of an anonymous impl's methods (**expr.anon-impl.2**).
 
 **expr.closure.copy.1** A closure is `Copy` and `Clone` if it is `Fn`, changing nothing it holds,
 and each value it holds is `Copy`: shared borrows of what it reads, `Copy` values it owns, and

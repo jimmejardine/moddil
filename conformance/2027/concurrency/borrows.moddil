@@ -12,8 +12,8 @@ fn lent_mutably() {
 
 fn body_local() {
     scope(|s| {
-        let x = 5;
-        s.spawn(|| x + 1);  //~ E0308
+        let x: Vec<int> = [5];
+        s.spawn(|| x.len());  //~ E0308
     });
 }
 

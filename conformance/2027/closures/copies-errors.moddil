@@ -1,0 +1,20 @@
+// covers: expr.closure.capture.2
+//
+// What a closure does not hold a copy of: a local declared `mut`, and one it borrows.
+
+// A local declared `mut` is borrowed, as it may change: the closure sees what it becomes.
+fn changed() -> int {
+    let mut k = 1;
+    let f = || k;
+    k = 2;  //~ E0306
+    f()
+}
+
+// One the closure borrows, it borrows: the borrow it gives is of the local.
+fn borrowed() -> int {
+    let f = {
+        let k = 4;
+        || &k  //~ E0308
+    };
+    *f()
+}

@@ -1,0 +1,47 @@
+// covers: expr.closure.capture.2
+//
+// A closure holds a copy of a `Copy` local that never changes and that it only uses by value, so
+// it may outlive the local: a task started in a loop holds the loop body's locals.
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct P {
+    x: int,
+    y: int,
+}
+
+test "a task holds a copy of a loop body's locals" {
+    let total = scope(|s| {
+        let mut tasks = Vec::new();
+        for i in 0..3 {
+            let k = i * 10;
+            let p = P { x: i, y: 1 };
+            tasks.push(s.spawn(|| k + p.y + i));
+        }
+        let mut sum = 0;
+        for t in tasks {
+            sum += t.join();
+        }
+        sum
+    });
+    total  // => 36
+    ;
+}
+
+test "a closure outlives the block of what it copies" {
+    let f = {
+        let k = 4;
+        |x: int| x + k
+    };
+    f(1)  // => 5
+    ;
+    // One closure inside another: each holds its copy.
+    let g = {
+        let k = 2;
+        |x: int| {
+            let h = |y: int| y * k;
+            h(x) + k
+        }
+    };
+    g(5)  // => 12
+    ;
+}

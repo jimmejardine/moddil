@@ -664,6 +664,17 @@ impl Checker<'_> {
                 _ => None,
             })
             .collect();
+        // An anonymous impl's methods, which share one capture (`expr.anon-impl.2`).
+        let of_anon: BTreeSet<ExprId> = self
+            .body
+            .exprs
+            .iter()
+            .filter_map(|(_, x)| match &x.kind {
+                ExprKind::AnonImpl { methods, .. } => Some(methods.iter().map(|&(_, c)| c)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         for &c in &self.closures.clone() {
             let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
                 continue;
@@ -674,9 +685,26 @@ impl Checker<'_> {
                 parents: &parents,
                 kinds: &kinds,
                 locals: BTreeMap::new(),
+                borrowed: BTreeSet::new(),
                 visited: BTreeSet::new(),
             };
             walk.expr(*body, Use::Value);
+            // A `Copy` local that never changes and is only used by value is held as a copy,
+            // which nothing can tell from a borrow of it but how long the closure may live
+            // (`expr.closure.capture.2`).
+            let copied: BTreeSet<LocalId> = walk
+                .locals
+                .iter()
+                .filter(|&(l, m)| {
+                    *m == CaptureMode::Shared
+                        && !of_anon.contains(&c)
+                        && !walk.borrowed.contains(l)
+                        && !self.body.locals[*l].mutable
+                        && self.body.escape != Some(*l)
+                        && walk.is_copy(&self.out.local_types[index(*l)])
+                })
+                .map(|(&l, _)| l)
+                .collect();
             let (locals, visited) = (walk.locals, walk.visited);
             let mut captures: Vec<Capture> =
                 locals.iter().map(|(&l, &m)| Capture::Local(l, m)).collect();
@@ -714,6 +742,13 @@ impl Checker<'_> {
                 ClosureKind::Fn
             };
             kinds.insert(c, kind);
+            for cap in &mut captures {
+                if let Capture::Local(l, m) = cap
+                    && copied.contains(l)
+                {
+                    *m = CaptureMode::Move;
+                }
+            }
             if stored.contains(&(index(c) as u32)) {
                 self.own_captures(c, &mut captures);
             }
@@ -995,6 +1030,8 @@ struct Walk<'w, 'a> {
     parents: &'w HashMap<ExprId, Option<ExprId>>,
     kinds: &'w HashMap<ExprId, ClosureKind>,
     locals: BTreeMap<LocalId, CaptureMode>,
+    /// The captured locals the body borrows somewhere, not only uses by value.
+    borrowed: BTreeSet<LocalId>,
     visited: BTreeSet<ExprId>,
 }
 
@@ -1030,6 +1067,9 @@ impl Walk<'_, '_> {
             Use::Value if self.is_copy(t) => CaptureMode::Shared,
             Use::Value => CaptureMode::Move,
         };
+        if u != Use::Value {
+            self.borrowed.insert(l);
+        }
         let e = self.locals.entry(l).or_insert(mode);
         *e = (*e).max(mode);
     }
@@ -1098,7 +1138,22 @@ impl Walk<'_, '_> {
                     Use::Write => Use::Write,
                     _ => Use::Read,
                 };
-                self.expr(base, inner);
+                // A `Copy` field read by value out of a local: the local is not borrowed for
+                // longer than the read, so a copy of it serves (`expr.closure.capture.2`).
+                if u == Use::Value
+                    && inner == Use::Read
+                    && !through
+                    && let ExprKind::Local(l) = self.cx.body.exprs[base].kind
+                {
+                    self.visited.insert(base);
+                    let was = self.borrowed.contains(&l);
+                    self.capture(l, Use::Read);
+                    if !was {
+                        self.borrowed.remove(&l);
+                    }
+                } else {
+                    self.expr(base, inner);
+                }
             }
             ExprKind::Deref(x) => self.expr(
                 x,

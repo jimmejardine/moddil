@@ -193,7 +193,9 @@ others, and the call fails with its error.
 **task.race.1** `race(a, b)` runs `a` and `b`, which give the same type, as two tasks, and has
 the result of the first to end: its value, or its error, which the call fails with. The other is
 cancelled. `items.race(f)` is the same over the calls of `f`, one for each item of a slice, an
-array or a `Vec`, which must have one at least (a `requires`).
+array or a `Vec`, which must have one at least (a `requires`). It takes no `limit`: the first
+call to end wins, so the calls a limit kept waiting would never start; race a part of the items
+(`items[..n].race(f)`) for that.
 
 **task.first-ok.1** `first_ok(a, b)` runs `a` and `b` as two tasks and gives the value of the
 first to succeed, cancelling the other. A task that fails leaves the other running, and its error
@@ -202,7 +204,8 @@ each task's error in the order the closures were given, `E` being the closures' 
 These are the call's only errors: a closure's own do not pass on. `items.first_ok(f)` is the same
 over the calls of `f`, one for each item, the errors in the items' order; with no items it fails
 with none. `limit: n` there lets no more than `n` of the calls run at once, the next starting
-when one fails.
+when one fails. Closures that cannot fail are for `race`: `first_ok` of them still has
+`AllFailed` in its errors, though the call never fails with it.
 
 **task.timeout.1** `timeout(d, body)` runs `body` as a task and gives its result, or fails with
 its error, if it ends before `d` has passed (**task.timer.1**); otherwise it cancels the task and
@@ -267,7 +270,7 @@ is `Normal`); the rest of what an executor is takes effect under the parallel ru
 number of tasks, a `&mut` borrow by one. The scope keeps what its tasks borrow until it ends, so
 the code around them cannot use what a task borrows mutably, or change what it borrows, before
 then (E0305, E0306). A task cannot borrow a local of the scope's body, which ends before the
-tasks do (E0308).
+tasks do (E0308); one it holds a copy of (**expr.closure.capture.2**), it does not borrow.
 
 **task.effects.1** `suspend` and `spawn` are the control effects ([Effects](effects.md)): a
 function that may suspend its task needs `suspend`, and one that starts tasks needs `spawn`. A
