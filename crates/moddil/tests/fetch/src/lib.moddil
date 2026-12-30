@@ -1,0 +1,44 @@
+//! `--port P --other Q`: requests to the server at `P`, the page's own origin in a browser,
+//! and to the one at `Q`, another origin. The log says what each was answered: its status and
+//! body, or that there was no answer.
+
+use moddil::net::Net;
+use moddil::net::http::Client;
+use moddil::root::{Args, NetRoot, Port};
+use moddil::runtime::Duration;
+
+/// What `c` is answered for `url`, sending `body` if there is one.
+fn asked(c: &mut Client, url: &str, body: Option<&str>) -> String with Net, suspend {
+    let answer = match body {
+        Some(body) => try { c.post(url, body)? },
+        None       => try { c.get(url)? },
+    };
+    match answer {
+        Ok(r)  => fmt"{r.status().code()} {r.body()}",
+        Err(e) => fmt"none ({e})",
+    }
+}
+
+fn main(args: Args, net: NetRoot) -> ExitCode {
+    let port = try { args.value::<Port>("port", fallback: 8080)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let other = try { args.value::<Port>("other", fallback: 8081)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let mut c = Client::new()
+        .with_patience(Duration::seconds(20))
+        .with_retries(0);
+    with Net = &net {
+        let here = fmt"http://127.0.0.1:{port}";
+        let there = fmt"http://127.0.0.1:{other}";
+        log.info(fmt"get: {asked(&mut c, fmt"{here}/hello".as_str(), None)}");
+        log.info(fmt"post: {asked(&mut c, fmt"{here}/echo".as_str(), Some("sent"))}");
+        log.info(fmt"missing: {asked(&mut c, fmt"{here}/nothing".as_str(), None)}");
+        log.info(fmt"moved: {asked(&mut c, fmt"{here}/moved".as_str(), None)}");
+        log.info(fmt"shared: {asked(&mut c, fmt"{there}/shared".as_str(), None)}");
+        log.info(fmt"kept: {asked(&mut c, fmt"{there}/hello".as_str(), None)}");
+    }
+    c.close();
+    ExitCode::Ok
+}

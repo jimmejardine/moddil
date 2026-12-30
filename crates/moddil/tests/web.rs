@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use moddil_test_support::{chrome, node, repo};
+use moddil_test_support::{chrome, fresh_dir, node, repo};
 
 /// Uses a task (so JSPI), recursion, the log and an exit code.
 const PROGRAM: &str = "\
@@ -98,7 +98,8 @@ const poll = setInterval(() => {
 
 /// Serves the files of `dir` over HTTP on a free local port, with the types browsers need (a
 /// module must be JavaScript, a module's bytes `application/wasm`), until the test ends. An `.html`
-/// page gets [`REPORTER`] added, and what it posts to `/done` comes out of the receiver.
+/// page gets [`REPORTER`] added, and what it posts to `/done` comes out of the receiver. It
+/// answers a few paths of its own too, for a program's requests ([`answered`]).
 fn serve(dir: &Path) -> (u16, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
     let port = listener.local_addr().expect("its address").port();
@@ -137,6 +138,10 @@ fn serve(dir: &Path) -> (u16, mpsc::Receiver<String>) {
                     );
                     return;
                 }
+                if let Some(answer) = answered(&request, path, &mut reader, length) {
+                    let _ = stream.write_all(answer.as_bytes());
+                    return;
+                }
                 let file = dir.join(path.trim_start_matches('/').split('?').next().unwrap_or(""));
                 let (status, kind, body) = match std::fs::read(&file) {
                     Ok(mut b) => {
@@ -164,6 +169,37 @@ fn serve(dir: &Path) -> (u16, mpsc::Receiver<String>) {
         }
     });
     (port, rx)
+}
+
+/// What [`serve`] answers a program's own request with, if `path` is one of: `/hello`, a text
+/// that another origin's page may not read; `/shared`, one that any may; `/echo`, a `POST`'s
+/// body back; `/moved`, a redirect to `/hello`.
+fn answered(request: &str, path: &str, reader: &mut impl Read, length: usize) -> Option<String> {
+    let text = |extra: &str, body: &str| {
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n{extra}content-length: {}\r\n\
+             connection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    match path {
+        "/hello" => Some(text("", "hello")),
+        "/shared" => Some(text("access-control-allow-origin: *\r\n", "shared")),
+        "/echo" if request.starts_with("POST ") => {
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok()?;
+            Some(text(
+                "",
+                &format!("echo: {}", String::from_utf8_lossy(&body)),
+            ))
+        }
+        "/moved" => Some(
+            "HTTP/1.1 302 Found\r\nlocation: /hello\r\ncontent-length: 0\r\n\
+             connection: close\r\n\r\n"
+                .to_string(),
+        ),
+        _ => None,
+    }
 }
 
 /// A running browser, killed when the test ends, however it ends.
@@ -1015,4 +1051,128 @@ fn in_chrome(name: &str, page: &str) {
         .recv_timeout(Duration::from_secs(120))
         .expect("the page finishes within 120 s");
     assert!(dom.contains("data-exit=\"0\""), "{dom}");
+}
+
+/// Builds `tests/fetch`, whose `main` asks two local servers and logs what each request was
+/// answered, into a directory named `name`: that directory.
+fn built_fetch(name: &str) -> PathBuf {
+    let dir = fresh_dir(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("web")
+            .join(name),
+    );
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fetch");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--wasm"])
+        .arg(&project)
+        .arg("-o")
+        .arg(dir.join("fetch.mjs"))
+        .output()
+        .expect("moddil runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+/// Each of `lines` is in `log`, the log of `tests/fetch`'s program.
+fn logged(log: &str, lines: &[&str]) {
+    for line in lines {
+        assert!(log.contains(line), "{line}: {log}");
+    }
+}
+
+/// An `http::Client`'s `http://` requests in Node, which has sockets: each goes over a
+/// connection of the program's own, so a redirect is an answer, and so is what a server of
+/// another origin says.
+#[test]
+fn a_built_programs_http_requests_go_over_its_own_connections_in_node() {
+    let Some(node) = node() else {
+        eprintln!("skipped: no Node");
+        return;
+    };
+    let dir = built_fetch("fetch-node");
+    let (port, _done) = serve(&dir);
+    let (other, _done) = serve(&dir);
+    let out = Command::new(node)
+        .arg(dir.join("fetch.mjs"))
+        .args(["--port", &port.to_string(), "--other", &other.to_string()])
+        .output()
+        .expect("node runs");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    logged(
+        &log,
+        &[
+            "[info] get: 200 hello",
+            "[info] post: 200 echo: sent",
+            "[info] missing: 404 ",
+            "[info] moved: 302 ",
+            "[info] shared: 200 shared",
+            "[info] kept: 200 hello",
+        ],
+    );
+}
+
+/// The same requests in a headless Chrome, which has no sockets: each is the browser's `fetch`
+/// (`os.web.2`). Its own origin's server answers a `GET` and a `POST`, and with a status that
+/// is not a success; a redirect is no answer, since a page is shown none of one; and another
+/// origin's answer is the program's only if that server shares it.
+#[test]
+fn a_built_programs_http_requests_are_fetched_in_a_browser() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dir = built_fetch("fetch-page");
+    let (port, done) = serve(&dir);
+    let (other, _done) = serve(&dir);
+    std::fs::write(
+        dir.join("ask.html"),
+        format!(
+            "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
+             <script type=\"module\">\n\
+             import {{ run }} from './fetch.mjs';\n\
+             const lines = [];\n\
+             const args = ['--port', '{port}', '--other', '{other}'];\n\
+             const code = await run({{ error: (s) => lines.push(s), args }});\n\
+             document.getElementById('out').textContent = lines.join('\\n');\n\
+             document.body.dataset.exit = String(code);\n\
+             </script>\n"
+        ),
+    )
+    .expect("written");
+    let profile = dir.join("chrome-profile");
+    let _browser = Browser(
+        Command::new(chrome)
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-sandbox",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("http://127.0.0.1:{port}/ask.html"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("chrome runs"),
+    );
+    let dom = done
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the page finishes within 120 s");
+    assert!(dom.contains("data-exit=\"0\""), "{dom}");
+    logged(
+        &dom,
+        &[
+            "[info] get: 200 hello",
+            "[info] post: 200 echo: sent",
+            "[info] missing: 404 ",
+            "[info] moved: none (no answer)",
+            "[info] shared: 200 shared",
+            "[info] kept: none (no answer)",
+        ],
+    );
 }

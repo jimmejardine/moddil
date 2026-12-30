@@ -14,7 +14,8 @@
 //!   resumes the sessions it gave: no certificate is sent or checked again
 //!   (`TlsConn::resumed`). Settings made for each connection never resume. A client keeps
 //!   its sessions in memory, 64 hosts' unless it says (`with_sessions`), the oldest let go
-//!   past that; one host's servers each resume their own if the client says which port it
+//!   past that, and gives them as bytes for a later run's client to hold (`sessions`,
+//!   `with_saved_sessions`); one host's servers each resume their own if the client says which port it
 //!   connects to (`connect_at`);
 //! - **a server's names**: it presents another identity to a client that asks for another
 //!   name (SNI, `with_identity_for`; `TlsConn::server_name` is the name asked for), and any
@@ -201,6 +202,34 @@ impl TlsClient {
             try { self.config.sessions(hosts)? } catch {
                 e => fail(NetError::new(e.reason())),
             }
+            self
+        }
+    }
+
+    /// The sessions it holds, to keep past this run: what `with_saved_sessions` takes. Whoever
+    /// reads them resumes its connections, so they are kept as a key is.
+    pub fn sessions(&self) -> Secret<Vec<u8>> with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let saved = try { self.config.saved()? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            Secret::new(saved)
+        }
+    }
+
+    /// It, holding the sessions `saved` has beside its own: those an earlier run's client gave
+    /// with `sessions`, so this run's first connection to a host resumes that run's. A session
+    /// past its time, or one the server no longer knows, makes a full handshake as none does.
+    /// Fails if `saved` is not what `sessions` gives.
+    pub fn with_saved_sessions(self, saved: &Secret<Vec<u8>>) -> TlsClient with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.restore(saved.expose().as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
             self
         }
     }

@@ -48,7 +48,8 @@ the sized integers and the floats, `Number` and `RangeError` (**num.types.1**,
 `Box`, `Deref` and `DerefMut` (**type.box.1**); `Rc`, `Weak` and `ToRc` ([Shared
 values](rc.md)); and `Iterator`'s `all` and `any`,
 which say whether a closure holds for every item, or some; `Lender` and its `count`, `for_each`,
-`fold`, `all` and `any` (**iter.lend.1**). `replace(&mut x, v)` puts `v` in
+`fold`, `all` and `any` (**iter.lend.1**), and its `map` and `filter` with the lazy `LendMap`
+and `LendFilter` (**iter.lend.2**). `replace(&mut x, v)` puts `v` in
 `x` and gives back what was there; `swap(&mut a, &mut b)` exchanges two values. The built-in
 `core` mod's `collections` module holds the maps and sets (**coll.core.1**). Every module sees them, and
 `Option`'s and `Result`'s variants, without importing them; an item or import of the module with the

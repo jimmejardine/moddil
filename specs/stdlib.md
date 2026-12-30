@@ -225,7 +225,8 @@ trait Iterator {
   ([`memory.md`: Returning borrows](memory.md#returning-borrows)): the lender stays borrowed while
   an item is used, and a second `next` meanwhile is an error. No generic associated type is
   needed, there being no lifetime to give one. `for x in lender` takes each item in turn; there
-  is no `collect`, as the items cannot live together.
+  is no `collect`, as the items cannot live together. `map` and `filter` of a lender are lazy
+  lenders: what `map`'s closure makes of an item may borrow it, and so the lender.
 - **Internal iteration stays.** Collections also offer `visit`, which takes a closure
   ([`closures.md`](closures.md)). It is simpler to implement for trees and concurrent maps, and lets
   the collection keep its own locks or traversal stack. `for` and adaptors use `Iterator`; `visit` is
@@ -504,8 +505,11 @@ http::serve(listener, app)?;
 - **Client.** `http::get(url)` and `http::post(url, body: …, retries: 3, timeout: 5[s])` use `Net`;
   `http::Client` holds configuration such as pooling and default headers. A `Client` keeps the
   connection a request was answered on for its next request to that server, and its TLS sessions,
-  so a connection it makes anew resumes an earlier one's. As WASM, where no TLS of the program's
-  own runs, its `https` requests are the host's `fetch` (`Net::fetch`).
+  so a connection it makes anew resumes an earlier one's; it gives them as bytes, as secret as
+  a key, for a later run's client to hold (`sessions`, `with_saved_sessions`). As WASM, where no
+  TLS of the program's own runs, its `https` requests are the host's `fetch` (`Net::fetch`), and
+  so are its `http` ones where the host makes no connection: a browser, where a redirect is no
+  answer and another origin's is the program's only if that server shares it.
 
 ## Conversion and core traits
 

@@ -1,4 +1,4 @@
-// covers: iter.lend.1, expr.for.lend.1, item.fn.ret-borrow.2
+// covers: iter.lend.1, iter.lend.2, expr.for.lend.1, item.fn.ret-borrow.2
 
 // Lines of a buffer it refills: "xxx", "xx", "x" from `left` 3, each lent from the one buffer.
 struct Lines {
@@ -133,4 +133,58 @@ test "from self on a method's result" {
     set(&mut c, 7);
     *c.slot() += 1;
     c.n  // => 8
+}
+
+struct Odd {
+    n: int,
+}
+
+fn even(n: int) -> int with fail(Odd) {
+    if n % 2 != 0 {
+        fail(Odd { n });
+    }
+    n
+}
+
+test "map is a lender of what its closure makes of each item" {
+    let mut total = 0;
+    for n in lines(3).map(|s| s.len()) {
+        total += n;
+    }
+    total  // => 6
+}
+
+test "what map's closure makes may borrow the item" {
+    let mut m = lines(3).map(|s| s.trim());
+    let mut total = 0;
+    while let Some(s) = m.next() {
+        total += s.len();
+    }
+    let xs: Vec<int> = [1, 2, 3, 4];
+    for last in (Pairs { xs, at: 0 }).map(|w| &mut w[1]) {
+        *last += 10;
+        total += *last;
+    }
+    total  // => 45
+}
+
+test "filter is a lender of the items its closure holds for" {
+    lines(5)
+        .filter(|s| s.len() % 2 == 1)
+        .map(|s| s.len())
+        .fold(0, |a, n| a * 10 + n)  // => 531
+}
+
+fn evens(n: int) -> int with fail(Odd) {
+    let mut total = 0;
+    for n in lines(n)
+        .filter(|s| s.len() > 1)
+        .map(|s| even(s.len())?)? {
+        total += n;
+    }
+    total
+}
+
+test "an adapter fails as its closure does" {
+    (try { evens(2)? }, try { evens(4)? })  // => (Ok(2), Err(Odd { n: 3 }))
 }

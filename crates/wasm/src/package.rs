@@ -96,9 +96,10 @@ async function load(file) {{
 /**
  * Runs the program's `main`: the log, and a trap, go to `error` (by default the console's);
  * its exit code (`main.exit.1`; 70 after a trap). `opfs` gives an origin-private file system in
- * place of Node's `fs` or the browser's own (`instantiate`'s).
+ * place of Node's `fs` or the browser's own (`instantiate`'s). `args` are the program's
+ * arguments: the command line's in Node unless given, and none in a page unless given.
  */
-export async function run({{ error = (s) => console.error(s), opfs }} = {{}}) {{
+export async function run({{ error = (s) => console.error(s), opfs, args }} = {{}}) {{
   if (inNode) {{
     if (!jspi) throw new Error('Moddil as WASM needs JSPI: Node 26 or later');
     // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host).
@@ -121,7 +122,7 @@ export async function run({{ error = (s) => console.error(s), opfs }} = {{}}) {{
   let status;
   try {{
     // A run of `main`, with the OS (`os.1`): its arguments, and in a page its GPU and window.
-    status = await p.runMain(0, inNode ? process.argv.slice(2) : []);
+    status = await p.runMain(0, args ?? (inNode ? process.argv.slice(2) : []));
   }} catch (e) {{
     error(`the run stopped: ${{e}}`);
     return TRAPPED;

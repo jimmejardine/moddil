@@ -49,6 +49,12 @@ asked for (E0305), and before the lender is changed, moved or dropped (E0306). `
 items cannot be held together. An iterator's own items are what it holds, not parts of itself
 (**view.borrow.1**).
 
+**iter.lend.2** `lender.map(f)` and `lender.filter(f)` are lenders too (`LendMap`, `LendFilter`),
+lazy as an iterator's adapters are (**iter.adapt.1**): `f` runs in `next`, once for each item
+asked for, and what it fails with is the adapter's `Fails`. What `map`'s closure makes of an
+item may borrow it, and then borrows the lender as the item did: the adapter stays borrowed
+while one of its items is used (E0305).
+
 **iter.slice.1** `xs.iter()`, for a slice, an array or a `Vec`, is a view of type `Iter<T>` that
 gives a borrow of each element in order ([Views](views.md)). `s.chars()`, for a `str` or `String`,
 gives its characters in order.

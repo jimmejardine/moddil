@@ -308,14 +308,6 @@ Cryptography comes from an audited C library, aws-lc, through the C ABI, not rew
 Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
 CSPRNG (`Entropy`) make using it safe; TLS (`net::tls`, which Hashiverse needs) is its first large consumer.
 
-**P110. HTTP in a browser** (`mods/net`, `crates/wasm`; S). As WASM an `http::Client`'s
-`https` requests are the host's `fetch` (`os.web.2`), tested in Node. Left:
-- an `http://` request still asks for a connection of the host's (Node's `net`), which a
-  browser has none of: it should be the host's `fetch` too, where there is no socket;
-- no test runs `fetch` in a browser, where a redirect and another origin's answer are a page's
-  to see or not;
-- a `TlsClient`'s sessions are in memory: none is kept from one run to the next.
-
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
 (`mod.caps.2`), but nothing checks a build against it: a build whose mod's tree or C code differs
@@ -524,16 +516,13 @@ new rules have conformance cases but no unit tests in `crates/sema`.
 **P136. Patterns that move, what is left** (`crates/sema`, `crates/mir`; M). A member's struct
 pattern matches a set that names a closure's errors, and a part moved out of a member is
 dropped once. Left:
-- a `match` with two guarded arms that each bind by move is refused (E0306, "a temporary … is
-  borrowed"), on a plain enum too: `E::A { who, why } if who > most => why, … E::B { left,
-  right } if left.len() == 0 => right, …`. One such guard is accepted;
 - a set that holds two instances of one generic type (`F::Fails | Wrapper<T>` where `F` fails
   with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
   tests the struct or enum alone. Not tested.
 
-**P137. Lending iterators, what is left** (the prelude, `crates/sema`; M). `Lender`, `from self`
-and `for` over a lender are built ([`stdlib.md`: Iteration](stdlib.md#iteration)). Left:
-- lazy adaptors of a lender (`map`, `filter`), whose own `next` lends what the inner one lent;
+**P137. Lending iterators, what is left** (the prelude, `crates/sema`; M). `Lender`, `from self`,
+`for` over a lender and its lazy `map` and `filter` are built
+([`stdlib.md`: Iteration](stdlib.md#iteration)). Left:
 - `&mut L` as a lender, so that `for x in &mut lender` leaves the lender to its owner;
 - the prelude's own lenders: a reader's lines, a slice's `windows_mut`.
 

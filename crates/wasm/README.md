@@ -77,7 +77,8 @@ which translates each function to core WebAssembly with our own emitter, on `was
   `name.mjs`, `name.wasm`, `moddil-rt.wasm` and `name.html`.
   - `name.mjs` is the glue: the core, the layout, the shim, and `run()`.
   - `run()` fetches the modules beside it in a browser and reads them in Node, then runs `main`
-    and gives its exit code.
+    and gives its exit code; `run({ args })` gives the program its arguments, which a page has
+    none of otherwise.
 - **Running:** [`host.cjs`](src/host.cjs) runs modules in a worker thread with a deep stack,
   as [`run.rs`](src/run.rs) says over a pipe.
   - A host (`Hosts`) is kept from one program's tests to the next's: its files are written and

@@ -1,0 +1,8 @@
+# Requests of an `http::Client` to a local server, for `tests/web.rs`: in a browser, which has
+# no sockets, each is the host's `fetch`.
+[mod]
+name = "fetch"
+edition = "2027"
+
+[dependencies]
+moddil = { path = "../../../../mods/moddil" }

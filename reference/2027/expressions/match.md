@@ -14,7 +14,8 @@ fn area(s: Shape) -> int {
 first arm whose pattern matches ([Patterns](../patterns.md)) and whose guard, if it has one
 (`p if cond =>`), is `true` runs: its names are bound for the guard and the arm's expression, and
 the `match` has that expression's value. Guards are `bool` (E0201) and run only for arms whose
-pattern matched.
+pattern matched. An arm whose guard is `false` gives back what its pattern moved out of the
+value, so the next arm is tried against the value whole.
 
 **expr.match.type.1** The arms have the same type, which is the type of the `match`; an arm of type
 `!` fits any other (E0201). A `match` with no arms has type `!`.

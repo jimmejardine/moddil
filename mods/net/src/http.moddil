@@ -6,11 +6,13 @@
 //! A `Client` is settings made once for the requests it sends: it keeps the connection a
 //! request was answered on for its next request there (`Connection: keep-alive`), and its TLS
 //! settings, so a connection it must make anew resumes the session of an earlier one
-//! (`net::tls`); it offers `http/1.1` (ALPN). `post` is one request of a client made for it:
+//! (`net::tls`), and holds the sessions an earlier run's client saved (`sessions`,
+//! `with_saved_sessions`); it offers `http/1.1` (ALPN). `post` is one request of a client made for it:
 //! nothing is kept. A server (`serve_connection`) answers the requests of a connection one
 //! after another while each asks for it to be kept.
 //!
-//! As WASM, where TLS does not run, an `https://` request is the host's (`Net::fetch`): the
+//! As WASM, where TLS does not run, an `https://` request is the host's (`Net::fetch`), and so
+//! is an `http://` one where the host makes no connection (a browser, which has no sockets): the
 //! host's connections, sessions and roots, not the client's.
 //!
 //! A `Router` holds its routes' handlers as they were named, with the handlers they captured
@@ -30,6 +32,8 @@ pub enum Status {
     BadRequest,
     NotFound,
     Conflict,
+    /// Any other, by its code: what a client is answered by a server that is not Moddil's.
+    Other(int),
 }
 
 impl Status {
@@ -41,6 +45,7 @@ impl Status {
             Status::BadRequest        => 400,
             Status::NotFound          => 404,
             Status::Conflict          => 409,
+            Status::Other(code)       => *code,
         }
     }
 
@@ -52,6 +57,7 @@ impl Status {
             Status::BadRequest        => "Bad Request",
             Status::NotFound          => "Not Found",
             Status::Conflict          => "Conflict",
+            Status::Other(_)          => "Status",
         }
     }
 
@@ -63,7 +69,10 @@ impl Status {
             "400" => Some(Status::BadRequest),
             "404" => Some(Status::NotFound),
             "409" => Some(Status::Conflict),
-            _     => None,
+            _     => match int::from_digits(code) {
+                Some(n) => if n >= 100 && n <= 999 { Some(Status::Other(n)) } else { None },
+                None    => None,
+            },
         }
     }
 }
@@ -527,6 +536,8 @@ pub struct Client {
     patience: Duration,
     /// What its TLS trusts, if not the network's roots.
     roots: Option<Roots>,
+    /// The TLS sessions an earlier run's client gave, for its TLS settings to hold.
+    saved: Option<Secret<Vec<u8>>>,
     /// Its TLS settings, made with its first `https` request.
     tls: Option<TlsClient>,
     kept: Vec<Kept>,
@@ -540,7 +551,7 @@ impl Client {
     /// A client that waits a second for each answer, asks once, and trusts the network's roots
     /// (`Net::roots`).
     pub fn new() -> Client {
-        Client { retries: 0, patience: Duration::millis(PATIENCE), roots: None, tls: None, kept: Vec::new(), keep: true, made: 0, resumed: 0 }
+        Client { retries: 0, patience: Duration::millis(PATIENCE), roots: None, saved: None, tls: None, kept: Vec::new(), keep: true, made: 0, resumed: 0 }
     }
 
     /// It, asking again up to `retries` times when no answer comes.
@@ -564,6 +575,33 @@ impl Client {
         client.roots = Some(roots);
         client.tls = None;
         client
+    }
+
+    /// It, holding the TLS sessions `saved` has: those an earlier run's client gave with
+    /// `sessions`, so this run's first `https` connection to a server resumes that run's. Not as
+    /// WASM, where the sessions are the host's. An `https` request fails if `saved` is not what
+    /// `sessions` gives.
+    pub fn with_saved_sessions(self, saved: Secret<Vec<u8>>) -> Client {
+        let mut client = self;
+        client.saved = Some(saved);
+        client.tls = None;
+        client
+    }
+
+    /// The TLS sessions it holds, to keep past this run (`with_saved_sessions`): as secret as a
+    /// key. None as WASM.
+    pub fn sessions(&self) -> Secret<Vec<u8>> with fail(HttpError) {
+        if const target.arch == Arch::Wasm32 {
+            Secret::new(Vec::new())
+        } else {
+            match (&self.tls, &self.saved) {
+                (Some(tls), _) => try { tls.sessions()? } catch {
+                    e => fail(HttpError::new(e.reason())),
+                },
+                (None, Some(saved)) => Secret::new(saved.expose().clone()),
+                (None, None)        => Secret::new(Vec::new()),
+            }
+        }
     }
 
     /// Sends a `POST` of `body` to `url` (`http://host[:port]/path`, or `https://`): the answer.
@@ -604,7 +642,7 @@ impl Client {
         // As WASM, where aws-lc's C does not run, `https` is the host's.
         if const target.arch == Arch::Wasm32 {
             if to.secure {
-                return self.fetched(method, url, body)?;
+                return self.fetched(method, url, body, None)?;
             }
         }
         let request = Request { method: method.to_string(), path: to.path.clone(), body: body.to_string() }.to_text(&to.authority, self.keep);
@@ -623,7 +661,17 @@ impl Client {
         }
         let mut tries = 0;
         loop {
-            let wire = self.connect(&to)?;
+            let wire = match try { self.connect(&to)? } {
+                Ok(wire) => wire,
+                Err(e)   => {
+                    // As WASM a host with no sockets (a browser) makes no connection: the
+                    // request is its `fetch`, where it has one.
+                    if const target.arch == Arch::Wasm32 {
+                        return self.fetched(method, url, body, Some(e))?;
+                    }
+                    fail(e)
+                }
+            };
             if let Some((r, keep)) = over(&wire, &request, self.patience)? {
                 if keep && self.keep {
                     self.kept.push(wire);
@@ -635,12 +683,17 @@ impl Client {
         }
     }
 
-    /// The request through the host (`Net::fetch`).
-    fn fetched(&mut self, method: &str, url: &str, body: &str) -> Response with net: Net, suspend, fail(HttpError) {
+    /// The request through the host (`Net::fetch`). A network with no host to ask fails with
+    /// `unconnected`, the error of the connection tried first, if one was.
+    fn fetched(&mut self, method: &str, url: &str, body: &str, unconnected: Option<HttpError>) -> Response with net: Net, suspend, fail(HttpError) {
         let mut tries = 0;
         loop {
-            let conn = try { net.fetch(method, url, body.as_bytes())? } catch {
-                e => fail(HttpError::new(e.reason())),
+            let conn = match try { net.fetch(method, url, body.as_bytes())? } {
+                Ok(conn) => conn,
+                Err(e)   => match unconnected {
+                    Some(first) => fail(first),
+                    None        => fail(HttpError::new(e.reason())),
+                },
             };
             self.made += 1;
             if let Some(m) = read_message(&conn, Some(self.patience)) {
@@ -684,7 +737,13 @@ impl Client {
                     Some(roots) => roots.clone(),
                     None        => net.roots(),
                 };
-                let made = try { TlsClient::new(&roots)?.with_protocols(&["http/1.1"])? } catch {
+                let made = try {
+                    let made = TlsClient::new(&roots)?.with_protocols(&["http/1.1"])?;
+                    match &self.saved {
+                        Some(saved) => made.with_saved_sessions(saved)?,
+                        None        => made,
+                    }
+                } catch {
                     e => fail(HttpError::new(e.reason())),
                 };
                 self.tls = Some(made);

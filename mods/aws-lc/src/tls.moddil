@@ -111,6 +111,11 @@ extern "C" {
     fn moddil_tls_server_protocols(ctx: *mut SslCtx, protocols: *const u8, len: usize) -> i32;
     fn moddil_tls_client_sessions(ctx: *mut SslCtx, most: usize) -> i32;
     fn moddil_tls_resume(ssl: *mut Ssl, host: *const u8) -> i32;
+    /// The shim's: the sessions a client's context holds, written to `buf` if its `cap` holds
+    /// them (their length, -1 if they could not be written); and a context made to hold the
+    /// sessions in such bytes (how many, -1 if the bytes are not such).
+    fn moddil_tls_sessions_save(ctx: *mut SslCtx, buf: *mut u8, cap: usize) -> i64;
+    fn moddil_tls_sessions_load(ctx: *mut SslCtx, bytes: *const u8, len: usize) -> i32;
     /// The shim's: has a server's context present `chain` (each certificate's DER after its
     /// length in three bytes) with the key PKCS #8 `key` holds to a client that asks for
     /// `name` (null: for any name no other is for), from now on. 1 if set, 0 if one does not
@@ -201,6 +206,44 @@ impl TlsConfig {
         if ok != 1 {
             fail(failure("the TLS settings"));
         }
+    }
+
+    /// The sessions a client holds, each with the name it is kept under, as bytes `restore`
+    /// takes: empty if it holds none. Whoever has them resumes its connections: they are as
+    /// secret as a key.
+    pub fn saved(&self) -> Vec<u8> with fail(TlsError) {
+        let mut buf = zeros(4096);
+        loop {
+            let cap = buf.len();
+            let wrote = unsafe("ctx is this context's; buf is cap long") {
+                moddil_tls_sessions_save(self.ctx, &mut buf[0], size(cap))
+            };
+            if wrote < 0 {
+                fail(failure("writing the sessions"));
+            }
+            let n = wrote.to::<int>() ?! "a length is an `int`";
+            if n <= cap {
+                buf.truncate(n);
+                return buf;
+            }
+            buf = zeros(n);
+        }
+    }
+
+    /// Has a client hold the sessions in `saved`, which `saved` gave, beside those it holds:
+    /// how many of them it holds. One this aws-lc does not read is left out; one past its time
+    /// is never offered. Fails if the bytes are not what `saved` gives.
+    pub fn restore(&self, saved: &[u8]) -> int with fail(TlsError) {
+        if saved.is_empty() {
+            return 0;
+        }
+        let held = unsafe("ctx is this context's; saved is as long as it says") {
+            moddil_tls_sessions_load(self.ctx, core::ffi::ptr_of(saved), size(saved.len()))
+        };
+        if held < 0 {
+            fail(TlsError::new("these bytes are not a client's saved sessions"));
+        }
+        held.to::<int>() ?! "an i32 fits"
     }
 
     /// Has a server present `chain` (as `server`'s) with its key `key` to a client that asks

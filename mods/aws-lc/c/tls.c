@@ -10,6 +10,7 @@
 
 #include <openssl/bio.h>
 #include <openssl/bytestring.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/mem.h>
 #include <openssl/pool.h>
@@ -148,14 +149,9 @@ int moddil_tls_server_protocols(SSL_CTX *ctx, const uint8_t *protocols, size_t l
     return 1;
 }
 
-/* A session a server gave: kept under the connection's name, in place of the one held for it,
- * or in the oldest slot. Giving 1 keeps the reference passed. */
-static int keep(SSL *ssl, SSL_SESSION *session) {
-    const char *host = SSL_get_ex_data(ssl, ssl_index);
-    struct settings *s = SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), ctx_index);
-    if (host == NULL || s == NULL) {
-        return 0;
-    }
+/* Keeps `session` in `s` under `host`, in place of the one held for it, or in the oldest slot.
+ * Giving 1 keeps the reference passed. */
+static int hold(struct settings *s, const char *host, SSL_SESSION *session) {
     char *name = OPENSSL_strdup(host);
     if (name == NULL) {
         return 0;
@@ -183,6 +179,91 @@ static int keep(SSL *ssl, SSL_SESSION *session) {
     OPENSSL_free(old.host);
     SSL_SESSION_free(old.session);
     return 1;
+}
+
+/* A session a server gave: kept under the connection's name. Giving 1 keeps the reference
+ * passed. */
+static int keep(SSL *ssl, SSL_SESSION *session) {
+    const char *host = SSL_get_ex_data(ssl, ssl_index);
+    struct settings *s = SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), ctx_index);
+    if (host == NULL || s == NULL) {
+        return 0;
+    }
+    return hold(s, host, session);
+}
+
+/* The sessions `ctx`'s clients hold, written to `buf` if its `cap` holds them: their length, 0
+ * if it holds none, -1 if they could not be written. Each is its name after that name's length
+ * in two bytes, then the session as aws-lc writes one after its length in three. They are what
+ * resumes a connection: as secret as a key. */
+int64_t moddil_tls_sessions_save(SSL_CTX *ctx, uint8_t *buf, size_t cap) {
+    struct settings *s = settings_of(ctx);
+    CBB all;
+    if (s == NULL || CBB_init(&all, 1024) != 1) {
+        return -1;
+    }
+    int ok = 1;
+    moddil_lock(&lock);
+    for (size_t i = 0; ok && i < s->held_len; i++) {
+        if (s->held[i].host == NULL || s->held[i].session == NULL) {
+            continue;
+        }
+        uint8_t *der = NULL;
+        size_t der_len = 0;
+        CBB name, session;
+        /* One that cannot be written (it is not resumable) is left out. */
+        if (SSL_SESSION_to_bytes(s->held[i].session, &der, &der_len) != 1) {
+            continue;
+        }
+        ok = CBB_add_u16_length_prefixed(&all, &name) == 1 &&
+             CBB_add_bytes(&name, (const uint8_t *)s->held[i].host, strlen(s->held[i].host)) == 1 &&
+             CBB_add_u24_length_prefixed(&all, &session) == 1 &&
+             CBB_add_bytes(&session, der, der_len) == 1 && CBB_flush(&all) == 1;
+        OPENSSL_cleanse(der, der_len);
+        OPENSSL_free(der);
+    }
+    moddil_unlock(&lock);
+    int64_t len = -1;
+    if (ok) {
+        len = (int64_t)CBB_len(&all);
+        if (len > 0 && (size_t)len <= cap) {
+            memcpy(buf, CBB_data(&all), (size_t)len);
+        }
+        OPENSSL_cleanse((void *)CBB_data(&all), CBB_len(&all));
+    }
+    CBB_cleanup(&all);
+    return len;
+}
+
+/* Has `ctx`'s clients hold the sessions in the `len` bytes at `bytes`, which
+ * `moddil_tls_sessions_save` wrote, each under its name: how many it holds of them, or -1 if
+ * the bytes are not such. A session this aws-lc does not read (another version's) is left
+ * out; one past its time is held, and not offered. */
+int moddil_tls_sessions_load(SSL_CTX *ctx, const uint8_t *bytes, size_t len) {
+    struct settings *s = settings_of(ctx);
+    if (s == NULL) {
+        return -1;
+    }
+    CBS all;
+    CBS_init(&all, bytes, len);
+    int held = 0;
+    while (CBS_len(&all) > 0) {
+        CBS name, der;
+        if (CBS_get_u16_length_prefixed(&all, &name) != 1 ||
+            CBS_get_u24_length_prefixed(&all, &der) != 1 || CBS_contains_zero_byte(&name)) {
+            return -1;
+        }
+        char *host = OPENSSL_strndup((const char *)CBS_data(&name), CBS_len(&name));
+        SSL_SESSION *session = SSL_SESSION_from_bytes(CBS_data(&der), CBS_len(&der), ctx);
+        if (host != NULL && session != NULL && hold(s, host, session)) {
+            held++;
+        } else {
+            SSL_SESSION_free(session);
+            ERR_clear_error();
+        }
+        OPENSSL_free(host);
+    }
+    return held;
 }
 
 /* Has `ctx`'s clients keep the sessions servers give them, `most` names' at most (`HELD_MOST`

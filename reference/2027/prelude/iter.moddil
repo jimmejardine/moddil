@@ -69,6 +69,17 @@ trait Lender {
     type Fails = !;
     fn next(&mut self) -> Option<Self::Item> from self with fail(Self::Fails);
 
+    // The items, each passed through `f` as it is asked for (`iter.lend.2`): what `f` makes of
+    // an item may borrow it, and so the lender, as the item did.
+    fn map<B, F: FnMut(Self::Item) -> B with E, E>(self, f: F) -> LendMap<Self, F> {
+        LendMap { lender: self, f }
+    }
+
+    // The items `f` holds for, each found as it is asked for.
+    fn filter<F: FnMut(&Self::Item) -> bool with E, E>(self, f: F) -> LendFilter<Self, F> {
+        LendFilter { lender: self, f }
+    }
+
     // How many items are left, using them up.
     fn count(self) -> int with fail(Self::Fails) {
         let mut it = self;
@@ -117,6 +128,42 @@ trait Lender {
             }
         }
         false
+    }
+}
+
+// `lender.map(f)` (`iter.lend.2`): a lender of what `f` makes of each item.
+struct LendMap<L, F> {
+    lender: L,
+    f: F,
+}
+
+impl<L: Lender, B, F: FnMut(L::Item) -> B> Lender for LendMap<L, F> {
+    type Item = B;
+    type Fails = L::Fails | F::Fails;
+    fn next(&mut self) -> Option<B> with fail(L::Fails | F::Fails) {
+        match self.lender.next() {
+            Some(x) => Some((self.f)(x)),
+            None    => None,
+        }
+    }
+}
+
+// `lender.filter(f)` (`iter.lend.2`): a lender of the items `f` holds for.
+struct LendFilter<L, F> {
+    lender: L,
+    f: F,
+}
+
+impl<L: Lender, F: FnMut(&L::Item) -> bool> Lender for LendFilter<L, F> {
+    type Item = L::Item;
+    type Fails = L::Fails | F::Fails;
+    fn next(&mut self) -> Option<L::Item> with fail(L::Fails | F::Fails) {
+        while let Some(x) = self.lender.next() {
+            if (self.f)(&x) {
+                return Some(x);
+            }
+        }
+        None
     }
 }
 

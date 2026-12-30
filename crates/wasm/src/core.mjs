@@ -415,8 +415,13 @@ function osImports(ctx) {
   const poll = async (ms) => {
     if (os.events.length === 0) {
       await new Promise((r) => {
-        os.wake = r;
-        if (ms >= 0) setTimeout(r, ms);
+        // An event that comes first ends the timer too: one left running would keep Node from
+        // exiting until its time, long after the program is done.
+        const timer = ms >= 0 ? setTimeout(r, ms) : null;
+        os.wake = () => {
+          if (timer !== null) clearTimeout(timer);
+          r();
+        };
       });
       os.wake = null;
     }

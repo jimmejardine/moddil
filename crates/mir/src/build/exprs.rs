@@ -664,16 +664,17 @@ impl Builder<'_> {
     /// first arm that matches gives the value.
     fn match_arms(&mut self, dest: Local, scrutinee: ExprId, arms: &[Arm]) {
         let place = self.scrutinee(scrutinee);
-        // While guards run, the matched value is borrowed, so a guard cannot change it.
-        let guarded = arms.iter().any(|a| a.guard.is_some());
-        let fake = guarded.then(|| {
-            let t = self.temp(Ty::reference(false, self.ty(scrutinee)));
-            self.cfg.assign(t, Rvalue::Ref(false, place.clone()));
-            t
-        });
         let join = self.cfg.new_block();
         for arm in arms {
             let next = self.cfg.new_block();
+            // While a guard runs, the matched value is borrowed, so the guard cannot change it.
+            // The borrow is the arm's own: a guard that fails moves back what its pattern moved
+            // out, which the next arm's guard finds whole.
+            let fake = arm.guard.map(|_| {
+                let t = self.temp(Ty::reference(false, self.ty(scrutinee)));
+                self.cfg.assign(t, Rvalue::Ref(false, place.clone()));
+                t
+            });
             let moved = self.match_pat(arm.pat, &place, next);
             if let Some(g) = arm.guard {
                 let c = self.operand(g, &[]);

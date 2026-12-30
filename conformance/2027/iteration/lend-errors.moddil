@@ -1,4 +1,4 @@
-// covers: iter.lend.1, item.fn.ret-borrow.2, view.borrow.1
+// covers: iter.lend.1, iter.lend.2, item.fn.ret-borrow.2, view.borrow.1
 struct Lines {
     left: int,
     line: String,
@@ -27,6 +27,14 @@ fn two() -> bool {
 fn generic<L: Lender>(l: &mut L) -> bool {
     let a = l.next();
     let b = l.next();  //~ E0305
+    a.is_some() && b.is_some()
+}
+
+// An adapter's item borrows the adapter, as its lender's did.
+fn mapped() -> bool {
+    let mut m = (Lines { left: 3, line: String::new() }).map(|s| s.trim());
+    let a = m.next();
+    let b = m.next();  //~ E0305
     a.is_some() && b.is_some()
 }
 

@@ -511,3 +511,62 @@ test "a client's new connection resumes the session of its last" {
     })?;
     seen  // => "/a: 1 | /b: 2 | /c: 3 | 3 made, 2 resumed"
 }
+
+test "a client's first connection resumes a session an earlier client saved" {
+    let (conns, incoming) = channel(1);
+    let server = server()?.with_protocols(&["http/1.1"])?;
+    let net = OneServer { conns, roots: trusted()? };
+    let mut seen = String::new();
+    scope(|s| {
+        s.spawn(|| serve(&server, &incoming, 2, false)?)?;
+        with Net = &net {
+            let r = try {
+                let mut c = Client::new();
+                let a = c.post("https://test.example/a", "1")?;
+                let saved = c.sessions()?;
+                let first = fmt"{c.connections()} made, {c.resumed()} resumed";
+                c.close();
+                // A client made later, as a later run's is.
+                let mut later = Client::new().with_saved_sessions(saved);
+                let b = later.post("https://test.example/b", "2")?;
+                let second = fmt"{later.connections()} made, {later.resumed()} resumed";
+                later.close();
+                fmt"{a.body()} | {first} | {b.body()} | {second}"
+            } catch {
+                e => fail(NetError::new(fmt"{e}".as_str())),
+            };
+            seen = r;
+        }
+    })?;
+    seen  // => "/a: 1 | 1 made, 0 resumed | /b: 2 | 1 made, 1 resumed"
+}
+
+test "a client holds the sessions another gave as bytes" {
+    let (c, s) = (client()?, server()?);
+    c.sessions()?.expose().len()  // => 0
+    ;
+    resumes(&c, &s, "localhost", 443)?  // => false
+    ;
+    resumes(&c, &s, "localhost", 8443)?  // => false
+    ;
+    let saved = c.sessions()?;
+    // A client made later, as a later run's is, resumes each where the first left it.
+    let later = client()?.with_saved_sessions(&saved)?;
+    resumes(&later, &s, "localhost", 443)?  // => true
+    ;
+    resumes(&later, &s, "localhost", 8443)?  // => true
+    ;
+    resumes(&later, &s, "test.example", 443)?  // => false
+    ;
+    // What it holds now is its own: the sessions those connections were given.
+    let again = client()?.with_saved_sessions(&later.sessions()?)?;
+    resumes(&again, &s, "localhost", 443)?  // => true
+    ;
+    // A server that gave none of them makes a full handshake.
+    resumes(&client()?.with_saved_sessions(&saved)?, &server()?, "localhost", 443)?  // => false
+    ;
+    match try { client()?.with_saved_sessions(&Secret::new(net::bytes_of("not sessions")))? } {
+        Ok(_)  => "",
+        Err(e) => e.reason(),
+    }  // => "these bytes are not a client's saved sessions"
+}

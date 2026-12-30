@@ -41,3 +41,33 @@ test "an arm of type ! fits" {
     };
     n  // => 3
 }
+
+/// Two arms that each bind by moving, each with a guard: a guard that is false gives back what
+/// its pattern moved, and the next arm finds the value whole.
+enum Said {
+    Blamed { who: int, why: String },
+    Split { left: String, right: String },
+    Nothing,
+}
+
+fn part(said: Said, most: int) -> String {
+    match said {
+        Said::Blamed { who, why } if who > most        => why,
+        Said::Split { left, right } if left.len() == 0 => right,
+        Said::Blamed { why, .. }                       => fmt"{why}?",
+        Said::Split { left, right }                    => fmt"{left}{right}",
+        Said::Nothing                                  => "nothing".to_string(),
+    }
+}
+
+test "guarded arms that bind by moving" {
+    part(Said::Blamed { who: 3, why: "late".to_string() }, 1)  // => "late"
+    ;
+    part(Said::Blamed { who: 1, why: "late".to_string() }, 1)  // => "late?"
+    ;
+    part(Said::Split { left: "".to_string(), right: "r".to_string() }, 1)  // => "r"
+    ;
+    part(Said::Split { left: "l".to_string(), right: "r".to_string() }, 1)  // => "lr"
+    ;
+    part(Said::Nothing, 1)  // => "nothing"
+}
