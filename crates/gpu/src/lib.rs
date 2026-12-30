@@ -14,7 +14,7 @@
 //!   `core::gpu::WideInt`, its two words, and each operation on it a call of that module's
 //!   functions for it (`gpu.int.1`); `f32` and `bool` are themselves, `i8` to `i32` an `i32`, `u8`
 //!   to `u32` a `u32`; structs and tuples are structs, an enum a struct of its tag and every
-//!   variant's fields; an array an array; a borrow is the value it borrows, a `&mut` one a copy
+//!   variant's fields (read from the parameters' bytes by its tag or its niche); an array an array; a borrow is the value it borrows, a `&mut` one a copy
 //!   written back where it was borrowed after each change through it (`gpu.borrow.1`,
 //!   `function::borrow`), and the tile (`&mut Tile`) is its position.
 //! - **Closures** (`gpu.closure.1`): a closure is what it captured, a tuple, and a call of one is
@@ -76,6 +76,7 @@ mod write;
 
 use std::collections::{HashMap, HashSet};
 
+use moddil_layout::{Layouts, Scalar, Shape, Tag};
 use moddil_mir::{Body, Mono, Terminator, TrapClass};
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty};
 use moddil_syntax::TextRange;
@@ -88,12 +89,43 @@ use memory::Memory;
 pub use memory::Slot;
 use types::Types;
 
-/// The byte offsets of a struct's or tuple's fields, in field order, in Moddil's own layout: what
-/// the parameters' words are read at. Of an array, its elements'; of a `Buf<T>` or a borrowed
-/// slice (`[T]`), its address' and its length's, then how many bytes its memory has from one
-/// element to the next
-/// (`moddil_layout::Layouts::parts`). `None` for a type it does not know.
-pub type Offsets<'a> = &'a mut dyn FnMut(&Ty) -> Option<Vec<u64>>;
+/// How an enum tells its variants apart, and each variant's fields: where each is, and its type.
+pub type Variants = (Tag, Vec<Vec<(u64, Ty)>>);
+
+/// Moddil's own layout of the types a kernel's parameters are of: what their bytes are read
+/// by. `moddil_layout::Layouts` is one, for the target the program is built for.
+pub trait Layout {
+    /// The byte offsets of a struct's or tuple's fields, in field order; of an array, its
+    /// elements'; of a `Buf<T>` or a borrowed slice (`[T]`), its address' and its length's,
+    /// then how many bytes its memory has from one element to the next
+    /// (`moddil_layout::Layouts::parts`). `None` for a type it does not know.
+    fn parts(&mut self, t: &Ty) -> Option<Vec<u64>>;
+
+    /// How enum `t` tells its variants apart, and where each variant's fields are, with their
+    /// types. `None` for another type.
+    fn variants(&mut self, t: &Ty) -> Option<Variants>;
+}
+
+impl Layout for Layouts<'_> {
+    fn parts(&mut self, t: &Ty) -> Option<Vec<u64>> {
+        Layouts::parts(self, t)
+    }
+
+    fn variants(&mut self, t: &Ty) -> Option<Variants> {
+        match &self.of(t).ok()?.shape {
+            Shape::Enum { tag, variants } => Some((
+                tag.clone(),
+                (variants.iter())
+                    .map(|fs| fs.iter().map(|(o, t)| (u64::from(*o), t.clone())).collect())
+                    .collect(),
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// The layouts a kernel's parameters are read by.
+pub type Offsets<'a> = &'a mut dyn Layout;
 
 /// A check the kernel makes on the GPU: its kind, and its source.
 pub type Site = (TrapClass, Src, TextRange);
@@ -212,9 +244,10 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         if !sig.kernel || !sig.has_body {
             continue;
         }
-        // The parameters' layout does not matter here: only that they can be read.
-        let mut offsets = |t: &Ty| checking_offsets(items, t);
-        let Err((why, at)) = lower(db, program, k as u32, &mut offsets).and_then(|lowered| {
+        // The parameters' layout does not matter here, only that they can be read: a native
+        // target's.
+        let mut layouts = Layouts::new(items, Scalar::I64);
+        let Err((why, at)) = lower(db, program, k as u32, &mut layouts).and_then(|lowered| {
             validate(&lowered.module)
                 .map_err(|e| (format!("its WGSL does not validate: {e}"), None))
         }) else {
@@ -234,22 +267,6 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         );
     }
     out
-}
-
-/// Byte offsets of `t`'s fields, or an array's elements, one word each, and a `Buf`'s parts:
-/// enough for lowering to read them, in [`check`].
-fn checking_offsets(items: &ItemTree, t: &Ty) -> Option<Vec<u64>> {
-    let n = match t {
-        Ty::Buf(_) | Ty::Slice(_) | Ty::Str => return Some(vec![0, 8, 8]),
-        Ty::Array(_, n) => match **n {
-            Ty::Len(n) => usize::try_from(n).ok()?,
-            _ => return None,
-        },
-        Ty::Tuple(ts) => ts.len(),
-        Ty::Adt(a, ..) => items.adts.get(*a as usize)?.variants.first()?.fields.len(),
-        _ => return None,
-    };
-    Some((0..n as u64).map(|i| i * 8).collect())
 }
 
 /// Kernel `kernel` of `program` as naga's IR.
@@ -303,6 +320,7 @@ fn lower(
         types,
         bindings,
         memory: Memory::default(),
+        in_variant: false,
         fns: HashMap::new(),
         sited: HashSet::new(),
         results: HashMap::new(),
@@ -392,6 +410,9 @@ struct Lowering<'a> {
     bindings: Bindings,
     /// The CPU's memory the kernel reads.
     memory: Memory,
+    /// Whether what is being read of the parameters is in a variant of an enum, where there
+    /// is no memory to read.
+    in_variant: bool,
     /// Each function instance lowered so far.
     fns: HashMap<Instance, Handle<Function>>,
     /// The functions that report a check where they were called from, theirs or one of what

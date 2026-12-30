@@ -149,8 +149,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     fn memory_slots(&mut self, t: &Ty) -> Result<Vec<moddil_gpu::Slot>, String> {
         let (db, program) = (self.c.db, self.c.program);
         let layouts = &mut self.c.layouts;
-        let mut offsets = |t: &Ty| layouts.parts(t);
-        moddil_gpu::memory_slots(db, program, t, &mut offsets)
+        moddil_gpu::memory_slots(db, program, t, layouts)
     }
 
     /// A call of the `core` mod's `gpu` module, `op`, into `d` (`gpu.1`): a kernel's WGSL
@@ -169,8 +168,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::source` of other than a `#[kernel]` named as a value")?;
                 let layouts = &mut self.c.layouts;
-                let mut offsets = |t: &Ty| layouts.parts(t);
-                let text = moddil_gpu::wgsl(db, program, k, &mut offsets)?;
+                let text = moddil_gpu::wgsl(db, program, k, layouts)?;
                 let data = self.c.text_data(&text)?;
                 let gv = self.c.module.declare_data_in_func(data, self.b.func);
                 let ptr = self.ptr();
@@ -217,8 +215,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let word = u64::from(self.wb());
                 let (db, program) = (self.c.db, self.c.program);
                 let layouts = &mut self.c.layouts;
-                let mut offsets = |t: &Ty| layouts.parts(t);
-                let read = moddil_gpu::bytes_read(db, program, &targs[0], &mut offsets, size, word);
+                let read = moddil_gpu::bytes_read(db, program, &targs[0], layouts, size, word);
                 let text: String = read.iter().map(|r| char::from(u8::from(*r))).collect();
                 let data = self.c.text_data(&text)?;
                 let gv = self.c.module.declare_data_in_func(data, self.b.func);
@@ -307,8 +304,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::trap` of other than a `#[kernel]` named as a value")?;
                 let layouts = &mut self.c.layouts;
-                let mut offsets = |t: &Ty| layouts.parts(t);
-                let (_, sites) = moddil_gpu::wgsl_sites(db, program, k, &mut offsets)?;
+                let (_, sites) = moddil_gpu::wgsl_sites(db, program, k, layouts)?;
                 let site = self.value(&args[1])?;
                 let here = (self.file, self.span);
                 for (i, (class, src, range)) in sites.iter().enumerate() {

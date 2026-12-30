@@ -1,0 +1,90 @@
+// Run in a browser by `tests/web.rs`: a kernel reads the enums of its parameters on the GPU
+// (`gpu.kernel.2`), and those in the elements of their `Vec`s, as on the CPU.
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+/// How a row is shaded.
+#[derive(Copy, Clone)]
+enum Shape {
+    Flat,
+    Ramp(f32),
+    Step { at: int, low: f32, high: f32 },
+}
+
+/// Enums of the parameters, told apart by a tag (`Shape`, `Option<f32>`) and by a value
+/// their payload never is (`Option<bool>`, `Option<char>`), and in the elements of `Vec`s.
+struct Look {
+    lift: Option<f32>,
+    flag: Option<bool>,
+    letter: Option<char>,
+    shape: Shape,
+    shapes: Vec<Shape>,
+    lifts: Vec<Option<f32>>,
+}
+
+fn float(i: int) -> f32 {
+    i.to::<f32>() ?! "a small number"
+}
+
+/// A pixel a variant of each enum: those of the parameters, and of the `Vec`s' elements.
+#[kernel]
+fn enums(p: &Look, out: &mut Tile) {
+    let lift = p.lift.unwrap_or(0.5);
+    let flag = match p.flag {
+        Some(true)  => 0.25,
+        Some(false) => 0.125,
+        None        => 0.0,
+    };
+    let letter = match p.letter {
+        Some(c) => c.code(),
+        None    => 0,
+    };
+    let x = out.x;
+    out.each(|px, py| {
+        let shape = if py % 2 == 0 { p.shape } else { p.shapes[(x + px) % p.shapes.len()] };
+        let v = match shape {
+            Shape::Flat                   => 0.25,
+            Shape::Ramp(k)                => k * float(px),
+            Shape::Step { at, low, high } => if px < at { low } else { high },
+        };
+        let more = match p.lifts[px % p.lifts.len()] {
+            Some(l) => l,
+            None    => 0.0,
+        };
+        Rgba8::grey(v * lift + flag + more + float(letter % 7) / 64.0)
+    });
+}
+
+fn differ(a: &Image, b: &Image) -> int {
+    let mut n = 0;
+    for y in 0..a.height() {
+        for x in 0..a.width() {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// How many pixels of `enums` with `p` differ on the two sides, and the GPU's image's red.
+fn drawn(gpu: &GpuRoot, p: &Look) -> (int, int) with suspend {
+    let mut on_gpu = Image::new(24, 16);
+    let mut on_cpu = Image::new(24, 16);
+    with Gpu = gpu {
+        gpu::launch(enums, p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(enums, p, &mut on_cpu);
+    }
+    (differ(&on_gpu, &on_cpu), on_gpu.summary().0)
+}
+
+fn main(gpu: GpuRoot) {
+    let some = Look { lift: Some(0.75), flag: Some(false), letter: Some('k'), shape: Shape::Step { at: 3, low: 0.125, high: 0.5 }, shapes: [Shape::Flat, Shape::Ramp(0.0625), Shape::Step { at: 5, low: 0.0, high: 1.0 }], lifts: [None, Some(0.125), Some(0.0625)] };
+    let none = Look { lift: None, flag: None, letter: None, shape: Shape::Flat, shapes: [Shape::Ramp(0.03125)], lifts: [Some(0.25), None] };
+    let yes = Look { lift: Some(0.25), flag: Some(true), letter: Some('é'), shape: Shape::Ramp(0.125), shapes: [Shape::Flat], lifts: [None] };
+    let (a, b, c) = (drawn(&gpu, &some), drawn(&gpu, &none), drawn(&gpu, &yes));
+    log.info(fmt"enums: {a.0 + b.0 + c.0} pixels differ, {a.1} {b.1} {c.1}");
+    log.info(fmt"done");
+}

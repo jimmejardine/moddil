@@ -58,14 +58,16 @@ read (**gpu.memory.1**).
 
 **gpu.memory.1** A kernel reads the `Vec`s of its parameters: a `Vec` that is a field of them, or
 of a struct, a tuple or an array in them, whose elements are what the parameters themselves may
-hold but a `Vec` (numbers, `bool`, `char`, and structs, tuples and arrays of them). It reads the
+hold but a `Vec` (numbers, `bool`, `char`, and structs, tuples, enums and arrays of them). It reads the
 `Vec`'s length, its elements by index, and slices of it (`p.weights.as_slice()`, `&s[1..]`),
 which it gives to functions and is given by them, each checked as on the CPU: an index past the
 end traps its instance (**gpu.trap.1**), where the kernel indexes. It only reads them, its
 parameters being borrowed shared, and each launch reads a `Vec` as it is when the launch starts.
 A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns are read
 the same way, of the same elements, and text they borrow as its bytes (**gpu.text.1**). The
-parameters hold at most four of them in all (E0221).
+parameters hold at most four of them in all (E0221), and none in a variant of an enum
+(`Option<Vec<f32>>`, and so a `String`, whose bytes are in it or on the heap): which variant a
+value is is known only as the program runs (E0221).
 
 **gpu.memory.2** On a GPU each of those `Vec`s (and slices, texts and `Box`es: a slice is the
 part borrowed, a text its bytes, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in

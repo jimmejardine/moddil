@@ -317,7 +317,12 @@ type KernelPage = (&'static str, &'static str, fn(&str));
 
 /// The kernel tests' pages (`tests/<project>`, built as `<name>.mjs`), each with what its DOM
 /// must say once it has run.
-const KERNEL_PAGES: [KernelPage; 8] = [
+const KERNEL_PAGES: [KernelPage; 9] = [
+    (
+        "gpu-enums",
+        "enums",
+        a_kernel_reads_the_enums_of_its_parameters_on_webgpu_page,
+    ),
     (
         "gpu-borrows",
         "borrows",
@@ -669,6 +674,37 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu_page(dom: &str) {
     assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
     assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
     assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+}
+
+/// On WebGPU (SwiftShader's, in a headless Chrome), a kernel reads the enums of its
+/// parameters from their bytes as the CPU does (`gpu.kernel.2`): `tests/gpu-enums`' kernel
+/// with three values of them, each variant of enums told apart by a tag (`Option<f32>`, an
+/// enum of the program's) and by a value the payload never is (`Option<bool>`,
+/// `Option<char>`), in the parameters and in the elements of their `Vec`s, gives the
+/// simulator's images, pixel for pixel.
+#[test]
+fn a_kernel_reads_the_enums_of_its_parameters_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-enums", "enums", Adapter::Software);
+    a_kernel_reads_the_enums_of_its_parameters_on_webgpu_page(&dom);
+}
+
+/// What that test's page says, on whichever adapter ran it.
+fn a_kernel_reads_the_enums_of_its_parameters_on_webgpu_page(dom: &str) {
+    let said = "enums: 0 pixels differ, 44904 21120 36096";
+    assert!(dom.contains(said), "{dom}");
+    assert!(dom.contains("[info] done"), "{dom}");
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("no WebGPU adapter: the CPU simulator drew");
         return;

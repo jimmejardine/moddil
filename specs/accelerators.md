@@ -362,8 +362,8 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
       Moddil, as an `int`'s operations are, so the GPU gives what the CPU gives.
     - *Why read-only:* a kernel has no memory to make text in. So a `String`, `fmt` and
       what else allocates stay E0221, as does what needs Unicode's tables. A `String` of the parameters is refused
-      too: it is an enum (bytes inline, or on the heap), and enums in parameters are not
-      decoded yet;
+      too: it is an enum (bytes inline, or on the heap), and a memory in a variant of an
+      enum is not given to the GPU yet;
   - `dyn` in a kernel is refused, and stays so (E0221, with why): it is the kernel effect
     set's "always specialised to concrete types". A GPU has no function pointers, so a
     `dyn` call would be a switch over every impl the program links, and a kernel's code

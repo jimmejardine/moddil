@@ -1182,6 +1182,7 @@ dependencies = [
 name = "moddil-gpu"
 version = "0.0.0"
 dependencies = [
+ "moddil-layout",
  "moddil-mir",
  "moddil-sema",
  "moddil-syntax",

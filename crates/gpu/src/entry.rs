@@ -2,6 +2,7 @@
 //! which notes its pixel, reads the parameters from their words, and calls the kernel with them
 //! and its tile (for a kernel without `Tile::each`, only the first).
 
+use moddil_layout::Tag;
 use moddil_mir::Terminator;
 use moddil_sema::{Callee, Item, Num, Ty};
 use naga::{
@@ -230,6 +231,27 @@ impl Lowering<'_> {
                 let elems = vec![(**elem).clone(); offsets.len()];
                 vec![self.decode_parts(w, &t, &elems, &offsets, from, at)?]
             }
+            // An enum: which variant it is, then every variant's fields, read where they are
+            // (those of the variants it is not are bytes nothing looks at).
+            Ty::Adt(..) if self.types.variants(&t).is_some() => {
+                let (tag, variants) =
+                    (self.offsets.variants(&t)).ok_or_else(|| format!("the layout of `{t}`"))?;
+                let mut components = vec![self.decode_tag(w, &tag, variants.len(), from, at)?];
+                let outer = std::mem::replace(&mut self.in_variant, true);
+                for (offset, field) in variants.iter().flatten() {
+                    components.extend(self.decode(w, field, from, at + offset)?);
+                }
+                self.in_variant = outer;
+                let ty = (self.types.ty(&t)?).ok_or_else(|| format!("a `{t}` with no value"))?;
+                vec![w.emit(Expression::Compose { ty, components })]
+            }
+            // The program gives a memory's bytes from where the parameters say it is, which
+            // a variant the value is not does not say.
+            Ty::Buf(_) | Ty::Slice(_) | Ty::Str if self.in_variant => {
+                return Err(format!(
+                    "a `{t}` in a variant of an enum, in a kernel's parameters"
+                ));
+            }
             Ty::Buf(_) | Ty::Slice(_) | Ty::Str if from.from.is_none() => {
                 vec![self.memory_value(w)?]
             }
@@ -252,6 +274,68 @@ impl Lowering<'_> {
             }
             t => return Err(format!("a `{t}` in a kernel's parameters")),
         })
+    }
+
+    /// Which variant the enum at byte `at` of `from`'s is, told apart by `tag`: its index, an
+    /// `i32`, as a kernel keeps it. It has `variants` variants.
+    fn decode_tag(
+        &mut self,
+        w: &mut Writer,
+        tag: &Tag,
+        variants: usize,
+        from: Bytes,
+        at: u64,
+    ) -> Result<Handle<Expression>, String> {
+        // The integer at an offset: its low 32 bits, and the rest of one of 64.
+        let mut read = |w: &mut Writer, offset: u32, ty: moddil_layout::Scalar| {
+            let at = at + u64::from(offset);
+            match ty.bytes() {
+                1 => Ok((self.decode_small(w, &Ty::Num(Num::U8), from, at), None)),
+                2 => Ok((self.decode_small(w, &Ty::Num(Num::U16), from, at), None)),
+                4 => Ok((from.word(w, at), None)),
+                8 => Ok((from.word(w, at), Some(from.word(w, at + 4)))),
+                n => Err(format!("an enum told apart by {n} bytes")),
+            }
+        };
+        let index = match tag {
+            Tag::None => w.lit(Literal::U32(0)),
+            Tag::Direct { offset, ty } => read(w, *offset, *ty)?.0,
+            // The variant with a payload, unless the niche holds one of the values the
+            // payload never is: the others, in order.
+            Tag::Niche { dataful, niche } => {
+                let (low, high) = read(w, niche.offset, niche.ty)?;
+                let (first, rest) = (niche.first as u32, (niche.first >> 32) as u32);
+                let others = variants.saturating_sub(1) as u32;
+                if high.is_some() && u64::from(first) + u64::from(others) > 1 << 32 {
+                    return Err("an enum whose niche is past a word's end".to_string());
+                }
+                let first = w.lit(Literal::U32(first));
+                let k = w.bin(BinaryOperator::Subtract, low, first);
+                let others = w.lit(Literal::U32(others));
+                let mut other = w.bin(BinaryOperator::Less, k, others);
+                if let Some(high) = high {
+                    let rest = w.lit(Literal::U32(rest));
+                    let same = w.bin(BinaryOperator::Equal, high, rest);
+                    other = w.bin(BinaryOperator::LogicalAnd, other, same);
+                }
+                // The `k`th other variant is variant `k`, or the next from the payload's on.
+                let payload = w.lit(Literal::U32(*dataful));
+                let one = w.lit(Literal::U32(1));
+                let next = w.bin(BinaryOperator::Add, k, one);
+                let after = w.bin(BinaryOperator::GreaterEqual, k, payload);
+                let variant = w.emit(Expression::Select {
+                    condition: after,
+                    accept: next,
+                    reject: k,
+                });
+                w.emit(Expression::Select {
+                    condition: other,
+                    accept: variant,
+                    reject: payload,
+                })
+            }
+        };
+        Ok(w.bits_as(index, ScalarKind::Sint))
     }
 
     /// The `bool` or the number of one or two bytes, of type `t`, at byte `at` of `from`'s: a
@@ -284,7 +368,9 @@ impl Lowering<'_> {
 
     /// The byte offsets of the parts of a value of type `t`, in Moddil's own layout.
     pub(crate) fn layout(&mut self, t: &Ty) -> Result<Vec<u64>, String> {
-        (self.offsets)(t).ok_or_else(|| format!("the layout of `{t}`"))
+        self.offsets
+            .parts(t)
+            .ok_or_else(|| format!("the layout of `{t}`"))
     }
 
     /// The value of type `t` at byte `at` of `from`'s, from its parts: each a value of its type

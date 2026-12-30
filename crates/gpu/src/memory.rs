@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
+use moddil_layout::Tag;
 use moddil_sema::{Num, Ty};
 use naga::{
     BinaryOperator, Expression, Function, GlobalVariable, Handle, Literal, MathFunction, Scalar,
@@ -78,8 +79,11 @@ pub(crate) fn find(
     found: &mut Vec<(Slot, Ty)>,
 ) -> Result<(), String> {
     let t = types.plain(t);
-    let layout =
-        |offsets: Offsets<'_>, t: &Ty| offsets(t).ok_or_else(|| format!("the layout of `{t}`"));
+    let layout = |offsets: Offsets<'_>, t: &Ty| {
+        offsets
+            .parts(t)
+            .ok_or_else(|| format!("the layout of `{t}`"))
+    };
     match &t {
         Ty::Buf(_) | Ty::Slice(_) | Ty::Str => {
             let byte = Ty::Num(Num::U8);
@@ -138,18 +142,34 @@ pub(crate) fn mark_read(
         Ty::Num(Num::I16 | Num::U16) => mark(at, 2),
         Ty::Num(Num::I8 | Num::U8) | Ty::Bool => mark(at, 1),
         Ty::Buf(_) | Ty::Slice(_) | Ty::Str => {
-            if let Some(&[_, length, _]) = offsets(&t).as_deref() {
+            if let Some(&[_, length, _]) = offsets.parts(&t).as_deref() {
                 mark(at + length, word);
             }
         }
         Ty::Array(elem, _) => {
-            for offset in offsets(&t).unwrap_or_default() {
+            for offset in offsets.parts(&t).unwrap_or_default() {
                 mark_read(types, offsets, elem, at + offset, word, read);
+            }
+        }
+        // An enum: what tells its variants apart, and every variant's fields.
+        Ty::Adt(..) if types.variants(&t).is_some() => {
+            let Some((tag, variants)) = offsets.variants(&t) else {
+                return;
+            };
+            match tag {
+                Tag::None => {}
+                Tag::Direct { offset, ty } => mark(at + u64::from(offset), u64::from(ty.bytes())),
+                Tag::Niche { niche, .. } => {
+                    mark(at + u64::from(niche.offset), u64::from(niche.ty.bytes()));
+                }
+            }
+            for (offset, field) in variants.iter().flatten() {
+                mark_read(types, offsets, field, at + offset, word, read);
             }
         }
         Ty::Adt(..) | Ty::Tuple(_) => {
             if let Some(fields) = types.fields(&t) {
-                let places = offsets(&t).unwrap_or_default();
+                let places = offsets.parts(&t).unwrap_or_default();
                 for (field, offset) in fields.iter().zip(places) {
                     mark_read(types, offsets, field, at + offset, word, read);
                 }

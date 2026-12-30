@@ -55,8 +55,7 @@ fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
         .position(|f| f.kernel && f.name == name)
         .unwrap_or_else(|| panic!("the kernel `{name}`")) as u32;
     let mut layouts = Layouts::new(items, NATIVE_WORD);
-    let mut offsets = |t: &Ty| layouts.parts(t);
-    let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut offsets)
+    let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));
     let own = sites.iter().filter(|(_, src, _)| src.is_file()).count();
     (text, sites.len(), own)
@@ -76,10 +75,9 @@ fn memory_of(root: &Path, name: &str) -> (Vec<moddil_gpu::Slot>, Vec<bool>) {
     };
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let size = u64::from(layouts.of(params).expect("a layout").size);
-    let mut offsets = |t: &Ty| layouts.parts(t);
-    let slots = moddil_gpu::memory_slots(&db, program, params, &mut offsets)
+    let slots = moddil_gpu::memory_slots(&db, program, params, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));
-    let read = moddil_gpu::bytes_read(&db, program, params, &mut offsets, size, 8);
+    let read = moddil_gpu::bytes_read(&db, program, params, &mut layouts, size, 8);
     (slots, read)
 }
 
@@ -398,8 +396,7 @@ fn a_function_a_kernel_calls_fails_to_its_caller() {
         .position(|f| f.kernel && f.name == "requires_even")
         .expect("the kernel") as u32;
     let mut layouts = Layouts::new(items, NATIVE_WORD);
-    let mut offsets = |t: &Ty| layouts.parts(t);
-    let (_, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut offsets)
+    let (_, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));
     let broken: Vec<_> = (sites.iter())
         .filter(|(class, ..)| *class == moddil_mir::TrapClass::Precondition)

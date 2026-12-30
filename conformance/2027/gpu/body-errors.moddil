@@ -151,3 +151,17 @@ fn holds_a_dyn(p: &Boxed, out: &mut Tile) {  //~ E0221
 fn too_big(p: &int, out: &mut core::gpu::Tile<core::gpu::Rgba8, 32, 16>) {  //~ E0221
     out.x = *p;
 }
+
+// A memory in a variant of an enum is not a kernel's: where it is is known only as the
+// program runs (`gpu.memory.1`).
+struct Maybe {
+    weights: Option<Vec<f32>>,
+}
+
+#[kernel]
+fn reads_a_vec_in_an_enum(p: &Maybe, out: &mut Tile) {  //~ E0221
+    out.x = match &p.weights {
+        Some(w) => w.len(),
+        None    => 0,
+    };
+}
