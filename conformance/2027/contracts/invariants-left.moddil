@@ -24,10 +24,10 @@ trait Make {
 }
 
 impl Make for Span {
-    fn make(n: int) -> Span {  //~ trap
+    fn make(n: int) -> Span {
         let mut s = Span { lo: 0, hi: 1 };
         s.lo = n;
-        s
+        s  //~ trap
     }
 }
 
@@ -74,14 +74,72 @@ impl Span {
     }
 
     // It takes the struct and gives it back, changed.
-    fn with_lo(mut self, lo: int) -> Span {  //~ trap
+    fn with_lo(mut self, lo: int) -> Span {
         self.lo = lo;
-        self
+        self  //~ trap
     }
 
-    fn both(mut self, lo: int) -> (int, Span) {  //~ trap
+    fn both(mut self, lo: int) -> (int, Span) {
         self.lo = lo;
-        (lo, self)
+        (lo, self)  //~ trap
+    }
+}
+
+struct Bag {
+    spans: Vec<Span>,
+}
+
+fn low(s: &Span) -> int {
+    s.lo
+}
+
+// Its own code hands a struct on with its invariants holding, wherever to.
+impl Span {
+    fn maybe(n: int) -> Option<Span> {
+        let mut s = Span { lo: 0, hi: 1 };
+        s.lo = n;
+        Some(s)  //~ trap
+    }
+
+    fn stored(n: int, bag: &mut Bag) {
+        let mut s = Span { lo: 0, hi: 1 };
+        s.lo = n;
+        bag.spans.push(s);  //~ trap
+    }
+
+    fn refused(n: int) -> int with fail(Span) {
+        let mut s = Span { lo: 0, hi: 1 };
+        s.lo = n;
+        fail(s);  //~ trap
+    }
+
+    // A function that is not its own takes one it is lent to hold them.
+    fn shown(&mut self, n: int) -> int {
+        self.lo = n;
+        let found = low(self);  //~ trap
+        self.lo = 0;
+        found
+    }
+
+    fn told(&mut self, n: int, f: impl Fn(&Span) -> int) -> int {
+        self.lo = n;
+        let found = f(self);  //~ trap
+        self.lo = 0;
+        found
+    }
+
+    fn captured(n: int) -> int {
+        let mut s = Span { lo: 0, hi: 1 };
+        s.lo = n;
+        let f = || s;  //~ trap
+        f().lo
+    }
+
+    // Changed in place and mended before it is handed on: nothing is asked in between.
+    fn moved(mut self) -> Span {
+        self.lo = 99;
+        self.hi = 100;
+        self
     }
 }
 
@@ -250,4 +308,49 @@ test "an element of a field, lent" {
     r.cells[0]  // => 9
     ;
     fill(&mut r.cells[0], 0) ?! "it is not refused";  //~ trap
+}
+
+test "one it gives in an `Option`" {
+    let s = Span::maybe(0) ?! "it is one";
+    s.len()  // => 1
+    ;
+    let t = Span::maybe(99);
+}
+
+test "one it puts in a collection" {
+    let mut bag = Bag { spans: [] };
+    Span::stored(0, &mut bag);
+    bag.spans.len()  // => 1
+    ;
+    Span::stored(99, &mut bag);
+}
+
+test "one it fails with" {
+    let r = try { Span::refused(99)? } catch {
+        _ => 0,
+    };
+}
+
+test "one it lends to a function that is not its own" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.shown(2)  // => 2
+    ;
+    s.shown(99);
+}
+
+test "one it lends to a closure it was given" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.told(2, |x| x.len())  // => 1
+    ;
+    s.told(99, |x| x.len());
+}
+
+test "one a closure takes" {
+    Span::captured(1)  // => 1
+    ;
+    Span::captured(99);
+}
+
+test "one changed in place and mended" {
+    Span { lo: 0, hi: 1 }.moved().len()  // => 1
 }

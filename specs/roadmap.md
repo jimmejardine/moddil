@@ -562,26 +562,6 @@ needs one yet: build it when one does.
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
 
-**P144. A struct's invariant that is left broken, what is left** (`crates/sema`, `crates/mir`;
-M; [`correctness.md`](correctness.md); `contract.invariant.1`, `contract.invariant.2`). A
-struct with an `invariant` is asked it where a literal makes one, where a field or a part of
-one is written or lent to a call, and where a function of its own impls is left, of what it
-was lent by `&mut` and of what it returns, however the call or the function is left; a
-borrow of a field that could outlive the check is E0322. A value its invariant does not hold
-of is still left by its own code, which is trusted while it runs:
-- a struct it returns inside another value than a tuple (`Option<Self>`, `Result<Self, E>`, a
-  `Vec`, a field of another struct), or fails with;
-- a local or a `self` taken by value that it changes and hands on: moved into a call, a
-  collection or a closure, or sent on a channel (a derived `clone` makes its copy with a
-  literal, and is checked);
-- a `&mut` view a trait's method of it gives in generic code or through `dyn`, as P135 has for
-  a refinement (`fn get<T: Slot>(x: &mut T) -> &mut int`). A method of its own impls that
-  returns a `&mut` borrow of a field is refused today only by its own check of `*self` where
-  it returns (E0305, reported at the struct): it should be an error that says so.
-A function that returns a literal checks it twice, at the literal and at its return. Until
-these are closed, the checks pass may not take a struct's invariant as a fact by a place's
-type, as it may not a refinement's predicate (P135).
-
 **P145. Standard output and input** (`mods/runtime`, `crates/os`, `crates/rt`, `crates/mir`,
 `crates/interp`, `crates/wasm`; each M; [`lifecycle.md`](lifecycle.md)). `Stdio` hands out
 standard error alone (`Stdio::err`, `Stderr`, `eprintln`), so a program writes even its output
@@ -607,7 +587,9 @@ on instance MIR removes the checks a function's own conditions prove, small trac
 the prelude are put into their callers first, `moddil perf checks` lists the checks left and
 why, and `ci.py verify` runs the suite with the proven checks kept. What it does not do:
 - a refinement's predicate as a fact by a place's type (a parameter, a call's result, a field,
-  an element): a refined place can hold a value its predicate does not hold of (P135). Nor from
+  an element): a refined place can hold a value its predicate does not hold of (P135). Nor a
+  struct's invariant, which does hold of a struct outside the functions of its impls
+  (`contract.invariant.1`, `contract.invariant.2`). Nor from
   a predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a division, from
   a base wider than 64 bits, or in generic code after `refine.base.2`'s check. A small body put
   into its caller loses its marks. Marks taken out leave empty blocks and unused temporaries

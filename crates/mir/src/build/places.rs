@@ -471,6 +471,7 @@ impl Builder<'_> {
     }
 
     pub(super) fn use_place(&mut self, place: Place, ty: &Ty) -> Operand {
+        self.handed_on(&place, ty);
         // A value of an `impl Trait` result whose bounds do not say `Copy` is moved, whatever
         // its hidden type (`type.impl.ret.1`).
         if self.opaque_move(&place) {

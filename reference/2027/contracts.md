@@ -31,10 +31,8 @@ fields: each a `bool` in which the fields are named as they are, borrowed (`inva
 and pure as a contract is (**contract.2**; E1102).
 They are checked, in order, after a struct literal makes one (wherever it is written), and when a
 function of its impls is left, of each struct of that type it was lent by `&mut` (`self`, for a
-method taking `&mut self`, and any other such parameter: `Span::set(&mut s, 5)`) and of the one
-it returns, itself or in a tuple (`fn with_lo(mut self, lo: int) -> Span`, a trait's
-`fn make(n: int) -> Self`); one that is `false`
-traps, `invariant broken`, at the literal or at the function's name. Outside the functions of the
+method taking `&mut self`, and any other such parameter: `Span::set(&mut s, 5)`); one that is
+`false` traps, `invariant broken`, at the literal or at the function's name. Outside the functions of the
 struct's impls, a field changed in place checks them too, at the change: assigned (`p.lo = 5`,
 `p.lo += 1`), a part of it written (`p.items[0] = 5`), or it or a part of it lent by `&mut` to a
 call (`grow(&mut p.items)`, `p.items.push(x)`, `set(&mut p.items[0], 5)`), checked when
@@ -42,7 +40,12 @@ the call returns. Each struct the field is reached through by the fields written
 innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
 (`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
 checked when the call it was lent to returns. A function of the struct's own impls may break them
-while it runs: they are checked when it is left.
+while it runs: they are checked when it is left. It breaks them in place only: where it moves
+or copies a struct of that type whole, the struct is checked there first, so one it returns
+(itself, or in a tuple, an `Option` or any other value), fails with, or gives to a call, a
+collection or a closure holds them; and so is one it lends, by `&` or `&mut`, to a function
+that is not of the struct's impls, which takes it to hold them (`log(self)`), checked before
+the call.
 
 What a function of its impls was lent, and what a call was lent a field of, is checked however
 the function or the call is left, as a refined value is (**refine.base.3**): where it returns,
@@ -63,7 +66,14 @@ value (**refine.base.3**):
 - a call lent a field, or a function of the struct's impls lent the struct, gives back nothing
   that may borrow it still (`p.items.iter_mut()`, `p.items.as_mut_slice()`, a method of its own
   that returns `&mut int`), and is given nothing a `&mut` borrow can be kept in (a closure that
-  captured a `&mut Vec<&mut int>`).
+  captured a `&mut Vec<&mut int>`). The same holds of a call that may run a function of its
+  impls unseen and is given such a thing: one given the struct for a type parameter with a
+  bound (`run(&mut p, keep)`, `fn run<T: Each>(x: &mut T, …)`), and a method called on a `dyn`
+  value of a trait that a struct with invariants has an impl of.
+
+And no function of its impls gives back a `&mut` borrow of a struct of that type it was lent
+(`fn lo_mut(&mut self) -> &mut int`, or a view that holds one; E0322, at its result type): it
+gives a value back, or takes a closure that changes the field.
 
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
 entry to and return from each impl's method, as its own are, and its own after them on entry. They

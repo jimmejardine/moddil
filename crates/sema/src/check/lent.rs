@@ -71,6 +71,7 @@ pub(super) fn check(
             ));
         }
     }
+    cx.own_result(owner);
     let mut bound = HashSet::new();
     for (p, x) in body.pats.iter() {
         let PatKind::Adt { fields, .. } = &x.kind else {
@@ -155,6 +156,9 @@ impl Lent<'_, '_> {
             None => given.extend(args.iter().enumerate().map(|(i, &a)| (a, i + own))),
         }
         let mut lent = None;
+        // A struct with invariants lent to code that may be its own, by a type parameter or
+        // a `dyn` value: that code gives no borrow of a field back, but may hand one on.
+        let mut soft = None;
         // Whether something it is given could keep the borrow: `keeps`, whatever the
         // function is, or `moved`, unless it can only move what it was given there.
         let mut keeps = false;
@@ -190,13 +194,19 @@ impl Lent<'_, '_> {
                         }
                     });
                     (target.and_then(|t| self.as_base(callee, 0, &t)))
-                        .or_else(|| matches!(place, Ty::Refined(..)).then_some(place))
+                        .or_else(|| matches!(place, Ty::Refined(..)).then_some(place.clone()))
                         .or_else(|| self.inside(r))
                 } else {
                     self.as_base(callee, 0, &place).or_else(|| self.inside(r))
                 };
                 receiver_lent = found.is_some();
                 as_borrows &= !receiver_lent || matches!(declared(0), Some(Ty::Ref(true, _)));
+                if found.is_none()
+                    && let Some(of) = self.maybe_own(callee, 0, &place)
+                {
+                    soft = soft.or(Some(of));
+                    receiver_lent = true;
+                }
                 lent = lent.or(found);
             }
             // A receiver that is not what is lent may be where the borrow is kept
@@ -242,7 +252,14 @@ impl Lent<'_, '_> {
                     }
                 },
             };
-            match self.as_base(callee, k, &place).or(inside) {
+            let found = self.as_base(callee, k, &place).or(inside);
+            if found.is_none()
+                && let Some(of) = self.maybe_own(callee, k, &place)
+            {
+                soft = soft.or(Some(of));
+                continue;
+            }
+            match found {
                 Some(of) => {
                     as_borrows &= matches!(declared(k), Some(Ty::Ref(true, _)));
                     lent = lent.or(Some(of));
@@ -258,7 +275,23 @@ impl Lent<'_, '_> {
                 None => {}
             }
         }
-        let Some(of) = lent else { return };
+        let Some(of) = lent else {
+            if let Some(of) = soft
+                && keeps
+            {
+                self.found.push(Diagnostic::error(
+                    Code::E0322,
+                    self.body.exprs[e].range,
+                    format!(
+                        "this call lends a `{of}` to code that may be the `{of}`'s own, and \
+                         is given something a `&mut` borrow can be kept in, which may keep a \
+                         borrow of a field: the `{of}`'s invariants are checked when its own \
+                         function returns, and it could be changed after that"
+                    ),
+                ));
+            }
+            return;
+        };
         let result = self.out.expr(e);
         // A function that is lent the borrow as a borrow puts it nowhere it can only move
         // values to and from: a `&mut T` is no `T`.
@@ -292,6 +325,43 @@ impl Lent<'_, '_> {
         ));
     }
 
+    /// Reports the body's function if it is one of the impls of a struct with invariants
+    /// that gives back a `&mut` borrow of a struct it was lent: the borrow would outlive the
+    /// check made where the function returns.
+    fn own_result(&mut self, owner: crate::Item) {
+        let (crate::Item::Fn(f), Some(own)) = (owner, self.own) else {
+            return;
+        };
+        let sig = &self.items.fns[f as usize];
+        if !(sig.ret_lends || self.items.holds_mut_borrow(&sig.ret)) {
+            return;
+        }
+        let from = sig
+            .ret_from
+            .iter()
+            .find_map(|&k| match &sig.params.get(k as usize)?.ty {
+                Ty::Ref(true, t) if t.adt() == Some(own) => Some((**t).clone()),
+                _ => None,
+            });
+        let Some(of) = from else { return };
+        // Its invariants, asked as of any struct that is not the body's own.
+        self.own = None;
+        let has = self.guarded(&of);
+        self.own = Some(own);
+        if has {
+            self.found.push(Diagnostic::error(
+                Code::E0322,
+                sig.ret_range.unwrap_or(sig.name_range),
+                format!(
+                    "this function of `{of}`'s impls gives back a `&mut` borrow of the \
+                     `{of}` it was lent, which could change it after its invariants are \
+                     checked, where the function returns. Give back a value, or take a \
+                     closure that changes it"
+                ),
+            ));
+        }
+    }
+
     /// Whether `ty` is a struct with invariants whose own impl the body is not in: one that
     /// is checked where code like this changes it (`contract.invariant.1`).
     fn guarded(&mut self, ty: &Ty) -> bool {
@@ -303,6 +373,38 @@ impl Lent<'_, '_> {
             return false;
         };
         matches!(self.solver.implements(ty, &tr), crate::Answer::Yes(_))
+    }
+
+    /// The struct with invariants that a call of `callee`, given a `&mut` borrow of a `place`
+    /// for parameter `k`, may run a function of the impls of: `place` is one and the
+    /// parameter's type is a type parameter with a bound, whose trait's functions are the
+    /// struct's own; or `place` is a `dyn` value of a trait that such a struct, not the
+    /// body's own, has an impl of.
+    fn maybe_own(&mut self, callee: &Callee, k: usize, place: &Ty) -> Option<Ty> {
+        if let Ty::Dyn(tr, _) = place {
+            let items = self.items;
+            let of = (items.impls.iter())
+                .filter(|i| i.trait_ref.as_ref().is_some_and(|t| t.trait_ == tr.trait_))
+                .map(|i| i.self_ty.clone())
+                .find(|t| self.guarded(t));
+            return of;
+        }
+        if !self.guarded(place) {
+            return None;
+        }
+        let sig = &self.items.fns[callee.func() as usize];
+        let param = match &sig.params.get(k)?.ty {
+            Ty::Ref(true, t) => (**t).clone(),
+            t => t.clone(),
+        };
+        let Ty::Param(..) = param else { return None };
+        let outer = match sig.container {
+            Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
+            _ => &[],
+        };
+        (sig.generics.preds.iter().chain(outer))
+            .any(|p| p.ty == param)
+            .then(|| place.clone())
     }
 
     /// The bindings in pattern `p` that bind a `&mut` borrow of what they match.

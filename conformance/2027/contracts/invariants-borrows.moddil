@@ -17,7 +17,7 @@ struct Pair {
 }
 
 impl Span {
-    fn lo_mut(&mut self) -> &mut int {
+    fn lo_mut(&mut self) -> &mut int {  //~ E0322
         &mut self.lo
     }
 
@@ -43,7 +43,7 @@ trait Slot {
 }
 
 impl Slot for Span {
-    fn slot(&mut self) -> &mut int {
+    fn slot(&mut self) -> &mut int {  //~ E0322
         &mut self.hi
     }
 }
@@ -110,6 +110,65 @@ fn given_by_a_trait(v: &mut Span) {
 fn closure_kept(v: &mut Span) {
     let mut seen: Vec<&mut int> = [];
     v.each(|r| seen.push(r));  //~ E0322
+}
+
+trait Each {
+    fn every(&mut self, f: impl FnMut(&mut int));
+}
+
+impl Each for Span {
+    fn every(&mut self, f: impl FnMut(&mut int)) {
+        f(&mut self.lo);
+    }
+}
+
+fn run<T: Each>(x: &mut T, f: impl FnMut(&mut int)) {
+    x.every(f);
+}
+
+fn pass<T>(x: &mut T) -> &mut T {
+    x
+}
+
+// Code that may be its own, by a type parameter's bound, given something to keep a borrow in.
+fn kept_by_a_bound(v: &mut Span) {
+    let mut seen: Vec<&mut int> = [];
+    run(v, |r| seen.push(r));  //~ E0322
+}
+
+fn kept_by_a_trait(v: &mut Span) {
+    let mut seen: Vec<&mut int> = [];
+    v.every(|r| seen.push(r));  //~ E0322
+}
+
+trait Poke {
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int));
+    fn touch(&mut self);
+}
+
+impl Poke for Span {
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int)) {
+        (*f)(&mut self.lo);
+    }
+
+    fn touch(&mut self) {
+        self.hi += 1;
+    }
+}
+
+// And through `dyn`, of a trait a struct with invariants has an impl of.
+fn kept_through_dyn(d: &mut dyn Poke) {
+    let mut seen: Vec<&mut int> = [];
+    let mut keep = |r: &mut int| seen.push(r);
+    d.poke(&mut keep);  //~ E0322
+    d.touch();
+}
+
+// What a type parameter with a bound is given, and what one with none gives back, is fine.
+fn through_a_bound(v: &mut Span) -> int {
+    run(v, |r| *r += 1);
+    let w = pass(v);
+    w.lo
 }
 
 // What keeps nothing: a field lent to a call, a closure that changes what it is given, a

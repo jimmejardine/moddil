@@ -1882,6 +1882,13 @@ impl ItemTree {
         ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
     }
 
+    /// Whether a value of type `ty` holds a `&mut` borrow, itself or in what it holds by
+    /// value.
+    pub fn holds_mut_borrow(&self, ty: &Ty) -> bool {
+        let hit = |t: &Ty| matches!(t, Ty::Ref(true, _));
+        ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+    }
+
     /// Whether a function whose declared parameter or result type is `ty` can put no `&mut`
     /// borrow in a value of it: nothing in it is a `&mut` borrow, a closure or a type not
     /// known to the function, but its type parameters that `open` says nothing is asked of,

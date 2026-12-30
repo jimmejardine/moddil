@@ -2092,6 +2092,7 @@ impl Builder<'_> {
         let name = fn_name(self.items, callee.func());
         let dest_taint = dest.clone();
         let mut args = args;
+        self.lent_whole(&callee, &args, range);
         let inherited = self.inherited(&callee, &mut args);
         let mut lent = self.lent_as_base(&callee, &mut args);
         let placing = std::mem::take(&mut self.placing);
