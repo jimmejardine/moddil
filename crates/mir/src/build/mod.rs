@@ -743,6 +743,7 @@ impl Builder<'_> {
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::TracerPop => self.pop_prelude("__tracer_pop"),
+                ScopeItem::MeterPop => self.pop_prelude("__meter_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
         }
@@ -1214,6 +1215,7 @@ impl Builder<'_> {
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
                 ScopeItem::TracerPop => self.pop_prelude("__tracer_pop"),
+                ScopeItem::MeterPop => self.pop_prelude("__meter_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
             self.scopes.end_base();

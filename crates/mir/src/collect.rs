@@ -716,6 +716,12 @@ impl Collector<'_, '_> {
     fn task(&mut self, ty: &Ty) {
         let Ty::Closure(c) = ty else { return };
         self.shim(Shim::Task(ty.clone()));
+        // A spawned task (its closure takes nothing; a scope's body takes the scope) tells a
+        // tracer of its beginning and its end (`obs.span.5`).
+        if c.params.is_empty() {
+            self.helper(Helper::TaskBegin);
+            self.helper(Helper::TaskEnd);
+        }
         let body = Instance::closure(c);
         self.instance(&body);
         if let Some(body) = self.mono.code(&Code::Item(body)) {

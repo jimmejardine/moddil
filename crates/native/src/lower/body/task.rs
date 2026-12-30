@@ -339,11 +339,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// to `d`.
     fn alloc_op(&mut self, op: AllocOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
         match op {
-            AllocOp::Push | AllocOp::LoggerPush | AllocOp::TracerPush => {
+            AllocOp::Push | AllocOp::LoggerPush | AllocOp::TracerPush | AllocOp::MeterPush => {
                 let f = match op {
                     AllocOp::Push => RtFn::AllocPush,
                     AllocOp::LoggerPush => RtFn::LoggerPush,
-                    _ => RtFn::TracerPush,
+                    AllocOp::TracerPush => RtFn::TracerPush,
+                    _ => RtFn::MeterPush,
                 };
                 let [data, vt] = self.dyn_words(&args[0])?;
                 self.rt_call(f, &[data, vt]);
@@ -360,6 +361,24 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             AllocOp::TracerPop => {
                 self.rt_call(RtFn::TracerPop, &[]);
+            }
+            AllocOp::MeterPop => {
+                self.rt_call(RtFn::MeterPop, &[]);
+            }
+            // The trace the task is in (`obs.trace.1`).
+            AllocOp::TraceSet => {
+                let high = self.value(&args[0])?;
+                let low = self.value(&args[1])?;
+                self.rt_call(RtFn::TraceSet, &[high, low]);
+            }
+            AllocOp::TracePart => {
+                let which = self.value(&args[0])?;
+                let v = self.rt_call(RtFn::TracePart, &[which]).expect("a half");
+                self.write(d, Val::Scalar(v))?;
+            }
+            AllocOp::TraceFresh => {
+                let v = self.rt_call(RtFn::TraceFresh, &[]).expect("a half");
+                self.write(d, Val::Scalar(v))?;
             }
             // The spans the task is in (`obs.span.1`).
             AllocOp::SpanPush => {
@@ -378,11 +397,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let id = self.rt_call(RtFn::SpanTop, &[]).expect("a span's number");
                 self.write(d, Val::Scalar(id))?;
             }
-            AllocOp::Top | AllocOp::LoggerTop | AllocOp::TracerTop => {
+            AllocOp::Top | AllocOp::LoggerTop | AllocOp::TracerTop | AllocOp::MeterTop => {
                 let f = match op {
                     AllocOp::Top => RtFn::AllocTop,
                     AllocOp::LoggerTop => RtFn::LoggerTop,
-                    _ => RtFn::TracerTop,
+                    AllocOp::TracerTop => RtFn::TracerTop,
+                    _ => RtFn::MeterTop,
                 };
                 let a = self.addr_of(d)?;
                 self.rt_call(f, &[a]);

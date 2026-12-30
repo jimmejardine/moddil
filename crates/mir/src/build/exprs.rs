@@ -1360,6 +1360,19 @@ impl Builder<'_> {
                 self.scopes.push(ScopeItem::TracerPop);
                 self.cfg.node = self.scopes.node();
             }
+            // A meter, given the measurements made in the block (`obs.metric.2`).
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Meter))
+            {
+                let unit = self.temp(Ty::Unit);
+                let callee = Callee::Fn {
+                    func: self.prelude_fn("__meter_push"),
+                    args: Vec::new(),
+                };
+                let t = Operand::Copy(Place::local(installed));
+                self.call_into(None, callee, Place::local(unit), vec![t], h.range);
+                self.scopes.push(ScopeItem::MeterPop);
+                self.cfg.node = self.scopes.node();
+            }
             self.installed.insert((e, k), Place::local(installed));
         }
         // What the block allocates is a view of its allocator (`alloc.view.1`).

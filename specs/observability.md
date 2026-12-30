@@ -41,7 +41,7 @@ Where they run:
 
 ```
 log.info(fmt"order {order.id} filled {qty} @ {price}")
-metric.count("orders.filled", 1, venue: order.venue)
+metric.count("orders.filled", 1, fields: [("venue", Field::Text(order.venue))])
 ```
 
 - **Events have stable names:** the module path plus an optional `name:`, with typed
@@ -64,18 +64,25 @@ metric.count("orders.filled", 1, venue: order.venue)
   any block passed to a function is ([`closures.md`](closures.md): there are no trailing
   lambdas).
 - **Span fields carry request-scoped data** such as a request ID:
-  `span_with("request", &[("id", fmt"{rid}")], || { … })`. Every log line and trace inside
+  `span_with("request", &[("id", Field::Int(rid))], || { … })`. Every log line and trace inside
   carries the span, and it never appears in a signature
   ([`effects-and-capabilities.md`: Context data](effects-and-capabilities.md#context-data)).
 - **Built so far**: a span's parent is the span its task is in, or the one the task was started
-  in, so user spans follow the task tree; a `Tracer` handler is told of each span's beginning and
-  end (`mods/trace`); a logger is told the span of each event; a trap's report names the spans
-  it happened in. A scope or a task is not yet a span a tracer is told of by itself.
+  in; a `Tracer` handler is told of each span's beginning and end, a scope's and a spawned
+  task's among them (`mods/trace`); a logger is told the span of each event; a trap's report
+  names the spans it happened in. Fields are typed values (`Field`), which a log event and a
+  measurement carry too, given as the argument named `fields`: any name as an argument of its
+  own (`span("request", id: rid)`) is not in the language.
 - **GPU launches are spans** ([`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)).
 - **Calls through the `Remote` effect** ([Distributed and multi-tier programs](distribution.md)) carry W3C Trace Context automatically, so a
-  trace follows a request from browser to API to worker.
-- Metrics: explicit counters, gauges and histograms, plus rate/error/duration metrics derivable from
-  spans.
+  trace follows a request from browser to API to worker. Built: a call over HTTP is a span in
+  the caller's trace, or in one begun for it (`traced`); every request `mods/net`'s HTTP client
+  sends in a trace carries `traceparent`, and its server answers a request that has one in a
+  span of that trace (`span_in`). A request a browser's `fetch` sends does not carry it yet.
+- Metrics: explicit counters, gauges and histograms (`metric.count`, `metric.gauge`,
+  `metric.observe`, to the `Meter` installed; `mods/trace`'s `metrics::Registry` keeps them and
+  renders them for Prometheus), plus rate/error/duration metrics derivable from spans
+  (`Collector::by_name`).
 
 ## Secrets never reach observability
 

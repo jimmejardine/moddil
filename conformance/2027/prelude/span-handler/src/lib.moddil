@@ -1,4 +1,4 @@
-// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4
+// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1
 
 use core::cell::UnsafeCell;
 
@@ -35,7 +35,7 @@ fn priced(n: int) -> int {
 }
 
 test "a span runs its body and has its value, with no tracer too" {
-    span("outer", || priced(2) + span_with("inner", &[("n", "3".to_string())], || priced(3)))  // => 15
+    span("outer", || priced(2) + span_with("inner", &[("n", Field::Int(3))], || priced(3)))  // => 15
 }
 
 test "a tracer is told of the spans its block's code begins and ends" {
@@ -43,7 +43,7 @@ test "a tracer is told of the spans its block's code begins and ends" {
     let t = Told { text: text.get() };
     let mut total = 0;
     with Tracer = t {
-        total = span_with("order", &[("id", "7".to_string()), ("venue", "x".to_string())], || priced(1) + priced(2));
+        total = span_with("order", &[("id", Field::Int(7)), ("venue", Field::Text("x".to_string()))], || priced(1) + priced(2));
     }
     // Outside the block no tracer is told.
     total += priced(3);
@@ -88,7 +88,7 @@ test "a span ends however its body is left" {
     }  // => "+try -try +try -try +look -look +look -look "
 }
 
-test "a task's spans begin in the span it was started in, and its tracer is its starter's" {
+test "a scope and a task are spans, and a task's begin in the span it was started in" {
     let text = UnsafeCell::new(String::new());
     let t = Told { text: text.get() };
     with Tracer = t {
@@ -104,7 +104,7 @@ test "a task's spans begin in the span it was started in, and its tracer is its 
     }
     unsafe("the text outlives the tracer") {
         (*text.get()).clone()
-    }  // => "+batch +price^ -price -batch +price -price "
+    }  // => "+batch +scope^ +task^ +price^ -price -task -scope -batch +scope +task^ +price^ -price -task -scope "
 }
 
 /// Keeps whether each of the log's events was logged in a span.
@@ -146,7 +146,7 @@ test "a logger is told the span an event is logged in" {
 }
 
 fn third(v: &Vec<int>) -> int {
-    span_with("third", &[("of", fmt"{v.len()}")], || v[2])
+    span_with("third", &[("of", Field::Int(v.len()))], || v[2])
 }
 
 test "a trap's report says the spans it happened in" {
@@ -179,4 +179,204 @@ test "a trap outside every span says none" {
         Ok(_)  => "".to_string(),
         Err(e) => e.note,
     }  // => ""
+}
+
+struct Declined {
+    code: int,
+}
+
+fn declined(n: int) -> int with fail(Declined) {
+    if priced(n) > 0 {
+        fail(Declined { code: n });
+    }
+    0
+}
+
+test "a task that fails is said to end" {
+    let text = UnsafeCell::new(String::new());
+    let t = Told { text: text.get() };
+    let mut code = 0;
+    with Tracer = t {
+        code = try {
+            scope(|s| {
+                let task = s.spawn(|| declined(1)?)?;
+                task.join()?
+            })?
+        } catch {
+            Declined { code } => code,
+            _                 => -1,
+        };
+    }
+    code  // => 1
+    ;
+    unsafe("the text outlives the tracer") {
+        (*text.get()).clone()
+    }  // => "+scope +task^ +price^ -price -task -scope "
+}
+
+/// Writes what it is given: each measurement and each log event, with its fields' types.
+struct Noted {
+    text: *mut String,
+}
+
+impl Noted {
+    fn note(&self, line: String, fields: &[(&str, Field)]) {
+        let mut line = line;
+        for f in fields {
+            let kind = match &f.1 {
+                Field::Int(_)   => "int",
+                Field::Float(_) => "float",
+                Field::Bool(_)  => "bool",
+                Field::Text(_)  => "text",
+            };
+            line.push_str(fmt" {f.0}:{kind}={f.1}".as_str());
+        }
+        unsafe("the text outlives the handler") {
+            (*self.text).push_str(line.as_str());
+            (*self.text).push_str("; ");
+        }
+    }
+}
+
+impl Meter for Noted {
+    fn count(&self, name: &str, by: int, fields: &[(&str, Field)]) {
+        self.note(fmt"count {name} {by}", fields);
+    }
+
+    fn gauge(&self, name: &str, value: f64, fields: &[(&str, Field)]) {
+        self.note(fmt"gauge {name} {value}", fields);
+    }
+
+    fn observe(&self, name: &str, value: f64, fields: &[(&str, Field)]) {
+        self.note(fmt"observe {name} {value}", fields);
+    }
+}
+
+impl Logger for Noted {
+    fn event(&self, level: LogLevel, text: &str) {
+        self.note(fmt"plain {text}", &[]);
+    }
+
+    fn event_with(&self, span: Option<int>, level: LogLevel, text: &str, fields: &[(&str, Field)]) {
+        self.note(fmt"log {text}", fields);
+    }
+}
+
+/// A logger that takes texts only.
+struct Plain {
+    text: *mut String,
+}
+
+impl Logger for Plain {
+    fn event(&self, level: LogLevel, text: &str) {
+        unsafe("the text outlives the logger") {
+            (*self.text).push_str(fmt"{text}; ".as_str());
+        }
+    }
+}
+
+test "a log event carries fields by name, with their types" {
+    let text = UnsafeCell::new(String::new());
+    let noted = Noted { text: text.get() };
+    with Logger = noted {
+        log.info(fmt"filled", fields: [("qty", Field::Int(3)), ("px", Field::Float(1.5)), ("venue", Field::Text("x".to_string())), ("ok", Field::Bool(true))]);
+        log.warn(fmt"bare");
+    }
+    // A logger that takes texts is given the fields after the event's text.
+    let plain = Plain { text: text.get() };
+    with Logger = plain {
+        log.error(fmt"refused", fields: [("code", Field::Int(7))]);
+    }
+    unsafe("the text outlives the loggers") {
+        (*text.get()).clone()
+    }  // => "log filled qty:int=3 px:float=1.5 venue:text=x ok:bool=true; log bare; refused code=7; "
+}
+
+test "measurements go to the meter installed, in the tasks its block starts too, and nowhere with none" {
+    let text = UnsafeCell::new(String::new());
+    // No meter: nothing is measured, and nothing is needed to measure.
+    metric.count("lost");
+    let noted = Noted { text: text.get() };
+    with Meter = noted {
+        metric.count("orders");
+        metric.count("orders", 3, fields: [("venue", Field::Text("x".to_string()))]);
+        metric.gauge("depth", 2.5);
+        metric.observe("latency", 0.25, fields: [("route", Field::Text("/".to_string()))]);
+        scope(|s| {
+            s.spawn(|| metric.count("in a task"));
+        });
+    }
+    metric.count("lost");
+    unsafe("the text outlives the meter") {
+        (*text.get()).clone()
+    }  // => "count orders 1; count orders 3 venue:text=x; gauge depth 2.5; observe latency 0.25 route:text=/; count in a task 1; "
+}
+
+/// Writes each span's name with whether it is in a trace, and what it carries.
+struct Traced {
+    text: *mut String,
+}
+
+impl Tracer for Traced {
+    fn begin(&self, span: &Span) {
+        let mut line = fmt"{span.name}";
+        if let Some((high, low)) = span.trace {
+            line.push_str(if high == 0x0af7651916cd43dd { ":given" } else { ":begun" });
+        }
+        for f in &span.fields {
+            line.push_str(fmt"[{f.0}={f.1}]".as_str());
+        }
+        unsafe("the text outlives the tracer") {
+            (*self.text).push_str(line.as_str());
+            (*self.text).push_str(" ");
+        }
+    }
+
+    fn end(&self, span: &Span) {}
+}
+
+test "a trace is carried as a traceparent, and the spans of a call are the trace's" {
+    let given = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    let ctx = TraceContext::from_traceparent(given) ?! "a traceparent";
+    (ctx.trace(), ctx.traceparent().as_str() == given)  // => ("0af7651916cd43dd8448eb211c80319c", true)
+    ;
+    // Not one: too short, a version that is none, a trace or a span of zeros, a digit that is none.
+    let bad = ["00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331", "ff-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "00-00000000000000000000000000000000-b7ad6b7169203331-01", "00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01", "00-0af7651916cd43dd8448eb211c80319X-b7ad6b7169203331-01"];
+    let mut read = 0;
+    for text in bad {
+        if TraceContext::from_traceparent(text).is_some() {
+            read += 1;
+        }
+    }
+    read  // => 0
+    ;
+    let text = UnsafeCell::new(String::new());
+    let mut inside = (String::new(), false, false);
+    let told = Traced { text: text.get() };
+    with Tracer = told {
+        // In no trace: a span is of none.
+        span("before", || 0);
+        // What a call that came with `ctx` runs is in its trace, and so are the tasks it starts.
+        inside = span_in(ctx, "serve", || {
+            let here = TraceContext::current() ?! "in a trace";
+            let mut in_task = false;
+            scope(|s| {
+                let t = s.spawn(|| TraceContext::current().map(|c| c.trace()));
+                in_task = t.join() == Some(here.trace());
+            });
+            // What it sends on carries the trace, and the span it sends from.
+            (here.trace(), here.span != ctx.span && here.span > 0, in_task)
+        });
+        // And it is in none after.
+        span("after", || 0);
+        // A call made in no trace begins one, which ends with it.
+        traced("call", &[("to", Field::Text("api".to_string()))], || span("part", || 0));
+    }
+    inside  // => ("0af7651916cd43dd8448eb211c80319c", true, true)
+    ;
+    TraceContext::current().is_none()  // => true
+    ;
+    unsafe("the text outlives the tracer") {
+        (*text.get()).clone()
+    }  // => "before serve:given[remote_parent=b7ad6b7169203331] scope:given task:given after call:begun[to=api] part:begun "
 }

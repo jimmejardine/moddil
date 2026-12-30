@@ -1317,6 +1317,7 @@ lang! {
     Alloc = "Alloc",
     Logger = "Logger",
     Tracer = "Tracer",
+    Meter = "Meter",
     Error = "Error",
     Angle = "Angle",
     Rad = "rad",

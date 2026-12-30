@@ -42,3 +42,58 @@ test "over HTTP, a call's deadline goes with it, and past it the caller times ou
     }
     answers  // => (-1, 2)
 }
+
+test "over HTTP, a call carries its trace, and the spans the component makes of it are the trace's" {
+    let sim = sim::Sim::new(1);
+    let (server, caller) = (sim.node(), sim.node());
+    let listener = sim.net
+        .endpoint(&server)
+        .listen(80)?;
+    let mut peers = Vec::new();
+    peers.push(("api".to_string(), fmt"{server.addr()}:80"));
+    let spans = trace::Collector::new();
+    let here = remote::Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
+    let mut answer = 0;
+    with Tracer = &spans {
+        with Remote = &here {
+            scope(|s| {
+                s.spawn(|| remote::serve_http(&listener, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?));
+                let http = remote::Http::new(sim.net.endpoint(&caller), peers);
+                with Remote = &http {
+                    answer = try {
+                        mod::api::client()
+                            .within(Duration::seconds(1))
+                            .slow(2)?
+                    } catch {
+                        _ => -1,
+                    };
+                }
+                s.stop();
+            });
+        }
+    }
+    answer  // => 2
+    ;
+    // The caller's span of the call, and the span the component answered it in: one trace,
+    // and the second says the first is where it came from.
+    let mut call = None;
+    let mut served = None;
+    let done = spans.finished();
+    for f in &done {
+        if f.span.name.as_str() == "remote call" {
+            call = Some(f.span.clone());
+        }
+        if f.span.name.as_str() == "http request" {
+            served = Some(f.span.clone());
+        }
+    }
+    let call = call ?! "the call was a span";
+    let served = served ?! "the answer was a span";
+    let sent = TraceContext { high: 0, low: 0, span: call.id }.traceparent();
+    let same = match (call.trace, served.trace) {
+        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        _                  => false,
+    };
+    let came_from = fmt"-{served.fields[0].1}-01";
+    (same, served.fields[0].0.clone(), sent.as_str().find(came_from.as_str()).is_some(), fmt"{call.fields[0].1}/{call.fields[1].1}")  // => (true, "remote_parent", true, "api/slow")
+}

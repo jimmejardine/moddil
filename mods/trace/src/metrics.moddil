@@ -1,0 +1,219 @@
+//! Meters (`observability.md`: Observability effects): a handler for the prelude's `Meter`,
+//! which `with Meter = m { … }` gives each measurement the code its block runs makes
+//! (`obs.metric.2`). `Registry` keeps them, a series for each name and set of fields, for a
+//! test to read or a scrape to be answered with.
+
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
+
+/// What a series is of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// A count that only grows (`metric.count`).
+    Counter,
+    /// A value as it last was (`metric.gauge`).
+    Gauge,
+    /// Observations (`metric.observe`): how many, their sum, and how many were at most each
+    /// of the registry's bounds.
+    Histogram,
+}
+
+/// One series: the measurements of one name with one set of fields.
+#[derive(Debug, Clone)]
+pub struct Series {
+    pub name: String,
+    /// Its fields as written between a series' braces, `venue="x",side="buy"`: empty for none.
+    pub labels: String,
+    pub kind: Kind,
+    /// A counter's count, or how many observations a histogram has.
+    pub count: int,
+    /// A gauge's value, or the sum of a histogram's observations.
+    pub value: f64,
+    /// For a histogram, how many observations were at most each bound, in the bounds' order.
+    pub within: Vec<int>,
+}
+
+/// Keeps what is measured. Tasks that run at once may measure: what it keeps is behind a lock
+/// held for a step.
+pub struct Registry {
+    /// 0 when free, 1 while a task reads or changes what it keeps.
+    held: UnsafeCell<int>,
+    series: UnsafeCell<Vec<Series>>,
+    /// A histogram's bounds, rising.
+    bounds: Vec<f64>,
+}
+
+impl Registry {
+    /// A registry whose histograms count observations at most 0.001, 0.01, 0.1, 1, 10 and 100.
+    pub fn new() -> Registry {
+        Registry::with_bounds([0.001, 0.01, 0.1, 1.0, 10.0, 100.0])
+    }
+
+    /// A registry whose histograms count observations at most each of `bounds`, which rise.
+    pub fn with_bounds(bounds: Vec<f64>) -> Registry {
+        Registry { held: UnsafeCell::new(0), series: UnsafeCell::new(Vec::new()), bounds }
+    }
+
+    /// Every series, in the order each was first measured.
+    pub fn series(&self) -> Vec<Series> {
+        self.lock();
+        let all = unsafe("the lock is held, so no other task reaches the series") {
+            (*self.series.get()).clone()
+        };
+        self.unlock();
+        all
+    }
+
+    /// The count of the counter `name` with no fields, 0 if nothing counted it.
+    pub fn counted(&self, name: &str) -> int {
+        let mut total = 0;
+        let all = self.series();
+        for s in &all {
+            if s.name.as_str() == name && s.kind == Kind::Counter && s.labels.is_empty() {
+                total = s.count;
+            }
+        }
+        total
+    }
+
+    /// Every series in the text format Prometheus reads, sorted by name: a `# TYPE` line for
+    /// each name, then its series; a name's dots are underscores there.
+    pub fn render(&self) -> String {
+        let mut all = self.series();
+        all.sort_by_key(|s| fmt"{s.name} {s.labels}");
+        let mut out = String::new();
+        let mut last = String::new();
+        for s in &all {
+            let name = underscored(s.name.as_str());
+            if name != last {
+                let kind = match s.kind {
+                    Kind::Counter   => "counter",
+                    Kind::Gauge     => "gauge",
+                    Kind::Histogram => "histogram",
+                };
+                out.push_str(fmt"# TYPE {name} {kind}\n".as_str());
+                last = name.clone();
+            }
+            match s.kind {
+                Kind::Counter   => out.push_str(fmt"{name}{braced(s.labels.as_str(), "")} {s.count}\n".as_str()),
+                Kind::Gauge     => out.push_str(fmt"{name}{braced(s.labels.as_str(), "")} {s.value}\n".as_str()),
+                Kind::Histogram => {
+                    for i in 0..self.bounds.len() {
+                        let le = fmt"le=\"{self.bounds[i]}\"";
+                        out.push_str(fmt"{name}_bucket{braced(s.labels.as_str(), le.as_str())} {s.within[i]}\n".as_str());
+                    }
+                    out.push_str(fmt"{name}_bucket{braced(s.labels.as_str(), "le=\"+Inf\"")} {s.count}\n".as_str());
+                    out.push_str(fmt"{name}_sum{braced(s.labels.as_str(), "")} {s.value}\n".as_str());
+                    out.push_str(fmt"{name}_count{braced(s.labels.as_str(), "")} {s.count}\n".as_str());
+                }
+            }
+        }
+        out
+    }
+
+    /// Changes the series of `name`, `fields` and `kind` with `change`, made first if this is
+    /// its first measurement.
+    fn measured<F: Fn(&mut Series)>(&self, name: &str, fields: &[(&str, Field)], kind: Kind, change: F) {
+        let labels = labels_of(fields);
+        self.lock();
+        unsafe("the lock is held, so no other task reaches the series") {
+            let all = &mut *self.series.get();
+            let mut at = all.len();
+            for i in 0..all.len() {
+                if all[i].kind == kind && all[i].name.as_str() == name && all[i].labels == labels {
+                    at = i;
+                }
+            }
+            if at == all.len() {
+                let mut within = Vec::new();
+                for _ in 0..self.bounds.len() {
+                    within.push(0);
+                }
+                all.push(Series { name: name.to_string(), labels, kind, count: 0, value: 0.0, within });
+            }
+            change(&mut all[at]);
+        }
+        self.unlock();
+    }
+
+    fn lock(&self) {
+        // A step's work: a task that finds it held looks again at once.
+        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+    }
+
+    fn unlock(&self) {
+        atomic::store(self.held.get(), 0, Ordering::Release);
+    }
+}
+
+/// `fields` as a series' labels: `name="value"` each, with commas between, a value's `\`, `"`
+/// and line ends escaped.
+fn labels_of(fields: &[(&str, Field)]) -> String {
+    let mut out = String::new();
+    for f in fields {
+        if !out.is_empty() {
+            out.push_str(",");
+        }
+        let value = escaped(fmt"{f.1}".as_str());
+        out.push_str(fmt"{underscored(f.0)}=\"{value}\"".as_str());
+    }
+    out
+}
+
+/// `name`, each dot an underscore.
+fn underscored(name: &str) -> String {
+    let mut out: Vec<u8> = Vec::with_capacity(name.len());
+    for b in name.as_bytes() {
+        out.push(if *b == 46 { 95 } else { *b });
+    }
+    String::from_utf8(out) ?! "text with one ASCII character put for another is text"
+}
+
+/// `value`, each `\`, `"` and line end written as a label's value has it.
+fn escaped(value: &str) -> String {
+    let mut out: Vec<u8> = Vec::with_capacity(value.len());
+    for b in value.as_bytes() {
+        if *b == 92 || *b == 34 {
+            out.push(92);
+            out.push(*b);
+        } else if *b == 10 {
+            out.push(92);
+            out.push(110);
+        } else {
+            out.push(*b);
+        }
+    }
+    String::from_utf8(out) ?! "text with ASCII characters put before others is text"
+}
+
+/// `labels` and `more` between braces, or nothing if both are empty.
+fn braced(labels: &str, more: &str) -> String {
+    if labels.is_empty() && more.is_empty() { String::new() } else if labels.is_empty() || more.is_empty() { fmt"{{{labels}{more}}}" } else { fmt"{{{labels},{more}}}" }
+}
+
+impl Meter for Registry {
+    fn count(&self, name: &str, by: int, fields: &[(&str, Field)]) {
+        self.measured(name, fields, Kind::Counter, |s: &mut Series| {
+            s.count += by;
+        });
+    }
+
+    fn gauge(&self, name: &str, value: f64, fields: &[(&str, Field)]) {
+        self.measured(name, fields, Kind::Gauge, |s: &mut Series| {
+            s.value = value;
+        });
+    }
+
+    fn observe(&self, name: &str, value: f64, fields: &[(&str, Field)]) {
+        let bounds = &self.bounds;
+        self.measured(name, fields, Kind::Histogram, |s: &mut Series| {
+            s.count += 1;
+            s.value += value;
+            for i in 0..bounds.len() {
+                if value <= bounds[i] {
+                    s.within[i] += 1;
+                }
+            }
+        });
+    }
+}

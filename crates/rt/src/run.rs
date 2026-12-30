@@ -96,6 +96,8 @@ pub(crate) struct Ctx {
     cores: AtomicUsize,
     /// How many spans the run has begun (`obs.span.1`): the last one's number.
     pub(crate) spans: std::sync::atomic::AtomicU64,
+    /// How many halves of a trace's number the run has made (`obs.trace.1`).
+    pub(crate) traces: std::sync::atomic::AtomicU64,
 }
 
 impl Ctx {
@@ -129,6 +131,12 @@ thread_local! {
     /// The spans this thread's task is in (`obs.span.1`), innermost last: each one's number,
     /// and its name, which the one the task was started in has none of here.
     pub(crate) static SPANS: RefCell<Vec<(u64, Option<Box<str>>)>> = const { RefCell::new(Vec::new()) };
+    /// The stack of meters this thread's task installed (`obs.metric.2`), each a `&dyn Meter`,
+    /// innermost last.
+    pub(crate) static METERS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
+    /// The trace this thread's task is in (`obs.trace.1`): its number's two halves, zeros for
+    /// none.
+    pub(crate) static TRACE_ID: Cell<[u64; 2]> = const { Cell::new([0, 0]) };
     /// The trace of the error this thread's task is raising (`err.trace.1`).
     pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
@@ -279,6 +287,8 @@ pub(crate) struct TaskLocals {
     loggers: Vec<[u64; 2]>,
     tracers: Vec<[u64; 2]>,
     spans: Vec<(u64, Option<Box<str>>)>,
+    meters: Vec<[u64; 2]>,
+    trace_id: [u64; 2],
     trace: Trace,
     aside: Vec<Trace>,
     caught: Vec<Vec<Kept>>,
@@ -294,6 +304,8 @@ pub(crate) fn save_locals() -> TaskLocals {
         loggers: LOGGERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         tracers: TRACERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         spans: SPANS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        meters: METERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        trace_id: TRACE_ID.with(Cell::take),
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         caught: CAUGHT.with(|t| std::mem::take(&mut *t.borrow_mut())),
@@ -309,6 +321,8 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     LOGGERS.with(|a| *a.borrow_mut() = l.loggers);
     TRACERS.with(|a| *a.borrow_mut() = l.tracers);
     SPANS.with(|a| *a.borrow_mut() = l.spans);
+    METERS.with(|a| *a.borrow_mut() = l.meters);
+    TRACE_ID.with(|t| t.set(l.trace_id));
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
     CAUGHT.with(|t| *t.borrow_mut() = l.caught);
@@ -384,6 +398,7 @@ fn new_ctx() -> Arc<Ctx> {
         parallel: AtomicBool::new(false),
         cores: AtomicUsize::new(0),
         spans: std::sync::atomic::AtomicU64::new(0),
+        traces: std::sync::atomic::AtomicU64::new(0),
     })
 }
 
@@ -873,6 +888,10 @@ pub(crate) struct Start {
     tracer: [u64; 2],
     /// The span it was started in, or 0 (`obs.span.1`).
     span: u64,
+    /// The meter in scope where it was started, or zeros (`obs.metric.2`).
+    meter: [u64; 2],
+    /// The trace it was started in, or zeros (`obs.trace.1`).
+    trace_id: [u64; 2],
 }
 
 /// Task `t`'s code, run in its turn, to its end; then the turn is given on (or the run aborted).
@@ -882,6 +901,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     crate::allocs::begin(spec.alloc);
     crate::allocs::begin_logger(spec.logger);
     crate::allocs::begin_spans(spec.tracer, spec.span);
+    crate::allocs::begin_meter(spec.meter, spec.trace_id);
     c.deferred.open(t);
     let mut status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
     // What other tasks queued to it is dropped as it ends: a trap there ends the run.
@@ -954,6 +974,8 @@ fn spec_of(spec: &TaskSpec) -> Start {
         logger: crate::allocs::logger_top_words(),
         tracer: crate::allocs::tracer_top_words(),
         span: crate::allocs::span_top(),
+        meter: crate::allocs::meter_top_words(),
+        trace_id: TRACE_ID.with(Cell::get),
     }
 }
 

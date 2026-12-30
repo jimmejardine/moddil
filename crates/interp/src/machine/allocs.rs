@@ -110,6 +110,45 @@ impl Machine<'_> {
                 let top = self.spans.get(&me).and_then(|v| v.last());
                 Value::Int(top.map_or(0, |(id, _)| *id))
             }
+            // The meters in scope (`obs.metric.2`).
+            AllocOp::MeterPush => {
+                self.meters.entry(me).or_default().push(values[0].clone());
+                Value::Unit
+            }
+            AllocOp::MeterPop => {
+                if let Some(v) = self.meters.get_mut(&me) {
+                    v.pop();
+                }
+                Value::Unit
+            }
+            AllocOp::MeterTop => {
+                let top = self.meters.get(&me).and_then(|v| v.last()).cloned();
+                self.natives.option_of(top)
+            }
+            // The trace the task is in (`obs.trace.1`).
+            AllocOp::TraceSet => {
+                let id = [values[0].as_int(), values[1].as_int()];
+                if id == [0, 0] {
+                    self.trace_ids.remove(&me);
+                } else {
+                    self.trace_ids.insert(me, id);
+                }
+                Value::Unit
+            }
+            AllocOp::TracePart => {
+                let id = self.trace_ids.get(&me).copied().unwrap_or([0, 0]);
+                Value::Int(id[usize::from(values[0].as_int() != 0)])
+            }
+            // A half of a trace's number: the run's hash seed and a count, mixed, and never 0.
+            AllocOp::TraceFresh => {
+                self.traces_made += 1;
+                let seed = self.run_hash_seed();
+                let mut z = (seed ^ self.traces_made.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    .wrapping_add(0x9E37_79B9_7F4A_7C15);
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                Value::Int((z ^ (z >> 31)).max(1) as i64)
+            }
             // The interpreter's own memory does not run out before the host's does, so the one
             // that may give null gives what the other does.
             AllocOp::RawAlloc | AllocOp::RawTryAlloc => Value::Foreign(crate::cmem::raw_alloc(
@@ -174,6 +213,23 @@ impl Machine<'_> {
             }
             None => {
                 self.spans.remove(&t);
+            }
+        }
+        // Its meter (`obs.metric.2`) and the trace it is in (`obs.trace.1`).
+        match self.meters.get(&me).and_then(|v| v.last()).cloned() {
+            Some(top) => {
+                self.meters.insert(t, vec![top]);
+            }
+            None => {
+                self.meters.remove(&t);
+            }
+        }
+        match self.trace_ids.get(&me).copied() {
+            Some(id) => {
+                self.trace_ids.insert(t, id);
+            }
+            None => {
+                self.trace_ids.remove(&t);
             }
         }
         // And its logger (`obs.log.2`).

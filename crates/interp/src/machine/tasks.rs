@@ -3,7 +3,8 @@
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
 use moddil_mir::{
-    GpuOp, Handle, Intrinsic, OsOp, Place, RuntimeOp, SelectArm, SelectOp, TaskOp, TrapClass,
+    GpuOp, Handle, Helper, Intrinsic, OsOp, Place, RuntimeOp, SelectArm, SelectOp, TaskOp,
+    TrapClass,
 };
 use moddil_sema::Lang;
 use moddil_sema::{Item, Ty};
@@ -753,15 +754,45 @@ impl Machine<'_> {
             unreachable!("a closure value")
         };
         let code = self.body(Item::closure(c.owner, c.expr));
+        let args_none = c.params.is_empty();
         let frame = Frame::new(
             code,
             vec![tuple(captures), tuple(args)],
             c.args.to_vec(),
             Ret::Task,
         );
+        let spawned = args_none;
         let t = self.stack.add_task(frame);
         self.inherit_alloc(t);
+        // A spawned task is a span its tracer is told of (`obs.span.5`): the prelude's
+        // `__task_begin` runs before its closure, and `__task_end` once that has ended.
+        if spawned
+            && self.tracers.contains_key(&t)
+            && let Some(begin) = Helper::TaskBegin.func(self.dispatch.items())
+        {
+            let code = self.body(Item::Fn(begin));
+            self.stack
+                .push_on(t, Frame::new(code, Vec::new(), Vec::new(), Ret::Drop));
+            self.told.insert(t);
+        }
         t
+    }
+
+    /// The running task's closure has ended with `outcome`: whether the task has ended. It
+    /// has not if a tracer was told of its beginning (`obs.span.5`): the prelude's
+    /// `__task_end` runs first, and the task ends when that returns.
+    pub(super) fn task_ends(&mut self, outcome: Outcome) -> bool {
+        let me = self.stack.current();
+        let end = Helper::TaskEnd.func(self.dispatch.items());
+        if let (true, Some(end)) = (self.told.remove(&me), end) {
+            let code = self.body(Item::Fn(end));
+            let ret = Ret::Ended(Box::new(outcome));
+            self.stack
+                .push(Frame::new(code, Vec::new(), Vec::new(), ret));
+            return false;
+        }
+        self.sched.end(me, outcome);
+        true
     }
 
     /// Tries operation `p` for the running task: it is done, the task waits, or (cancelled) it
@@ -1030,6 +1061,12 @@ impl Machine<'_> {
                 None
             }
             Ret::Task => {
+                if self.task_ends(Outcome::Cancelled) {
+                    return self.switch_next();
+                }
+                None
+            }
+            Ret::Ended(_) => {
                 self.sched.end(self.stack.current(), Outcome::Cancelled);
                 self.switch_next()
             }

@@ -5,7 +5,7 @@ fn priced(n: int) -> int {
 }
 
 fn checkout(id: int) -> int with suspend {
-    span_with("checkout", &[("id", fmt"{id}")], || {
+    span_with("checkout", &[("id", Field::Int(id))], || {
         sleep(Duration::millis(2));
         priced(id) + priced(id + 1)
     })
@@ -28,6 +28,10 @@ test "a collector keeps the spans that ended, each in the span it began in" {
     ;
     // A span took as long as its body: here the two sleeps.
     (done[2].took.nanos(), done[6].took.nanos())  // => (2000000, 4000000)
+    ;
+    // By name: how many, how long together, and the longest.
+    let went = c.by_name();
+    (went.len(), went[0].name.as_str(), went[0].count, went[1].name.as_str(), went[1].count, went[1].total.nanos(), went[1].longest.nanos())  // => (3, "price", 4, "checkout", 2, 4000000, 2000000)
 }
 
 test "a task's spans begin in the span it was started in" {
@@ -40,7 +44,8 @@ test "a task's spans begin in the span it was started in" {
             });
         });
     }
-    c.tree()  // => "batch\n  checkout id=1\n    price\n    price\n  audit\n    price\n" (in parallel, also "batch\n  audit\n    price\n  checkout id=1\n    price\n    price\n")
+    // The scope and each task it starts are spans too (`obs.span.5`).
+    c.tree()  // => "batch\n  scope\n    task\n      checkout id=1\n        price\n        price\n    task\n      audit\n        price\n" (in parallel, also "batch\n  scope\n    task\n      audit\n        price\n    task\n      checkout id=1\n        price\n        price\n")
     ;
     // Each span says the task it ran in: the two tasks' are not the batch's.
     let done = c.finished();
@@ -51,7 +56,7 @@ test "a task's spans begin in the span it was started in" {
             others += 1;
         }
     }
-    others  // => 5
+    others  // => 7
 }
 
 struct Refused {
@@ -115,7 +120,7 @@ test "a logger is told the span an event was logged in, and ToLog writes spans t
     with Logger = l {
         log.info("before".to_string());
         with Tracer = &t {
-            span_with("job", &[("n", "4".to_string())], || {
+            span_with("job", &[("n", Field::Int(4))], || {
                 log.info("working".to_string());
                 sleep(Duration::millis(3));
             });

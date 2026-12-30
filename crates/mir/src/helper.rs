@@ -51,11 +51,16 @@ pub enum Helper {
     StringFromStr,
     /// `String::as_str`: the text of a message logged, in compiled code (`obs.log.1`).
     StringAsStr,
+    /// `__task_begin`: a task begins, which a tracer in scope is told of as a span
+    /// (`obs.span.5`).
+    TaskBegin,
+    /// `__task_end`: the task ends, however it does but by a trap.
+    TaskEnd,
 }
 
 impl Helper {
     /// Every one.
-    pub const ALL: [Helper; 19] = [
+    pub const ALL: [Helper; 21] = [
         Helper::HeapAlloc,
         Helper::HeapRealloc,
         Helper::HeapFree,
@@ -75,6 +80,8 @@ impl Helper {
         Helper::DecimalFits,
         Helper::StringFromStr,
         Helper::StringAsStr,
+        Helper::TaskBegin,
+        Helper::TaskEnd,
     ];
 
     /// The name of the prelude's function: a `String`'s method's, for the last two.
@@ -100,6 +107,8 @@ impl Helper {
             Helper::DecimalFits => "__decimal_fits",
             Helper::StringFromStr => "from_str",
             Helper::StringAsStr => "as_str",
+            Helper::TaskBegin => "__task_begin",
+            Helper::TaskEnd => "__task_end",
         }
     }
 

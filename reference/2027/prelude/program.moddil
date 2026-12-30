@@ -156,6 +156,46 @@ trait Logger {
     fn event_in(&self, span: Option<int>, level: LogLevel, text: &str) {
         self.event(level, text);
     }
+
+    // The event, with the fields it carries by name (`obs.field.1`): `event_in` of its text
+    // with each field after it as `name=value`, unless the logger says otherwise.
+    fn event_with(&self, span: Option<int>, level: LogLevel, text: &str, fields: &[(&str, Field)]) {
+        if fields.is_empty() {
+            self.event_in(span, level, text);
+        } else {
+            self.event_in(span, level, __with_fields(text, fields).as_str());
+        }
+    }
+}
+
+// A value a log event, a span or a measurement carries by name (`obs.field.1`): one of four
+// types, so what takes it can keep the type.
+#[derive(Debug, Clone, PartialEq)]
+enum Field {
+    Int(int),
+    Float(f64),
+    Bool(bool),
+    Text(String),
+}
+
+impl Display for Field {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            Field::Int(v)   => out.write_str(fmt"{v}".as_str()),
+            Field::Float(v) => out.write_str(fmt"{v}".as_str()),
+            Field::Bool(v)  => out.write_str(fmt"{v}".as_str()),
+            Field::Text(v)  => out.write_str(v.as_str()),
+        }
+    }
+}
+
+// `text`, with each of `fields` after it as `name=value`.
+fn __with_fields(text: &str, fields: &[(&str, Field)]) -> String {
+    let mut out = text.to_string();
+    for f in fields {
+        out.push_str(fmt" {f.0}={f.1}".as_str());
+    }
+    out
 }
 
 // The running task's stack of loggers: `with Logger = h` pushes `h` before its block and pops it
@@ -170,32 +210,34 @@ fn __logger_pop();
 #[intrinsic]
 fn __logger_top() -> Option<&dyn Logger>;
 
+// Each takes the event's text and, by name, the fields it carries (`obs.field.1`):
+// `log.info(fmt"filled", fields: [("venue", Field::Text(v))])`.
 impl Log {
-    fn debug(&self, msg: String) {
+    fn debug(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
         match __logger_top() {
-            Some(l) => l.event_in(__span_now(), LogLevel::Debug, msg.as_str()),
-            None    => self.stderr_debug(msg),
+            Some(l) => l.event_with(__span_now(), LogLevel::Debug, msg.as_str(), fields.as_slice()),
+            None    => self.stderr_debug(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn info(&self, msg: String) {
+    fn info(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
         match __logger_top() {
-            Some(l) => l.event_in(__span_now(), LogLevel::Info, msg.as_str()),
-            None    => self.stderr_info(msg),
+            Some(l) => l.event_with(__span_now(), LogLevel::Info, msg.as_str(), fields.as_slice()),
+            None    => self.stderr_info(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn warn(&self, msg: String) {
+    fn warn(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
         match __logger_top() {
-            Some(l) => l.event_in(__span_now(), LogLevel::Warn, msg.as_str()),
-            None    => self.stderr_warn(msg),
+            Some(l) => l.event_with(__span_now(), LogLevel::Warn, msg.as_str(), fields.as_slice()),
+            None    => self.stderr_warn(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
-    fn error(&self, msg: String) {
+    fn error(&self, msg: String, fields: Vec<(&str, Field)> = Vec::new()) {
         match __logger_top() {
-            Some(l) => l.event_in(__span_now(), LogLevel::Error, msg.as_str()),
-            None    => self.stderr_error(msg),
+            Some(l) => l.event_with(__span_now(), LogLevel::Error, msg.as_str(), fields.as_slice()),
+            None    => self.stderr_error(if fields.is_empty() { msg } else { __with_fields(msg.as_str(), fields.as_slice()) }),
         }
     }
 
@@ -218,11 +260,13 @@ const log: Log = Log;
 // given to carry, each a name and a text.
 #[derive(Debug, Clone)]
 struct Span {
+    // The trace it is of (`obs.trace.1`), if its task is in one.
+    trace: Option<(int, int)>,
     id: int,
     parent: Option<int>,
     task: int,
     name: String,
-    fields: Vec<(String, String)>,
+    fields: Vec<(String, Field)>,
 }
 
 // What is told of the spans (`obs.span.2`): `with Tracer = t { … }` tells `t` of each span the
@@ -280,7 +324,7 @@ impl Drop for __SpanEnd {
 }
 
 // Begins a span named `name` with `fields`, in the span the task is in.
-fn __span_begin(name: &str, fields: &[(&str, String)]) -> __SpanEnd {
+fn __span_begin(name: &str, fields: &[(&str, Field)]) -> __SpanEnd {
     let parent = __span_now();
     let id = __span_push(name);
     match __tracer_top() {
@@ -289,7 +333,7 @@ fn __span_begin(name: &str, fields: &[(&str, String)]) -> __SpanEnd {
             for f in fields {
                 carried.push((f.0.to_string(), f.1.clone()));
             }
-            let span = Span { id, parent, task: __task_id(), name: name.to_string(), fields: carried };
+            let span = Span { id, parent, task: __task_id(), name: name.to_string(), fields: carried, trace: __trace_now() };
             t.begin(&span);
             __SpanEnd { told: Some(span) }
         }
@@ -305,8 +349,218 @@ fn span<F: FnOnce() -> R, R>(name: &str, body: F) -> R with fail(F::Fails) {
     body()?
 }
 
-// `span`, the span carrying `fields`: each a name and a text, as a request's number.
-fn span_with<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, String)], body: F) -> R with fail(F::Fails) {
+// `span`, the span carrying `fields`: each a name and a value (`obs.field.1`), as a request's
+// number.
+fn span_with<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, Field)], body: F) -> R with fail(F::Fails) {
+    let end = __span_begin(name, fields);
+    body()?
+}
+
+// A scope as a span (`obs.span.5`): begun if a tracer is installed to be told of it.
+fn __scope_span() -> Option<__SpanEnd> {
+    match __tracer_top() {
+        Some(_) => Some(__span_begin("scope", &[])),
+        None    => None,
+    }
+}
+
+// A spawned task as a span (`obs.span.5`), which each runner has the task begin with and end
+// with: a tracer installed where the task was spawned is told of a span named `task`, whose
+// parent is the span the task was spawned in. A task that traps is not said to end.
+fn __task_begin() {
+    if let Some(t) = __tracer_top() {
+        let parent = __span_now();
+        let id = __span_push("task");
+        t.begin(&Span { id, parent, task: __task_id(), name: "task".to_string(), fields: Vec::new(), trace: __trace_now() });
+    }
+}
+
+fn __task_end() {
+    if let Some(t) = __tracer_top() {
+        let id = __span_top();
+        __span_pop();
+        t.end(&Span { id, parent: __span_now(), task: __task_id(), name: "task".to_string(), fields: Vec::new(), trace: __trace_now() });
+    }
+}
+
+// What takes the measurements (`obs.metric.2`): `with Meter = m { … }` gives `m` the
+// measurements the code its block runs makes, in this task and the tasks it starts. A meter
+// returns nothing, so it changes nothing the program computes.
+trait Meter {
+    // `name` counted `by` more.
+    fn count(&self, name: &str, by: int, fields: &[(&str, Field)]);
+
+    // `name` is `value` now.
+    fn gauge(&self, name: &str, value: f64, fields: &[(&str, Field)]);
+
+    // One more observation of `name`: a duration, a size.
+    fn observe(&self, name: &str, value: f64, fields: &[(&str, Field)]);
+}
+
+#[intrinsic]
+fn __meter_push(m: &dyn Meter);
+
+#[intrinsic]
+fn __meter_pop();
+
+#[intrinsic]
+fn __meter_top() -> Option<&dyn Meter>;
+
+// The measurements (`obs.metric.1`), an ambient effect as the log is: `metric.count`,
+// `metric.gauge` and `metric.observe` go to the innermost `Meter` installed, and nowhere with
+// none. Each takes, by name, the fields that tell one series of its name from another:
+// `metric.count("orders.filled", fields: [("venue", Field::Text(v))])`.
+struct Metric;
+
+impl Metric {
+    fn count(&self, name: &str, by: int = 1, fields: Vec<(&str, Field)> = Vec::new()) {
+        if let Some(m) = __meter_top() {
+            m.count(name, by, fields.as_slice());
+        }
+    }
+
+    fn gauge(&self, name: &str, value: f64, fields: Vec<(&str, Field)> = Vec::new()) {
+        if let Some(m) = __meter_top() {
+            m.gauge(name, value, fields.as_slice());
+        }
+    }
+
+    fn observe(&self, name: &str, value: f64, fields: Vec<(&str, Field)> = Vec::new()) {
+        if let Some(m) = __meter_top() {
+            m.observe(name, value, fields.as_slice());
+        }
+    }
+}
+
+const metric: Metric = Metric;
+
+// The trace a task is in (`obs.trace.1`): a number of 128 bits, as two halves, which the tasks
+// it starts are in too, and which a call to another process carries there with the span it
+// was made in, so the spans of one request are one trace wherever they ran.
+#[intrinsic]
+fn __trace_set(high: int, low: int);
+
+// A half of the running task's trace's number: the high one for 0, the low one otherwise; 0
+// with no trace.
+#[intrinsic]
+fn __trace_part(which: int) -> int;
+
+// A half of a trace's number that no other of the run is.
+#[intrinsic]
+fn __trace_fresh() -> int;
+
+// The trace the running task is in, if it is in one.
+fn __trace_now() -> Option<(int, int)> {
+    let (high, low) = (__trace_part(0), __trace_part(1));
+    if high == 0 && low == 0 { None } else { Some((high, low)) }
+}
+
+// Where a call to another process was made (`obs.trace.1`): the trace's number, in two
+// halves, and the number of the span it was made in, 0 if in none. It is written and read as
+// W3C Trace Context's `traceparent`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TraceContext {
+    high: int,
+    low: int,
+    span: int,
+}
+
+impl TraceContext {
+    // The running task's, if it is in a trace.
+    fn current() -> Option<TraceContext> {
+        match __trace_now() {
+            Some((high, low)) => Some(TraceContext { high, low, span: __span_top() }),
+            None              => None,
+        }
+    }
+
+    // The trace's number: 32 hex digits.
+    fn trace(&self) -> String {
+        let mut out = __hex16(self.high);
+        out.push_str(__hex16(self.low).as_str());
+        out
+    }
+
+    // As a `traceparent`: version 00, the trace, the span, and the flag that says it is
+    // sampled.
+    fn traceparent(&self) -> String {
+        fmt"00-{self.trace()}-{__hex16(self.span)}-01"
+    }
+
+    // What a `traceparent` says, or `None` if `text` is not one: a version this one can be
+    // read as, a trace and a span that are not all zeros.
+    fn from_traceparent(text: &str) -> Option<TraceContext> {
+        let b = text.as_bytes();
+        if b.len() < 55 || b[2] != 45 || b[35] != 45 || b[52] != 45 {
+            return None;
+        }
+        // Version ff is none, and a later version may only add to this one's 55 bytes.
+        let version = __unhex(&b[0..2])?;
+        if version == 255 || (version == 0 && b.len() != 55) || (b.len() > 55 && b[55] != 45) {
+            return None;
+        }
+        let high = __unhex(&b[3..19])?;
+        let low = __unhex(&b[19..35])?;
+        let span = __unhex(&b[36..52])?;
+        __unhex(&b[53..55])?;
+        if (high == 0 && low == 0) || span == 0 {
+            return None;
+        }
+        Some(TraceContext { high, low, span })
+    }
+}
+
+// The 64 bits of `v` as 16 hex digits.
+fn __hex16(v: int) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(16);
+    for i in 0..16 {
+        out.push(digits[(v >> (60 - 4 * i)) & 15]);
+    }
+    String::from_utf8(out) ?! "hex digits are text"
+}
+
+// The bits that lowercase hex digits (16 at most) say, or `None` if one is not a digit.
+fn __unhex(digits: &[u8]) -> Option<int> {
+    let mut v = 0;
+    for d in digits {
+        let c = d.saturate::<int>();
+        let n = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { return None };
+        v = (v *% 16) | n;
+    }
+    Some(v)
+}
+
+// Puts the task back in the trace it was in, however a `span_in`'s body is left.
+struct __TraceBack {
+    high: int,
+    low: int,
+}
+
+impl Drop for __TraceBack {
+    fn drop(self) {
+        __trace_set(self.high, self.low);
+    }
+}
+
+// `body()`, as a span named `name` of the trace a call from another process came in
+// (`obs.trace.1`): the task is in `ctx`'s trace while the body runs, and the span carries
+// the number of the span the call was made in, there (`remote_parent`).
+fn span_in<F: FnOnce() -> R, R>(ctx: TraceContext, name: &str, body: F) -> R with fail(F::Fails) {
+    let back = __TraceBack { high: __trace_part(0), low: __trace_part(1) };
+    __trace_set(ctx.high, ctx.low);
+    let end = __span_begin(name, &[("remote_parent", Field::Text(__hex16(ctx.span)))]);
+    body()?
+}
+
+// `body()`, as a span named `name` that is in a trace (`obs.trace.1`): the task's, or, if it
+// is in none, one begun for the span, which the task is in until the span ends. What a call
+// to another process is made in, so the call has a trace to carry.
+fn traced<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, Field)], body: F) -> R with fail(F::Fails) {
+    let back = __TraceBack { high: __trace_part(0), low: __trace_part(1) };
+    if __trace_now().is_none() {
+        __trace_set(__trace_fresh(), __trace_fresh());
+    }
     let end = __span_begin(name, fields);
     body()?
 }

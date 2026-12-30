@@ -72,7 +72,8 @@ it uses the one it keeps: a handler of an effect built inside another of the sam
 the one it replaces (a recorder, a fault injector).
 
 **obs.log.1** `log` is the prelude's write-only log: `log.debug(msg)`, `log.info(msg)`,
-`log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives), need no effect and
+`log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives) and, by name, the
+fields the event carries (**obs.field.1**), need no effect and
 change nothing the program computes. With no logger installed (**obs.log.2**), each event goes to
 standard error with its level. A local or item called `log` shadows it.
 
@@ -85,8 +86,8 @@ nothing.
 **obs.span.1** `span(name, body)` is `body()`, a closure with no parameters, run as a **span**
 named `name`: a part of the run that begins before the body runs and ends when the body is left,
 however it is (its end, a `return`, an error, an `escape`, a trap that unwinds it).
-`span_with(name, fields, body)` has it carry `fields`, a slice of `(&str, String)` pairs: each a
-name and a text, as a request's number. Both have the body's value, fail as it does, need no
+`span_with(name, fields, body)` has it carry `fields`, a slice of `(&str, Field)` pairs: each a
+name and a value (**obs.field.1**), as a request's number. Both have the body's value, fail as it does, need no
 effect of their own, and change nothing the body computes. A span has a number, its own in the
 run; the span it began in is its **parent**: the innermost one its task is in, and for a task in
 none, the one its starter was in when it started it. So spans follow the tasks: a task's spans
@@ -95,9 +96,10 @@ begin in the span the task was started in.
 **obs.span.2** `with Tracer = t { … }` tells `t`, the prelude's `Tracer`, of each span the code
 its block runs begins and ends (`fn begin(&self, span: &Span)`, `fn end(&self, span: &Span)`),
 as a logger is told of the log's events (**obs.log.2**): the innermost installed is told, in the
-task and in the tasks it starts in the block. A `Span` is `{ id, parent, task, name, fields }`:
-its number, its parent's if it has one, the number of the task it runs in, its name and what it
-carries. Spans stay ambient: no signature names `Tracer`, a tracer returns nothing, and with none
+task and in the tasks it starts in the block. A `Span` is
+`{ trace, id, parent, task, name, fields }`: the trace it is of, if its task is in one
+(**obs.trace.1**), its number, its parent's if it has one, the number of the task it runs in, its
+name and what it carries. Spans stay ambient: no signature names `Tracer`, a tracer returns nothing, and with none
 installed a span costs its number.
 
 **obs.span.3** A logger is told the span an event is logged in: the log calls
@@ -107,6 +109,51 @@ in, or `None`; unless a logger defines it, it is `event(level, text)`.
 **obs.span.4** A trap in a span has a note (**trap.note.1**), unless it has another: `in span`,
 then the spans its task is in, outermost first, with ` > ` between: each by its name between
 backquotes, and the one the task was started in by its number.
+
+**obs.span.5** Where a tracer is installed, a scope and a spawned task are spans it is told of by
+themselves: `scope` runs as a span named `scope`, and each task spawned as one named `task`,
+which begins when the task first runs, in the span the task was spawned in, and ends when its
+closure has ended: with its value, with an error, or cancelled. A task that traps is not said to
+end. So what a tracer is told is the tree of the scopes and tasks, with the spans the code names
+inside it. With no tracer installed neither is a span: a trap's note (**obs.span.4**) names the
+spans the code began only.
+
+**obs.field.1** A log event, a span and a measurement carry **fields**: each a name and a
+`Field`, which is `Int(int)`, `Float(f64)`, `Bool(bool)` or `Text(String)`, so what takes it has
+its type. A field is shown as its value is. The log's four calls and the three of `metric` take
+them as the argument named `fields`, a `Vec<(&str, Field)>` that is empty when left out:
+`log.info(fmt"filled", fields: [("venue", Field::Text(v)), ("qty", Field::Int(n))])`. A logger is
+given an event's fields by `Logger::event_with(span, level, text, fields)`; unless a logger
+defines it, it is `event_in` (**obs.span.3**) of the text with each field after it as
+` name=value`, which is also what goes to standard error with no logger installed.
+
+**obs.metric.1** `metric` is the prelude's write-only measurements, ambient as the log is:
+`metric.count(name, by)` counts `name` `by` more (1 if left out), `metric.gauge(name, value)` says
+what `name` is now, and `metric.observe(name, value)` is one more observation of `name` (a
+duration, a size), `value` being an `f64`. Each takes fields (**obs.field.1**), which tell one
+series of a name from another. They need no effect and change nothing the program computes. With
+no meter installed (**obs.metric.2**) a measurement goes nowhere. A local or item called `metric`
+shadows it.
+
+**obs.metric.2** `with Meter = m { … }` gives `m`, the prelude's `Meter`, the measurements the
+code its block runs makes (`fn count(&self, name: &str, by: int, fields: &[(&str, Field)])`,
+and `gauge` and `observe` with an `f64` for `by`), as a logger is given the log's events
+(**obs.log.2**): the innermost installed takes them, in the task and in the tasks it starts in
+the block. No signature names `Meter`, and a meter returns nothing.
+
+**obs.trace.1** A task may be in a **trace**: a number of 128 bits that the spans of one request
+share wherever they run. `traced(name, fields, body)` is `span_with`, in the task's trace, or,
+for a task in none, in one begun for the span, which the task is in until the span ends. A task
+is started in the trace its starter is in. `TraceContext::current()` is where the running task
+is, if it is in a trace: `{ high, low, span }`, the trace's two halves and the number of the
+innermost span the task is in (0 for none). `traceparent()` writes it as W3C Trace Context's
+header (`00-`, the trace as 32 hex digits, `-`, the span as 16, `-01`), and
+`TraceContext::from_traceparent(text)` reads one, `None` for what is not one (a trace or a span
+of zeros, version `ff`, a digit that is none). `span_in(ctx, name, body)` runs `body` as a span
+named `name` in `ctx`'s trace, carrying `remote_parent`, `ctx`'s span as 16 hex digits: what
+answers a call that came with `ctx` runs in it, and the task is back in the trace it was in, or
+in none, when the span ends. A trace's number is made from the run's hash seed
+(**coll.hash.2**) and a count, so a run with the seed given has the same ones.
 
 **eff.entry.1** An entry point (`main`, a test) has no effects: each need of its calls is met by a
 `with` inside it (E0602). It has the control effects, from the runtime.

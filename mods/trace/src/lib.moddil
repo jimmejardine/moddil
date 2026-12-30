@@ -1,7 +1,8 @@
 //! Tracers (`observability.md`: Spans and context propagation): handlers for the prelude's
 //! `Tracer`, which `with Tracer = t { … }` tells of each span the code its block runs begins
 //! and ends (`obs.span.2`). `Collector` keeps the spans that ended, for a test or a report to
-//! read; `ToLog` writes each to the log.
+//! read, and says how those of each name went; `ToLog` writes each to the log. `metrics` has
+//! the same for the prelude's `Meter`.
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
@@ -12,6 +13,16 @@ pub struct Finished {
     pub span: Span,
     pub began: Duration,
     pub took: Duration,
+}
+
+/// How the spans of one name went: how many ended, how long they took together, and the
+/// longest. What a rate and a duration are read from.
+#[derive(Debug, Clone)]
+pub struct Took {
+    pub name: String,
+    pub count: int,
+    pub total: Duration,
+    pub longest: Duration,
 }
 
 /// Keeps the spans that ended, in the order they did. Tasks that run at once may tell it of
@@ -37,6 +48,29 @@ impl Collector {
         };
         self.unlock();
         all
+    }
+
+    /// How the spans that have ended went, by name, in the order each name first ended.
+    pub fn by_name(&self) -> Vec<Took> {
+        let all = self.finished();
+        let mut out: Vec<Took> = Vec::new();
+        for f in &all {
+            let mut at = out.len();
+            for i in 0..out.len() {
+                if out[i].name == f.span.name {
+                    at = i;
+                }
+            }
+            if at == out.len() {
+                out.push(Took { name: f.span.name.clone(), count: 0, total: Duration::from_nanos(0), longest: Duration::from_nanos(0) });
+            }
+            out[at].count += 1;
+            out[at].total = out[at].total + f.took;
+            if f.took.nanos() > out[at].longest.nanos() {
+                out[at].longest = f.took;
+            }
+        }
+        out
     }
 
     /// The spans that have ended as text, a line each in the order they began: its name, its

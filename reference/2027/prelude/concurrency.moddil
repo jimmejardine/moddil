@@ -20,6 +20,8 @@ view Task<F, T> {
 // with `Trapped`. With `on: e`, its body runs on executor `e` (`task.executor.1`); otherwise on
 // the running task's.
 fn scope<F: FnOnce(&mut Scope) -> R, R>(body: F, isolate: bool = false, on: Executor = Executor { id: -1 }) -> R with spawn, fail(Trapped) {
+    // A span a tracer is told of (`obs.span.5`).
+    let span = __scope_span();
     let mut s = Scope { id: __scope_open(isolate, on.id) };
     __scope_run::<F, R>(&mut s, body)?
 }

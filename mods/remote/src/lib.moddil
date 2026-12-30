@@ -176,7 +176,16 @@ impl<N: Net> Http<N> {
 }
 
 impl<N: Net> Remote for Http<N> {
+    /// The call is a span in a trace (`obs.trace.1`), the caller's or one begun for it, and
+    /// its request carries the trace to the component, whose spans of it are the same trace's.
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
+        let fields = [("component", Field::Text(component.to_string())), ("operation", Field::Text(operation.to_string()))];
+        traced("remote call", &fields, || self.requested(component, operation, arguments, deadline)?)?
+    }
+}
+
+impl<N: Net> Http<N> {
+    fn requested(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
         let mut address = String::new();
         for (name, at) in &self.peers {
             if name.as_str() == component {

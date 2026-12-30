@@ -81,16 +81,41 @@ impl Status {
 pub struct Request {
     method: String,
     path: String,
+    /// Its headers, but the ones its sending writes (`Host`, `Content-Length`, `Connection`).
+    headers: Vec<(String, String)>,
     body: String,
 }
 
 impl Request {
     pub fn get(path: String) -> Request {
-        Request { method: "GET".to_string(), path, body: String::new() }
+        Request { method: "GET".to_string(), path, headers: Vec::new(), body: String::new() }
     }
 
     pub fn post(path: &str, body: &str) -> Request {
-        Request { method: "POST".to_string(), path: path.to_string(), body: body.to_string() }
+        Request { method: "POST".to_string(), path: path.to_string(), headers: Vec::new(), body: body.to_string() }
+    }
+
+    /// It, with header `name` saying `value` too.
+    pub fn with_header(self, name: &str, value: &str) -> Request {
+        let mut r = self;
+        r.headers.push((name.to_string(), value.to_string()));
+        r
+    }
+
+    /// Header `name`'s value (names compared without case), if it has the header.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        for h in &self.headers {
+            if h.0.to_lowercase() == name.to_lowercase() {
+                return Some(h.1.as_str());
+            }
+        }
+        None
+    }
+
+    /// The trace the request was made in (`obs.trace.1`): what its `traceparent` says, if it
+    /// has one that is one.
+    pub fn trace(&self) -> Option<TraceContext> {
+        TraceContext::from_traceparent(self.header("traceparent")?)
     }
 
     pub fn path(&self) -> &str {
@@ -104,14 +129,18 @@ impl Request {
     /// It as sent to `host`, asking for the connection to be kept if `keep`.
     fn to_text(&self, host: &str, keep: bool) -> String {
         let after = if keep { "keep-alive" } else { "close" };
-        fmt"{self.method} {self.path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {self.body.len()}\r\nConnection: {after}\r\n\r\n{self.body}"
+        let mut more = String::new();
+        for h in &self.headers {
+            more.push_str(fmt"{h.0}: {h.1}\r\n".as_str());
+        }
+        fmt"{self.method} {self.path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {self.body.len()}\r\nConnection: {after}\r\n{more}\r\n{self.body}"
     }
 
     fn parse(m: &Message) -> Option<Request> {
         let mut parts = m.start.split_once(" ")?;
         let method = parts.0;
         let (path, _) = parts.1.split_once(" ")?;
-        Some(Request { method: method.to_string(), path: path.to_string(), body: m.body.clone() })
+        Some(Request { method: method.to_string(), path: path.to_string(), headers: m.headers.clone(), body: m.body.clone() })
     }
 }
 
@@ -417,7 +446,7 @@ pub fn serve_connection<S: Stream, H: Handler>(conn: S, app: &H) with suspend, f
             None    => fail(HttpError::new("a request that does not parse")),
         };
         let keep = m.keeps();
-        let resp = app.handle(&req);
+        let resp = handled(app, &req);
         try { conn.write_text(&resp.to_text(keep))? } catch {
             e => fail(HttpError::new(e.reason())),
         }
@@ -425,6 +454,15 @@ pub fn serve_connection<S: Stream, H: Handler>(conn: S, app: &H) with suspend, f
             return;
         }
         served += 1;
+    }
+}
+
+/// `app`'s answer to `req`: made as a span of the trace the request was made in, if it says
+/// one (`obs.trace.1`), so what a tracer here is told of it joins what the caller's was.
+fn handled<H: Handler>(app: &H, req: &Request) -> Response with suspend {
+    match req.trace() {
+        Some(ctx) => span_in(ctx, "http request", || app.handle(req)),
+        None      => app.handle(req),
     }
 }
 
@@ -453,7 +491,7 @@ pub fn serve_watched<S: Stream, H: Handler>(conn: S, app: &H) with suspend, spaw
                 }
             }
         })?;
-        let r = app.handle(&req);
+        let r = handled(app, &req);
         s.stop();
         r
     })?;
@@ -645,7 +683,12 @@ impl Client {
                 return self.fetched(method, url, body, None)?;
             }
         }
-        let request = Request { method: method.to_string(), path: to.path.clone(), body: body.to_string() }.to_text(&to.authority, self.keep);
+        // A request made in a trace says so (`obs.trace.1`): W3C Trace Context's header.
+        let mut headers = Vec::new();
+        if let Some(ctx) = TraceContext::current() {
+            headers.push(("traceparent".to_string(), ctx.traceparent()));
+        }
+        let request = Request { method: method.to_string(), path: to.path.clone(), headers, body: body.to_string() }.to_text(&to.authority, self.keep);
         // The connection kept to this server is tried once: it may have been closed since.
         if let Some(wire) = self.kept_to(&to) {
             let answer = match try { over(&wire, &request, self.patience)? } {

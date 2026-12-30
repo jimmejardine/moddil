@@ -130,6 +130,22 @@ impl<M: Target> Compiler<'_, M> {
         // And a channel's end among them is the task's from then on, and its spawner's no
         // more.
         let rebias = self.rebias_glue(&key)?;
+        // A spawned task is a span a tracer is told of (`obs.span.5`): the prelude's
+        // `__task_begin` before its closure, and `__task_end` after, however it returned.
+        let told = if c.params.is_empty() {
+            let items = self.items;
+            match (
+                moddil_mir::Helper::TaskBegin.func(items),
+                moddil_mir::Helper::TaskEnd.func(items),
+            ) {
+                (Some(begin), Some(end)) => {
+                    Some((self.declare_fn(begin, &[])?.0, self.declare_fn(end, &[])?.0))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
@@ -153,9 +169,17 @@ impl<M: Target> Compiler<'_, M> {
                 Pass::Words(ts) if ts == [Scalar::I64] => vals.push(arg),
                 _ => return Err("a task's argument".to_string()),
             }
+            if let Some((begin, _)) = told {
+                let f = this.module.declare_func_in_func(begin, b.func);
+                b.ins().call(f, &[]);
+            }
             let f = this.module.declare_func_in_func(body, b.func);
             let fails = this.returns_status(body);
             let status = call_into(b, f, vals, &pass, out, err, fails);
+            if let Some((_, end)) = told {
+                let f = this.module.declare_func_in_func(end, b.func);
+                b.ins().call(f, &[]);
+            }
             entered.leave(b);
             b.ins().return_(&[status]);
             Ok(id)

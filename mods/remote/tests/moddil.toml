@@ -7,3 +7,4 @@ remote = { path = ".." }
 net = { path = "../../net" }
 serde = { path = "../../serde" }
 sim = { path = "../../sim" }
+trace = { path = "../../trace" }

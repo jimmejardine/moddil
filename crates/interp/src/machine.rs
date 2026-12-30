@@ -69,6 +69,14 @@ struct Machine<'a> {
     spans: std::collections::HashMap<usize, Vec<(i64, Option<String>)>>,
     /// How many spans the run has begun: the last one's number.
     spans_begun: i64,
+    /// The tasks a tracer was told the beginning of (`obs.span.5`), and is to be told the end.
+    told: std::collections::HashSet<usize>,
+    /// Each task's stack of meters (`obs.metric.2`), innermost last.
+    meters: std::collections::HashMap<usize, Vec<Value>>,
+    /// The trace each task is in (`obs.trace.1`): its number's two halves.
+    trace_ids: std::collections::HashMap<usize, [i64; 2]>,
+    /// How many halves of a trace's number the run has made.
+    traces_made: u64,
     /// The bodies run so far: asking the database for one costs more than most calls do.
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
     /// The bodies of the anonymous impls' methods called through `dyn` whose trait's method
@@ -240,6 +248,10 @@ impl<'a> Machine<'a> {
             tracers: std::collections::HashMap::new(),
             spans: std::collections::HashMap::new(),
             spans_begun: 0,
+            told: std::collections::HashSet::new(),
+            meters: std::collections::HashMap::new(),
+            trace_ids: std::collections::HashMap::new(),
+            traces_made: 0,
             bodies: std::cell::RefCell::default(),
             thunks: std::cell::RefCell::default(),
             calls: std::collections::HashMap::new(),
@@ -726,7 +738,13 @@ impl<'a> Machine<'a> {
                         self.stack.goto(target);
                     }
                     Ret::Task => {
-                        self.sched.end(self.stack.current(), Outcome::Value(value));
+                        if self.task_ends(Outcome::Value(value)) {
+                            return self.switch_next().map(Err);
+                        }
+                    }
+                    // The tracer was told: the task ends as it was to.
+                    Ret::Ended(outcome) => {
+                        self.sched.end(self.stack.current(), *outcome);
                         return self.switch_next().map(Err);
                     }
                     Ret::Drop | Ret::Top | Ret::Callback => {}
@@ -753,8 +771,9 @@ impl<'a> Machine<'a> {
                         self.stack.goto(target);
                     }
                     Ret::Task => {
-                        self.sched.end(self.stack.current(), Outcome::Error(error));
-                        return self.switch_next().map(Err);
+                        if self.task_ends(Outcome::Error(error)) {
+                            return self.switch_next().map(Err);
+                        }
                     }
                     _ => unreachable!("a checked program handles every error"),
                 }

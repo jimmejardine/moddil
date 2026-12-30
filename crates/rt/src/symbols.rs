@@ -3,9 +3,9 @@
 //! JIT binds the symbols ([`symbols`]); a built program and a WASM module link against them.
 
 use crate::allocs::{
-    alloc_pop, alloc_push, alloc_top, logger_pop, logger_push, logger_top, range_add, range_own,
-    range_owner, range_remove, span_pop, span_push, span_top_of_task, tracer_pop, tracer_push,
-    tracer_top,
+    alloc_pop, alloc_push, alloc_top, logger_pop, logger_push, logger_top, meter_pop, meter_push,
+    meter_top, range_add, range_own, range_owner, range_remove, span_pop, span_push,
+    span_top_of_task, trace_fresh, trace_part, trace_set, tracer_pop, tracer_push, tracer_top,
 };
 use crate::baton::DropFn;
 use crate::frames::frames;
@@ -211,6 +211,12 @@ runtime_fns! {
     SpanPush = span_push(*const u8, u64) -> i64;
     SpanPop = span_pop();
     SpanTop = span_top_of_task() -> i64;
+    MeterPush = meter_push(u64, u64);
+    MeterPop = meter_pop();
+    MeterTop = meter_top(*mut usize);
+    TraceSet = trace_set(i64, i64);
+    TracePart = trace_part(i64) -> i64;
+    TraceFresh = trace_fresh() -> i64;
 
     // The runtime a program installs, and its executors.
     InstallRuntime = install_runtime(i64, i64);

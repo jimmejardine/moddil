@@ -19,6 +19,9 @@ pub(crate) enum Ret {
     Drop,
     /// To the scheduler: the call is a task's closure (`task.spawn.1`).
     Task,
+    /// To the scheduler: the call is the prelude's `__task_end`, which tells a tracer of the
+    /// end of a task (`obs.span.5`) that ended with this outcome.
+    Ended(Box<crate::sched::Outcome>),
     /// Back to C: the call is a callback C made while a C call ran (`ffi.native.2`).
     Callback,
     /// To a buffer made or regrown where an allocator is installed (`alloc.with.1`): the
@@ -240,6 +243,11 @@ impl<'a> Stack<'a> {
     pub(crate) fn add_task(&mut self, first: Frame<'a>) -> usize {
         self.tasks.push(vec![first]);
         self.tasks.len() - 1
+    }
+
+    /// Has task `t`, which has not run yet, call `frame` before what it was to run.
+    pub(crate) fn push_on(&mut self, t: usize, frame: Frame<'a>) {
+        self.tasks[t].push(frame);
     }
 
     /// The running task.

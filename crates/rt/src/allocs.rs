@@ -3,7 +3,7 @@
 //! own, kept with its other state as it moves between threads ([`crate::run::TaskLocals`]), so
 //! it takes no lock; a spawned task starts with its spawner's innermost one (`alloc.task.1`).
 
-use crate::run::{ALLOCS, LOGGERS, SPANS, TRACERS, ctx};
+use crate::run::{ALLOCS, LOGGERS, METERS, SPANS, TRACE_ID, TRACERS, ctx};
 
 /// `__alloc_push`: `with Alloc = a` installs `a`, whose `&dyn Alloc` is `data` and `vtable`.
 #[allow(unsafe_code)]
@@ -198,6 +198,94 @@ pub(crate) fn begin_spans(top: [u64; 2], span: u64) {
             s.push((span, None));
         }
     });
+}
+
+/// `__meter_push`: `with Meter = m` installs `m`, whose `&dyn Meter` is `data` and `vtable`
+/// (`obs.metric.2`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_meter_push")]
+pub(crate) extern "C" fn meter_push(data: u64, vtable: u64) {
+    METERS.with(|a| a.borrow_mut().push([data, vtable]));
+}
+
+/// `__meter_pop`: the innermost one's block is left.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_meter_pop")]
+pub(crate) extern "C" fn meter_pop() {
+    METERS.with(|a| a.borrow_mut().pop());
+}
+
+/// `__meter_top`: the innermost one, as an `Option<&dyn Meter>` at `out` (two zero words for
+/// `None`), each word a pointer's width.
+///
+/// # Safety
+///
+/// `out` has room for two words.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_meter_top")]
+pub(crate) unsafe extern "C" fn meter_top(out: *mut usize) {
+    let top = meter_top_words();
+    // SAFETY: as the caller says; the words were addresses, so they fit.
+    unsafe {
+        *out = top[0] as usize;
+        *out.add(1) = top[1] as usize;
+    }
+}
+
+/// The running task's innermost meter, or zeros: what a task it starts begins with.
+pub(crate) fn meter_top_words() -> [u64; 2] {
+    METERS
+        .with(|a| a.borrow().last().copied())
+        .unwrap_or([0, 0])
+}
+
+/// `__trace_set`: the running task is in the trace numbered `high` and `low` from now on
+/// (`obs.trace.1`), or in none if both are 0.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_trace_set")]
+pub(crate) extern "C" fn trace_set(high: i64, low: i64) {
+    TRACE_ID.with(|t| t.set([high as u64, low as u64]));
+}
+
+/// `__trace_part`: a half of the number of the trace the running task is in, the high one for
+/// `which` 0 and the low one otherwise; 0 if it is in none.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_trace_part")]
+pub(crate) extern "C" fn trace_part(which: i64) -> i64 {
+    TRACE_ID.with(|t| t.get()[usize::from(which != 0)]) as i64
+}
+
+/// `__trace_fresh`: a half of a trace's number no other trace of the run has, and which
+/// another run's is unlikely to be: the run's hash seed and a count, mixed.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_trace_fresh")]
+pub(crate) extern "C" fn trace_fresh() -> i64 {
+    let n = ctx()
+        .traces
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    mix(crate::hash::hash_seed() as u64 ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as i64
+}
+
+/// SplitMix64's last step: `x`, its bits spread, and never 0.
+fn mix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)).max(1)
+}
+
+/// A task begins, with meter `top` in scope (zeros for none), in trace `trace` (zeros for
+/// none).
+pub(crate) fn begin_meter(top: [u64; 2], trace: [u64; 2]) {
+    METERS.with(|a| {
+        let mut a = a.borrow_mut();
+        a.clear();
+        if top != [0, 0] {
+            a.push(top);
+        }
+    });
+    TRACE_ID.with(|t| t.set(trace));
 }
 
 /// The spans the running task is in, outermost first, for a trap's report (`obs.span.4`): each
