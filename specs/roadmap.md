@@ -374,6 +374,10 @@ Left:
   values; effects other than `fail(E)` in a key's signature.
 - A variant's number of fields in reflection, so `serde` writes a variant of one positional
   field as that value and not a list of one.
+- `serde`: a refined field the text leaves out (`#[default]`, `#[serde(skip)]`) is its type's
+  default, which traps where it breaks the refinement and is no `DecodeError`: a template
+  cannot ask `Default::default()` of the base and make the value with `new`. A tuple, a
+  `Box<T>` and an untagged enum's variant with fields have no `Deserialize`.
 - `serde`: `f32` (the prelude has no `f64` to `f32` that may lose digits), and an enum with
   fields written under its variant's name, with no `tag` and no `untagged` (refused today).
 - `if v.is(x) { } else { }` in a template still warns (W0201) for an enum of one variant; the
@@ -492,14 +496,20 @@ part of it written (an element or a slice), and what a function of its base's tr
 changes are checked (`refine.base.1` to `refine.base.3`); a borrow that could outlive the
 check is E0322; a trait whose functions put a value of the refinement where it could not be
 asked, or hand a base's value out, is not inherited; a base holds no shared state
-(`refine.shared.1`); and no isolated scope takes a `refinement broken` or an `invariant
+(`refine.shared.1`), a cell holds no borrow (`core.cell.2`) and a predicate reads the value
+alone (`refine.pure.1`); and no isolated scope takes a `refinement broken` or an `invariant
 broken` trap. Left, before the checks pass trusts a refined place by its type:
 - not shown closed: a refinement in an `extern` function's result or a callback's argument
-  (FFI); and a generic refinement whose predicate reads its type parameter through a bound
-  (`type AllAlive<T: Alive> = Vec<T> where self[0].alive();`), made in generic code of that
-  code's own type parameter and reached with a type of shared state (a `Weak<int>`): E1105 is
-  asked where the arguments are types, not for each instance of generic code, as a literal's
-  E1101 is (`refine.generic.1`); a bound like `Owned` would say it in the signature;
+  (FFI). A predicate's calls are asked for what can differ for the same value over the
+  program's instances (`refine.pure.1`, E1102), which a contract's and an `invariant`'s are
+  not: `invariant self.v.capacity() >= 8` is accepted, and a clone breaks it (P144). What the
+  check costs a large program is not measured, and it names the first call that leads to
+  what differs, not each;
+- a predicate does not hand `self` to a function that takes a borrow of a base that is not
+  `Copy` (`type Alone = Rc<int> where Rc::strong_count(&self) == 1;` is E0201, with `self`
+  too: the predicate is checked for a value and for a borrow of one, and only a method call
+  takes either); a closure written before the refined value it is given, in a call's
+  arguments, does not have its parameter's type from it;
 - the rules that refuse are wider than they need be. A refined iterator is no `Iterator`
   (`fn total(it: impl Iterator<Item = int>)` refuses one, though `for x in it` and `it.next()`
   run): its `next` gives an associated type, taken for a view of the iterator, which
@@ -559,6 +569,36 @@ needs one yet: build it when one does.
   protobuf, gzip, a batch on a timer, or again after a refusal (`Retry-After`, a partial
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
+
+**P147. What the borrow checker refuses that is sound, and the walks over a type left**
+(`crates/mir` `ownership.rs`, `crates/sema` `items.rs`, `traits.rs`; each M;
+[`views.md`](../reference/2027/views.md) `view.borrow.2`). A borrow written through what
+reaches a place, what a call keeps and what a closure gives back are checked, by rules wider
+than they need be:
+- a closure keeps or gives back what it is lent only where the bound it is written for says
+  so: one with no bound to read (a `let`, a `dyn Fn`, an `impl Fn` parameter's own caller) is
+  taken to keep what it is given and may not be lent a local it could keep; a stored closure
+  gives back no borrow of what it owns (`Box<dyn Fn() -> &Vec<int>>` of `|| &v` is E0308,
+  though the borrow is used only while the closure lives);
+- a cell holds no borrow (`core.cell.2`), so there is no `Mutex<&T>` or `Mutex<Option<&mut
+  T>>`: a cell that ties what it holds to its own borrow, as a `Vec<&T>` does, needs the
+  checker to see a write through a shared borrow; `Lender::fold`'s accumulator is `Owned`
+  for the same reason;
+- a generic function's result of a type parameter says `from` to hold a borrow of what it
+  was lent; a task's result is told apart from the scope its task borrows only where the
+  scope's handle is a parameter (not a field of a view);
+- one place can be given two E0308 or E0402 for one fault (the store and the drop, the bound
+  and the trait's supertrait).
+The walks over a type, audited for a key that is not the whole type, a stop at a type's
+arguments and an unsafe answer at a depth, and not changed: `size_of_depth` answers 0 past 32
+types, so `Copy`'s 64-byte cap is not asked there; `shares_state_in` answers no for an
+associated type; `no_length_in` does not follow a refinement to its base; `has_interior`
+does not look behind a shared borrow (`alloc.view.1`); `secret_in` answers no for a closure,
+a `dyn` value, an `impl Trait` and an associated type; and the walks with no limit
+(`selfs_reached`, `shares_state_in`, `no_length_in`, `clones_as_it_is`, `holds_rc`,
+`shares_end`) do not end on a type that holds itself with ever larger arguments
+(`struct S<T> { v: Vec<S<(T, T)>> }`), which nothing refuses. `Seen` and `may_borrow_of`
+have no tests of their own, only the conformance cases.
 
 **P145. Standard output and input** (`mods/runtime`, `crates/os`, `crates/rt`, `crates/mir`,
 `crates/interp`, `crates/wasm`; each M; [`lifecycle.md`](lifecycle.md)). `Stdio` hands out
