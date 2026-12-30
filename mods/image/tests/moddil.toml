@@ -1,0 +1,8 @@
+[mod]
+name = "image_tests"
+edition = "2027"
+
+[dependencies]
+image = { path = ".." }
+gpu = { path = "../../gpu" }
+compress = { path = "../../compress" }

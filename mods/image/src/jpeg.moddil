@@ -1,0 +1,1289 @@
+//! JPEG (ITU-T T.81, in JFIF files): `decode` reads Huffman-coded DCT images of 8 bits a
+//! sample, baseline, extended sequential and progressive; `encode` writes baseline ones.
+//!
+//! `decode` gives `Grey` for an image of one component and `Rgb` for one of three (YCbCr, or
+//! RGB where an Adobe marker or the components' names say so), whatever their sampling
+//! factors, with restart intervals or without; JFIF, EXIF and other application markers are
+//! skipped. It refuses, as `Unsupported`, images of four components (CMYK), of 12 bits, with
+//! arithmetic coding, lossless and hierarchical ones, and one whose height comes after its
+//! first scan (`DNL`).
+//!
+//! The arithmetic is in integers, and is libjpeg's: its accurate inverse DCT (`jidctint`, the
+//! "slow" one), its triangle filter for chroma at half the width, half the height or both
+//! (its "fancy upsampling"; other factors repeat samples), and its fixed-point colour
+//! conversion. So what is read is, to the bit, what libjpeg and libjpeg-turbo read, on every
+//! target.
+
+use mod::{Format, ImageError, MOST_PIXELS, Pixels, be16, byte, luma, push_be};
+
+/// Where each coefficient of a block is, in the order a file gives them: along the diagonals.
+const ZIGZAG: [int; 64] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63];
+
+/// The DCT's constants, as libjpeg has them: each times 2¹³.
+const F_0_298: int = 2446;
+
+const F_0_390: int = 3196;
+
+const F_0_541: int = 4433;
+
+const F_0_765: int = 6270;
+
+const F_0_899: int = 7373;
+
+const F_1_175: int = 9633;
+
+const F_1_501: int = 12299;
+
+const F_1_847: int = 15137;
+
+const F_1_961: int = 16069;
+
+const F_2_053: int = 16819;
+
+const F_2_562: int = 20995;
+
+const F_3_072: int = 25172;
+
+/// How many scans an image may have: a progressive one has ten or so, and each costs a pass
+/// over the image.
+const MOST_SCANS: int = 1000;
+
+/// The tables the standard gives as typical (its Annex K), which `encode` uses: what each
+/// coefficient is divided by at quality 50, in the file's order, for brightness and for
+/// colour; and the Huffman codes, as how many have each length and their symbols in order.
+const LUMA_QUANT: [int; 64] = [16, 11, 12, 14, 12, 10, 16, 14, 13, 14, 18, 17, 16, 19, 24, 40, 26, 24, 22, 22, 24, 49, 35, 37, 29, 40, 58, 51, 61, 60, 57, 51, 56, 55, 64, 72, 92, 78, 64, 68, 87, 69, 55, 56, 80, 109, 81, 87, 95, 98, 103, 104, 103, 62, 77, 113, 121, 112, 100, 120, 92, 101, 103, 99];
+
+const CHROMA_QUANT: [int; 64] = [17, 18, 18, 24, 21, 24, 47, 26, 26, 47, 99, 66, 56, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99];
+
+const DC_LUMA_COUNTS: [int; 16] = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
+
+const DC_CHROMA_COUNTS: [int; 16] = [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
+
+const DC_SYMBOLS: [int; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+const AC_LUMA_COUNTS: [int; 16] = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125];
+
+const AC_LUMA_SYMBOLS: [int; 162] = [1, 2, 3, 0, 4, 17, 5, 18, 33, 49, 65, 6, 19, 81, 97, 7, 34, 113, 20, 50, 129, 145, 161, 8, 35, 66, 177, 193, 21, 82, 209, 240, 36, 51, 98, 114, 130, 9, 10, 22, 23, 24, 25, 26, 37, 38, 39, 40, 41, 42, 52, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73, 74, 83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105, 106, 115, 116, 117, 118, 119, 120, 121, 122, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148, 149, 150, 151, 152, 153, 154, 162, 163, 164, 165, 166, 167, 168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186, 194, 195, 196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250];
+
+const AC_CHROMA_COUNTS: [int; 16] = [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119];
+
+const AC_CHROMA_SYMBOLS: [int; 162] = [0, 1, 2, 3, 17, 4, 5, 33, 49, 6, 18, 65, 81, 7, 97, 113, 19, 34, 50, 129, 8, 20, 66, 145, 161, 177, 193, 9, 35, 51, 82, 240, 21, 98, 114, 209, 10, 22, 36, 52, 225, 37, 241, 23, 24, 25, 26, 38, 39, 40, 41, 42, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73, 74, 83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105, 106, 115, 116, 117, 118, 119, 120, 121, 122, 130, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148, 149, 150, 151, 152, 153, 154, 162, 163, 164, 165, 166, 167, 168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186, 194, 195, 196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218, 226, 227, 228, 229, 230, 231, 232, 233, 234, 242, 243, 244, 245, 246, 247, 248, 249, 250];
+
+fn invalid(what: &str) -> ImageError {
+    ImageError::Invalid(what.to_string())
+}
+
+fn unsupported(what: &str) -> ImageError {
+    ImageError::Unsupported(what.to_string())
+}
+
+/// `a / b`, rounded up, for numbers above 0.
+fn up(a: int, b: int) -> int {
+    (a + b - 1) / b
+}
+
+fn clamped(v: int) -> u8 {
+    (if v < 0 { 0 } else if v > 255 { 255 } else { v }).truncate::<u8>()
+}
+
+/// Where a scan's reader is: the next byte, and the bits taken from the bytes before it and
+/// not yet read, the first read highest. Past the scan's last byte it holds `pad` zero bits,
+/// lowest, so that a code can be looked at whole: reading one of them fails.
+struct Bits {
+    at: int,
+    held: int,
+    count: int,
+    pad: int,
+}
+
+impl Bits {
+    fn new(at: int) -> Bits {
+        Bits { at, held: 0, count: 0, pad: 0 }
+    }
+
+    /// Holds 49 bits at least. A byte of ones in a scan is followed by a zero byte, or is the
+    /// start of a marker: the scan's end.
+    fn fill(&mut self, bytes: &[u8]) {
+        while self.count <= 48 {
+            let mut b = 0;
+            let mut real = false;
+            if self.at < bytes.len() {
+                b = byte(bytes[self.at]);
+                if b != 255 {
+                    self.at += 1;
+                    real = true;
+                } else if self.at + 1 < bytes.len() {
+                    let after = byte(bytes[self.at + 1]);
+                    if after == 0 {
+                        self.at += 2;
+                        real = true;
+                    } else if after == 255 {
+                        // A byte of ones before a marker is filler.
+                        self.at += 1;
+                        continue;
+                    }
+                }
+            }
+            if !real {
+                b = 0;
+                self.pad += 8;
+            }
+            self.held = ((self.held & ((1 << self.count) - 1)) << 8) | b;
+            self.count += 8;
+        }
+    }
+
+    /// The next 16 bits, not taken.
+    fn peek(&mut self, bytes: &[u8]) -> int {
+        if self.count < 16 {
+            self.fill(bytes);
+        }
+        (self.held >> (self.count - 16)) & 65535
+    }
+
+    /// Takes `n` bits looked at. Fails if the scan has not that many.
+    fn skip(&mut self, bytes: &[u8], n: int) with fail(ImageError) {
+        self.count -= n;
+        if self.count < self.pad {
+            if self.at + 2 > bytes.len() {
+                fail(ImageError::Truncated);
+            }
+            fail(invalid("a scan that ends before its last block"));
+        }
+    }
+
+    /// The next `n` bits (16 at most) as a number.
+    fn take(&mut self, bytes: &[u8], n: int) -> int with fail(ImageError) {
+        if n == 0 {
+            return 0;
+        }
+        if self.count < n {
+            self.fill(bytes);
+        }
+        let v = (self.held >> (self.count - n)) & ((1 << n) - 1);
+        self.skip(bytes, n)?;
+        v
+    }
+
+    /// Passes restart marker `n`, which is due: the bits left of the byte before it are
+    /// dropped.
+    fn restart(&mut self, bytes: &[u8], n: int) with fail(ImageError) {
+        self.held = 0;
+        self.count = 0;
+        self.pad = 0;
+        while self.at + 1 < bytes.len() && byte(bytes[self.at]) == 255 && byte(bytes[self.at + 1]) == 255 {
+            self.at += 1;
+        }
+        if self.at + 2 > bytes.len() {
+            fail(ImageError::Truncated);
+        }
+        if byte(bytes[self.at]) != 255 || byte(bytes[self.at + 1]) != 208 + n {
+            fail(invalid("no restart marker where one is due"));
+        }
+        self.at += 2;
+    }
+}
+
+/// A Huffman code, as its decoder wants it: for each 8 bits a code may begin with, the code's
+/// length and symbol if it is that short (`look`, else 0); and for each length, the first code
+/// of it, one past the last (as 16 bits, the code highest), and where its symbols start.
+struct Huffman {
+    defined: bool,
+    look: Vec<int>,
+    first: Vec<int>,
+    limit: Vec<int>,
+    offset: Vec<int>,
+    symbols: Vec<int>,
+}
+
+impl Huffman {
+    /// The code no table has defined.
+    fn none() -> Huffman {
+        Huffman { defined: false, look: Vec::new(), first: Vec::new(), limit: Vec::new(), offset: Vec::new(), symbols: Vec::new() }
+    }
+
+    /// The code with `counts[n - 1]` symbols of `n` bits, which are `symbols` in order. Fails
+    /// if there are more codes of a length than there can be.
+    fn new(counts: &[int], symbols: &[int]) -> Huffman with fail(ImageError) {
+        let mut look: Vec<int> = Vec::filled(0, 256);
+        let mut first: Vec<int> = Vec::filled(0, 17);
+        let mut limit: Vec<int> = Vec::filled(0, 17);
+        let mut offset: Vec<int> = Vec::filled(0, 17);
+        let mut code = 0;
+        let mut k = 0;
+        for len in 1..17 {
+            let count = counts[len - 1];
+            first[len] = code;
+            offset[len] = k;
+            if code + count > (1 << len) {
+                fail(invalid("a Huffman table with too many codes of a length"));
+            }
+            if len <= 8 {
+                for j in 0..count {
+                    let lowest = (code + j) << (8 - len);
+                    for t in 0.. (1 << (8 - len)) {
+                        look[lowest + t] = (len << 8) | symbols[k + j];
+                    }
+                }
+            }
+            code += count;
+            k += count;
+            limit[len] = code << (16 - len);
+            code = code * 2;
+        }
+        Huffman { defined: true, look, first, limit, offset, symbols: Vec::from_slice(symbols) }
+    }
+
+    /// The next symbol of the scan.
+    fn next(&self, bits: &mut Bits, bytes: &[u8]) -> int with fail(ImageError) {
+        let c = bits.peek(bytes);
+        let fast = self.look[c >> 8];
+        if fast != 0 {
+            bits.skip(bytes, fast >> 8)?;
+            return fast & 255;
+        }
+        for len in 9..17 {
+            if c < self.limit[len] {
+                bits.skip(bytes, len)?;
+                return self.symbols[self.offset[len] + (c >> (16 - len)) - self.first[len]];
+            }
+        }
+        fail(invalid("bits that are no symbol's code"))
+    }
+}
+
+/// One of an image's components: brightness, or one of its two colour differences.
+struct Component {
+    id: int,
+    /// Its sampling factors: how many of its blocks, across and down, go with the other
+    /// components' in a unit of an interleaved scan.
+    h: int,
+    v: int,
+    /// Which table its coefficients were divided by, and the table, once a scan has used it:
+    /// each coefficient's divisor, where `ZIGZAG` puts it.
+    table: int,
+    quant: Vec<int>,
+    /// Its samples across and down, and its blocks: whole units' worth.
+    width: int,
+    height: int,
+    across: int,
+    down: int,
+    /// Its blocks' coefficients as the scans leave them, 64 a block, each where `ZIGZAG` puts
+    /// it.
+    coefs: Vec<i16>,
+}
+
+/// What a frame header (`SOF`) says of the image.
+struct Frame {
+    width: int,
+    height: int,
+    progressive: bool,
+    /// The greatest sampling factors, and how many units an interleaved scan has.
+    hmax: int,
+    vmax: int,
+    units_across: int,
+    units_down: int,
+    comps: Vec<Component>,
+}
+
+/// The image the JPEG file `bytes` holds. Fails if the file ends early, is not a JPEG, is of
+/// a kind this mod does not read (the file's head says which), or has more than `MOST_PIXELS`
+/// pixels.
+pub fn decode(bytes: &[u8]) -> Pixels with fail(ImageError) {
+    decode_within(bytes, MOST_PIXELS)?
+}
+
+/// `decode`, failing with `TooLarge` if the image has more than `most` pixels.
+pub fn decode_within(bytes: &[u8], most: int) -> Pixels with fail(ImageError)
+    requires most >= 0
+{
+    if bytes.len() < 2 {
+        fail(ImageError::Truncated);
+    }
+    if byte(bytes[0]) != 255 || byte(bytes[1]) != 216 {
+        fail(invalid("no JPEG start of image"));
+    }
+    let mut at = 2;
+    let mut quant: Vec<Vec<int>> = Vec::new();
+    let mut dc: Vec<Huffman> = Vec::new();
+    let mut ac: Vec<Huffman> = Vec::new();
+    for _ in 0..4 {
+        quant.push(Vec::new());
+        dc.push(Huffman::none());
+        ac.push(Huffman::none());
+    }
+    let mut frame: Option<Frame> = None;
+    let mut restart = 0;
+    let mut scans = 0;
+    let mut jfif = false;
+    // An Adobe marker's colour transform: 0 says the components are red, green and blue.
+    let mut adobe = -1;
+    loop {
+        // To the next marker: a byte of ones, then one that is neither zero nor ones.
+        loop {
+            if at + 2 > bytes.len() {
+                fail(ImageError::Truncated);
+            }
+            if byte(bytes[at]) == 255 && byte(bytes[at + 1]) != 0 && byte(bytes[at + 1]) != 255 {
+                break;
+            }
+            at += 1;
+        }
+        let marker = byte(bytes[at + 1]);
+        at += 2;
+        if marker == 217 {
+            break;
+        }
+        if marker == 1 || (marker >= 208 && marker <= 216) {
+            // Markers with nothing after them: a restart left over, a second start.
+            continue;
+        }
+        if at + 2 > bytes.len() {
+            fail(ImageError::Truncated);
+        }
+        let len = be16(bytes, at);
+        if len < 2 {
+            fail(invalid("a segment shorter than its length"));
+        }
+        if at + len > bytes.len() {
+            fail(ImageError::Truncated);
+        }
+        let body = &bytes[at + 2..at + len];
+        at += len;
+        if marker == 219 {
+            read_quant(body, &mut quant)?;
+        } else if marker == 196 {
+            read_huffman(body, &mut dc, &mut ac)?;
+        } else if marker == 192 || marker == 193 || marker == 194 {
+            if frame.is_some() {
+                fail(invalid("two frame headers"));
+            }
+            frame = Some(read_frame(body, marker == 194, most)?);
+        } else if marker == 204 || (marker >= 201 && marker <= 207) {
+            fail(unsupported("a JPEG with arithmetic coding"));
+        } else if marker == 195 || (marker >= 197 && marker <= 199) {
+            fail(unsupported("a lossless or hierarchical JPEG"));
+        } else if marker == 220 {
+            fail(unsupported("a JPEG whose height comes after its scan"));
+        } else if marker == 221 {
+            if body.len() != 2 {
+                fail(invalid("a restart interval of the wrong length"));
+            }
+            restart = be16(body, 0);
+        } else if marker == 218 {
+            scans += 1;
+            if scans > MOST_SCANS {
+                fail(invalid("more scans than an image has"));
+            }
+            match &mut frame {
+                Some(f) => {
+                    at = read_scan(bytes, body, at, f, &dc, &ac, &quant, restart)?;
+                }
+                None => fail(invalid("a scan before the frame header")),
+            }
+        } else if marker == 224 {
+            jfif = jfif || (body.len() >= 5 && byte(body[0]) == 74 && byte(body[1]) == 70 && byte(body[2]) == 73 && byte(body[3]) == 70 && byte(body[4]) == 0);
+        } else if marker == 238 {
+            if body.len() >= 12 && byte(body[0]) == 65 && byte(body[1]) == 100 && byte(body[2]) == 111 && byte(body[3]) == 98 && byte(body[4]) == 101 {
+                adobe = byte(body[11]);
+            }
+        }
+        // Anything else (comments, EXIF, colour profiles) is skipped.
+    }
+    let f = match frame {
+        Some(f) => f,
+        None    => fail(invalid("no frame header")),
+    };
+    if scans == 0 {
+        fail(invalid("no scan"));
+    }
+    let mut planes: Vec<Vec<u8>> = Vec::new();
+    for c in f.comps.iter() {
+        planes.push(upsampled(&f, c, samples(c).as_slice()));
+    }
+    if planes.len() == 1 {
+        let grey = planes.pop() ?! "one plane";
+        return Pixels::from_bytes(f.width, f.height, Format::Grey, grey)?;
+    }
+    let named = f.comps[0].id == 82 && f.comps[1].id == 71 && f.comps[2].id == 66;
+    let rgb = if adobe >= 0 { adobe == 0 } else { !jfif && named };
+    let n = f.width * f.height;
+    let (p0, p1, p2) = (planes[0].as_slice(), planes[1].as_slice(), planes[2].as_slice());
+    let mut out: Vec<u8> = Vec::with_capacity(n * 3);
+    for i in 0..n {
+        if rgb {
+            out.push(p0[i]);
+            out.push(p1[i]);
+            out.push(p2[i]);
+        } else {
+            let y = byte(p0[i]);
+            let cb = byte(p1[i]) - 128;
+            let cr = byte(p2[i]) - 128;
+            out.push(clamped(y + ((91881 * cr + 32768) >> 16)));
+            out.push(clamped(y + ((-22554 * cb - 46802 * cr + 32768) >> 16)));
+            out.push(clamped(y + ((116130 * cb + 32768) >> 16)));
+        }
+    }
+    Pixels::from_bytes(f.width, f.height, Format::Rgb, out)?
+}
+
+/// Reads the quantization tables of a `DQT` segment.
+fn read_quant(body: &[u8], quant: &mut Vec<Vec<int>>) with fail(ImageError) {
+    let mut at = 0;
+    while at < body.len() {
+        let wide = byte(body[at]) >> 4;
+        let which = byte(body[at]) & 15;
+        if wide > 1 || which > 3 {
+            fail(invalid("a quantization table of no kind"));
+        }
+        at += 1;
+        if at + 64 * (wide + 1) > body.len() {
+            fail(invalid("a quantization table cut short"));
+        }
+        let mut table: Vec<int> = Vec::filled(0, 64);
+        for k in 0..64 {
+            table[ZIGZAG[k]] = if wide == 1 { be16(body, at + 2 * k) } else { byte(body[at + k]) };
+        }
+        at += 64 * (wide + 1);
+        quant[which] = table;
+    }
+}
+
+/// Reads the Huffman tables of a `DHT` segment.
+fn read_huffman(body: &[u8], dc: &mut Vec<Huffman>, ac: &mut Vec<Huffman>) with fail(ImageError) {
+    let mut at = 0;
+    while at < body.len() {
+        let kind = byte(body[at]) >> 4;
+        let which = byte(body[at]) & 15;
+        if kind > 1 || which > 3 {
+            fail(invalid("a Huffman table of no kind"));
+        }
+        at += 1;
+        if at + 16 > body.len() {
+            fail(invalid("a Huffman table cut short"));
+        }
+        let mut counts: Vec<int> = Vec::with_capacity(16);
+        let mut total = 0;
+        for k in 0..16 {
+            counts.push(byte(body[at + k]));
+            total += byte(body[at + k]);
+        }
+        at += 16;
+        if total > 256 || at + total > body.len() {
+            fail(invalid("a Huffman table cut short"));
+        }
+        let mut symbols: Vec<int> = Vec::with_capacity(total);
+        for k in 0..total {
+            symbols.push(byte(body[at + k]));
+        }
+        at += total;
+        let table = Huffman::new(counts.as_slice(), symbols.as_slice())?;
+        if kind == 0 {
+            dc[which] = table;
+        } else {
+            ac[which] = table;
+        }
+    }
+}
+
+/// The frame a frame header's `body` describes, with room for its coefficients. Fails if it
+/// is none, is of a kind not read, or has more than `most` pixels.
+fn read_frame(body: &[u8], progressive: bool, most: int) -> Frame with fail(ImageError) {
+    if body.len() < 6 {
+        fail(invalid("a frame header cut short"));
+    }
+    if byte(body[0]) != 8 {
+        fail(unsupported("a JPEG of 12 or 16 bits a sample"));
+    }
+    let height = be16(body, 1);
+    let width = be16(body, 3);
+    let n = byte(body[5]);
+    if body.len() != 6 + 3 * n {
+        fail(invalid("a frame header of the wrong length"));
+    }
+    if width == 0 {
+        fail(invalid("a width that is none"));
+    }
+    if height == 0 {
+        fail(unsupported("a JPEG whose height comes after its scan"));
+    }
+    if n == 4 {
+        fail(unsupported("a JPEG of four components (CMYK)"));
+    }
+    if n != 1 && n != 3 {
+        fail(unsupported(fmt"a JPEG of {n} components".as_str()));
+    }
+    if width * height > most {
+        fail(ImageError::TooLarge);
+    }
+    let mut comps: Vec<Component> = Vec::new();
+    let mut hmax = 1;
+    let mut vmax = 1;
+    for i in 0..n {
+        let id = byte(body[6 + 3 * i]);
+        // A lone component's factors mean nothing: its scan is not interleaved.
+        let h = if n == 1 { 1 } else { byte(body[7 + 3 * i]) >> 4 };
+        let v = if n == 1 { 1 } else { byte(body[7 + 3 * i]) & 15 };
+        let table = byte(body[8 + 3 * i]);
+        if h < 1 || h > 4 || v < 1 || v > 4 || table > 3 {
+            fail(invalid("a component with a sampling factor or table that is none"));
+        }
+        for c in comps.iter() {
+            if c.id == id {
+                fail(invalid("two components of one name"));
+            }
+        }
+        if h > hmax {
+            hmax = h;
+        }
+        if v > vmax {
+            vmax = v;
+        }
+        comps.push(Component { id, h, v, table, quant: Vec::new(), width: 0, height: 0, across: 0, down: 0, coefs: Vec::new() });
+    }
+    let units_across = up(width, 8 * hmax);
+    let units_down = up(height, 8 * vmax);
+    let zero: i16 = 0;
+    for c in comps.iter_mut() {
+        c.width = up(width * c.h, hmax);
+        c.height = up(height * c.v, vmax);
+        c.across = units_across * c.h;
+        c.down = units_down * c.v;
+        c.coefs = Vec::filled(zero, c.across * c.down * 64);
+    }
+    Frame { width, height, progressive, hmax, vmax, units_across, units_down, comps }
+}
+
+/// The number the `s` bits `v` stand for: the lower half of their values are the negative
+/// ones.
+fn extend(v: int, s: int) -> int {
+    if s == 0 { 0 } else if v < (1 << (s - 1)) { v - (1 << s) + 1 } else { v }
+}
+
+fn coef(v: int) -> i16 {
+    v.saturate::<i16>()
+}
+
+/// A block's difference from the DC coefficient before it.
+fn dc_difference(bytes: &[u8], bits: &mut Bits, dc: &Huffman) -> int with fail(ImageError) {
+    let s = dc.next(bits, bytes)?;
+    if s > 16 {
+        fail(invalid("a DC coefficient of more than 16 bits"));
+    }
+    extend(bits.take(bytes, s)?, s)
+}
+
+/// A block's coefficients 1 to 63 of a sequential scan, into `coefs` from `base`.
+fn sequential(bytes: &[u8], bits: &mut Bits, ac: &Huffman, coefs: &mut [i16], base: int) with fail(ImageError) {
+    let mut k = 1;
+    while k < 64 {
+        let symbol = ac.next(bits, bytes)?;
+        let zeros = symbol >> 4;
+        let s = symbol & 15;
+        if s == 0 {
+            if zeros != 15 {
+                break;
+            }
+            k += 16;
+            continue;
+        }
+        k += zeros;
+        if k > 63 {
+            fail(invalid("a block of more than 64 coefficients"));
+        }
+        coefs[base + ZIGZAG[k]] = coef(extend(bits.take(bytes, s)?, s));
+        k += 1;
+    }
+}
+
+/// A block's coefficients `band.0` to `band.1` of a progressive scan that is the first to
+/// give them: their bits from `low` up. `run` is how many blocks more have none, this one
+/// too; what is returned is that for the next block.
+fn ac_first(bytes: &[u8], bits: &mut Bits, ac: &Huffman, coefs: &mut [i16], base: int, band: (int, int), low: int, run: int) -> int with fail(ImageError) {
+    if run > 0 {
+        return run - 1;
+    }
+    let (start, end) = band;
+    let mut k = start;
+    while k <= end {
+        let symbol = ac.next(bits, bytes)?;
+        let r = symbol >> 4;
+        let s = symbol & 15;
+        if s == 0 {
+            if r != 15 {
+                // The band ends here, in this block and 2^r - 1 + (r bits) more.
+                return (1 << r) - 1 + bits.take(bytes, r)?;
+            }
+            k += 16;
+            continue;
+        }
+        k += r;
+        if k > end {
+            fail(invalid("a block of more coefficients than its scan's"));
+        }
+        coefs[base + ZIGZAG[k]] = coef(extend(bits.take(bytes, s)?, s) * (1 << low));
+        k += 1;
+    }
+    0
+}
+
+/// One more bit, bit `low`, of the coefficient at `at`, which is not zero, if the scan's next
+/// bit says.
+fn refine(bytes: &[u8], bits: &mut Bits, coefs: &mut [i16], at: int, low: int) with fail(ImageError) {
+    if bits.take(bytes, 1)? == 1 {
+        let c = coefs[at].saturate::<int>();
+        let bit = 1 << low;
+        if c & bit == 0 {
+            coefs[at] = coef(if c >= 0 { c + bit } else { c - bit });
+        }
+    }
+}
+
+/// A block's coefficients `band.0` to `band.1` of a progressive scan that gives one more bit
+/// of them, bit `low`: of those that are not zero already, and of the ones that become ±1 at
+/// that bit. `run` is as `ac_first`'s.
+fn ac_refine(bytes: &[u8], bits: &mut Bits, ac: &Huffman, coefs: &mut [i16], base: int, band: (int, int), low: int, run: int) -> int with fail(ImageError) {
+    let (start, end) = band;
+    let mut k = start;
+    let mut blocks = run;
+    if blocks == 0 {
+        while k <= end {
+            let symbol = ac.next(bits, bytes)?;
+            let mut r = symbol >> 4;
+            let s = symbol & 15;
+            let mut fresh = 0;
+            if s == 1 {
+                fresh = if bits.take(bytes, 1)? == 1 { 1 << low } else { -(1 << low) };
+            } else if s != 0 {
+                fail(invalid("a refining scan with a coefficient of more than one bit"));
+            } else if r != 15 {
+                blocks = (1 << r) + bits.take(bytes, r)?;
+                break;
+            }
+            // Past `r` coefficients that are zero, refining those that are not on the way.
+            while k <= end {
+                let at = base + ZIGZAG[k];
+                if coefs[at] != 0 {
+                    refine(bytes, bits, coefs, at, low)?;
+                } else {
+                    if r == 0 {
+                        break;
+                    }
+                    r -= 1;
+                }
+                k += 1;
+            }
+            if fresh != 0 {
+                if k > end {
+                    fail(invalid("a block of more coefficients than its scan's"));
+                }
+                coefs[base + ZIGZAG[k]] = coef(fresh);
+            }
+            k += 1;
+        }
+    }
+    if blocks > 0 {
+        // The band has no new coefficients here: the rest of it is refined.
+        while k <= end {
+            let at = base + ZIGZAG[k];
+            if coefs[at] != 0 {
+                refine(bytes, bits, coefs, at, low)?;
+            }
+            k += 1;
+        }
+        blocks -= 1;
+    }
+    blocks
+}
+
+/// Reads the scan whose header is `body` and whose data starts at `start` of `bytes`, into the
+/// frame's coefficients: where its data ends.
+fn read_scan(bytes: &[u8], body: &[u8], start: int, frame: &mut Frame, dc: &Vec<Huffman>, ac: &Vec<Huffman>, quant: &Vec<Vec<int>>, restart: int) -> int with fail(ImageError) {
+    if body.len() < 1 {
+        fail(invalid("a scan header cut short"));
+    }
+    let n = byte(body[0]);
+    if n < 1 || n > 4 || body.len() != 4 + 2 * n {
+        fail(invalid("a scan header of the wrong length"));
+    }
+    let progressive = frame.progressive;
+    let mut start_k = byte(body[1 + 2 * n]);
+    let mut end_k = byte(body[2 + 2 * n]);
+    let mut high = byte(body[3 + 2 * n]) >> 4;
+    let mut low = byte(body[3 + 2 * n]) & 15;
+    if progressive {
+        let band = if start_k == 0 { end_k == 0 } else { end_k >= start_k && end_k <= 63 && n == 1 };
+        if !band || high > 13 || low > 13 {
+            fail(invalid("a progressive scan of no band of coefficients"));
+        }
+    } else {
+        start_k = 0;
+        end_k = 63;
+        high = 0;
+        low = 0;
+    }
+    // What the scan gives: 0 whole blocks, 1 DC coefficients' high bits, 2 one more bit of
+    // them, 3 a band's high bits, 4 one more bit of a band.
+    let mode = if !progressive { 0 } else if start_k == 0 { if high == 0 { 1 } else { 2 } } else if high == 0 { 3 } else { 4 };
+    let mut which: Vec<int> = Vec::new();
+    let mut dc_of: Vec<int> = Vec::new();
+    let mut ac_of: Vec<int> = Vec::new();
+    for s in 0..n {
+        let id = byte(body[1 + 2 * s]);
+        let mut found = -1;
+        for i in 0..frame.comps.len() {
+            if frame.comps[i].id == id {
+                found = i;
+            }
+        }
+        if found < 0 || which.contains(&found) {
+            fail(invalid("a scan of a component the frame lacks, or of one twice"));
+        }
+        let d = byte(body[2 + 2 * s]) >> 4;
+        let a = byte(body[2 + 2 * s]) & 15;
+        if d > 3 || a > 3 {
+            fail(invalid("a scan with a Huffman table that is none"));
+        }
+        if (mode <= 1 && !dc[d].defined) || (mode != 1 && mode != 2 && !ac[a].defined) {
+            fail(invalid("a scan with a Huffman table the file has not given"));
+        }
+        let c = &mut frame.comps[found];
+        if c.quant.is_empty() {
+            if quant[c.table].is_empty() {
+                fail(invalid("a scan with a quantization table the file has not given"));
+            }
+            c.quant = quant[c.table].clone();
+        }
+        which.push(found);
+        dc_of.push(d);
+        ac_of.push(a);
+    }
+    // A scan of one component goes block by block over its own blocks; one of several, unit
+    // by unit, each unit `h` x `v` blocks of each.
+    let single = n == 1;
+    let (across, down) = if single {
+        let c = &frame.comps[which[0]];
+        (up(c.width, 8), up(c.height, 8))
+    } else {
+        (frame.units_across, frame.units_down)
+    };
+    let mut bits = Bits::new(start);
+    let mut before: Vec<int> = Vec::filled(0, n);
+    let mut run = 0;
+    let mut due = 0;
+    for u in 0..across * down {
+        if restart > 0 && u > 0 && u % restart == 0 {
+            bits.restart(bytes, due)?;
+            due = (due + 1) & 7;
+            for s in 0..n {
+                before[s] = 0;
+            }
+            run = 0;
+        }
+        let ux = u % across;
+        let uy = u / across;
+        for s in 0..n {
+            let c = &mut frame.comps[which[s]];
+            let (wide, tall) = if single { (1, 1) } else { (c.h, c.v) };
+            let blocks_across = c.across;
+            let coefs = c.coefs.as_mut_slice();
+            for v in 0..tall {
+                for h in 0..wide {
+                    let base = ((uy * tall + v) * blocks_across + ux * wide + h) * 64;
+                    match mode {
+                        0 => {
+                            before[s] += dc_difference(bytes, &mut bits, &dc[dc_of[s]])?;
+                            coefs[base] = coef(before[s]);
+                            sequential(bytes, &mut bits, &ac[ac_of[s]], coefs, base)?;
+                        }
+                        1 => {
+                            before[s] += dc_difference(bytes, &mut bits, &dc[dc_of[s]])?;
+                            coefs[base] = coef(before[s] * (1 << low));
+                        }
+                        2 => {
+                            if bits.take(bytes, 1)? == 1 {
+                                coefs[base] = coef(coefs[base].saturate::<int>() | (1 << low));
+                            }
+                        }
+                        3 => {
+                            run = ac_first(bytes, &mut bits, &ac[ac_of[s]], coefs, base, (start_k, end_k), low, run)?;
+                        }
+                        _ => {
+                            run = ac_refine(bytes, &mut bits, &ac[ac_of[s]], coefs, base, (start_k, end_k), low, run)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bits.at
+}
+
+/// `x`, with half of 2ⁿ added, divided by 2ⁿ: rounded.
+fn descale(x: int, n: int) -> int {
+    (x + (1 << (n - 1))) >> n
+}
+
+/// The eight outputs of libjpeg's one-dimensional inverse DCT of the eight numbers at `at`
+/// of `d`, `step` apart: each times 2¹³, before rounding.
+fn inverse(d: &[int], at: int, step: int) -> [int; 8] {
+    let mut z2 = d[at + 2 * step];
+    let mut z3 = d[at + 6 * step];
+    let mut z1 = (z2 + z3) * F_0_541;
+    let tmp2 = z1 - z3 * F_1_847;
+    let tmp3 = z1 + z2 * F_0_765;
+    z2 = d[at];
+    z3 = d[at + 4 * step];
+    let tmp0 = (z2 + z3) * 8192;
+    let tmp1 = (z2 - z3) * 8192;
+    let tmp10 = tmp0 + tmp3;
+    let tmp13 = tmp0 - tmp3;
+    let tmp11 = tmp1 + tmp2;
+    let tmp12 = tmp1 - tmp2;
+    let mut t0 = d[at + 7 * step];
+    let mut t1 = d[at + 5 * step];
+    let mut t2 = d[at + 3 * step];
+    let mut t3 = d[at + step];
+    z1 = t0 + t3;
+    z2 = t1 + t2;
+    z3 = t0 + t2;
+    let mut z4 = t1 + t3;
+    let z5 = (z3 + z4) * F_1_175;
+    t0 = t0 * F_0_298;
+    t1 = t1 * F_2_053;
+    t2 = t2 * F_3_072;
+    t3 = t3 * F_1_501;
+    z1 = -z1 * F_0_899;
+    z2 = -z2 * F_2_562;
+    z3 = -z3 * F_1_961 + z5;
+    z4 = -z4 * F_0_390 + z5;
+    t0 += z1 + z3;
+    t1 += z2 + z4;
+    t2 += z2 + z3;
+    t3 += z1 + z4;
+    [tmp10 + t3, tmp11 + t2, tmp12 + t1, tmp13 + t0, tmp13 - t0, tmp12 - t1, tmp11 - t2, tmp10 - t3]
+}
+
+/// A component's samples, `across * 8` to a row: each block's coefficients multiplied by
+/// their divisors, and through the inverse DCT, columns then rows.
+fn samples(c: &Component) -> Vec<u8> {
+    let stride = c.across * 8;
+    let grey: u8 = 128;
+    let mut out: Vec<u8> = Vec::filled(grey, stride * c.down * 8);
+    if c.quant.is_empty() {
+        // No scan had the component: it is all zero, mid-grey.
+        return out;
+    }
+    let mut block: Vec<int> = Vec::filled(0, 64);
+    for by in 0..c.down {
+        for bx in 0..c.across {
+            let base = (by * c.across + bx) * 64;
+            for i in 0..64 {
+                block[i] = c.coefs[base + i].saturate::<int>() * c.quant[i];
+            }
+            for x in 0..8 {
+                let col = inverse(block.as_slice(), x, 8);
+                for y in 0..8 {
+                    block[y * 8 + x] = descale(col[y], 11);
+                }
+            }
+            for y in 0..8 {
+                let row = inverse(block.as_slice(), y * 8, 1);
+                let to = (by * 8 + y) * stride + bx * 8;
+                for x in 0..8 {
+                    out[to + x] = clamped(descale(row[x], 18) + 128);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `i`, kept within 0 and `most`.
+fn within(i: int, most: int) -> int {
+    if i < 0 { 0 } else if i > most { most } else { i }
+}
+
+/// A component's samples `plane` as one for each of the image's pixels, row by row. Where
+/// the component has half as many across, down or both, each is between its nearest two or
+/// four, three parts the nearer (libjpeg's filter); otherwise the nearest is repeated.
+fn upsampled(f: &Frame, c: &Component, plane: &[u8]) -> Vec<u8> {
+    let stride = c.across * 8;
+    let (w, h) = (f.width, f.height);
+    let mut out: Vec<u8> = Vec::with_capacity(w * h);
+    let half_across = c.h * 2 == f.hmax;
+    let half_down = c.v * 2 == f.vmax;
+    let (last, bottom) = (c.width - 1, c.height - 1);
+    if c.h == f.hmax && c.v == f.vmax {
+        for y in 0..h {
+            out.extend_from_slice(&plane[y * stride..y * stride + w]);
+        }
+    } else if half_across && c.v == f.vmax && c.width > 2 {
+        for y in 0..h {
+            let row = y * stride;
+            for x in 0..w {
+                let i = x / 2;
+                let near = byte(plane[row + i]);
+                let v = if x % 2 == 0 { if i == 0 { near } else { (3 * near + byte(plane[row + i - 1]) + 1) >> 2 } } else if i == last { near } else { (3 * near + byte(plane[row + i + 1]) + 2) >> 2 };
+                out.push(v.truncate::<u8>());
+            }
+        }
+    } else if half_across && half_down && c.width > 2 {
+        for y in 0..h {
+            let near_row = (y / 2) * stride;
+            let far_row = within(if y % 2 == 0 { y / 2 - 1 } else { y / 2 + 1 }, bottom) * stride;
+            for x in 0..w {
+                let i = x / 2;
+                let here = 3 * byte(plane[near_row + i]) + byte(plane[far_row + i]);
+                let v = if x % 2 == 0 { if i == 0 { (here * 4 + 8) >> 4 } else { (here * 3 + 3 * byte(plane[near_row + i - 1]) + byte(plane[far_row + i - 1]) + 8) >> 4 } } else if i == last { (here * 4 + 7) >> 4 } else { (here * 3 + 3 * byte(plane[near_row + i + 1]) + byte(plane[far_row + i + 1]) + 7) >> 4 };
+                out.push(v.truncate::<u8>());
+            }
+        }
+    } else if c.h == f.hmax && half_down {
+        for y in 0..h {
+            let near_row = (y / 2) * stride;
+            let far_row = within(if y % 2 == 0 { y / 2 - 1 } else { y / 2 + 1 }, bottom) * stride;
+            let bias = 1 + y % 2;
+            for x in 0..w {
+                out.push(((3 * byte(plane[near_row + x]) + byte(plane[far_row + x]) + bias) >> 2).truncate::<u8>());
+            }
+        }
+    } else {
+        for y in 0..h {
+            let row = (y * c.v / f.vmax) * stride;
+            for x in 0..w {
+                out.push(plane[row + x * c.h / f.hmax]);
+            }
+        }
+    }
+    out
+}
+
+/// How much smaller than the image `encode` writes a colour image's two colour differences.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sampling {
+    /// As large as the image (4:4:4).
+    Full,
+    /// Half its width and half its height, each sample the mean of four pixels' (4:2:0): what
+    /// photographs are usually written with.
+    Quarter,
+}
+
+/// A Huffman code, as its encoder wants it: each symbol's code and its length.
+struct Codes {
+    code: Vec<int>,
+    size: Vec<int>,
+}
+
+impl Codes {
+    fn new(counts: &[int], symbols: &[int]) -> Codes {
+        let mut code: Vec<int> = Vec::filled(0, 256);
+        let mut size: Vec<int> = Vec::filled(0, 256);
+        let mut next = 0;
+        let mut k = 0;
+        for len in 1..17 {
+            for _ in 0..counts[len - 1] {
+                code[symbols[k]] = next;
+                size[symbols[k]] = len;
+                next += 1;
+                k += 1;
+            }
+            next = next * 2;
+        }
+        Codes { code, size }
+    }
+}
+
+/// A scan being written: its bytes, and the bits not yet a whole byte, the first highest.
+struct Scan {
+    out: Vec<u8>,
+    held: int,
+    count: int,
+}
+
+impl Scan {
+    /// Writes the low `n` bits of `v`, highest first. A byte of ones is followed by a zero
+    /// byte, so that it is no marker.
+    fn bits(&mut self, v: int, n: int) {
+        self.held = (self.held << n) | (v & ((1 << n) - 1));
+        self.count += n;
+        while self.count >= 8 {
+            let b = (self.held >> (self.count - 8)) & 255;
+            self.out.push(b.truncate::<u8>());
+            if b == 255 {
+                self.out.push(0);
+            }
+            self.count -= 8;
+        }
+        self.held = self.held & ((1 << self.count) - 1);
+    }
+
+    fn symbol(&mut self, codes: &Codes, s: int) {
+        self.bits(codes.code[s], codes.size[s]);
+    }
+
+    /// Writes `v` as a number of `s` bits, as `extend` reads one.
+    fn number(&mut self, v: int, s: int) {
+        self.bits(if v < 0 { v + (1 << s) - 1 } else { v }, s);
+    }
+}
+
+/// How many bits the magnitude of `v` takes.
+fn size_of(v: int) -> int {
+    let mut m = if v < 0 { -v } else { v };
+    let mut s = 0;
+    while m > 0 {
+        m = m >> 1;
+        s += 1;
+    }
+    s
+}
+
+/// One of the components `encode` writes: its samples, row by row.
+struct Plane {
+    width: int,
+    height: int,
+    samples: Vec<u8>,
+}
+
+/// libjpeg's forward DCT of the 64 numbers of `d`, rows then columns: each result 8 times the
+/// coefficient.
+fn forward(d: &mut [int]) {
+    for pass in 0..2 {
+        let step = if pass == 0 { 1 } else { 8 };
+        for line in 0..8 {
+            let at = if pass == 0 { line * 8 } else { line };
+            let tmp0 = d[at] + d[at + 7 * step];
+            let tmp7 = d[at] - d[at + 7 * step];
+            let tmp1 = d[at + step] + d[at + 6 * step];
+            let tmp6 = d[at + step] - d[at + 6 * step];
+            let tmp2 = d[at + 2 * step] + d[at + 5 * step];
+            let tmp5 = d[at + 2 * step] - d[at + 5 * step];
+            let tmp3 = d[at + 3 * step] + d[at + 4 * step];
+            let tmp4 = d[at + 3 * step] - d[at + 4 * step];
+            let tmp10 = tmp0 + tmp3;
+            let tmp13 = tmp0 - tmp3;
+            let tmp11 = tmp1 + tmp2;
+            let tmp12 = tmp1 - tmp2;
+            // The first pass leaves its results 4 times too large, for the second's rounding.
+            let shift = if pass == 0 { 11 } else { 15 };
+            if pass == 0 {
+                d[at] = (tmp10 + tmp11) * 4;
+                d[at + 4 * step] = (tmp10 - tmp11) * 4;
+            } else {
+                d[at] = descale(tmp10 + tmp11, 2);
+                d[at + 4 * step] = descale(tmp10 - tmp11, 2);
+            }
+            let mut z1 = (tmp12 + tmp13) * F_0_541;
+            d[at + 2 * step] = descale(z1 + tmp13 * F_0_765, shift);
+            d[at + 6 * step] = descale(z1 - tmp12 * F_1_847, shift);
+            z1 = tmp4 + tmp7;
+            let mut z2 = tmp5 + tmp6;
+            let mut z3 = tmp4 + tmp6;
+            let mut z4 = tmp5 + tmp7;
+            let z5 = (z3 + z4) * F_1_175;
+            z1 = -z1 * F_0_899;
+            z2 = -z2 * F_2_562;
+            z3 = -z3 * F_1_961 + z5;
+            z4 = -z4 * F_0_390 + z5;
+            d[at + 7 * step] = descale(tmp4 * F_0_298 + z1 + z3, shift);
+            d[at + 5 * step] = descale(tmp5 * F_2_053 + z2 + z4, shift);
+            d[at + 3 * step] = descale(tmp6 * F_3_072 + z2 + z3, shift);
+            d[at + step] = descale(tmp7 * F_1_501 + z1 + z4, shift);
+        }
+    }
+}
+
+/// The standard's table `base` at `quality`, as libjpeg scales it: each divisor 1 to 255, in
+/// the file's order.
+fn scaled(base: &[int], quality: int) -> Vec<int> {
+    let percent = if quality < 50 { 5000 / quality } else { 200 - 2 * quality };
+    let mut out: Vec<int> = Vec::with_capacity(64);
+    for b in base {
+        let v = (*b * percent + 50) / 100;
+        out.push(if v < 1 { 1 } else if v > 255 { 255 } else { v });
+    }
+    out
+}
+
+/// Writes the block of `plane` whose top left sample is (`x`, `y`): its coefficients divided
+/// by `quant`, the first as its difference from `before`, which is returned as this one.
+/// Past the plane's edges its last samples are repeated.
+fn write_block(scan: &mut Scan, plane: &Plane, x: int, y: int, quant: &[int], dc: &Codes, ac: &Codes, before: int) -> int {
+    let mut d: [int; 64] = [0; 64];
+    for j in 0..8 {
+        let row = within(y + j, plane.height - 1) * plane.width;
+        for i in 0..8 {
+            d[j * 8 + i] = byte(plane.samples[row + within(x + i, plane.width - 1)]) - 128;
+        }
+    }
+    forward(&mut d);
+    let mut q: [int; 64] = [0; 64];
+    for k in 0..64 {
+        let by = quant[k] * 8;
+        let v = d[ZIGZAG[k]];
+        q[k] = if v < 0 { -((by / 2 - v) / by) } else { (v + by / 2) / by };
+    }
+    let diff = q[0] - before;
+    let s = size_of(diff);
+    scan.symbol(dc, s);
+    scan.number(diff, s);
+    let mut zeros = 0;
+    for k in 1..64 {
+        if q[k] == 0 {
+            zeros += 1;
+            continue;
+        }
+        while zeros > 15 {
+            scan.symbol(ac, 240);
+            zeros -= 16;
+        }
+        let s = size_of(q[k]);
+        scan.symbol(ac, zeros * 16 + s);
+        scan.number(q[k], s);
+        zeros = 0;
+    }
+    if zeros > 0 {
+        scan.symbol(ac, 0);
+    }
+    q[0]
+}
+
+/// Adds a segment to `out`: its marker, its length and its bytes.
+fn segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) {
+    out.push(255);
+    out.push(marker);
+    push_be(out, body.len() + 2, 2);
+    out.extend_from_slice(body);
+}
+
+/// A segment's bytes for a Huffman table: its kind and number, how many codes have each
+/// length, and the symbols.
+fn huffman_segment(out: &mut Vec<u8>, kind: u8, counts: &[int], symbols: &[int]) {
+    let mut body: Vec<u8> = [kind];
+    for c in counts {
+        body.push(c.truncate::<u8>());
+    }
+    for s in symbols {
+        body.push(s.truncate::<u8>());
+    }
+    segment(out, 196, body.as_slice());
+}
+
+/// `pixels` as a baseline JPEG file (JFIF), with the standard's tables: its quantization
+/// tables scaled for `quality` as libjpeg scales them (1 the smallest file, 100 the nearest
+/// the pixels, 75 to 90 usual), its Huffman tables as they are. A grey image is written as
+/// one component, and `sampling` means nothing to it; a colour one as YCbCr. JPEG has no
+/// alpha: a pixel's is left out. What is written is not the pixels exactly, at any quality.
+pub fn encode(pixels: &Pixels, quality: int, sampling: Sampling) -> Vec<u8>
+    requires quality >= 1 && quality <= 100
+    requires pixels.width() >= 1 && pixels.width() <= 65535 && pixels.height() >= 1 && pixels.height() <= 65535
+{
+    let (w, h) = (pixels.width(), pixels.height());
+    let step = pixels.format().channels();
+    let colour = step >= 3;
+    let b = pixels.bytes();
+    let quarter = colour && sampling == Sampling::Quarter;
+    let mut planes: Vec<Plane> = Vec::new();
+    if colour {
+        let mut y: Vec<u8> = Vec::with_capacity(w * h);
+        let mut cb: Vec<u8> = Vec::with_capacity(w * h);
+        let mut cr: Vec<u8> = Vec::with_capacity(w * h);
+        for i in 0..w * h {
+            let (r, g, bl) = (byte(b[i * step]), byte(b[i * step + 1]), byte(b[i * step + 2]));
+            y.push(luma(r, g, bl).truncate::<u8>());
+            cb.push(((-11059 * r - 21709 * g + 32768 * bl + 8421375) >> 16).truncate::<u8>());
+            cr.push(((32768 * r - 27439 * g - 5329 * bl + 8421375) >> 16).truncate::<u8>());
+        }
+        planes.push(Plane { width: w, height: h, samples: y });
+        for full in [cb, cr] {
+            planes.push(if quarter { quartered(full.as_slice(), w, h) } else { Plane { width: w, height: h, samples: full } });
+        }
+    } else {
+        let mut y: Vec<u8> = Vec::with_capacity(w * h);
+        for i in 0..w * h {
+            y.push(b[i * step]);
+        }
+        planes.push(Plane { width: w, height: h, samples: y });
+    }
+    let luma_quant = scaled(LUMA_QUANT.as_slice(), quality);
+    let chroma_quant = scaled(CHROMA_QUANT.as_slice(), quality);
+    let mut out: Vec<u8> = [255, 216];
+    // JFIF 1.1, with no density and no thumbnail.
+    segment(&mut out, 224, &[74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
+    let mut tables: Vec<u8> = [0];
+    for v in luma_quant.iter() {
+        tables.push(v.truncate::<u8>());
+    }
+    if colour {
+        tables.push(1);
+        for v in chroma_quant.iter() {
+            tables.push(v.truncate::<u8>());
+        }
+    }
+    segment(&mut out, 219, tables.as_slice());
+    let mut frame: Vec<u8> = [8];
+    push_be(&mut frame, h, 2);
+    push_be(&mut frame, w, 2);
+    if colour {
+        frame.extend_from_slice(&[3, 1, if quarter { 34 } else { 17 }, 0, 2, 17, 1, 3, 17, 1]);
+    } else {
+        frame.extend_from_slice(&[1, 1, 17, 0]);
+    }
+    segment(&mut out, 192, frame.as_slice());
+    huffman_segment(&mut out, 0, DC_LUMA_COUNTS.as_slice(), DC_SYMBOLS.as_slice());
+    huffman_segment(&mut out, 16, AC_LUMA_COUNTS.as_slice(), AC_LUMA_SYMBOLS.as_slice());
+    if colour {
+        huffman_segment(&mut out, 1, DC_CHROMA_COUNTS.as_slice(), DC_SYMBOLS.as_slice());
+        huffman_segment(&mut out, 17, AC_CHROMA_COUNTS.as_slice(), AC_CHROMA_SYMBOLS.as_slice());
+        segment(&mut out, 218, &[3, 1, 0, 2, 17, 3, 17, 0, 63, 0]);
+    } else {
+        segment(&mut out, 218, &[1, 1, 0, 0, 63, 0]);
+    }
+    let luma_dc = Codes::new(DC_LUMA_COUNTS.as_slice(), DC_SYMBOLS.as_slice());
+    let luma_ac = Codes::new(AC_LUMA_COUNTS.as_slice(), AC_LUMA_SYMBOLS.as_slice());
+    let chroma_dc = Codes::new(DC_CHROMA_COUNTS.as_slice(), DC_SYMBOLS.as_slice());
+    let chroma_ac = Codes::new(AC_CHROMA_COUNTS.as_slice(), AC_CHROMA_SYMBOLS.as_slice());
+    // A unit is a block of each component, or four of brightness where colour is quartered.
+    let side = if quarter { 16 } else { 8 };
+    let mut scan = Scan { out, held: 0, count: 0 };
+    let mut before: Vec<int> = Vec::filled(0, planes.len());
+    for uy in 0..up(h, side) {
+        for ux in 0..up(w, side) {
+            for by in 0..side / 8 {
+                for bx in 0..side / 8 {
+                    before[0] = write_block(&mut scan, &planes[0], ux * side + bx * 8, uy * side + by * 8, luma_quant.as_slice(), &luma_dc, &luma_ac, before[0]);
+                }
+            }
+            for p in 1..planes.len() {
+                before[p] = write_block(&mut scan, &planes[p], ux * 8, uy * 8, chroma_quant.as_slice(), &chroma_dc, &chroma_ac, before[p]);
+            }
+        }
+    }
+    // The last byte's missing bits are ones.
+    if scan.count > 0 {
+        scan.bits(127, 8 - scan.count);
+    }
+    let mut out = scan.out;
+    out.push(255);
+    out.push(217);
+    out
+}
+
+/// A plane of `w` x `h` samples at half its width and height: each sample the mean of four,
+/// rounded down and up in turn (as libjpeg does), the last row and column repeated where the
+/// size is odd.
+fn quartered(full: &[u8], w: int, h: int) -> Plane {
+    let (width, height) = (up(w, 2), up(h, 2));
+    let mut samples: Vec<u8> = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let top = 2 * y * w;
+        let below = within(2 * y + 1, h - 1) * w;
+        for x in 0..width {
+            let (near, far) = (2 * x, within(2 * x + 1, w - 1));
+            let sum = byte(full[top + near]) + byte(full[top + far]) + byte(full[below + near]) + byte(full[below + far]);
+            samples.push(((sum + 1 + x % 2) >> 2).truncate::<u8>());
+        }
+    }
+    Plane { width, height, samples }
+}

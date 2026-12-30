@@ -1,0 +1,225 @@
+//! PNG: the files of `png_files` read, what `encode` writes read back, and what is no PNG
+//! refused.
+
+use compress::{Level, zlib};
+use image::{Format, Pixels, png};
+use mod::{bytes_of, hex_of, picture, png_files, refused, seen};
+
+/// What the PNG file `hex` is read as: its size, its format and its pixels' CRC-32.
+fn read(hex: &str) -> String {
+    match try { png::decode(bytes_of(hex).as_slice())? } {
+        Ok(p)  => seen(&p),
+        Err(e) => fmt"{e}",
+    }
+}
+
+test "PNG: a small file's pixels" {
+    hex_of(png::decode(bytes_of(png_files::PLAIN).as_slice())?.bytes())  // => "000102030a0b0c0d141516171e1f2021"
+}
+
+test "PNG: grey of 1, 2, 4, 8 and 16 bits" {
+    read(png_files::GREY1)  // => "33 x 17 Format::Grey 2999129676"
+    ;
+    read(png_files::GREY2)  // => "33 x 17 Format::Grey 2052960336"
+    ;
+    read(png_files::GREY4)  // => "33 x 17 Format::Grey 3164668381"
+    ;
+    read(png_files::GREY8)  // => "33 x 17 Format::Grey 3054312009"
+    ;
+    read(png_files::GREY16)  // => "33 x 17 Format::Grey 3500794945"
+}
+
+test "PNG: colour, and palettes of each depth" {
+    read(png_files::RGB8)  // => "33 x 17 Format::Rgb 517154709"
+    ;
+    read(png_files::RGB16)  // => "33 x 17 Format::Rgb 2118141720"
+    ;
+    read(png_files::PALETTE1)  // => "33 x 17 Format::Rgb 1300490402"
+    ;
+    read(png_files::PALETTE2)  // => "33 x 17 Format::Rgb 2269520609"
+    ;
+    read(png_files::PALETTE4)  // => "33 x 17 Format::Rgb 3855845830"
+    ;
+    read(png_files::PALETTE8)  // => "33 x 17 Format::Rgb 697331842"
+}
+
+test "PNG: an alpha channel" {
+    read(png_files::GREY_ALPHA8)  // => "33 x 17 Format::GreyAlpha 818436189"
+    ;
+    read(png_files::GREY_ALPHA16)  // => "33 x 17 Format::GreyAlpha 2936183271"
+    ;
+    read(png_files::RGBA8)  // => "33 x 17 Format::Rgba 3902570032"
+    ;
+    read(png_files::RGBA16)  // => "33 x 17 Format::Rgba 1309245378"
+}
+
+test "PNG: interlaced, grey and palettes" {
+    read(png_files::GREY1_ADAM7)  // => "33 x 17 Format::Grey 1247025799"
+    ;
+    read(png_files::GREY2_ADAM7)  // => "33 x 17 Format::Grey 2327773107"
+    ;
+    read(png_files::GREY4_ADAM7)  // => "33 x 17 Format::Grey 1763951571"
+    ;
+    read(png_files::GREY8_ADAM7)  // => "33 x 17 Format::Grey 2289316155"
+    ;
+    read(png_files::GREY16_ADAM7)  // => "33 x 17 Format::Grey 2420626134"
+    ;
+    read(png_files::PALETTE1_ADAM7)  // => "33 x 17 Format::Rgb 3309678015"
+    ;
+    read(png_files::PALETTE2_ADAM7)  // => "33 x 17 Format::Rgb 1561708382"
+    ;
+    read(png_files::PALETTE4_ADAM7)  // => "33 x 17 Format::Rgb 1162676301"
+    ;
+    read(png_files::PALETTE8_ADAM7)  // => "33 x 17 Format::Rgb 1957439907"
+}
+
+test "PNG: interlaced, colour and alpha" {
+    read(png_files::RGB8_ADAM7)  // => "33 x 17 Format::Rgb 2125054817"
+    ;
+    read(png_files::RGB16_ADAM7)  // => "33 x 17 Format::Rgb 2077169494"
+    ;
+    read(png_files::GREY_ALPHA8_ADAM7)  // => "33 x 17 Format::GreyAlpha 591576235"
+    ;
+    read(png_files::GREY_ALPHA16_ADAM7)  // => "33 x 17 Format::GreyAlpha 1738643914"
+    ;
+    read(png_files::RGBA8_ADAM7)  // => "33 x 17 Format::Rgba 3559320240"
+    ;
+    read(png_files::RGBA16_ADAM7)  // => "33 x 17 Format::Rgba 251119047"
+}
+
+test "PNG: interlaced images smaller than a pass" {
+    read(png_files::ONE)  // => "1 x 1 Format::Rgb 673895882"
+    ;
+    read(png_files::NARROW)  // => "3 x 5 Format::Rgba 3982558150"
+    ;
+    read(png_files::WIDE)  // => "70 x 2 Format::Grey 4054755741"
+}
+
+test "PNG: tRNS makes a shade, a colour or a palette's entries clear" {
+    read(png_files::GREY2_CLEAR)  // => "9 x 6 Format::GreyAlpha 3087842394"
+    ;
+    read(png_files::GREY16_CLEAR)  // => "9 x 6 Format::GreyAlpha 1031576296"
+    ;
+    read(png_files::RGB8_CLEAR)  // => "9 x 6 Format::Rgba 215363848"
+    ;
+    read(png_files::RGB16_CLEAR)  // => "9 x 6 Format::Rgba 3950733098"
+    ;
+    read(png_files::PALETTE4_CLEAR)  // => "9 x 6 Format::Rgba 3622462742"
+}
+
+test "PNG: chunks it has no use for are skipped, and the pixels' chunks joined" {
+    read(png_files::CHUNKS)  // => "8 x 8 Format::Rgb 428260333"
+}
+
+test "PNG: what encode writes, decode reads, in each format at each level" {
+    let mut said = String::new();
+    for format in [Format::Grey, Format::GreyAlpha, Format::Rgb, Format::Rgba] {
+        let p = picture(19, 11, format);
+        for level in [Level::Stored, Level::Fast, Level::Best] {
+            let file = png::encode(&p, level);
+            said.push_str(if png::decode(file.as_slice())? == p { "same " } else { "differs " });
+        }
+    }
+    // Pillow 12.2 read these twelve files as the pictures' pixels too, when this was noted
+    // (from a dump of them: the tests have no Pillow).
+    said  // => "same same same same same same same same same same same same "
+    ;
+    let one = picture(1, 1, Format::Rgba);
+    png::decode(png::encode(&one, Level::Best).as_slice())? == one  // => true
+}
+
+/// The filter byte of each row of the PNG `file`, which `encode` wrote: its pixel data is its
+/// second chunk.
+fn filters(file: &[u8], row: int) -> String {
+    let len = (file[33].saturate::<int>() << 24) | (file[34].saturate::<int>() << 16) | (file[35].saturate::<int>() << 8) | file[36].saturate::<int>();
+    let data = zlib::decompress(&file[41..41 + len]) ?! "what encode wrote";
+    let mut out = String::new();
+    let mut at = 0;
+    while at < data.len() {
+        out.push_str(fmt"{data[at]}".as_str());
+        at += row + 1;
+    }
+    out
+}
+
+test "PNG: each row has the filter that leaves it smallest" {
+    // Each row the one above plus one: nothing is left of it but its first row, whose pixels
+    // each differ from the one before by 3.
+    let mut ramp = Pixels::new(8, 4, Format::Grey);
+    let b = ramp.bytes_mut();
+    for y in 0..4 {
+        for x in 0..8 {
+            b[y * 8 + x] = (100 + 3 * x + y).truncate::<u8>();
+        }
+    }
+    filters(png::encode(&ramp, Level::Fast).as_slice(), 8)  // => "1222"
+    ;
+    // Black, which no filter improves, then a row that is its own left neighbour plus 7, a
+    // copy of it, and a row that is the mean of its neighbours left and above, plus 1.
+    let mut rows = Pixels::new(6, 4, Format::Grey);
+    let b = rows.bytes_mut();
+    for x in 0..6 {
+        b[6 + x] = (7 * x).truncate::<u8>();
+        b[12 + x] = b[6 + x];
+    }
+    for x in 0..6 {
+        let left = if x > 0 { b[18 + x - 1].saturate::<int>() } else { 0 };
+        b[18 + x] = ((left + b[12 + x].saturate::<int>()) / 2 + 1).truncate::<u8>();
+    }
+    filters(png::encode(&rows, Level::Fast).as_slice(), 6)  // => "0123"
+}
+
+test "PNG: what is not a PNG is refused" {
+    read(png_files::BAD_FILTER)  // => "not an image file: a row with a filter that is none"
+    ;
+    read(png_files::SHORT_DATA)  // => "not an image file: less pixel data than the image has pixels"
+    ;
+    read(png_files::LONG_DATA)  // => "not an image file: more pixel data than the image has pixels"
+    ;
+    read(png_files::BAD_INDEX)  // => "not an image file: a pixel of a colour the palette lacks"
+    ;
+    read(png_files::NO_PALETTE)  // => "not an image file: a palette image with no PLTE chunk"
+    ;
+    read(png_files::BAD_DEPTH)  // => "not an image file: a colour type and bit depth that do not go together"
+    ;
+    read(png_files::CRITICAL)  // => "an image this mod does not read: a critical chunk of an unknown kind"
+    ;
+    read(png_files::NO_END)  // => "the image file ends early"
+    ;
+    read(png_files::NOT_ZLIB)  // => "not an image file: no zlib header"
+    ;
+    read("89504e470d0a1a0b")  // => "not an image file: no PNG signature"
+    ;
+    read("")  // => "the image file ends early"
+}
+
+test "PNG: an image of more pixels than allowed is refused before room is made for it" {
+    read(png_files::HUGE)  // => "the image has more pixels than allowed"
+    ;
+    let file = bytes_of(png_files::GREY8);
+    refused(try { png::decode_within(file.as_slice(), 560)? })  // => "the image has more pixels than allowed"
+    ;
+    refused(try { png::decode_within(file.as_slice(), 561)? })  // => "read"
+    ;
+    refused(try { image::decode_within(file.as_slice(), 560)? })  // => "the image has more pixels than allowed"
+}
+
+test "PNG: a file cut short anywhere, or with any byte changed, fails and does not trap" {
+    let file = bytes_of(png_files::PLAIN);
+    let mut cut = 0;
+    for n in 0..file.len() {
+        if (try { png::decode(&file.as_slice()[0..n])? }).is_err() {
+            cut += 1;
+        }
+    }
+    // Every byte is the signature's or under a chunk's checksum.
+    let mut changed = 0;
+    for i in 0..file.len() {
+        let mut other = file.clone();
+        other[i] = (other[i].saturate::<int>() ^ 16).truncate::<u8>();
+        if (try { png::decode(other.as_slice())? }).is_err() {
+            changed += 1;
+        }
+    }
+    (cut == file.len(), changed == file.len())  // => (true, true)
+}

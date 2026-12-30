@@ -1,0 +1,267 @@
+//! Images (`stdlib.md`): pixels held in memory (`Pixels`: 8 bits a channel, grey or colour,
+//! with or without alpha), read from and written as PNG (`png`) and JPEG (`jpeg`), both written
+//! in Moddil, and made from and into a `gpu::Image`. Nothing here needs a GPU.
+//!
+//! What is read is checked: a file that ends early, one that is not its format's, one whose
+//! checksum is not its bytes' and one that uses a part of its format this mod does not read
+//! each fail, and so does one of more pixels than its reader allows (`decode_within`), which
+//! is how a small file that claims a huge picture is refused before room is made for it.
+
+use compress::CompressError;
+use gpu::Image;
+
+/// What a pixel of a `Pixels` is: its channels, a byte each, in this order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Format {
+    /// Brightness.
+    Grey,
+    /// Brightness, then alpha (255 opaque; not premultiplied, here and in `Rgba`).
+    GreyAlpha,
+    /// Red, green, blue.
+    Rgb,
+    /// Red, green, blue, alpha.
+    Rgba,
+}
+
+impl Format {
+    /// How many bytes a pixel takes.
+    pub fn channels(self) -> int {
+        match self {
+            Format::Grey      => 1,
+            Format::GreyAlpha => 2,
+            Format::Rgb       => 3,
+            Format::Rgba      => 4,
+        }
+    }
+
+    /// Whether a pixel has an alpha byte.
+    pub fn has_alpha(self) -> bool {
+        match self {
+            Format::GreyAlpha => true,
+            Format::Rgba      => true,
+            _                 => false,
+        }
+    }
+}
+
+/// Why bytes could not be read as an image, or pixels made.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImageError {
+    /// The file ends before its end is marked.
+    Truncated,
+    /// The file is not its format's: what is wrong with it.
+    Invalid(String),
+    /// A part of the file is not the bytes its checksum was made of.
+    Checksum,
+    /// The image has more pixels than its reader allows.
+    TooLarge,
+    /// The file uses a part of its format this mod does not read: which.
+    Unsupported(String),
+}
+
+impl Display for ImageError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            ImageError::Truncated         => out.write_str("the image file ends early"),
+            ImageError::Invalid(what)     => out.write_str(fmt"not an image file: {what}".as_str()),
+            ImageError::Checksum          => out.write_str("the bytes are not what the checksum was made of"),
+            ImageError::TooLarge          => out.write_str("the image has more pixels than allowed"),
+            ImageError::Unsupported(what) => out.write_str(fmt"an image this mod does not read: {what}".as_str()),
+        }
+    }
+}
+
+/// How many pixels `decode` reads at most: 2²⁶, a picture of 8192 x 8192.
+pub const MOST_PIXELS: int = 67108864;
+
+/// An image held in memory: `width` x `height` pixels of one `Format`, row by row from the
+/// top, each row from the left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pixels {
+    width: int,
+    height: int,
+    format: Format,
+    bytes: Vec<u8>,
+}
+
+impl Pixels {
+    /// An image of `width` x `height` pixels, every byte 0: black, and clear if it has alpha.
+    pub fn new(width: int, height: int, format: Format) -> Pixels
+        requires width >= 0 && height >= 0
+    {
+        let zero: u8 = 0;
+        Pixels { width, height, format, bytes: Vec::filled(zero, width * height * format.channels()) }
+    }
+
+    /// The image whose pixels are `bytes`. Fails with `Invalid` unless there are
+    /// `width * height * format.channels()` of them.
+    pub fn from_bytes(width: int, height: int, format: Format, bytes: Vec<u8>) -> Pixels with fail(ImageError)
+        requires width >= 0 && height >= 0
+    {
+        if bytes.len() != width * height * format.channels() {
+            fail(ImageError::Invalid(fmt"{bytes.len()} bytes for {width} x {height} pixels of {format.channels()}"));
+        }
+        Pixels { width, height, format, bytes }
+    }
+
+    pub fn width(&self) -> int {
+        self.width
+    }
+
+    pub fn height(&self) -> int {
+        self.height
+    }
+
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// The pixels' bytes, row by row.
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+
+    /// As `bytes`, to draw them.
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        self.bytes.as_mut_slice()
+    }
+
+    /// The pixels' bytes, the image given up.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// Pixel (`x`, `y`) as red, green, blue and alpha: a grey pixel's brightness is each of
+    /// its colours, and a pixel with no alpha is opaque.
+    pub fn rgba(&self, x: int, y: int) -> (u8, u8, u8, u8)
+        requires 0 <= x && x < self.width && 0 <= y && y < self.height
+    {
+        let at = (y * self.width + x) * self.format.channels();
+        let b = self.bytes.as_slice();
+        match self.format {
+            Format::Grey      => (b[at], b[at], b[at], 255),
+            Format::GreyAlpha => (b[at], b[at], b[at], b[at + 1]),
+            Format::Rgb       => (b[at], b[at + 1], b[at + 2], 255),
+            Format::Rgba      => (b[at], b[at + 1], b[at + 2], b[at + 3]),
+        }
+    }
+
+    /// The image in `format`. A colour made grey is its luma (BT.601: 0.299 red, 0.587 green,
+    /// 0.114 blue, rounded); alpha dropped is lost, not blended in; alpha added is opaque.
+    pub fn to(&self, format: Format) -> Pixels {
+        if format == self.format {
+            return self.clone();
+        }
+        let had = self.format.channels();
+        let colour = had >= 3;
+        let n = self.width * self.height;
+        let b = self.bytes.as_slice();
+        let mut out: Vec<u8> = Vec::with_capacity(n * format.channels());
+        for i in 0..n {
+            let at = i * had;
+            let alpha: u8 = if self.format.has_alpha() { b[at + had - 1] } else { 255 };
+            if format.channels() >= 3 {
+                if colour {
+                    out.push(b[at]);
+                    out.push(b[at + 1]);
+                    out.push(b[at + 2]);
+                } else {
+                    out.push(b[at]);
+                    out.push(b[at]);
+                    out.push(b[at]);
+                }
+            } else if colour {
+                out.push(luma(byte(b[at]), byte(b[at + 1]), byte(b[at + 2])).truncate::<u8>());
+            } else {
+                out.push(b[at]);
+            }
+            if format.has_alpha() {
+                out.push(alpha);
+            }
+        }
+        Pixels { width: self.width, height: self.height, format, bytes: out }
+    }
+
+    /// The image as a `gpu::Image`: each pixel a packed word, red lowest and alpha highest.
+    pub fn to_image(&self) -> Image {
+        let mut image = Image::new(self.width, self.height);
+        let words = image.words_mut();
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let (r, g, b, a) = self.rgba(x, y);
+                let word = byte(r) | (byte(g) << 8) | (byte(b) << 16) | (byte(a) << 24);
+                words[y * self.width + x] = word.truncate::<u32>();
+            }
+        }
+        image
+    }
+
+    /// `image`'s pixels, as `Rgba`.
+    pub fn from_image(image: &Image) -> Pixels {
+        let words = image.words();
+        let mut out: Vec<u8> = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            let word = w.saturate::<int>();
+            for k in 0..4 {
+                out.push(((word >> (8 * k)) & 255).truncate::<u8>());
+            }
+        }
+        Pixels { width: image.width(), height: image.height(), format: Format::Rgba, bytes: out }
+    }
+}
+
+/// The image the file `bytes` holds, a PNG or a JPEG by how it begins. Fails as `png::decode`
+/// and `jpeg::decode` do, and with `Invalid` if it begins as neither.
+pub fn decode(bytes: &[u8]) -> Pixels with fail(ImageError) {
+    decode_within(bytes, MOST_PIXELS)?
+}
+
+/// `decode`, failing with `TooLarge` if the image has more than `most` pixels.
+pub fn decode_within(bytes: &[u8], most: int) -> Pixels with fail(ImageError)
+    requires most >= 0
+{
+    if bytes.len() >= 2 && byte(bytes[0]) == 255 && byte(bytes[1]) == 216 {
+        return mod::jpeg::decode_within(bytes, most)?;
+    }
+    if bytes.len() >= 4 && byte(bytes[0]) == 137 && byte(bytes[1]) == 80 && byte(bytes[2]) == 78 && byte(bytes[3]) == 71 {
+        return mod::png::decode_within(bytes, most)?;
+    }
+    fail(ImageError::Invalid("neither a PNG nor a JPEG".to_string()))
+}
+
+/// `b` as an `int`.
+pub(mod) fn byte(b: u8) -> int {
+    b.saturate::<int>()
+}
+
+/// The luma of a colour: each of the three 0 to 255, and so the result.
+pub(mod) fn luma(r: int, g: int, b: int) -> int {
+    (19595 * r + 38470 * g + 7471 * b + 32768) >> 16
+}
+
+/// The two bytes at `at` as a number, the first highest.
+pub(mod) fn be16(bytes: &[u8], at: int) -> int {
+    (byte(bytes[at]) << 8) | byte(bytes[at + 1])
+}
+
+/// The four bytes at `at` as a number, the first highest.
+pub(mod) fn be32(bytes: &[u8], at: int) -> int {
+    (be16(bytes, at) << 16) | be16(bytes, at + 2)
+}
+
+/// Adds `v`'s low `n` bytes to `out`, the highest first.
+pub(mod) fn push_be(out: &mut Vec<u8>, v: int, n: int) {
+    for k in 0..n {
+        out.push(((v >> (8 * (n - 1 - k))) & 255).truncate::<u8>());
+    }
+}
+
+/// What zlib's failure is as an image's.
+pub(mod) fn of_compress(e: CompressError) -> ImageError {
+    match e {
+        CompressError::Truncated     => ImageError::Truncated,
+        CompressError::Invalid(what) => ImageError::Invalid(what),
+        CompressError::Checksum      => ImageError::Checksum,
+        CompressError::TooLarge      => ImageError::Invalid("more pixel data than the image has pixels".to_string()),
+    }
+}

@@ -1,0 +1,157 @@
+//! The tests of `image`: `Pixels` here, the two formats in `png` and `jpeg`, and the files
+//! they read, as hex, in `png_files` and `jpeg_files`.
+
+use compress::crc32;
+use gpu::Image;
+use image::{Format, ImageError, Pixels};
+use mod::{jpeg_files, png_files};
+
+/// The bytes `hex` writes, two digits each.
+pub(mod) fn bytes_of(hex: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(hex.len() / 2);
+    let mut high = -1;
+    for b in hex.as_bytes() {
+        let c = b.saturate::<int>();
+        let digit = if c >= 97 { c - 87 } else { c - 48 };
+        if high < 0 {
+            high = digit;
+        } else {
+            out.push((high * 16 + digit).truncate::<u8>());
+            high = -1;
+        }
+    }
+    out
+}
+
+/// `bytes` as hex.
+pub(mod) fn hex_of(bytes: &[u8]) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    for b in bytes {
+        let v = b.saturate::<int>();
+        out.push(digits[v / 16]);
+        out.push(digits[v % 16]);
+    }
+    String::from_utf8(out) ?! "hex digits are text"
+}
+
+/// An image's size and format, and the CRC-32 of its pixels' bytes.
+pub(mod) fn seen(p: &Pixels) -> String {
+    fmt"{p.width()} x {p.height()} {p.format():?} {crc32(p.bytes())}"
+}
+
+/// What reading failed with, as text.
+pub(mod) fn refused(r: Result<Pixels, ImageError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+/// How the image the file `file` is read as compares with the pixels expected: its size and
+/// format, and the most a byte of it is off by.
+pub(mod) fn against(file: &str, pixels: &str) -> String {
+    let got = match try { image::decode(bytes_of(file).as_slice())? } {
+        Ok(p)  => p,
+        Err(e) => return fmt"{e}",
+    };
+    let want = bytes_of(pixels);
+    if got.bytes().len() != want.len() {
+        return fmt"{got.bytes().len()} bytes, not {want.len()}";
+    }
+    let mut worst = 0;
+    for i in 0..want.len() {
+        let a = got.bytes()[i].saturate::<int>();
+        let b = want[i].saturate::<int>();
+        let off = if a > b { a - b } else { b - a };
+        if off > worst {
+            worst = off;
+        }
+    }
+    fmt"{got.width()} x {got.height()} {got.format():?}, {worst} off"
+}
+
+/// A picture of `width` x `height`: gradients, with squares and some noise.
+pub(mod) fn picture(width: int, height: int, format: Format) -> Pixels {
+    let mut p = Pixels::new(width, height, format);
+    let n = format.channels();
+    let b = p.bytes_mut();
+    let mut x = 12345;
+    for y in 0..height {
+        for i in 0..width {
+            for c in 0..n {
+                let mut v = (i * (c + 2) * 255 / (width + 3) + y * (5 - c) * 255 / (height * 4)) % 256;
+                if (i / 6 + y / 5) % 2 == 0 {
+                    v = 255 - v;
+                }
+                if (i * 7 + y * 3 + c) % 11 == 0 {
+                    x = (x * 1103515245 + 12345) % 2147483648;
+                    v = (x >> 16) & 255;
+                }
+                b[(y * width + i) * n + c] = v.truncate::<u8>();
+            }
+        }
+    }
+    p
+}
+
+test "pixels are their bytes, row by row" {
+    let mut p = Pixels::new(3, 2, Format::Rgb);
+    (p.width(), p.height(), p.format().channels(), p.bytes().len())  // => (3, 2, 3, 18)
+    ;
+    let b = p.bytes_mut();
+    b[3 * 4] = 10;
+    b[3 * 4 + 1] = 20;
+    b[3 * 4 + 2] = 30;
+    (p.rgba(1, 1), p.rgba(0, 0))  // => ((10, 20, 30, 255), (0, 0, 0, 255))
+    ;
+    let grey = Pixels::from_bytes(2, 1, Format::GreyAlpha, [7, 8, 9, 10])?;
+    (grey.rgba(0, 0), grey.rgba(1, 0), grey.into_bytes())  // => ((7, 7, 7, 8), (9, 9, 9, 10), [7, 8, 9, 10])
+    ;
+    refused(try { Pixels::from_bytes(2, 2, Format::Rgba, [1, 2, 3])? })  // => "not an image file: 3 bytes for 2 x 2 pixels of 4"
+}
+
+test "pixels in another format" {
+    let p = Pixels::from_bytes(2, 1, Format::Rgba, [255, 0, 0, 128, 10, 200, 30, 255])?;
+    hex_of(p.to(Format::Rgb).bytes())  // => "ff00000ac81e"
+    ;
+    // Red's luma is 76; (10, 200, 30)'s is 124.
+    hex_of(p.to(Format::Grey).bytes())  // => "4c7c"
+    ;
+    hex_of(p.to(Format::GreyAlpha).bytes())  // => "4c807cff"
+    ;
+    hex_of(p
+        .to(Format::Grey)
+        .to(Format::Rgba)
+        .bytes())  // => "4c4c4cff7c7c7cff"
+    ;
+    p.to(Format::Rgba) == p  // => true
+}
+
+test "pixels to a gpu::Image and back" {
+    let p = Pixels::from_bytes(2, 1, Format::Rgba, [255, 0, 0, 128, 10, 200, 30, 255])?;
+    let image = p.to_image();
+    // A word is red lowest, alpha highest.
+    (image.width(), image.height(), image.words()[0], image.pixel(1, 0).packed())  // => (2, 1, 2147483903, 4280207370)
+    ;
+    Pixels::from_image(&image) == p  // => true
+    ;
+    // What has no alpha is opaque; grey is each colour.
+    let grey = Pixels::from_bytes(1, 2, Format::Grey, [5, 250])?;
+    hex_of(Pixels::from_image(&grey.to_image()).bytes())  // => "050505fffafafaff"
+    ;
+    let mut drawn = Image::new(2, 2);
+    let words = drawn.words_mut();
+    words[3] = 4278190335;
+    hex_of(Pixels::from_image(&drawn).bytes())  // => "000000000000000000000000ff0000ff"
+}
+
+test "decode tells a PNG from a JPEG by how it begins" {
+    against(png_files::PLAIN, "000102030a0b0c0d141516171e1f2021")  // => "4 x 4 Format::Grey, 0 off"
+    ;
+    against(jpeg_files::ONE, jpeg_files::ONE_PIXELS)  // => "1 x 1 Format::Rgb, 0 off"
+    ;
+    refused(try { image::decode("GIF89a".as_bytes())? })  // => "not an image file: neither a PNG nor a JPEG"
+    ;
+    refused(try { image::decode("".as_bytes())? })  // => "not an image file: neither a PNG nor a JPEG"
+}

@@ -1,0 +1,7 @@
+[mod]
+name = "moddil.com/image"
+edition = "2027"
+
+[dependencies]
+compress = { path = "../compress" }
+gpu = { path = "../gpu" }

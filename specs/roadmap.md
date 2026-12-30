@@ -439,8 +439,12 @@ one's body checks them all again, where a query a call graph's component would c
   The manifest's TOML is still parsed in Rust;
 - a terminal: its size, raw mode, keys and colours, and a text UI over it (the one UI library
   Moddil has: [`ui.md`](ui.md) leaves windows to the platform);
-- images decoded and encoded (PNG, JPEG) into `gpu::Image`; a diff of two large texts in linear space
-  (`text::diff` keeps Myers' whole trace).
+- images, further (`mods/image` reads and writes PNG and JPEG): JPEGs of four components
+  (CMYK), 12 bits and arithmetic coding, and a file cut short read as far as it goes;
+  progressive JPEGs, tables made for the picture and restart markers written; PNG's 16 bits
+  kept, its palette and interlace written, its gamma and ICC chunks, and APNG; EXIF's
+  orientation; a picture read or written a part at a time;
+- a diff of two large texts in linear space (`text::diff` keeps Myers' whole trace).
 
 **P133. Tools a project expects to find** (`crates/moddil`, `editors/`; each M;
 [`toolchain.md`](toolchain.md)):

@@ -8,6 +8,7 @@ edition = "2027"
 alloc = { path = "../alloc" }
 collections = { path = "../collections" }
 compress = { path = "../compress" }
+image = { path = "../image" }
 sync = { path = "../sync" }
 rand = { path = "../rand" }
 serde = { path = "../serde" }

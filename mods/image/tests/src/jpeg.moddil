@@ -1,0 +1,221 @@
+//! JPEG: the files of `jpeg_files` read as Pillow reads them, to the bit; what `encode` writes
+//! read back; and what is no JPEG, or one of a kind not read, refused.
+
+use compress::crc32;
+use image::jpeg::Sampling;
+use image::{Format, Pixels, jpeg};
+use mod::{against, bytes_of, jpeg_files, picture, refused};
+
+/// What reading the JPEG file `hex` fails with.
+fn read(hex: &str) -> String {
+    refused(try { jpeg::decode(bytes_of(hex).as_slice())? })
+}
+
+test "JPEG: baseline, grey and each sampling Pillow writes" {
+    against(jpeg_files::BASELINE_GREY, jpeg_files::BASELINE_GREY_PIXELS)  // => "33 x 17 Format::Grey, 0 off"
+    ;
+    against(jpeg_files::BASELINE_444, jpeg_files::BASELINE_444_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::BASELINE_422, jpeg_files::BASELINE_422_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::BASELINE_420, jpeg_files::BASELINE_420_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::BASELINE_420_Q20, jpeg_files::BASELINE_420_Q20_PIXELS)  // => "40 x 24 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::QUALITY_100, jpeg_files::QUALITY_100_PIXELS)  // => "16 x 16 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::TINY, jpeg_files::TINY_PIXELS)  // => "8 x 8 Format::Grey, 0 off"
+}
+
+test "JPEG: Huffman tables made for the image, extended sequential, markers skipped" {
+    against(jpeg_files::OPTIMIZED_420, jpeg_files::OPTIMIZED_420_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::EXTENDED_444, jpeg_files::EXTENDED_444_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::EXIF, jpeg_files::EXIF_PIXELS)  // => "9 x 9 Format::Grey, 0 off"
+}
+
+test "JPEG: restart intervals" {
+    against(jpeg_files::RESTART_420, jpeg_files::RESTART_420_PIXELS)  // => "33 x 33 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::RESTART_GREY, jpeg_files::RESTART_GREY_PIXELS)  // => "33 x 17 Format::Grey, 0 off"
+}
+
+test "JPEG: progressive" {
+    against(jpeg_files::PROGRESSIVE_GREY, jpeg_files::PROGRESSIVE_GREY_PIXELS)  // => "33 x 17 Format::Grey, 0 off"
+    ;
+    against(jpeg_files::PROGRESSIVE_444, jpeg_files::PROGRESSIVE_444_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::PROGRESSIVE_420, jpeg_files::PROGRESSIVE_420_PIXELS)  // => "33 x 17 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::PROGRESSIVE_422_RESTART, jpeg_files::PROGRESSIVE_422_RESTART_PIXELS)  // => "35 x 19 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::PROGRESSIVE_BIG, jpeg_files::PROGRESSIVE_BIG_PIXELS)  // => "80 x 56 Format::Rgb, 0 off"
+}
+
+test "JPEG: images smaller than a block" {
+    against(jpeg_files::SMALL_420, jpeg_files::SMALL_420_PIXELS)  // => "3 x 2 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::ONE, jpeg_files::ONE_PIXELS)  // => "1 x 1 Format::Rgb, 0 off"
+}
+
+test "JPEG: other sampling factors, a scan for each component, wide tables" {
+    against(jpeg_files::S440, jpeg_files::S440_PIXELS)  // => "19 x 21 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::S410, jpeg_files::S410_PIXELS)  // => "37 x 19 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::MIXED, jpeg_files::MIXED_PIXELS)  // => "21 x 19 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::THREE_SCANS, jpeg_files::THREE_SCANS_PIXELS)  // => "35 x 21 Format::Rgb, 0 off"
+    ;
+    against(jpeg_files::WIDE_QUANT, jpeg_files::WIDE_QUANT_PIXELS)  // => "13 x 11 Format::Grey, 0 off"
+    ;
+    against(jpeg_files::GREY_FACTORS, jpeg_files::GREY_FACTORS_PIXELS)  // => "21 x 19 Format::Grey, 0 off"
+}
+
+test "JPEG: red, green and blue, not YCbCr" {
+    against(jpeg_files::RGB, jpeg_files::RGB_PIXELS)  // => "16 x 9 Format::Rgb, 0 off"
+}
+
+/// The most a byte of `a` is from `b`'s, and the mean, in hundredths.
+fn apart(a: &[u8], b: &[u8]) -> (int, int) {
+    let mut worst = 0;
+    let mut sum = 0;
+    for i in 0..a.len() {
+        let (x, y) = (a[i].saturate::<int>(), b[i].saturate::<int>());
+        let off = if x > y { x - y } else { y - x };
+        sum += off;
+        if off > worst {
+            worst = off;
+        }
+    }
+    (worst, sum * 100 / a.len())
+}
+
+/// A picture with nothing sharp in it, which JPEG keeps well.
+fn smooth(width: int, height: int, format: Format) -> Pixels {
+    let mut p = Pixels::new(width, height, format);
+    let n = format.channels();
+    let b = p.bytes_mut();
+    for y in 0..height {
+        for x in 0..width {
+            for c in 0..n {
+                b[(y * width + x) * n + c] = (40 + x * (c + 2) * 30 / width + y * (4 - c) * 15 / height).truncate::<u8>();
+            }
+        }
+    }
+    p
+}
+
+test "JPEG: what encode writes, decode reads as nearly the pixels" {
+    // For each: the file's length, then how far its pixels are from the picture's, the worst
+    // and the mean in hundredths.
+    let mut said = String::new();
+    for quality in [100, 90, 50, 10] {
+        let p = smooth(33, 17, Format::Rgb);
+        let file = jpeg::encode(&p, quality, Sampling::Full);
+        let back = jpeg::decode(file.as_slice())?;
+        let (worst, mean) = apart(back.bytes(), p.bytes());
+        said.push_str(fmt"{file.len()}:{worst}:{mean} ".as_str());
+    }
+    said  // => "1133:3:37 771:3:58 700:8:174 664:20:444 "
+    ;
+    let p = smooth(33, 17, Format::Rgb);
+    let file = jpeg::encode(&p, 90, Sampling::Quarter);
+    let back = jpeg::decode(file.as_slice())?;
+    (file.len(), back.width(), back.height(), back.format(), apart(back.bytes(), p.bytes()))  // => (759, 33, 17, Format::Rgb, (4, 73))
+    ;
+    let g = smooth(20, 9, Format::Grey);
+    let file = jpeg::encode(&g, 90, Sampling::Quarter);
+    let back = jpeg::decode(file.as_slice())?;
+    (file.len(), back.width(), back.height(), back.format(), apart(back.bytes(), g.bytes()))  // => (369, 20, 9, Format::Grey, (1, 15))
+}
+
+test "JPEG: alpha is left out, and a file is the same whatever it was" {
+    let p = picture(20, 12, Format::Rgba);
+    jpeg::encode(&p, 80, Sampling::Full) == jpeg::encode(&p.to(Format::Rgb), 80, Sampling::Full)  // => true
+    ;
+    let g = picture(20, 12, Format::GreyAlpha);
+    jpeg::encode(&g, 80, Sampling::Full) == jpeg::encode(&g.to(Format::Grey), 80, Sampling::Quarter)  // => true
+}
+
+test "JPEG: the files encode writes are the ones Pillow read" {
+    // Pillow 12.2 read each of these files, when this was noted (from a dump of them: the
+    // tests have no Pillow), as pixels exactly as far from the picture's as those of the file
+    // Pillow itself writes of it at that quality and sampling: at quality 100 with chroma at
+    // full size, 1 off at most for the grey picture and 4 for the colour one.
+    let mut sums = String::new();
+    for format in [Format::Grey, Format::Rgb] {
+        let p = picture(19, 11, format);
+        for quality in [1, 30, 75, 100] {
+            sums.push_str(fmt"{crc32(jpeg::encode(&p, quality, Sampling::Full).as_slice())} ".as_str());
+            sums.push_str(fmt"{crc32(jpeg::encode(&p, quality, Sampling::Quarter).as_slice())} ".as_str());
+        }
+    }
+    sums  // => "999405003 999405003 2154339478 2154339478 3657859554 3657859554 3717845252 3717845252 2097134622 2727215472 642841837 218602755 1485994872 3573905676 2814777518 1904068145 "
+}
+
+test "JPEG: kinds of JPEG that are not read say so" {
+    read(jpeg_files::CMYK)  // => "an image this mod does not read: a JPEG of four components (CMYK)"
+    ;
+    read(jpeg_files::ARITHMETIC)  // => "an image this mod does not read: a JPEG with arithmetic coding"
+    ;
+    read(jpeg_files::TWELVE)  // => "an image this mod does not read: a JPEG of 12 or 16 bits a sample"
+}
+
+test "JPEG: what is not a JPEG is refused" {
+    read(jpeg_files::NO_TABLE)  // => "not an image file: a scan with a Huffman table the file has not given"
+    ;
+    read(jpeg_files::NO_QUANT)  // => "not an image file: a scan with a quantization table the file has not given"
+    ;
+    read(jpeg_files::NO_SCAN)  // => "not an image file: no scan"
+    ;
+    read(jpeg_files::SHORT_SCAN)  // => "not an image file: a scan that ends before its last block"
+    ;
+    read(jpeg_files::WRONG_RESTART)  // => "not an image file: no restart marker where one is due"
+    ;
+    read("ffd8ffd9")  // => "not an image file: no frame header"
+    ;
+    read("ffd8")  // => "the image file ends early"
+    ;
+    read("4a504547")  // => "not an image file: no JPEG start of image"
+}
+
+test "JPEG: an image of more pixels than allowed is refused before room is made for it" {
+    read(jpeg_files::HUGE)  // => "the image has more pixels than allowed"
+    ;
+    let file = bytes_of(jpeg_files::TINY);
+    refused(try { jpeg::decode_within(file.as_slice(), 63)? })  // => "the image has more pixels than allowed"
+    ;
+    refused(try { jpeg::decode_within(file.as_slice(), 64)? })  // => "read"
+    ;
+    refused(try { image::decode_within(file.as_slice(), 63)? })  // => "the image has more pixels than allowed"
+}
+
+test "JPEG: a file cut short anywhere fails, and one with any byte changed does not trap" {
+    let file = bytes_of(jpeg_files::TINY);
+    let mut cut = 0;
+    for n in 0..file.len() {
+        if (try { jpeg::decode(&file.as_slice()[0..n])? }).is_err() {
+            cut += 1;
+        }
+    }
+    // A changed byte may leave a JPEG, of other pixels: reading it must only end. Every byte
+    // of the small file is changed, and every seventh of a progressive one's and of one with
+    // restart markers.
+    let mut ended = 0;
+    for (name, step) in [(jpeg_files::TINY, 1), (jpeg_files::PROGRESSIVE_GREY, 7), (jpeg_files::RESTART_GREY, 7)] {
+        let file = bytes_of(name);
+        let mut i = 0;
+        while i < file.len() {
+            let mut other = file.clone();
+            other[i] = (other[i].saturate::<int>() ^ (1 << (i % 8))).truncate::<u8>();
+            match try { jpeg::decode_within(other.as_slice(), 4096)? } {
+                Ok(p)  => ended += if p.bytes().is_empty() { 0 } else { 1 },
+                Err(_) => ended += 1,
+            }
+            i += step;
+        }
+    }
+    (cut == file.len(), ended)  // => (true, 552)
+}

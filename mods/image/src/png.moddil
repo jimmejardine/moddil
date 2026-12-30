@@ -1,0 +1,454 @@
+//! PNG (ISO/IEC 15948): `decode` reads every colour type and bit depth, interlaced or not;
+//! `encode` writes the four `Format`s, 8 bits a channel, not interlaced.
+//!
+//! What `decode` gives is 8 bits a channel: samples of 1, 2 and 4 bits are scaled up (so the
+//! greatest is 255), and of a sample of 16 bits the high byte is kept. A grey image is `Grey`,
+//! a colour or palette one `Rgb`; each has alpha (`GreyAlpha`, `Rgba`) if the file has an alpha
+//! channel or a `tRNS` chunk. Chunks other than `IHDR`, `PLTE`, `tRNS`, `IDAT` and `IEND` are
+//! skipped (gamma and colour profiles are not applied), unless they say they must be understood.
+
+use compress::{Level, crc32, zlib};
+use mod::{Format, ImageError, MOST_PIXELS, Pixels, be16, be32, byte, of_compress, push_be};
+
+/// How a PNG file begins.
+const SIGNATURE: [int; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/// The chunks' names, as the numbers their four letters are.
+const IHDR: int = 1229472850;
+
+const PLTE: int = 1347179589;
+
+const IDAT: int = 1229209940;
+
+const IEND: int = 1229278788;
+
+const TRNS: int = 1951551059;
+
+/// Adam7's seven passes: where each starts, and how far apart its pixels are, across and down.
+const PASS_X: [int; 7] = [0, 4, 0, 2, 0, 1, 0];
+
+const PASS_DX: [int; 7] = [8, 8, 4, 4, 2, 2, 1];
+
+const PASS_Y: [int; 7] = [0, 0, 4, 0, 2, 0, 1];
+
+const PASS_DY: [int; 7] = [8, 8, 8, 4, 4, 2, 2];
+
+/// What a file's `IHDR` says.
+struct Header {
+    width: int,
+    height: int,
+    depth: int,
+    /// 0 grey, 2 colour, 3 palette, 4 grey with alpha, 6 colour with alpha.
+    kind: int,
+    interlaced: bool,
+}
+
+impl Header {
+    /// How many samples a pixel has in the file.
+    fn samples(&self) -> int {
+        match self.kind {
+            0 => 1,
+            2 => 3,
+            3 => 1,
+            4 => 2,
+            _ => 4,
+        }
+    }
+
+    /// How many bytes a row of `width` pixels takes, without its filter byte.
+    fn row_bytes(&self, width: int) -> int {
+        (width * self.samples() * self.depth + 7) / 8
+    }
+}
+
+/// The image the PNG file `bytes` holds. Fails if the file ends early, is not a PNG, has a
+/// chunk whose checksum is not its bytes', or has more than `MOST_PIXELS` pixels.
+pub fn decode(bytes: &[u8]) -> Pixels with fail(ImageError) {
+    decode_within(bytes, MOST_PIXELS)?
+}
+
+/// `decode`, failing with `TooLarge` if the image has more than `most` pixels.
+pub fn decode_within(bytes: &[u8], most: int) -> Pixels with fail(ImageError)
+    requires most >= 0
+{
+    for i in 0..8 {
+        if i >= bytes.len() {
+            fail(ImageError::Truncated);
+        }
+        if byte(bytes[i]) != SIGNATURE[i] {
+            fail(ImageError::Invalid("no PNG signature".to_string()));
+        }
+    }
+    let mut at = 8;
+    let mut header: Option<Header> = None;
+    let mut palette: Vec<u8> = Vec::new();
+    let mut clear: Vec<u8> = Vec::new();
+    let mut has_clear = false;
+    let mut data: Vec<u8> = Vec::new();
+    let mut seen_data = false;
+    loop {
+        if at + 12 > bytes.len() {
+            fail(ImageError::Truncated);
+        }
+        let len = be32(bytes, at);
+        let name = be32(bytes, at + 4);
+        if len > bytes.len() - at - 12 {
+            fail(ImageError::Truncated);
+        }
+        let body = &bytes[at + 8..at + 8 + len];
+        if crc32(&bytes[at + 4..at + 8 + len]) != be32(bytes, at + 8 + len) {
+            fail(ImageError::Checksum);
+        }
+        at += 12 + len;
+        if name == IHDR {
+            if header.is_some() {
+                fail(ImageError::Invalid("two IHDR chunks".to_string()));
+            }
+            header = Some(read_header(body, most)?);
+            continue;
+        }
+        let h = match &header {
+            Some(h) => h,
+            None    => fail(ImageError::Invalid("a chunk before IHDR".to_string())),
+        };
+        if name == PLTE {
+            if len == 0 || len % 3 != 0 || len > 768 || !palette.is_empty() || seen_data {
+                fail(ImageError::Invalid("a misplaced or misshapen PLTE chunk".to_string()));
+            }
+            palette = Vec::from_slice(body);
+        } else if name == TRNS {
+            let fits = match h.kind {
+                0 => len == 2,
+                2 => len == 6,
+                3 => len >= 1 && len * 3 <= palette.len(),
+                _ => false,
+            };
+            if !fits || has_clear || seen_data {
+                fail(ImageError::Invalid("a misplaced or misshapen tRNS chunk".to_string()));
+            }
+            clear = Vec::from_slice(body);
+            has_clear = true;
+        } else if name == IDAT {
+            data.extend_from_slice(body);
+            seen_data = true;
+        } else if name == IEND {
+            break;
+        } else if (name >> 24) & 32 == 0 {
+            // A capital first letter: a chunk a reader must understand.
+            fail(ImageError::Unsupported("a critical chunk of an unknown kind".to_string()));
+        }
+    }
+    let h = match header {
+        Some(h) => h,
+        None    => fail(ImageError::Invalid("no IHDR chunk".to_string())),
+    };
+    if !seen_data {
+        fail(ImageError::Invalid("no IDAT chunk".to_string()));
+    }
+    if h.kind == 3 && palette.is_empty() {
+        fail(ImageError::Invalid("a palette image with no PLTE chunk".to_string()));
+    }
+    // What the pixel data unpacks to: each pass's rows, a filter byte before each.
+    let mut expected = 0;
+    if h.interlaced {
+        for p in 0..7 {
+            let (w, rows) = pass_size(&h, p);
+            if w > 0 {
+                expected += rows * (1 + h.row_bytes(w));
+            }
+        }
+    } else {
+        expected = h.height * (1 + h.row_bytes(h.width));
+    }
+    let mut raw = match try { zlib::decompress_within(data.as_slice(), expected)? } {
+        Ok(raw) => raw,
+        Err(e)  => fail(of_compress(e)),
+    };
+    if raw.len() != expected {
+        fail(ImageError::Invalid("less pixel data than the image has pixels".to_string()));
+    }
+    let format = match h.kind {
+        0 => if has_clear { Format::GreyAlpha } else { Format::Grey },
+        4 => Format::GreyAlpha,
+        6 => Format::Rgba,
+        _ => if has_clear { Format::Rgba } else { Format::Rgb },
+    };
+    let mut out: Vec<u8> = Vec::filled(0, h.width * h.height * format.channels());
+    let ink = Ink { palette, clear, has_clear, channels: format.channels() };
+    if h.interlaced {
+        let mut start = 0;
+        for p in 0..7 {
+            let (w, rows) = pass_size(&h, p);
+            if w == 0 || rows == 0 {
+                continue;
+            }
+            unfilter(raw.as_mut_slice(), start, rows, h.row_bytes(w), bytes_back(&h))?;
+            let place = Place { x: PASS_X[p], dx: PASS_DX[p], y: PASS_Y[p], dy: PASS_DY[p], width: w, rows };
+            expand(&h, &ink, raw.as_slice(), start, &place, out.as_mut_slice())?;
+            start += rows * (1 + h.row_bytes(w));
+        }
+    } else if h.width > 0 {
+        unfilter(raw.as_mut_slice(), 0, h.height, h.row_bytes(h.width), bytes_back(&h))?;
+        let place = Place { x: 0, dx: 1, y: 0, dy: 1, width: h.width, rows: h.height };
+        expand(&h, &ink, raw.as_slice(), 0, &place, out.as_mut_slice())?;
+    }
+    Pixels::from_bytes(h.width, h.height, format, out)?
+}
+
+/// The header an `IHDR` chunk's `body` is. Fails if it is none, or has more than `most` pixels.
+fn read_header(body: &[u8], most: int) -> Header with fail(ImageError) {
+    if body.len() != 13 {
+        fail(ImageError::Invalid("an IHDR chunk of the wrong length".to_string()));
+    }
+    let h = Header { width: be32(body, 0), height: be32(body, 4), depth: byte(body[8]), kind: byte(body[9]), interlaced: byte(body[12]) == 1 };
+    if h.width == 0 || h.height == 0 || h.width > 2147483647 || h.height > 2147483647 {
+        fail(ImageError::Invalid("a width or height that is none".to_string()));
+    }
+    let fits = match h.kind {
+        0 => h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8 || h.depth == 16,
+        3 => h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8,
+        2 => h.depth == 8 || h.depth == 16,
+        4 => h.depth == 8 || h.depth == 16,
+        6 => h.depth == 8 || h.depth == 16,
+        _ => false,
+    };
+    if !fits {
+        fail(ImageError::Invalid("a colour type and bit depth that do not go together".to_string()));
+    }
+    if byte(body[10]) != 0 || byte(body[11]) != 0 || byte(body[12]) > 1 {
+        fail(ImageError::Invalid("a compression, filter or interlace method that is none".to_string()));
+    }
+    // Neither is above 2³¹, so their product is an `int`; and one of more than 2⁴⁰ pixels has
+    // no room anywhere, whatever is allowed.
+    if h.width * h.height > most || h.width * h.height > 1099511627776 {
+        fail(ImageError::TooLarge);
+    }
+    h
+}
+
+/// How many pixels across, and how many rows, pass `p` of an interlaced image has.
+fn pass_size(h: &Header, p: int) -> (int, int) {
+    ((h.width - PASS_X[p] + PASS_DX[p] - 1) / PASS_DX[p], (h.height - PASS_Y[p] + PASS_DY[p] - 1) / PASS_DY[p])
+}
+
+/// How far back the byte a filter calls "left" is: a pixel's bytes, 1 at least.
+fn bytes_back(h: &Header) -> int {
+    let n = h.samples() * h.depth / 8;
+    if n < 1 { 1 } else { n }
+}
+
+/// Paeth's predictor: whichever of left, above and above-left is nearest left + above -
+/// above-left.
+fn paeth(a: int, b: int, c: int) -> int {
+    let pa = if b > c { b - c } else { c - b };
+    let pb = if a > c { a - c } else { c - a };
+    let pc = if a + b > 2 * c { a + b - 2 * c } else { 2 * c - a - b };
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// Undoes the filters of `rows` rows of `len` bytes, each after its filter byte, that start
+/// at `start` of `raw`: each row is left as its samples.
+fn unfilter(raw: &mut [u8], start: int, rows: int, len: int, back: int) with fail(ImageError) {
+    for r in 0..rows {
+        let row = start + r * (len + 1) + 1;
+        let up = row - len - 1;
+        let first = r == 0;
+        match byte(raw[row - 1]) {
+            0 => {}
+            1 => {
+                for i in back..len {
+                    raw[row + i] = (byte(raw[row + i]) + byte(raw[row + i - back])).truncate::<u8>();
+                }
+            }
+            2 => {
+                if !first {
+                    for i in 0..len {
+                        raw[row + i] = (byte(raw[row + i]) + byte(raw[up + i])).truncate::<u8>();
+                    }
+                }
+            }
+            3 => {
+                for i in 0..len {
+                    let a = if i >= back { byte(raw[row + i - back]) } else { 0 };
+                    let b = if first { 0 } else { byte(raw[up + i]) };
+                    raw[row + i] = (byte(raw[row + i]) + (a + b) / 2).truncate::<u8>();
+                }
+            }
+            4 => {
+                for i in 0..len {
+                    let a = if i >= back { byte(raw[row + i - back]) } else { 0 };
+                    let b = if first { 0 } else { byte(raw[up + i]) };
+                    let c = if first || i < back { 0 } else { byte(raw[up + i - back]) };
+                    raw[row + i] = (byte(raw[row + i]) + paeth(a, b, c)).truncate::<u8>();
+                }
+            }
+            _ => fail(ImageError::Invalid("a row with a filter that is none".to_string())),
+        }
+    }
+}
+
+/// What turns a file's samples into pixels: its palette, what it says is clear, and how many
+/// bytes a pixel is given.
+struct Ink {
+    palette: Vec<u8>,
+    clear: Vec<u8>,
+    has_clear: bool,
+    channels: int,
+}
+
+/// Where a pass's pixels go in the image, and how many it has.
+struct Place {
+    x: int,
+    dx: int,
+    y: int,
+    dy: int,
+    width: int,
+    rows: int,
+}
+
+/// Sample `i` of the row at `row` of `raw`, of `depth` bits: the first is highest in its byte.
+fn sample(raw: &[u8], row: int, i: int, depth: int) -> int {
+    if depth == 8 {
+        byte(raw[row + i])
+    } else if depth == 16 {
+        be16(raw, row + 2 * i)
+    } else {
+        let bit = i * depth;
+        (byte(raw[row + bit / 8]) >> (8 - depth - bit % 8)) & ((1 << depth) - 1)
+    }
+}
+
+/// A sample of `depth` bits as a byte.
+fn scaled(v: int, depth: int) -> u8 {
+    let b = match depth {
+        1  => v * 255,
+        2  => v * 85,
+        4  => v * 17,
+        16 => v >> 8,
+        _  => v,
+    };
+    b.truncate::<u8>()
+}
+
+/// Writes the pixels of a pass, unfiltered and starting at `start` of `raw`, where they go in
+/// `out`.
+fn expand(h: &Header, ink: &Ink, raw: &[u8], start: int, place: &Place, out: &mut [u8]) with fail(ImageError) {
+    let len = h.row_bytes(place.width);
+    let samples = h.samples();
+    let opaque: u8 = 255;
+    let clear: u8 = 0;
+    for r in 0..place.rows {
+        let row = start + r * (len + 1) + 1;
+        let y = place.y + r * place.dy;
+        for i in 0..place.width {
+            let mut to = (y * h.width + place.x + i * place.dx) * ink.channels;
+            if h.kind == 3 {
+                let index = sample(raw, row, i, h.depth);
+                if index * 3 >= ink.palette.len() {
+                    fail(ImageError::Invalid("a pixel of a colour the palette lacks".to_string()));
+                }
+                out[to] = ink.palette[index * 3];
+                out[to + 1] = ink.palette[index * 3 + 1];
+                out[to + 2] = ink.palette[index * 3 + 2];
+                if ink.has_clear {
+                    out[to + 3] = if index < ink.clear.len() { ink.clear[index] } else { opaque };
+                }
+                continue;
+            }
+            // Whether each sample is the one `tRNS` names: all of them, then the pixel is clear.
+            let mut named = ink.has_clear;
+            for s in 0..samples {
+                let v = sample(raw, row, i * samples + s, h.depth);
+                if ink.has_clear && v != be16(ink.clear.as_slice(), 2 * s) {
+                    named = false;
+                }
+                out[to] = scaled(v, h.depth);
+                to += 1;
+            }
+            if ink.has_clear {
+                out[to] = if named { clear } else { opaque };
+            }
+        }
+    }
+}
+
+/// `pixels` as a PNG file: 8 bits a sample, not interlaced, each row filtered as makes it
+/// smallest as signed bytes (the sum of their magnitudes least), and compressed at `level`.
+pub fn encode(pixels: &Pixels, level: Level) -> Vec<u8>
+    requires pixels.width() >= 1 && pixels.height() >= 1 && pixels.width() <= 2147483647 && pixels.height() <= 2147483647
+{
+    let mut out: Vec<u8> = Vec::new();
+    for b in SIGNATURE {
+        out.push(b.truncate::<u8>());
+    }
+    let mut header: Vec<u8> = Vec::new();
+    push_be(&mut header, pixels.width(), 4);
+    push_be(&mut header, pixels.height(), 4);
+    let kind: u8 = match pixels.format() {
+        Format::Grey      => 0,
+        Format::GreyAlpha => 4,
+        Format::Rgb       => 2,
+        Format::Rgba      => 6,
+    };
+    header.extend_from_slice(&[8, kind, 0, 0, 0]);
+    chunk(&mut out, IHDR, header.as_slice());
+    let filtered = filter(pixels);
+    chunk(&mut out, IDAT, zlib::compress(filtered.as_slice(), level).as_slice());
+    chunk(&mut out, IEND, &[]);
+    out
+}
+
+/// Adds the chunk `name` holding `body` to `out`: its length, name, bytes and checksum.
+fn chunk(out: &mut Vec<u8>, name: int, body: &[u8]) {
+    push_be(out, body.len(), 4);
+    let begin = out.len();
+    push_be(out, name, 4);
+    out.extend_from_slice(body);
+    let sum = crc32(&out.as_slice()[begin..]);
+    push_be(out, sum, 4);
+}
+
+/// What filter `kind` makes of byte `i` of the row at `row` of `b`, a row of `len` bytes.
+fn filtered(b: &[u8], row: int, len: int, back: int, kind: int, i: int) -> int {
+    let x = byte(b[row + i]);
+    let a = if i >= back { byte(b[row + i - back]) } else { 0 };
+    let up = if row >= len { byte(b[row - len + i]) } else { 0 };
+    let c = if row >= len && i >= back { byte(b[row - len + i - back]) } else { 0 };
+    let predicted = match kind {
+        0 => 0,
+        1 => a,
+        2 => up,
+        3 => (a + up) / 2,
+        _ => paeth(a, up, c),
+    };
+    (x - predicted) & 255
+}
+
+/// The image's rows, each filtered and after its filter's byte.
+fn filter(pixels: &Pixels) -> Vec<u8> {
+    let back = pixels.format().channels();
+    let len = pixels.width() * back;
+    let b = pixels.bytes();
+    let mut out: Vec<u8> = Vec::with_capacity((len + 1) * pixels.height());
+    for r in 0..pixels.height() {
+        let row = r * len;
+        let mut best = 0;
+        let mut least = -1;
+        for kind in 0..5 {
+            let mut sum = 0;
+            for i in 0..len {
+                let v = filtered(b, row, len, back, kind, i);
+                sum += if v < 128 { v } else { 256 - v };
+            }
+            if least < 0 || sum < least {
+                least = sum;
+                best = kind;
+            }
+        }
+        out.push(best.truncate::<u8>());
+        for i in 0..len {
+            out.push(filtered(b, row, len, back, best, i).truncate::<u8>());
+        }
+    }
+    out
+}
