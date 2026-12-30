@@ -40,6 +40,21 @@ mod native {
             self.0.listen(port).map_or(-1, |h| h as i64)
         }
 
+        /// The terminal (`os.term.1`): its connection, its size, and raw mode.
+        pub(crate) fn terminal(&mut self) -> i64 {
+            self.0.terminal().map_or(-1, |h| h as i64)
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(crate) fn term_size(&self) -> i64 {
+            moddil_os::term::size()
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(crate) fn term_raw(&self, on: bool) -> i64 {
+            if moddil_os::term::raw(on) { 0 } else { -1 }
+        }
+
         /// The file system (`os.file.1`): `moddil-os`'s table of the files open and the roots
         /// named, which [`crate::files`] takes what it needs from, to do each operation without
         /// the OS's lock.
@@ -292,6 +307,10 @@ mod host {
         fn moddil_host_os_now() -> f64;
         fn moddil_host_os_wall_clock() -> f64;
         fn moddil_host_os_listen(port: u32) -> i32;
+        /// The terminal (`os.term.1`): its connection (-1 for none), its size, and raw mode.
+        fn moddil_host_os_term_open() -> i32;
+        fn moddil_host_os_term_size() -> f64;
+        fn moddil_host_os_term_raw(on: u32) -> i32;
         fn moddil_host_os_connect(p: *const u8, n: u32, port: u32) -> i32;
         fn moddil_host_os_fetch(
             mp: *const u8,
@@ -415,6 +434,21 @@ mod host {
         pub(crate) fn listen(&mut self, port: u16) -> i64 {
             // SAFETY: as above.
             i64::from(unsafe { moddil_host_os_listen(u32::from(port)) })
+        }
+
+        pub(crate) fn terminal(&mut self) -> i64 {
+            // SAFETY: as above.
+            i64::from(unsafe { moddil_host_os_term_open() })
+        }
+
+        pub(crate) fn term_size(&self) -> i64 {
+            // SAFETY: as above.
+            unsafe { moddil_host_os_term_size() as i64 }
+        }
+
+        pub(crate) fn term_raw(&self, on: bool) -> i64 {
+            // SAFETY: as above.
+            i64::from(unsafe { moddil_host_os_term_raw(u32::from(on)) })
         }
 
         pub(crate) fn connect(&mut self, host: &str, port: u16) -> i64 {

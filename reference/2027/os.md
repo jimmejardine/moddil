@@ -226,8 +226,20 @@ narrowing of one further at a root named at the one before.
 `capabilities = ["os"]` under `[mod]` (E0220), and only such a mod (or a stub mod) declares root
 capabilities (**main.root.1**).
 
-**os.test.1** Under `moddil test` there is no OS: there are no arguments, `listen` and `connect` give
--1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
+**os.term.1** The terminal is a connection. `term_open()` gives its handle, or -1 if the host has
+none: what standard input brings arrives on it as a connection's bytes do (`arrivals`, `take`),
+and what is sent to it (`send`) is written to standard output, in order. Its arrivals have no
+sender once standard input ends, and `close` gives the terminal up. While it is open, a `stop`
+line on standard input is the program's to read, and is no signal. `term_size()` is the
+terminal's columns times 65536 plus its rows, or 0 if standard output is not a terminal.
+`term_raw(on)` puts the terminal in raw mode (`on` not 0), where each key arrives as it is typed
+and is not echoed, and the terminal reads the escape sequences written to it, or puts it back
+as it was found; it gives 0, or -1 if standard input is not a terminal. The terminal is put back
+when it is closed. As WASM a built program has Node's terminal; a page has none, nor has a
+program under `moddil run --wasm`, whose standard input is the runner's.
+
+**os.test.1** Under `moddil test` there is no OS: there are no arguments, `listen`, `connect` and
+`term_open` give -1, `term_size` gives 0, `term_raw` gives -1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
 `arrivals` have no sender, no signal comes, and the file functions, `file_root` among them, give
 `NO_FS` (**os.file.2**). A test's time is virtual (**task.timer.1**).
 

@@ -2346,3 +2346,76 @@ fn perf_checks_lists_the_checks_left_and_why() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("`missing` is not a function"), "{stderr}");
 }
+
+/// What `program` (a `moddil` or a Node command) writes to standard output when given `input`
+/// on standard input, which is then closed, and its exit code.
+fn piped(mut program: Command, input: &str) -> (String, Option<i32>) {
+    use std::io::Write;
+    let mut child = program
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("it runs");
+    let mut stdin = child.stdin.take().expect("a pipe");
+    stdin.write_all(input.as_bytes()).expect("the input goes");
+    drop(stdin);
+    let out = child.wait_with_output().expect("it ends");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        out.status.code(),
+    )
+}
+
+/// The terminal is a connection (`os.term.1`), on each runner: what standard input brings
+/// arrives on it and what is sent to it goes to standard output, in order; a pipe has no size
+/// and no raw mode; and standard input ending ends the connection's arrivals. As WASM the
+/// program is a built package run by Node, whose standard input is the program's.
+#[test]
+fn a_program_reads_and_writes_its_terminal() {
+    let project = repo().join("conformance/2027/main/terminal");
+    let runners: [&[&str]; 3] = [&[], &["--interp"], &["--runtime", "parallel"]];
+    for how in runners {
+        let run = || {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+            c.arg("run").args(how).arg(&project);
+            c
+        };
+        let (out, code) = piped(run(), "hi!q zz");
+        assert_eq!(
+            (out.as_str(), code),
+            ("raw -1 size 0\nHI!\n3 written\n", Some(0)),
+            "{how:?}"
+        );
+        let (out, code) = piped(run(), "abc");
+        assert_eq!(
+            (out.as_str(), code),
+            ("raw -1 size 0\nABC", Some(70)),
+            "{how:?}"
+        );
+    }
+    let Some(node) = node() else {
+        return;
+    };
+    let dir = fresh_dir(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("terminal"));
+    let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--wasm"])
+        .arg(&project)
+        .arg("-o")
+        .arg(dir.join("terminal.mjs"))
+        .output()
+        .expect("moddil runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut run = Command::new(node);
+    run.arg(dir.join("terminal.mjs"));
+    let (out, code) = piped(run, "hi!q zz");
+    assert_eq!(
+        (out.as_str(), code),
+        ("raw -1 size 0\nHI!\n3 written\n", Some(0)),
+        "as WASM"
+    );
+}

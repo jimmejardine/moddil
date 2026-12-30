@@ -118,6 +118,7 @@ export async function run({{ error = (s) => console.error(s), opfs, args }} = {{
     log: (level, text) => error(`[${{level}}] ${{text}}`),
     promisingAlways: true,
     opfs,
+    terminal: true,
   }});
   let status;
   try {{

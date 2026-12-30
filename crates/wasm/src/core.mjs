@@ -34,7 +34,7 @@ const suspending = (f) => new WebAssembly.Suspending(f);
  *   `{ root, sync }`, `root()` giving its root directory's handle, and `sync` whether files are
  *   written through synchronous access handles (a dedicated worker's).
  */
-export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs }) {
+export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs, terminal }) {
   if (!jspi) throw new Error('Moddil as WASM needs JSPI, which this engine lacks (Node has it from 26)');
   const memory = new WebAssembly.Memory({ initial: layout.pages });
   const table = new WebAssembly.Table({ element: 'anyfunc', initial: layout.table });
@@ -49,6 +49,9 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     node,
     net: node ? await import('node:net') : null,
     fs: node ? await import('node:fs') : null,
+    // Whether standard input and output are the program's own (`os.term.1`): not under the
+    // test host, whose pipes they are.
+    terminal: node && !!terminal,
     promising: !!(layout.tasks || promisingAlways),
     os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null },
     tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
@@ -339,6 +342,46 @@ async function sent(sockets) {
 // body's as received (the host has decoded it), then ends; with nothing if the request failed.
 // A redirect is not followed: it is the answer (a browser gives a page none of it but that it
 // was one, so there it reads as a failure). Ending it gives the request up.
+// The terminal as what a connection's socket is: standard input's bytes are its data, and what
+// is written to it goes to standard output. Ended, it leaves standard input as it found it, so
+// the process can end.
+function termSocket() {
+  const { stdin, stdout } = process;
+  const heard = {};
+  const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
+  const listen = (name, f) => {
+    (heard[name] ??= []).push(f);
+  };
+  const data = (d) => emit('data', d);
+  const over = () => emit('end');
+  stdin.on('data', data);
+  stdin.on('end', over);
+  stdin.resume();
+  return {
+    get writableLength() {
+      return stdout.writableLength;
+    },
+    writableFinished: true,
+    destroyed: false,
+    on: listen,
+    once: listen,
+    pause: () => stdin.pause(),
+    resume: () => stdin.resume(),
+    write(b) {
+      if (!stdout.write(b)) stdout.once('drain', () => emit('drain'));
+    },
+    end() {
+      this.destroy();
+    },
+    destroy() {
+      stdin.off('data', data);
+      stdin.off('end', over);
+      if (stdin.isTTY) stdin.setRawMode(false);
+      stdin.pause();
+    },
+  };
+}
+
 function fetchSocket(method, url, body) {
   const heard = {};
   const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
@@ -463,6 +506,15 @@ function osImports(ctx) {
       });
       h.server.listen(port, '127.0.0.1');
       return id;
+    },
+    // The terminal (`os.term.1`): Node's standard input and output, as a connection's socket.
+    moddil_host_os_term_open: () => (ctx.terminal ? addConn(termSocket()) : -1),
+    moddil_host_os_term_size: () =>
+      ctx.terminal && process.stdout.isTTY ? process.stdout.columns * 65536 + process.stdout.rows : 0,
+    moddil_host_os_term_raw: (on) => {
+      if (!ctx.terminal || !process.stdin.isTTY) return -1;
+      process.stdin.setRawMode(!!on);
+      return 0;
     },
     moddil_host_os_connect: (p, n, port) => {
       if (!net) return -1;

@@ -590,6 +590,8 @@ pub struct Net {
     /// Which worker's reactor the next connection goes to, when none is preferred.
     next: AtomicUsize,
     signals: Mutex<Option<Receiver<i64>>>,
+    /// The terminal's connection (`os.term.1`), once opened.
+    terminal: Mutex<Option<usize>>,
     /// How many handles may still bring an event: the listeners watched, and the connections
     /// watched and not ended, or waiting for room.
     expecting: AtomicUsize,
@@ -625,6 +627,7 @@ impl Net {
             completions,
             next: AtomicUsize::new(0),
             signals: Mutex::new(None),
+            terminal: Mutex::new(None),
             expecting: AtomicUsize::new(0),
             began: Instant::now(),
         }
@@ -772,6 +775,32 @@ impl Net {
         self.add_conn(TcpStream::from_std(stream), prefer)
     }
 
+    /// The terminal (`os.term.1`), as a connection: what standard input brings arrives on it,
+    /// and what is sent to it is written to standard output; its id.
+    ///
+    /// # Errors
+    ///
+    /// The OS's message, if the loopback gives no connection.
+    pub fn terminal(&self) -> Result<usize, String> {
+        let stream = crate::term::open().map_err(|e| e.to_string())?;
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let id = self.add_conn(TcpStream::from_std(stream), None)?;
+        *lock(&self.terminal) = Some(id);
+        Ok(id)
+    }
+
+    /// Ends the terminal, if it was opened: what the program sent it is on standard output,
+    /// and the terminal is as it was found, when this returns. For the end of a run, once
+    /// the connections have sent what they held.
+    pub(crate) fn end_terminal(&self) {
+        let Some(id) = lock(&self.terminal).take() else {
+            return;
+        };
+        self.close(id);
+        self.submit();
+        crate::term::end();
+    }
+
     fn add_conn(&self, mut stream: TcpStream, prefer: Option<usize>) -> Result<usize, String> {
         let _ = stream.set_nodelay(true);
         let reactor = match (prefer, self.spread.get()) {
@@ -910,20 +939,21 @@ impl Net {
                 net.wake(0);
             }
         });
+        // Standard input's lines, while no terminal is open (`os.term.1`).
         let net = Arc::downgrade(self);
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-                if line.trim() == "stop" {
-                    let Some(net) = net.upgrade() else { break };
-                    if tx.send(INTERRUPT).is_err() {
-                        break;
-                    }
-                    net.wake(0);
-                }
-                line.clear();
+        crate::term::on_lines(Box::new(move |line| {
+            if line.trim() != "stop" {
+                return true;
             }
-        });
+            let Some(net) = net.upgrade() else {
+                return false;
+            };
+            if tx.send(INTERRUPT).is_err() {
+                return false;
+            }
+            net.wake(0);
+            true
+        }));
         *signals = Some(rx);
         self.expecting.fetch_add(1, Ordering::AcqRel);
     }

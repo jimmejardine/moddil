@@ -1,0 +1,4 @@
+[mod]
+name = "terminal"
+edition = "2027"
+capabilities = ["os"]

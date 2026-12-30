@@ -1695,6 +1695,24 @@ pub unsafe extern "C" fn gpu_frame(out: *mut i64) {
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, 8) };
 }
 
+/// `core::os::term_open`: the terminal's handle, a connection's, or -1 (`os.term.1`).
+#[unsafe(export_name = "moddil_rt_os_term_open")]
+pub extern "C" fn os_term_open() -> u64 {
+    with_os(|os| os.map_or(-1, |os| os.terminal())) as u64
+}
+
+/// `core::os::term_size`: the terminal's columns times 65536 plus its rows, or 0.
+#[unsafe(export_name = "moddil_rt_os_term_size")]
+pub extern "C" fn os_term_size() -> u64 {
+    with_os(|os| os.map_or(0, |os| os.term_size())) as u64
+}
+
+/// `core::os::term_raw`: raw mode on (`on` not 0) or off; 0, or -1 with no terminal.
+#[unsafe(export_name = "moddil_rt_os_term_raw")]
+pub extern "C" fn os_term_raw(on: u64) -> u64 {
+    with_os(|os| os.map_or(-1, |os| os.term_raw(on != 0))) as u64
+}
+
 /// `core::os::listen`: a listener's handle, or -1.
 #[unsafe(export_name = "moddil_rt_os_listen")]
 pub extern "C" fn os_listen(port: u64) -> u64 {

@@ -355,11 +355,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Ok(())
         };
         match op {
-            OsOp::ArgCount | OsOp::Random | OsOp::WallClock | OsOp::TaskTreeLen => {
+            OsOp::ArgCount
+            | OsOp::Random
+            | OsOp::WallClock
+            | OsOp::TaskTreeLen
+            | OsOp::TermOpen
+            | OsOp::TermSize => {
                 let r = self.rt_call(f, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent => {
+            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent | OsOp::TermRaw => {
                 let x = self.value(&args[0])?;
                 let r = self.rt_call(f, &[x]).expect("a number");
                 self.write(d, Val::Scalar(r))
@@ -547,6 +552,9 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::Random => RtFn::OsRandom,
         OsOp::WallClock => RtFn::OsWallClock,
         OsOp::Listen => RtFn::OsListen,
+        OsOp::TermOpen => RtFn::OsTermOpen,
+        OsOp::TermSize => RtFn::OsTermSize,
+        OsOp::TermRaw => RtFn::OsTermRaw,
         OsOp::Connect => RtFn::OsConnect,
         OsOp::Fetch => RtFn::OsFetch,
         OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => RtFn::OsChannel,

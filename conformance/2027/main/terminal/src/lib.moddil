@@ -1,0 +1,38 @@
+// covers: os.term.1
+
+use core::os;
+
+// Writes each byte standard input brings back to the terminal, a letter as its capital, until a
+// `q`, then how many it wrote; `Software` if there is no terminal or it ends first. Raw mode
+// and the size are asked for, and are what a pipe gives: none.
+fn main() -> ExitCode {
+    let term = os::term_open();
+    if term < 0 {
+        return ExitCode::Software;
+    }
+    let raw = os::term_raw(1);
+    let size = os::term_size();
+    os::send(term, fmt"raw {raw} size {size}\n".as_bytes());
+    let arrivals = os::arrivals(term);
+    let mut written = 0;
+    loop {
+        let n = match arrivals.recv() {
+            Some(n) => n,
+            None    => return ExitCode::Software,
+        };
+        let mut buf: Vec<u8> = Vec::filled(0, n);
+        let got = os::take(term, buf.as_mut_slice());
+        for i in 0..got {
+            let b = buf[i];
+            if b == 113 {
+                os::send(term, fmt"\n{written} written\n".as_bytes());
+                os::term_raw(0);
+                os::close(term);
+                return ExitCode::Ok;
+            }
+            let shown: u8 = if b >= 97 && b <= 122 { b - 32 } else { b };
+            os::send(term, &[shown]);
+            written += 1;
+        }
+    }
+}

@@ -34,6 +34,7 @@ use std::time::Duration;
 pub mod aio;
 pub mod files;
 pub mod net;
+pub mod term;
 #[cfg(windows)]
 mod win;
 
@@ -120,6 +121,15 @@ impl Os {
         self.net.listen(port)
     }
 
+    /// The terminal as a connection ([`net::Net::terminal`]); its id.
+    ///
+    /// # Errors
+    ///
+    /// The OS's message, if the loopback gives no connection.
+    pub fn terminal(&self) -> Result<usize, String> {
+        self.net.terminal()
+    }
+
     /// A connection to `port` at `host`; its id.
     ///
     /// # Errors
@@ -190,6 +200,7 @@ impl Drop for Os {
         while self.net.flush() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(1));
         }
+        self.net.end_terminal();
     }
 }
 

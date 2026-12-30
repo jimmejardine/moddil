@@ -442,6 +442,26 @@ impl Machine<'_> {
                 Some(_) => Value::Int(moddil_os::wall_clock()),
                 None => Value::Int(0),
             },
+            // The terminal (`os.term.1`): none under a test.
+            OsOp::TermOpen => {
+                let h = self
+                    .sched
+                    .os()
+                    .and_then(|os| os.terminal().ok())
+                    .map_or(-1, |h| h as i64);
+                Value::Int(h)
+            }
+            OsOp::TermSize => match self.sched.os() {
+                Some(_) => Value::Int(moddil_os::term::size()),
+                None => Value::Int(0),
+            },
+            OsOp::TermRaw => {
+                let on = int(&values[0]) != 0;
+                match self.sched.os() {
+                    Some(_) if moddil_os::term::raw(on) => Value::Int(0),
+                    _ => Value::Int(-1),
+                }
+            }
             OsOp::Listen => {
                 let port = u16::try_from(int(&values[0])).unwrap_or(0);
                 let h = self

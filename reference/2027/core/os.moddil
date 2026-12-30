@@ -50,6 +50,22 @@ pub fn random() -> int;
 #[intrinsic]
 pub fn wall_clock() -> int;
 
+// The terminal (`os.term.1`), as a connection: its handle, or -1 if there is none. What
+// standard input brings arrives on it (`arrivals`, `take`), and what is sent to it (`send`) is
+// written to standard output.
+#[intrinsic]
+pub fn term_open() -> int;
+
+// The terminal's size: its columns times 65536 plus its rows, or 0 if standard output is not
+// a terminal.
+#[intrinsic]
+pub fn term_size() -> int;
+
+// Puts the terminal in raw mode (`on` not 0), where each key arrives as it is typed and is
+// not echoed, or back as it was found: 0, or -1 if standard input is not a terminal.
+#[intrinsic]
+pub fn term_raw(on: int) -> int;
+
 // Listens on `port` of the local machine: its handle, or -1 if it cannot.
 #[intrinsic]
 pub fn listen(port: int) -> int;
