@@ -1,0 +1,161 @@
+// covers: comptime.derive.reads.6, comptime.derive.reads.4, comptime.template.field.4
+
+pub trait Log {
+    fn line(&self, n: int) -> int;
+}
+
+struct Doubling;
+
+impl Log for Doubling {
+    fn line(&self, n: int) -> int {
+        n * 2
+    }
+}
+
+struct Bad {
+    n: int,
+}
+
+/// A trait with a const, a function and a type of each type's own.
+trait Limit {
+    type Wide;
+    const MOST: int;
+    fn least() -> Self;
+    fn read(n: int) -> Self with fail(Bad);
+    fn wide() -> Self::Wide;
+}
+
+struct Port {
+    number: int,
+}
+
+impl Port {
+    const STANDARD: int = 8080;
+}
+
+impl Limit for Port {
+    type Wide = String;
+    const MOST: int = 65535;
+
+    fn least() -> Port {
+        Port { number: 1 }
+    }
+
+    fn read(n: int) -> Port with fail(Bad) {
+        if n < 1 {
+            fail(Bad { n });
+        }
+        Port { number: n }
+    }
+
+    fn wide() -> String {
+        "wide".to_string()
+    }
+}
+
+type Small = int where self < 100;
+
+fn noted(n: &int) -> int with log: Log {
+    log.line(*n)
+}
+
+fn quiet(p: &Port) -> int {
+    p.number
+}
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+    fn read(n: int) -> Self with fail(Bad);
+    fn limits(&self) -> int;
+    fn names(&self) -> String;
+}
+
+// A key takes a function a trait gives a type, and a const of a type, an impl's own or a
+// trait's; a signature may declare effects its function is allowed, which the template then
+// handles where it calls it.
+#[reads(make(by: fn() -> Self, read: fn(int) -> Self with fail(Bad), most: const int, noted: fn(&Self) -> int with Log, wide: fn() -> String))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+
+        fn read(n: int) -> Self with fail(Bad) {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("read") { f.attr("read")(n)? } else if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+
+        fn limits(&self) -> int {
+            let mut total = 0;
+            inline for f in fields(t) {
+                total += f.attr_or("most", 0);
+                if const f.has_attr("noted") {
+                    with Log = Doubling {
+                        total += f.attr("noted")(&self.[f]);
+                    }
+                }
+            }
+            total
+        }
+
+        fn names(&self) -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                if const f.has_attr("wide") {
+                    out.push_str(&f.attr("wide")());
+                }
+            }
+            out
+        }
+    }
+}
+
+#[derive(Fallback)]
+struct Reading {
+    // A function of a trait the type implements, the prelude's or this module's.
+    #[make(by = int::default, noted = noted)]
+    count: int,
+    #[make(by = String::default)]
+    who: String,
+    #[make(by = Vec::default)]
+    marks: Vec<int>,
+    // Its result is the type's own associated type; one with no effect fits a key that allows
+    // one.
+    #[make(by = Port::least, read = Port::read, most = Port::MOST, noted = quiet, wide = Port::wide)]
+    port: Port,
+    #[make(by = Port::least, most = Port::STANDARD)]
+    other: Port,
+    // A refinement has its base's.
+    #[make(by = Small::default)]
+    small: Small,
+}
+
+test "a trait's function and a type's const are a key's values" {
+    let r = Reading::fallback();
+    r.count  // => 0
+    ;
+    r.who  // => ""
+    ;
+    r.marks.len()  // => 0
+    ;
+    r.port.number  // => 1
+    ;
+    r.other.number  // => 1
+    ;
+    r.small  // => 0
+    ;
+    r.limits()  // => 73616
+    ;
+    r.names()  // => "wide"
+    ;
+    let read = try { Reading::read(7)? } catch {
+        b => Reading::fallback(),
+    };
+    read.port.number  // => 7
+    ;
+    let n = try { Reading::read(0)?.port.number } catch {
+        b => b.n - 1,
+    };
+    n  // => -1
+    ;
+}

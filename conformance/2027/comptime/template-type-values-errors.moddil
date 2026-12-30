@@ -1,0 +1,85 @@
+// covers: comptime.type.2, comptime.derive.reads.7
+// A type is a value only where a block names it: it is no value of an expression, and what a
+// block names is a type.
+
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+fn seven() -> int {
+    7
+}
+
+#[derive_by(build)]
+trait Build {
+    fn build() -> int;
+}
+
+#[reads(make(via: type, by: fn, scale: int))]
+const fn build(t: type) -> Impl<Build> {
+    impl Build for t {
+        fn build() -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                let ty = f.ty;  //~ E1007
+                if const f.has_attr("via") {
+                    let via = f.attr("via");  //~ E1007
+                }
+                const A: type = 3;                //~ E1007
+                const B: type = f.name;           //~ E1007
+                const C: type = f.attr("scale");  //~ E1007
+                const D: type = f.attr("via");
+                let d: Option<D> = None;
+                const E: type = f.attr_or("by", f.ty);  //~ E1007
+                const F: type = Nothing;                //~ E0102
+                const G: type = f.ty;
+                n += 1;
+            }
+            // A name is its block's.
+            n += G::default();  //~ E0101
+            n
+        }
+    }
+}
+
+#[derive(Build)]
+struct Reading {
+    #[make(scale = 2, by = seven, via = int)]
+    a: int,
+}
+
+#[derive_by(other)]
+trait Other {
+    fn other() -> int;
+}
+
+#[reads(make(via: type))]
+const fn other(t: type) -> Impl<Other> {
+    impl Other for t {
+        fn other() -> int {
+            0
+        }
+    }
+}
+
+// A key declared `type` takes a type as its module names it, with its arguments.
+#[derive(Other)]
+struct Mistyped {
+    #[make(via = Nothing)]  //~ E1013
+    a: int,
+    #[make(via = Pair)]  //~ E1013
+    b: int,
+    #[make(via = "int")]  //~ E1013
+    c: int,
+    #[make(via = seven)]  //~ E1013
+    d: int,
+    #[make(via)]  //~ E1013
+    e: int,
+}
+
+// Outside a template a block has no items.
+fn outside() -> int {
+    const W: type = int;  //~ I0001
+    0
+}

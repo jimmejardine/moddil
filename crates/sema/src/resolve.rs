@@ -86,6 +86,9 @@ pub(crate) struct Scope<'a> {
     /// In a template's method (`comptime.template.1`): the template's parameter's name, and the
     /// type it names.
     pub template: Option<(&'a str, &'a Ty)>,
+    /// The types a template's block has named, each `const W: type = …;` in scope
+    /// (`comptime.type.2`): the innermost last.
+    pub named: Vec<(String, Ty)>,
 }
 
 impl<'a> Scope<'a> {
@@ -110,7 +113,19 @@ impl<'a> Scope<'a> {
             module: crate::items::PRELUDE_MODULE,
             derived: false,
             template: None,
+            named: Vec::new(),
         }
+    }
+
+    /// The type `name` is bound to: one a template's block has named (`comptime.type.2`), or
+    /// what the template's parameter names.
+    pub(crate) fn bound(&self, name: &str) -> Option<&Ty> {
+        self.named
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, t)| t)
+            .or_else(|| self.template.filter(|(v, _)| *v == name).map(|(_, t)| t))
     }
 
     fn param(&self, name: &str) -> Option<Ty> {
@@ -1240,9 +1255,9 @@ pub(crate) fn path_type(
         }
     };
     match segs {
-        [one] if scope.template.is_some_and(|(v, _)| v == one.name) => {
+        [one] if scope.bound(&one.name).is_some() => {
             no_args(one, diags);
-            scope.template.map(|(_, t)| t.clone()).unwrap_or(Ty::Error)
+            scope.bound(&one.name).cloned().unwrap_or(Ty::Error)
         }
         [one] => {
             let name = one.name.as_str();
@@ -1328,12 +1343,23 @@ pub(crate) fn path_type(
             Ty::Error
         }
         // `T::Name` and `Self::Name`: an associated type.
-        [base, assoc] if base.name == "Self" || scope.param(&base.name).is_some() => {
+        [base, assoc]
+            if base.name == "Self"
+                || scope.param(&base.name).is_some()
+                || scope.named.iter().any(|(n, _)| *n == base.name) =>
+        {
             let b = path_type(std::slice::from_ref(base), base.range, scope, diags);
             if b == Ty::Error {
                 return Ty::Error;
             }
             no_args(assoc, diags);
+            // `W::Name` of a type a template's block named (`comptime.type.2`): the associated
+            // type of the one trait that type implements which has one so called.
+            if scope.named.iter().any(|(n, _)| *n == base.name)
+                && let Some(t) = named_assoc(&b, &assoc.name, scope)
+            {
+                return t;
+            }
             assoc_type(&b, base.name == "Self", &assoc.name, range, scope, diags)
         }
         _ => {
@@ -1495,6 +1521,41 @@ pub(crate) fn assoc_type(
         format!("`{base}` has no associated type `{name}` through the bounds in scope"),
     ));
     Ty::Error
+}
+
+/// `name` of `base`, a type a template's block named, as an associated type: that of the one
+/// trait without type parameters that has one so called and that `base` implements; `None` if
+/// there is not exactly one.
+fn named_assoc(base: &Ty, name: &str, scope: &Scope) -> Option<Ty> {
+    let tree = scope.tree;
+    let mut solver = crate::traits::Solver::new(tree, scope.preds);
+    let mut found = None;
+    for (t, def) in tree.traits.iter().enumerate() {
+        let Some(i) = def.assoc.iter().position(|(n, _)| n == name) else {
+            continue;
+        };
+        if def.generics.params.len() != 1 {
+            continue;
+        }
+        let trait_ref = TraitRef {
+            trait_: t as u32,
+            name: def.name.as_str().into(),
+            args: Vec::new().into(),
+        };
+        if solver.implements(base, &trait_ref) == crate::traits::Answer::No {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(Ty::Assoc(Arc::new(AssocTy {
+            self_ty: base.clone(),
+            trait_ref,
+            index: i as u32,
+            name: name.into(),
+        })));
+    }
+    found
 }
 
 /// `<Type as Trait>::method::Args` in the `PATH` `path`: the wrapped method of `Type`'s impl of

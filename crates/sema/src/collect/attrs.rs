@@ -350,8 +350,8 @@ pub(super) fn reads_of(
                 "`#[reads(name(key, key: ty, …))]` names an attribute this derive reads on a \
                  type, its fields and its variants, and its keys, each once, with the type of \
                  its value if it declares one: `str`, `int`, `bool`, `char`, `()`, `fn`, \
-                 `const`, or a function's signature, `fn(&Self) -> int`, or a const's type, \
-                 `const int`, of types this module names; and \
+                 `const`, `type`, or a function's signature, `fn(&Self) -> int`, or a const's \
+                 type, `const int`, of types this module names; and \
                  what it is written on if it says, `key: ty on field | variant`, of `type`, \
                  `struct`, `enum`, `field` and `variant`",
             ));
@@ -393,7 +393,9 @@ fn found(v: &Option<AttrValue>) -> &'static str {
         Some(AttrValue::Int(_)) => "an integer",
         Some(AttrValue::Bool(_)) => "`true` or `false`",
         Some(AttrValue::Char(_)) => "a character",
-        Some(AttrValue::Path(_) | AttrValue::Fn(..) | AttrValue::Assoc(..)) => "a path",
+        Some(
+            AttrValue::Path(_) | AttrValue::Fn(..) | AttrValue::Assoc(..) | AttrValue::Type(_),
+        ) => "a path",
     }
 }
 
@@ -462,8 +464,8 @@ impl Collector<'_> {
     /// `module` names them and `Self` what the key is written on
     /// (`comptime.derive.reads.4`); `None` if it is not one.
     pub(super) fn fn_shape(&self, module: u32, text: &str) -> Option<FnShape> {
-        let (head, fails) = match split_word(text, "with") {
-            Some((head, fails)) => (head, Some(fails)),
+        let (head, effects) = match split_word(text, "with") {
+            Some((head, effects)) => (head, Some(effects)),
             None => (text, None),
         };
         let scope = Scope {
@@ -491,11 +493,31 @@ impl Collector<'_> {
             Some(ret) => resolved(&ret)?,
             None => Ty::Unit,
         };
-        let fails = match fails {
-            Some(fails) => resolved(&written(inside(fails.strip_prefix("fail")?)?)?)?,
-            None => Ty::Never,
+        // Its effects, as a function's `with` lists them, none of them named.
+        let (fails, effects, control) = match effects {
+            Some(effects) => {
+                let parse = moddil_syntax::parse(&format!("fn k() with {effects} {{}}"));
+                if !parse.errors().is_empty() {
+                    return None;
+                }
+                let clause = parse.syntax().descendants_of(|k| k == K::EFFECT_CLAUSE);
+                let mut ds = Vec::new();
+                let (fails, _, effects, control) =
+                    super::sigs::effect_clause(clause.first()?, &scope, &mut ds);
+                if !ds.is_empty() || effects.iter().any(|e| e.name.is_some()) {
+                    return None;
+                }
+                (fails, effects.into_iter().map(|e| e.ty).collect(), control)
+            }
+            None => (Ty::Never, Vec::new(), 0),
         };
-        Some(FnShape { params, ret, fails })
+        Some(FnShape {
+            params,
+            ret,
+            fails,
+            effects,
+            control,
+        })
     }
 
     /// Each attribute on the structs and enums `adts`, the first of them number `first`, and
@@ -610,6 +632,8 @@ impl Collector<'_> {
             ..
         } = &a.named;
         let mut solver = crate::traits::Solver::new(&self.tree, &[]);
+        // Whether it is a trait's, found for the type.
+        let mut of_trait = false;
         // The function, and the type arguments of the impl it is in.
         let (func, mut args) = match target {
             Target::Free(f) => (*f, Vec::new()),
@@ -642,12 +666,50 @@ impl Collector<'_> {
                     }
                     solver.table = saved;
                 }
-                match found {
-                    Some(found) => found,
-                    None => {
+                // Or else what a trait the type implements gives it, as `Type::name` is found
+                // in code.
+                let mut given_by: Vec<(u32, Vec<Ty>)> = Vec::new();
+                if found.is_none() {
+                    for (t, def) in self.tree.traits.iter().enumerate() {
+                        let Some(&f) = def.methods.iter().find(|&&f| {
+                            let sig = &self.tree.fns[f as usize];
+                            sig.name == *name && sig.self_kind.is_none()
+                        }) else {
+                            continue;
+                        };
+                        let trait_args = solver.fresh_n(def.generics.params.len() - 1);
+                        let trait_ref = crate::ty::TraitRef {
+                            trait_: t as u32,
+                            name: def.name.as_str().into(),
+                            args: trait_args.clone().into(),
+                        };
+                        let saved = solver.table.clone();
+                        let answer = solver.implements(&ty, &trait_ref);
+                        solver.table = saved;
+                        if answer != crate::traits::Answer::No {
+                            let mut args = vec![ty.clone()];
+                            args.extend(trait_args);
+                            given_by.push((f, args));
+                        }
+                    }
+                }
+                let what = if *konst { "const" } else { "function" };
+                match (found, given_by.len()) {
+                    (Some(found), _) => found,
+                    (None, 1) => {
+                        of_trait = true;
+                        given_by.pop().expect("one")
+                    }
+                    (None, 0) => {
                         return Some(format!(
-                            " is the path of a function: `{path}` names no function of an \
-                             impl of that type"
+                            " is the path of a {what}: `{path}` names no {what} of an impl of \
+                             that type, nor one a trait gives it"
+                        ));
+                    }
+                    (None, _) => {
+                        return Some(format!(
+                            " is the path of a {what}: more than one trait gives that type a \
+                             `{name}`"
                         ));
                     }
                 }
@@ -675,22 +737,35 @@ impl Collector<'_> {
             Some(given) => args.extend(given.iter().cloned()),
             None => args.extend(solver.fresh_n(own)),
         }
+        // The function's signature for the type it is a function of: a trait's is written
+        // of `Self` and its associated types, which are that type's.
+        let at = |t: &Ty, solver: &mut crate::traits::Solver| {
+            let t = t.subst(&args);
+            if of_trait { solver.norm(&t) } else { t }
+        };
         let is = FnShape {
-            params: sig.params.iter().map(|p| p.ty.clone()).collect(),
-            ret: sig.ret.clone(),
-            fails: sig.fails.clone(),
+            params: sig.params.iter().map(|p| at(&p.ty, &mut solver)).collect(),
+            ret: at(&sig.ret, &mut solver),
+            fails: at(&sig.fails, &mut solver),
+            effects: sig.effects.iter().map(|e| at(&e.ty, &mut solver)).collect(),
+            control: sig.control,
         };
         for shape in &a.shapes {
+            // It has no effect the key does not declare (`comptime.derive.reads.4`).
             let fits = sig.self_kind.is_none()
-                && sig.effects.is_empty()
+                && is.control & !shape.control == 0
+                && is
+                    .effects
+                    .iter()
+                    .all(|e| shape.effects.iter().any(|d| solver.unify(e, d)))
                 && is.params.len() == shape.params.len()
                 && is
                     .params
                     .iter()
                     .zip(&shape.params)
-                    .all(|(p, q)| solver.unify(&p.subst(&args), q))
-                && solver.unify(&is.ret.subst(&args), &shape.ret)
-                && solver.unify(&is.fails.subst(&args), &shape.fails);
+                    .all(|(p, q)| solver.unify(p, q))
+                && solver.unify(&is.ret, &shape.ret)
+                && solver.unify(&is.fails, &shape.fails);
             if fits {
                 continue;
             }
@@ -700,14 +775,7 @@ impl Collector<'_> {
                     shape.ret, is.ret
                 ));
             }
-            let effects = if sig.effects.is_empty() {
-                ""
-            } else {
-                ", with effects"
-            };
-            return Some(format!(
-                " is a function `{shape}`: `{path}` is `{is}`{effects}"
-            ));
+            return Some(format!(" is a function `{shape}`: `{path}` is `{is}`"));
         }
         None
     }
@@ -810,7 +878,7 @@ impl Collector<'_> {
                     KeyTy::Int => matches!(value, Some(AttrValue::Int(_))),
                     KeyTy::Bool => matches!(value, Some(AttrValue::Bool(_))),
                     KeyTy::Char => matches!(value, Some(AttrValue::Char(_))),
-                    KeyTy::Fn | KeyTy::Const => is_path,
+                    KeyTy::Fn | KeyTy::Const | KeyTy::Type => is_path,
                 };
                 if !fits {
                     wrong = Some(format!(
@@ -829,6 +897,29 @@ impl Collector<'_> {
             if let Some(AttrValue::Path(path)) = value {
                 let path = path.clone();
                 let path = &path;
+                // A type, as it is named here, whole: a name the template gives it is one type
+                // wherever it is used (`comptime.derive.reads.7`).
+                if declared.iter().any(|k| k.ty == Some(KeyTy::Type)) {
+                    let whole = Scope {
+                        holes: false,
+                        ..scope.clone()
+                    };
+                    match written(path).and_then(|t| resolved(&t, &whole)) {
+                        Some(ty) => *value = Some(AttrValue::Type(ty)),
+                        None => {
+                            ds.push(Diagnostic::error(
+                                Code::E1013,
+                                a.range,
+                                format!(
+                                    "the value of `{key}` is a type, with its type arguments: \
+                                     `{path}` names none here"
+                                ),
+                            ));
+                            mistyped.push(key.clone());
+                        }
+                    }
+                    continue;
+                }
                 let konst = declared.iter().any(|k| k.ty == Some(KeyTy::Const));
                 let what = if konst { "a const" } else { "a function" };
                 let none = || {
@@ -871,8 +962,8 @@ impl Collector<'_> {
                         ));
                         continue;
                     }
-                    // `Type::name`: a function of the type its first segments write.
-                    _ if !before.is_empty() && !konst => {
+                    // `Type::name`: a function or a const of the type its first segments write.
+                    _ if !before.is_empty() => {
                         let ty: Vec<String> = before
                             .iter()
                             .map(|(n, args)| match args {

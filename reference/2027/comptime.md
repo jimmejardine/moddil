@@ -146,8 +146,44 @@ E1004, as before.
 A trait can name a derive function, written in Moddil, whose body is a template: an impl, written
 once, that `#[derive]` instantiates for each struct it is written on.
 
-**comptime.type.1** `type` is the type of types. For now it is only the type of a derive
-function's parameter (E1006).
+**comptime.type.1** `type` is the type of types. For now it is the type of a derive function's
+parameter, and of a const a template's block declares (**comptime.type.2**); anywhere else it
+is E1006.
+
+**comptime.type.2** In a template, `const W: type = e;` among a block's statements names a
+type: `W` is the type `e` is, from there to the end of the block, and is written wherever a
+type is, as the template's parameter is: a `let`'s type, a type argument (`Vec<W>`,
+`decode::<W>(d)`), a closure's parameter, the start of a path (`W::new()`, a function of an
+impl of the type or of a trait it implements) and `W::Name`, the associated type so called of
+the one trait without type parameters that the type implements and that has one (E0413 if
+there is none, or more than one). `e` is a type as a value, one of (E1007):
+
+- `f.ty`, the type of a reflected field (**comptime.template.field.1**);
+- `x.attr("k")` of a key declared `type` (**comptime.derive.reads.7**), for `x` the template's
+  parameter, a reflected field or a reflected variant, and `x.attr_or("k", e)`, which is the
+  type `e` is where the key is not written: `f.attr_or("via", f.ty)`;
+- a type's name: the template's parameter, `Self`, a name another such const gave, or a type
+  its module names without type arguments.
+
+A type is a value nowhere else: `f.ty` or such a key's `attr("k")` in any other expression is
+E1007. The name is its block's, and one in an inner block hides it there. The impl is checked
+with the type in its place, as it is with the type the template is instantiated for
+(**comptime.template.1**). Outside a template a block has no such const (I0001).
+
+```rust
+#[reads(serde(via: type on field))]
+pub const fn deserialize(t: type) -> Impl<Deserialize> {
+    impl Deserialize for t {
+        fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
+            t { inline for f in fields(t) { [f]: {
+                const W: type = f.attr_or("via", f.ty);  // `Wire` where `#[serde(via = Wire)]`
+                let read: W = d.field(f.name)?;
+                read.into()
+            }, } }
+        }
+    }
+}
+```
 
 **comptime.derive.1** A derive function is written `const fn f(t: type) -> Impl<Tr> { impl Tr
 for t { … } }`: one parameter of type `type`, the result `Impl<Tr>`, and a body that is one impl
@@ -191,6 +227,9 @@ way, it is an error (E1007).
 - `f.is_refined()` says whether the field's type is a refinement ([Refinements](refinements.md));
 - `f.new(e)` is that refinement's `X::new(e)`, for a refined field only;
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**);
+- `f.ty`, the field's type, which a block names (**comptime.type.2**): `const F: type = f.ty;`
+  makes `F::default()`, `Vec<F>` and, of a refinement, `F::Base` and `F::refine(v)`
+  ([refine.trait.1](refinements.md)) what they are for that field;
 - `f.is_option()` and `f.is_default()` (**comptime.template.field.3**);
 - `f.has_default()` and `f.default()` (**comptime.template.field.5**);
 - `f.doc`, its doc comment (**comptime.template.doc.1**);
@@ -226,7 +265,8 @@ function declares (E1007 otherwise):
 - `f.attr("k")` is the key's value, a literal of the type it was written as (text, an `int`, a
   `bool` or a `char`), the function its path names (**comptime.derive.reads.3**), which the
   template calls, `f.attr("default")()`, or the value of the const its path names
-  (**comptime.derive.reads.6**); a field without the key, or with it written without
+  (**comptime.derive.reads.6**); of a key declared `type` it is a type, which a block names
+  (**comptime.type.2**); a field without the key, or with it written without
   a value, is E1007;
 - `f.attr_or("k", e)` is the key's value if it is written, and `e` if not, so
   `f.attr_or("rename", f.name)` is the name a field is written under;
@@ -426,6 +466,7 @@ struct Observation {
 | `str`, `int`, `bool`, `char` | a literal of that type |
 | `fn` | the path of a function, `default = mod::defaults::port` |
 | `const` | the path of a const, `limit = MAX_PORT` (**comptime.derive.reads.6**) |
+| `type` | a type, `via = Wire` (**comptime.derive.reads.7**) |
 | `()` | none: the key is written alone |
 
 A key so declared is written with a value of that type, and no other way (E1013); a key with no
@@ -458,14 +499,18 @@ struct Server {
 
 **comptime.derive.reads.4** A `fn` key may declare the signature of the function it takes,
 written as a function's is without its name and its parameters' names:
-`key: fn(P₁, …, Pₙ) -> R`, without `-> R` for one that gives `()`, and with `with fail(E)` after
-it for one that fails with `E` ([Errors](errors.md)). Its types mean what they mean where the
+`key: fn(P₁, …, Pₙ) -> R`, without `-> R` for one that gives `()`, and with its effects after
+it as a function lists them, none of them named: `with fail(E)` for one that fails with `E`
+([Errors](errors.md)), and any other the function may have, `with fail(E), Log, suspend`
+([Effects](effects.md)). Its types mean what they mean where the
 derive function is written, in its module, and `Self` in them is the type of what the key is
 written on: the field's type on a field, and the type itself on a type or a variant. A
-signature written another way, with another effect, or with a type that module does not name,
-is E1006. The function a key so declared names has that signature: those parameters' types,
-that result, failing with that error or not at all, and with no other effect
-([Effects](effects.md)). A generic function has it if its type parameters can be types that make
+signature written another way, with an effect that is named or is none, or with a type that
+module does not name, is E1006. The function a key so declared names has that signature: those
+parameters' types, that result, failing as declared, with that error or not at all, and with no effect the
+signature does not list; it need not have those it lists. A trait's method lists only `fail`
+and the control effects ([eff.method.1](effects.md)), so a template handles any other where it
+calls the function (`with Log = … { f.attr("k")(x) }`). A generic function has it if its type parameters can be types that make
 it so (`fn empty<T>() -> Vec<T>` for `fn() -> Self` on a field of type `Vec<int>`); its bounds
 are checked with the impl, where the template calls it. Another function is an error where the
 attribute is written (E1013), and its key is read as not written, so the template reports
@@ -493,13 +538,18 @@ struct Server {
 - a function of a type, `default = String::new`: the type as the attribute's module names it,
   `Self` the type the attribute is written on or in, and its type arguments written
   (`Vec<String>::new`) or left to be what fits (`Vec::new`), then the name of a function of an
-  inherent impl of it that takes no `self`. A type with no such function, a method, an enum's
-  variant, or a function a trait gives the type (`int::default`) is E1013;
+  inherent impl of it that takes no `self`, or else of the one trait the type implements that
+  has such a function (`int::default`, a refinement's from its base too): its signature is
+  the trait's for that type, its associated types the type's. A type with no such function or
+  with one from several traits, a method, an enum's variant, or a function named by its trait
+  (`Default::default`) is E1013;
 - a function with type arguments for its own parameters, `default = empty::<int>`, of a type
   too (`Port::of::<int>`): each a type as the attribute's module names it, with the type's own
   parameters, and as many as the function has (E1013).
 
-A key declared `const` takes the path of a const item, `limit = MAX_PORT`, and the template's
+A key declared `const` takes the path of a const item, `limit = MAX_PORT`, or of a const of a
+type, an impl's own or one a trait gives it (`limit = Port::MOST`,
+[item.const.assoc.1](items/traits.md)), found as a function of a type is, and the template's
 `attr("k")` is its value. `key: const T` declares its type, written as a signature's types are
 (**comptime.derive.reads.4**, `Self` among them), and a const of another type is E1013 where
 the attribute is written; with `const` alone the template's use of it is what is checked. A
@@ -520,6 +570,23 @@ struct Reading {
     who: String,
     #[make(by = empty::<bool>, most = MOST)]
     flags: Vec<bool>,
+}
+```
+
+**comptime.derive.reads.7** A key declared `type` takes a type, `via = Wire`: a type's path as
+the attribute's module names it, with the type's own parameters, `Self` the type the attribute
+is written on or in, and every type argument written (`Pair<int>`), so that it is one type
+wherever the template uses it. A path that names no type there, or a generic type without its
+arguments, is E1013 where the attribute is written, and the key is read as not written. The
+template's `attr("k")` is that type, a value of type `type` that a block names and uses where
+a type is written (**comptime.type.2**); what the template does with it is checked with the
+impl. Its value is not known to `if const` (**comptime.template.if.1**).
+
+```rust
+#[derive(Deserialize)]
+struct Reading {
+    #[serde(via = Celsius)]            // read as a `Celsius`, then made the field's `f64`
+    level: f64,
 }
 ```
 

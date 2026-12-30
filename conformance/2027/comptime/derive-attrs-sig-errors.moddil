@@ -9,7 +9,7 @@ trait Fallback {
     fn fallback() -> Self;
 }
 
-#[reads(make(by: fn() -> Self, with: fn(&Self, int) -> int, from: fn(&str) -> Self with fail(Bad)))]
+#[reads(make(by: fn() -> Self, with: fn(&Self, int) -> int, from: fn(&str) -> Self with fail(Bad), timed: fn() -> int with Time))]
 const fn fallback(t: type) -> Impl<Fallback> {
     impl Fallback for t {
         fn fallback() -> Self {
@@ -43,6 +43,18 @@ fn timed() -> int with Time {
     0
 }
 
+trait Log {
+    fn line(&self, n: int) -> int;
+}
+
+fn logged() -> int with Time, Log {
+    0
+}
+
+fn waiting() -> int with Time, suspend {
+    0
+}
+
 fn empty<T>() -> Vec<T> {
     Vec::new()
 }
@@ -67,13 +79,17 @@ struct Missigned {
     e: int,
     #[make(from = surely)]  //~ E1013
     f: int,
-    // One with an effect.
+    // One with an effect its key does not declare: none, or another.
     #[make(by = timed)]  //~ E1013
     g: int,
+    #[make(timed = logged)]  //~ E1013
+    j: int,
+    #[make(timed = waiting)]  //~ E1013
+    k: int,
     // A generic function that no type argument makes fit.
     #[make(by = empty)]  //~ E1013
     h: int,
-    #[make(by = seven, with = scaled, from = number)]
+    #[make(by = seven, with = scaled, from = number, timed = timed)]
     i: int,
 }
 
@@ -104,10 +120,25 @@ trait Effectful {
     fn effectful(&self) -> int;
 }
 
-#[reads(rule(max: fn() -> int with Time))]  //~ E1006
+#[reads(rule(max: fn() -> int with Nothing))]  //~ E1006
 const fn effectful(t: type) -> Impl<Effectful> {
     impl Effectful for t {
         fn effectful(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(named_effect)]
+trait NamedEffect {
+    fn named_effect(&self) -> int;
+}
+
+// A signature's effects are not named: nothing binds them.
+#[reads(rule(max: fn() -> int with time: Time))]  //~ E1006
+const fn named_effect(t: type) -> Impl<NamedEffect> {
+    impl NamedEffect for t {
+        fn named_effect(&self) -> int {
             0
         }
     }

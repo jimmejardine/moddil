@@ -663,6 +663,7 @@ impl Lowerer<'_> {
             self.error(Diagnostic::unsupported(attr.text_range(), "an attribute"));
         }
         let mark = self.names.mark();
+        let named = self.types.named.len();
         let mut stmts = Vec::new();
         for s in block.stmts() {
             match s {
@@ -712,6 +713,15 @@ impl Lowerer<'_> {
                         Stmt::Defer(body)
                     });
                 }
+                // `const W: type = f.ty;` in a template: `W` names that type to the block's
+                // end (`comptime.type.2`).
+                ast::Stmt::Item(n)
+                    if self.template.is_some()
+                        && n.kind() == K::CONST_ITEM
+                        && n.child(K::TYPE_TYPE).is_some() =>
+                {
+                    self.type_const(&n);
+                }
                 ast::Stmt::Item(n) => {
                     self.error(Diagnostic::unsupported(n.text_range(), "a local item"));
                 }
@@ -725,6 +735,7 @@ impl Lowerer<'_> {
             None => (None, false),
         };
         self.names.restore(mark);
+        self.types.named.truncate(named);
         self.alloc(
             ExprKind::Block {
                 stmts,

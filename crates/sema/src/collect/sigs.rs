@@ -1095,7 +1095,7 @@ fn effect_names(
 
 /// What an effect clause lists: the errors it lets a function fail with (`fail(A | B)`) and
 /// where that is written, and the other effects (`time: Time`, `Db`, `config: &AppConfig`).
-fn effect_clause(
+pub(super) fn effect_clause(
     clause: &SyntaxNode,
     scope: &Scope,
     ds: &mut Vec<Diagnostic>,

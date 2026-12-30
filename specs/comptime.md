@@ -178,8 +178,15 @@ struct Order {
     field's type), a function of another is an error where the attribute is written. A key
     may say what it is written on (`tag: str on enum`, `rename: str on field | variant`), and
     is refused anywhere else.
-    *Status:* literals, functions (free, of a type, with type arguments) and consts (`limit:
-    const int`); a type as a value is not built.
+    A key declared `type` takes a type (`via = Wire`), and a reflected field's `f.ty` is its
+    type: a type is a value of type `type`, which a block names, `const W: type =
+    f.attr_or("via", f.ty);`, and then writes where a type is (`let w: W`, `W::new()`,
+    `Vec<W>`, `W::Base`), as it writes the template's parameter. *Why:* `t: type` already
+    makes a name of type `type` a type; a const is how a name is given a value known when
+    compiling, so a type gets its name with no new syntax, and one name is one type wherever
+    it is used.
+    *Status:* literals, functions (free, of a type or of a trait it implements, with type
+    arguments, with effects declared), consts (`limit: const int`, a type's too) and types.
   - Instantiation: names resolve where the template is written, `t` and `Self` are the struct,
     and the result is checked like hand-written code.
   - In the template, `inline for f in fields(t) { … }` unrolls over the struct's fields, and

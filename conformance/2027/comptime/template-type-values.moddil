@@ -1,0 +1,221 @@
+// covers: comptime.type.2, comptime.derive.reads.7, comptime.template.field.1
+
+/// A value made from a number, by its own type or by another it is made from.
+trait Made {
+    fn made(n: int) -> Self;
+}
+
+impl Made for int {
+    fn made(n: int) -> int {
+        n
+    }
+}
+
+impl Made for String {
+    fn made(n: int) -> String {
+        fmt"{n}"
+    }
+}
+
+struct Doubled {
+    n: int,
+}
+
+impl Made for Doubled {
+    fn made(n: int) -> Doubled {
+        Doubled { n: n * 2 }
+    }
+}
+
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+impl<T: Made> Made for Pair<T> {
+    fn made(n: int) -> Pair<T> {
+        Pair { a: T::made(n), b: T::made(n + 1) }
+    }
+}
+
+trait Taken<W> {
+    fn taken(w: W) -> Self;
+}
+
+impl Taken<int> for int {
+    fn taken(w: int) -> int {
+        w
+    }
+}
+
+impl Taken<String> for String {
+    fn taken(w: String) -> String {
+        w
+    }
+}
+
+impl Taken<Doubled> for int {
+    fn taken(w: Doubled) -> int {
+        w.n
+    }
+}
+
+impl Taken<Pair<int>> for int {
+    fn taken(w: Pair<int>) -> int {
+        w.a * 10 + w.b
+    }
+}
+
+impl Taken<Pair<String>> for String {
+    fn taken(w: Pair<String>) -> String {
+        fmt"{w.a}-{w.b}"
+    }
+}
+
+#[derive_by(build)]
+trait Build {
+    fn build(n: int) -> Self;
+    fn wide() -> int;
+}
+
+// A key declared `type` gives a type, which a block names and then uses as any other: in a
+// `let`, at the start of a path, as a type argument.
+#[reads(make(via: type on field, size: type on type))]
+const fn build(t: type) -> Impl<Build> {
+    impl Build for t {
+        fn build(n: int) -> Self {
+            t { inline for f in fields(t) { [f]: {
+                const W: type = f.attr_or("via", f.ty);
+                let w: W = W::made(n);
+                let all: Vec<W> = Vec::new();
+                n + all.len();
+                Taken::<W>::taken(w)
+            }, } }
+        }
+
+        fn wide() -> int {
+            if const t.has_attr("size") {
+                const S: type = t.attr("size");
+                S::made(7).n
+            } else {
+                0
+            }
+        }
+    }
+}
+
+#[derive(Build)]
+#[make(size = Doubled)]
+struct Reading {
+    plain: int,
+    #[make(via = Doubled)]
+    twice: int,
+    name: String,
+    // A generic type has its arguments.
+    #[make(via = Pair<int>)]
+    both: int,
+    #[make(via = Pair<String>)]
+    joined: String,
+}
+
+#[derive(Build)]
+struct Bare {
+    n: int,
+}
+
+test "a key's type is named and used" {
+    let r = Reading::build(3);
+    r.plain  // => 3
+    ;
+    r.twice  // => 6
+    ;
+    r.name  // => "3"
+    ;
+    r.both  // => 34
+    ;
+    r.joined  // => "3-4"
+    ;
+    Reading::wide()  // => 14
+    ;
+    Bare::wide()  // => 0
+    ;
+    Bare::build(5).n  // => 5
+    ;
+}
+
+type Port = int where 1 <= self && self <= 65535;
+type Even = int where self % 2 == 0;
+
+#[derive_by(least)]
+trait Least {
+    fn least() -> Self with fail(RefinementError);
+    fn kinds() -> String;
+}
+
+// A reflected field's type is named the same way: `f.ty`. Its associated types and its
+// functions are those of the type, a refinement's `Base` and `refine` among them.
+const fn least(t: type) -> Impl<Least> {
+    impl Least for t {
+        fn least() -> Self with fail(RefinementError) {
+            t { inline for f in fields(t) { [f]: if const f.is_refined() {
+                const F: type = f.ty;
+                let base: F::Base = Default::default();
+                F::refine(base)?
+            } else {
+                const F: type = f.ty;
+                F::default()
+            }, } }
+        }
+
+        fn kinds() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                const F: type = f.ty;
+                // A name a block gives is the block's: an inner one hides it.
+                {
+                    const F: type = t;
+                    let _: Option<F> = None;
+                }
+                let none: Option<F> = None;
+                out.push_str(if none.is_some() { "some " } else { f.type_name });
+                out.push(' ');
+            }
+            out
+        }
+    }
+}
+
+#[derive(Least)]
+struct Sizes {
+    count: int,
+    even: Even,
+    name: String,
+}
+
+#[derive(Least)]
+struct Server {
+    port: Port,
+}
+
+test "a field's type is named and used" {
+    let s = try { Sizes::least()? } catch {
+        _ => Sizes { count: 1, even: 2, name: "no".to_string() },
+    };
+    s.count  // => 0
+    ;
+    s.even  // => 0
+    ;
+    s.name  // => ""
+    ;
+    Sizes::kinds()  // => "int Even String "
+    ;
+    // The base's default is no `Port`: the refinement's own `refine` says so.
+    let r = try {
+        Server::least()?;
+        "made".to_string()
+    } catch {
+        e => e.ty,
+    };
+    r  // => "Port"
+    ;
+}

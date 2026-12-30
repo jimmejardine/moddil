@@ -986,6 +986,11 @@ pub struct FnShape {
     pub ret: Ty,
     /// What it fails with (`with fail(E)`): `!` if it does not fail.
     pub fails: Ty,
+    /// The other effects it may have (`with Log, suspend`): each one's type, and the control
+    /// effects.
+    pub effects: Vec<Ty>,
+    /// The control effects among them.
+    pub control: Control,
 }
 
 impl FnShape {
@@ -1008,6 +1013,8 @@ impl FnShape {
             params: self.params.iter().map(|p| put(p, subject)).collect(),
             ret: put(&self.ret, subject),
             fails: put(&self.fails, subject),
+            effects: self.effects.iter().map(|e| put(e, subject)).collect(),
+            control: self.control,
         }
     }
 }
@@ -1019,8 +1026,19 @@ impl std::fmt::Display for FnShape {
         if self.ret != Ty::Unit {
             write!(f, " -> {}", self.ret)?;
         }
+        let mut with: Vec<String> = Vec::new();
         if self.fails != Ty::Never {
-            write!(f, " with fail({})", self.fails)?;
+            with.push(format!("fail({})", self.fails));
+        }
+        for e in &self.effects {
+            let shown = e.to_string();
+            with.push(shown.strip_prefix("dyn ").unwrap_or(&shown).to_string());
+        }
+        if self.control != 0 {
+            with.push(show_control(self.control));
+        }
+        if !with.is_empty() {
+            write!(f, " with {}", with.join(", "))?;
         }
         Ok(())
     }
@@ -1099,6 +1117,8 @@ pub enum KeyTy {
     Fn,
     /// `const`: the path of a const.
     Const,
+    /// `type`: a type (`comptime.derive.reads.7`).
+    Type,
     /// `()`: no value, the key written alone.
     Flag,
 }
@@ -1113,6 +1133,7 @@ impl KeyTy {
             "char" => KeyTy::Char,
             "fn" => KeyTy::Fn,
             "const" => KeyTy::Const,
+            "type" => KeyTy::Type,
             "()" => KeyTy::Flag,
             _ => return None,
         })
@@ -1127,6 +1148,7 @@ impl KeyTy {
             KeyTy::Char => "a character",
             KeyTy::Fn => "the path of a function",
             KeyTy::Const => "the path of a const",
+            KeyTy::Type => "a type",
             KeyTy::Flag => "nothing: the key is written alone",
         }
     }
@@ -1146,6 +1168,9 @@ pub enum AttrValue {
     /// what it leaves out, the function's name, and the type arguments the path gives it
     /// (`comptime.derive.reads.6`).
     Assoc(Ty, String, Option<Vec<Ty>>),
+    /// A type, as the attribute's module names it, with holes for the arguments it leaves out
+    /// (`comptime.derive.reads.7`).
+    Type(Ty),
     /// A string.
     Str(String),
     /// An integer.

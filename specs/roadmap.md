@@ -367,11 +367,14 @@ From `ci.py bench`'s tables (`crates/native/benches`):
 **P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
 attributes its template reads, each key with what it is written on and the type of its value:
-a literal, a function with its signature, or a const (`comptime.derive.reads.1` to `.6`).
+a literal, a function with its signature, a const or a type (`comptime.derive.reads.1` to
+`.7`); a block names a type, a key's or a field's, and writes the name where a type is
+(`comptime.type.2`).
 Left:
-- A type as a value: a template has no way to use what `attr(…)` gives where a type or the
-  start of a path is written. A trait's function (`int::default`) and a const of a type as
-  values; effects other than `fail(E)` in a key's signature.
+- A type as a value, further: the arguments of a field's type are not named (the `T` of an
+  `Option<T>` or a `Vec<T>` field), a type a block named is not asked about in `if const`
+  (`W.implements(Tr)`, whether it is a refinement), and `W { … }` makes no value of it. A
+  function named by its trait (`default = Default::default`) is no key's value.
 - `serde`: a refined field the text leaves out (`#[default]`, `#[serde(skip)]`) is its type's
   default, which traps where it breaks the refinement and is no `DecodeError`: a template
   cannot ask `Default::default()` of the base and make the value with `new`. A tuple, a

@@ -736,13 +736,22 @@ impl Lowerer<'_> {
             let doc = self.field_def(k).map(|f| f.doc.clone()).unwrap_or_default();
             return self.alloc(ExprKind::Str(doc), range);
         }
+        if member == "ty" {
+            self.report(
+                Code::E1007,
+                range,
+                "`f.ty` is the field's type, a value of type `type`: a block names it, `const \
+                 F: type = f.ty;`, and uses the name where a type is written",
+            );
+            return self.missing(range);
+        }
         self.report(
             Code::E1007,
             range,
             format!(
-                "a reflected field has `name`, `type_name`, `doc`, `is_pub()`, `is_refined()`, \
-                 `is_option()`, `is_default()`, `new(e)`, `has_attr(\"k\")`, `attr(\"k\")` and \
-                 `attr_or(\"k\", e)`, not `{member}`"
+                "a reflected field has `name`, `type_name`, `ty`, `doc`, `is_pub()`, \
+                 `is_refined()`, `is_option()`, `is_default()`, `new(e)`, `has_attr(\"k\")`, \
+                 `attr(\"k\")` and `attr_or(\"k\", e)`, not `{member}`"
             ),
         );
         self.missing(range)
@@ -1037,15 +1046,49 @@ impl Lowerer<'_> {
                             callee
                         }
                     }
-                    // A function of a type, found as one written `Type::name` is.
-                    AttrValue::Assoc(ty, name, args) => ExprKind::AssocFn {
-                        ty,
-                        name,
-                        name_range: range,
-                        args,
-                    },
+                    // A function of a type, found as one written `Type::name` is; a const of
+                    // one is its value, a call of it (`comptime.derive.reads.6`).
+                    AttrValue::Assoc(ty, name, args) => {
+                        let callee = ExprKind::AssocFn {
+                            ty,
+                            name,
+                            name_range: range,
+                            args,
+                        };
+                        let konst = self.template.is_some_and(|t| {
+                            t.reads
+                                .iter()
+                                .flat_map(|(_, keys)| keys)
+                                .any(|k| k.name == key && k.ty == Some(crate::items::KeyTy::Const))
+                        });
+                        if konst {
+                            let callee = self.alloc(callee, range);
+                            let call = self.alloc(
+                                ExprKind::Call {
+                                    callee,
+                                    args: Vec::new(),
+                                },
+                                range,
+                            );
+                            self.out.body.const_paths.insert(call);
+                            return Some(call);
+                        }
+                        callee
+                    }
                     // A path that names no function, reported where it is written.
                     AttrValue::Path(_) => ExprKind::Missing,
+                    AttrValue::Type(_) => {
+                        self.report(
+                            Code::E1007,
+                            range,
+                            format!(
+                                "`{key}` is a type, a value of type `type`: a block names it, \
+                                 `const W: type = f.attr(\"{key}\");`, and uses the name where \
+                                 a type is written"
+                            ),
+                        );
+                        ExprKind::Missing
+                    }
                     AttrValue::Str(s) => ExprKind::Str(s),
                     AttrValue::Int(n) => ExprKind::Int(i128::from(n).into()),
                     AttrValue::Bool(b) => ExprKind::Bool(b),
@@ -1077,6 +1120,130 @@ impl Lowerer<'_> {
                 self.missing(range)
             }
         })
+    }
+
+    /// The attributes written on what `receiver` names in a template: its parameter, a
+    /// reflected variant or a reflected field; and how a message names it.
+    fn attrs_of(&self, receiver: &SyntaxNode) -> Option<Vec<crate::items::AttrUse>> {
+        if self.names_template(receiver) {
+            Some(self.type_attrs())
+        } else if let Some(v) = self.reflected_variant(receiver) {
+            let adt = self.template_enum()?;
+            Some(self.items.variant(adt, v).attrs.clone())
+        } else {
+            let k = self.reflected(receiver)?;
+            Some(
+                self.field_def(k)
+                    .map(|f| f.attrs.clone())
+                    .unwrap_or_default(),
+            )
+        }
+    }
+
+    /// `const W: type = e;` among a template's block's statements, the `CONST_ITEM` `node`:
+    /// `W` names the type `e` is, from there to the block's end (`comptime.type.2`).
+    pub(super) fn type_const(&mut self, node: &SyntaxNode) {
+        let Some(name) = node
+            .descendants_of(|k| k == K::NAME)
+            .first()
+            .map(|n| n.text().trim().to_string())
+            .or_else(|| node.token(K::IDENT).map(|t| t.text().to_string()))
+        else {
+            return;
+        };
+        let ty = match node.children().find_map(ast::Expr::cast) {
+            Some(e) => self.type_value(&e).unwrap_or(Ty::Error),
+            None => Ty::Error,
+        };
+        self.types.named.push((name, ty));
+    }
+
+    /// The type the expression `e` is, a value of type `type` (`comptime.type.2`): `f.ty`, an
+    /// attribute's key declared `type` (`x.attr("k")`, `x.attr_or("k", e)`), or a type's
+    /// name. E1007 otherwise, and `None`.
+    fn type_value(&mut self, e: &ast::Expr) -> Option<Ty> {
+        let node = e.syntax();
+        let range = node.text_range();
+        match e {
+            ast::Expr::Paren(_) => {
+                let inner = e.sub_exprs().into_iter().next()?;
+                return self.type_value(&inner);
+            }
+            // `f.ty`: a reflected field's type.
+            ast::Expr::Field(_) => {
+                let base = e.sub_exprs().into_iter().next()?;
+                if let Some(k) = self.reflected(base.syntax())
+                    && ast::member_name(node).is_some_and(|m| m.text() == "ty")
+                {
+                    return Some(self.field_of(k).1);
+                }
+            }
+            ast::Expr::MethodCall(_) => {
+                let method = ast::member_name(node).map(|m| m.text().to_string());
+                let receiver = e.sub_exprs().into_iter().next()?;
+                let args: Vec<ast::Expr> = node
+                    .child(K::ARG_LIST)
+                    .and_then(ast::ArgList::cast)
+                    .map(|l| l.args().filter_map(|a| a.expr()).collect())
+                    .unwrap_or_default();
+                let or = match (method.as_deref(), args.as_slice()) {
+                    (Some("attr"), [_]) => Some(None),
+                    (Some("attr_or"), [_, or]) => Some(Some(or.clone())),
+                    _ => None,
+                };
+                if let (Some(or), Some(attrs)) = (or, self.attrs_of(receiver.syntax())) {
+                    let key = self.attr_key(&args[0])?;
+                    return match (self.attr_value(&attrs, &key), or) {
+                        (Some(Some(crate::items::AttrValue::Type(ty))), _) => Some(ty),
+                        (Some(_), _) => {
+                            self.report(
+                                Code::E1007,
+                                range,
+                                format!(
+                                    "`{key}` is no type here: a key whose value is one is \
+                                     declared so, `#[reads(name({key}: type))]`"
+                                ),
+                            );
+                            None
+                        }
+                        (None, Some(or)) => self.type_value(&or),
+                        (None, None) => {
+                            self.report(
+                                Code::E1007,
+                                range,
+                                format!(
+                                    "`{key}` is not written here: ask `has_attr(\"{key}\")` \
+                                     with `if const`, or give the type it is without it, \
+                                     `attr_or(\"{key}\", f.ty)`"
+                                ),
+                            );
+                            None
+                        }
+                    };
+                }
+            }
+            // A type's name: the template's parameter, `Self`, one a block named, or a type
+            // the template's module names.
+            ast::Expr::Path(_) => {
+                if let Some(segs) = node
+                    .child(K::PATH)
+                    .and_then(|p| crate::resolve::path_segments(&p))
+                {
+                    let mut ds = Vec::new();
+                    let ty = crate::resolve::path_type(&segs, range, &self.types, &mut ds);
+                    self.out.diagnostics.extend(ds);
+                    return (ty != Ty::Error).then_some(ty);
+                }
+            }
+            _ => {}
+        }
+        self.report(
+            Code::E1007,
+            range,
+            "a type as a value is a reflected field's `f.ty`, the value of a key declared \
+             `type` (`f.attr(\"k\")`, `f.attr_or(\"k\", f.ty)`), or a type's name",
+        );
+        None
     }
 
     /// The hidden const that is reflected field `k`'s default value, if it has one
