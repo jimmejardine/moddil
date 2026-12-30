@@ -301,6 +301,14 @@ impl Builder<'_> {
                 });
                 p.index(i)
             }
+            // Text between two positions is what the prelude's `between` borrows
+            // (`text.pos.1`), wherever it is written: a receiver (`s[a..].len()`) as under a
+            // `&`.
+            ExprKind::Slice { .. } if self.ty(e) == Ty::Str => {
+                let text = self.temp(Ty::reference(false, Ty::Str));
+                self.text_slice(text, e);
+                Place::local(text).deref()
+            }
             ExprKind::Slice {
                 base,
                 start,

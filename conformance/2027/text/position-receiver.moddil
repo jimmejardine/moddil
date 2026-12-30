@@ -1,0 +1,37 @@
+// covers: text.pos.1
+//
+// Text between two positions is text wherever it is written: the receiver of a method and an
+// operand, as under a `&`.
+
+fn after(s: &str, c: char) -> int {
+    for (i, x) in s.char_indices() {
+        if x == c {
+            return s[i..].len();
+        }
+    }
+    0
+}
+
+test "a part of text is a method's receiver, with either end, both or none" {
+    let s = "Ada Lovelace";
+    let at = s.find(' ') ?! "a space";
+    s[at..].len()  // => 9
+    ;
+    s[..at].len()  // => 3
+    ;
+    s[at..s.end()].len()  // => 9
+    ;
+    s[..].len()  // => 12
+    ;
+    after("naïve", 'v')  // => 2
+}
+
+test "a part of a `String`, and of text a struct borrows, is a receiver too" {
+    let name = String::from_str("Ada Lovelace");
+    let at = name.find(' ') ?! "a space";
+    name[at.after(" ")..].starts_with("Love")  // => true
+    ;
+    name[..at].to_string()  // => "Ada"
+    ;
+    &name[..at] == "Ada"  // => true
+}

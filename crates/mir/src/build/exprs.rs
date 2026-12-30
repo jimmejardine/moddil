@@ -1139,7 +1139,7 @@ impl Builder<'_> {
 
     /// `&s[a..b]` of text, `s` a `str` or a `String` (through borrows): `s.between(a, b)`, with
     /// `s.start()` or `s.end()` for an end not written (`text.pos.1`).
-    fn text_slice(&mut self, dest: Local, e: ExprId) {
+    pub(super) fn text_slice(&mut self, dest: Local, e: ExprId) {
         let ExprKind::Slice {
             base, start, end, ..
         } = self.hir.exprs[e].kind.clone()
