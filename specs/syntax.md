@@ -128,6 +128,9 @@ As in Rust, unless a delta says otherwise:
 - Positional arguments come first, named arguments after, in any order.
 - Defaults are part of the public interface, under semver and in semantic diffs
   ([`semantic-vcs.md`](semantic-vcs.md)).
+- **Field defaults** follow the same rule: `struct Server { port: Port = 8080, … }`, and a
+  struct literal may leave such a field out, as a call leaves out a default argument. The
+  expression is evaluated where the literal is, each time, and reads none of the other fields.
 - **Name-only parameters (opt-in):** parameters after a `*` must be passed by name, as in
   Python. A lint suggests this for `bool` parameters, so `resize(w, h, true)` cannot happen:
   ```rust
