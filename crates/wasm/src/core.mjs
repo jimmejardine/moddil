@@ -488,8 +488,14 @@ function osImports(ctx) {
     moddil_host_os_arg_len: (i) => argBytes(i).length,
     moddil_host_os_arg_copy: (i, out) => new Uint8Array(memory.buffer).set(argBytes(i), out),
     moddil_host_os_write_stderr: (p, n) => {
-      if (node) process.stderr.write(text(p, n));
-      else console.error(text(p, n));
+      if (!node) return console.error(text(p, n));
+      // Written before this returns: a worker's `process.stderr` is written by the main
+      // thread, later, and what it has not written when the process ends is lost.
+      try {
+        ctx.fs.writeSync(2, text(p, n));
+      } catch {
+        process.stderr.write(text(p, n));
+      }
     },
     // 52 random bits from the host's CSPRNG (Web Crypto, in browsers and Node alike).
     moddil_host_os_random: () => {
