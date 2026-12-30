@@ -553,6 +553,16 @@ its function traps), and which a program needs: `collect_for`'s `Reached::shims`
 task's code, each drop the runtime is handed and each function C is given, and the entries'
 and exports' are the roots'.
 
+**What a body can do, and its frame.** `Mono::effects(code)` says whether running it can
+leave by unwinding and whether its task can give way while it runs
+([`src/effects.rs`](src/effects.rs)): facts of the body alone, since every call is counted
+(and traps one too deep) and is a safe point, so the bodies that do neither are the leaves.
+Cranelift's lowering makes no landing pad for a call of one that cannot unwind, and a debug
+build checks the code it made for such a body has no way out but its return.
+`Body::layouts` is each local's layout as a table by the local's index, and
+`Body::variables` the source's variables (name, declaration, scope, which parameter) for
+debug info ([`src/frame.rs`](src/frame.rs)).
+
 **An anonymous impl's method as a vtable calls it** (`Mono::code(&Code::AnonThunk(ty, k))`;
 `expr.anon-impl.2`) is a body too: given `self` by borrow and the method's other arguments,
 as any method through a `dyn` value is, it calls the method for the type (`Call::AnonMethod`:
@@ -665,8 +675,10 @@ its error again.
   each function is compiled in too (`Reached::own`, as itself; `Reached::in_slot`, the second
   form a vtable's slot calls where its calls expect a status the function does not give:
   `Mono::returns_status`, `Mono::slot_fails`), and the shims (`Reached::shims`). Cranelift's lowering
-  still finds what it compiles as it lowers, keeps an `Instances` and declares each function
-  under its name; a debug build checks that the two sets are the same. The prelude's functions a runner
+  declares the list first, in its order, and then compiles (a body it lowers finds what it
+  names declared, and would declare what is not: a debug build checks that there is none,
+  and that nothing listed goes unused). A value computed when compiling is evaluated once,
+  for the list and for the data. The prelude's functions a runner
   calls for a form no call names have keys (`Helper`: a `Buf`'s storage from an installed
   allocator, an `Rc`'s bias claimed, a decimal literal's check), which the runners find them
   by; the list does not hold them yet.

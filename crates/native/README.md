@@ -23,9 +23,10 @@ so both are the same code.
   calls it, are bodies declared the same way, under `_M$drop.`, `_M$rebias.` or `_M$thunk` and
   the type. The shims the host, the runtime and C call are `moddil-mir`'s to name and to list
   (`Shim`): a task's code is its closure's symbol with `$task`, a drop for the runtime its
-  type's glue's with `$c`. A debug build checks that the shims made are those listed, and that the
-  functions declared are those `moddil_mir::collect_for` reaches from the entry points, each
-  and no other.
+  type's glue's with `$c`. What a program compiles to is `moddil_mir::collect_for`'s list from the entry points:
+  the lowering declares it first, then compiles, and a debug build checks that nothing
+  else was declared and nothing listed left out. A call of a function that cannot unwind
+  (`Mono::effects`) has no landing pad.
 - **Drops** are the MIR's: an instance's body has its drops elaborated for
   the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no

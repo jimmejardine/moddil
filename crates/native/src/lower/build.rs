@@ -72,6 +72,9 @@ pub(crate) fn build<'db, M: Target>(
         frames,
         counted: HashMap::new(),
         fallible: std::collections::HashSet::new(),
+        values: super::frozen::Values::default(),
+        listed: None,
+        quiet: std::collections::HashSet::new(),
     };
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
@@ -96,6 +99,7 @@ pub(crate) fn build<'db, M: Target>(
         let errors = c.errors_of(item)?;
         pending.push((target, params, ret, drop_result, errors));
     }
+    c.declare_listed()?;
     c.compile_queued()?;
     let mut entries = Vec::new();
     for (k, (target, params, ret, drop_result, errors)) in pending.into_iter().enumerate() {
@@ -111,8 +115,8 @@ pub(crate) fn build<'db, M: Target>(
     Ok(Built { c, entries })
 }
 
-/// The most instances walked for [`Compiler::reached_all`]'s check.
-const CHECKED: usize = 100_000;
+/// The most instances a program is listed to ([`Compiler::declare_listed`]).
+const LISTED: usize = 100_000;
 
 impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
@@ -131,6 +135,50 @@ impl<M: Target> Compiler<'_, M> {
         }
     }
 
+    /// Declares what the program compiles to, in the order [`moddil_mir::collect_for`] lists
+    /// it from the entry points: each function as itself and in the form a vtable's slot
+    /// calls, and each shim its code needs. Lowering a body then finds each thing it names
+    /// declared. (It would declare one that is not, as it does everything of a program too
+    /// large to list; [`Compiler::reached_all`] checks that there is none.)
+    pub(super) fn declare_listed(&mut self) -> Result<(), String> {
+        let does = super::frozen::Does {
+            db: self.db,
+            program: self.program,
+            threads: self.threads,
+            word: self.module.target_config().pointer_type(),
+            values: &self.values,
+        };
+        let Some(reached) = moddil_mir::collect_for(&self.mono, &self.roots, LISTED, &does) else {
+            return Ok(());
+        };
+        let flag = |flags: &[bool], i: usize| flags.get(i).copied().unwrap_or(false);
+        for (i, (code, _)) in reached.instances.iter().enumerate() {
+            if flag(&reached.own, i) {
+                self.declare_body(code)?;
+            }
+            if flag(&reached.in_slot, i) {
+                self.declare_for_slot(code, true)?;
+            }
+        }
+        for shim in &reached.shims {
+            match shim {
+                Shim::Task(Ty::Closure(c)) => {
+                    self.task_tramp(c)?;
+                }
+                Shim::Drop(ty) => {
+                    self.c_drop(ty)?;
+                }
+                Shim::Callback(f) => {
+                    self.callback_fn(*f)?;
+                }
+                // The entries' and the exports' are the roots', made with them.
+                Shim::Task(_) | Shim::Entry(..) | Shim::EntryDrop(..) | Shim::Export(_) => {}
+            }
+        }
+        self.listed = Some(reached);
+        Ok(())
+    }
+
     /// A debug build's check that the functions declared are those
     /// [`moddil_mir::collect_for`] reaches from the entry points, each of them and no other: so
     /// what a program compiles to is that list, which another lowering can go by.
@@ -138,13 +186,7 @@ impl<M: Target> Compiler<'_, M> {
         if !cfg!(debug_assertions) {
             return;
         }
-        let does = super::frozen::Does {
-            db: self.db,
-            program: self.program,
-            threads: self.threads,
-            word: self.module.target_config().pointer_type(),
-        };
-        let Some(reached) = moddil_mir::collect_for(&self.mono, &self.roots, CHECKED, &does) else {
+        let Some(reached) = &self.listed else {
             return;
         };
         // Each as itself, and each in the second form a vtable's slot calls

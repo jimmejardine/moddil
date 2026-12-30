@@ -533,6 +533,92 @@ fn what_a_runner_calls_itself_is_reached() {
     assert!(!names.iter().any(|n| n.starts_with("_Mprelude.__heap_")));
 }
 
+/// A body with no check, no call and no loop can neither unwind nor give way; a check or a
+/// call can do both, and a loop gives way where the body has safe points.
+#[test]
+fn a_body_says_whether_it_can_unwind_or_give_way() {
+    let db = Database::default();
+    let text = "struct P { x: int, y: int }\n\
+         fn first(p: &P) -> int { p.x }\n\
+         fn sum(p: &P) -> int { p.x + p.y }\n\
+         fn calls(p: &P) -> int { sum(p) }\n\
+         fn spins(n: int) -> int { let mut go = true; while go { go = false } n }\n\
+         #[bounded]\n\
+         fn bounded(n: int) -> int { let mut go = true; while go { go = false } n }\n\
+         test \"t\" {\n\
+         let p = P { x: 1, y: 2 };\n\
+         first(&p) + sum(&p) + calls(&p) + spins(4) + bounded(4)\n\
+         }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let of = |name: &str| {
+        let (code, _) = (reached.instances.iter())
+            .find(|(_, n)| n.ends_with(name))
+            .unwrap_or_else(|| panic!("{name} is reached"));
+        let e = mono.effects(code);
+        (e.unwinds, e.gives_way)
+    };
+    assert_eq!(of(".first"), (false, false));
+    assert_eq!(of(".sum"), (true, true), "its sum is checked");
+    assert_eq!(of(".calls"), (true, true), "a call is counted");
+    assert_eq!(of(".spins"), (false, true), "a loop has a safe point");
+    assert_eq!(of(".bounded"), (false, false));
+}
+
+/// A body's variables are its parameters and its bindings, each in the scope that declares
+/// it; a callee put in the body's place brings none; and each local has its layout.
+#[test]
+fn a_body_says_its_variables_and_its_locals_layouts() {
+    let db = Database::default();
+    let text = "fn pick(xs: &Vec<int>, at: int) -> int {\n\
+         let first = xs[at];\n\
+         if first > 0 { let twice = first + first; twice } else { first }\n\
+         }\n\
+         test \"t\" { let v = Vec::<int>::new(); pick(&v, 0) }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let (code, _) = (reached.instances.iter())
+        .find(|(_, n)| n.ends_with(".pick"))
+        .expect("pick is reached");
+    let body = mono.code(code).expect("a body");
+    assert!(!body.inlined.is_empty(), "the index is put in place");
+    let vars: Vec<_> = body.variables().collect();
+    let names: Vec<(&str, Option<usize>)> = vars.iter().map(|v| (v.name, v.param)).collect();
+    assert_eq!(
+        names,
+        [
+            ("xs", Some(0)),
+            ("at", Some(1)),
+            ("first", None),
+            ("twice", None)
+        ]
+    );
+    for v in &vars {
+        let scope = &body.scopes[v.scope.index()];
+        match v.param {
+            // A parameter is the body's own scope's, declared before it begins.
+            Some(_) => assert_eq!(v.scope, ScopeId::BODY),
+            None => assert!(
+                scope.span.start <= v.span.start && v.span.end <= scope.span.end,
+                "{} is in its scope",
+                v.name
+            ),
+        }
+    }
+    let (first, twice) = (vars[2].scope, vars[3].scope);
+    assert!(body.scopes[twice.index()].parent.is_some());
+    assert_ne!(first, twice, "the branch's block is a scope of its own");
+    let items = moddil_sema::item_tree(&db, program);
+    let mut layouts = moddil_layout::Layouts::new(items, moddil_layout::NATIVE_WORD);
+    let table = body
+        .layouts(&mut layouts)
+        .expect("every local has a layout");
+    assert_eq!(table.len(), body.locals.len());
+    assert_eq!(table[vars[1].local.index()].size, 8);
+}
+
 /// The instances `text`'s tests reach, by name.
 fn reached_names(text: &str) -> Vec<String> {
     let db = Database::default();

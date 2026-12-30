@@ -4,7 +4,11 @@
 
 use cranelift_codegen::ir;
 use cranelift_module::DataId;
-use moddil_interp::{Frozen, FrozenRef};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use moddil_interp::{Frozen, FrozenRef, FrozenValue};
 use moddil_mir::Builtin;
 use moddil_sema::{Db, Item, Program, Ty};
 
@@ -20,13 +24,40 @@ pub(super) struct Does<'db> {
     pub(super) program: Program,
     pub(super) threads: Threads,
     pub(super) word: ir::Type,
+    pub(super) values: &'db Values,
+}
+
+/// The values computed when compiling, each evaluated once: the list of what to compile asks
+/// for one (the functions it points to are compiled), and the code that reads it has it
+/// written as data.
+#[derive(Default)]
+pub(super) struct Values(RefCell<HashMap<(Item, Vec<Ty>), Evaluated>>);
+
+/// A value computed when compiling, or what in it static data cannot hold; `Err` if
+/// evaluating it fails.
+type Evaluated = Result<Result<Rc<FrozenValue>, String>, ()>;
+
+impl Values {
+    /// `item`'s value for the instance of type arguments `targs`.
+    pub(super) fn of(&self, db: &dyn Db, program: Program, item: Item, targs: &[Ty]) -> Evaluated {
+        let key = (item, targs.to_vec());
+        if let Some(v) = self.0.borrow().get(&key) {
+            return v.clone();
+        }
+        let v = match moddil_interp::frozen_instance(db, program, item, targs.to_vec()) {
+            Ok(Ok(v)) => Ok(Ok(Rc::new(v))),
+            Ok(Err(what)) => Ok(Err(what)),
+            Err(_) => Err(()),
+        };
+        self.0.borrow_mut().insert(key, v.clone());
+        v
+    }
 }
 
 impl Does<'_> {
     /// The functions the value of `item`, for `targs`, points to, if compiling computes it.
     fn pointed_to(&self, item: Item, targs: &[Ty]) -> Option<Vec<u32>> {
-        let Ok(Ok(v)) = moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec())
-        else {
+        let Ok(Ok(v)) = self.values.of(self.db, self.program, item, targs) else {
             return None;
         };
         let mut fns = Vec::new();
@@ -133,12 +164,11 @@ impl<M: Target> Compiler<'_, M> {
     /// `item`'s value (named `name` in errors) for the instance of type arguments `targs`,
     /// evaluated when compiling and written as data.
     fn freeze(&mut self, item: Item, name: &str, targs: &[Ty], ty: &Ty) -> Result<DataId, String> {
-        let value =
-            match moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec()) {
-                Ok(Ok(v)) => v,
-                Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
-                Err(_) => return Err(format!("evaluating `{name}` when compiling fails")),
-            };
+        let value = match self.values.of(self.db, self.program, item, targs) {
+            Ok(Ok(v)) => v,
+            Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
+            Err(()) => return Err(format!("evaluating `{name}` when compiling fails")),
+        };
         let data = value.data(&mut self.layouts, ty)?;
         // Writable: an `Rc` in it counts its owners there.
         let ids = (data.iter())

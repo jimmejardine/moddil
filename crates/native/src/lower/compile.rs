@@ -254,6 +254,8 @@ pub(crate) fn compile_library(
         let (id, params, ret) = c.declare_fn(f, &[])?;
         targets.push((f, id, params, ret));
     }
+    // The list again, from the exports, which are its roots now.
+    c.declare_listed()?;
     c.compile_queued()?;
     for (f, id, params, ret) in targets {
         c.export_wrapper(f, id, &params, &ret)?;

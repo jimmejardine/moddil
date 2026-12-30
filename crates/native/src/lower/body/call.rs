@@ -431,6 +431,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             });
         }
         let (site, count) = self.count_call(range)?;
+        let quiet = matches!(&run, Run::Direct(id, _) if self.c.quiet.contains(id));
         let callee = match run {
             Run::Direct(id, _) => unwind::Callee::Direct(self.import(id)),
             Run::Indirect(fp, params, ret, fails) => {
@@ -440,7 +441,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         // An exception from the call runs this point's cleanup, if it has any, or passes
         // through; the status says only whether it failed.
-        let landing = self.landing();
+        // (Nothing unwinds out of a function that cannot: `moddil_mir::Mono::effects`.)
+        let landing = match callee {
+            unwind::Callee::Direct(_) if quiet => None,
+            _ => self.landing(),
+        };
         // The call's instruction has a source location of its own, by which its return
         // address is known for this site's.
         let here = self.c.call_srcloc(self.file, range.start, site);

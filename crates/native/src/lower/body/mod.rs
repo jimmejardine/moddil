@@ -147,6 +147,8 @@ struct Lower<'a, 'c, 'db, M: Target> {
     /// The `Simd` locals in vector variables just written through their slots, to read back
     /// once the write is done.
     through_slot: std::cell::RefCell<HashSet<usize>>,
+    /// Each local's layout ([`Body::layouts`]).
+    frame: Vec<Arc<Layout>>,
     /// For each block, the call put in place that it is of ([`Body::inlined`]), if any.
     put_in: Vec<Option<u32>>,
     /// Where the call is, if the block being lowered is of a call put in place: its code is
@@ -199,6 +201,13 @@ impl<M: Target> Compiler<'_, M> {
         lw.cold.own = own.unwrap_or_default();
         lw.cold.by_line = lw.c.lines.is_some() && matches!(code, Code::Item(_));
         lw.function()?;
+        // What the body's instance says it can do is what its code does: one that cannot
+        // unwind has no path out but its return, and its callers have no landing pad for it.
+        debug_assert!(
+            !lw.cold.used || lw.c.mono.effects(code).unwinds,
+            "`{}` unwinds, and `moddil_mir::Mono::effects` says it cannot",
+            body.name
+        );
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
         self.define(id, &mut ctx, Returns::Moddil)?;
@@ -285,6 +294,7 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             through_slot: Default::default(),
             put_in: body.inlined_at(),
             in_call: None,
+            frame: Vec::new(),
         }
     }
 }
@@ -375,12 +385,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         if self.status {
             self.err_ptr = params.pop();
         }
+        self.frame = self.body.layouts(&mut self.c.layouts)?;
         // The locals something else may write through a pointer live in memory.
         let borrowed = self.body.address_taken();
         let vectors = self.vector_locals();
         let mut k = 0;
         for i in 0..self.body.locals.len() {
-            let layout = self.c.layouts.of(&self.body.locals[i].ty)?;
+            let layout = self.frame[i].clone();
             let pass = pass_of(&layout);
             let arg = (1..=self.body.arg_count).contains(&i);
             // A `Simd` kept in vector variables, a 128-bit chunk each (`simd.*`); a parameter's
@@ -469,7 +480,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.locs.push(loc);
         }
         // A result returned indirectly is written where the caller says, the last parameter.
-        let ret_layout = self.c.layouts.of(&self.body.locals[0].ty)?;
+        let ret_layout = self.frame[0].clone();
         if pass_of(&ret_layout) == Pass::Indirect {
             self.locs[0] = Loc::Mem(params[params.len() - 1]);
         }
@@ -836,7 +847,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             Terminator::Return => self.ret()?,
             Terminator::Trap(class, _) => self.trap(*class, span)?,
-            Terminator::Unreachable => self.give_up(moddil_rt::unwind::ABORT)?,
+            Terminator::Unreachable => {
+                // Where a correct program never is: the run ends, which runs no cleanup, so
+                // it is not unwinding as a caller's landing pad sees it.
+                let used = self.cold.used;
+                self.give_up(moddil_rt::unwind::ABORT)?;
+                self.cold.used = used;
+            }
             Terminator::Drop {
                 place,
                 target,
@@ -897,7 +914,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
             // Unwinding goes on in the caller.
-            Terminator::Resume => self.give_up(moddil_rt::unwind::UNWIND)?,
+            Terminator::Resume => {
+                // Cleanup code's end, which only unwinding reaches: it is no way out of its
+                // own.
+                let used = self.cold.used;
+                self.give_up(moddil_rt::unwind::UNWIND)?;
+                self.cold.used = used;
+            }
             // `escape v` (`expr.escape.1`): the value into the function's slot, then this frame
             // unwinds, as cancelling does; the function's last cleanup finds it there.
             Terminator::Escape { slot, value } => {

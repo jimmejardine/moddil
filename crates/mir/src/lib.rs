@@ -20,7 +20,9 @@ mod build;
 mod collect;
 mod convert;
 mod data;
+mod effects;
 mod elaborate;
+mod frame;
 mod glue;
 mod helper;
 mod inline;
@@ -48,6 +50,8 @@ pub use collect::{
 };
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
 pub use data::DataRef;
+pub use effects::Effects;
+pub use frame::Variable;
 pub use helper::Helper;
 pub use instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot, concrete};
 pub use intrinsic::{

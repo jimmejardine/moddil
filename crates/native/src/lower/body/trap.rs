@@ -49,6 +49,8 @@ pub(super) struct ColdPaths {
     /// where a line table is written, which a debugger reads the trap's line from. Other code
     /// (run in process, or an object without line tables) has one block a path.
     pub(super) by_line: bool,
+    /// Whether any path was asked for: whether the function can leave by one.
+    pub(super) used: bool,
 }
 
 /// A shared path's block.
@@ -69,6 +71,7 @@ impl ColdPaths {
         path: ColdPath,
         loc: ir::SourceLoc,
     ) -> ir::Block {
+        self.used = true;
         let apart = self.by_line;
         if let Some(s) = self
             .blocks
@@ -261,6 +264,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn unwind(&mut self) -> Result<(), String> {
         match self.cleanup() {
             Some(block) => {
+                self.cold.used = true;
                 self.b.ins().jump(block, &[]);
                 Ok(())
             }

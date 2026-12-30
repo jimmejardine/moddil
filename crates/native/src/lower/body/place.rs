@@ -51,7 +51,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // A value of no bytes is at a dangling address, as aligned as its type: nothing
             // is ever read or written there.
             Loc::Nothing => {
-                let align = self.layout(&r.ty)?.align.max(1);
+                let align = self.frame[p.local.index()].align.max(1);
                 let ptr = self.ptr();
                 r.addr = Some(self.b.ins().iconst(ptr, align as i64));
             }

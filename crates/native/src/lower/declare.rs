@@ -69,6 +69,9 @@ impl<'db, M: Target> Compiler<'db, M> {
         let ret = body.locals[0].ty.clone();
         let status = self.mono.returns_status(code);
         let id = self.declare_code(code, &params, &ret, closure, status)?;
+        if !self.mono.effects(code).unwinds {
+            self.quiet.insert(id);
+        }
         Ok((id, params, ret))
     }
 

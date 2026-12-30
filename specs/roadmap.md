@@ -128,8 +128,8 @@ its logs and a trap's report carry. Trace context across `Remote` calls comes wi
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
-in `crates/mir` (an instance's body, its calls, drops, glue and data); P116
-is what is left of it before LLVM selects instructions and no more:
+in `crates/mir` (an instance's body, its calls, drops, glue and data, the list of what to
+compile and its shims), so that LLVM's lowering selects instructions and no more:
 
 **P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
 `crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
@@ -144,22 +144,6 @@ by name. A cross build needs:
 - `--wasm` as a target's name; `linux-x86_64` as `targets.md` means it (static, no libc: the
   name gives the host's glibc or musl today);
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
-
-**P116. Instance MIR, what is left** (`crates/mir`, `crates/native`, `crates/gpu`; L). A runner
-lowers an instance's body in its own types (`Mono::code`), with its calls resolved, its drops
-elaborated, glue as bodies, `select` a terminator and data as bytes (`moddil_layout::Data`). A
-second lowering would still work out for itself:
-- what to compile: the collector's list (`moddil_mir::collect_for`) says each function, the
-  forms it is compiled in and the shims, and a debug build checks Cranelift's lowering
-  declares exactly that; but that lowering still finds them as it lowers. One that goes
-  down the list has the frozen values the list asks for computed twice
-  (`moddil_interp::frozen_instance` keeps none). The GPU backend keeps its own walk, whose
-  key has a slice's capacity;
-- whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken`,
-  `used_whole` and `Mono::mask_lanes` are there);
-- a variable's location for debug info (a body has its scopes and each local's span; the
-  DWARF writer emits lines only);
-- layouts as a table a body, not a lookup by type on each use.
 
 **P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
 From `ci.py bench`'s tables (`crates/native/benches`):
@@ -176,7 +160,7 @@ From `ci.py bench`'s tables (`crates/native/benches`):
   as the runs before left it. Each benchmark in a process of its own, or the heap looked into.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR (P116, which it needs); on one pinned LLVM major version, upgraded about
+instance MIR; on one pinned LLVM major version, upgraded about
 once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
   LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
@@ -191,6 +175,8 @@ once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - Instances lowered on several threads: nothing in the compiler is parallel, and LLVM's time
   will be most of a release build's.
 - A conformance runner, and P108's differential half before it.
+- Debug info with variables: the MIR says each (`Body::variables`, in its scopes), and
+  LLVM's builder is given them; Cranelift's objects have lines only.
 - How its code unwinds is built for x86-64, on fixtures written by hand (`crates/llvm`,
   `crates/rt/src/landing.rs`). Left for the lowering:
   - the table of frames made of each object it writes and registered as a program starts;

@@ -150,6 +150,15 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// The functions with a MIR body that return a status and take where their error goes
     /// ([`Compiler::returns_status`]).
     fallible: std::collections::HashSet<FuncId>,
+    /// The values computed when compiling.
+    values: frozen::Values,
+    /// What the program compiles to, as [`moddil_mir::collect_for`] lists it: the lowering
+    /// goes down it ([`Compiler::declare_listed`]). `None` for a program too large to list,
+    /// whose functions are found as it is lowered.
+    listed: Option<moddil_mir::Reached>,
+    /// The functions that cannot unwind ([`moddil_mir::Mono::effects`]): a call of one has
+    /// no landing pad.
+    quiet: std::collections::HashSet<FuncId>,
 }
 
 /// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a

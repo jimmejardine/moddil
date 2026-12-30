@@ -354,7 +354,7 @@ Cranelift IR as WASM is:
   alias or be null;
 - a lowering from MIR builds each feature twice only while the MIR leaves a backend to work
   Moddil out for itself. So the MIR first gives instances: bodies with concrete types, calls
-  resolved, drops elaborated and intrinsics named ([`mir.md`](mir.md); roadmap P116), which
+  resolved, drops elaborated and intrinsics named ([`mir.md`](mir.md)), which
   Cranelift's lowering, the interpreter and LLVM's lowering all read. What is then built twice
   is the choice of instructions.
 
