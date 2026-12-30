@@ -439,6 +439,24 @@ struct Server {
     region: String,
 }
 
+/// What a member the object lacks is, by the field's own default (`item.struct.default.1`).
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Listener {
+    host: String,
+    port: int = 8080,
+    tags: Vec<String> = ["a".to_string()],
+    #[serde(skip)]
+    probe: int = 7,
+}
+
+test "a member an object lacks is its field's own default" {
+    let l: Listener = json::decode(r#"{"host": "a"}"#)?;
+    assert(l == Listener { host: "a".to_string() });
+    assert(l.port == 8080 && l.tags.len() == 1 && l.probe == 7);
+    let m: Listener = json::decode(r#"{"host": "a", "port": 1, "tags": [], "probe": 9}"#)?;
+    assert(m.port == 1 && m.tags.is_empty() && m.probe == 7);
+}
+
 test "a member an object lacks is what its field's `default` function gives" {
     let s: Server = json::decode(r#"{"host": "a"}"#)?;
     assert(s.port == 8080 && s.tags.is_empty() && s.probe == 8080);

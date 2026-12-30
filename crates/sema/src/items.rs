@@ -906,6 +906,9 @@ pub struct FieldDef {
     pub attrs: Vec<AttrUse>,
     /// Its doc comment, as a template reads it (`comptime.template.doc.1`).
     pub doc: String,
+    /// Where its default value is written, if it has one (`item.struct.default.1`), and the
+    /// hidden const that is the value, by its index among the functions.
+    pub default_value: Option<(TextRange, Option<u32>)>,
 }
 
 /// An attribute written on a field or a variant for a derive to read, `#[serde(rename = "id",

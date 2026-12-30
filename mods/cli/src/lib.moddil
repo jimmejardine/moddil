@@ -854,6 +854,12 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             if const f.has_attr("default") {
                                 a.default = Some(fmt"{f.attr("default")}");
                             }
+                            if const f.has_default() {
+                                if const f.has_attr("default") {
+                                    f.error("its own default is its default: `default = …` is not written too");
+                                }
+                                a.default = Some(fmt"{f.default()}");
+                            }
                             sub.args.push(a);
                         }
                     }
@@ -922,6 +928,12 @@ pub const fn cli(t: type) -> Impl<Cli> {
                         }
                         if const f.has_attr("default") {
                             a.default = Some(fmt"{f.attr("default")}");
+                        }
+                        if const f.has_default() {
+                            if const f.has_attr("default") {
+                                f.error("its own default is its default: `default = …` is not written too");
+                            }
+                            a.default = Some(fmt"{f.default()}");
                         }
                         cmd.args.push(a);
                     }

@@ -14,7 +14,8 @@ let m = Marker;
 ([Evaluation](evaluation.md)).
 
 **expr.struct.1** `Path { f₁: e₁, …, fₙ: eₙ }` builds a struct with named fields, or an enum
-variant with named fields. It gives every field exactly once: a missing field is an error (E0207),
+variant with named fields. It gives every field exactly once, but one with a default value,
+which it may leave out (**item.struct.default.1**): a missing field is an error (E0207),
 so is a field the struct does not have (E0107) and a field given twice (E0108). Each value must
 have its field's type (E0201). `f` alone is short for `f: f`.
 

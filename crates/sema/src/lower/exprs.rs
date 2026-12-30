@@ -535,10 +535,28 @@ impl Lowerer<'_> {
             return self.missing(range);
         };
         let def = self.items.variant(adt, variant);
-        let missing: Vec<String> = (0..def.fields.len() as u32)
-            .filter(|i| !given.iter().any(|(g, _)| g == i))
-            .map(|i| format!("`{}`", def.fields[i as usize].name))
-            .collect();
+        // A field left out that has a default is the default, computed here
+        // (`item.struct.default.1`): a call of its hidden const, after the fields written.
+        let mut missing: Vec<String> = Vec::new();
+        for i in 0..def.fields.len() as u32 {
+            if given.iter().any(|(g, _)| *g == i) {
+                continue;
+            }
+            match def.fields[i as usize].default_value {
+                Some((_, Some(func))) => {
+                    let callee = self.alloc(
+                        ExprKind::Fn {
+                            func,
+                            args: Vec::new(),
+                        },
+                        range,
+                    );
+                    let value = self.const_use(callee, range);
+                    fields.push((i, value));
+                }
+                _ => missing.push(format!("`{}`", def.fields[i as usize].name)),
+            }
+        }
         if !missing.is_empty() {
             let path = self.items.adts[adt as usize].path(variant);
             self.report(

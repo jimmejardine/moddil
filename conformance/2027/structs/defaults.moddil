@@ -1,0 +1,56 @@
+// covers: item.struct.default.1, expr.struct.1
+
+type Port = int where self > 0 && self < 65536;
+
+struct Config {
+    host: String = "localhost".to_string(),
+    port: Port = 8080,
+    tags: Vec<int> = [1, 2],
+    retries: int = 2 + 1,
+    verbose: bool,
+}
+
+enum Shape {
+    Circle { r: int = 1 },
+    Square { side: int, turned: bool = false },
+}
+
+fn next(n: &mut int) -> int {
+    *n += 1;
+    *n
+}
+
+test "a literal leaves out a field that has a default" {
+    let c = Config { verbose: true };
+    (c.host.len(), c.port, c.tags.len(), c.retries, c.verbose)  // => (9, 8080, 2, 3, true)
+}
+
+test "and gives one it does not leave out" {
+    let d = Config { port: 9, verbose: false, tags: [] };
+    (d.port, d.tags.len(), d.retries)  // => (9, 0, 3)
+}
+
+test "each literal has its own value" {
+    let mut a = Config { verbose: true };
+    a.tags.push(3);
+    let b = Config { verbose: true };
+    (a.tags.len(), b.tags.len())  // => (3, 2)
+}
+
+test "a variant's fields have them too" {
+    let r = match (Shape::Circle {}) {
+        Shape::Circle { r } => r,
+        _                   => 0,
+    };
+    let t = match (Shape::Square { side: 2 }) {
+        Shape::Square { side, turned } => if turned { 0 } else { side },
+        _                              => 0,
+    };
+    (r, t)  // => (1, 2)
+}
+
+test "the fields written are evaluated in the order written" {
+    let mut n = 0;
+    let c = Config { retries: next(&mut n), verbose: next(&mut n) == 2 };
+    (c.retries, c.verbose, c.port)  // => (1, true, 8080)
+}

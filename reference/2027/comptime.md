@@ -192,6 +192,7 @@ way, it is an error (E1007).
 - `f.new(e)` is that refinement's `X::new(e)`, for a refined field only;
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**);
 - `f.is_option()` and `f.is_default()` (**comptime.template.field.3**);
+- `f.has_default()` and `f.default()` (**comptime.template.field.5**);
 - `f.doc`, its doc comment (**comptime.template.doc.1**);
 - `f.has_attr("k")`, `f.attr("k")`, `f.attr_or("k", e)` and `f.error("why")`
   (**comptime.template.field.4**).
@@ -207,6 +208,13 @@ type, so it holds for them. A derive that describes a type to other mods, as `mo
 **comptime.template.field.3** `f.is_option()` says whether the field's type is the prelude's
 `Option`, and `f.is_default()` whether the field is marked `#[default]` (**dist.contract.2**):
 what a decoder asks to know a field it may find absent.
+
+**comptime.template.field.5** `f.has_default()`, in `if const` or as a `bool`, says whether the
+field has a default value (**item.struct.default.1**), and `f.default()` is that value, computed
+where the template's code is as a literal that leaves the field out computes it; of a field
+without one it is an error (E1007). A derive that makes a value from less than all of its
+fields, as `moddil/serde`'s `Deserialize` and `moddil/cli`'s `Cli` do, gives such a field its
+default.
 
 **comptime.template.field.4** A template reads the attributes its derive function declares
 (**comptime.derive.reads.1**) on a reflected field `f`, and the same way on a reflected variant
@@ -253,6 +261,7 @@ struct Greet {
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
 is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`,
+`f.has_default()`,
 `f.has_attr("k")`, `v.has_attr("k")` or `t.has_attr("k")` (**comptime.template.field.4**,
 **comptime.template.attrs.1**), the text of an attribute's key compared with a string literal by
 `==` or `!=` (`t.attr("k") == "…"`, or `attr_or("k", "…")` with the text it is where the key is

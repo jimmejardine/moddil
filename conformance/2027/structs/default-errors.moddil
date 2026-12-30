@@ -1,0 +1,19 @@
+// covers: item.struct.default.1, expr.struct.1
+
+struct Wrong {
+    port: int = "eighty",  //~ E0201
+}
+
+struct Other {
+    a: int,
+    b: int = a + 1,  //~ E0101
+}
+
+struct Config {
+    port: int = 80,
+    verbose: bool,
+}
+
+fn build() -> Config {
+    Config { port: 1 }  //~ E0207
+}

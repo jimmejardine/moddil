@@ -315,12 +315,13 @@ pub(super) fn variant_def(
             };
             let (default, deprecated) = (named("default"), named("deprecated"));
             let attrs = super::attrs::attr_uses(&m, &["default", "deprecated"], diagnostics);
-            if m.token(K::EQ).is_some() {
-                diagnostics.push(Diagnostic::unsupported(
-                    m.text_range(),
-                    "a field's default value",
-                ));
-            }
+            // Its default value (`item.struct.default.1`): the expression after `=`.
+            let default_value = m
+                .children()
+                .filter(|c| ast::Expr::can_cast(c.kind()))
+                .last()
+                .filter(|_| m.token(K::EQ).is_some())
+                .map(|e| (e.text_range(), None));
             let (fname, range) = name_of(&m);
             let ty = match m.children().find_map(ast::Type::cast) {
                 Some(t) => field_type(&t, scope, diagnostics),
@@ -343,6 +344,7 @@ pub(super) fn variant_def(
                 vis: vis_of(&m),
                 default,
                 deprecated,
+                default_value,
                 attrs,
                 doc: super::attrs::doc_of(&m),
             });
@@ -366,6 +368,7 @@ pub(super) fn variant_def(
                 vis: vis_of(&f),
                 default: false,
                 deprecated: false,
+                default_value: None,
                 attrs,
                 doc: super::attrs::doc_of(&f),
             });

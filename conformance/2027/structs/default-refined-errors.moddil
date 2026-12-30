@@ -1,0 +1,7 @@
+// covers: item.struct.default.1
+
+type Port = int where self > 0 && self < 65536;
+
+struct Refused {
+    port: Port = 0,  //~ E1101
+}

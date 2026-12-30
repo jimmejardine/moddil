@@ -1,0 +1,38 @@
+// covers: comptime.template.field.5, item.struct.default.1
+
+/// A type that can be made with nothing given: each field its default, or 0.
+#[derive_by(blank)]
+trait Blank {
+    fn blank() -> Self;
+    fn defaulted() -> int;
+}
+
+const fn blank(t: type) -> Impl<Blank> {
+    impl Blank for t {
+        fn blank() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_default() { f.default() } else { 0 }, } }
+        }
+
+        fn defaulted() -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                if f.has_default() {
+                    n += 1;
+                }
+            }
+            n
+        }
+    }
+}
+
+#[derive(Blank)]
+struct Limits {
+    low: int,
+    high: int = 10,
+    step: int = 2,
+}
+
+test "a template reads a field's default value" {
+    let l = Limits::blank();
+    (l.low, l.high, l.step, Limits::defaulted())  // => (0, 10, 2, 2)
+}

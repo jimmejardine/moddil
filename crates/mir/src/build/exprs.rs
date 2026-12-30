@@ -1476,10 +1476,20 @@ impl Builder<'_> {
     }
 
     /// The call of a const item `e` is, with its type arguments, if it is one.
-    fn static_const(&self, e: ExprId) -> Option<Callee> {
+    fn static_const(&mut self, e: ExprId) -> Option<Callee> {
         let ExprKind::Call { args, .. } = &self.hir.exprs[e].kind else {
             return None;
         };
+        // A default that cannot be copied is computed where it is used, each time
+        // (`item.struct.default.1`): a call as any other.
+        if let Some(Callee::Fn { func, .. }) = self.types.callee(e)
+            && self.items.fns[*func as usize].default_arg
+        {
+            let ty = self.items.fns[*func as usize].ret.clone();
+            if !self.is_copy(&ty) {
+                return None;
+            }
+        }
         match self.types.callee(e) {
             Some(c @ (Callee::Fn { func, .. } | Callee::Trait { func, .. }))
                 if args.is_empty() && self.items.fns[*func as usize].const_item =>

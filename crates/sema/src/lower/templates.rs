@@ -1078,6 +1078,14 @@ impl Lowerer<'_> {
         })
     }
 
+    /// The hidden const that is reflected field `k`'s default value, if it has one
+    /// (`item.struct.default.1`).
+    fn field_default(&self, k: FieldRef) -> Option<u32> {
+        self.field_def(k)
+            .and_then(|f| f.default_value)
+            .and_then(|(_, func)| func)
+    }
+
     /// `f.is_refined()` and `f.new(e)` of reflected field `k`, and its attributes
     /// (`comptime.template.field.4`).
     pub(super) fn reflected_call(
@@ -1109,6 +1117,39 @@ impl Lowerer<'_> {
         };
         match (method, args) {
             ("is_refined", []) => self.alloc(ExprKind::Bool(refined.is_some()), range),
+            // Whether the field has a default value, and the value: a use of its hidden
+            // const, computed where the template's code is (`comptime.template.field.5`).
+            ("has_default", []) => {
+                let has = self.field_default(k).is_some();
+                self.alloc(ExprKind::Bool(has), range)
+            }
+            ("default", []) => match self.field_default(k) {
+                Some(func) => {
+                    let callee = self.alloc(
+                        ExprKind::Fn {
+                            func,
+                            args: Vec::new(),
+                        },
+                        range,
+                    );
+                    self.alloc(
+                        ExprKind::Call {
+                            callee,
+                            args: Vec::new(),
+                        },
+                        range,
+                    )
+                }
+                None => {
+                    self.report(
+                        Code::E1007,
+                        range,
+                        "`f.default()` is a field's default value; this field has none (ask \
+                         `f.has_default()` with `if const`)",
+                    );
+                    self.missing(range)
+                }
+            },
             ("new", [arg]) => match refined {
                 Some(new) => {
                     let callee = self.alloc(
@@ -1142,8 +1183,8 @@ impl Lowerer<'_> {
                     Code::E1007,
                     range,
                     format!(
-                        "a reflected field has `name`, `is_refined()` and `new(e)`, not \
-                         `{method}`"
+                        "a reflected field has `name`, `is_refined()`, `new(e)`, \
+                         `has_default()` and `default()`, not `{method}`"
                     ),
                 );
                 self.missing(range)
@@ -1253,6 +1294,8 @@ impl Lowerer<'_> {
                             matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
                         ),
                         "is_default" => Some(self.field_def(k).is_some_and(|f| f.default)),
+                        // Whether it has a default value (`item.struct.default.1`).
+                        "has_default" => Some(self.field_default(k).is_some()),
                         // Whether a key of an attribute its derive reads is written on it
                         // (`comptime.template.field.4`).
                         "has_attr" => {

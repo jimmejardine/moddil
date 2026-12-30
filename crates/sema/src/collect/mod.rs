@@ -930,6 +930,7 @@ impl Collector<'_> {
         // The functions the attributes name, now that their signatures are known.
         self.check_attr_fns(attr_fns);
         self.defaults(sources, from.fns);
+        self.field_defaults(from.adts);
         self.number_opaques(from.fns);
         for (file, module, node, doc) in &nodes.tests {
             self.enter(Src::File(*file), *module);
@@ -1774,6 +1775,51 @@ impl Collector<'_> {
             sig.ret = number(&sig.ret, f as u32);
             for p in &mut sig.opaque {
                 p.ty = number(&p.ty, f as u32);
+            }
+        }
+    }
+
+    /// The default values of the fields of the structs and enums from `first` on
+    /// (`item.struct.default.1`): each a hidden const of the field's type, in the type's
+    /// module, as a parameter's default is.
+    fn field_defaults(&mut self, first: usize) {
+        for a in first..self.tree.adts.len() {
+            let (src, module, name) = {
+                let adt = &self.tree.adts[a];
+                (adt.src, adt.module, adt.name.clone())
+            };
+            for v in 0..self.tree.adts[a].variants.len() {
+                for k in 0..self.tree.adts[a].variants[v].fields.len() {
+                    let field = &self.tree.adts[a].variants[v].fields[k];
+                    let Some((range, _)) = field.default_value else {
+                        continue;
+                    };
+                    if field.ty.has_param() {
+                        let d = Diagnostic::unsupported(
+                            range,
+                            "a default of a type that names a type parameter",
+                        );
+                        let origin = self.reporter.origin(src, range);
+                        self.reporter.report(src, origin, vec![d]);
+                        self.tree.adts[a].variants[v].fields[k].default_value = None;
+                        continue;
+                    }
+                    let hidden = format!("{name}::{}", field.name);
+                    let ty = field.ty.clone();
+                    let func = self.tree.fns.len() as u32;
+                    self.tree.fns.push(FnSig {
+                        name_range: range,
+                        node: range,
+                        ret: ty,
+                        has_body: true,
+                        default_arg: true,
+                        is_const: true,
+                        const_item: true,
+                        ..FnSig::free(hidden, src, module, Vis::Pub)
+                    });
+                    self.tree.adts[a].variants[v].fields[k].default_value =
+                        Some((range, Some(func)));
+                }
             }
         }
     }

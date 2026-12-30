@@ -913,10 +913,16 @@ impl<'a> Checker<'a> {
         } else {
             Code::E0201
         };
+        // A default's type is what it is the default of's (`expr.call.default.1`,
+        // `item.struct.default.1`).
+        let why = match self.owner {
+            Item::Fn(i) if self.items.fns[i as usize].default_arg => "as it is the default of one",
+            _ => "because of the return type",
+        };
         let mut d = Diagnostic::error(
             code,
             at,
-            format!("expected `{ret}` because of the return type, found `{t}`{hint}"),
+            format!("expected `{ret}` {why}, found `{t}`{hint}"),
         );
         if let Some(r) = self.ret_range {
             d = d.with_label(r, "the return type");

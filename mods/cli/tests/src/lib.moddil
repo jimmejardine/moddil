@@ -50,10 +50,8 @@ type Port = int where 1 <= self && self <= 65535;
 struct Kinds {
     /// Must be given.
     small: i8,
-    #[arg(default = 80)]
-    port: Port,
-    #[arg(default = "1.5")]
-    rate: f64,
+    port: Port = 80,
+    rate: f64 = 1.5,
     #[arg(default = "high", name = "lvl")]
     level: Level,
     #[arg(default = 'x', short = 'm')]

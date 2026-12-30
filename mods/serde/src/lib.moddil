@@ -230,6 +230,8 @@ pub trait Deserialize {
 /// - the names are those written, and an enum with a `tag` is read from an object, as the
 ///   variant its tag member names, its fields from the other members or from its `content`;
 ///   an `untagged` one as the first variant the value can be read as;
+/// - a field with a default value of its own (`port: int = 8080`) is that where the object
+///   lacks its member;
 /// - `default = f` on a field gives it `f()`, for `fn f() -> T`, where the object lacks its
 ///   member;
 /// - a field marked `omit_empty` is its type's default where the object lacks its member;
@@ -267,7 +269,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                             } else {
                                 d.object()?;
                                 Some(v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
-                                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
+                                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
                                 } else {
                                     let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
                                     if d.has(key) {
@@ -283,6 +285,8 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         }
                                     } else if const f.has_attr("default") {
                                         f.attr("default")()
+                                    } else if const f.has_default() {
+                                        f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                                         Default::default()
                                     } else {
@@ -318,7 +322,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                 let c = if const t.has_attr("content") { d.member(t.attr("content"))? } else { d.clone() };
                                 c.object()?;
                                 return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
-                                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
+                                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
                                 } else {
                                     let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
                                     if c.has(key) {
@@ -334,6 +338,8 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         }
                                     } else if const f.has_attr("default") {
                                         f.attr("default")()
+                                    } else if const f.has_default() {
+                                        f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                                         Default::default()
                                     } else {
@@ -364,7 +370,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
             } else {
                 d.object()?;
                 t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
-                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
+                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
                 } else {
                     let key: &str = f.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), f.name) }).as_str() } else { f.name });
                     if d.has(key) {
@@ -380,6 +386,8 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                         }
                     } else if const f.has_attr("default") {
                         f.attr("default")()
+                    } else if const f.has_default() {
+                        f.default()
                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                         Default::default()
                     } else {

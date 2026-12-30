@@ -416,8 +416,10 @@ points in a program's own code (`BUGGIFY`, an effect that does nothing in produc
 and an enum's variants subcommands, with `--help` from the doc comments
 (`comptime.template.doc.1`) and errors that name the argument; `Args::parsed` is `main`'s part.
 Left:
-- a default written as the field's own (`port: Port = 8080`, P146): `#[arg(default = …)]`
-  stands in, a literal read as text, so a fraction is written as a string;
+- a field's own default (`port: Port = 8080`, `item.struct.default.1`) is shown and read as
+  `Display` writes it, so its type needs one; on a `bool`, an `Option` or a `Vec` it is not
+  the argument's; and a field's default of a type that names a type parameter is not built
+  (nor is a parameter's);
 - an `Option` or a `Vec` of a refinement, and a refinement marked `#[default]`: a template
   makes a refined value only of the field's own type (`f.new`; a type as a value, P125);
 - the usage line of the subcommand an error is in, where `Args::parsed` writes the program's;
@@ -592,19 +594,6 @@ there. Left:
   `read` does; the simulation runtime feeding it;
 - the CLI test program (`crates/moddil/tests/cli-args`), the tour and the examples writing
   their output to standard output.
-
-**P146. A field's default value** (`crates/sema`, `crates/mir`, `mods/cli`, `mods/serde`; M;
-[`syntax.md`: Named and default arguments](syntax.md#named-and-default-arguments)). The grammar
-takes `port: Port = 8080` in a struct and the checker refuses it as not built
-(`collect/adts.rs`). A literal leaves out a field that has a default, as a call leaves out a
-default argument: the expression is evaluated where the literal is, each time, checked against
-the field's type (a refinement's predicate included), and reads none of the other fields.
-- the checker and MIR: the expression typed, an omitted field lowered to it, on every runner;
-  `item.struct.default.*` in `reference/2027/items/structs.md` with conformance tests; a
-  default that borrows a temporary refused (P142);
-- derives: a template reads a field's default beside `is_default`
-  (`crates/sema/src/lower/templates.rs`), so `#[derive(Cli)]` takes `port: Port = 8080` in
-  place of `#[arg(default = …)]`, and serde in place of `#[serde(default = …)]`.
 
 ## Potential roadmap
 
