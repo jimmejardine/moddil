@@ -543,6 +543,60 @@ impl Pinned {
         }
     }
 
+    /// How many elements its bytes hold, if they hold an array's or a `Buf`'s: known without
+    /// reading them.
+    pub(crate) fn len(&self) -> Option<usize> {
+        match (&self.buf, &self.ty) {
+            (Some((_, len)), _) => Some(*len),
+            (None, Ty::Array(_, n)) => match **n {
+                Ty::Len(n) => Some(n.max(0) as usize),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// For a `Buf`'s bytes: how many elements it holds and has room for, known without
+    /// reading them.
+    pub(crate) fn room(&self) -> Option<(usize, usize)> {
+        self.buf.as_ref().map(|(cap, len)| (*len, cap.n))
+    }
+
+    /// Adds `v` after the elements of the `Buf` its bytes hold, where there is room for it:
+    /// whether it did (if not, nothing changed).
+    pub(crate) fn push(&mut self, cmem: &mut CMem, items: &ItemTree, v: &Value) -> bool {
+        let Some((cap, len)) = &mut self.buf else {
+            return false;
+        };
+        let Ok(step) = stride(items, &self.ty) else {
+            return false;
+        };
+        if *len >= cap.n || (*len + 1) * step > self.size {
+            return false;
+        }
+        // SAFETY: its own bytes, with room for one more element.
+        let stored = unsafe { cmem.store(items, self.addr + (*len * step) as u64, &self.ty, v) };
+        if stored.is_ok() {
+            *len += 1;
+        }
+        stored.is_ok()
+    }
+
+    /// Takes the last element off the `Buf` its bytes hold: `None` if they hold no `Buf`,
+    /// and `Some(None)` for an empty one.
+    pub(crate) fn pop(&mut self, cmem: &CMem, items: &ItemTree) -> Option<Option<Value>> {
+        let (_, len) = self.buf.as_mut()?;
+        if *len == 0 {
+            return Some(None);
+        }
+        let step = stride(items, &self.ty).ok()?;
+        // SAFETY: its own bytes, which hold that element.
+        let v = unsafe { cmem.load(items, self.addr + ((*len - 1) * step) as u64, &self.ty) };
+        let v = v.ok()?;
+        *len -= 1;
+        Some(Some(v))
+    }
+
     /// The value its bytes hold.
     pub(crate) fn value(&self, cmem: &CMem, items: &ItemTree) -> Value {
         // SAFETY: its own bytes, which hold a value of its type.

@@ -356,6 +356,23 @@ fn moves_keep_the_address() {
         assert(shape_held_add(0, 1) == 9);
     }
     assert(*again == 9);
+    // A Vec with room takes more values where it is: C reaches them, and what C writes is
+    // what the Vec holds and gives back.
+    let mut roomy: Vec<int> = Vec::with_capacity(8);
+    roomy.push(1);
+    roomy.push(2);
+    unsafe("shape_hold keeps a pointer into the Vec, which has room for six more values") {
+        shape_hold(&mut roomy[0]);
+    }
+    roomy.push(3);
+    roomy.push(4);
+    assert(roomy.len() == 4 && roomy.capacity() == 8);
+    unsafe("the Vec's four values are alive") {
+        assert(shape_held_add(3, 10) == 14);
+    }
+    assert(roomy[3] == 14 && roomy.pop() == Some(14) && roomy.pop() == Some(3));
+    assert(roomy.len() == 2 && roomy[0] + roomy[1] == 3);
+    assert(roomy.pop() == Some(2) && roomy.pop() == Some(1) && roomy.pop().is_none());
 }
 
 /// Static data, which C may keep a pointer to for as long as the program runs.

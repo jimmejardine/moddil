@@ -837,7 +837,10 @@ impl<'a> Stack<'a> {
         }
         match self.find(ptr) {
             Found::Here(v) => match untyped(v) {
-                Value::Pinned(b) => len(&b.value(&self.cmem, self.items)),
+                Value::Pinned(b) => match b.len() {
+                    Some(n) => n,
+                    None => len(&b.value(&self.cmem, self.items)),
+                },
                 v => len(v),
             },
             Found::InC(c) => self.len_at(&c),
@@ -897,6 +900,45 @@ impl<'a> Stack<'a> {
             }
             _ => None,
         }
+    }
+
+    /// How many elements the `Buf` `ptr` points to holds and has room for, if it is kept as
+    /// its bytes (C was given a pointer into it): known without reading them, which would
+    /// make each use of the buffer cost its length.
+    pub(crate) fn pinned_room(&self, ptr: &Pointer) -> Option<(usize, usize)> {
+        if ptr.frame == CMEM || ptr.frame == STATIC || ptr.span.is_some() {
+            return None;
+        }
+        match self.find(ptr) {
+            Found::Here(v) => match untyped(v) {
+                Value::Pinned(b) => b.room(),
+                _ => None,
+            },
+            Found::InC(_) => None,
+        }
+    }
+
+    /// Changes the `Buf` `ptr` points to where it is kept as its bytes, with `change`: what it
+    /// gives, or `None` if the `Buf` is not kept so. A push or a pop there costs one
+    /// element, not the buffer read out and written back.
+    pub(crate) fn pinned_change<T>(
+        &mut self,
+        ptr: &Pointer,
+        change: impl FnOnce(&mut Pinned, &mut CMem, &ItemTree) -> Option<T>,
+    ) -> Option<T> {
+        if !self.pins {
+            return None;
+        }
+        let slot = self.slot_mut(ptr)?;
+        if !matches!(slot, Value::Pinned(_)) {
+            return None;
+        }
+        let Value::Pinned(mut b) = std::mem::replace(slot, Value::Empty) else {
+            unreachable!("a value kept as its bytes")
+        };
+        let out = change(&mut b, &mut self.cmem, self.items);
+        *self.slot_mut(ptr).expect("the place it was in") = Value::Pinned(b);
+        out
     }
 
     /// The value `ptr` points to, in place to be changed, as [`Stack::at_ref`] finds it: a

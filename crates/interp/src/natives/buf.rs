@@ -36,6 +36,7 @@ impl Natives<'_> {
                 let p = pointer(&args[0]);
                 let (n, cap) = match stack.at_ref(&p) {
                     Some(Value::Buf(cap, xs)) => (xs.len(), cap.n),
+                    _ if let Some(room) = stack.pinned_room(&p) => room,
                     _ => {
                         let (cap, xs) = load(stack, &args[0]);
                         (xs.len(), cap.n)
@@ -80,6 +81,20 @@ impl Natives<'_> {
                 };
                 if let Some(Value::Buf(cap, xs)) = stack.at_mut(&p) {
                     return self.change(op, args, items, cap, xs);
+                }
+                // A `Buf` kept as its bytes (C was given a pointer into it) takes a push or a
+                // pop there; the rest is read out and written back.
+                let there = match op {
+                    BufOp::Push => stack.pinned_change(&p, |b, cmem, items| {
+                        b.push(cmem, items, &args[1]).then_some(Value::Unit)
+                    }),
+                    BufOp::Pop => stack
+                        .pinned_change(&p, |b, cmem, items| b.pop(cmem, items))
+                        .map(|v| self.option(v)),
+                    _ => None,
+                };
+                if let Some(out) = there {
+                    return Ok(out);
                 }
                 let (mut cap, mut xs) = load(stack, &args[0]);
                 let out = self.change(op, args, items, &mut cap, &mut xs)?;
