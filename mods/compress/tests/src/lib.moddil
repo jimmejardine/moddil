@@ -1,8 +1,8 @@
 use compress::{CompressError, Level, adler32, crc32, deflate, gzip, inflate, inflate_within, zlib};
 
-const SMALL: &str = "hello hello hello hello";
+pub(mod) const SMALL: &str = "hello hello hello hello";
 
-const TEXT: &str = "It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness, it was the spring of hope, it was the winter of despair.";
+pub(mod) const TEXT: &str = "It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness, it was the spring of hope, it was the winter of despair.";
 
 /// Streams zlib made (`zlib.compressobj`): `SMALL` stored and in the fixed codes, and `TEXT`
 /// in codes made for it; then `TEXT` as gzip, with a file's name, and as zlib.
@@ -10,14 +10,14 @@ const STORED: &str = "011700e8ff68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f";
 
 const FIXED: &str = "cb48cdc9c957c8402701";
 
-const MADE: &str = "75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00";
+pub(mod) const MADE: &str = "75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00";
 
-const GZIP: &str = "1f8b08080100000000ff74616c652e7478740075cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00794a1b381e010000";
+pub(mod) const GZIP: &str = "1f8b08080100000000ff74616c652e7478740075cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff00794a1b381e010000";
 
-const ZLIB: &str = "78da75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff0012356468";
+pub(mod) const ZLIB: &str = "78da75cfc109c3300c85e1553440e914bd14ba84133fdba289652415d3ed8b4fc524397fbf78e8e9d4839117d002739244ce3bec46fc972e7a45216340678bb29f4912d9d84a85cd8768b296112cd818e9dcb8ae8af8d9d8bf5360082675142fcec52fec11f47dd8b5a65cf3e0220df39b5c1d3a28c25a60bdff0012356468";
 
 /// The bytes `hex` writes, two digits each.
-fn bytes_of(hex: &str) -> Vec<u8> {
+pub(mod) fn bytes_of(hex: &str) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let mut high = -1;
     for b in hex.as_bytes() {
@@ -34,7 +34,7 @@ fn bytes_of(hex: &str) -> Vec<u8> {
 }
 
 /// `bytes` as hex.
-fn hex_of(bytes: &[u8]) -> String {
+pub(mod) fn hex_of(bytes: &[u8]) -> String {
     let digits = "0123456789abcdef".as_bytes();
     let mut out: Vec<u8> = Vec::new();
     for b in bytes {
@@ -45,12 +45,12 @@ fn hex_of(bytes: &[u8]) -> String {
     String::from_utf8(out) ?! "hex digits are text"
 }
 
-fn text_of(bytes: Vec<u8>) -> String {
+pub(mod) fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes) ?! "the tests' messages are text"
 }
 
 /// `n` bytes with no pattern a repeat finds: a generator's.
-fn noise(n: int) -> Vec<u8> {
+pub(mod) fn noise(n: int) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut x = 12345;
     for _ in 0..n {
@@ -142,7 +142,7 @@ test "gzip and zlib wrap it, and read zlib's own" {
 }
 
 /// What reading `bytes` with `read` fails with, as text.
-fn refused(r: Result<Vec<u8>, CompressError>) -> String {
+pub(mod) fn refused(r: Result<Vec<u8>, CompressError>) -> String {
     match r {
         Ok(_)  => "read".to_string(),
         Err(e) => fmt"{e}",

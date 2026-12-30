@@ -6,21 +6,46 @@ use mod::{CompressError, Level, adler32, byte, deflate};
 
 /// `bytes` as a zlib stream.
 pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
+    let mut out = start(level);
+    out.extend_from_slice(deflate(bytes, level).as_slice());
+    end(&mut out, adler32(bytes));
+    out
+}
+
+/// The two bytes a stream made at `level` starts with.
+pub(mod) fn start(level: Level) -> Vec<u8> {
     // DEFLATE with a window of 32 KiB, and how hard it was made: the two are a multiple of 31.
     let how: u8 = match level {
         Level::Stored => 1,
         Level::Fast   => 94,
         Level::Best   => 218,
     };
-    let mut out: Vec<u8> = [120, how];
-    for b in deflate(bytes, level) {
-        out.push(b);
-    }
-    let sum = adler32(bytes);
+    let out: Vec<u8> = [120, how];
+    out
+}
+
+/// Appends the checksum a stream ends with, highest byte first.
+pub(mod) fn end(out: &mut Vec<u8>, sum: int) {
     for k in 0..4 {
         out.push(((sum >> (8 * (3 - k))) & 255).truncate::<u8>());
     }
-    out
+}
+
+/// Fails unless `method` and `flags` are the two bytes a stream this reads starts with.
+pub(mod) fn check_start(method: int, flags: int) with fail(CompressError) {
+    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 {
+        fail(CompressError::Invalid("no zlib header".to_string()));
+    }
+    if flags & 32 != 0 {
+        fail(CompressError::Invalid("a zlib stream that needs a dictionary".to_string()));
+    }
+}
+
+/// The checksum at `at`, highest byte first.
+pub(mod) fn read_end(bytes: &[u8], at: int) -> int
+    requires at + 4 <= bytes.len()
+{
+    (byte(bytes[at]) << 24) | (byte(bytes[at + 1]) << 16) | (byte(bytes[at + 2]) << 8) | byte(bytes[at + 3])
 }
 
 /// The bytes the zlib stream `bytes` holds. Fails if it ends early, is not zlib, needs a
@@ -40,20 +65,13 @@ fn stream(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) {
     if bytes.len() < 2 {
         fail(CompressError::Truncated);
     }
-    let (method, flags) = (byte(bytes[0]), byte(bytes[1]));
-    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 {
-        fail(CompressError::Invalid("no zlib header".to_string()));
-    }
-    if flags & 32 != 0 {
-        fail(CompressError::Invalid("a zlib stream that needs a dictionary".to_string()));
-    }
+    check_start(byte(bytes[0]), byte(bytes[1]))?;
     let mut r = Reader::new(2);
     let out = inflate_from(bytes, &mut r, most)?;
     if r.at + 4 > bytes.len() {
         fail(CompressError::Truncated);
     }
-    let sum = (byte(bytes[r.at]) << 24) | (byte(bytes[r.at + 1]) << 16) | (byte(bytes[r.at + 2]) << 8) | byte(bytes[r.at + 3]);
-    if sum != adler32(out.as_slice()) {
+    if read_end(bytes, r.at) != adler32(out.as_slice()) {
         fail(CompressError::Checksum);
     }
     out

@@ -1,6 +1,8 @@
 //! Compression (`stdlib.md`): DEFLATE (RFC 1951), written in Moddil, and the two formats that
 //! wrap it: zlib (RFC 1950, `zlib`) and gzip (RFC 1952, `gzip`). Each compresses and
-//! decompresses a whole message held in memory.
+//! decompresses a whole message held in memory, or a stream a piece at a time (`Deflater`,
+//! `Inflater`, and `stream`'s files), holding its last 32 KiB. Two archive formats are read and
+//! written too: `tar`, and `zip`, whose entries are DEFLATE's.
 //!
 //! What is decompressed is checked: a stream that ends early, one that is not its format's, and
 //! one whose checksum is not its bytes' each fail, and so does one that gives more bytes than
@@ -8,6 +10,7 @@
 //! unpacks to gigabytes is refused.
 
 pub use mod::flate::{deflate, inflate, inflate_within};
+pub use mod::stream::{Deflater, Inflater};
 
 /// How hard `deflate` works.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,8 +19,9 @@ pub enum Level {
     Stored,
     /// Repeats found near by, written with the format's fixed codes.
     Fast,
-    /// Repeats looked for further, written with codes made for the message; or with the fixed
-    /// codes, or stored, where that is shorter.
+    /// Repeats looked for further, and one not taken where the next place has a longer one;
+    /// written a block at a time with codes made for it, or with the fixed codes, or stored,
+    /// where that is shorter. About as short as zlib's best, and as slow.
     Best,
 }
 
@@ -50,30 +54,96 @@ pub(mod) fn byte(b: u8) -> int {
     b.saturate::<int>()
 }
 
-/// The CRC-32 of `bytes` (gzip's, and zip's and PNG's): a number of 32 bits.
-pub fn crc32(bytes: &[u8]) -> int {
-    let mut table: Vec<int> = Vec::with_capacity(256);
+/// What wraps a DEFLATE stream.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Format {
+    /// Nothing: the stream alone.
+    Raw,
+    /// zlib's two bytes before it and Adler-32 after it.
+    Zlib,
+    /// gzip's header before it, and CRC-32 and length after it.
+    Gzip,
+}
+
+/// For each byte, what it does to a CRC-32.
+const CRC_TABLE: [int; 256] = crc_table();
+
+const fn crc_table() -> [int; 256] {
+    let mut table: [int; 256] = [0; 256];
     for n in 0..256 {
         let mut c = n;
         for _ in 0..8 {
             c = if c & 1 == 1 { 3988292384 ^ (c >> 1) } else { c >> 1 };
         }
-        table.push(c);
+        table[n] = c;
     }
-    let mut crc = 4294967295;
+    table
+}
+
+/// The CRC-32 of `bytes` (gzip's, and zip's and PNG's): a number of 32 bits.
+pub fn crc32(bytes: &[u8]) -> int {
+    crc32_more(0, bytes)
+}
+
+/// The CRC-32 of a message that goes on with `bytes`, given the CRC-32 of what came before
+/// them (0 if nothing did): a message's, a piece at a time.
+pub fn crc32_more(crc: int, bytes: &[u8]) -> int
+    requires crc >= 0 && crc <= 4294967295
+{
+    let mut c = crc ^ 4294967295;
     for b in bytes {
-        crc = table[(crc ^ byte(*b)) & 255] ^ (crc >> 8);
+        c = CRC_TABLE[(c ^ byte(*b)) & 255] ^ (c >> 8);
     }
-    crc ^ 4294967295
+    c ^ 4294967295
 }
 
 /// The Adler-32 of `bytes` (zlib's): a number of 32 bits.
 pub fn adler32(bytes: &[u8]) -> int {
-    let mut a = 1;
-    let mut b = 0;
-    for x in bytes {
-        a = (a + byte(*x)) % 65521;
-        b = (b + a) % 65521;
+    adler32_more(1, bytes)
+}
+
+/// The Adler-32 of a message that goes on with `bytes`, given the Adler-32 of what came before
+/// them (1 if nothing did).
+pub fn adler32_more(sum: int, bytes: &[u8]) -> int
+    requires sum >= 0 && sum <= 4294967295
+{
+    let mut a = sum & 65535;
+    let mut b = sum >> 16;
+    let mut at = 0;
+    // The remainders are taken once for many bytes: the sums of that many stay small.
+    while at < bytes.len() {
+        let to = if bytes.len() - at > 4096 { at + 4096 } else { bytes.len() };
+        for i in at..to {
+            a += byte(bytes[i]);
+            b += a;
+        }
+        a = a % 65521;
+        b = b % 65521;
+        at = to;
     }
     b * 65536 + a
+}
+
+/// Whether `name`, a path an archive gives an entry, stays within the directory the archive is
+/// unpacked in: it is not empty, has no zero byte, does not start at a root (`/`, `\`, a
+/// drive's `C:`), and none of its parts is `..`. `tar` and `zip` give an entry's name as the
+/// archive has it: check it with this before making a file of it.
+pub fn safe_path(name: &str) -> bool {
+    let b = name.as_bytes();
+    if b.is_empty() || b[0] == 47 || b[0] == 92 || (b.len() >= 2 && b[1] == 58) {
+        return false;
+    }
+    // Each part, between slashes of either kind.
+    let mut start = 0;
+    for i in 0..b.len() + 1 {
+        if i == b.len() || b[i] == 47 || b[i] == 92 {
+            if i - start == 2 && b[start] == 46 && b[start + 1] == 46 {
+                return false;
+            }
+            start = i + 1;
+        } else if b[i] == 0 {
+            return false;
+        }
+    }
+    true
 }

@@ -6,13 +6,17 @@ use mod::{CompressError, Level, byte, crc32, deflate};
 
 /// `bytes` as a gzip file of one member, with no name and no time.
 pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
-    // The magic number, DEFLATE, no flags, no time, no extra flags, an OS not said.
-    let mut out: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
-    for b in deflate(bytes, level) {
-        out.push(b);
-    }
+    let mut out = start();
+    out.extend_from_slice(deflate(bytes, level).as_slice());
     four(&mut out, crc32(bytes));
     four(&mut out, bytes.len() % 4294967296);
+    out
+}
+
+/// A member's header, with no name and no time.
+pub(mod) fn start() -> Vec<u8> {
+    // The magic number, DEFLATE, no flags, no time, no extra flags, an OS not said.
+    let out: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
     out
 }
 
@@ -45,9 +49,7 @@ fn members(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) 
         if read_four(bytes, r.at) != crc32(member.as_slice()) || read_four(bytes, r.at + 4) != member.len() % 4294967296 {
             fail(CompressError::Checksum);
         }
-        for b in member {
-            out.push(b);
-        }
+        out.extend_from_slice(member.as_slice());
         at = r.at + 8;
         if at == bytes.len() {
             return out;
@@ -57,7 +59,7 @@ fn members(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) 
 
 /// Where the DEFLATE stream of the member at `at` begins: after its header, with what the
 /// header's flags say follows it.
-fn header(bytes: &[u8], at: int) -> int with fail(CompressError) {
+pub(mod) fn header(bytes: &[u8], at: int) -> int with fail(CompressError) {
     if at + 10 > bytes.len() {
         fail(CompressError::Truncated);
     }
@@ -99,14 +101,14 @@ fn header(bytes: &[u8], at: int) -> int with fail(CompressError) {
 }
 
 /// Appends the 32 bits of `v`, lowest byte first.
-fn four(out: &mut Vec<u8>, v: int) {
+pub(mod) fn four(out: &mut Vec<u8>, v: int) {
     for k in 0..4 {
         out.push(((v >> (8 * k)) & 255).truncate::<u8>());
     }
 }
 
 /// The 32 bits at `at`, lowest byte first.
-fn read_four(bytes: &[u8], at: int) -> int
+pub(mod) fn read_four(bytes: &[u8], at: int) -> int
     requires at + 4 <= bytes.len()
 {
     byte(bytes[at]) | (byte(bytes[at + 1]) << 8) | (byte(bytes[at + 2]) << 16) | (byte(bytes[at + 3]) << 24)

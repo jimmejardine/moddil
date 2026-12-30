@@ -1,0 +1,349 @@
+//! `compress::zstd`, against frames the reference implementation made (libzstd, through
+//! Python's `compression.zstd`) and read: each test says which.
+
+use compress::zstd;
+use compress::{CompressError, Level};
+
+const SMALL: &str = "hello hello hello hello";
+
+const TEXT: &str = "It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness, it was the spring of hope, it was the winter of despair.";
+
+/// Frames libzstd made, each with its content checksum but the last. `SMALL` at level 3: a
+/// block of literals as they are and one sequence in the format's own codes.
+const SMALL_3: &str = "28b52ffd24176500003068656c6c6f200100994b11175eae0d";
+
+/// `TEXT` at level 19: literals in a Huffman code, its weights in an FSE code.
+const TEXT_19: &str = "28b52ffd641e00c50300d2471611b03dbca7d9c07d4c1a7852fe6a02323a11217681cf28b27ccdd0d7265ff53ac267b108b954934dbecfbff057d96d228ee775e26e6c36f9aee3909fdffa6eeec939faa69b7c5995e8b4173cbb969b7ce5b3595e72bfd095230a002ed0d42fab3dcc845b57a28ef9a752b9923b97fe3ec1b8e1390618519636";
+
+/// `noise(100)`: a block of the bytes as they are.
+const NOISE_3: &str = "28b52ffd2464210300dc0465aa1fad1d5adae5ac1b1e5f1370796cfd10ff19af601d04acb41d022b4678733af2df5faeb70859d1ee3910cb4895b5cc892911ff06b6622edf3cf935fd4b9428ca097c44b3025e965fb3ea6dacd42d816e69afe0e6874c9c04e7d2365d2c60c9ea5ea579d1";
+
+/// No bytes.
+const EMPTY_3: &str = "28b52ffd240001000099e9d851";
+
+/// 140000 zero bytes at level 1: two blocks, the second of one byte repeated.
+const ZEROS_1: &str = "28b52ffda4e02202005400001000000100fbff39c00203170100ba672311";
+
+/// `skew(1500)` at level 19, a block made of each 500 bytes: a frame that says its window and
+/// not its size, literals in four streams, in a Huffman code and then in the code of the block
+/// before, blocks with no sequences, and a last block of nothing.
+const SKEW_19: &str = "28b52ffd046884040096de2108d0a5033b0140918f20001e001e0051d5cbdf5b934f0ec54c0ae3a99605e2b0722dd600d836332198344459097402e913201fa9c664412c95c2e655fa8ba6bd784797b099ba4dcb832a6b8c2d67cc6e1d91843edeb14bd757330db7b6288a30f5097e4d52c65a200a153ceb7943afcd79664eedd3845a33a5aa158c43e8e03584a3ef3812c03901008832ca140c0400475f1f1d0020001e0015b6d8df31270161c3cddef92196375cb0144887de767d81e2b03dbe01a524b3eced9dac4b6e1a335291333b4aaea4ef2c331b3a96d2b64009a93044068354cc4fa5cbd269ccda88d8deae73e79c1f8460ea272f36d07d1a5c1110ad5fb3859d38f8f3929f125c28fbe7521dac31b3700e2190f103f74f00240400471f201f001e001e001b512e0216936b4cbfceac7d210ee8ede3c29a8e3ae2b340f52836c62f660359b728e17266018a5135803f20809b5b7980a2f75d89f3b85a77fb33370877605028886011356596e152867fe9bb99fe8e92ec1d27752d0e9ef5d405fb2d15b26009ec91aa5f557c1a4ae05b31caa92b0b1a1f35057701b93c7e0100010000e5429bbb";
+
+/// `low(1500)` at level 9, a block made of each 300 bytes: a Huffman code whose weights are
+/// sent as they are, used again after a block that has none, and sequences in codes the block
+/// sends and in the codes of the block before.
+const LOW_9: &str = "28b52ffd04604c0300e2ca0c8322212684286d7b482d6aaa4bb09f06b9ae2e6c01a369d4432654afcab4af223aa15acdf3a04a7a69220d8917d35b81a71feb172830028404a90f10a23d4d08e2c698278928c4cf204ea1e03b62a53e3123ed4251f8e87445c553ff20fb923d805150947263840400e403000200010004000202030300010002000302000004040004010200010202000100010402000102040201020100040103040100040000010004000403020227a8208f8b853910148398f7107ab78b016fb004d226eabafece7bf00aa8f6794f8965392b8c69bb14e4b5d8bcead6fd40fa4c0d728b018abc69a8003e67ed222410044ffa3eb94db32ec93d259c9f9a540300430405e51caa3a55d6011c8f09c4fd71f03371b9e0f40a26a8106d48c30120026204832c3e109246dd0ec505621a77711b6c8a13347afa97988d95490134f1cbb62e444f6f38cb9e321e3426f90fb181998fb88328b02d954984e4fbcba6eaaef6d85ab9ea3147bc330a6c040074030402010401020203040101030003010103010300000300020001000403030402020000030201030104000201010001000002000100000427e83082431c231f10108f908e010000e7533ed1c48ca209d68318468ef5c2f1fabc0bd151f805b926b867a3441567c44263aae1464ee22507d454d0249fc1ca60444dfbdef70bb0b8b919e9978aa4ae8d01c5135c03004304055995b996553f210d7269029380f695ced743620225ac10ab38ed062042a21419d303a317a66a23f6fa45daabe89b53c29153a85e8900c1b1cece01993ea095a78845aa62f04bec7925940892c238c6626217479fca2d74d5015e74cc4645dc0c2ce62c227f4a8b6c010000a45842ce";
+
+/// `words(1500)` at level 19, a block made of each 500 bytes: sequences in codes the block
+/// sends, in a code of one symbol, and in the code of the block before.
+const WORDS_PARTS: &str = "28b52ffd04684c040042030b10c0eb80e92d69ac4348b8f9ff5dd73c01242482ba183a23b0d7c1581d27df9e8a86fc815d29cc58bdd35d062da891671757cb013044a098421f1140080191484047540d7b070121e5be8230203ca4dbbb4778077c34f07d494fd3c59d701894318874565e5339d906ca6f26e1b4ed753e2d9e47888c3e515d1ecde513d71ae77f81a1441434740200002460002042a490d91d898db56b251c7350ae8ccbd8c920c5e7cb42a330797a6573888c9f0e605ecf70a56ab80342cafffde43e7999059a93d73d7e3c992c2bf75e8d50dcb985ce1e294d0a642c340200187461622070003623962ab643ccb928ac909bebf1f1b1e8f1ebb04c5118bde4f259499801735f66305f54b851ab4b7a6b43cec541441ea47ab823742ad7de76cbe8d27dcd5e010000226e8d1d";
+
+/// `words(2000)` 66 times over, at level 19: two blocks, the second one repeat of the first.
+const WORDS_19: &str = "28b52ffda4a0030200f4090042030b10c0eb80e92d69ac4348b8f9ff5dd73c01242482ba183a23b0d7c1581d27df9e8a86fc815d29cc58bdd35d06808ea8d1b74acb1c2044601432330f12801040101a8480c180b4800b8cc0480b4b5467d8ff0e2df8d3a7655c4f7cdd5908995c4d7e59b080ecbf5f26bb70efe8ad2be4abe010bcfd3f829c0c7757bb9da1ce685092fd64412ef83663d2846d86a5b2c5186814055b8efdd88bf61b9614357ab9692ca97d00bbc8208d3a7a94b01cd662d93dc43c681e8f60560162612479bbe704b3be4aef1ce14a9909922eefe5d09b59fbddcac8cf0ab0a8c5b56b7fc04c79f42fd70b0b0cf2f0b81e5754697c8d28b0dbcc5697c676b8fc2f85d000f50374b29b0569501f6ce6cd2566a22e78e2985e91c3c3c762d66e49a01d108e5b4e80d1469e6ae3fc365e4bd01cab498ad38187c8ca98f90501f54a9b42054d00000001009da7f72b0d049a19fb56";
+
+/// `SMALL` at level 1, with no checksum.
+const NO_SUM: &str = "28b52ffd20176500003068656c6c6f200100994b11";
+
+/// A skippable frame of seven bytes.
+const SKIP: &str = "532a4d180700000069676e6f726564";
+
+/// The bytes `hex` writes, two digits each.
+fn bytes_of(hex: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut high = -1;
+    for b in hex.as_bytes() {
+        let c = b.saturate::<int>();
+        let digit = if c >= 97 { c - 87 } else { c - 48 };
+        if high < 0 {
+            high = digit;
+        } else {
+            out.push((high * 16 + digit).truncate::<u8>());
+            high = -1;
+        }
+    }
+    out
+}
+
+/// `bytes` as hex.
+fn hex_of(bytes: &[u8]) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    for b in bytes {
+        let v = b.saturate::<int>();
+        out.push(digits[v / 16]);
+        out.push(digits[v % 16]);
+    }
+    String::from_utf8(out) ?! "hex digits are text"
+}
+
+/// The numbers of a generator, `n` of them, each of 15 bits.
+fn numbers(n: int) -> Vec<int> {
+    let mut out: Vec<int> = Vec::with_capacity(n);
+    let mut x = 12345;
+    for _ in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        out.push(x >> 16);
+    }
+    out
+}
+
+/// `n` bytes with no pattern a repeat finds.
+fn noise(n: int) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    for v in numbers(n) {
+        out.push((v & 255).truncate::<u8>());
+    }
+    out
+}
+
+/// `n` bytes that repeat every 251, but for a step every 40000.
+fn rep(n: int) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(((i % 251 + i / 40000) & 255).truncate::<u8>());
+    }
+    out
+}
+
+/// `n` bytes of eight words in no order.
+fn words(n: int) -> Vec<u8> {
+    let list = ["frame", "block", "literal", "sequence", "offset", "window", "table", "state"];
+    let mut out: Vec<u8> = Vec::with_capacity(n + 9);
+    for v in numbers(n) {
+        if out.len() >= n {
+            break;
+        }
+        out.extend_from_slice(list[v % 8].as_bytes());
+        out.push(32);
+    }
+    out.truncate(n);
+    out
+}
+
+/// `n` bytes, each one of `of`'s sixteen, in no order: some far more often than others.
+fn drawn(n: int, of: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    for v in numbers(n) {
+        out.push(of[v % 16]);
+    }
+    out
+}
+
+fn skew(n: int) -> Vec<u8> {
+    drawn(n, "aaaaaaaabbbbccd\n".as_bytes())
+}
+
+fn low(n: int) -> Vec<u8> {
+    let of: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 4];
+    drawn(n, of.as_slice())
+}
+
+/// `part`, `times` times over.
+fn times(part: &[u8], times: int) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(part.len() * times);
+    for _ in 0..times {
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+/// Whether the frames `hex` writes hold `bytes`.
+fn holds(hex: &str, bytes: &[u8]) -> bool with fail(CompressError) {
+    zstd::decompress(bytes_of(hex).as_slice())?.as_slice() == bytes
+}
+
+test "the checksum is XXH64" {
+    // The hash of no bytes, as its specification gives it; of longer messages, the reference
+    // frames' checksums are its low 32 bits, which reading them checks.
+    zstd::xxh64("".as_bytes())  // => 17241709254077376921
+}
+
+test "decompress reads the blocks libzstd writes" {
+    (holds(SMALL_3, SMALL.as_bytes())?, holds(TEXT_19, TEXT.as_bytes())?, holds(NO_SUM, SMALL.as_bytes())?)  // => (true, true, true)
+    ;
+    (holds(NOISE_3, noise(100).as_slice())?, holds(EMPTY_3, "".as_bytes())?, holds(ZEROS_1, Vec::filled(0, 140000).as_slice())?)  // => (true, true, true)
+}
+
+test "decompress reads frames of several blocks, and the codes one block leaves the next" {
+    (holds(SKEW_19, skew(1500).as_slice())?, holds(LOW_9, low(1500).as_slice())?, holds(WORDS_PARTS, words(1500).as_slice())?)  // => (true, true, true)
+    ;
+    holds(WORDS_19, times(words(2000).as_slice(), 66).as_slice())?  // => true
+}
+
+test "frames one after another are their bytes together, and a skippable frame is none" {
+    let all = fmt"{SKIP}{SMALL_3}{SKIP}{EMPTY_3}{TEXT_19}{SKIP}";
+    let both = fmt"{SMALL}{TEXT}";
+    holds(all.as_str(), both.as_bytes())?  // => true
+    ;
+    holds(SKIP, "".as_bytes())?  // => true
+}
+
+test "what compress writes, decompress reads, at each level" {
+    let mut seen = String::new();
+    for level in [Level::Stored, Level::Fast, Level::Best] {
+        let packed = zstd::compress(TEXT.as_bytes(), level);
+        let back = zstd::decompress(packed.as_slice())?;
+        seen.push_str(fmt"{packed.len()}:{back.as_slice() == TEXT.as_bytes()} ".as_str());
+    }
+    // libzstd's level 19 makes 134 bytes of this message.
+    seen  // => "300:true 139:true 139:true "
+}
+
+test "compress writes what libzstd reads" {
+    // Each read back by libzstd (`compression.zstd.decompress`) as the message, when it was
+    // noted, as each level's frames of the other tests' messages were, and of files of
+    // several megabytes.
+    hex_of(zstd::compress(SMALL.as_bytes(), Level::Fast).as_slice())  // => "28b52ffd24176500003068656c6c6f200100994b11175eae0d"
+    ;
+    hex_of(zstd::compress(SMALL.as_bytes(), Level::Stored).as_slice())  // => "28b52ffd2417b9000068656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f175eae0d"
+    ;
+    hex_of(zstd::compress("".as_bytes(), Level::Best).as_slice())  // => "28b52ffd240001000099e9d851"
+    ;
+    hex_of(zstd::compress(TEXT.as_bytes(), Level::Best).as_slice())  // => "28b52ffd641e00ed0300d246151841d3ea01b34525468aba286a50ac490af37cc71cc73cb624813c51ea92debb15a2734fa585248245e7844325d6639f8ce224eec64f1e1081caea43fa84680a2cfae54312d70da02ebe66d0563d98d19a92653b080e003e81563f2142d9b28799bca58b628b7bf89f5a880a3457327aa9f064874f306e788e0118519636"
+    ;
+    // A Huffman code whose weights are sent as they are, and a block of one byte repeated.
+    hex_of(zstd::compress(low(120).as_slice(), Level::Best).as_slice())  // => "28b52ffd2478b50100b203058322219a8b4eab1d5449a421f1627a2bf0f4631d0e0810b00f2f4033d8cf083985e16442c940c0326bacd8533785036e6d370680075e61"
+    ;
+    hex_of(zstd::compress(Vec::filled(7, 1000).as_slice(), Level::Fast).as_slice())  // => "28b52ffd64e802431f0007e9b9e835"
+}
+
+test "messages of each kind, at each level" {
+    let mut messages: Vec<Vec<u8>> = Vec::new();
+    messages.push(Vec::new());
+    messages.push([120]);
+    messages.push(noise(3000));
+    messages.push(words(3000));
+    messages.push(skew(3000));
+    messages.push(low(700));
+    messages.push(rep(20000));
+    let mut seen = String::new();
+    for level in [Level::Stored, Level::Fast, Level::Best] {
+        for m in &messages {
+            let packed = zstd::compress(m.as_slice(), level);
+            let same = zstd::decompress(packed.as_slice())? == *m;
+            seen.push_str(fmt"{packed.len()}{if same { "" } else { "!" }} ".as_str());
+        }
+        seen.push_str("/ ");
+    }
+    // What does not compress is stored: 14 bytes more than the message. libzstd's level 3
+    // makes 539, 1025, 261 and 275 bytes of the last four, and its level 19 429, 744, 196 and
+    // 275.
+    seen  // => "13 14 3014 3014 3014 714 20014 / 13 14 3014 490 996 260 275 / 13 14 3014 456 976 257 275 / "
+}
+
+test "a long message: two blocks, and repeats from the block before" {
+    // Words, then noise, then the words again: 132000 bytes.
+    let mut long = times(words(2000).as_slice(), 60);
+    long.extend_from_slice(noise(6000).as_slice());
+    long.extend_from_slice(times(words(2000).as_slice(), 3).as_slice());
+    let stored = zstd::compress(long.as_slice(), Level::Stored);
+    let best = zstd::compress(long.as_slice(), Level::Best);
+    (zstd::decompress(stored.as_slice())? == long, zstd::decompress(best.as_slice())? == long)  // => (true, true)
+    ;
+    // libzstd's level 3 makes 6459 bytes of it, and its level 19 6364.
+    (stored.len(), best.len())  // => (132020, 6385)
+}
+
+/// What reading failed with, as text.
+fn refused(r: Result<Vec<u8>, CompressError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+/// What reading the frame `hex` writes fails with, its byte `at` made `b`.
+fn changed(hex: &str, at: int, b: u8) -> String {
+    let mut bytes = bytes_of(hex);
+    bytes[at] = b;
+    refused(try { zstd::decompress(bytes.as_slice())? })
+}
+
+test "a frame that ends early, or is none, is refused" {
+    let text = bytes_of(TEXT_19);
+    let mut seen = String::new();
+    // Cut at every length: in the header, in a block, in the checksum.
+    for n in 0..text.len() {
+        let r: Result<Vec<u8>, CompressError> = try { zstd::decompress(&text.as_slice()[0..n])? };
+        match r {
+            Err(CompressError::Truncated) => {}
+            _                             => seen.push_str(fmt"{n} ".as_str()),
+        }
+    }
+    seen  // => ""
+    ;
+    refused(try { zstd::decompress("".as_bytes())? })  // => "the compressed stream ends early"
+    ;
+    refused(try { zstd::decompress(TEXT.as_bytes())? })  // => "not a compressed stream: no zstd frame"
+    ;
+    // Bytes after a frame are to be one.
+    refused(try { zstd::decompress(bytes_of(fmt"{SMALL_3}00000000".as_str()).as_slice())? })  // => "not a compressed stream: no zstd frame"
+}
+
+test "a frame's header and checksum are checked" {
+    let n = bytes_of(TEXT_19).len();
+    changed(TEXT_19, n - 1, 0)  // => "the bytes are not what the checksum was made of"
+    ;
+    // A literal changed: the bytes are others.
+    changed(NOISE_3, 50, 0)  // => "the bytes are not what the checksum was made of"
+    ;
+    // A dictionary's number, a reserved bit, and a size that is not the content's.
+    refused(try { zstd::decompress(bytes_of("28b52ffd210700010000").as_slice())? })  // => "not a compressed stream: a frame that needs a dictionary"
+    ;
+    changed(SMALL_3, 4, 44)  // => "not a compressed stream: a frame header with a reserved bit set"
+    ;
+    changed(NO_SUM, 5, 24)  // => "not a compressed stream: a frame that does not hold as many bytes as its header says"
+    ;
+    changed(NO_SUM, 5, 22)  // => "not a compressed stream: a block of more bytes than a block may hold"
+}
+
+test "a block that is not one is refused" {
+    // A block of no kind, and one longer than a block may be.
+    refused(try { zstd::decompress(bytes_of("28b52ffd0050070000").as_slice())? })  // => "not a compressed stream: a block of no kind"
+    ;
+    refused(try { zstd::decompress(bytes_of("28b52ffd00500000207800").as_slice())? })  // => "not a compressed stream: a block of more bytes than a block may hold"
+    ;
+    // A repeat of bytes before the first: one sequence, of no literals, three bytes from 1 back.
+    refused(try { zstd::decompress(bytes_of("28b52ffd0050350000000100000e08").as_slice())? })  // => "not a compressed stream: a repeat of bytes before the first"
+    ;
+    // Every byte of a frame changed, to each of two values, and the first bytes of three more,
+    // where their blocks' codes are: refused, or read as the same bytes where the change is of
+    // a bit that says nothing.
+    let mut wrong = 0;
+    for hex in [TEXT_19, SKEW_19, LOW_9, WORDS_PARTS] {
+        let frame = bytes_of(hex);
+        let held = zstd::decompress(frame.as_slice())?;
+        let whole = frame.len() < 200;
+        for at in 0.. (if whole { frame.len() } else { 48 }) {
+            for b in [0, 255] {
+                let mut bytes = frame.clone();
+                bytes[at] = if whole { b } else { bytes[at] ^ 85 };
+                let r: Result<Vec<u8>, CompressError> = try { zstd::decompress_within(bytes.as_slice(), 100000)? };
+                match r {
+                    Ok(read) if read != held => wrong += 1,
+                    _                        => {}
+                }
+                if !whole {
+                    break;
+                }
+            }
+        }
+    }
+    wrong  // => 0
+}
+
+test "a frame of more bytes than allowed is refused" {
+    let zeros = bytes_of(ZEROS_1);
+    refused(try { zstd::decompress_within(zeros.as_slice(), 139999)? })  // => "the stream gives more bytes than allowed"
+    ;
+    refused(try { zstd::decompress_within(zeros.as_slice(), 140000)? })  // => "read"
+    ;
+    // A frame that does not say its size is refused where its blocks pass what is allowed.
+    refused(try { zstd::decompress_within(bytes_of(SKEW_19).as_slice(), 1499)? })  // => "the stream gives more bytes than allowed"
+    ;
+    // The allowance is of all the frames together.
+    let two = fmt"{SMALL_3}{SMALL_3}";
+    refused(try { zstd::decompress_within(bytes_of(two.as_str()).as_slice(), 45)? })  // => "the stream gives more bytes than allowed"
+    ;
+    refused(try { zstd::decompress_within(bytes_of(two.as_str()).as_slice(), 46)? })  // => "read"
+}

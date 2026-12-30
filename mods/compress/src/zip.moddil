@@ -1,0 +1,352 @@
+//! zip archives: files, each stored or DEFLATE's, and after them a directory of them all.
+//! `entries` reads an archive's directory and `data` one entry's bytes, their CRC-32 checked;
+//! a `Writer` makes an archive. The archive is held in memory.
+//!
+//! What is read: stored and deflated entries, entries whose sizes follow their data (a data
+//! descriptor), and the zip64 records of an archive with sizes or offsets of 4 GiB or more,
+//! or more than 65,535 entries. An encrypted entry is listed and its bytes refused, as are
+//! those of an entry compressed another way, and an archive in several parts. What is written
+//! has none of zip64, so is under those sizes.
+//!
+//! An entry's name is given as the archive has it, and an archive may name any path: check it
+//! with `Entry::is_safe` (`safe_path`) before making a file of it.
+
+use mod::flate::inflate_within;
+use mod::{CompressError, Level, byte, crc32, deflate, safe_path};
+
+/// What marks a file's header, the directory's entry for it, and the directory's end; and
+/// zip64's end and what says where that is.
+const LOCAL: int = 0x04034b50;
+
+const CENTRAL: int = 0x02014b50;
+
+const END: int = 0x06054b50;
+
+const END64: int = 0x06064b50;
+
+const LOCATOR64: int = 0x07064b50;
+
+/// A size or an offset that is said in a zip64 record instead.
+const ELSEWHERE: int = 0xffffffff;
+
+/// An entry of an archive, as its directory describes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Its path, `/` between the parts, as the archive has it: not checked (`is_safe`). A
+    /// directory's ends with a `/`.
+    pub name: String,
+    /// How many bytes it holds, and how many they are compressed to.
+    pub size: int,
+    pub packed: int,
+    /// The CRC-32 of its bytes.
+    pub crc: int,
+    /// Whether its bytes are encrypted: `data` refuses them.
+    pub encrypted: bool,
+    /// How its bytes are compressed: 0 as they are, 8 DEFLATE.
+    method: int,
+    /// Where its header is in the archive.
+    offset: int,
+}
+
+impl Entry {
+    /// Whether it is a directory: its name ends with a `/`.
+    pub fn is_dir(&self) -> bool {
+        self.name.as_str().ends_with("/")
+    }
+
+    /// Whether its name stays within the directory the archive is unpacked in (`safe_path`).
+    pub fn is_safe(&self) -> bool {
+        safe_path(self.name.as_str())
+    }
+}
+
+/// The 16 bits at `at`, lowest byte first.
+fn two(bytes: &[u8], at: int) -> int
+    requires at + 2 <= bytes.len()
+{
+    byte(bytes[at]) | (byte(bytes[at + 1]) << 8)
+}
+
+/// The 32 bits at `at`.
+fn four(bytes: &[u8], at: int) -> int
+    requires at + 4 <= bytes.len()
+{
+    two(bytes, at) | (two(bytes, at + 2) << 16)
+}
+
+/// The 64 bits at `at`, of zip64: a number an `int` cannot hold is no size or offset.
+fn eight(bytes: &[u8], at: int) -> int with fail(CompressError)
+    requires at + 8 <= bytes.len()
+{
+    if byte(bytes[at + 7]) >= 128 {
+        fail(CompressError::Invalid("a zip64 number is too large".to_string()));
+    }
+    four(bytes, at) | (four(bytes, at + 4) << 32)
+}
+
+/// The entries of the archive `bytes`, in its directory's order. Fails if `bytes` are not a
+/// zip archive, or its directory is not all there or not one, or a name in it is not UTF-8.
+pub fn entries(bytes: &[u8]) -> Vec<Entry> with fail(CompressError) {
+    let n = bytes.len();
+    // The directory's end is the archive's last record: 22 bytes, then a comment of fewer
+    // than 65,536.
+    let mut end = n - 22;
+    let least = if n > 22 + 65535 { n - 22 - 65535 } else { 0 };
+    loop {
+        if end < least {
+            fail(CompressError::Invalid("no zip directory".to_string()));
+        }
+        if four(bytes, end) == END && end + 22 + two(bytes, end + 20) <= n {
+            break;
+        }
+        end -= 1;
+    }
+    // The numbers of the part this is and of the one the directory starts in: both 0, of an
+    // archive in one part.
+    let mut parts = two(bytes, end + 4) + two(bytes, end + 6);
+    let mut count = two(bytes, end + 10);
+    let mut size = four(bytes, end + 12);
+    let mut at = four(bytes, end + 16);
+    // zip64's end, which a record just before the end says the place of.
+    if (count == 0xffff || size == ELSEWHERE || at == ELSEWHERE) && end >= 20 && four(bytes, end - 20) == LOCATOR64 {
+        let end64 = eight(bytes, end - 12)?;
+        if end64 > n - 56 || four(bytes, end64) != END64 {
+            fail(CompressError::Invalid("no zip64 directory".to_string()));
+        }
+        parts = four(bytes, end64 + 16) + four(bytes, end64 + 20);
+        count = eight(bytes, end64 + 32)?;
+        size = eight(bytes, end64 + 40)?;
+        at = eight(bytes, end64 + 48)?;
+    }
+    if parts != 0 {
+        fail(CompressError::Invalid("a zip archive in several parts".to_string()));
+    }
+    // Each entry takes 46 bytes of the directory at least: no more are made than fit.
+    if at > n || size > n - at {
+        fail(CompressError::Truncated);
+    }
+    if count > size / 46 {
+        fail(CompressError::Invalid("a zip directory with more entries than fit it".to_string()));
+    }
+    let stop = at + size;
+    let mut found: Vec<Entry> = Vec::with_capacity(count);
+    for _ in 0..count {
+        if at + 46 > stop {
+            fail(CompressError::Truncated);
+        }
+        if four(bytes, at) != CENTRAL {
+            fail(CompressError::Invalid("a zip directory entry that is not one".to_string()));
+        }
+        let flags = two(bytes, at + 8);
+        let name_len = two(bytes, at + 28);
+        let extra_len = two(bytes, at + 30);
+        let after = at + 46 + name_len + extra_len + two(bytes, at + 32);
+        if after > stop {
+            fail(CompressError::Truncated);
+        }
+        let mut e = Entry { name: try { String::from_utf8(Vec::from_slice(&bytes[at + 46..at + 46 + name_len]))? } catch {
+            _ => fail(CompressError::Invalid("a zip entry's name is not UTF-8".to_string())),
+        }, size: four(bytes, at + 24), packed: four(bytes, at + 20), crc: four(bytes, at + 16), encrypted: flags & 1 != 0, method: two(bytes, at + 10), offset: four(bytes, at + 42) };
+        // The extra fields, each an id and a length: zip64's has, in this order, each of the
+        // size, the packed size and the offset that is said to be elsewhere.
+        let mut x = at + 46 + name_len;
+        let extra_end = x + extra_len;
+        while x + 4 <= extra_end {
+            let id = two(bytes, x);
+            let field_end = x + 4 + two(bytes, x + 2);
+            if field_end > extra_end {
+                break;
+            }
+            if id == 1 {
+                let mut v = x + 4;
+                if e.size == ELSEWHERE && v + 8 <= field_end {
+                    e.size = eight(bytes, v)?;
+                    v += 8;
+                }
+                if e.packed == ELSEWHERE && v + 8 <= field_end {
+                    e.packed = eight(bytes, v)?;
+                    v += 8;
+                }
+                if e.offset == ELSEWHERE && v + 8 <= field_end {
+                    e.offset = eight(bytes, v)?;
+                }
+            }
+            x = field_end;
+        }
+        found.push(e);
+        at = after;
+    }
+    found
+}
+
+/// The bytes of `entry`, one of `entries(bytes)`. Fails with `TooLarge` if it holds more
+/// than `most`, before any is made; with `Checksum` if they are not the bytes its CRC-32 is
+/// of; with `Invalid` if they are not as many as its directory says, or it is encrypted or
+/// compressed in a way this does not read; and as `inflate` does.
+pub fn data(bytes: &[u8], entry: &Entry, most: int) -> Vec<u8> with fail(CompressError)
+    requires most >= 0
+{
+    if entry.encrypted {
+        fail(CompressError::Invalid("an encrypted zip entry".to_string()));
+    }
+    if entry.size > most {
+        fail(CompressError::TooLarge);
+    }
+    let n = bytes.len();
+    let at = entry.offset;
+    if at > n || n - at < 30 {
+        fail(CompressError::Truncated);
+    }
+    if four(bytes, at) != LOCAL {
+        fail(CompressError::Invalid("a zip entry with no header".to_string()));
+    }
+    // The header's own name and extra fields come before the bytes: they are of its own
+    // lengths, not the directory's.
+    let start = at + 30 + two(bytes, at + 26) + two(bytes, at + 28);
+    if start > n || entry.packed > n - start {
+        fail(CompressError::Truncated);
+    }
+    let packed = &bytes[start..start + entry.packed];
+    let other = "a zip entry of another size than its directory says";
+    let out = match entry.method {
+        0 => {
+            if entry.packed != entry.size {
+                fail(CompressError::Invalid(other.to_string()));
+            }
+            Vec::from_slice(packed)
+        }
+        8 => try { inflate_within(packed, entry.size)? } catch {
+            CompressError::TooLarge => fail(CompressError::Invalid(other.to_string())),
+            e                       => fail(e),
+        },
+        _ => fail(CompressError::Invalid("a zip entry compressed in a way this does not read".to_string())),
+    };
+    if out.len() != entry.size {
+        fail(CompressError::Invalid(other.to_string()));
+    }
+    if crc32(out.as_slice()) != entry.crc {
+        fail(CompressError::Checksum);
+    }
+    out
+}
+
+/// What a `Writer` keeps of an entry for the directory.
+pub struct Written {
+    name: String,
+    method: int,
+    crc: int,
+    size: int,
+    packed: int,
+    offset: int,
+    dir: bool,
+}
+
+/// The writing of an archive: entries are added, and `finish` gives the archive.
+pub struct Writer {
+    out: Vec<u8>,
+    written: Vec<Written>,
+}
+
+impl Writer {
+    pub fn new() -> Writer {
+        Writer { out: Vec::new(), written: Vec::new() }
+    }
+
+    /// Adds a file named `name` holding `bytes`: compressed as `level` says, or stored if
+    /// that is `Level::Stored` or no longer. Fails with `Invalid` if the name is longer than
+    /// 65,535 bytes, and with `TooLarge` if the file, or the archive with it, is one only
+    /// zip64 can hold.
+    pub fn add(&mut self, name: &str, bytes: &[u8], level: Level) with fail(CompressError) {
+        let deflated = if level == Level::Stored { Vec::new() } else { deflate(bytes, level) };
+        if level != Level::Stored && deflated.len() < bytes.len() {
+            self.entry(name, 8, crc32(bytes), bytes.len(), deflated.as_slice(), false)?;
+        } else {
+            self.entry(name, 0, crc32(bytes), bytes.len(), bytes, false)?;
+        }
+    }
+
+    /// Adds a directory named `name`, with a `/` after it if it has none. Fails as `add` does.
+    pub fn add_dir(&mut self, name: &str) with fail(CompressError) {
+        let mut full = name.to_string();
+        if !name.ends_with("/") {
+            full.push_str("/");
+        }
+        self.entry(full.as_str(), 0, 0, 0, "".as_bytes(), true)?;
+    }
+
+    /// Writes an entry's header and its bytes as they are to be in the archive.
+    fn entry(&mut self, name: &str, method: int, crc: int, size: int, packed: &[u8], dir: bool) with fail(CompressError) {
+        if name.len() > 65535 {
+            fail(CompressError::Invalid("a name too long for a zip entry".to_string()));
+        }
+        if size >= ELSEWHERE || self.out.len() + packed.len() >= ELSEWHERE - 30 - 65535 || self.written.len() >= 65534 {
+            fail(CompressError::TooLarge);
+        }
+        let offset = self.out.len();
+        put(&mut self.out, LOCAL, 4);
+        self.fields(name, method, crc, size, packed.len());
+        put(&mut self.out, name.len(), 2);
+        put(&mut self.out, 0, 2);
+        self.out.extend_from_slice(name.as_bytes());
+        self.out.extend_from_slice(packed);
+        self.written.push(Written { name: name.to_string(), method, crc, size, packed: packed.len(), offset, dir });
+    }
+
+    /// The fields a file's header and its directory entry both have: the version that reads
+    /// it, flags, how it is compressed, a time, its CRC-32 and its two sizes.
+    fn fields(&mut self, name: &str, method: int, crc: int, size: int, packed: int) {
+        put(&mut self.out, 20, 2);
+        // Bit 11: the name is UTF-8, said where it is not ASCII alone.
+        let mut plain = true;
+        for b in name.as_bytes() {
+            plain = plain && *b < 128;
+        }
+        put(&mut self.out, if plain { 0 } else { 0x800 }, 2);
+        put(&mut self.out, method, 2);
+        // No time is kept: the first the format can say, 1 January 1980.
+        put(&mut self.out, 0, 2);
+        put(&mut self.out, 33, 2);
+        put(&mut self.out, crc, 4);
+        put(&mut self.out, packed, 4);
+        put(&mut self.out, size, 4);
+    }
+
+    /// Ends the archive with its directory: the archive's bytes.
+    pub fn finish(self) -> Vec<u8> {
+        let mut w = self;
+        let start = w.out.len();
+        let written = replace(&mut w.written, Vec::new());
+        for e in &written {
+            put(&mut w.out, CENTRAL, 4);
+            // Made by version 2.0 of the format, on Unix: the mode below is its.
+            put(&mut w.out, 0x0314, 2);
+            w.fields(e.name.as_str(), e.method, e.crc, e.size, e.packed);
+            put(&mut w.out, e.name.len(), 2);
+            put(&mut w.out, 0, 2);
+            put(&mut w.out, 0, 2);
+            put(&mut w.out, 0, 2);
+            put(&mut w.out, 0, 2);
+            // A directory with mode 755, DOS's directory bit beside it, or a file with 644.
+            put(&mut w.out, if e.dir { (0o40755 << 16) | 16 } else { 0o100644 << 16 }, 4);
+            put(&mut w.out, e.offset, 4);
+            w.out.extend_from_slice(e.name.as_bytes());
+        }
+        let size = w.out.len() - start;
+        put(&mut w.out, END, 4);
+        put(&mut w.out, 0, 2);
+        put(&mut w.out, 0, 2);
+        put(&mut w.out, written.len(), 2);
+        put(&mut w.out, written.len(), 2);
+        put(&mut w.out, size, 4);
+        put(&mut w.out, start, 4);
+        put(&mut w.out, 0, 2);
+        w.out
+    }
+}
+
+/// Appends the low `n` bytes of `v`, lowest first.
+fn put(out: &mut Vec<u8>, v: int, n: int) {
+    for k in 0..n {
+        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
+    }
+}

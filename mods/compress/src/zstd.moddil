@@ -1,0 +1,1639 @@
+//! Zstandard (RFC 8878). `decompress` reads every frame the format has but one that needs a
+//! dictionary: each kind of block, of literals and of code for the sequences, the content
+//! checksum, several frames one after another, and skippable frames between them. `compress`
+//! writes one frame, with its content's size and checksum: repeats found in a window of up to
+//! 4 MiB, the literals in a Huffman code and the sequences in FSE codes where those pay.
+
+use mod::{CompressError, Level, byte};
+
+/// A frame's first four bytes, as a number written lowest byte first; and a skippable frame's,
+/// whose lowest four bits may be any.
+const MAGIC: int = 4247762216;
+
+const SKIPPABLE: int = 407710288;
+
+/// The most bytes a block holds, compressed or not.
+const BLOCK: int = 131072;
+
+/// The literal lengths a code starts at, and how many more bits say how far past it.
+const LL_BASE: [int; 36] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+
+const LL_EXTRA: [int; 36] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
+/// The same for a match length.
+const ML_BASE: [int; 53] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539];
+
+const ML_EXTRA: [int; 53] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
+/// The codes a block uses when it sends none: how many states of 64 each literal length's code
+/// has, and each match length's, and of 32 each offset's (-1: one state, the code's last).
+const LL_DEFAULT: [int; 36] = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
+
+const ML_DEFAULT: [int; 53] = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1];
+
+const OF_DEFAULT: [int; 29] = [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
+
+/// The primes of XXH64.
+const P1: u64 = 11400714785074694791;
+
+const P2: u64 = 14029467366897019727;
+
+const P3: u64 = 1609587929392839161;
+
+const P4: u64 = 9650029242287828579;
+
+const P5: u64 = 2870177450012600261;
+
+fn invalid(what: &str) -> CompressError {
+    CompressError::Invalid(what.to_string())
+}
+
+/// Which bit of `v` is its highest set one, the lowest being 0.
+fn high_bit(v: int) -> int
+    requires v > 0
+{
+    let mut n = 0;
+    while (v >> (n + 1)) > 0 {
+        n += 1;
+    }
+    n
+}
+
+/// The `n` bytes at `at` as a number, lowest first: 7 at most.
+fn number(bytes: &[u8], at: int, n: int) -> int
+    requires at + n <= bytes.len()
+{
+    let mut v = 0;
+    for k in 0..n {
+        v = v | (byte(bytes[at + k]) << (8 * k));
+    }
+    v
+}
+
+/// Fails if the message has not `n` bytes at `at`.
+fn need(bytes: &[u8], at: int, n: int) with fail(CompressError) {
+    if at + n > bytes.len() {
+        fail(CompressError::Truncated);
+    }
+}
+
+/// Fails if a block that ends at `end` has not `n` bytes at `at`.
+fn inside(at: int, n: int, end: int) with fail(CompressError) {
+    if at + n > end {
+        fail(invalid("a block that ends inside one of its parts"));
+    }
+}
+
+/// `x` with its bits moved `r` places up, the ones pushed out at the top back in at the bottom.
+fn rotate(x: u64, r: u64) -> u64 {
+    (x *% (1 << r)) | (x >> (64 - r))
+}
+
+fn round(acc: u64, input: u64) -> u64 {
+    rotate(acc +% (input *% P2), 31) *% P1
+}
+
+/// The four bytes at `at` as a number, lowest first.
+fn four(bytes: &[u8], at: int) -> int
+    requires at + 4 <= bytes.len()
+{
+    bytes[at].saturate::<int>() | (bytes[at + 1].saturate::<int>() << 8) | (bytes[at + 2].saturate::<int>() << 16) | (bytes[at + 3].saturate::<int>() << 24)
+}
+
+/// The eight bytes at `at` as a number, lowest first.
+fn eight(bytes: &[u8], at: int) -> u64 {
+    four(bytes, at).wrap::<u64>() | (four(bytes, at + 4).wrap::<u64>() << 32)
+}
+
+/// The XXH64 of `bytes`, with a seed of zero: the hash whose low 32 bits a frame's checksum is.
+pub fn xxh64(bytes: &[u8]) -> u64 {
+    let n = bytes.len();
+    let mut at = 0;
+    let mut h: u64 = P5;
+    if n >= 32 {
+        let mut a: u64 = P1 +% P2;
+        let mut b: u64 = P2;
+        let mut c: u64 = 0;
+        let mut d: u64 = c -% P1;
+        while at + 32 <= n {
+            a = round(a, eight(bytes, at));
+            b = round(b, eight(bytes, at + 8));
+            c = round(c, eight(bytes, at + 16));
+            d = round(d, eight(bytes, at + 24));
+            at += 32;
+        }
+        h = rotate(a, 1) +% rotate(b, 7) +% rotate(c, 12) +% rotate(d, 18);
+        h = ((h ^ round(0, a)) *% P1) +% P4;
+        h = ((h ^ round(0, b)) *% P1) +% P4;
+        h = ((h ^ round(0, c)) *% P1) +% P4;
+        h = ((h ^ round(0, d)) *% P1) +% P4;
+    }
+    h = h +% n.wrap::<u64>();
+    while at + 8 <= n {
+        h = (rotate(h ^ round(0, eight(bytes, at)), 27) *% P1) +% P4;
+        at += 8;
+    }
+    if at + 4 <= n {
+        h = (rotate(h ^ (four(bytes, at).wrap::<u64>() *% P1), 23) *% P2) +% P3;
+        at += 4;
+    }
+    while at < n {
+        h = rotate(h ^ (bytes[at].saturate::<u64>() *% P5), 11) *% P1;
+        at += 1;
+    }
+    h = (h ^ (h >> 33)) *% P2;
+    h = (h ^ (h >> 29)) *% P3;
+    h ^ (h >> 32)
+}
+
+/// A frame's checksum of `bytes`: a number of 32 bits.
+fn checksum(bytes: &[u8]) -> int {
+    (xxh64(bytes) & 4294967295).saturate::<int>()
+}
+
+/// The symbol of each state of an FSE code of `1 << log` states, of which symbol `s` has
+/// `counts[s]` (one, among the code's last, if -1): the counts are of that many states in all.
+fn spread(counts: &[int], log: int) -> Vec<int> {
+    let size = 1 << log;
+    let mut symbol: Vec<int> = Vec::filled(0, size);
+    let mut high = size - 1;
+    for s in 0..counts.len() {
+        if counts[s] == -1 {
+            symbol[high] = s;
+            high -= 1;
+        }
+    }
+    let step = (size >> 1) + (size >> 3) + 3;
+    let mut at = 0;
+    for s in 0..counts.len() {
+        let mut left = counts[s];
+        while left > 0 {
+            symbol[at] = s;
+            at = (at + step) & (size - 1);
+            while at > high {
+                at = (at + step) & (size - 1);
+            }
+            left -= 1;
+        }
+    }
+    symbol
+}
+
+/// An FSE code as its decoder wants it: each state's symbol, how many bits it reads, and the
+/// state they are added to for the next. A `log` below 0 is no code.
+#[derive(Clone)]
+struct Table {
+    log: int,
+    symbol: Vec<int>,
+    bits: Vec<int>,
+    base: Vec<int>,
+}
+
+impl Table {
+    fn none() -> Table {
+        Table { log: -1, symbol: Vec::new(), bits: Vec::new(), base: Vec::new() }
+    }
+
+    /// The code of one symbol, which reads no bits.
+    fn of_one(symbol: int) -> Table {
+        Table { log: 0, symbol: [symbol], bits: [0], base: [0] }
+    }
+
+    /// The code `spread` lays out.
+    fn new(counts: &[int], log: int) -> Table {
+        let symbol = spread(counts, log);
+        let size = 1 << log;
+        let mut next: Vec<int> = Vec::with_capacity(counts.len());
+        for c in counts {
+            next.push(if *c == -1 { 1 } else { *c });
+        }
+        let mut bits: Vec<int> = Vec::with_capacity(size);
+        let mut base: Vec<int> = Vec::with_capacity(size);
+        for i in 0..size {
+            let x = next[symbol[i]];
+            next[symbol[i]] += 1;
+            let n = log - high_bit(x);
+            bits.push(n);
+            base.push((x << n) - size);
+        }
+        Table { log, symbol, bits, base }
+    }
+}
+
+/// A reader of bits from `at` on, the lowest of each byte first.
+struct Forward {
+    at: int,
+    held: int,
+    count: int,
+}
+
+impl Forward {
+    /// The next `n` bits (16 at most), the first read lowest. Fails past `end`.
+    fn take(&mut self, bytes: &[u8], end: int, n: int) -> int with fail(CompressError) {
+        while self.count < n {
+            inside(self.at, 1, end)?;
+            self.held = self.held | (byte(bytes[self.at]) << self.count);
+            self.at += 1;
+            self.count += 8;
+        }
+        let v = self.held & ((1 << n) - 1);
+        self.held = self.held >> n;
+        self.count -= n;
+        v
+    }
+}
+
+/// The FSE code described from `at` on, and where its description ends: no later than `end`.
+/// Fails if it is finer than `most_log` or has more than `symbols` symbols.
+fn sent_table(bytes: &[u8], at: int, end: int, most_log: int, symbols: int) -> (Table, int) with fail(CompressError) {
+    let mut r = Forward { at, held: 0, count: 0 };
+    let log = r.take(bytes, end, 4)? + 5;
+    if log > most_log {
+        fail(invalid("an FSE code of more states than its kind may have"));
+    }
+    // How many states each symbol has, until every state has one: each count in as few bits as
+    // the states left allow, the low counts in a bit less.
+    let mut left = 1 << log;
+    let mut counts: Vec<int> = Vec::new();
+    while left > 0 {
+        if counts.len() >= symbols {
+            fail(invalid("an FSE code of more symbols than its kind has"));
+        }
+        let n = high_bit(left + 1) + 1;
+        let half = 1 << (n - 1);
+        let short = half * 2 - 1 - (left + 1);
+        let mut v = r.take(bytes, end, n - 1)?;
+        if v >= short && r.take(bytes, end, 1)? == 1 {
+            v += half - short;
+        }
+        let count = v - 1;
+        left -= if count < 0 { 1 } else { count };
+        counts.push(count);
+        // After a symbol with no state, how many more have none: in twos of bits, 3 saying
+        // that another two follow.
+        if count == 0 {
+            loop {
+                let repeat = r.take(bytes, end, 2)?;
+                for _ in 0..repeat {
+                    counts.push(0);
+                }
+                if repeat != 3 || counts.len() > symbols {
+                    break;
+                }
+            }
+        }
+    }
+    if counts.len() > symbols {
+        fail(invalid("an FSE code of more symbols than its kind has"));
+    }
+    (Table::new(counts.as_slice(), log), r.at)
+}
+
+/// A stream of bits read from its end: its last byte's highest set bit marks where it ends.
+struct Back {
+    start: int,
+    at: int,
+    held: int,
+    count: int,
+    /// Whether more bits were read than the stream has.
+    over: bool,
+}
+
+impl Back {
+    /// The reader of the stream `bytes[start..end]`. Fails if it has no end mark.
+    fn new(bytes: &[u8], start: int, end: int) -> Back with fail(CompressError) {
+        if end <= start || bytes[end - 1] == 0 {
+            fail(invalid("a bit stream with no mark at its end"));
+        }
+        let last = byte(bytes[end - 1]);
+        let count = high_bit(last);
+        Back { start, at: end - 1, held: last & ((1 << count) - 1), count, over: false }
+    }
+
+    /// The next `n` bits (32 at most), the first read highest, left to be read again: zeros
+    /// where the stream has no more.
+    fn peek(&mut self, bytes: &[u8], n: int) -> int {
+        while self.count < n && self.at > self.start {
+            self.at -= 1;
+            self.held = (self.held << 8) | byte(bytes[self.at]);
+            self.count += 8;
+        }
+        if self.count < n { self.held << (n - self.count) } else { self.held >> (self.count - n) }
+    }
+
+    /// Passes `n` bits that `peek` gave.
+    fn skip(&mut self, n: int) {
+        if n > self.count {
+            self.over = true;
+            self.count = 0;
+            self.held = 0;
+        } else {
+            self.count -= n;
+            self.held = self.held & ((1 << self.count) - 1);
+        }
+    }
+
+    fn take(&mut self, bytes: &[u8], n: int) -> int {
+        let v = self.peek(bytes, n);
+        self.skip(n);
+        v
+    }
+
+    /// Whether every bit was read, and none past them.
+    fn done(&self) -> bool {
+        self.at == self.start && self.count == 0 && !self.over
+    }
+}
+
+/// A Huffman code as its decoder wants it: for each `log` bits, the symbol whose code they
+/// begin with, and how many of them are its code. A `log` of 0 is no code.
+#[derive(Clone)]
+struct Huffman {
+    log: int,
+    symbol: Vec<u8>,
+    bits: Vec<int>,
+}
+
+impl Huffman {
+    fn none() -> Huffman {
+        Huffman { log: 0, symbol: Vec::new(), bits: Vec::new() }
+    }
+
+    /// The code whose symbol `i` has the weight `weights[i]`, and whose next symbol has the
+    /// weight that completes it. Fails if none does, or the code is longer than 11 bits.
+    fn new(weights: &[int]) -> Huffman with fail(CompressError) {
+        let mut sum = 0;
+        for w in weights {
+            if *w > 11 {
+                fail(invalid("a Huffman code longer than 11 bits"));
+            }
+            if *w > 0 {
+                sum += 1 << (*w - 1);
+            }
+        }
+        if sum == 0 {
+            fail(invalid("a Huffman code of one symbol"));
+        }
+        let log = high_bit(sum) + 1;
+        if log > 11 {
+            fail(invalid("a Huffman code longer than 11 bits"));
+        }
+        let left = (1 << log) - sum;
+        if left & (left - 1) != 0 {
+            fail(invalid("a Huffman code no last weight completes"));
+        }
+        let mut all: Vec<int> = Vec::from_slice(weights);
+        all.push(high_bit(left) + 1);
+        // The longest codes are the lowest numbers; of one length, in the symbols' order.
+        let mut symbol: Vec<u8> = Vec::with_capacity(1 << log);
+        let mut bits: Vec<int> = Vec::with_capacity(1 << log);
+        for w in 1..log + 1 {
+            for s in 0..all.len() {
+                if all[s] == w {
+                    for _ in 0..1 << (w - 1) {
+                        symbol.push(s.truncate::<u8>());
+                        bits.push(log + 1 - w);
+                    }
+                }
+            }
+        }
+        Huffman { log, symbol, bits }
+    }
+}
+
+/// The Huffman code described from `at` on, and where its description ends: no later than
+/// `end`.
+fn sent_huffman(bytes: &[u8], at: int, end: int) -> (Huffman, int) with fail(CompressError) {
+    inside(at, 1, end)?;
+    let head = byte(bytes[at]);
+    let mut weights: Vec<int> = Vec::new();
+    let mut next = at + 1;
+    if head >= 128 {
+        // The weights themselves, four bits each.
+        let n = head - 127;
+        inside(next, (n + 1) / 2, end)?;
+        for i in 0..n {
+            let b = byte(bytes[next + i / 2]);
+            weights.push(if i % 2 == 0 { b >> 4 } else { b & 15 });
+        }
+        next += (n + 1) / 2;
+    } else {
+        // The weights in an FSE code, sent first, read with two states in turn until the bits
+        // run out: each state then still holds a weight.
+        let stop = next + head;
+        inside(next, head, end)?;
+        let (code, begin) = sent_table(bytes, next, stop, 6, 256)?;
+        let mut r = Back::new(bytes, begin, stop)?;
+        let mut a = r.take(bytes, code.log);
+        let mut b = r.take(bytes, code.log);
+        if r.over {
+            fail(invalid("Huffman weights that end early"));
+        }
+        loop {
+            if weights.len() > 253 {
+                fail(invalid("more Huffman weights than symbols"));
+            }
+            weights.push(code.symbol[a]);
+            a = code.base[a] + r.take(bytes, code.bits[a]);
+            if r.over {
+                weights.push(code.symbol[b]);
+                break;
+            }
+            weights.push(code.symbol[b]);
+            b = code.base[b] + r.take(bytes, code.bits[b]);
+            if r.over {
+                weights.push(code.symbol[a]);
+                break;
+            }
+        }
+        next = stop;
+    }
+    (Huffman::new(weights.as_slice())?, next)
+}
+
+/// Adds to `out` the `n` literals the stream `bytes[start..end]` holds in `code`.
+fn huffman_stream(bytes: &[u8], start: int, end: int, code: &Huffman, out: &mut Vec<u8>, n: int) with fail(CompressError) {
+    let mut r = Back::new(bytes, start, end)?;
+    // A literal is a bit at least.
+    if n > (end - start) * 8 {
+        fail(invalid("literals that are not as many as their bits"));
+    }
+    for _ in 0..n {
+        let v = r.peek(bytes, code.log);
+        out.push(code.symbol[v]);
+        r.skip(code.bits[v]);
+    }
+    if !r.done() {
+        fail(invalid("literals that are not as many as their bits"));
+    }
+}
+
+/// Reads the literals section at `at` of a block that ends at `end` into `out`, and gives where
+/// the section ends. `code` is the Huffman code the frame's last block with one left, and is
+/// left the one this block uses.
+fn literals(bytes: &[u8], at: int, end: int, code: &mut Huffman, out: &mut Vec<u8>) -> int with fail(CompressError) {
+    inside(at, 1, end)?;
+    let b0 = byte(bytes[at]);
+    let kind = b0 & 3;
+    let format = (b0 >> 2) & 3;
+    if kind < 2 {
+        // As they are, or one byte repeated.
+        let head = if format == 1 { 2 } else if format == 3 { 3 } else { 1 };
+        inside(at, head, end)?;
+        let size = number(bytes, at, head) >> (if head == 1 { 3 } else { 4 });
+        if size > BLOCK {
+            fail(invalid("more literals than a block may hold"));
+        }
+        let begin = at + head;
+        if kind == 0 {
+            inside(begin, size, end)?;
+            out.extend_from_slice(&bytes[begin..begin + size]);
+            return begin + size;
+        }
+        inside(begin, 1, end)?;
+        out.extend_from_slice(Vec::filled(bytes[begin], size).as_slice());
+        return begin + 1;
+    }
+    // In a Huffman code: the block's own, sent first, or the one before.
+    let head = if format < 2 { 3 } else { format + 2 };
+    let width = if format < 2 { 10 } else if format == 2 { 14 } else { 18 };
+    inside(at, head, end)?;
+    let sizes = number(bytes, at, head) >> 4;
+    let size = sizes & ((1 << width) - 1);
+    let packed = sizes >> width;
+    if size > BLOCK {
+        fail(invalid("more literals than a block may hold"));
+    }
+    let stop = at + head + packed;
+    inside(at + head, packed, end)?;
+    let mut begin = at + head;
+    if kind == 2 {
+        let (sent, next) = sent_huffman(bytes, begin, stop)?;
+        *code = sent;
+        begin = next;
+    } else if code.log == 0 {
+        fail(invalid("literals in the code of a block before, where none has one"));
+    }
+    if format == 0 {
+        huffman_stream(bytes, begin, stop, code, out, size)?;
+        return stop;
+    }
+    // Four streams, of a quarter of the literals each: the first three's lengths come first.
+    inside(begin, 6, stop)?;
+    let each = (size + 3) / 4;
+    if each * 3 > size {
+        fail(invalid("four streams of fewer literals than four"));
+    }
+    let a = begin + 6;
+    let b = a + number(bytes, begin, 2);
+    let c = b + number(bytes, begin + 2, 2);
+    let d = c + number(bytes, begin + 4, 2);
+    inside(d, 0, stop)?;
+    huffman_stream(bytes, a, b, code, out, each)?;
+    huffman_stream(bytes, b, c, code, out, each)?;
+    huffman_stream(bytes, c, d, code, out, each)?;
+    huffman_stream(bytes, d, stop, code, out, size - each * 3)?;
+    stop
+}
+
+/// What a block of a frame leaves the next: the codes it used, and the three distances its
+/// last repeats were at.
+struct Kept {
+    huffman: Huffman,
+    ll: Table,
+    of: Table,
+    ml: Table,
+    recent: Recent,
+}
+
+/// The distances of the last three repeats, the latest first.
+#[derive(Clone, Copy)]
+struct Recent {
+    a: int,
+    b: int,
+    c: int,
+}
+
+impl Recent {
+    /// What a frame begins with.
+    fn new() -> Recent {
+        Recent { a: 1, b: 4, c: 8 }
+    }
+
+    /// With `back` the latest.
+    fn after(self, back: int) -> Recent {
+        Recent { a: back, b: self.a, c: self.b }
+    }
+}
+
+/// Leaves in `code` the FSE code a block's sequences section says, at `at`, that one of its
+/// three kinds of number is in, and gives where what it says ends.
+fn chosen(bytes: &[u8], at: int, end: int, mode: int, code: &mut Table, plain: &[int], plain_log: int, most_log: int, symbols: int) -> int with fail(CompressError) {
+    match mode {
+        0 => {
+            *code = Table::new(plain, plain_log);
+            at
+        }
+        1 => {
+            inside(at, 1, end)?;
+            let symbol = byte(bytes[at]);
+            if symbol >= symbols {
+                fail(invalid("a code that is none of its kind's"));
+            }
+            *code = Table::of_one(symbol);
+            at + 1
+        }
+        2 => {
+            let (sent, next) = sent_table(bytes, at, end, most_log, symbols)?;
+            *code = sent;
+            next
+        }
+        _ => {
+            if code.log < 0 {
+                fail(invalid("sequences in the code of a block before, where none has one"));
+            }
+            at
+        }
+    }
+}
+
+/// Reads the sequences section at `at` of a block that ends at `end`, and adds to `out` what
+/// they and the block's literals `lits` make: `limit` bytes at most. The frame's own bytes
+/// begin at `first` of `out`.
+fn sequences(bytes: &[u8], at: int, end: int, kept: &mut Kept, lits: &[u8], out: &mut Vec<u8>, first: int, limit: int) with fail(CompressError) {
+    inside(at, 1, end)?;
+    let b0 = byte(bytes[at]);
+    let mut next = at + 1;
+    let mut count = b0;
+    if b0 == 255 {
+        inside(next, 2, end)?;
+        count = number(bytes, next, 2) + 32512;
+        next += 2;
+    } else if b0 >= 128 {
+        inside(next, 1, end)?;
+        count = ((b0 - 128) << 8) + byte(bytes[next]);
+        next += 1;
+    }
+    let mut used = 0;
+    if count == 0 {
+        if next != end {
+            fail(invalid("bytes after a block's sequences"));
+        }
+    } else {
+        inside(next, 1, end)?;
+        let modes = byte(bytes[next]);
+        if modes & 3 != 0 {
+            fail(invalid("a sequences section with a reserved bit set"));
+        }
+        next = chosen(bytes, next + 1, end, modes >> 6, &mut kept.ll, &LL_DEFAULT[..], 6, 9, 36)?;
+        next = chosen(bytes, next, end, (modes >> 4) & 3, &mut kept.of, &OF_DEFAULT[..], 5, 8, 32)?;
+        next = chosen(bytes, next, end, (modes >> 2) & 3, &mut kept.ml, &ML_DEFAULT[..], 6, 9, 53)?;
+        let mut r = Back::new(bytes, next, end)?;
+        let mut ll = r.take(bytes, kept.ll.log);
+        let mut of = r.take(bytes, kept.of.log);
+        let mut ml = r.take(bytes, kept.ml.log);
+        for i in 0..count {
+            let of_code = kept.of.symbol[of];
+            let ml_code = kept.ml.symbol[ml];
+            let ll_code = kept.ll.symbol[ll];
+            let value = (1 << of_code) + r.take(bytes, of_code);
+            let length = ML_BASE[ml_code] + r.take(bytes, ML_EXTRA[ml_code]);
+            let literal = LL_BASE[ll_code] + r.take(bytes, LL_EXTRA[ll_code]);
+            if i + 1 < count {
+                ll = kept.ll.base[ll] + r.take(bytes, kept.ll.bits[ll]);
+                ml = kept.ml.base[ml] + r.take(bytes, kept.ml.bits[ml]);
+                of = kept.of.base[of] + r.take(bytes, kept.of.bits[of]);
+            }
+            if r.over {
+                fail(invalid("sequences that are more than their bits"));
+            }
+            // A value past 3 is a distance; the others are one of the last three, which one
+            // depending on whether literals come before the repeat.
+            let recent = kept.recent;
+            let mut back = value - 3;
+            if value > 3 {
+                kept.recent = recent.after(back);
+            } else {
+                let which = if literal == 0 { value + 1 } else { value };
+                if which == 1 {
+                    back = recent.a;
+                } else if which == 2 {
+                    back = recent.b;
+                    kept.recent = Recent { a: recent.b, b: recent.a, c: recent.c };
+                } else {
+                    back = if which == 3 { recent.c } else { recent.a - 1 };
+                    kept.recent = recent.after(back);
+                }
+            }
+            if used + literal > lits.len() {
+                fail(invalid("sequences with more literals than the block has"));
+            }
+            if out.len() + literal + length > limit {
+                fail(invalid("a block of more bytes than a block may hold"));
+            }
+            out.extend_from_slice(&lits[used..used + literal]);
+            used += literal;
+            if back < 1 || back > out.len() - first {
+                fail(invalid("a repeat of bytes before the first"));
+            }
+            // As many bytes at a time as are there: a repeat may overlap what it writes, and
+            // then writes again what it wrote.
+            let begin = out.len() - back;
+            let mut left = length;
+            while left > 0 {
+                let n = if left < out.len() - begin { left } else { out.len() - begin };
+                let piece = Vec::from_slice(&out.as_slice()[begin..begin + n]);
+                out.extend_from_slice(piece.as_slice());
+                left -= n;
+            }
+        }
+        if !r.done() {
+            fail(invalid("sequences that are fewer than their bits"));
+        }
+    }
+    // The literals no sequence took are the block's last bytes.
+    if out.len() + lits.len() - used > limit {
+        fail(invalid("a block of more bytes than a block may hold"));
+    }
+    out.extend_from_slice(&lits[used..]);
+}
+
+/// Fails if `out` holds more than `most` says.
+fn within(out: &Vec<u8>, most: Option<int>) with fail(CompressError) {
+    if let Some(most) = most {
+        if out.len() > most {
+            fail(CompressError::TooLarge);
+        }
+    }
+}
+
+/// Adds to `out` the bytes of the frame whose header begins at `at`, after its magic number,
+/// and gives where the frame ends.
+fn frame(bytes: &[u8], at: int, out: &mut Vec<u8>, most: Option<int>) -> int with fail(CompressError) {
+    need(bytes, at, 1)?;
+    let described = byte(bytes[at]);
+    let single = described & 32 != 0;
+    if described & 8 != 0 {
+        fail(invalid("a frame header with a reserved bit set"));
+    }
+    let mut next = at + 1;
+    // How far back a repeat may reach: said, or the content's size.
+    let mut window = 0;
+    if !single {
+        need(bytes, next, 1)?;
+        let w = byte(bytes[next]);
+        let base = 1 << (10 + (w >> 3));
+        window = base + (base >> 3) * (w & 7);
+        next += 1;
+    }
+    let dictionary = [0, 1, 2, 4][described & 3];
+    need(bytes, next, dictionary)?;
+    if number(bytes, next, dictionary) != 0 {
+        fail(invalid("a frame that needs a dictionary"));
+    }
+    next += dictionary;
+    let sized = if described >> 6 == 0 { if single { 1 } else { 0 } } else { 1 << (described >> 6) };
+    need(bytes, next, sized)?;
+    let mut size = -1;
+    if sized == 8 {
+        if bytes[next + 7] > 127 {
+            fail(CompressError::TooLarge);
+        }
+        size = number(bytes, next, 4) | (number(bytes, next + 4, 4) << 32);
+    } else if sized > 0 {
+        size = number(bytes, next, sized) + (if sized == 2 { 256 } else { 0 });
+    }
+    next += sized;
+    if single {
+        window = size;
+    }
+    let first = out.len();
+    if let Some(most) = most {
+        if size > most - first {
+            fail(CompressError::TooLarge);
+        }
+    }
+    let block_most = if window < BLOCK { window } else { BLOCK };
+    let mut kept = Kept { huffman: Huffman::none(), ll: Table::none(), of: Table::none(), ml: Table::none(), recent: Recent::new() };
+    loop {
+        need(bytes, next, 3)?;
+        let head = number(bytes, next, 3);
+        let n = head >> 3;
+        next += 3;
+        if n > block_most {
+            fail(invalid("a block of more bytes than a block may hold"));
+        }
+        match (head >> 1) & 3 {
+            0 => {
+                need(bytes, next, n)?;
+                out.extend_from_slice(&bytes[next..next + n]);
+                next += n;
+            }
+            1 => {
+                need(bytes, next, 1)?;
+                if let Some(most) = most {
+                    if out.len() + n > most {
+                        fail(CompressError::TooLarge);
+                    }
+                }
+                out.extend_from_slice(Vec::filled(bytes[next], n).as_slice());
+                next += 1;
+            }
+            2 => {
+                need(bytes, next, n)?;
+                let mut lits: Vec<u8> = Vec::new();
+                let after = literals(bytes, next, next + n, &mut kept.huffman, &mut lits)?;
+                let limit = out.len() + block_most;
+                sequences(bytes, after, next + n, &mut kept, lits.as_slice(), out, first, limit)?;
+                next += n;
+            }
+            _ => fail(invalid("a block of no kind")),
+        }
+        within(out, most)?;
+        if head & 1 == 1 {
+            break;
+        }
+    }
+    if size >= 0 && out.len() - first != size {
+        fail(invalid("a frame that does not hold as many bytes as its header says"));
+    }
+    if described & 4 != 0 {
+        need(bytes, next, 4)?;
+        if number(bytes, next, 4) != checksum(&out.as_slice()[first..]) {
+            fail(CompressError::Checksum);
+        }
+        next += 4;
+    }
+    next
+}
+
+/// The bytes of the frames `bytes` is, one after another, the skippable ones passed over.
+fn frames(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) {
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0;
+    // One frame at least: no bytes are a message that ends early.
+    need(bytes, 0, 4)?;
+    while at < bytes.len() {
+        need(bytes, at, 4)?;
+        let magic = number(bytes, at, 4);
+        if magic & 4294967280 == SKIPPABLE {
+            need(bytes, at, 8)?;
+            let n = number(bytes, at + 4, 4);
+            need(bytes, at + 8, n)?;
+            at += 8 + n;
+        } else if magic == MAGIC {
+            at = frame(bytes, at + 4, &mut out, most)?;
+        } else {
+            fail(invalid("no zstd frame"));
+        }
+    }
+    out
+}
+
+/// The bytes the Zstandard frames `bytes` hold: those of each, one after another, with nothing
+/// for a skippable frame. Fails if a frame ends early, is not Zstandard's, needs a dictionary,
+/// or holds bytes its checksum or its header's size is not of.
+pub fn decompress(bytes: &[u8]) -> Vec<u8> with fail(CompressError) {
+    frames(bytes, None)?
+}
+
+/// `decompress`, failing with `TooLarge` if the frames hold more than `most` bytes.
+pub fn decompress_within(bytes: &[u8], most: int) -> Vec<u8> with fail(CompressError)
+    requires most >= 0
+{
+    frames(bytes, Some(most))?
+}
+
+/// A writer of bits, the lowest of each byte first.
+struct Writer {
+    out: Vec<u8>,
+    held: int,
+    count: int,
+}
+
+impl Writer {
+    fn new() -> Writer {
+        Writer { out: Vec::new(), held: 0, count: 0 }
+    }
+
+    /// Writes the low `n` bits of `v` (32 at most), lowest first.
+    fn bits(&mut self, v: int, n: int) {
+        self.held = self.held | (v << self.count);
+        self.count += n;
+        while self.count >= 8 {
+            self.out.push((self.held & 255).truncate::<u8>());
+            self.held = self.held >> 8;
+            self.count -= 8;
+        }
+    }
+
+    /// The bytes written, the last one's missing bits zero.
+    fn finish(self) -> Vec<u8> {
+        let mut w = self;
+        if w.count > 0 {
+            w.out.push((w.held & 255).truncate::<u8>());
+        }
+        w.out
+    }
+
+    /// The bytes written as a stream read from its end: after the mark of its end.
+    fn marked(self) -> Vec<u8> {
+        let mut w = self;
+        w.bits(1, 1);
+        w.finish()
+    }
+}
+
+/// An FSE code as its encoder wants it: how many states each symbol has, and which they are,
+/// in the order `spread` lays them out, the symbols' one after another from `first[symbol]`.
+struct Coder {
+    log: int,
+    count: Vec<int>,
+    first: Vec<int>,
+    states: Vec<int>,
+}
+
+impl Coder {
+    fn new(counts: &[int], log: int) -> Coder {
+        let symbol = spread(counts, log);
+        let mut count: Vec<int> = Vec::with_capacity(counts.len());
+        let mut first: Vec<int> = Vec::with_capacity(counts.len());
+        let mut total = 0;
+        for c in counts {
+            let n = if *c == -1 { 1 } else { *c };
+            count.push(n);
+            first.push(total);
+            total += n;
+        }
+        let mut next = first.clone();
+        let mut states: Vec<int> = Vec::filled(0, total);
+        for i in 0..symbol.len() {
+            states[next[symbol[i]]] = i;
+            next[symbol[i]] += 1;
+        }
+        Coder { log, count, first, states }
+    }
+
+    /// The state a stream's last `symbol` is written from: the one of its states that reads
+    /// the most bits.
+    fn start(&self, symbol: int) -> int {
+        self.states[self.first[symbol]]
+    }
+
+    /// Writing `symbol` before what `state` begins: the bits to write, how many they are, and
+    /// the state the two begin from.
+    fn step(&self, state: int, symbol: int) -> (int, int, int)
+        requires self.count[symbol] > 0
+    {
+        let x = state + (1 << self.log);
+        let states = self.count[symbol];
+        let mut n = self.log - high_bit(states);
+        if (x >> n) < states {
+            n -= 1;
+        }
+        (x & ((1 << n) - 1), n, self.states[self.first[symbol] + (x >> n) - states])
+    }
+
+    /// How many bits `symbols` take, written in this code.
+    fn cost(&self, symbols: &[int]) -> int {
+        let mut i = symbols.len() - 1;
+        let mut state = self.start(symbols[i]);
+        let mut bits = self.log;
+        while i > 0 {
+            i -= 1;
+            let (_, n, next) = self.step(state, symbols[i]);
+            bits += n;
+            state = next;
+        }
+        bits
+    }
+}
+
+/// How many of `1 << log` states each symbol gets, for symbols used `uses[s]` times each, two
+/// of them at least: one or more if used, as near its share as the others leave.
+fn shares(uses: &[int], log: int) -> Vec<int> {
+    let size = 1 << log;
+    let mut total = 0;
+    for u in uses {
+        total += *u;
+    }
+    let mut counts: Vec<int> = Vec::with_capacity(uses.len());
+    let mut given = 0;
+    for u in uses {
+        let share = (*u * size + total / 2) / total;
+        let n = if *u == 0 { 0 } else if share == 0 { 1 } else { share };
+        counts.push(n);
+        given += n;
+    }
+    // What rounding gave too many or too few of, the symbol with the most states makes up.
+    while given != size {
+        let mut most = 0;
+        for s in 0..counts.len() {
+            if counts[s] > counts[most] {
+                most = s;
+            }
+        }
+        if given < size {
+            counts[most] += size - given;
+            given = size;
+        } else {
+            counts[most] -= 1;
+            given -= 1;
+        }
+    }
+    counts
+}
+
+/// The description `sent_table` reads of the FSE code with these counts.
+fn table_sent(counts: &[int], log: int) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.bits(log - 5, 4);
+    let mut left = 1 << log;
+    let mut s = 0;
+    while left > 0 {
+        let n = high_bit(left + 1) + 1;
+        let half = 1 << (n - 1);
+        let short = half * 2 - 1 - (left + 1);
+        let v = counts[s] + 1;
+        if v < short {
+            w.bits(v, n - 1);
+        } else if v < half {
+            w.bits(v, n);
+        } else {
+            w.bits(v + short, n);
+        }
+        left -= counts[s];
+        s += 1;
+        if counts[s - 1] == 0 {
+            let mut zeros = 0;
+            while counts[s + zeros] == 0 {
+                zeros += 1;
+            }
+            s += zeros;
+            while zeros >= 3 {
+                w.bits(3, 2);
+                zeros -= 3;
+            }
+            w.bits(zeros, 2);
+        }
+    }
+    w.finish()
+}
+
+/// The lengths of a Huffman code for symbols used `uses[i]` times each, two of them at least,
+/// none longer than `most` bits: 0 for a symbol not used.
+fn lengths_for(uses: &[int], most: int) -> Vec<int> {
+    let n = uses.len();
+    let mut lengths: Vec<int> = Vec::filled(0, n);
+    let mut used: Vec<int> = Vec::new();
+    for i in 0..n {
+        if uses[i] > 0 {
+            used.push(i);
+        }
+    }
+    // The symbols used least first: the tree joins the two lightest nodes with no parent, which
+    // are the first of the symbols not yet joined or of the nodes made, as those are made in
+    // the order of their weights.
+    used.sort_by_key(|s| uses[*s] * 1024 + *s);
+    let leaves = used.len();
+    let mut weight: Vec<int> = Vec::with_capacity(leaves * 2);
+    let mut parent: Vec<int> = Vec::filled(-1, leaves * 2 - 1);
+    for s in &used {
+        weight.push(uses[*s]);
+    }
+    let mut leaf = 0;
+    let mut node = leaves;
+    while weight.len() < leaves * 2 - 1 {
+        let made = weight.len();
+        let mut sum = 0;
+        for _ in 0..2 {
+            let take_leaf = leaf < leaves && (node >= made || weight[leaf] <= weight[node]);
+            let k = if take_leaf { leaf } else { node };
+            if take_leaf {
+                leaf += 1;
+            } else {
+                node += 1;
+            }
+            sum += weight[k];
+            parent[k] = made;
+        }
+        weight.push(sum);
+    }
+    // How many symbols are at each depth, the ones too deep counted at the deepest allowed. A
+    // node's parent is made after it, so the depths are known from the root down.
+    let mut depth: Vec<int> = Vec::filled(0, leaves * 2 - 1);
+    let mut at_depth: Vec<int> = Vec::filled(0, most + 1);
+    let mut k = leaves * 2 - 2;
+    while k > 0 {
+        k -= 1;
+        depth[k] = depth[parent[k]] + 1;
+        if k < leaves {
+            at_depth[if depth[k] > most { most } else { depth[k] }] += 1;
+        }
+    }
+    // Counting them there made the code too full: a code of the deepest length is given up
+    // and a shorter one becomes two longer, until it fits.
+    let mut total = 0;
+    for len in 1..most + 1 {
+        total += at_depth[len] << (most - len);
+    }
+    while total > (1 << most) {
+        at_depth[most] -= 1;
+        let mut len = most - 1;
+        while len > 0 {
+            if at_depth[len] > 0 {
+                at_depth[len] -= 1;
+                at_depth[len + 1] += 2;
+                break;
+            }
+            len -= 1;
+        }
+        total -= 1;
+    }
+    // The symbols used most get the shortest codes.
+    let mut next = leaves;
+    for len in 1..most + 1 {
+        for _ in 0..at_depth[len] {
+            next -= 1;
+            lengths[used[next]] = len;
+        }
+    }
+    lengths
+}
+
+/// The description `sent_huffman` reads of a code whose symbols before its last have these
+/// weights, in an FSE code: nothing if the weights are all one, or it is too long to be said.
+fn weights_coded(weights: &[int]) -> Option<Vec<u8>> {
+    let n = weights.len();
+    let mut uses: Vec<int> = Vec::filled(0, 12);
+    for w in weights {
+        uses[*w] += 1;
+    }
+    for u in &uses {
+        if *u == n {
+            return None;
+        }
+    }
+    let log = if n > 40 { 6 } else { 5 };
+    let counts = shares(uses.as_slice(), log);
+    let code = Coder::new(counts.as_slice(), log);
+    let mut out = table_sent(counts.as_slice(), log);
+    // Two states take the weights in turn, the first the even ones; the last weight of each
+    // is where it starts.
+    let mut w = Writer::new();
+    let mut i = n - 2;
+    let mut a = code.start(weights[n - 2 + n % 2]);
+    let mut b = code.start(weights[n - 1 - n % 2]);
+    if n % 2 == 1 {
+        i -= 1;
+        let (v, k, next) = code.step(a, weights[i]);
+        w.bits(v, k);
+        a = next;
+    }
+    while i > 0 {
+        let (v, k, next) = code.step(b, weights[i - 1]);
+        w.bits(v, k);
+        b = next;
+        let (v, k, next) = code.step(a, weights[i - 2]);
+        w.bits(v, k);
+        a = next;
+        i -= 2;
+    }
+    w.bits(b, log);
+    w.bits(a, log);
+    out.extend_from_slice(w.marked().as_slice());
+    if out.len() > 127 {
+        return None;
+    }
+    out.insert(0, out.len().truncate::<u8>());
+    Some(out)
+}
+
+/// The header of a literals section of `n` literals as they are (`kind` 0) or one repeated (1).
+fn plain_head(kind: int, n: int) -> Vec<u8> {
+    let (v, head) = if n < 32 { (kind | (n << 3), 1) } else if n < 4096 { (kind | 4 | (n << 4), 2) } else { (kind | 12 | (n << 4), 3) };
+    let mut out: Vec<u8> = Vec::new();
+    for k in 0..head {
+        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
+    }
+    out
+}
+
+/// `lits` as a literals section in a Huffman code made for them, if that is shorter than
+/// `under` bytes: they are of two byte values at least.
+fn huffman_literals(lits: &[u8], under: int) -> Option<Vec<u8>> {
+    let n = lits.len();
+    let mut uses: Vec<int> = Vec::filled(0, 256);
+    for b in lits {
+        uses[byte(*b)] += 1;
+    }
+    let lengths = lengths_for(uses.as_slice(), 11);
+    let mut log = 0;
+    let mut last = 0;
+    for s in 0..256 {
+        if lengths[s] > log {
+            log = lengths[s];
+        }
+        if lengths[s] > 0 {
+            last = s;
+        }
+    }
+    // A symbol's weight is how far its code is from the longest; its code is the place it
+    // has among all of them, the longest first and of one length in the symbols' order.
+    let mut weights: Vec<int> = Vec::with_capacity(256);
+    for s in 0..256 {
+        weights.push(if lengths[s] == 0 { 0 } else { log + 1 - lengths[s] });
+    }
+    let mut codes: Vec<int> = Vec::filled(0, 256);
+    let mut place = 0;
+    for w in 1..log + 1 {
+        for s in 0..256 {
+            if weights[s] == w {
+                codes[s] = place >> (w - 1);
+                place += 1 << (w - 1);
+            }
+        }
+    }
+    // The code's description: every weight but the last symbol's, in an FSE code or four bits
+    // each, whichever is shorter.
+    let listed = &weights.as_slice()[0..last];
+    let mut body: Vec<u8> = Vec::new();
+    match weights_coded(listed) {
+        Some(coded) if coded.len() < 1 + (last + 1) / 2 || last > 128 => body = coded,
+        _                                                             => {
+            if last > 128 {
+                return None;
+            }
+            body.push((127 + last).truncate::<u8>());
+            for i in 0.. (last + 1) / 2 {
+                let low = if i * 2 + 1 < last { listed[i * 2 + 1] } else { 0 };
+                body.push((listed[i * 2] * 16 + low).truncate::<u8>());
+            }
+        }
+    }
+    // One stream for a few literals, and four, each of a quarter, for more: every stream is
+    // written from its last literal to its first.
+    let each = (n + 3) / 4;
+    let four = n > 1023;
+    let mut bounds: Vec<int> = [0, n];
+    if four {
+        bounds = [0, each, each * 2, each * 3, n];
+    }
+    let mut streams: Vec<u8> = Vec::new();
+    for k in 0..bounds.len() - 1 {
+        let mut w = Writer::new();
+        let mut i = bounds[k + 1];
+        while i > bounds[k] {
+            i -= 1;
+            let s = byte(lits[i]);
+            w.bits(codes[s], lengths[s]);
+        }
+        let stream = w.marked();
+        if four && k < 3 {
+            body.push((stream.len() & 255).truncate::<u8>());
+            body.push((stream.len() >> 8).truncate::<u8>());
+        }
+        streams.extend_from_slice(stream.as_slice());
+        if body.len() + streams.len() >= under {
+            return None;
+        }
+    }
+    // The first three streams' lengths went after the description, where they belong.
+    let packed = body.len() + streams.len();
+    let (format, width) = if !four { (0, 10) } else if n < 1024 && packed < 1024 { (1, 10) } else if n < 16384 && packed < 16384 { (2, 14) } else { (3, 18) };
+    let head = if format < 2 { 3 } else { format + 2 };
+    if head + packed >= under || (!four && packed > 1023) {
+        return None;
+    }
+    let v = 2 | (format << 2) | (n << 4) | (packed << (4 + width));
+    let mut out: Vec<u8> = Vec::with_capacity(head + packed);
+    for k in 0..head {
+        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
+    }
+    out.extend_from_slice(body.as_slice());
+    out.extend_from_slice(streams.as_slice());
+    Some(out)
+}
+
+/// `lits` as a literals section: in a Huffman code if that is shorter, one byte if they are
+/// all it, and as they are otherwise.
+fn literals_section(lits: &[u8]) -> Vec<u8> {
+    let n = lits.len();
+    let mut same = n > 0;
+    for b in lits {
+        if *b != lits[0] {
+            same = false;
+            break;
+        }
+    }
+    if same {
+        let mut out = plain_head(1, n);
+        out.push(lits[0]);
+        return out;
+    }
+    let mut out = plain_head(0, n);
+    if n >= 32 {
+        if let Some(coded) = huffman_literals(lits, out.len() + n) {
+            return coded;
+        }
+    }
+    out.extend_from_slice(lits);
+    out
+}
+
+/// A block as its literals and its sequences: for each sequence, how many literals come before
+/// its repeat, how long the repeat is and how far back. The literals after the last are the
+/// rest of `literals`.
+struct Parsed {
+    literals: Vec<u8>,
+    before: Vec<int>,
+    lengths: Vec<int>,
+    backs: Vec<int>,
+}
+
+/// Finds repeats: the last place each four bytes' hash was seen at, and for each place the one
+/// before it with its hash, up to the place `next`.
+struct Finder {
+    head: Vec<int>,
+    chain: Vec<int>,
+    next: int,
+    /// How far back a repeat may be, how many earlier places are tried for one, and whether the
+    /// place after a repeat's first is tried too, for a longer one.
+    window: int,
+    tries: int,
+    lazy: bool,
+    /// How far back the last repeat was.
+    last: int,
+}
+
+/// A hash of the four bytes at `i`: a number of 16 bits.
+fn hash(bytes: &[u8], i: int) -> int
+    requires i + 4 <= bytes.len()
+{
+    ((four(bytes, i) *% 2654435761) >> 16) & 65535
+}
+
+/// How many bytes at `a` and at `b` are the same, `most` at most.
+fn common(bytes: &[u8], a: int, b: int, most: int) -> int {
+    let mut n = 0;
+    while n < most && bytes[a + n] == bytes[b + n] {
+        n += 1;
+    }
+    n
+}
+
+impl Finder {
+    fn new(n: int, window: int, tries: int, lazy: bool) -> Finder {
+        Finder { head: Vec::filled(-1, 65536), chain: Vec::filled(-1, n), next: 0, window, tries, lazy, last: 0 }
+    }
+
+    /// The longest repeat at `i` that ends by `end`, of four bytes or more: its length and how
+    /// far back it is, or a length of 0.
+    fn find(&mut self, bytes: &[u8], i: int, end: int) -> (int, int) {
+        // Each place before `i` is where its four bytes were last seen.
+        while self.next < i {
+            if self.next + 4 <= bytes.len() {
+                let h = hash(bytes, self.next);
+                self.chain[self.next] = self.head[h];
+                self.head[h] = self.next;
+            }
+            self.next += 1;
+        }
+        let longest = end - i;
+        let mut best = 0;
+        let mut back = 0;
+        if longest < 4 || i + 4 > bytes.len() {
+            return (0, 0);
+        }
+        // Where the last repeat was is tried first: a distance used again is written short.
+        if self.last > 0 && self.last <= i {
+            let len = common(bytes, i - self.last, i, longest);
+            if len >= 4 {
+                best = len;
+                back = self.last;
+            }
+        }
+        let mut at = self.head[hash(bytes, i)];
+        let mut tried = 0;
+        while at >= 0 && i - at <= self.window && tried < self.tries && best < longest {
+            if bytes[at + best] == bytes[i + best] {
+                let len = common(bytes, at, i, longest);
+                // A new distance costs bits a used one does not: it must gain more than a byte.
+                if len > best + (if back == self.last && best > 0 { 1 } else { 0 }) && len >= 4 {
+                    best = len;
+                    back = i - at;
+                }
+            }
+            at = self.chain[at];
+            tried += 1;
+        }
+        (best, back)
+    }
+
+    /// The block `bytes[start..end]` as literals and repeats.
+    fn parse(&mut self, bytes: &[u8], start: int, end: int) -> Parsed {
+        let mut p = Parsed { literals: Vec::new(), before: Vec::new(), lengths: Vec::new(), backs: Vec::new() };
+        let mut i = start;
+        let mut kept = start;
+        while i < end {
+            let (mut len, mut back) = self.find(bytes, i, end);
+            if len == 0 {
+                i += 1;
+                continue;
+            }
+            while self.lazy && len < 64 && i + 1 < end {
+                let (later, later_back) = self.find(bytes, i + 1, end);
+                if later <= len {
+                    break;
+                }
+                i += 1;
+                len = later;
+                back = later_back;
+            }
+            p.literals.extend_from_slice(&bytes[kept..i]);
+            p.before.push(i - kept);
+            p.lengths.push(len);
+            p.backs.push(back);
+            self.last = back;
+            i += len;
+            kept = i;
+        }
+        p.literals.extend_from_slice(&bytes[kept..end]);
+        p
+    }
+}
+
+/// The code of `LL_BASE` or `ML_BASE` that `v` is written with: the last whose base is not past
+/// it.
+fn code_of(base: &[int], v: int) -> int {
+    let mut k = base.len() - 1;
+    while base[k] > v {
+        k -= 1;
+    }
+    k
+}
+
+/// How one of a block's three kinds of number is written: the mode its section says, what the
+/// section sends of the code, and the code.
+struct Choice {
+    mode: int,
+    sent: Vec<u8>,
+    code: Coder,
+}
+
+/// The shortest way to write `symbols`, of `kinds` kinds: in the format's own code (`plain`,
+/// which has every symbol here), in a code of the one symbol they all are, or in one made for
+/// them and sent.
+fn choice(symbols: &[int], kinds: int, plain: &[int], plain_log: int, most_log: int) -> Choice {
+    let mut uses: Vec<int> = Vec::filled(0, kinds);
+    let mut distinct = 0;
+    for s in symbols {
+        if uses[*s] == 0 {
+            distinct += 1;
+        }
+        uses[*s] += 1;
+    }
+    let mut best = Choice { mode: 0, sent: Vec::new(), code: Coder::new(plain, plain_log) };
+    let cost = best.code.cost(symbols);
+    if distinct == 1 {
+        if cost > 8 {
+            uses[symbols[0]] = 1;
+            best = Choice { mode: 1, sent: [symbols[0].truncate::<u8>()], code: Coder::new(uses.as_slice(), 0) };
+        }
+        return best;
+    }
+    let mut log = high_bit(symbols.len()) - 1;
+    if log < 5 {
+        log = 5;
+    }
+    if log > most_log {
+        log = most_log;
+    }
+    while (1 << log) < distinct {
+        log += 1;
+    }
+    let counts = shares(uses.as_slice(), log);
+    let sent = table_sent(counts.as_slice(), log);
+    let code = Coder::new(counts.as_slice(), log);
+    if sent.len() * 8 + code.cost(symbols) < cost {
+        best = Choice { mode: 2, sent, code };
+    }
+    best
+}
+
+/// The sequences of `p` as a sequences section, their distances written as `values`.
+fn sequences_section(p: &Parsed, values: &[int]) -> Vec<u8> {
+    let n = values.len();
+    let mut out: Vec<u8> = Vec::new();
+    if n < 128 {
+        out.push(n.truncate::<u8>());
+    } else if n < 32512 {
+        out.push(((n >> 8) + 128).truncate::<u8>());
+        out.push((n & 255).truncate::<u8>());
+    } else {
+        out.push(255);
+        out.push(((n - 32512) & 255).truncate::<u8>());
+        out.push(((n - 32512) >> 8).truncate::<u8>());
+    }
+    if n == 0 {
+        return out;
+    }
+    let mut lls: Vec<int> = Vec::with_capacity(n);
+    let mut mls: Vec<int> = Vec::with_capacity(n);
+    let mut ofs: Vec<int> = Vec::with_capacity(n);
+    for i in 0..n {
+        lls.push(if p.before[i] < 16 { p.before[i] } else { code_of(&LL_BASE[..], p.before[i]) });
+        mls.push(if p.lengths[i] < 35 { p.lengths[i] - 3 } else { code_of(&ML_BASE[..], p.lengths[i]) });
+        ofs.push(high_bit(values[i]));
+    }
+    let ll = choice(lls.as_slice(), 36, &LL_DEFAULT[..], 6, 9);
+    let of = choice(ofs.as_slice(), 29, &OF_DEFAULT[..], 5, 8);
+    let ml = choice(mls.as_slice(), 53, &ML_DEFAULT[..], 6, 9);
+    out.push(((ll.mode << 6) | (of.mode << 4) | (ml.mode << 2)).truncate::<u8>());
+    out.extend_from_slice(ll.sent.as_slice());
+    out.extend_from_slice(of.sent.as_slice());
+    out.extend_from_slice(ml.sent.as_slice());
+    // From the last sequence to the first: for each, the bits that take the three codes'
+    // states to the sequence after it, then the bits past its codes' bases.
+    let mut w = Writer::new();
+    let mut i = n - 1;
+    let mut ml_state = ml.code.start(mls[i]);
+    let mut of_state = of.code.start(ofs[i]);
+    let mut ll_state = ll.code.start(lls[i]);
+    loop {
+        w.bits(p.before[i] - LL_BASE[lls[i]], LL_EXTRA[lls[i]]);
+        w.bits(p.lengths[i] - ML_BASE[mls[i]], ML_EXTRA[mls[i]]);
+        w.bits(values[i] - (1 << ofs[i]), ofs[i]);
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+        let (v, k, next) = of.code.step(of_state, ofs[i]);
+        w.bits(v, k);
+        of_state = next;
+        let (v, k, next) = ml.code.step(ml_state, mls[i]);
+        w.bits(v, k);
+        ml_state = next;
+        let (v, k, next) = ll.code.step(ll_state, lls[i]);
+        w.bits(v, k);
+        ll_state = next;
+    }
+    w.bits(ml_state, ml.code.log);
+    w.bits(of_state, of.code.log);
+    w.bits(ll_state, ll.code.log);
+    out.extend_from_slice(w.marked().as_slice());
+    out
+}
+
+/// What the distances of `p`'s repeats are written as, after a block that left `recent`: 1 to
+/// 3 for one of the last three, as a decoder will count them, and 3 more than itself for
+/// another. Leaves in `recent` what this block leaves.
+fn distances(p: &Parsed, recent: &mut Recent) -> Vec<int> {
+    let mut values: Vec<int> = Vec::with_capacity(p.backs.len());
+    for i in 0..p.backs.len() {
+        let back = p.backs[i];
+        let r = *recent;
+        // With no literals before the repeat, the three are counted one on, and the last
+        // distance less one is the third.
+        let none = p.before[i] == 0;
+        if !none && back == r.a {
+            values.push(1);
+        } else if back == r.b {
+            values.push(if none { 1 } else { 2 });
+            *recent = Recent { a: r.b, b: r.a, c: r.c };
+        } else if back == r.c {
+            values.push(if none { 2 } else { 3 });
+            *recent = r.after(back);
+        } else if none && back == r.a - 1 {
+            values.push(3);
+            *recent = r.after(back);
+        } else {
+            values.push(back + 3);
+            *recent = r.after(back);
+        }
+    }
+    values
+}
+
+/// Appends a block's three bytes of header: whether it is the frame's last, its kind, and its
+/// size.
+fn block_head(out: &mut Vec<u8>, last: bool, kind: int, size: int) {
+    let v = (if last { 1 } else { 0 }) | (kind << 1) | (size << 3);
+    for k in 0..3 {
+        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
+    }
+}
+
+/// `bytes` as a Zstandard frame, with its content's size and checksum, made as `level` says:
+/// `Stored` as the bytes themselves, in blocks; `Fast` and `Best` with repeats, looked for
+/// 256 KiB and 4 MiB back, and codes made for each block where they are shorter, `Best` trying
+/// more places for each repeat. A block that gets no shorter is written as it is.
+pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
+    let n = bytes.len();
+    let (window_log, tries, lazy) = match level {
+        Level::Stored => (17, 0, false),
+        Level::Fast   => (18, 8, false),
+        Level::Best   => (22, 48, true),
+    };
+    // The header: a message no longer than the window says its size only, which is then the
+    // window; in one byte, in two (less 256), four or eight.
+    let single = n <= (1 << window_log);
+    let sized = if n < 256 && single { 0 } else if n < 65792 { 1 } else if n < 4294967296 { 2 } else { 3 };
+    let mut out: Vec<u8> = [40, 181, 47, 253, ((sized << 6) | (if single { 32 } else { 0 }) | 4).truncate::<u8>()];
+    if !single {
+        out.push(((window_log - 10) << 3).truncate::<u8>());
+    }
+    let size = if sized == 1 { n - 256 } else { n };
+    for k in 0..1 << sized {
+        out.push(((size >> (8 * k)) & 255).truncate::<u8>());
+    }
+    if n == 0 {
+        block_head(&mut out, true, 0, 0);
+    }
+    let mut finder = Finder::new(if tries == 0 { 0 } else { n }, 1 << window_log, tries, lazy);
+    let mut recent = Recent::new();
+    let mut at = 0;
+    while at < n {
+        let len = if n - at < BLOCK { n - at } else { BLOCK };
+        let last = at + len == n;
+        let block = &bytes[at..at + len];
+        // A block of one byte value is that byte and how many; not where the bytes are stored.
+        let mut same = tries > 0;
+        for b in block {
+            if *b != block[0] {
+                same = false;
+                break;
+            }
+        }
+        let mut packed: Vec<u8> = Vec::new();
+        if tries > 0 && !same {
+            let p = finder.parse(bytes, at, at + len);
+            let mut after = recent;
+            let values = distances(&p, &mut after);
+            packed = literals_section(p.literals.as_slice());
+            packed.extend_from_slice(sequences_section(&p, values.as_slice()).as_slice());
+            // A block written as it is has no repeats for the next to count from.
+            if packed.len() < len {
+                recent = after;
+            }
+        }
+        if same {
+            block_head(&mut out, last, 1, len);
+            out.push(block[0]);
+            // Its places are not ones a later repeat is looked for at.
+            finder.next = at + len;
+        } else if packed.len() > 0 && packed.len() < len {
+            block_head(&mut out, last, 2, packed.len());
+            out.extend_from_slice(packed.as_slice());
+        } else {
+            block_head(&mut out, last, 0, len);
+            out.extend_from_slice(block);
+        }
+        at += len;
+    }
+    let sum = checksum(bytes);
+    for k in 0..4 {
+        out.push(((sum >> (8 * k)) & 255).truncate::<u8>());
+    }
+    out
+}

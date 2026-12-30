@@ -1,0 +1,163 @@
+// zip archives: Python's `zipfile` read, with its data descriptors and zip64's records;
+// archives written and read back; and what is not an archive, or lies, refused.
+
+use compress::zip::{Entry, Writer};
+use compress::{CompressError, Level, zip};
+
+use mod::{TEXT, bytes_of, hex_of, text_of};
+
+/// Archives `zipfile` made. A stored file `a.txt`, a deflated `b.txt` (the tests' text three
+/// times), a directory `d/`, and in it a deflated file whose name is not ASCII; with a
+/// comment.
+const ZIP: &str = "504b0304140000000000000021007877a60f0c0000000c00000005000000612e74787473746f726564206279746573504b030414000000080000002100262eab52840000005a03000005000000622e747874edd0410ac3300c04c0afe801a5afe825d04f38f1c616752c63a998febef8544c924bcf39cf8a453b1935a7641134438d6425e30d7a23fe49937a462ea04363f5b21dc92a925863868e8728b2c41e989118ebb1715e2afc3bb17d8680c2a9e49e78728876620f575fbb5e2d9573e81ca5607c93b3a176f2d0e2b8dea76b9d6b1dfb6f9d2f504b03041400000000000000210000000000000000000000000002000000642f504b030414000008080000002100b654b2c20c0000001b00000008000000642fc3bc2e7478742bcdcd492c2d5128c5420100504b01021400140000000000000021007877a60f0c0000000c000000050000000000000000000000a40100000000612e747874504b0102140014000000080000002100262eab52840000005a030000050000000000000000000000a4012f000000622e747874504b0102140014000000000000002100000000000000000000000000020000000000000000000000a401d6000000642f504b0102140014000008080000002100b654b2c20c0000001b000000080000000000000000000000a401f6000000642fc3bc2e747874504b05060000000004000400cc000000280100000f006d616465206279207a697066696c65";
+
+/// The first two, written to a stream that cannot seek: each file's header has no sizes, which
+/// follow its bytes instead (a data descriptor).
+const ZIP_STREAMED: &str = "504b03041400080000000000210000000000000000000000000005000000612e74787473746f726564206279746573504b07087877a60f0c0000000c000000504b03041400080008000000210000000000000000000000000005000000622e747874edd0410ac3300c04c0afe801a5afe825d04f38f1c616752c63a998febef8544c924bcf39cf8a453b1935a7641134438d6425e30d7a23fe49937a462ea04363f5b21dc92a925863868e8728b2c41e989118ebb1715e2afc3bb17d8680c2a9e49e78728876620f575fbb5e2d9573e81ca5607c93b3a176f2d0e2b8dea76b9d6b1dfb6f9d2f504b0708262eab52840000005a030000504b01021400140008000000000021007877a60f0c0000000c000000050000000000000000000000a40100000000612e747874504b0102140014000800080000002100262eab52840000005a030000050000000000000000000000a4013f000000622e747874504b0506000000000200020066000000f60000000000";
+
+/// Stored files named `../evil.txt`, `/abs.txt`, `C:/win.txt` and `ok.txt`.
+const ZIP_EVIL: &str = "504b0304140000000000000021008316dc8c01000000010000000b0000002e2e2f6576696c2e74787478504b0304140000000000000021008316dc8c0100000001000000080000002f6162732e74787478504b0304140000000000000021008316dc8c01000000010000000a000000433a2f77696e2e74787478504b0304140000000000000021008316dc8c0100000001000000060000006f6b2e74787478504b01021400140000000000000021008316dc8c01000000010000000b0000000000000000000000a401000000002e2e2f6576696c2e747874504b01021400140000000000000021008316dc8c0100000001000000080000000000000000000000a4012a0000002f6162732e747874504b01021400140000000000000021008316dc8c01000000010000000a0000000000000000000000a40151000000433a2f77696e2e747874504b01021400140000000000000021008316dc8c0100000001000000060000000000000000000000a4017a0000006f6b2e747874504b05060000000004000400db0000009f0000000000";
+
+/// Made by hand from the format's description (APPNOTE 4.3.14 to 4.3.16, 4.5.3), and read by
+/// `zipfile`: one deflated file, `big.txt` (the tests' text twice), whose sizes and place are in
+/// zip64's extra field, and a directory whose end points to zip64's.
+const ZIP64: &str = "504b03042d00000008000000210060f00343ffffffffffffffff070014006269672e747874010010003c020000000000008100000000000000edd0d10dc2300c04d0553c00620a7e2ab144da5c128b348e62a388ed51be5044cb047cbfb34ebec5a83b254ba0156a24818c77e885f8235dda19b988019dd5cb7e244124b3a6029d0f51654b23b02233c2b171d91afc33b3bda680c2a99491b8734c766237d71e5fbd5a1b97383849c5fc2617431be4a1d571bb2eff757eacf306504b01022d002d00000008000000210060f00343ffffffffffffffff07001c0000000000000000000000ffffffff6269672e747874010018003c0200000000000081000000000000000000000000000000504b06062c000000000000002d002d000000000000000000010000000000000001000000000000005100000000000000ba00000000000000504b0607000000000b0100000000000001000000504b050600000000ffffffffffffffffffffffff0000";
+
+/// Each entry on a line: its name, its size and its size compressed, its CRC-32, and whether
+/// it is a directory and is encrypted.
+fn listed(entries: &[Entry]) -> String {
+    let mut out = String::new();
+    for e in entries {
+        out.push_str(fmt"{e.name} {e.size} {e.packed} {e.crc} {e.is_dir()} {e.encrypted}\n".as_str());
+    }
+    out
+}
+
+fn why<T>(r: Result<T, CompressError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+fn thrice() -> String {
+    fmt"{TEXT}{TEXT}{TEXT}"
+}
+
+test "an archive zipfile made is read" {
+    let archive = bytes_of(ZIP);
+    let entries = zip::entries(archive.as_slice())?;
+    listed(entries.as_slice())  // => "a.txt 12 12 262567800 false false\nb.txt 858 132 1386950182 false false\nd/ 0 0 0 true false\nd/ü.txt 27 12 3266466998 false false\n"
+    ;
+    let a = text_of(zip::data(archive.as_slice(), &entries[0], 100)?);
+    let b = text_of(zip::data(archive.as_slice(), &entries[1], 1000)?);
+    let d = zip::data(archive.as_slice(), &entries[2], 0)?;
+    let u = text_of(zip::data(archive.as_slice(), &entries[3], 100)?);
+    (a, b == thrice(), d.len(), u)  // => ("stored bytes", true, 0, "umlaut umlaut umlaut umlaut")
+}
+
+test "sizes after an entry's bytes, and zip64's records" {
+    let streamed = bytes_of(ZIP_STREAMED);
+    let entries = zip::entries(streamed.as_slice())?;
+    listed(entries.as_slice())  // => "a.txt 12 12 262567800 false false\nb.txt 858 132 1386950182 false false\n"
+    ;
+    (text_of(zip::data(streamed.as_slice(), &entries[0], 100)?), text_of(zip::data(streamed.as_slice(), &entries[1], 1000)?) == thrice())  // => ("stored bytes", true)
+    ;
+    let big = bytes_of(ZIP64);
+    let entries = zip::entries(big.as_slice())?;
+    listed(entries.as_slice())  // => "big.txt 572 129 1124331616 false false\n"
+    ;
+    text_of(zip::data(big.as_slice(), &entries[0], 1000)?) == fmt"{TEXT}{TEXT}"  // => true
+}
+
+test "an archive is written, and read back" {
+    let mut w = Writer::new();
+    w.add("hello.txt", "hello, zip\n".as_bytes(), Level::Stored)?;
+    w.add_dir("docs")?;
+    w.add("docs/text.txt", thrice().as_bytes(), Level::Best)?;
+    w.add("docs/fast.txt", thrice().as_bytes(), Level::Fast)?;
+    // Too short for DEFLATE to shorten: stored.
+    w.add("na\u{ef}ve.txt", "ab".as_bytes(), Level::Best)?;
+    w.add("empty", "".as_bytes(), Level::Best)?;
+    let archive = w.finish();
+    let entries = zip::entries(archive.as_slice())?;
+    listed(entries.as_slice())  // => "hello.txt 11 11 3413260315 false false\ndocs/ 0 0 0 true false\ndocs/text.txt 858 131 1386950182 false false\ndocs/fast.txt 858 150 1386950182 false false\nnaïve.txt 2 2 2659403885 false false\nempty 0 0 0 false false\n"
+    ;
+    let mut same = true;
+    let text = thrice();
+    let wants = ["hello, zip\n", "", text.as_str(), text.as_str(), "ab", ""];
+    for i in 0..6 {
+        same = same && text_of(zip::data(archive.as_slice(), &entries[i], 1000)?).as_str() == wants[i];
+    }
+    same  // => true
+}
+
+test "what is written is what zipfile reads" {
+    // Read by `zipfile` when it was noted: `testzip` finds nothing wrong, and each entry has
+    // its name, its bytes, `is_dir`, the flag that says a name is UTF-8 where it is not ASCII,
+    // and the modes 644 and 755.
+    let mut w = Writer::new();
+    w.add("a.txt", "stored".as_bytes(), Level::Stored)?;
+    w.add_dir("d")?;
+    w.add("d/\u{fc}", "aaaaaaaaaaaaaaaaaaaaaaaa".as_bytes(), Level::Best)?;
+    hex_of(w.finish().as_slice())  // => "504b0304140000000000000021000bf94356060000000600000005000000612e74787473746f726564504b03041400000000000000210000000000000000000000000002000000642f504b030414000008080000002100847a02e6040000001800000004000000642fc3bc4bc40100504b01021403140000000000000021000bf943560600000006000000050000000000000000000000a48100000000612e747874504b0102140314000000000000002100000000000000000000000000020000000000000000001000ed4129000000642f504b0102140314000008080000002100847a02e60400000018000000040000000000000000000000a48149000000642fc3bc504b05060000000003000300950000006f0000000000"
+}
+
+test "an archive's names are given as they are, and checked" {
+    let entries = zip::entries(bytes_of(ZIP_EVIL).as_slice())?;
+    let mut seen = String::new();
+    for e in &entries {
+        seen.push_str(fmt"{e.name}: {e.is_safe()}; ".as_str());
+    }
+    seen  // => "../evil.txt: false; /abs.txt: false; C:/win.txt: false; ok.txt: true; "
+}
+
+test "an encrypted entry is listed, and its bytes refused" {
+    // The first archive, with its first entry marked encrypted in its header and in the
+    // directory: `zipfile` then asks for a password.
+    let mut archive = bytes_of(ZIP);
+    archive[6] = 1;
+    // The directory starts at byte 296.
+    archive[296 + 8] = 1;
+    let entries = zip::entries(archive.as_slice())?;
+    (entries[0].encrypted, entries[1].encrypted, why(try { zip::data(archive.as_slice(), &entries[0], 100)? }))  // => (true, false, "not a compressed stream: an encrypted zip entry")
+}
+
+test "what is not an archive, or lies, is refused" {
+    let archive = bytes_of(ZIP);
+    let n = archive.len();
+    let entries = zip::entries(archive.as_slice())?;
+    why(try { zip::entries(&archive.as_slice()[0..n - 40])? })  // => "not a compressed stream: no zip directory"
+    ;
+    why(try { zip::entries("".as_bytes())? })  // => "not a compressed stream: no zip directory"
+    ;
+    // The files without the bytes before them: the directory says where they were.
+    why(try { zip::entries(&archive.as_slice()[100..n])? })  // => "the compressed stream ends early"
+    ;
+    // More bytes than the reader allows, refused before any is made.
+    why(try { zip::data(archive.as_slice(), &entries[1], 857)? })  // => "the stream gives more bytes than allowed"
+    ;
+    // A byte of a stored file changed.
+    let mut bad = archive.clone();
+    bad[35] = 88;
+    why(try { zip::data(bad.as_slice(), &entries[0], 100)? })  // => "the bytes are not what the checksum was made of"
+    ;
+    // An entry that says it holds fewer bytes than its stream gives, or more.
+    let mut small = entries[1].clone();
+    small.size = 100;
+    why(try { zip::data(archive.as_slice(), &small, 1000)? })  // => "not a compressed stream: a zip entry of another size than its directory says"
+    ;
+    let mut large = entries[1].clone();
+    large.size = 900;
+    why(try { zip::data(archive.as_slice(), &large, 1000)? })  // => "not a compressed stream: a zip entry of another size than its directory says"
+    ;
+    // A directory that says it has more entries than fit it.
+    let mut many = archive.clone();
+    many[n - 15 - 12] = 255;
+    many[n - 15 - 11] = 127;
+    why(try { zip::entries(many.as_slice())? })  // => "not a compressed stream: a zip directory with more entries than fit it"
+    ;
+    // An entry of another archive: its place is not in this one.
+    let other = bytes_of(ZIP_STREAMED);
+    why(try { zip::data(other.as_slice(), &entries[3], 100)? })  // => "not a compressed stream: a zip entry with no header"
+}

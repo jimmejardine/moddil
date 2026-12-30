@@ -1,0 +1,482 @@
+//! tar archives (POSIX ustar): entries one after another, each a header of 512 bytes and its
+//! file's bytes, filled to a multiple of 512. `read` gives an archive's entries and `write`
+//! makes one; `Reader` reads an archive that comes a piece at a time, and `append` and
+//! `finish` write one an entry at a time. A `.tar.gz` is a tar archive in a gzip stream:
+//! `gzip::compress(tar::write(entries)?.as_slice(), level)`, or the two streams together.
+//!
+//! What is read: files, directories, symbolic and hard links; a long name in the header's
+//! prefix field, in a GNU long-name entry, or in a pax `path` record (a pax `linkpath`, `size`
+//! and `mtime` too). Each header's checksum is verified. What is written is plain ustar: a
+//! name that fits neither the name field nor the two fields split at a `/` is refused.
+//!
+//! An entry's name is given as the archive has it, and an archive may name any path: check it
+//! with `Entry::is_safe` (`safe_path`) before making a file of it, and mind where a link
+//! points.
+
+use mod::{CompressError, byte, safe_path};
+
+/// A header, and what a file's bytes are filled to a multiple of.
+const BLOCK: int = 512;
+
+/// The longest name, and the longest pax header, read: one is held whole.
+const LONGEST: int = 1048576;
+
+/// What an entry is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    File,
+    Dir,
+    /// A symbolic link: `link` is the path it points to, as text.
+    Symlink,
+    /// Another name of a file the archive already holds: `link` is that file's name.
+    Hardlink,
+    /// A device, a pipe, or a kind this does not know: its bytes, if it has any, are kept.
+    Other,
+}
+
+/// An entry of an archive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Its path, `/` between the parts, as the archive has it: not checked (`is_safe`).
+    pub name: String,
+    pub kind: Kind,
+    /// A file's bytes; none for the other kinds.
+    pub data: Vec<u8>,
+    /// What a link points to; empty for the other kinds.
+    pub link: String,
+    /// Its Unix mode bits.
+    pub mode: int,
+    /// When it was modified, in seconds since 1970.
+    pub modified: int,
+}
+
+impl Entry {
+    /// A file named `name` holding `data`, with mode `0o644`.
+    pub fn file(name: &str, data: &[u8]) -> Entry {
+        Entry { name: name.to_string(), kind: Kind::File, data: Vec::from_slice(data), link: String::new(), mode: 0o644, modified: 0 }
+    }
+
+    /// A directory named `name`, with mode `0o755`.
+    pub fn dir(name: &str) -> Entry {
+        Entry { name: name.to_string(), kind: Kind::Dir, data: Vec::new(), link: String::new(), mode: 0o755, modified: 0 }
+    }
+
+    /// A symbolic link named `name` to `target`.
+    pub fn symlink(name: &str, target: &str) -> Entry {
+        Entry { name: name.to_string(), kind: Kind::Symlink, data: Vec::new(), link: target.to_string(), mode: 0o777, modified: 0 }
+    }
+
+    /// Whether its name stays within the directory the archive is unpacked in (`safe_path`).
+    /// It says nothing of where a link points.
+    pub fn is_safe(&self) -> bool {
+        safe_path(self.name.as_str())
+    }
+}
+
+/// The entries of the archive `bytes`, to its end mark (a header of zeros) or its last byte.
+/// Fails if it ends inside an entry or the filling after it, a header's checksum is not its bytes', or a header is
+/// not one.
+pub fn read(bytes: &[u8]) -> Vec<Entry> with fail(CompressError) {
+    read_within(bytes, bytes.len())?
+}
+
+/// `read`, failing with `TooLarge` if the entries hold more than `most` bytes together.
+pub fn read_within(bytes: &[u8], most: int) -> Vec<Entry> with fail(CompressError)
+    requires most >= 0
+{
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut at = 0;
+    let mut left = most;
+    while at < bytes.len() {
+        match next(bytes, at, left)? {
+            Some((entry, after)) => {
+                left -= entry.data.len();
+                entries.push(entry);
+                at = after;
+            }
+            None => break,
+        }
+    }
+    entries
+}
+
+/// The reading of an archive that comes a piece at a time: it holds the entry that is coming,
+/// and no other.
+pub struct Reader {
+    /// The bytes given that are not yet a whole entry.
+    held: Vec<u8>,
+    /// Whether the archive's end mark has come.
+    ended: bool,
+    /// How many bytes its entries may still hold.
+    left: int,
+}
+
+impl Reader {
+    pub fn new() -> Reader {
+        Reader { held: Vec::new(), ended: false, left: 4611686018427387904 }
+    }
+
+    /// The same reading, failing with `TooLarge` at an entry that holds more than `most`
+    /// bytes, or once they hold more together.
+    pub fn within(self, most: int) -> Reader
+        requires most >= 0
+    {
+        let mut r = self;
+        r.left = most;
+        r
+    }
+
+    /// Takes the archive's next bytes: the entries they complete. Fails as `read` does. What
+    /// comes after the end mark is not read.
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Entry> with fail(CompressError) {
+        let mut entries: Vec<Entry> = Vec::new();
+        if self.ended {
+            return entries;
+        }
+        self.held.extend_from_slice(bytes);
+        let mut at = 0;
+        while at < self.held.len() {
+            match try { next(self.held.as_slice(), at, self.left)? } {
+                Ok(Some((entry, after))) => {
+                    self.left -= entry.data.len();
+                    entries.push(entry);
+                    at = after;
+                }
+                Ok(None) => {
+                    self.ended = true;
+                    at = self.held.len();
+                }
+                // The rest of the entry has not come yet.
+                Err(CompressError::Truncated) => break,
+                Err(e)                        => fail(e),
+            }
+        }
+        if at > 0 {
+            self.held = Vec::from_slice(&self.held.as_slice()[at..]);
+        }
+        entries
+    }
+
+    /// Ends the reading: fails with `Truncated` if the archive ended inside an entry.
+    pub fn finish(self) with fail(CompressError) {
+        if !self.held.is_empty() {
+            fail(CompressError::Truncated);
+        }
+    }
+}
+
+/// The entry whose first header is at `at`, and where the one after it starts; none at the
+/// archive's end mark. Fails with `Truncated` if `bytes` end before the entry does, and with
+/// `TooLarge` if it holds more than `most` bytes.
+fn next(bytes: &[u8], at: int, most: int) -> Option<(Entry, int)> with fail(CompressError) {
+    let mut at = at;
+    // What entries before the one meant say of it: a long name, a long link, a size, a time.
+    let mut name: Option<String> = None;
+    let mut link: Option<String> = None;
+    let mut size: Option<int> = None;
+    let mut modified: Option<int> = None;
+    loop {
+        if at + BLOCK > bytes.len() {
+            fail(CompressError::Truncated);
+        }
+        let h = &bytes[at..at + BLOCK];
+        if zeros(h) {
+            return None;
+        }
+        let mut sum = 0;
+        for i in 0..BLOCK {
+            // The checksum is of the header with spaces where the checksum is.
+            sum += if i >= 148 && i < 156 { 32 } else { byte(h[i]) };
+        }
+        if number(&h[148..156])? != sum {
+            fail(CompressError::Checksum);
+        }
+        let kind = h[156];
+        let stated = number(&h[124..136])?;
+        let start = at + BLOCK;
+        // 'L' and 'K': the next entry's name, or its link, as this one's bytes. 'x': pax
+        // records for the next entry. 'g': pax records for every entry, which are not used.
+        if kind == 76 || kind == 75 || kind == 120 || kind == 103 {
+            if stated > LONGEST {
+                fail(CompressError::Invalid("a tar entry's name or pax header is too long".to_string()));
+            }
+            if start + stated > bytes.len() {
+                fail(CompressError::Truncated);
+            }
+            let body = &bytes[start..start + stated];
+            if kind == 76 {
+                name = Some(text(body)?);
+            } else if kind == 75 {
+                link = Some(text(body)?);
+            } else if kind == 120 {
+                pax(body, &mut name, &mut link, &mut size, &mut modified)?;
+            }
+            at = start + padded(stated);
+            continue;
+        }
+        let ustar = h[257] == 117 && h[258] == 115 && h[259] == 116 && h[260] == 97 && h[261] == 114 && h[262] == 0;
+        let full = match replace(&mut name, None) {
+            Some(n) => n,
+            None    => {
+                let mut n = if ustar { text(&h[345..500])? } else { String::new() };
+                if !n.is_empty() {
+                    n.push_str("/");
+                }
+                n.push_str(text(&h[0..100])?.as_str());
+                n
+            }
+        };
+        let target = match replace(&mut link, None) {
+            Some(l) => l,
+            None    => text(&h[157..257])?,
+        };
+        let mut full = full;
+        let is = match kind {
+            // An archive older than ustar marks a directory by its name's last `/`.
+            0 | 48 | 55 => if !ustar && full.as_str().ends_with("/") { Kind::Dir } else { Kind::File },
+            49          => Kind::Hardlink,
+            50          => Kind::Symlink,
+            53          => Kind::Dir,
+            _           => Kind::Other,
+        };
+        // A directory's name is given without the `/` that ends it.
+        if is == Kind::Dir && full.len() > 1 && full.as_str().ends_with("/") {
+            full.pop();
+        }
+        // A link and a directory have no bytes, whatever size their headers say.
+        let len = match is {
+            Kind::File | Kind::Other => size.unwrap_or(stated),
+            _                        => 0,
+        };
+        if len > most {
+            fail(CompressError::TooLarge);
+        }
+        // Its bytes, and their filling to a whole block, are there.
+        let after = start + padded(len);
+        if after > bytes.len() {
+            fail(CompressError::Truncated);
+        }
+        let entry = Entry { name: full, kind: is, data: Vec::from_slice(&bytes[start..start + len]), link: if is == Kind::Symlink || is == Kind::Hardlink { target } else { String::new() }, mode: number(&h[100..108])? & 0o7777, modified: match modified {
+            Some(m) => m,
+            None    => number(&h[136..148])?,
+        } };
+        return Some((entry, after));
+    }
+}
+
+/// `n` filled to a multiple of a block.
+fn padded(n: int) -> int {
+    (n + BLOCK - 1) / BLOCK * BLOCK
+}
+
+fn zeros(block: &[u8]) -> bool {
+    for b in block {
+        if *b != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// The number a header's field holds: octal digits, with spaces or zero bytes around them;
+/// or, where the first byte's high bit is set (GNU's), the rest as a number of base 256.
+fn number(field: &[u8]) -> int with fail(CompressError) {
+    if byte(field[0]) & 128 != 0 {
+        let mut v = byte(field[0]) & 127;
+        for i in 1..field.len() {
+            if v >= 36028797018963968 {
+                fail(CompressError::Invalid("a tar header's number is too large".to_string()));
+            }
+            v = v * 256 + byte(field[i]);
+        }
+        return v;
+    }
+    let mut v = 0;
+    let mut i = 0;
+    while i < field.len() && field[i] == 32 {
+        i += 1;
+    }
+    while i < field.len() && field[i] >= 48 && field[i] <= 55 {
+        v = v * 8 + byte(field[i]) - 48;
+        i += 1;
+    }
+    while i < field.len() {
+        if field[i] != 32 && field[i] != 0 {
+            fail(CompressError::Invalid("a tar header's number is not one".to_string()));
+        }
+        i += 1;
+    }
+    v
+}
+
+/// The text a field holds, up to its first zero byte: UTF-8, or the header is refused.
+fn text(field: &[u8]) -> String with fail(CompressError) {
+    let mut n = 0;
+    while n < field.len() && field[n] != 0 {
+        n += 1;
+    }
+    try { String::from_utf8(Vec::from_slice(&field[0..n]))? } catch {
+        _ => fail(CompressError::Invalid("a tar entry's name is not UTF-8".to_string())),
+    }
+}
+
+/// Reads a pax header's records, each `length key=value\n` with the length that of the whole
+/// record: those that say an entry's path, its link's, its size and its time.
+fn pax(body: &[u8], name: &mut Option<String>, link: &mut Option<String>, size: &mut Option<int>, modified: &mut Option<int>) with fail(CompressError) {
+    let mut at = 0;
+    while at < body.len() {
+        let mut len = 0;
+        let mut i = at;
+        while i < body.len() && body[i] >= 48 && body[i] <= 57 && len <= LONGEST {
+            len = len * 10 + byte(body[i]) - 48;
+            i += 1;
+        }
+        // After the length a space, and the record ends within the header with a line feed.
+        if i == at || i >= body.len() || body[i] != 32 || at + len > body.len() || at + len <= i + 1 || body[at + len - 1] != 10 {
+            fail(CompressError::Invalid("a pax header's record is not one".to_string()));
+        }
+        let record = &body[i + 1..at + len - 1];
+        let mut eq = 0;
+        while eq < record.len() && record[eq] != 61 {
+            eq += 1;
+        }
+        if eq == record.len() {
+            fail(CompressError::Invalid("a pax header's record is not one".to_string()));
+        }
+        let key = &record[0..eq];
+        let value = &record[eq + 1..];
+        if key == "path".as_bytes() {
+            *name = Some(text(value)?);
+        } else if key == "linkpath".as_bytes() {
+            *link = Some(text(value)?);
+        } else if key == "size".as_bytes() {
+            *size = Some(decimal(value)?);
+        } else if key == "mtime".as_bytes() {
+            *modified = Some(decimal(value)?);
+        }
+        at += len;
+    }
+}
+
+/// The whole number `digits` start with: a time's may go on with a fraction.
+fn decimal(digits: &[u8]) -> int with fail(CompressError) {
+    let mut v = 0;
+    let mut i = 0;
+    while i < digits.len() && digits[i] >= 48 && digits[i] <= 57 {
+        if v > 100000000000000000 {
+            fail(CompressError::Invalid("a pax header's number is too large".to_string()));
+        }
+        v = v * 10 + byte(digits[i]) - 48;
+        i += 1;
+    }
+    if i == 0 || (i < digits.len() && digits[i] != 46) {
+        fail(CompressError::Invalid("a pax header's number is not one".to_string()));
+    }
+    v
+}
+
+/// `entries` as an archive. Fails with `Invalid` at an entry a ustar header cannot hold: a
+/// name of more than 100 bytes that does not split at a `/` into 155 bytes at most and 100
+/// at most, a link of more than 100 bytes, or a file of 8 GiB or more.
+pub fn write(entries: &[Entry]) -> Vec<u8> with fail(CompressError) {
+    let mut out: Vec<u8> = Vec::new();
+    for e in entries {
+        append(&mut out, e)?;
+    }
+    finish(&mut out);
+    out
+}
+
+/// Appends `entry` to the archive `out` holds the start of: its header, and its bytes if it
+/// is a file. Fails as `write` does, appending nothing.
+pub fn append(out: &mut Vec<u8>, entry: &Entry) with fail(CompressError) {
+    let mut name = Vec::from_slice(entry.name.as_bytes());
+    // A directory's name ends with a `/`.
+    if entry.kind == Kind::Dir && (name.is_empty() || name[name.len() - 1] != 47) {
+        name.push(47);
+    }
+    // Where the name splits: the first `/` that leaves both parts short enough.
+    let mut split = 0;
+    if name.len() > 100 {
+        let mut found = false;
+        for i in 1..name.len() - 1 {
+            if name[i] == 47 && i <= 155 && name.len() - i - 1 <= 100 {
+                split = i;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            fail(CompressError::Invalid("a name too long for a tar header".to_string()));
+        }
+    }
+    let link = entry.link.as_bytes();
+    let data = if entry.kind == Kind::File || entry.kind == Kind::Other { entry.data.as_slice() } else { &entry.data.as_slice()[0..0] };
+    if link.len() > 100 {
+        fail(CompressError::Invalid("a link too long for a tar header".to_string()));
+    }
+    if data.len() >= 8589934592 || entry.modified < 0 || entry.modified >= 8589934592 || entry.mode < 0 || entry.mode > 0o7777 {
+        fail(CompressError::Invalid("a size, time or mode a tar header cannot hold".to_string()));
+    }
+    let mut h: Vec<u8> = Vec::filled(0, BLOCK);
+    let rest = if split == 0 { 0 } else { split + 1 };
+    for i in rest..name.len() {
+        h[i - rest] = name[i];
+    }
+    for i in 0..split {
+        h[345 + i] = name[i];
+    }
+    octal(&mut h, 100, 7, entry.mode);
+    octal(&mut h, 108, 7, 0);
+    octal(&mut h, 116, 7, 0);
+    octal(&mut h, 124, 11, data.len());
+    octal(&mut h, 136, 11, entry.modified);
+    h[156] = match entry.kind {
+        Kind::File     => 48,
+        Kind::Hardlink => 49,
+        Kind::Symlink  => 50,
+        Kind::Dir      => 53,
+        // A kind that was not known is written as a file.
+        Kind::Other => 48,
+    };
+    for i in 0..link.len() {
+        h[157 + i] = link[i];
+    }
+    // "ustar", a zero byte, and the version "00".
+    let magic = "ustar".as_bytes();
+    for i in 0..5 {
+        h[257 + i] = magic[i];
+    }
+    h[263] = 48;
+    h[264] = 48;
+    // The checksum, of the header with spaces where it goes: six digits, a zero byte, a space.
+    let mut sum = 8 * 32;
+    for b in &h {
+        sum += byte(*b);
+    }
+    octal(&mut h, 148, 6, sum);
+    h[155] = 32;
+    out.extend_from_slice(h.as_slice());
+    out.extend_from_slice(data);
+    fill(out, padded(data.len()) - data.len());
+}
+
+/// Ends the archive `out` holds: two headers of zeros.
+pub fn finish(out: &mut Vec<u8>) {
+    fill(out, 2 * BLOCK);
+}
+
+/// Appends `n` zero bytes.
+fn fill(out: &mut Vec<u8>, n: int) {
+    out.extend_from_slice(Vec::filled(0, n).as_slice());
+}
+
+/// Writes `v` at `at` of `h` as `digits` octal digits, and a zero byte after them.
+fn octal(h: &mut Vec<u8>, at: int, digits: int, v: int) {
+    let mut v = v;
+    for k in 0..digits {
+        h[at + digits - 1 - k] = (48 + (v & 7)).truncate::<u8>();
+        v = v >> 3;
+    }
+    h[at + digits] = 0;
+}

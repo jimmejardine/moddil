@@ -1,0 +1,189 @@
+// tar archives: Python's `tarfile` read, and written the same; long names; archives in gzip
+// streams, whole and a piece at a time; and what is not an archive refused.
+
+use compress::tar::{Entry, Kind, Reader};
+use compress::{CompressError, Deflater, Format, Inflater, Level, gzip, tar};
+
+use mod::bytes_of;
+
+/// Archives `tarfile` made, each in a gzip stream (`tarfile.open(mode="w")`, then
+/// `gzip.compress`). In ustar's format: a file, a directory, a symbolic link, a file whose
+/// name of 127 bytes is split into the header's two fields, and a hard link.
+const TAR_GZ: &str = "1f8b08000000000002ffedd74b0ac2301006e0597b8a1c40da24cde33c5a0b118b155bc1e39b6663b5f8809280e6ff3609d904fa3333a96bdab62b86eb40f170cf281556ef79e55c54249496ca5aaec2b9354a13e394c0a51f36677f25e5c98df9af99ff062b82fcecbaba2f23df3196b8d5fa75fdfbfdbdfe853f375671621af59f26ff767f3cc4cedfdab7f93fec85309520268ba274b1e753e6f96f1728ebef8209f37f9efb247335d9fb3e516963e48fcfffcd0229ebbf694e9882f90afd55c6fd01f8f8fe9ff77fff1820265c829f93ccfb3f000000000000000000000000fc971b7d6e419d00280000";
+
+/// In GNU's format: a file with a name of 308 bytes, and a symbolic link to a path of 150.
+const TAR_GNU_GZ: &str = "1f8b08000000000002ffedd5cd4ac3401486e1b9945c413273ce49c6eedc9b9b10fca1582ad408bd7cd3b720a25470d150ecf72e4e87c24317e9c9b45ddbdd8eafdbe771bd7d49e7291f3bf59963e83fcfc7ef6b1d2c35635aa0f7b7e97ed734e94a7b58ef72ee0eb3308de9cc60f6cc81599937ccd561166cc1166cc1166cc1166cc1166cc11ad6b08635ac610d6b58c31ad6b08e75ac631deb58c73ad6b18e756c60031bd8c00636b0810d6c6063d53dad378fedb49ff4fcfff6fc0f4b3d449cdcfff90df0e55c53b6bef8bcff59fb7ff636f3ab3fa9abadbd80fbdfacfeb8fffb3e3577daffb3375d64dacbc5deff0bfc06b77aadbfdcffdfce1e439eef7f5be2af76e5fbaf94524a29a594524a29a594524a29a5fe571fb131980600280000";
+
+/// In pax's format: the same two, the file modified at 1700000000.5, and a file whose name is
+/// not ASCII.
+const TAR_PAX_GZ: &str = "1f8b08000000000002ffed97cd4e8340148559f729780298fb03d32e9aba74e92b4c528c44da34edd4f056be80bbbe98708cc6a8d51558e57e8bd309c997493b5c0ecdf22cbfba09ed7515d6d53e1904f7c2b94f57b0bead719d1c5399a46d3202c7430cfb6efb649a08cdd35d8877cb75bd772eef93908c14a4220b6489f4c83972d127c125b80497e0125c824b70092ec125b80c97e1325c86cb70192ec365b80c97e10a5c812b7005aec015b80257e00a5c81ab7015aec255b80a57e12a5c85ab707591dfd64d95c536ce98d34dac37d592fcebdd9b15b3bf74fe631c7bffb394aa67e7df394948bba780f74efbeb5c70f748489dcdffe0ec429b18d325bb80fe775c7eee7fb1fe1f83aec150ffdb707a7ca8f2d3137acde6622a6cc3aa3bf6557fea83edf173ffbf9b7fa26eed3db1f5ff285f7fd38463b439b0feffbdfe67fde2ff7f61fd3f06546adad4db7bbc04c48bc4de4606a419618f7ea8bdf7dff4ff87b568a95dfff31877d7c4e7df300cc3300cc3300cc3300cc3f8df3c037435cbf800280000";
+
+/// Files named `../evil.txt`, `/etc/passwd`, `ok/../../up` and `fine/..name`.
+const TAR_EVIL_GZ: &str = "1f8b08000000000002ffedd6410ec2201040518ee2098656b13d0f514c1ab53642b5c777eaaae9ce0586a4ff8504321b563f2062c3abbb499a92c9a5528d73df5dad77552fcef3bc6d5c6b7695f9833126ffd42bcd364d065b66433ad9c1c7f83e97d37fad933dfdd33f727b5cadc8bcc6a1a4f7ffe0e89ffe91dda5eb83e6dffb7b28eaff7f74f44fff000000000000000000f8d50780541fd900280000";
+
+/// Each entry on a line: its kind, name, mode, time, how many bytes it holds, and its link.
+fn listed(entries: &[Entry]) -> String {
+    let mut out = String::new();
+    for e in entries {
+        let name = if e.name.len() > 40 { fmt"{e.name.len()} bytes" } else { e.name.clone() };
+        let link = if e.link.len() > 40 { fmt"{e.link.len()} bytes" } else { e.link.clone() };
+        out.push_str(fmt"{e.kind:?} {name} {e.mode} {e.modified} {e.data.len()} {link}\n".as_str());
+    }
+    out
+}
+
+/// The entries of the first archive, as this mod makes them.
+fn five() -> Vec<Entry> {
+    let mut deep = String::new();
+    for _ in 0..60 {
+        deep.push_str("a");
+    }
+    deep.push_str("/");
+    for _ in 0..60 {
+        deep.push_str("b");
+    }
+    deep.push_str("/c.txt");
+    let mut hello = Entry::file("hello.txt", "hello, tar\n".as_bytes());
+    hello.modified = 1700000000;
+    let mut docs = Entry::dir("docs");
+    docs.modified = 1700000001;
+    let mut c = Entry::file(deep.as_str(), "deep".as_bytes());
+    c.mode = 0o600;
+    c.modified = 5;
+    let hard = Entry { name: "hello2.txt".to_string(), kind: Kind::Hardlink, data: Vec::new(), link: "hello.txt".to_string(), mode: 0o644, modified: 0 };
+    let all: Vec<Entry> = [hello, docs, Entry::symlink("docs/link", "../hello.txt"), c, hard];
+    all
+}
+
+fn why<T>(r: Result<T, CompressError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+test "an archive tarfile made is read" {
+    let archive = gzip::decompress(bytes_of(TAR_GZ).as_slice())?;
+    let entries = tar::read(archive.as_slice())?;
+    listed(entries.as_slice())  // => "Kind::File hello.txt 420 1700000000 11 \nKind::Dir docs 493 1700000001 0 \nKind::Symlink docs/link 511 0 0 ../hello.txt\nKind::File 127 bytes 384 5 4 \nKind::Hardlink hello2.txt 420 0 0 hello.txt\n"
+    ;
+    (mod::text_of(entries[0].data.clone()), entries[3].name.len(), entries[3].name.as_str().ends_with("b/c.txt"), entries == five())  // => ("hello, tar\n", 127, true, true)
+}
+
+test "an archive is written as tarfile writes it" {
+    let theirs = gzip::decompress(bytes_of(TAR_GZ).as_slice())?;
+    let ours = tar::write(five().as_slice())?;
+    // tarfile fills its archive with zeros to a multiple of 10,240 bytes; this ends it with
+    // the two blocks of zeros that mark its end.
+    let mut rest = 0;
+    for b in &theirs.as_slice()[ours.len()..] {
+        rest += b.saturate::<int>();
+    }
+    (ours.len(), theirs.len(), ours.as_slice() == &theirs.as_slice()[0..ours.len()], rest)  // => (4608, 10240, true, 0)
+}
+
+test "long names: GNU's entries and pax's records" {
+    let gnu = tar::read(gzip::decompress(bytes_of(TAR_GNU_GZ).as_slice())?.as_slice())?;
+    listed(gnu.as_slice())  // => "Kind::File 308 bytes 420 7 4 \nKind::Symlink l 511 0 0 150 bytes\n"
+    ;
+    let pax = tar::read(gzip::decompress(bytes_of(TAR_PAX_GZ).as_slice())?.as_slice())?;
+    listed(pax.as_slice())  // => "Kind::File 308 bytes 420 1700000000 3 \nKind::File naïve/ü.txt 420 9 6 \nKind::Symlink l 511 0 0 150 bytes\n"
+    ;
+    (gnu[0].name.as_str().starts_with("dir00/dir01/"), gnu[0].name.as_str().ends_with("/dir49/file.txt"), gnu[0].name == pax[0].name, gnu[1].link == pax[2].link)  // => (true, true, true, true)
+}
+
+test "a tar.gz is made and read, whole and a piece at a time" {
+    let entries = five();
+    let whole = gzip::compress(tar::write(entries.as_slice())?.as_slice(), Level::Best);
+    (whole.len() < 300, tar::read(gzip::decompress(whole.as_slice())?.as_slice())? == entries)  // => (true, true)
+    ;
+    // Made an entry at a time, the archive never held: each entry's bytes go to the gzip
+    // stream, and are dropped.
+    let mut d = Deflater::new(Format::Gzip, Level::Best);
+    let mut made: Vec<u8> = Vec::new();
+    let mut block: Vec<u8> = Vec::new();
+    for e in &entries {
+        tar::append(&mut block, e)?;
+        d.feed(block.as_slice(), &mut made);
+        block.clear();
+    }
+    tar::finish(&mut block);
+    d.feed(block.as_slice(), &mut made);
+    d.finish(&mut made);
+    made == whole  // => true
+    ;
+    // Read 100 bytes at a time: the gzip stream's give the archive's, which give entries.
+    let mut i = Inflater::new(Format::Gzip);
+    let mut r = Reader::new().within(1000);
+    let mut read: Vec<Entry> = Vec::new();
+    let mut at = 0;
+    while at < made.len() {
+        let to = if at + 100 < made.len() { at + 100 } else { made.len() };
+        let mut piece: Vec<u8> = Vec::new();
+        i.feed(&made.as_slice()[at..to], &mut piece)?;
+        let ready = r.feed(piece.as_slice())?;
+        for e in ready {
+            read.push(e);
+        }
+        at = to;
+    }
+    i.finish()?;
+    r.finish()?;
+    read == entries  // => true
+}
+
+test "an archive's names are given as they are, and checked" {
+    let evil = tar::read(gzip::decompress(bytes_of(TAR_EVIL_GZ).as_slice())?.as_slice())?;
+    let mut seen = String::new();
+    for e in &evil {
+        seen.push_str(fmt"{e.name}: {e.is_safe()}; ".as_str());
+    }
+    seen  // => "../evil.txt: false; /etc/passwd: false; ok/../../up: false; fine/..name: true; "
+    ;
+    (compress::safe_path("a/b.txt"), compress::safe_path(""), compress::safe_path("C:\\x"), compress::safe_path("\\\\host\\x"), compress::safe_path("a\\..\\b"), compress::safe_path("..."))  // => (true, false, false, false, false, true)
+}
+
+test "what is not an archive is refused" {
+    let archive = gzip::decompress(bytes_of(TAR_GZ).as_slice())?;
+    // Cut inside the first file, and after its header.
+    why(try { tar::read(&archive.as_slice()[0..520])? })  // => "the compressed stream ends early"
+    ;
+    why(try { tar::read(&archive.as_slice()[0..300])? })  // => "the compressed stream ends early"
+    ;
+    // The last entry, with no end mark after it, is read.
+    tar::read(&archive.as_slice()[0..3584])?.len()  // => 5
+    ;
+    // A header that was changed, and bytes that are no header.
+    let mut bad = archive.clone();
+    bad[1] = 105;
+    why(try { tar::read(bad.as_slice())? })  // => "the bytes are not what the checksum was made of"
+    ;
+    why(try { tar::read(mod::noise(1024).as_slice())? })  // => "the bytes are not what the checksum was made of"
+    ;
+    // More bytes than the reader allows: the first file holds 11, the fourth 4.
+    why(try { tar::read_within(archive.as_slice(), 10)? })  // => "the stream gives more bytes than allowed"
+    ;
+    why(try { tar::read_within(archive.as_slice(), 14)? })  // => "the stream gives more bytes than allowed"
+    ;
+    why(try { tar::read_within(archive.as_slice(), 15)? })  // => "read"
+    ;
+    // A piece at a time, an archive that ends inside an entry.
+    let mut r = Reader::new();
+    let some = r.feed(&archive.as_slice()[0..1100])?.len();
+    (some, why(try { r.finish()? }))  // => (1, "the compressed stream ends early")
+}
+
+test "an entry a ustar header cannot hold is refused" {
+    let mut fits = String::new();
+    for _ in 0..100 {
+        fits.push_str("x");
+    }
+    let mut long = fits.clone();
+    long.push_str("x");
+    why(try { tar::write(&[Entry::file(long.as_str(), "".as_bytes())][..])? })  // => "not a compressed stream: a name too long for a tar header"
+    ;
+    why(try { tar::write(&[Entry::symlink("l", long.as_str())][..])? })  // => "not a compressed stream: a link too long for a tar header"
+    ;
+    // 100 bytes fit the name's field.
+    tar::read(tar::write(&[Entry::file(fits.as_str(), "".as_bytes())][..])?.as_slice())?[0].name.len()  // => 100
+}

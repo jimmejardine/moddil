@@ -1,5 +1,6 @@
-//! DEFLATE (RFC 1951): `inflate` reads every kind of block; `deflate` writes one block, of the
-//! kind its level says.
+//! DEFLATE (RFC 1951). `inflate` reads every kind of block, its codes looked up in tables;
+//! `deflate` writes blocks of the kind its level says. Both are also states a stream is given
+//! to a piece at a time (`Unpacker`, `Packer`), which `mod::stream` wraps.
 
 use mod::{CompressError, Level, byte};
 
@@ -21,44 +22,102 @@ const WINDOW: int = 32768;
 
 const LONGEST: int = 258;
 
+/// The most literals and repeats a block is made of.
+const BLOCK: int = 16383;
+
+/// How many bits of a code its table is looked up by: a longer code is read a bit at a time.
+const LOOKUP: int = 10;
+
+/// More bytes than a stream gives: no limit.
+pub(mod) const NO_LIMIT: int = 4611686018427387904;
+
 /// Where a stream's reader is: the next byte, and the bits taken from the bytes before it and
-/// not yet read, lowest first.
-pub(mod) struct Reader {
+/// not yet read, lowest first; and where it was when it was last marked.
+pub struct Reader {
     pub(mod) at: int,
     held: int,
     count: int,
+    marked: (int, int, int),
 }
 
 impl Reader {
     pub(mod) fn new(at: int) -> Reader {
-        Reader { at, held: 0, count: 0 }
+        Reader { at, held: 0, count: 0, marked: (at, 0, 0) }
+    }
+
+    /// Takes whole bytes while there are some and room for them: 49 bits or more are held
+    /// after it, unless the bytes end.
+    fn fill(&mut self, bytes: &[u8]) {
+        while self.count <= 48 && self.at < bytes.len() {
+            self.held = self.held | (byte(bytes[self.at]) << self.count);
+            self.at += 1;
+            self.count += 8;
+        }
     }
 
     /// The next `n` bits (16 at most), the first read lowest.
     fn bits(&mut self, bytes: &[u8], n: int) -> int with fail(CompressError) {
-        while self.count < n {
-            if self.at >= bytes.len() {
+        if self.count < n {
+            self.fill(bytes);
+            if self.count < n {
                 fail(CompressError::Truncated);
             }
-            self.held = self.held | (byte(bytes[self.at]) << self.count);
-            self.at += 1;
-            self.count += 8;
         }
         let v = self.held & ((1 << n) - 1);
         self.held = self.held >> n;
         self.count -= n;
         v
     }
+
+    /// Steps to the next whole byte not read: the bits left of the one before are dropped.
+    pub(mod) fn align(&mut self) {
+        self.at -= self.count >> 3;
+        self.held = 0;
+        self.count = 0;
+    }
+
+    /// Notes where it is, for `back`.
+    fn mark(&mut self) {
+        self.marked = (self.at, self.held, self.count);
+    }
+
+    /// Goes back to where it was last marked.
+    fn back(&mut self) {
+        let (at, held, count) = self.marked;
+        self.at = at;
+        self.held = held;
+        self.count = count;
+    }
+
+    /// Gives back the whole bytes it holds unread, and forgets the bytes before it, which it
+    /// has read: how many those were. It counts from the byte after them, and is marked there.
+    pub(mod) fn forget(&mut self) -> int {
+        let whole = self.count >> 3;
+        self.count -= whole * 8;
+        self.held = self.held & ((1 << self.count) - 1);
+        let read = self.at - whole;
+        self.at = 0;
+        self.marked = (0, self.held, self.count);
+        read
+    }
 }
 
-/// A canonical Huffman code, as its decoder wants it: how many symbols have each length, and
-/// the symbols in the order of their codes.
-struct Code {
+/// A canonical Huffman code, as its decoder wants it: how many symbols have each length, the
+/// symbols in the order of their codes, and a table of the symbols by the next `LOOKUP` bits.
+pub struct Code {
     count: Vec<int>,
     symbol: Vec<int>,
+    /// For each `LOOKUP` bits a code of that length or less begins, its symbol times 16, plus
+    /// its length; 0 for bits that begin a longer code, or none.
+    table: Vec<int>,
 }
 
 impl Code {
+    /// A code of no symbols.
+    fn none() -> Code {
+        Code { count: Vec::new(), symbol: Vec::new(), table: Vec::new() }
+    }
+
     /// The code whose symbol `i` has `lengths[i]` bits (none if 0). Fails if the lengths are
     /// not a code's: more codes of a length than there are, or, if it is to be `whole`, fewer
     /// than fill the code, unless it has one symbol only.
@@ -77,33 +136,76 @@ impl Code {
         if whole && left > 0 && lengths.len() - count[0] != 1 {
             fail(CompressError::Invalid("a code that leaves bit patterns unused".to_string()));
         }
+        // Where each length's symbols start in the order of their codes, and its first code.
         let mut start: Vec<int> = Vec::from_array([0; 16]);
+        let mut next: Vec<int> = Vec::from_array([0; 16]);
         for len in 1..15 {
             start[len + 1] = start[len] + count[len];
         }
-        let mut symbol: Vec<int> = Vec::with_capacity(lengths.len());
-        for _ in 0..lengths.len() {
-            symbol.push(0);
+        let mut code = 0;
+        for len in 1..16 {
+            next[len] = code;
+            code = (code + count[len]) * 2;
         }
+        let mut symbol: Vec<int> = Vec::filled(0, lengths.len());
+        let mut table: Vec<int> = Vec::filled(0, 1 << LOOKUP);
         for i in 0..lengths.len() {
             let l = lengths[i];
-            if l != 0 {
-                symbol[start[l]] = i;
-                start[l] += 1;
+            if l == 0 {
+                continue;
+            }
+            symbol[start[l]] = i;
+            start[l] += 1;
+            let c = next[l];
+            next[l] += 1;
+            if l <= LOOKUP {
+                // The code as it is read, its first bit lowest, then every pattern after it.
+                let mut read = 0;
+                for bit in 0..l {
+                    read = read | (((c >> bit) & 1) << (l - 1 - bit));
+                }
+                let entry = i * 16 + l;
+                while read < (1 << LOOKUP) {
+                    table[read] = entry;
+                    read += 1 << l;
+                }
             }
         }
-        Code { count, symbol }
+        Code { count, symbol, table }
     }
 
-    /// The next symbol of `bytes`, read a bit at a time.
+    /// The next symbol of `bytes`.
     fn next(&self, r: &mut Reader, bytes: &[u8]) -> int with fail(CompressError) {
+        if r.count < 15 {
+            r.fill(bytes);
+        }
+        let entry = self.table[r.held & ((1 << LOOKUP) - 1)];
+        let len = entry & 15;
+        if len == 0 {
+            return self.long(r)?;
+        }
+        if len > r.count {
+            fail(CompressError::Truncated);
+        }
+        r.held = r.held >> len;
+        r.count -= len;
+        entry >> 4
+    }
+
+    /// The next symbol of the bits `r` holds, read a bit at a time: one with a long code.
+    fn long(&self, r: &mut Reader) -> int with fail(CompressError) {
         let mut code = 0;
         let mut first = 0;
         let mut index = 0;
         for len in 1..16 {
-            code = code | r.bits(bytes, 1)?;
+            if len > r.count {
+                fail(CompressError::Truncated);
+            }
+            code = code | ((r.held >> (len - 1)) & 1);
             let count = self.count[len];
             if code - count < first {
+                r.held = r.held >> len;
+                r.count -= len;
                 return self.symbol[index + (code - first)];
             }
             index += count;
@@ -145,62 +247,123 @@ pub fn inflate_within(bytes: &[u8], most: int) -> Vec<u8> with fail(CompressErro
 /// the stream's last byte.
 pub(mod) fn inflate_from(bytes: &[u8], r: &mut Reader, most: Option<int>) -> Vec<u8> with fail(CompressError) {
     let mut out: Vec<u8> = Vec::new();
-    loop {
-        let last = r.bits(bytes, 1)?;
-        match r.bits(bytes, 2)? {
-            0 => stored(bytes, r, &mut out, most)?,
-            1 => {
-                let (lit, dist) = fixed_lengths();
-                // The fixed distance code leaves two of its patterns unused.
-                coded(bytes, r, &Code::new(lit.as_slice(), true)?, &Code::new(dist.as_slice(), false)?, &mut out, most)?;
-            }
-            2 => {
-                let (lit, dist) = sent_codes(bytes, r)?;
-                coded(bytes, r, &lit, &dist, &mut out, most)?;
-            }
-            _ => fail(CompressError::Invalid("a block of no kind".to_string())),
-        }
-        if last == 1 {
-            break;
-        }
-    }
-    // The bits left of the stream's last byte are its own.
-    r.held = 0;
-    r.count = 0;
+    let mut u = Unpacker::new();
+    u.run(bytes, r, &mut out, most.unwrap_or(NO_LIMIT))?;
     out
 }
 
-/// Fails if `out` holds more than `most` says.
-fn within(out: &Vec<u8>, most: Option<int>) with fail(CompressError) {
-    if let Some(most) = most {
-        if out.len() > most {
-            fail(CompressError::TooLarge);
-        }
-    }
+/// Where in a stream an `Unpacker` is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// Before a block.
+    Start,
+    /// In a stored block.
+    Stored,
+    /// In a block's data, written in codes.
+    Coded,
+    /// After the last block.
+    Done,
 }
 
-/// A stored block: its length, twice, then its bytes.
-fn stored(bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>, most: Option<int>) with fail(CompressError) {
-    // It starts at the next whole byte.
-    r.held = 0;
-    r.count = 0;
-    if r.at + 4 > bytes.len() {
-        fail(CompressError::Truncated);
+/// The reading of a DEFLATE stream that may come a piece at a time: `run` reads what there is
+/// and can be called again with more.
+pub struct Unpacker {
+    phase: Phase,
+    /// Whether the block it is in is the last.
+    last: bool,
+    /// The bytes left of a stored block.
+    left: int,
+    /// The codes of a coded block.
+    lit: Code,
+    dist: Code,
+}
+
+impl Unpacker {
+    pub(mod) fn new() -> Unpacker {
+        Unpacker { phase: Phase::Start, last: false, left: 0, lit: Code::none(), dist: Code::none() }
     }
-    let len = byte(bytes[r.at]) | (byte(bytes[r.at + 1]) << 8);
-    let not = byte(bytes[r.at + 2]) | (byte(bytes[r.at + 3]) << 8);
-    if len != (not ^ 65535) {
-        fail(CompressError::Invalid("a stored block whose two lengths differ".to_string()));
+
+    /// Reads the stream on from `r`, appending its bytes to `out`, whose last 32 KiB (or all,
+    /// if it has fewer) are those the stream gave last: to the stream's end, where `r` is left
+    /// after its last byte. Fails with `Truncated` where `bytes` end first, `r` left where to
+    /// read on from once more bytes follow those it has not read; and with `TooLarge` once
+    /// `out` is longer than `most`.
+    pub(mod) fn run(&mut self, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>, most: int) with fail(CompressError) {
+        try { self.blocks(bytes, r, out, most)? } catch {
+            e => {
+                r.back();
+                fail(e)
+            }
+        }
     }
-    r.at += 4;
-    if r.at + len > bytes.len() {
-        fail(CompressError::Truncated);
+
+    fn blocks(&mut self, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>, most: int) with fail(CompressError) {
+        loop {
+            match self.phase {
+                Phase::Start => {
+                    r.mark();
+                    self.last = r.bits(bytes, 1)? == 1;
+                    match r.bits(bytes, 2)? {
+                        0 => {
+                            // It starts at the next whole byte: its length, twice.
+                            r.align();
+                            if r.at + 4 > bytes.len() {
+                                fail(CompressError::Truncated);
+                            }
+                            let len = byte(bytes[r.at]) | (byte(bytes[r.at + 1]) << 8);
+                            let not = byte(bytes[r.at + 2]) | (byte(bytes[r.at + 3]) << 8);
+                            if len != (not ^ 65535) {
+                                fail(CompressError::Invalid("a stored block whose two lengths differ".to_string()));
+                            }
+                            r.at += 4;
+                            self.left = len;
+                            self.phase = Phase::Stored;
+                        }
+                        1 => {
+                            let (lit, dist) = fixed_lengths();
+                            self.lit = Code::new(lit.as_slice(), true)?;
+                            // The fixed distance code leaves two of its patterns unused.
+                            self.dist = Code::new(dist.as_slice(), false)?;
+                            self.phase = Phase::Coded;
+                        }
+                        2 => {
+                            let (lit, dist) = sent_codes(bytes, r)?;
+                            self.lit = lit;
+                            self.dist = dist;
+                            self.phase = Phase::Coded;
+                        }
+                        _ => fail(CompressError::Invalid("a block of no kind".to_string())),
+                    }
+                    r.mark();
+                }
+                Phase::Stored => {
+                    let have = bytes.len() - r.at;
+                    let n = if self.left < have { self.left } else { have };
+                    out.extend_from_slice(&bytes[r.at..r.at + n]);
+                    r.at += n;
+                    self.left -= n;
+                    r.mark();
+                    if out.len() > most {
+                        fail(CompressError::TooLarge);
+                    }
+                    if self.left > 0 {
+                        fail(CompressError::Truncated);
+                    }
+                    self.phase = if self.last { Phase::Done } else { Phase::Start };
+                }
+                Phase::Coded => {
+                    coded(bytes, r, &self.lit, &self.dist, out, most)?;
+                    self.phase = if self.last { Phase::Done } else { Phase::Start };
+                }
+                Phase::Done => {
+                    // The bits left of the stream's last byte are its own.
+                    r.align();
+                    r.mark();
+                    return;
+                }
+            }
+        }
     }
-    for i in 0..len {
-        out.push(bytes[r.at + i]);
-    }
-    r.at += len;
-    within(out, most)?
 }
 
 /// The two codes a block with codes of its own sends before its data.
@@ -244,16 +407,24 @@ fn sent_codes(bytes: &[u8], r: &mut Reader) -> (Code, Code) with fail(CompressEr
         fail(CompressError::Invalid("a block with no code for its end".to_string()));
     }
     let all = lengths.as_slice();
-    (Code::new(&all[0..literals], true)?, Code::new(&all[literals..literals + distances], true)?)
+    // A block of literals alone may send no distance code at all, as zlib allows.
+    let mut far = false;
+    for l in &all[literals..literals + distances] {
+        far = far || *l != 0;
+    }
+    (Code::new(&all[0..literals], true)?, Code::new(&all[literals..literals + distances], far)?)
 }
 
-/// A block's data, in the codes `lit` and `dist`, to its end.
-fn coded(bytes: &[u8], r: &mut Reader, lit: &Code, dist: &Code, out: &mut Vec<u8>, most: Option<int>) with fail(CompressError) {
+/// A block's data, in the codes `lit` and `dist`, to its end. `r` is marked before each
+/// literal or repeat, so that one cut short is read again from its start.
+fn coded(bytes: &[u8], r: &mut Reader, lit: &Code, dist: &Code, out: &mut Vec<u8>, most: int) with fail(CompressError) {
     loop {
+        r.mark();
         let symbol = lit.next(r, bytes)?;
         if symbol < 256 {
             out.push(symbol.truncate::<u8>());
         } else if symbol == 256 {
+            r.mark();
             return;
         } else {
             let k = symbol - 257;
@@ -270,17 +441,20 @@ fn coded(bytes: &[u8], r: &mut Reader, lit: &Code, dist: &Code, out: &mut Vec<u8
                 fail(CompressError::Invalid("a repeat of bytes before the first".to_string()));
             }
             // A byte at a time: a repeat may overlap what it writes.
-            for _ in 0..len {
-                let b = out[out.len() - back];
+            let start = out.len() - back;
+            for i in 0..len {
+                let b = out[start + i];
                 out.push(b);
             }
         }
-        within(out, most)?;
+        if out.len() > most {
+            fail(CompressError::TooLarge);
+        }
     }
 }
 
 /// Where a stream's writer is: the bytes written, and the bits not yet a whole byte.
-struct Writer {
+pub struct Writer {
     out: Vec<u8>,
     held: int,
     count: int,
@@ -302,81 +476,21 @@ impl Writer {
         }
     }
 
-    /// The bytes written, the last one's missing bits zero.
-    fn finish(self) -> Vec<u8> {
-        let mut w = self;
-        if w.count > 0 {
-            w.out.push((w.held & 255).truncate::<u8>());
+    /// Ends the byte it is in, its missing bits zero.
+    fn align(&mut self) {
+        if self.count > 0 {
+            self.out.push((self.held & 255).truncate::<u8>());
+            self.held = 0;
+            self.count = 0;
         }
-        w.out
     }
 }
 
-/// A message as literals and repeats: for each, its length (0 for a literal) and its byte or
-/// how far back it is.
-struct Tokens {
+/// Literals and repeats: for each, its length (0 for a literal) and its byte or how far back
+/// it is.
+pub struct Tokens {
     lengths: Vec<int>,
     values: Vec<int>,
-}
-
-/// `bytes` as literals and the repeats found by trying `tries` earlier places that begin with
-/// the same three bytes, the nearest first.
-fn tokens(bytes: &[u8], tries: int) -> Tokens {
-    let n = bytes.len();
-    let mut t = Tokens { lengths: Vec::new(), values: Vec::new() };
-    // The last place each three bytes' hash was seen at, and for each place the one before it
-    // with its hash.
-    let mut head: Vec<int> = Vec::with_capacity(32768);
-    for _ in 0..32768 {
-        head.push(-1);
-    }
-    let mut before: Vec<int> = Vec::with_capacity(n);
-    for _ in 0..n {
-        before.push(-1);
-    }
-    let mut i = 0;
-    while i < n {
-        let mut best = 0;
-        let mut back = 0;
-        if i + 3 <= n {
-            let longest = if n - i < LONGEST { n - i } else { LONGEST };
-            let mut at = head[hash(bytes, i)];
-            let mut tried = 0;
-            while at >= 0 && i - at <= WINDOW && tried < tries {
-                let mut len = 0;
-                while len < longest && bytes[at + len] == bytes[i + len] {
-                    len += 1;
-                }
-                if len > best {
-                    best = len;
-                    back = i - at;
-                    if len == longest {
-                        break;
-                    }
-                }
-                at = before[at];
-                tried += 1;
-            }
-        }
-        let step = if best >= 3 { best } else { 1 };
-        if best >= 3 {
-            t.lengths.push(best);
-            t.values.push(back);
-        } else {
-            t.lengths.push(0);
-            t.values.push(byte(bytes[i]));
-        }
-        // Each place passed is where its three bytes were last seen.
-        for k in i..i + step {
-            if k + 3 <= n {
-                let h = hash(bytes, k);
-                before[k] = head[h];
-                head[h] = k;
-            }
-        }
-        i += step;
-    }
-    t
 }
 
 /// A hash of the three bytes at `i`.
@@ -564,53 +678,9 @@ fn stored_blocks(bytes: &[u8]) -> Vec<u8> {
     }
 }
 
-/// `t` as one block in the fixed codes.
-fn fixed_block(t: &Tokens) -> Vec<u8> {
-    let (lit, dist) = fixed_lengths();
-    let mut w = Writer::new();
-    w.bits(1, 1);
-    w.bits(1, 2);
-    write_tokens(&mut w, t, lit.as_slice(), codes_for(lit.as_slice()).as_slice(), dist.as_slice(), codes_for(dist.as_slice()).as_slice());
-    w.finish()
-}
-
-/// `t` as one block in codes made for it, which the block sends first.
-fn made_block(t: &Tokens) -> Vec<u8> {
-    // How often each literal, length and distance code is used.
-    let mut lit_uses: Vec<int> = Vec::from_array([0; 286]);
-    let mut dist_uses: Vec<int> = Vec::from_array([0; 30]);
-    lit_uses[256] = 1;
-    for i in 0..t.lengths.len() {
-        if t.lengths[i] == 0 {
-            lit_uses[t.values[i]] += 1;
-        } else {
-            lit_uses[257 + code_of(&LENGTH_BASE[..], t.lengths[i])] += 1;
-            dist_uses[code_of(&DISTANCE_BASE[..], t.values[i])] += 1;
-        }
-    }
-    let lit = lengths_for(lit_uses.as_slice(), 15);
-    let mut dist = lengths_for(dist_uses.as_slice(), 15);
-    let mut literals = 286;
-    while literals > 257 && lit[literals - 1] == 0 {
-        literals -= 1;
-    }
-    let mut distances = 30;
-    while distances > 1 && dist[distances - 1] == 0 {
-        distances -= 1;
-    }
-    // A block with no repeat still sends one distance code.
-    if distances == 1 && dist[0] == 0 {
-        dist[0] = 1;
-    }
-    // The two codes' lengths, one after the other, with their runs written short: for each
-    // step, its symbol, and its extra bits and how many they are.
-    let mut all: Vec<int> = Vec::with_capacity(literals + distances);
-    for i in 0..literals {
-        all.push(lit[i]);
-    }
-    for i in 0..distances {
-        all.push(dist[i]);
-    }
+/// The lengths of a block's two codes, one after the other, with their runs written short:
+/// for each step, its symbol, and its extra bits and how many they are.
+fn steps_of(all: &[int]) -> Vec<(int, int, int)> {
     let mut steps: Vec<(int, int, int)> = Vec::new();
     let mut i = 0;
     while i < all.len() {
@@ -643,45 +713,337 @@ fn made_block(t: &Tokens) -> Vec<u8> {
             steps.push((v, 0, 0));
         }
     }
-    let mut step_uses: Vec<int> = Vec::from_array([0; 19]);
-    for s in &steps {
-        step_uses[s.0] += 1;
+    steps
+}
+
+/// How far back a repeat of three bytes may be and still be written, at `Level::Best`.
+const TOO_FAR: int = 4096;
+
+/// The writing of a DEFLATE stream whose message may come a piece at a time (`feed`, then
+/// `finish`): what it writes does not depend on how the message was cut. It keeps the last
+/// 32 KiB of the message, to find repeats in, and the block it is making.
+pub struct Packer {
+    level: Level,
+    w: Writer,
+    /// The message's bytes from place `base` on.
+    buf: Vec<u8>,
+    base: int,
+    /// The next place to look for a repeat at, and where the block being made starts.
+    at: int,
+    block: int,
+    /// The last place each three bytes' hash was seen at, and for each place, by its low 15
+    /// bits, the one before it with its hash.
+    head: Vec<int>,
+    prev: Vec<int>,
+    /// The block being made, and the place after the last byte it holds.
+    t: Tokens,
+    end: int,
+    /// Whether the place before `at` waits to see if `at` has a longer repeat, and the repeat
+    /// found at it (`Level::Best`).
+    waiting: bool,
+    held: (int, int),
+}
+
+impl Packer {
+    pub(mod) fn new(level: Level) -> Packer {
+        let places = if level == Level::Stored { 0 } else { 32768 };
+        Packer { level, w: Writer::new(), buf: Vec::new(), base: 0, at: 0, block: 0, head: Vec::filled(-1, places), prev: Vec::filled(-1, places), t: Tokens { lengths: Vec::new(), values: Vec::new() }, end: 0, waiting: false, held: (0, 0) }
     }
-    let of_lengths = lengths_for(step_uses.as_slice(), 7);
-    let of_codes = codes_for(of_lengths.as_slice());
-    let mut sent = 19;
-    while sent > 4 && of_lengths[ORDER[sent - 1]] == 0 {
-        sent -= 1;
+
+    /// Takes more of the message.
+    pub(mod) fn feed(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+        self.work(false);
+        // What no repeat can reach, and no stored block may hold, is forgotten.
+        let mut keep = self.at - WINDOW;
+        if self.level == Level::Stored {
+            keep = self.at;
+        } else if self.block < keep && self.at - self.block <= 65536 + LONGEST {
+            keep = self.block;
+        }
+        if keep - self.base >= 65536 {
+            let rest = Vec::from_slice(&self.buf.as_slice()[keep - self.base..]);
+            self.buf = rest;
+            self.base = keep;
+        }
     }
-    let mut w = Writer::new();
-    w.bits(1, 1);
-    w.bits(2, 2);
-    w.bits(literals - 257, 5);
-    w.bits(distances - 1, 5);
-    w.bits(sent - 4, 4);
-    for k in 0..sent {
-        w.bits(of_lengths[ORDER[k]], 3);
+
+    /// Ends the stream.
+    pub(mod) fn finish(&mut self) {
+        self.work(true);
+        self.w.align();
     }
-    for s in &steps {
-        w.bits(of_codes[s.0], of_lengths[s.0]);
-        w.bits(s.1, s.2);
+
+    /// The stream's bytes written since this was last called.
+    pub(mod) fn written(&mut self) -> Vec<u8> {
+        replace(&mut self.w.out, Vec::new())
     }
-    write_tokens(&mut w, t, lit.as_slice(), codes_for(lit.as_slice()).as_slice(), dist.as_slice(), codes_for(dist.as_slice()).as_slice());
-    w.finish()
+
+    /// Writes what it can of the message it holds: every block the message's end is not
+    /// needed for, or `all` of it, with the last block.
+    fn work(&mut self, all: bool) {
+        let n = self.base + self.buf.len();
+        if self.level == Level::Stored {
+            while n - self.at > 65535 || all {
+                let len = if n - self.at > 65535 { 65535 } else { n - self.at };
+                self.stored(self.at, len, self.at + len == n);
+                self.at += len;
+                if self.at == n {
+                    return;
+                }
+            }
+            return;
+        }
+        let lazy = self.level == Level::Best;
+        let tries = if lazy { 4096 } else { 8 };
+        // A place is looked at once the bytes a repeat at it may reach have come.
+        while self.at < n && (all || self.at + LONGEST + 2 <= n) {
+            let i = self.at;
+            let mut found = (0, 0);
+            if i + 3 <= n {
+                let longest = if n - i < LONGEST { n - i } else { LONGEST };
+                if !lazy {
+                    found = self.find(i, longest, 2, tries);
+                } else if !self.waiting || self.held.0 < LONGEST {
+                    let beat = if self.waiting && self.held.0 > 2 { self.held.0 } else { 2 };
+                    found = self.find(i, longest, beat, if beat >= 32 { tries / 4 } else { tries });
+                    if found.0 == 3 && found.1 > TOO_FAR {
+                        found = (0, 0);
+                    }
+                }
+                self.seen(i, n);
+            }
+            if !lazy {
+                if found.0 >= 3 {
+                    self.token(found.0, found.1, found.0);
+                    self.pass(i + 1, i + found.0, n);
+                } else {
+                    self.token(0, byte(self.buf[i - self.base]), 1);
+                    self.at = i + 1;
+                }
+            } else if !self.waiting {
+                self.waiting = true;
+                self.held = found;
+                self.at = i + 1;
+            } else if self.held.0 >= 3 && found.0 <= self.held.0 {
+                // The place before has the repeat: this one's is no longer.
+                let (len, back) = self.held;
+                self.token(len, back, len);
+                self.waiting = false;
+                self.pass(i + 1, i - 1 + len, n);
+            } else {
+                self.token(0, byte(self.buf[i - 1 - self.base]), 1);
+                self.held = found;
+                self.at = i + 1;
+            }
+            if self.t.lengths.len() >= BLOCK {
+                self.coded(false);
+            }
+        }
+        if all {
+            if self.waiting {
+                // The message's last byte.
+                self.token(0, byte(self.buf[self.at - 1 - self.base]), 1);
+                self.waiting = false;
+            }
+            self.coded(true);
+        }
+    }
+
+    /// Adds a literal or a repeat, of `step` bytes, to the block.
+    fn token(&mut self, len: int, value: int, step: int) {
+        self.t.lengths.push(len);
+        self.t.values.push(value);
+        self.end += step;
+    }
+
+    /// Notes place `i` as the last its three bytes were seen at.
+    fn seen(&mut self, i: int, n: int) {
+        if i + 3 <= n {
+            let h = hash(self.buf.as_slice(), i - self.base);
+            self.prev[i & 32767] = self.head[h];
+            self.head[h] = i;
+        }
+    }
+
+    /// Notes each place from `first` to `to`, which a repeat covers, and goes on at `to`.
+    fn pass(&mut self, first: int, to: int, n: int) {
+        for k in first..to {
+            self.seen(k, n);
+        }
+        self.at = to;
+    }
+
+    /// The longest repeat of the bytes at place `i`, of more than `beat` bytes and `longest`
+    /// at most, among the `tries` nearest earlier places that begin with bytes of the same
+    /// hash: its length and how far back it is, or zeros.
+    fn find(&self, i: int, longest: int, beat: int, tries: int) -> (int, int)
+        requires beat >= 2 && longest >= 3
+    {
+        if beat >= longest {
+            return (0, 0);
+        }
+        let buf = self.buf.as_slice();
+        let base = self.base;
+        let p = i - base;
+        let mut best = beat;
+        let mut back = 0;
+        let mut at = self.head[hash(buf, p)];
+        let mut tried = 0;
+        while at >= 0 && i - at <= WINDOW && tried < tries {
+            let q = at - base;
+            // One that is longer has the same byte where the best so far ends.
+            if buf[q + best] == buf[p + best] {
+                let mut len = 0;
+                while len < longest && buf[q + len] == buf[p + len] {
+                    len += 1;
+                }
+                if len > best {
+                    best = len;
+                    back = i - at;
+                    if len == longest {
+                        break;
+                    }
+                }
+            }
+            at = self.prev[at & 32767];
+            tried += 1;
+        }
+        if back == 0 { (0, 0) } else { (best, back) }
+    }
+
+    /// Writes a stored block of the `len` bytes at place `place`.
+    fn stored(&mut self, place: int, len: int, last: bool)
+        requires len <= 65535
+    {
+        self.w.bits(if last { 1 } else { 0 }, 3);
+        self.w.align();
+        self.w.bits(len, 16);
+        self.w.bits(len ^ 65535, 16);
+        let start = place - self.base;
+        self.w.out.extend_from_slice(&self.buf.as_slice()[start..start + len]);
+    }
+
+    /// Writes the block being made, in the shortest of the kinds the level allows, and starts
+    /// the next.
+    fn coded(&mut self, last: bool) {
+        // How often each literal, length and distance code is used, and the bits that say how
+        // far past their codes the lengths and distances are.
+        let mut lit_uses: Vec<int> = Vec::from_array([0; 286]);
+        let mut dist_uses: Vec<int> = Vec::from_array([0; 30]);
+        let mut extra = 0;
+        lit_uses[256] = 1;
+        for i in 0..self.t.lengths.len() {
+            if self.t.lengths[i] == 0 {
+                lit_uses[self.t.values[i]] += 1;
+            } else {
+                let k = code_of(&LENGTH_BASE[..], self.t.lengths[i]);
+                let d = code_of(&DISTANCE_BASE[..], self.t.values[i]);
+                lit_uses[257 + k] += 1;
+                dist_uses[d] += 1;
+                extra += LENGTH_EXTRA[k] + DISTANCE_EXTRA[d];
+            }
+        }
+        let (fixed_lit, fixed_dist) = fixed_lengths();
+        let mut fixed_bits = 3 + extra;
+        for s in 0..286 {
+            fixed_bits += lit_uses[s] * fixed_lit[s];
+        }
+        for d in 0..30 {
+            fixed_bits += dist_uses[d] * 5;
+        }
+        let first = if last { 1 } else { 0 };
+        if self.level == Level::Fast {
+            self.w.bits(first, 1);
+            self.w.bits(1, 2);
+            write_tokens(&mut self.w, &self.t, fixed_lit.as_slice(), codes_for(fixed_lit.as_slice()).as_slice(), fixed_dist.as_slice(), codes_for(fixed_dist.as_slice()).as_slice());
+            self.next_block();
+            return;
+        }
+        // Codes made for the block, which it sends first.
+        let lit = lengths_for(lit_uses.as_slice(), 15);
+        let mut dist = lengths_for(dist_uses.as_slice(), 15);
+        let mut literals = 286;
+        while literals > 257 && lit[literals - 1] == 0 {
+            literals -= 1;
+        }
+        let mut distances = 30;
+        while distances > 1 && dist[distances - 1] == 0 {
+            distances -= 1;
+        }
+        // A block with no repeat still sends one distance code.
+        if distances == 1 && dist[0] == 0 {
+            dist[0] = 1;
+        }
+        let mut all: Vec<int> = Vec::with_capacity(literals + distances);
+        all.extend_from_slice(&lit.as_slice()[0..literals]);
+        all.extend_from_slice(&dist.as_slice()[0..distances]);
+        let steps = steps_of(all.as_slice());
+        let mut step_uses: Vec<int> = Vec::from_array([0; 19]);
+        for s in &steps {
+            step_uses[s.0] += 1;
+        }
+        let of_lengths = lengths_for(step_uses.as_slice(), 7);
+        let of_codes = codes_for(of_lengths.as_slice());
+        let mut sent = 19;
+        while sent > 4 && of_lengths[ORDER[sent - 1]] == 0 {
+            sent -= 1;
+        }
+        let mut made_bits = 3 + 14 + 3 * sent + extra;
+        for s in &steps {
+            made_bits += of_lengths[s.0] + s.2;
+        }
+        for s in 0..286 {
+            made_bits += lit_uses[s] * lit[s];
+        }
+        for d in 0..30 {
+            made_bits += dist_uses[d] * dist[d];
+        }
+        // As zlib chooses: by whole bytes, the fixed codes where they are no longer, and the
+        // bytes as they are where that is no longer, if they are still held and fit a block.
+        let fixed_bytes = (fixed_bits + 7) / 8;
+        let made_bytes = (made_bits + 7) / 8;
+        let raw = self.end - self.block;
+        let least = if fixed_bytes <= made_bytes { fixed_bytes } else { made_bytes };
+        if raw + 4 <= least && raw <= 65535 && self.block >= self.base {
+            self.stored(self.block, raw, last);
+        } else if fixed_bytes <= made_bytes {
+            self.w.bits(first, 1);
+            self.w.bits(1, 2);
+            write_tokens(&mut self.w, &self.t, fixed_lit.as_slice(), codes_for(fixed_lit.as_slice()).as_slice(), fixed_dist.as_slice(), codes_for(fixed_dist.as_slice()).as_slice());
+        } else {
+            self.w.bits(first, 1);
+            self.w.bits(2, 2);
+            self.w.bits(literals - 257, 5);
+            self.w.bits(distances - 1, 5);
+            self.w.bits(sent - 4, 4);
+            for k in 0..sent {
+                self.w.bits(of_lengths[ORDER[k]], 3);
+            }
+            for s in &steps {
+                self.w.bits(of_codes[s.0], of_lengths[s.0]);
+                self.w.bits(s.1, s.2);
+            }
+            write_tokens(&mut self.w, &self.t, lit.as_slice(), codes_for(lit.as_slice()).as_slice(), dist.as_slice(), codes_for(dist.as_slice()).as_slice());
+        }
+        self.next_block();
+    }
+
+    /// Starts a block where the last one ends.
+    fn next_block(&mut self) {
+        self.t.lengths.clear();
+        self.t.values.clear();
+        self.block = self.end;
+    }
 }
 
 /// `bytes` as a DEFLATE stream, made as `level` says.
 pub fn deflate(bytes: &[u8], level: Level) -> Vec<u8> {
-    match level {
-        Level::Stored => stored_blocks(bytes),
-        Level::Fast   => fixed_block(&tokens(bytes, 8)),
-        Level::Best   => {
-            // The shortest of the three kinds of block.
-            let t = tokens(bytes, 128);
-            let made = made_block(&t);
-            let fixed = fixed_block(&t);
-            let coded = if fixed.len() < made.len() { fixed } else { made };
-            if coded.len() > bytes.len() + 5 { stored_blocks(bytes) } else { coded }
-        }
+    if level == Level::Stored {
+        return stored_blocks(bytes);
     }
+    let mut p = Packer::new(level);
+    p.feed(bytes);
+    p.finish();
+    p.written()
 }

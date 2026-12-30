@@ -1,0 +1,265 @@
+// Streams: a message compressed and decompressed a piece at a time, and through files.
+
+use compress::stream::{Reader, Writer};
+use compress::{CompressError, Deflater, Format, Inflater, Level, deflate, gzip, inflate, zlib};
+use fs::{Fs, MemFs};
+
+use mod::{GZIP, MADE, TEXT, ZLIB, bytes_of, noise, text_of};
+
+/// `n` bytes of words, with a byte here and there that is not one's.
+pub(mod) fn prose(n: int) -> Vec<u8> {
+    let words = ["stream ", "window ", "the ", "of ", "block ", "repeat ", "bytes ", "a ", "code ", "length ", "far ", "back\n"];
+    let mut out: Vec<u8> = Vec::with_capacity(n + 8);
+    let mut x = 7;
+    while out.len() < n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let pick = (x >> 16) % 16;
+        if pick < 12 {
+            out.extend_from_slice(words[pick].as_bytes());
+        } else {
+            out.push((x >> 8 & 255).truncate::<u8>());
+        }
+    }
+    out.truncate(n);
+    out
+}
+
+/// A message of two blocks, at the levels that look for repeats: more bytes with nothing to
+/// find than a block has literals, then words.
+fn mixed() -> Vec<u8> {
+    let mut out = noise(17000);
+    out.extend_from_slice(prose(8000).as_slice());
+    out
+}
+
+/// `message` as a stream, given to a `Deflater` `piece` bytes at a time.
+fn packed(message: &[u8], format: Format, level: Level, piece: int) -> Vec<u8> {
+    let mut d = Deflater::new(format, level);
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0;
+    while at < message.len() {
+        let to = if at + piece < message.len() { at + piece } else { message.len() };
+        d.feed(&message[at..to], &mut out);
+        at = to;
+    }
+    d.finish(&mut out);
+    out
+}
+
+/// The message of `stream`, given to an `Inflater` `piece` bytes at a time.
+fn unpacked(stream: &[u8], format: Format, piece: int) -> Vec<u8> with fail(CompressError) {
+    let mut i = Inflater::new(format);
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0;
+    while at < stream.len() {
+        let to = if at + piece < stream.len() { at + piece } else { stream.len() };
+        i.feed(&stream[at..to], &mut out)?;
+        at = to;
+    }
+    i.finish()?;
+    out
+}
+
+fn why(r: Result<Vec<u8>, CompressError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => fmt"{e}",
+    }
+}
+
+test "a stream made a piece at a time is the one made of the whole message" {
+    let long = mixed();
+    let mut same = true;
+    for level in [Level::Fast, Level::Best] {
+        let whole = deflate(long.as_slice(), level);
+        for piece in [977, 25000] {
+            same = same && packed(long.as_slice(), Format::Raw, level, piece) == whole;
+        }
+        same = same && inflate(whole.as_slice())? == long;
+    }
+    // Stored blocks hold 65,535 bytes at most.
+    let noisy = noise(70000);
+    let stored = deflate(noisy.as_slice(), Level::Stored);
+    same = same && packed(noisy.as_slice(), Format::Raw, Level::Stored, 30000) == stored;
+    (same, stored.len())  // => (true, 70010)
+    ;
+    // A byte at a time, with each format's header and checksum.
+    let short = &long.as_slice()[16000..18000];
+    let z = packed(short, Format::Zlib, Level::Best, 1) == zlib::compress(short, Level::Best);
+    let g = packed(short, Format::Gzip, Level::Fast, 1) == gzip::compress(short, Level::Fast);
+    let none = packed("".as_bytes(), Format::Gzip, Level::Best, 1) == gzip::compress("".as_bytes(), Level::Best);
+    (z, g, none)  // => (true, true, true)
+}
+
+test "the best level's streams are about as short as zlib's" {
+    // zlib's level 9 (`zlib.compressobj(9, zlib.DEFLATED, -15)`) writes these three in 121,
+    // 5229 and 19300 bytes; its level 1 writes 146, 7790 and 21078. At the best level a
+    // repeat is not taken where the next place has a longer one, as there.
+    let words = prose(20000);
+    let long = mixed();
+    let mut sizes: Vec<int> = Vec::new();
+    for level in [Level::Fast, Level::Best] {
+        for message in [TEXT.as_bytes(), words.as_slice(), long.as_slice()] {
+            sizes.push(deflate(message, level).len());
+        }
+    }
+    sizes  // => [140, 6853, 20676, 121, 5227, 19302]
+}
+
+test "a block with nothing to find is stored, and the next is not" {
+    let long = mixed();
+    let best = deflate(long.as_slice(), Level::Best);
+    // The first block's 16,383 bytes as they are, five bytes before them.
+    (&best.as_slice()[5..16388] == &long.as_slice()[0..16383], best.len() < 20000, inflate(best.as_slice())? == long)  // => (true, true, true)
+}
+
+test "a stream is read a piece at a time" {
+    // zlib's own streams, a byte at a time.
+    let from_zlib = text_of(unpacked(bytes_of(ZLIB).as_slice(), Format::Zlib, 1)?);
+    let from_gzip = text_of(unpacked(bytes_of(GZIP).as_slice(), Format::Gzip, 1)?);
+    let from_raw = text_of(unpacked(bytes_of(MADE).as_slice(), Format::Raw, 1)?);
+    (from_zlib.as_str() == TEXT, from_gzip.as_str() == TEXT, from_raw.as_str() == TEXT)  // => (true, true, true)
+    ;
+    // Cut at every place near the stream's end, and near a stored block's start.
+    let stored = gzip::compress(TEXT.as_bytes(), Level::Stored);
+    let mut every = true;
+    for piece in 1..40 {
+        every = every && text_of(unpacked(bytes_of(GZIP).as_slice(), Format::Gzip, piece)?).as_str() == TEXT;
+        every = every && text_of(unpacked(stored.as_slice(), Format::Gzip, piece)?).as_str() == TEXT;
+    }
+    every  // => true
+    ;
+    // Blocks of each kind, cut where the pieces end.
+    let long = mixed();
+    let mut same = true;
+    for level in [Level::Stored, Level::Fast, Level::Best] {
+        let stream = gzip::compress(long.as_slice(), level);
+        for piece in [61, 5000] {
+            same = same && unpacked(stream.as_slice(), Format::Gzip, piece)? == long;
+        }
+    }
+    same  // => true
+}
+
+test "an inflater keeps a window, however much the stream gives" {
+    // 180,000 bytes whose repeats are 30,000 back: the stream is short, and what the inflater
+    // gives at each piece is taken away.
+    let mut message: Vec<u8> = noise(30000);
+    for i in 30000..180000 {
+        let b = message[i - 30000];
+        message.push(b);
+    }
+    let stream = zlib::compress(message.as_slice(), Level::Fast);
+    let mut i = Inflater::new(Format::Zlib);
+    let mut total = 0;
+    let mut same = true;
+    let mut at = 0;
+    while at < stream.len() {
+        let to = if at + 300 < stream.len() { at + 300 } else { stream.len() };
+        let mut out: Vec<u8> = Vec::new();
+        i.feed(&stream.as_slice()[at..to], &mut out)?;
+        same = same && out.as_slice() == &message.as_slice()[total..total + out.len()];
+        total += out.len();
+        at = to;
+    }
+    (stream.len() < 40000, total, same, i.done())  // => (true, 180000, true, true)
+}
+
+test "a gzip stream of several members, and where a stream ends" {
+    let mut two = gzip::compress("one, ".as_bytes(), Level::Fast);
+    two.extend_from_slice(gzip::compress("two".as_bytes(), Level::Best).as_slice());
+    text_of(unpacked(two.as_slice(), Format::Gzip, 3)?)  // => "one, two"
+    ;
+    let mut i = Inflater::new(Format::Gzip);
+    let mut out: Vec<u8> = Vec::new();
+    let n = two.len();
+    i.feed(&two.as_slice()[0..n - 1], &mut out)?;
+    let before = i.done();
+    i.feed(&two.as_slice()[n - 1..n], &mut out)?;
+    (before, i.done(), text_of(out))  // => (false, true, "one, two")
+    ;
+    // Bytes after a zlib stream's end are not read.
+    let mut z = zlib::compress("end".as_bytes(), Level::Fast);
+    z.extend_from_slice("more".as_bytes());
+    text_of(unpacked(z.as_slice(), Format::Zlib, 2)?)  // => "end"
+}
+
+test "a stream that is cut short, corrupt or too large is refused" {
+    let g = bytes_of(GZIP);
+    let n = g.len();
+    why(try { unpacked(&g.as_slice()[0..n - 1], Format::Gzip, 10)? })  // => "the compressed stream ends early"
+    ;
+    why(try { unpacked(&g.as_slice()[0..5], Format::Gzip, 1)? })  // => "the compressed stream ends early"
+    ;
+    why(try { unpacked("".as_bytes(), Format::Raw, 1)? })  // => "the compressed stream ends early"
+    ;
+    let mut bad = bytes_of(GZIP);
+    bad[n - 6] = 0;
+    why(try { unpacked(bad.as_slice(), Format::Gzip, 10)? })  // => "the bytes are not what the checksum was made of"
+    ;
+    let mut z = bytes_of(ZLIB);
+    let m = z.len();
+    z[m - 1] = 0;
+    why(try { unpacked(z.as_slice(), Format::Zlib, 1)? })  // => "the bytes are not what the checksum was made of"
+    ;
+    why(try { unpacked(bytes_of(GZIP).as_slice(), Format::Zlib, 1)? })  // => "not a compressed stream: no zlib header"
+    ;
+    why(try { unpacked(bytes_of(ZLIB).as_slice(), Format::Gzip, 4)? })  // => "not a compressed stream: no gzip header"
+    ;
+    // A second member that is none.
+    let mut junk = bytes_of(GZIP);
+    junk.extend_from_slice("junk after the member".as_bytes());
+    why(try { unpacked(junk.as_slice(), Format::Gzip, 50)? })  // => "not a compressed stream: no gzip header"
+    ;
+    // A limit on all a stream gives; and a stream that failed stays failed.
+    let mut i = Inflater::new(Format::Zlib).within(100);
+    let mut out: Vec<u8> = Vec::new();
+    let first = try { i.feed(bytes_of(ZLIB).as_slice(), &mut out)? };
+    let again = try { i.feed("".as_bytes(), &mut out)? };
+    (first, again)  // => (Err(CompressError::TooLarge), Err(CompressError::Invalid("a stream that failed before")))
+    ;
+    let mut fits = Inflater::new(Format::Zlib).within(286);
+    let mut all: Vec<u8> = Vec::new();
+    fits.feed(bytes_of(ZLIB).as_slice(), &mut all)?;
+    (all.len(), fits.done())  // => (286, true)
+}
+
+test "a file is written compressed, and read back" {
+    let long = prose(20000);
+    let mem = MemFs::new();
+    with Fs = mem {
+        let mut w = Writer::create("prose.gz", Format::Gzip, Level::Best)?;
+        errdefer {
+            w.abort();
+        }
+        let mut at = 0;
+        while at < long.len() {
+            let to = if at + 3000 < long.len() { at + 3000 } else { long.len() };
+            w.write_all(&long.as_slice()[at..to])?;
+            at = to;
+        }
+        w.close()?;
+        // The file is the stream `gzip::compress` makes.
+        let file = fs::read("prose.gz")?;
+        assert(file == gzip::compress(long.as_slice(), Level::Best));
+        assert(file.len() < 10000);
+        // Read a little at a time, then the rest.
+        let mut r = Reader::open("prose.gz", Format::Gzip)?;
+        let mut first: [u8; 100] = [0; 100];
+        assert(r.read(&mut first)? == 100);
+        assert(&first[..] == &long.as_slice()[0..100]);
+        let rest = r.read_to_end()?;
+        assert(rest.as_slice() == &long.as_slice()[100..]);
+        assert(r.read(&mut first)? == 0);
+        r.close()?;
+        // A file cut short, and one that gives more than its reader allows.
+        fs::write("cut.gz", &file.as_slice()[0..file.len() - 9])?;
+        let mut cut = Reader::open("cut.gz", Format::Gzip)?;
+        let ended = try { cut.read_to_end()? };
+        cut.close()?;
+        let mut small = Reader::open("prose.gz", Format::Gzip)?.within(1000);
+        let large = try { small.read_to_end()? };
+        small.close()?;
+        (ended.is_err(), large.is_err())  // => (true, true)
+    }
+}

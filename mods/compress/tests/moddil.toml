@@ -4,3 +4,4 @@ edition = "2027"
 
 [dependencies]
 compress = { path = ".." }
+fs = { path = "../../fs" }

@@ -1,0 +1,402 @@
+//! Streams: a message compressed or decompressed a piece at a time, so that it is never held
+//! whole. A `Deflater` is given the message's pieces and gives the stream's; an `Inflater` is
+//! given the stream's and gives the message's. Each holds the message's last 32 KiB, and the
+//! little of what it was given that it could not use yet. `Reader` and `Writer` are the two over
+//! the `fs` mod's files.
+//!
+//! ```moddil
+//! let mut d = Deflater::new(Format::Gzip, Level::Best);
+//! let mut packed: Vec<u8> = Vec::new();
+//! d.feed("one, ".as_bytes(), &mut packed);
+//! d.feed("two".as_bytes(), &mut packed);
+//! d.finish(&mut packed);
+//! ```
+
+use fs::{File, Fs, FsError};
+
+use mod::flate::{NO_LIMIT, Packer, Reader as Bits, Unpacker};
+use mod::{CompressError, Format, Level, adler32_more, byte, crc32_more, gzip, zlib};
+
+/// How far back a repeat may be: what an `Inflater` keeps of what it gave.
+const WINDOW: int = 32768;
+
+/// The longest gzip header an `Inflater` reads: its name and comment have no limit of their
+/// own.
+const LONGEST_HEADER: int = 1048576;
+
+/// How many bytes of a file a `Reader` reads at a time.
+const CHUNK: int = 16384;
+
+/// The writing of a stream whose message comes a piece at a time. What it writes does not
+/// depend on how the message was cut: it is what `deflate`, `zlib::compress` or
+/// `gzip::compress` writes for the whole message.
+pub struct Deflater {
+    format: Format,
+    level: Level,
+    packer: Packer,
+    /// Whether the stream's header is written.
+    started: bool,
+    /// The checksum of the message so far, and its length.
+    sum: int,
+    size: int,
+}
+
+impl Deflater {
+    /// A stream of `format`, made as `level` says.
+    pub fn new(format: Format, level: Level) -> Deflater {
+        Deflater { format, level, packer: Packer::new(level), started: false, sum: if format == Format::Zlib { 1 } else { 0 }, size: 0 }
+    }
+
+    /// Takes the message's next bytes, appending to `out` what of the stream is made: nothing,
+    /// until a block's worth has come.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
+        self.start(out);
+        self.sum = match self.format {
+            Format::Raw  => 0,
+            Format::Zlib => adler32_more(self.sum, bytes),
+            Format::Gzip => crc32_more(self.sum, bytes),
+        };
+        self.size += bytes.len();
+        self.packer.feed(bytes);
+        out.extend_from_slice(self.packer.written().as_slice());
+    }
+
+    /// Ends the message, appending the rest of the stream to `out`.
+    pub fn finish(self, out: &mut Vec<u8>) {
+        let mut d = self;
+        d.start(out);
+        d.packer.finish();
+        out.extend_from_slice(d.packer.written().as_slice());
+        match d.format {
+            Format::Raw  => {}
+            Format::Zlib => zlib::end(out, d.sum),
+            Format::Gzip => {
+                gzip::four(out, d.sum);
+                gzip::four(out, d.size % 4294967296);
+            }
+        }
+    }
+
+    /// Writes the stream's header, once.
+    fn start(&mut self, out: &mut Vec<u8>) {
+        if !self.started {
+            self.started = true;
+            match self.format {
+                Format::Raw  => {}
+                Format::Zlib => out.extend_from_slice(zlib::start(self.level).as_slice()),
+                Format::Gzip => out.extend_from_slice(gzip::start().as_slice()),
+            }
+        }
+    }
+}
+
+/// Where in its stream an `Inflater` is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Before a header.
+    Head,
+    /// In the DEFLATE stream.
+    Body,
+    /// Before the checksum.
+    Tail,
+    /// After the stream's end.
+    End,
+}
+
+/// The reading of a stream that comes a piece at a time. A gzip stream may be several members,
+/// one after another: their bytes together. Once it has failed it reads no more.
+pub struct Inflater {
+    format: Format,
+    stage: Stage,
+    /// The bytes given and not read yet, and where in them it is.
+    input: Vec<u8>,
+    bits: Bits,
+    unpacker: Unpacker,
+    /// The last bytes the stream gave, 32 KiB at least once it has given that many, and how
+    /// many it gave before those.
+    recent: Vec<u8>,
+    before: int,
+    /// The checksum of the member so far, and its length.
+    sum: int,
+    size: int,
+    /// How many members have ended.
+    members: int,
+    most: int,
+    failed: bool,
+}
+
+impl Inflater {
+    /// The reading of a stream of `format`.
+    pub fn new(format: Format) -> Inflater {
+        Inflater { format, stage: Stage::Head, input: Vec::new(), bits: Bits::new(0), unpacker: Unpacker::new(), recent: Vec::new(), before: 0, sum: 0, size: 0, members: 0, most: NO_LIMIT, failed: false }
+    }
+
+    /// The same reading, failing with `TooLarge` once the stream has given more than `most`
+    /// bytes in all.
+    pub fn within(self, most: int) -> Inflater
+        requires most >= 0
+    {
+        let mut i = self;
+        i.most = most;
+        i
+    }
+
+    /// Takes the stream's next bytes, appending to `out` the message's bytes they give: 1032
+    /// times as many at most, and those of the few bytes kept from before. Fails if the stream
+    /// is not its format's, or holds bytes its checksum is not of, or more than allowed. Bytes
+    /// after the end of a `Raw` or a `Zlib` stream are not read.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>) with fail(CompressError) {
+        if self.failed {
+            fail(CompressError::Invalid("a stream that failed before".to_string()));
+        }
+        let mut input = replace(&mut self.input, Vec::new());
+        input.extend_from_slice(bytes);
+        let read = try { self.read(input.as_slice(), out)? };
+        // What was read is forgotten.
+        let at = self.bits.forget();
+        if at > 0 {
+            input = Vec::from_slice(&input.as_slice()[at..]);
+        }
+        self.input = input;
+        if let Err(e) = read {
+            self.failed = true;
+            fail(e);
+        }
+    }
+
+    /// Whether the stream has ended: a gzip stream, at the end of a member with no byte after.
+    pub fn done(&self) -> bool {
+        match self.stage {
+            Stage::End  => true,
+            Stage::Head => self.members > 0 && self.input.is_empty(),
+            _           => false,
+        }
+    }
+
+    /// Ends the reading: fails with `Truncated` unless the stream has ended.
+    pub fn finish(self) with fail(CompressError) {
+        if !self.done() {
+            fail(CompressError::Truncated);
+        }
+    }
+
+    /// Reads what it can of `input`, from where `bits` is.
+    fn read(&mut self, input: &[u8], out: &mut Vec<u8>) with fail(CompressError) {
+        loop {
+            match self.stage {
+                Stage::Head => {
+                    let at = self.bits.at;
+                    let next = match self.format {
+                        Format::Raw  => at,
+                        Format::Zlib => {
+                            if at + 2 > input.len() {
+                                return;
+                            }
+                            zlib::check_start(byte(input[at]), byte(input[at + 1]))?;
+                            at + 2
+                        }
+                        Format::Gzip => {
+                            if at == input.len() {
+                                return;
+                            }
+                            match try { gzip::header(input, at)? } {
+                                Ok(next)                      => next,
+                                Err(CompressError::Truncated) => {
+                                    if input.len() - at > LONGEST_HEADER {
+                                        fail(CompressError::Invalid("a gzip header that is too long".to_string()));
+                                    }
+                                    return;
+                                }
+                                Err(e) => fail(e),
+                            }
+                        }
+                    };
+                    self.bits = Bits::new(next);
+                    self.unpacker = Unpacker::new();
+                    // A member's repeats are of its own bytes.
+                    self.before += self.recent.len();
+                    self.recent.clear();
+                    self.sum = if self.format == Format::Zlib { 1 } else { 0 };
+                    self.size = 0;
+                    self.stage = Stage::Body;
+                }
+                Stage::Body => {
+                    let had = self.recent.len();
+                    let ran = try { self.unpacker.run(input, &mut self.bits, &mut self.recent, self.most - self.before)? };
+                    let new = &self.recent.as_slice()[had..];
+                    self.sum = match self.format {
+                        Format::Raw  => 0,
+                        Format::Zlib => adler32_more(self.sum, new),
+                        Format::Gzip => crc32_more(self.sum, new),
+                    };
+                    self.size += new.len();
+                    out.extend_from_slice(new);
+                    if self.recent.len() >= 4 * WINDOW {
+                        let gone = self.recent.len() - WINDOW;
+                        self.recent = Vec::from_slice(&self.recent.as_slice()[gone..]);
+                        self.before += gone;
+                    }
+                    match ran {
+                        Ok(_)                         => self.stage = Stage::Tail,
+                        Err(CompressError::Truncated) => return,
+                        Err(e)                        => fail(e),
+                    }
+                }
+                Stage::Tail => {
+                    let at = self.bits.at;
+                    let n = match self.format {
+                        Format::Raw  => 0,
+                        Format::Zlib => 4,
+                        Format::Gzip => 8,
+                    };
+                    if at + n > input.len() {
+                        return;
+                    }
+                    let same = match self.format {
+                        Format::Raw  => true,
+                        Format::Zlib => zlib::read_end(input, at) == self.sum,
+                        Format::Gzip => gzip::read_four(input, at) == self.sum && gzip::read_four(input, at + 4) == self.size % 4294967296,
+                    };
+                    if !same {
+                        fail(CompressError::Checksum);
+                    }
+                    self.bits = Bits::new(at + n);
+                    self.members += 1;
+                    self.stage = if self.format == Format::Gzip { Stage::Head } else { Stage::End };
+                }
+                Stage::End => {
+                    self.bits = Bits::new(input.len());
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Why a compressed file could not be read: the file system's reason, or the stream's.
+pub type StreamError = FsError | CompressError;
+
+/// A compressed file open for reading: it reads the message the file's stream holds, as a
+/// `File` reads a file's bytes, the file read a piece at a time. It must be closed.
+pub struct Reader {
+    file: File,
+    inflater: Inflater,
+    /// The message's bytes made and not read yet, from `at` on.
+    ready: Vec<u8>,
+    at: int,
+    /// Whether the file has no more bytes.
+    ended: bool,
+}
+
+impl Reader {
+    /// The file at `path`, a stream of `format`, open for reading.
+    pub fn open(path: &str, format: Format) -> Reader with fs: Fs, suspend, fail(FsError) {
+        Reader::over(File::open(path)?, format)
+    }
+
+    /// `file`, read from where it is as a stream of `format`.
+    pub fn over(file: File, format: Format) -> Reader {
+        Reader { file, inflater: Inflater::new(format), ready: Vec::new(), at: 0, ended: false }
+    }
+
+    /// The same reader, failing with `TooLarge` once the stream has given more than `most`
+    /// bytes in all.
+    pub fn within(self, most: int) -> Reader
+        requires most >= 0
+    {
+        let Reader { file, inflater, ready, at, ended } = self;
+        Reader { file, inflater: inflater.within(most), ready, at, ended }
+    }
+
+    /// Reads into `out`: how many bytes, 0 at the message's end. Fails as reading the file
+    /// does, and as an `Inflater` does; with `Truncated` if the file ends before its stream.
+    pub fn read(&mut self, out: &mut [u8]) -> int with fs: Fs, suspend, fail(StreamError) {
+        while self.at == self.ready.len() && !self.ended {
+            self.ready.clear();
+            self.at = 0;
+            let mut chunk: [u8; CHUNK] = [0; CHUNK];
+            let n = self.file.read(&mut chunk)?;
+            if n == 0 {
+                self.ended = true;
+                if !self.inflater.done() {
+                    fail(CompressError::Truncated);
+                }
+            } else {
+                self.inflater.feed(&chunk[0..n], &mut self.ready)?;
+            }
+        }
+        let have = self.ready.len() - self.at;
+        let n = if have < out.len() { have } else { out.len() };
+        for i in 0..n {
+            out[i] = self.ready[self.at + i];
+        }
+        self.at += n;
+        n
+    }
+
+    /// The rest of the message.
+    pub fn read_to_end(&mut self) -> Vec<u8> with fs: Fs, suspend, fail(StreamError) {
+        let mut all: Vec<u8> = Vec::new();
+        let mut chunk: [u8; CHUNK] = [0; CHUNK];
+        loop {
+            let n = self.read(&mut chunk)?;
+            if n == 0 {
+                return all;
+            }
+            all.extend_from_slice(&chunk[0..n]);
+        }
+    }
+
+    /// Closes the file.
+    pub fn close(self) with fs: Fs, suspend, fail(FsError) {
+        self.file.close()?;
+    }
+}
+
+/// A file open for writing a message compressed: what is written to it is the message, and
+/// the file is its stream. It is linear, as the `fs::Writer` it holds: `close` or `abort`
+/// consumes it.
+pub struct Writer {
+    to: fs::Writer,
+    deflater: Deflater,
+}
+
+impl Writer {
+    /// The file at `path`, created or emptied, to hold a stream of `format` made as `level`
+    /// says.
+    pub fn create(path: &str, format: Format, level: Level) -> Writer with fs: Fs, suspend, fail(FsError) {
+        Writer::over(fs::Writer::create(path)?, format, level)
+    }
+
+    /// `to`, written on from where it is with a stream of `format` made as `level` says.
+    pub fn over(to: fs::Writer, format: Format, level: Level) -> Writer {
+        Writer { to, deflater: Deflater::new(format, level) }
+    }
+
+    /// Writes `bytes` of the message.
+    pub fn write_all(&mut self, bytes: &[u8]) with fs: Fs, suspend, fail(FsError) {
+        let mut out: Vec<u8> = Vec::new();
+        self.deflater.feed(bytes, &mut out);
+        self.to.write_all(out.as_slice())?;
+    }
+
+    /// Ends the stream, and closes the file: a write that fails, fails here at the latest. The
+    /// file is closed even then.
+    pub fn close(self) with fs: Fs, suspend, fail(FsError) {
+        let Writer { to, deflater } = self;
+        let mut to = to;
+        errdefer {
+            to.abort();
+        }
+        let mut out: Vec<u8> = Vec::new();
+        deflater.finish(&mut out);
+        to.write_all(out.as_slice())?;
+        to.close()?;
+    }
+
+    /// Closes the file, dropping what was not written yet: the file holds no whole stream.
+    pub fn abort(self) with fs: Fs, suspend {
+        let Writer { to, deflater } = self;
+        to.abort();
+    }
+}

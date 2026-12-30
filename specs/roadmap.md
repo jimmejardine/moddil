@@ -428,10 +428,13 @@ one's body checks them all again, where a query a call graph's component would c
 
 **P132. Mods a program expects to find** (`mods/`; each M, one an agent;
 [`stdlib.md`](stdlib.md), [`data.md`](data.md)):
-- compression, further: `mods/compress` has DEFLATE, gzip and zlib written in Moddil, for a
-  whole message in memory. Left: zstd; `tar` and `zip` over them; compressing and
-  decompressing a stream (a `Reader` and a `Writer` of the `fs` mod's kind) with a window, not
-  the whole message; a decoder by tables, not a bit at a time, and lazy matching;
+- compression, further (`mods/compress` has DEFLATE, gzip and zlib, whole and as streams,
+  Zstandard, `tar` and `zip`). Zstandard: dictionaries, a stream read and written a piece at a
+  time, a block's codes kept for the next, and a parse that is more than one step lazy (the
+  best level lands between libzstd's 3 and 19). `zip`: zip64 written, an entry read as a
+  stream and an archive written as it goes, the entries' times, and names that are not UTF-8
+  (CP437). `tar`: an entry read without holding it whole, and pax or GNU headers written for
+  the names ustar cannot hold. A `Deflater` flushed before its end;
 - `serde`'s formats on a model of their own: TOML, CSV and CBOR are built, and each typed
   value goes through JSON's tree (`Json::of`, `Json::read`), so a float that is not finite, a
   CBOR byte string and a TOML date do not survive a typed round trip, and a typed TOML error
