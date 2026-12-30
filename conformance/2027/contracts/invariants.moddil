@@ -1,4 +1,4 @@
-// covers: contract.invariant.1
+// covers: contract.invariant.1, task.isolate.1
 
 struct Span {
     lo: int,
@@ -126,4 +126,18 @@ test "a field lent through a borrow checks the structs reached through it only" 
     let mut o = Outer { span: Span { lo: 1, hi: 10 } };
     bump(&mut o.span);
     o.span.lo  // => 1
+}
+
+// No isolated scope takes it: the struct may live outside the scope.
+test "one broken in an isolated scope ends the program" {
+    let mut s = Span { lo: 1, hi: 3 };
+    let r = try {
+        scope(|sc| {
+            s.collapse(1);
+        }, isolate: true)?;
+        1
+    } catch {
+        _ => 0,
+    };
+    s.len()
 }

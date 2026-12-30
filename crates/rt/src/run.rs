@@ -709,13 +709,28 @@ pub fn last_trapped() -> Option<Trapped> {
 /// fails with it, and the task unwinds), else 1, the trap ending the run; `waits` is what each
 /// task waits for, for a deadlock.
 pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8 {
+    record(site, tracked, waits, true)
+}
+
+/// [`record_trap`] of a check compiled code made, whose `site` may say that no isolated scope
+/// takes the trap ([`crate::UNCONTAINED`]).
+pub(crate) fn record_check(site: u32, tracked: bool) -> u8 {
+    let contained = site & crate::UNCONTAINED == 0;
+    record(site & !crate::UNCONTAINED, tracked, None, contained)
+}
+
+/// [`record_trap`], which an isolated scope takes only if the trap is one it may contain.
+fn record(site: u32, tracked: bool, waits: Option<String>, contained: bool) -> u8 {
     let stack = crate::frames::call_sites();
     // The kernel instance it is in, if it is in one: no longer, as the trap leaves it.
-    let note = INSTANCE
-        .with(Cell::take)
+    let kernel = INSTANCE.with(Cell::take);
+    let note = kernel
         .map(|(x, y)| instance_note(x, y))
         .or_else(crate::allocs::span_note);
     let waits = waits.or_else(|| note.clone());
+    // A kernel's instance changes only its own values and its tile: its trap is one the
+    // scope takes, whatever its class.
+    let contained = contained || kernel.is_some();
     let t = Trapped {
         site,
         tracked,
@@ -724,7 +739,8 @@ pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8
     };
     let me = me();
     with(|s| {
-        if !s.sched.unwinding(me)
+        if contained
+            && !s.sched.unwinding(me)
             && let Some(scope) = s.sched.isolating(me)
         {
             s.sched.fail(scope, Failure::Trapped(t));

@@ -30,24 +30,44 @@ Generic code no call reaches has no instance, and is not checked.
 
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's
-methods and operators apply to it and give values of the base (`p + 1` is an `int`), and it has
-every trait its base has, unless it has an impl of its own of it (**refine.own.1**). An `X` is
+methods and operators apply to it and give values of the base (`p + 1` is an `int`; `v[0]`
+and `v[1..]` are the base's, an array's too), and it has
+every trait its base has but those below, unless it has an impl of its own of it
+(**refine.own.1**). An `X` is
 not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&T`
 wherever a `&mut T` is (**borrow.coerce.1**), and a `&mut T` only where it is lent to a call
 (**refine.base.3**), nowhere else (E0201): not in a `let` with the base's type, a field, a
 tuple, a function's result or an argument of a closure's call.
 
-Two traits of its base an `X` does not have (E0402 where one is asked of it, E0403 for a
-function of one called as the refinement's):
+An `X` does not have a trait of its base where a function of the trait, or of one of its
+supertraits, makes or changes a value of the refinement that `p` could not be asked of
+(**refine.base.2**). Such a trait asked of it is E0402, and a function of one called as the
+refinement's (`X::f()`) E0403, each saying which function and why; so generic code is not
+called with the refinement for a `T` bounded by the trait, and a `&mut X` is no `&mut dyn Tr`.
+An impl of the refinement's own gives it the trait. They are
 
-- the prelude's `Number`, so a conversion gives no refinement (**num.convert.1**):
-  `x.truncate::<X>()` and `let p: X = x.wrap();` are errors, and the base is converted to and
-  the refinement made of it (`X::new(x.wrap::<int>())`);
+- a trait with a function that is lent a value that holds `Self` to change (`&mut self`, a
+  `&mut Vec<Self>`) and gives back what may borrow it still: a `&mut` borrow, a type that
+  holds one, a closure, a `dyn` value, an `impl Trait`, an associated type, or a type
+  parameter other than `Self` (`fn slot(&mut self) -> &mut int`, the prelude's `IndexMut`,
+  `DerefMut`, `Iterator` and `Lender`). A write through the result would come after the check.
+  The refinement's elements are still written by index, as its base's (`v[0] = 1`,
+  `set(&mut v[0], 1)`), checked as **refine.base.3** says, and read through `Index`;
 - a trait with a function that takes a `&mut` borrow of a type that holds `Self` inside a
   parameter given by value (`fn opt(x: Option<&mut Self>)`, `(&mut Self, int)`,
-  `Vec<&mut Self>`): what such a function changed could not be checked when it returns
-  (**refine.base.2**), the value that held the borrow being the function's by then. An impl of
-  the refinement's own gives it the trait.
+  `Vec<&mut Self>`): the value that held the borrow is the function's by the time it returns;
+- a trait with a function whose result, error or `&mut` argument holds a `Self` where the
+  check of **refine.base.2** does not go: behind a raw pointer (an `Rc<Self>`), in a
+  closure's, a `dyn` value's or a function pointer's types (`Box<dyn Fn() -> Self>`), an
+  `impl Trait`, a packed struct, or a type that holds itself with the same type arguments
+  (`Node<Self>` with a `next`). The prelude's `ToRc` is had all the same: its `Rc` holds the
+  value given (`x.to_rc()` is an `Rc<X>`);
+- the prelude's `Number`, so a conversion gives no refinement (**num.convert.1**):
+  `x.truncate::<X>()` and `let p: X = x.wrap();` are errors, and the base is converted to and
+  the refinement made of it (`X::new(x.wrap::<int>())`).
+
+A method of such a trait called on a refined value (`p.slot()`) is its base's method, lent the
+value as **refine.base.3** says.
 
 **refine.base.2** A trait an `X` has from its base has functions written for the base, which do
 not know `p`. So what such a function makes of an `X` is checked when it returns: its result, if
@@ -73,10 +93,9 @@ inside another (`Option<Vec<(int, Self)>>`), one of those inside itself among th
 (`Option<Option<Self>>`, `Vec<Vec<Self>>`). A refinement that holds `Self`s (`NE<Self>`, for
 `type NE<T> = Vec<T> where self.len() > 0;`) is walked as its base, and then asked its own
 predicate. So is what an argument declared as a `&mut` borrow of such a type borrows
-(`fn fill(out: &mut Vec<Self>)`). A `Self` is not reached, and not asked, inside a closure, a
-`dyn` value, an `impl Trait`, an associated type, a raw pointer or what one points to (an
-`Rc`), or a type that holds itself with the same type arguments (a list's next node: its
-first node's `Self` is asked, the next one's is not).
+(`fn fill(out: &mut Vec<Self>)`). A trait that puts a `Self` anywhere else is not one the
+refinement has (**refine.base.1**), so every `Self` is asked. An associated type of the trait
+is the base's for a refinement, and holds none.
 
 Through `dyn` the same holds: the function a refinement has for a `dyn Tr` of its base's trait
 `Tr`, where it takes `&mut self`, calls the base's and then asks `p`, however the base's is
@@ -105,10 +124,12 @@ called is one that names its function (a path, a method): a closure's call lends
 The value is asked however the call is left. A call that fails is checked as one that returns.
 One that unwinds is checked as it unwinds: a closure it was given `escape`d through it
 (**expr.escape.1**), or its task was cancelled inside it (**task.cancel.1**: a `timeout` that
-ran out, a `race` another task won, a scope another task failed or `escape`d out of). A trap
-there is a trap while unwinding, which ends the program (**task.cancel.2**), in an isolated
-scope too. So does a trap inside the call, in an isolated scope, that leaves the value one `p`
-does not hold of.
+ran out, a `race` or a `first_ok` another task won, a scope another task failed or `escape`d
+out of). A trap there is a trap while unwinding, which ends the program (**task.cancel.2**),
+in an isolated scope too: a task cancelled with a refined value half changed ends the
+program. And no isolated scope takes a `refinement broken` trap (**task.isolate.1**): the
+value may live outside the scope, which would go on holding it once the scope had failed, so
+the trap ends the program wherever it is raised.
 
 A `&mut` borrow of a refined value or a part of one, as its base, that could outlive the call
 is an error (E0322), since nothing would check a write through it:
@@ -127,12 +148,6 @@ is an error (E0322), since nothing would check a write through it:
   T`), nor one behind a `&mut` borrow that can hold no `&mut` borrow (an `Iter<int>`).
 
 The changed value is made from its base with `X::new` instead.
-
-Not yet checked: a view a function of the base's trait gives of a refined value in generic
-code or through `dyn` (`fn first<V: IndexMut<int>>(v: &mut V) -> &mut V::Output`, called with a
-refined `Vec`), which a write through then changes unasked; and a refined value whose check
-itself traps in an isolated scope (`task.isolate.1`: `set(&mut p, 0)` in a task of one), which
-is left as changed when the scope's call fails with `Trapped`.
 
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its

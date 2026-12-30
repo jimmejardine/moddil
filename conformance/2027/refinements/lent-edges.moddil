@@ -360,3 +360,54 @@ test "a trap inside the call, in an isolated scope" {
         _ => 0,
     };
 }
+
+fn slowly(p: &mut int) -> int with suspend, fail(Bad) {
+    *p = -1;
+    sleep(Duration::millis(100));
+    *p = 5;
+    1
+}
+
+fn soon() -> int with suspend, fail(Bad) {
+    sleep(Duration::millis(10));
+    2
+}
+
+test "a task of a `first_ok` that loses" {
+    let mut p: Pos = 3;
+    let n = try {
+        first_ok(
+            || {
+                slowly(&mut p)?  //~ trap
+            }, || soon()?,
+        )?
+    } catch {
+        _ => 0,
+    };
+}
+
+test "the check itself, in an isolated scope, is not the scope's to take" {
+    let mut p: Pos = 3;
+    let r = try {
+        scope(|s| {
+            set(&mut p, 0);  //~ trap
+        }, isolate: true)?;
+        1
+    } catch {
+        _ => 0,
+    };
+}
+
+type Three = [int; 3] where self[0] > 0;
+
+test "a refined array is indexed as its base" {
+    let mut a = Three::new([1, 2, 3]) ?! "its first is positive";
+    a[1] = -4;
+    a[0] += 6;
+    a[0] + a[1]  // => 3
+}
+
+test "and its elements written are checked" {
+    let mut a = Three::new([1, 2, 3]) ?! "its first is positive";
+    a[0] = -1;  //~ trap
+}

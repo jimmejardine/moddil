@@ -1043,7 +1043,8 @@ impl Machine<'_> {
     pub(super) fn isolate(&mut self, mut t: Trap, at_terminator: bool) -> Option<Stop> {
         // The kernel instance it is in, if it is in one (`gpu.trap.2`), as `moddil-rt` says it:
         // no longer, as the trap leaves it.
-        if let Some((x, y)) = self.kernel_instance.take() {
+        let kernel = self.kernel_instance.take();
+        if let Some((x, y)) = kernel {
             t.waits = Some(format!("in the kernel instance of the tile at ({x}, {y})").into());
         }
         let me = self.stack.current();
@@ -1053,7 +1054,10 @@ impl Machine<'_> {
         {
             t.waits = Some(note.into());
         }
-        if self.sched.unwinding(me) {
+        // Nor is a refinement or an invariant that does not hold taken: the value may live
+        // outside the scope (`task.isolate.1`). A kernel's instance changes only its own
+        // values and its tile, so its trap is taken whatever its class.
+        if self.sched.unwinding(me) || (t.class.ends_the_program() && kernel.is_none()) {
             return Some(Stop::Trap(t));
         }
         let Some(s) = self.sched.isolating(me) else {

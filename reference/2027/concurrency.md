@@ -80,6 +80,14 @@ left out, or known to be `false` when compiling, cannot. Known are `true` and `f
 and `||` of known values, and `bool` const items of them; any other `isolate` is taken as one
 that may be `true`.
 
+Two traps no isolated scope takes, wherever they are raised: `refinement broken`
+(**refine.base.2**, **refine.base.3**) and `invariant broken` (**contract.invariant.1**). The
+value the predicate or the invariant does not hold of may live outside the scope (a refined
+local a task borrowed, a struct it changed), and would be left so once the scope had failed
+with `Trapped`: these end the program, as a trap while unwinding does (**task.cancel.2**).
+One raised in a kernel's instance is taken as any trap is (**gpu.trap.1**): an instance
+changes only its own values and its tile.
+
 **task.isolate.2** A trap outside any isolated scope ends the program, as before
 ([Traps](traps.md)).
 

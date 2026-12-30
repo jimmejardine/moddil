@@ -38,7 +38,9 @@ the call returns. Each struct the field is reached through by the fields written
 innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
 (`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
 checked when the call it was lent to returns. A method of the struct's own impls may break them
-while it runs: they are checked when it returns.
+while it runs: they are checked when it returns. An `invariant broken` trap ends the program
+in an isolated scope too (**task.isolate.1**): the struct may live outside the scope, and would
+be left with its invariant broken.
 
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
 entry to and return from each impl's method, as its own are, and its own after them on entry. They

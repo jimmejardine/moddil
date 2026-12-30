@@ -48,6 +48,13 @@ pub enum TrapClass {
 }
 
 impl TrapClass {
+    /// Whether no isolated scope takes the trap (`task.isolate.1`): a refinement's predicate
+    /// or a struct's invariant that does not hold is of a value that may live outside the
+    /// scope, which would go on holding it once the scope had failed with `Trapped`.
+    pub fn ends_the_program(self) -> bool {
+        matches!(self, TrapClass::Refinement | TrapClass::Invariant)
+    }
+
     /// How the trap is named in messages and conformance tests: `overflow`.
     pub fn name(self) -> &'static str {
         match self {

@@ -226,7 +226,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         range: TextRange,
         tracked: bool,
     ) -> Result<(), String> {
-        let site = self.site(Site::Trap(class, file, range));
+        self.c.sites.push(Site::Trap(class, file, range));
+        // A trap no isolated scope takes says so in its site's top bit, which the runtime
+        // takes off (`moddil_rt::UNCONTAINED`).
+        let mut n = (self.c.sites.len() - 1) as u32;
+        if class.ends_the_program() {
+            n |= moddil_rt::UNCONTAINED;
+        }
+        let site = self.b.ins().iconst(types::I32, i64::from(n));
         let rt = if tracked {
             RtFn::TrapTracked
         } else {

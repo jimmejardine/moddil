@@ -39,7 +39,9 @@ so both are the same code.
   `Buf<dyn Trait>`) and a handle's destructor, a call of the runtime.
 - **Traps** leave by exceptions ([`src/lower/unwind.rs`](src/lower/unwind.rs),
   [`moddil_rt::unwind`](../rt/src/unwind.rs)). A failed check calls `moddil-rt` to record
-  where; a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled
+  where, its site's top bit set if no isolated scope takes the trap (`moddil_rt::UNCONTAINED`:
+  a refinement's predicate or a struct's invariant, `TrapClass::ends_the_program`,
+  `task.isolate.1`); a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled
   task, or a trap an isolated scope takes) runs each frame's cleanup, a `try_call`'s handler,
   then throws on. A call at a point without cleanup is a plain call, and one that returns
   checks its status only for an error, where the function returns one: only a function that

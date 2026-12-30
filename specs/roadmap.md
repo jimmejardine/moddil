@@ -480,36 +480,27 @@ one's body checks them all again, where a query a call graph's component would c
 **P135. A refined value that breaks its predicate, what is left** (`crates/sema`, `crates/mir`;
 M; [`correctness.md`: Refinement types](correctness.md)). A refined value lent as its base, a
 part of it written, and what a function of its base's trait makes or changes are checked
-(`refine.base.1` to `refine.base.3`), and a borrow that could outlive the check is E0322. Safe
-code can still leave a refined place holding a value its predicate does not hold of, each to
-decide before the checks pass trusts a refined place by its type:
-- a `&mut` view a base's trait method gives, in generic code or through `dyn`
-  (`fn get<T: Slot>(x: &mut T) -> &mut int { x.slot() }`, `*get(&mut p) = -1`; an
-  `IndexMut` bound and `&mut v[0]`; `*d.slot() = -1` on a `&mut dyn Slot`): the write comes
-  after the check. Either a refinement does not inherit such a trait, or the instance and the
-  coercion are errors;
-- a `Self` in a result the walk does not enter: an `Rc<Self>`, a closure's or a `dyn` value's
-  result, an `impl Trait`, an associated type, and the later nodes of a type inside itself
-  (`Node<Self>` with a `next`): an error for a refinement, or a walk at run time;
-- the check trapping in an isolated scope (`scope(|s| { set(&mut p, 0); }, isolate: true)`):
-  the scope fails with `Trapped` and `p` stays 0; a struct's invariant very likely has the
-  same, not tested;
-- not shown closed: `first_ok`'s losers (a `race`'s and a `timeout`'s are tested), FFI results
-  and callbacks, serde, `--runtime parallel`.
+(`refine.base.1` to `refine.base.3`); a borrow that could outlive the check is E0322; a trait
+whose functions put a value of the refinement where it could not be asked is not inherited;
+and no isolated scope takes a `refinement broken` or an `invariant broken` trap. Left, before
+the checks pass trusts a refined place by its type:
+- not shown closed: a refinement in an `extern` function's result or a callback's argument
+  (FFI), and a predicate over a base with shared state that changes (none is reachable from
+  a predicate today, which is compile-time code: to keep so);
+- the rules that refuse are wider than they need be: a refined iterator is no `Iterator`, a
+  refined map no `Map` (its `insert` gives an `Option<V>`, a type the trait does not know),
+  and a trait with a function generic in its result is refused whatever its bounds; E0322
+  stays conservative for a call through a trait or with bounded type parameters;
+- no isolated scope takes the two traps wherever they are raised, also for a value made and
+  dropped inside the scope: telling a value that lives outside apart was not tried.
 
-To decide or measure: a trap on an unwind edge ends the program (`task.cancel.2`), so a task
-cancelled with a refined value half changed ends the process, an isolated scope's too; a
-trait with a `&mut Self` inside a by-value parameter is not inherited, with the ordinary
-E0402/E0403 wording; a closure's call is not a lending call (`g(&mut p)` is E0201); a
-conversion to a refinement is E0402 (`Small::new(z.to::<u8>()?)`); every `clone` of a type
-parameter asks `__inherited<T>`, its cost not measured, as the interpreter's rows of the
-benchmarks were not after this work; E0322 stays conservative for a call through a trait or
-with bounded type parameters. Small: a refined array is not indexed (`type Arr = [int; 3]
-where self[0] > 0`, `a[0]` is E0205); a literal in a tuple is not taken as a refinement
+To measure: every `clone` of a type parameter asks `__inherited<T>`, its cost not measured,
+as the interpreter's rows of the benchmarks were not after this work. Small: a closure's call
+is not a lending call (`g(&mut p)` is E0201); a conversion to a refinement is E0402
+(`Small::new(z.to::<u8>()?)`); a literal in a tuple is not taken as a refinement
 (`let t: (Pos, Head) = (1, h)` is E0201); an inline refinement that holds `Self` in a trait's
 signature is E0102; a trap's written reason (`?! "m"`, `unreachable("m")`) is printed by
-`moddil run` and `moddil test` only, not by a built executable or WASM outside the CLI; the
-new rules have conformance cases but no unit tests in `crates/sema`.
+`moddil run` and `moddil test` only, not by a built executable or WASM outside the CLI.
 
 **P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L). `type Of<T>;`
 in a trait, over types and consts, with bounds, defined by each impl and named `F::Of<int>`

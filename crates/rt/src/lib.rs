@@ -147,15 +147,20 @@ pub fn set_observer(o: Option<Observer>) {
 #[unsafe(export_name = "moddil_rt_trap")]
 pub extern "C" fn trap(site: u32) -> u8 {
     run::abandon_statics();
-    run::record_trap(site, false, None)
+    run::record_check(site, false)
 }
+
+/// The bit of a site, as compiled code gives it to [`trap`] and [`trap_tracked`], that says
+/// no isolated scope takes the trap (`task.isolate.1`: a refinement's predicate or a struct's
+/// invariant that does not hold): the run ends, as it does for a trap while unwinding.
+pub const UNCONTAINED: u32 = 1 << 31;
 
 /// As [`trap`], in tracked code: `#[track_caller]`, the prelude's or derived code.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trap_tracked")]
 pub extern "C" fn trap_tracked(site: u32) -> u8 {
     run::abandon_statics();
-    run::record_trap(site, true, None)
+    run::record_check(site, true)
 }
 
 /// Records that the `fail` at `site` raised an error: the code then returns a failed status.
