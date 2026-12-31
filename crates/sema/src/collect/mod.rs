@@ -1123,9 +1123,25 @@ impl Collector<'_> {
             }
         }
         // Each after the ones its type names, so an alias may name one written after it.
-        for k in type_order(&nodes.types) {
+        let (order, cyclic) = type_order(&nodes.types);
+        for k in order {
             let (src, module, node) = &nodes.types[k];
             self.enter(*src, *module);
+            // A `type` item that stands for itself names no type (`type.alias.cycle.1`).
+            if cyclic[k] {
+                let def = &self.tree.types[from.types + k];
+                let d = Diagnostic::error(
+                    Code::E0211,
+                    def.name_range,
+                    format!(
+                        "`{}` is defined in terms of itself, so it names no type: a type that \
+                         holds itself is a `struct` or an `enum`, behind a `Box`",
+                        def.name
+                    ),
+                );
+                let origin = self.reporter.origin(*src, node.text_range());
+                self.reporter.report(*src, origin, vec![d]);
+            }
             self.type_item(from.types + k, *src, node);
         }
         // The traits' headers before the fields, which may name an associated type through a
@@ -2187,8 +2203,8 @@ fn derived_trait(node: &SyntaxNode) -> Option<String> {
 
 /// The order to resolve `type` items in: each after the `type` items of its module that its type
 /// names by a one-segment path (depth first, a cycle stopping where it closes), so an item may
-/// name one written after it.
-fn type_order(types: &[(Src, u32, SyntaxNode)]) -> Vec<usize> {
+/// name one written after it; and the items that name themselves so.
+fn type_order(types: &[(Src, u32, SyntaxNode)]) -> (Vec<usize>, Vec<bool>) {
     let name = |n: &SyntaxNode| {
         n.child(K::NAME)
             .and_then(ast::Name::cast)
@@ -2221,21 +2237,34 @@ fn type_order(types: &[(Src, u32, SyntaxNode)]) -> Vec<usize> {
         })
         .collect();
     let mut order = Vec::new();
-    let mut seen = vec![false; types.len()];
-    fn visit(k: usize, deps: &[Vec<usize>], seen: &mut [bool], order: &mut Vec<usize>) {
-        if seen[k] {
-            return;
+    // 1 while an item's own names are being visited, 2 after.
+    let mut seen = vec![0u8; types.len()];
+    let mut cyclic = vec![false; types.len()];
+    fn visit(
+        k: usize,
+        deps: &[Vec<usize>],
+        seen: &mut [u8],
+        cyclic: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
+        match seen[k] {
+            // It names itself, through the ones being visited.
+            1 => cyclic[k] = true,
+            2 => {}
+            _ => {
+                seen[k] = 1;
+                for &d in &deps[k] {
+                    visit(d, deps, seen, cyclic, order);
+                }
+                seen[k] = 2;
+                order.push(k);
+            }
         }
-        seen[k] = true;
-        for &d in &deps[k] {
-            visit(d, deps, seen, order);
-        }
-        order.push(k);
     }
     for k in 0..types.len() {
-        visit(k, &deps, &mut seen, &mut order);
+        visit(k, &deps, &mut seen, &mut cyclic, &mut order);
     }
-    order
+    (order, cyclic)
 }
 
 /// Const item `f`'s value, folded from its initialiser (`generic.const.3`), with the others it

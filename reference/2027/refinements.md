@@ -36,6 +36,10 @@ leaves them to infer where a type may be inferred. Its parameters have no defaul
 where self.is_sorted();`: a use's arguments meet them (E0402) where they are types, not the type
 parameters of the code using it; a refinement's predicate and own impls may rely on them.
 
+**type.alias.cycle.1** A `type` item whose type names the item itself, alone or through other
+`type` items of its module (`type A = Vec<B>; type B = Option<A>;`), names no type (E0211): a
+type that holds itself is a struct or an enum.
+
 **refine.generic.1** A refinement may be generic, `type NonEmpty<T> = Vec<T> where self.len() >
 0;`: `NonEmpty<int>` is the `Vec<int>`s the predicate holds for, and `NonEmpty::new(v)` infers its
 arguments from `v` (or takes them written, `NonEmpty::<int>::new`). The base must be `Debug` for

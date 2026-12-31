@@ -22,6 +22,29 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let abandon = tree.lang(Lang::Abandon);
     for imp in &tree.impls[from.impls..] {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
+        // An associated type that is itself names no type (`trait.assoc.cycle.1`).
+        if let Some(tr) = &imp.trait_ref {
+            let names = &tree.traits[tr.trait_ as usize].assoc;
+            for (k, t) in imp.assoc.iter().enumerate() {
+                let Some(t) = t else { continue };
+                let mut solver = Solver::new(tree, &imp.generics.preds);
+                let _ = solver.deep(t);
+                if solver.found_cycle() {
+                    let name = names.get(k).map_or("", |a| a.0.as_str());
+                    push(
+                        &mut found,
+                        Diagnostic::error(
+                            Code::E0211,
+                            imp.range,
+                            format!(
+                                "the associated type `{name}` of this impl is defined in terms \
+                                 of itself, so it names no type"
+                            ),
+                        ),
+                    );
+                }
+            }
+        }
         // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
         // source that declares it. Its own `new` would hide the built-in one.
         if let Ty::Refined(t, name, _) = &imp.self_ty {

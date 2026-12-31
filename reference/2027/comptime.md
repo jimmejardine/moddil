@@ -60,7 +60,8 @@ no other borrows but such ones; what they borrow is static data with it: another
 &[4, 5];`), which is kept rather than dropped. A `&mut`, or a view, is still an error (E1003).
 
 **comptime.eval.1** Evaluating a const when compiling that traps, or takes more than 10,000,000
-steps, is an error at the const (E1004).
+steps, is an error at the const (E1004). So is a const whose value needs its own (`const A: int =
+B + 1; const B: int = A + 1;`).
 
 **comptime.tag.1** A **tagged literal** `name"…"` (or a `name"""` block) whose tag is not `fmt`
 calls `name`, a `const fn` marked `#[tag]` in scope taking a `&str`, with the literal's text as

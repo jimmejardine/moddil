@@ -44,6 +44,8 @@ struct Machine<'a> {
     callbacks_end: bool,
     /// The run's hash seed (`coll.hash.2`), or `None` until a hash draws one from the OS.
     hash_seed: Option<u64>,
+    /// Whether it read a const whose value is being evaluated: its own, which has none.
+    cyclic: bool,
     /// The tasks `os::task_tree_len` kept, until `os::task_tree_copy` (one task runs at a
     /// time).
     tree: Option<Vec<u8>>,
@@ -194,9 +196,40 @@ pub(crate) fn run_frozen(
         raw_result: true,
         ..Run::default()
     };
+    let _in = Evaluating::enter(item, &how.type_args);
     let mut m = Machine::new(db, program, item, Vec::new(), how);
     let v = m.run_to_end(&mut |_, _, _| {})?;
     Ok(crate::frozen::freeze(&m.stack, &v))
+}
+
+thread_local! {
+    /// The consts and `const { }` blocks being evaluated, each inside the one before it.
+    static EVALUATING: std::cell::RefCell<Vec<(Item, Vec<Ty>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A const or a `const { }` block being evaluated, until this is dropped: one whose value
+/// needs its own value has none, and evaluating it would not end.
+struct Evaluating;
+
+impl Evaluating {
+    fn enter(item: Item, targs: &[Ty]) -> Evaluating {
+        EVALUATING.with(|e| e.borrow_mut().push((item, targs.to_vec())));
+        Evaluating
+    }
+
+    /// Whether `item` of type arguments `targs` is being evaluated.
+    fn is(item: Item, targs: &[Ty]) -> bool {
+        EVALUATING.with(|e| e.borrow().iter().any(|(i, t)| *i == item && t == targs))
+    }
+}
+
+impl Drop for Evaluating {
+    fn drop(&mut self) {
+        EVALUATING.with(|e| {
+            e.borrow_mut().pop();
+        });
+    }
 }
 
 impl<'a> Machine<'a> {
@@ -238,6 +271,7 @@ impl<'a> Machine<'a> {
             raw_result,
             callbacks_end,
             hash_seed,
+            cyclic: false,
             tree: None,
             allocs: std::collections::HashMap::new(),
             traces: std::collections::HashMap::new(),
@@ -590,6 +624,11 @@ impl<'a> Machine<'a> {
             }
             Statement::Assign(place, r) => {
                 let v = self.rvalue(r);
+                // A const whose value needs its own: evaluating it would not end.
+                if self.cyclic {
+                    let t = self.trap(TrapClass::StackOverflow, None, Vec::new());
+                    return Some(Stop::Trap(t));
+                }
                 self.stack.write(place, v);
             }
             Statement::Assert {
@@ -965,8 +1004,9 @@ impl<'a> Machine<'a> {
 
     /// The value of const item `f` for the instance of type arguments `targs`, computed in the
     /// run, where it is used (`comptime.static.1`): under the run's hash seed. It was checked
-    /// when compiling, so it does not fail.
+    /// when compiling, so it does not fail, unless it is one whose value needs its own.
     fn const_value(&mut self, f: u32, targs: Vec<Ty>) -> Value {
+        let _in = Evaluating::enter(Item::Fn(f), &targs);
         let how = Run {
             type_args: targs,
             hash_seed: Some(self.run_hash_seed()),
@@ -980,7 +1020,10 @@ impl<'a> Machine<'a> {
             &mut |_, _, _| {},
             how,
         )
-        .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
+        .unwrap_or_else(|_| {
+            self.cyclic = true;
+            Value::Unit
+        })
     }
 
     /// `ty` as the top frame runs it.
@@ -1000,6 +1043,10 @@ impl<'a> Machine<'a> {
                 let n = self.stack.block_static(*item, targs.clone());
                 if let Some(r) = self.stack.static_ref(n) {
                     return r;
+                }
+                if Evaluating::is(*item, &targs) {
+                    self.cyclic = true;
+                    return Value::Unit;
                 }
                 let fv = crate::frozen_instance(self.db, self.program, *item, targs)
                     .ok()
@@ -1022,6 +1069,10 @@ impl<'a> Machine<'a> {
                 if let Some(r) = self.stack.static_ref(n) {
                     return r;
                 }
+                if Evaluating::is(Item::Fn(f), &targs) {
+                    self.cyclic = true;
+                    return Value::Unit;
+                }
                 let v =
                     match crate::frozen_instance(self.db, self.program, Item::Fn(f), targs.clone())
                     {
@@ -1036,6 +1087,10 @@ impl<'a> Machine<'a> {
                 let f = &callee.func();
                 if let Some(r) = self.stack.static_ref(*f) {
                     return r;
+                }
+                if Evaluating::is(Item::Fn(*f), &[]) {
+                    self.cyclic = true;
+                    return Value::Unit;
                 }
                 // Frozen when compiling (`comptime.static.1`): the same value, and what it
                 // points to on the heap.

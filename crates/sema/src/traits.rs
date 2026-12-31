@@ -209,6 +209,10 @@ pub struct Solver<'a> {
     /// The inference variables.
     pub table: Table,
     depth: u32,
+    /// The associated types being normalised through what their impls say they are, each
+    /// inside the one before it; and whether one was itself inside.
+    chain: Vec<AssocTy>,
+    cyclic: bool,
     /// What was found of a type with no inference variable in it: whether it implements a
     /// trait, and what an associated type of it is. Neither changes with what is inferred,
     /// and an adaptor over an adaptor (`it.map(f).map(g)`) asks each of the one inside many
@@ -322,7 +326,15 @@ impl<'a> Solver<'a> {
             limit: 32,
             known: std::collections::HashMap::new(),
             assoc: std::collections::HashMap::new(),
+            chain: Vec::new(),
+            cyclic: false,
         }
+    }
+
+    /// Whether an associated type it normalised is its impl's in terms of itself
+    /// (`trait.assoc.cycle.1`): one that names no type, taken as an error.
+    pub fn found_cycle(&self) -> bool {
+        self.cyclic
     }
 
     /// The bounds of the structs and enums named in `ty` that their arguments do not meet
@@ -463,7 +475,21 @@ impl<'a> Solver<'a> {
             Some((i, args)) => match self.tree.impls[i as usize].assoc.get(a.index as usize) {
                 Some(Some(t)) => {
                     let t = t.subst(&args);
-                    self.norm(&t)
+                    let me = AssocTy {
+                        self_ty,
+                        trait_ref,
+                        index: a.index,
+                        name: a.name.clone(),
+                    };
+                    // Its impl says it is itself: no type.
+                    if self.chain.contains(&me) {
+                        self.cyclic = true;
+                        return Ty::Error;
+                    }
+                    self.chain.push(me);
+                    let t = self.deep(&t);
+                    self.chain.pop();
+                    t
                 }
                 _ => Ty::Error,
             },
