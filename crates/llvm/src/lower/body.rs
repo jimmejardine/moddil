@@ -117,6 +117,7 @@ impl Compiler<'_> {
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..) => (&[], false, true),
+            Code::CallOnce(_) => (&[], true, true),
         };
         let safe_points = self.threads == Threads::Many && !bounded;
         let entry = self.ir.block(func.f);

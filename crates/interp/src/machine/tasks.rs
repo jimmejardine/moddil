@@ -810,14 +810,22 @@ impl Machine<'_> {
         let Value::Closure(captures) = f.clone() else {
             unreachable!("a closure value")
         };
-        let code = self.body(Item::closure(c.owner, c.expr));
         let args_none = c.params.is_empty();
-        let frame = Frame::new(
-            code,
-            vec![tuple(captures), tuple(args)],
-            c.args.to_vec(),
-            Ret::Task,
-        );
+        // Run by value: its body, or what drops its captures after it, given the closure.
+        let frame = match self.dispatch.mono().once(&c) {
+            moddil_mir::Code::Item(_) => Frame::new(
+                self.body(Item::closure(c.owner, c.expr)),
+                vec![tuple(captures), tuple(args)],
+                c.args.to_vec(),
+                Ret::Task,
+            ),
+            once => Frame::new(
+                self.vtable_body(once),
+                vec![Value::Closure(captures), tuple(args)],
+                Vec::new(),
+                Ret::Task,
+            ),
+        };
         let spawned = args_none;
         let t = self.stack.add_task(frame);
         self.inherit_alloc(t);

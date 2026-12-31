@@ -180,6 +180,7 @@ impl<M: Target> Compiler<'_, M> {
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..) => (&[], false, true),
+            Code::CallOnce(_) => (&[], true, true),
         };
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();

@@ -627,22 +627,6 @@ an associated type; and `selfs_reached`, `shares_state_in`, `no_length_in`,
 have answered for, so a type that many others hold twice is asked once for each way there.
 `may_borrow_of` has no tests of its own, only the conformance cases.
 
-**P148. A closure called by value drops what it owns** (`crates/mir` `glue.rs`,
-`instance.rs`, `collect.rs`, `shim.rs`, `crates/native` `lower/body/call.rs`, `lower/vtable.rs`,
-`crates/interp` `calls.rs`; L; [`closures.md`](../reference/2027/expressions/closures.md)
-`expr.closure.capture.1`). A closure that moves a capture out owns its captures and drops
-those it leaves. One whose body only reads or changes what it captured by value (a closure
-a function returns: `fn worker(tx: Sender<int>) -> impl FnOnce() { || { tx.send(1) ?! "open"; } }`)
-is called through a borrow by `Fn` and `FnMut`, and its body is the same when it is called
-by value (`FnOnce`: a generic `f()`, a `Box<dyn FnOnce()>`, a task's closure): nothing drops
-the captures then, so an `Rc` it holds is never released and a channel's `Sender` never
-closes (a receiver's loop waits for ever; `let tx = tx;` in the body is the way round).
-Left: a body of its own for the call by value, as an anonymous impl's method has for a
-vtable (`glue::anon_thunk`), which calls the closure through a borrow and then drops it, on
-return and on unwinding; `Mono::method` giving it for `call_once` of such a closure, a
-vtable's `FnOnce` slot holding it, and a task's shim running it (`Does::Run`); tests on
-every runner with an `Rc`'s count and a type with `Drop`, and of no second drop.
-
 **P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
 `crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
 hands out standard output, standard error and standard input, on every runner. Left:

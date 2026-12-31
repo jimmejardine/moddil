@@ -324,6 +324,75 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> 
     Some(body)
 }
 
+/// What a call by value of a closure of type `ty` runs, where its body is the one a call
+/// through a borrow runs ([`crate::Code::CallOnce`], `expr.closure.capture.1`): a body of
+/// the closure and its arguments' tuple, as the closure's is, which calls the closure through
+/// a borrow, drops it (on return, where it fails and where it is left by unwinding), and
+/// gives its result or fails with its error. `None` if the program has errors.
+pub(crate) fn once_thunk(mono: &Mono<'_>, ty: &Ty) -> Option<Body> {
+    let Ty::Closure(c) = ty else { return None };
+    let items = mono.items();
+    let closure = mono.code(&crate::Code::Item(crate::Instance::closure(c)))?;
+    let given = closure.locals.get(2)?.ty.clone();
+    let ret = closure.locals[0].ty.clone();
+    // `FnMut::call_mut`, which any closure called through a borrow has.
+    let tr = items.lang(moddil_sema::Lang::FnMut)?;
+    let method = (0..items.fns.len() as u32)
+        .find(|&f| items.trait_of(f) == Some(tr) && items.fns[f as usize].self_kind.is_some())?;
+    let name = format!("{} called by value", closure.name);
+    let mut body = Body::new(name, Src::Prelude, false, ret, 2);
+    body.locals.push(LocalDecl::temp(ty.clone()));
+    body.locals.push(LocalDecl::temp(given.clone()));
+    let mut g = Glue {
+        mono,
+        body,
+        cur: 0,
+        rebias: None,
+        shared: false,
+        unwind: 0,
+        cleaning: false,
+    };
+    g.begin();
+    let me = Place::local(ARG);
+    let lent = g.value(
+        Ty::reference(true, ty.clone()),
+        Rvalue::Ref(true, me.clone()),
+    );
+    let callee = Callee::Trait {
+        func: method,
+        args: vec![ty.clone(), given],
+    };
+    let fails = mono.fails(&callee);
+    let on_error = (fails != Ty::Never).then(|| {
+        let error = g.temp(fails.clone());
+        let failed = g.block();
+        let cur = std::mem::replace(&mut g.cur, failed.index());
+        g.part(me.clone(), ty);
+        g.end(Terminator::Fail(Operand::Move(Place::local(error))));
+        g.cur = cur;
+        (Place::local(error), failed)
+    });
+    let unwinding = g.cleanup(|g| g.part(me.clone(), ty));
+    let outer = std::mem::replace(&mut g.unwind, unwinding);
+    g.goes_on(|target| Terminator::Call {
+        callee,
+        name: "call_mut".to_string(),
+        args: vec![
+            Operand::Move(Place::local(lent)),
+            Operand::Move(Place::local(Local(2))),
+        ],
+        dest: Place::local(Local::RETURN),
+        target,
+        on_error,
+        range: TextRange::default(),
+    });
+    g.unwind = outer;
+    g.part(me, ty);
+    let mut body = g.finish();
+    body.fails = body.raised(items);
+    Some(body)
+}
+
 /// The glue's argument: the borrow of the value.
 const ARG: Local = Local(1);
 

@@ -56,9 +56,8 @@ impl Mono<'_> {
         for (k, slot) in slots.into_iter().enumerate() {
             let of = match slot {
                 Slot::None => continue,
-                Slot::Method(instance) | Slot::Closure(instance) => {
-                    DataRef::Code(Code::Item(instance))
-                }
+                Slot::Method(instance) => DataRef::Code(Code::Item(instance)),
+                Slot::Closure(code) => DataRef::Code(code),
                 Slot::AnonMethod(j, _) => DataRef::Code(Code::AnonThunk(ty.clone(), j)),
                 Slot::Kept(thunk) => DataRef::Code(thunk),
             };

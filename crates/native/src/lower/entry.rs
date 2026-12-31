@@ -116,7 +116,7 @@ impl<M: Target> Compiler<'_, M> {
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr, types::I64, ptr, ptr]);
         // Named after its closure's body, which is declared first.
-        let (body, params, ret) = self.declare_closure(c)?;
+        let (body, params, ret) = self.declare_once(c)?;
         let name = Shim::Task(key.clone()).symbol(self.items, &self.instances);
         let id = self
             .module

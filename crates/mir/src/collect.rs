@@ -97,7 +97,8 @@ impl Instances {
             | Code::Rebias(_)
             | Code::Shared(_)
             | Code::AnonThunk(..)
-            | Code::KeptThunk(..) => None,
+            | Code::KeptThunk(..)
+            | Code::CallOnce(_) => None,
         })
     }
 }
@@ -116,6 +117,13 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         Code::Rebias(ty) => return of_type("rebias", ty),
         Code::Shared(ty) => return of_type("shared", ty),
         Code::AnonThunk(ty, k) => return of_type(&format!("thunk{k}"), ty),
+        // Named after the closure's body, which no two closures share: two closures' types
+        // can read alike.
+        Code::CallOnce(Ty::Closure(c)) => {
+            let body = symbol(items, &Code::Item(Instance::closure(c)));
+            return format!("{body}$once");
+        }
+        Code::CallOnce(ty) => return of_type("once", ty),
         Code::KeptThunk(ty, method, args) => {
             let of = Ty::tuple(
                 std::iter::once(ty.clone())
@@ -626,7 +634,8 @@ fn collect_with<'a, 'db>(
             | Code::Rebias(_)
             | Code::Shared(_)
             | Code::AnonThunk(..)
-            | Code::KeptThunk(..)) => {
+            | Code::KeptThunk(..)
+            | Code::CallOnce(_)) => {
                 if let Some(body) = mono.code(&glue) {
                     c.body(&body, &[]);
                 }
@@ -817,9 +826,10 @@ impl Collector<'_, '_> {
             self.helper(Helper::TaskBegin);
             self.helper(Helper::TaskEnd);
         }
-        let body = Instance::closure(c);
-        self.instance(&body);
-        if let Some(body) = self.mono.code(&Code::Item(body)) {
+        // Run by value: its body, or what drops its captures after it.
+        let body = self.mono.once(c);
+        self.called(&body);
+        if let Some(body) = self.mono.code(&body) {
             self.kept(&body.locals[0].ty);
         }
         let fails = self.mono.concrete(&c.fails, &[]);
@@ -1070,7 +1080,8 @@ impl Collector<'_, '_> {
         match what {
             Call::Direct(i, Some(does))
                 if self.lowering.is_some_and(|l| l.inlines(*does, &i.targs)) => {}
-            Call::Direct(i, _) | Call::Closure(i) | Call::AnonMethod(i) => self.instance(i),
+            Call::Direct(i, _) | Call::AnonMethod(i) => self.instance(i),
+            Call::Closure(code) => self.called(code),
             Call::Foreign(f) => self.c(*f),
             Call::ErrorSet(members) => {
                 for (_, of) in members {
@@ -1175,7 +1186,8 @@ impl Collector<'_, '_> {
         let methods = moddil_layout::vtable::methods(self.mono.items(), ty, tr);
         for ((method, _), slot) in methods.into_iter().zip(self.mono.slots(ty, tr)) {
             slots.push(match slot {
-                Slot::Method(i) | Slot::Closure(i) => Some(self.in_slot(&Code::Item(i), method)),
+                Slot::Method(i) => Some(self.in_slot(&Code::Item(i), method)),
+                Slot::Closure(code) => Some(self.in_slot(&code, method)),
                 // The method's closure, and the thunk the vtable calls it through.
                 Slot::AnonMethod(k, i) => {
                     let method = self.held(&Code::Item(i));

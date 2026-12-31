@@ -58,8 +58,12 @@ impl<M: Target> Compiler<'_, M> {
         let mut slots = HashMap::new();
         let methods = self.dyn_methods(ty, tr);
         for ((m, _), slot) in methods.iter().zip(self.mono.slots(ty, tr)) {
-            if let Slot::Method(instance) | Slot::Closure(instance) = slot {
-                let code = Code::Item(instance);
+            let code = match slot {
+                Slot::Method(instance) => Some(Code::Item(instance)),
+                Slot::Closure(code) => Some(code),
+                _ => None,
+            };
+            if let Some(code) = code {
                 let f = self.declare_for_slot(&code, self.slot_fails(*m))?;
                 slots.insert(code, f);
             }
@@ -86,9 +90,9 @@ impl<M: Target> Compiler<'_, M> {
                 Addr::Func(self.glue_fn(&code)?)
             }
             // An anonymous impl's own method, through its thunk: a body like any other.
-            DataRef::Code(code @ (Code::AnonThunk(..) | Code::KeptThunk(..))) => {
-                Addr::Func(self.declare_body(&code)?.0)
-            }
+            DataRef::Code(
+                code @ (Code::AnonThunk(..) | Code::KeptThunk(..) | Code::CallOnce(_)),
+            ) => Addr::Func(self.declare_body(&code)?.0),
         })
     }
 }

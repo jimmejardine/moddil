@@ -84,7 +84,8 @@ impl Mono<'_> {
             | Code::Rebias(_)
             | Code::Shared(_)
             | Code::AnonThunk(..)
-            | Code::KeptThunk(..) => false,
+            | Code::KeptThunk(..)
+            | Code::CallOnce(_) => false,
         }
     }
 

@@ -46,7 +46,10 @@ names: by a shared borrow if it only reads one (or by a copy, **expr.closure.cap
 `&mut` borrow if it changes it (or calls it
 through `&mut`), and by moving it in if it moves it out, which makes the closure `FnOnce`: called,
 it drops the captures it did not move out when it returns or unwinds, each once, and dropped
-without being called it drops them all. A closure
+without being called it drops them all. A closure that owns a capture it does not move out (one a
+function returns, which owns what it took from the function) keeps it through a call by borrow
+(`Fn`, `FnMut`) and drops it, once, after a call by value (`FnOnce`: a generic `f()`, a
+`Box<dyn FnOnce()>`, a task's closure), however that call is left. A closure
 is second-class, as a borrow is ([Borrows](../borrows.md)): a value holding one is a view
 ([Views](../views.md)), a field of a struct or enum that is not a view cannot hold one (E0309), and
 the borrows it holds last as long as it does.

@@ -150,7 +150,7 @@ impl Compiler<'_> {
             return Ok(*f);
         }
         // Named after its closure's body, which is declared first.
-        let body = self.declare_closure(c)?;
+        let body = self.declare_once(c)?;
         let name = Shim::Task(key.clone()).symbol(self.items, &self.instances);
         let name = self.fresh(&name);
         let ir = &self.ir;

@@ -1,0 +1,180 @@
+// covers: expr.closure.capture.1
+//
+// A closure called by value (`FnOnce`: a generic `f()`, a `Box<dyn FnOnce()>`, a task's closure)
+// drops what it owns, once, whether or not its body moves a capture out.
+
+use core::cell::UnsafeCell;
+
+/// Counts how many times it is dropped, in a cell outside it.
+struct Noisy {
+    drops: *mut int,
+    n: int,
+}
+
+impl Drop for Noisy {
+    fn drop(self) {
+        unsafe("drops points to a count that outlives the value") {
+            *self.drops += 1;
+        }
+    }
+}
+
+fn count(drops: &UnsafeCell<int>) -> int {
+    unsafe("the cell is read where nothing writes it") {
+        *drops.get()
+    }
+}
+
+struct Refused {}
+
+/// A closure that owns `x` and only reads it: `Fn`.
+fn reader(x: Noisy) -> impl Fn() -> int {
+    || x.n + 1
+}
+
+/// One that changes what it owns: `FnMut`.
+fn stepper(x: Noisy) -> impl FnMut() -> int {
+    let mut x = x;
+    || {
+        x.n += 1;
+        x.n
+    }
+}
+
+/// One that moves what it owns out: `FnOnce`, whose body drops it.
+fn taker(x: Noisy) -> impl FnOnce() -> int {
+    || {
+        let own = x;
+        own.n + 1
+    }
+}
+
+/// One that fails.
+fn refuser(x: Noisy) -> (impl Fn() -> int with fail(Refused)) {
+    || {
+        if x.n > 0 {
+            fail(Refused {});
+        }
+        x.n
+    }
+}
+
+fn once<F: FnOnce() -> int>(f: F) -> int {
+    f()
+}
+
+fn tried<E, F: FnOnce() -> int with fail(E)>(f: F) -> int with fail(E) {
+    f()?
+}
+
+test "a closure that reads what it owns, called by value, drops it" {
+    let drops = UnsafeCell::new(0);
+    let got = once(reader(Noisy { drops: drops.get(), n: 5 }));
+    (got, count(&drops))  // => (6, 1)
+}
+
+test "one that changes what it owns" {
+    let drops = UnsafeCell::new(0);
+    let got = once(stepper(Noisy { drops: drops.get(), n: 5 }));
+    (got, count(&drops))  // => (6, 1)
+}
+
+test "one that moves it out drops it once, as it did" {
+    let drops = UnsafeCell::new(0);
+    let got = once(taker(Noisy { drops: drops.get(), n: 5 }));
+    (got, count(&drops))  // => (6, 1)
+}
+
+test "a closure named and called by value" {
+    let drops = UnsafeCell::new(0);
+    let f = taker(Noisy { drops: drops.get(), n: 1 });
+    let got = f();
+    (got, count(&drops))  // => (2, 1)
+}
+
+test "a boxed closure called by value" {
+    let drops = UnsafeCell::new(0);
+    let f: Box<dyn FnOnce() -> int> = Box::new(reader(Noisy { drops: drops.get(), n: 2 }));
+    let got = f();
+    (got, count(&drops))  // => (3, 1)
+    ;
+    let g: Box<dyn FnOnce() -> int> = Box::new(taker(Noisy { drops: drops.get(), n: 3 }));
+    let got = g();
+    (got, count(&drops))  // => (4, 2)
+}
+
+test "a boxed closure never called is dropped once" {
+    let drops = UnsafeCell::new(0);
+    {
+        let f: Box<dyn FnOnce() -> int> = Box::new(reader(Noisy { drops: drops.get(), n: 2 }));
+    }
+    count(&drops)  // => 1
+}
+
+test "a closure that fails, called by value, drops what it owns" {
+    let drops = UnsafeCell::new(0);
+    let got = try { tried(refuser(Noisy { drops: drops.get(), n: 1 }))? };
+    (got.is_err(), count(&drops))  // => (true, 1)
+    ;
+    let got = try { tried(refuser(Noisy { drops: drops.get(), n: 0 }))? };
+    (got.is_ok(), count(&drops))  // => (true, 2)
+}
+
+test "called through a borrow it keeps what it owns, until it is dropped" {
+    let drops = UnsafeCell::new(0);
+    {
+        let f = reader(Noisy { drops: drops.get(), n: 1 });
+        f() + f()  // => 4
+        ;
+        f()  // => 2
+        ;
+        count(&drops)  // => 0
+        ;
+    }
+    count(&drops)  // => 1
+}
+
+/// A closure that owns an `Rc` and reads it.
+fn shared(x: Rc<int>) -> impl FnOnce() -> int {
+    || *x + 1
+}
+
+/// One that owns a channel's sender.
+fn sender(tx: Sender<int>) -> (impl FnOnce() with suspend) {
+    || {
+        tx.send(1) ?! "the receiver is alive";
+        tx.send(2) ?! "the receiver is alive";
+    }
+}
+
+test "an `Rc` a closure owns is released by a call by value" {
+    let r = 5.to_rc();
+    let got = once(shared(r.share()));
+    (got, Rc::strong_count(&r))  // => (6, 1)
+    ;
+    let f: Box<dyn FnOnce() -> int> = Box::new(shared(r.share()));
+    Rc::strong_count(&r)  // => 2
+    ;
+    (f(), Rc::strong_count(&r))  // => (6, 1)
+}
+
+test "a task's closure drops what it owns when the task ends" {
+    let r = 5.to_rc();
+    let got = scope(|s| {
+        let h = s.spawn(shared(r.share()));
+        h.join()
+    });
+    (got, Rc::strong_count(&r))  // => (6, 1)
+}
+
+test "a sender a task's closure owns closes the channel when the task ends" {
+    let (tx, rx) = channel::<int>(1);
+    let mut sum = 0;
+    scope(|s| {
+        s.spawn(sender(tx));
+        while let Some(v) = rx.recv() {
+            sum += v;
+        }
+    });
+    sum  // => 3
+}

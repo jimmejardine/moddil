@@ -47,6 +47,13 @@ impl<'db, M: Target> Compiler<'db, M> {
         self.declare(&Instance::closure(c))
     }
 
+    /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]): a
+    /// task's closure is called so.
+    pub(super) fn declare_once(&mut self, c: &ClosureTy) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+        let code = self.mono.once(c);
+        self.declare_body(&code)
+    }
+
     /// Instance `inst`'s function, with its parameters' and result's types: declared (and
     /// queued to be compiled) the first time it is named.
     pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
@@ -59,7 +66,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].clone());
         }
-        let closure = matches!(code, Code::Item(inst) if matches!(inst.item, Item::Closure(..)));
+        let closure = closure_convention(code);
         // Its own body, which is kept for when it is compiled.
         let body = self.mono.code(code).ok_or("a program with errors")?;
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
@@ -96,7 +103,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         if let Some(&f) = self.in_slots.get(code) {
             return Ok(f);
         }
-        let closure = matches!(code, Code::Item(inst) if matches!(inst.item, Item::Closure(..)));
+        let closure = closure_convention(code);
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
             .iter()
             .map(|l| l.ty.clone())
@@ -202,5 +209,15 @@ impl<'db, M: Target> Compiler<'db, M> {
             .lang(key)
             .ok_or_else(|| format!("the prelude's `{name}`"))?;
         Ok(Ty::Adt(a, name.into(), Arc::from([])))
+    }
+}
+
+/// Whether `code`'s function takes its first parameter as a closure's body takes its captures:
+/// by pointer, whatever its size. A closure's body, and what calls it by value.
+pub(super) fn closure_convention(code: &Code) -> bool {
+    match code {
+        Code::Item(inst) => matches!(inst.item, Item::Closure(..)),
+        Code::CallOnce(_) => true,
+        _ => false,
     }
 }

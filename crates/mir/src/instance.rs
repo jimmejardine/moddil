@@ -74,6 +74,12 @@ pub enum Code {
     /// arguments. Given what the method is, it calls the base's and then asks the
     /// refinement's predicate of what `self` points to, which the method may have changed.
     KeptThunk(Ty, u32, Vec<Ty>),
+    /// What a call by value runs of a closure, by its type, whose body is the one a call
+    /// through a borrow runs: a closure that moves no capture out, and owns something to drop
+    /// ([`Mono::once`], `expr.closure.capture.1`). Given the closure and its arguments' tuple
+    /// as the closure's body is, it calls the body with them and then drops the closure,
+    /// however the body is left.
+    CallOnce(Ty),
 }
 
 /// What hands the running task the bias of the `Rc`s a value of some type owns (`rc.task.2`),
@@ -141,8 +147,9 @@ pub enum Call {
         /// after it (`expr.closure.stored.1`).
         closure: bool,
     },
-    /// A closure called: its body, given its captures and its arguments' tuple.
-    Closure(Instance),
+    /// A closure called: its body, given its captures and its arguments' tuple; or, called
+    /// by value, what runs the body and drops the captures ([`Mono::once`]).
+    Closure(Code),
     /// A method an anonymous impl defines (`expr.anon-impl.2`): its closure's body, whose
     /// captures are the impl's value, given the arguments but `self` as a tuple.
     AnonMethod(Instance),
@@ -168,8 +175,9 @@ pub enum Slot {
     None,
     /// The impl's method, or the trait's default for the type.
     Method(Instance),
-    /// The type is a closure: its body, whichever of its methods is called.
-    Closure(Instance),
+    /// The type is a closure: its body, whichever of its methods is called through a borrow,
+    /// and what a call by value runs ([`Mono::once`]).
+    Closure(Code),
     /// A method an anonymous impl defines, by its index among them: its closure's body, which
     /// takes its captures and the arguments' tuple, so a vtable calls it through a thunk.
     AnonMethod(usize, Instance),
@@ -318,6 +326,7 @@ impl<'db> Mono<'db> {
             Code::Shared(ty) => Some(crate::glue::shared_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
             Code::KeptThunk(ty, method, args) => crate::glue::kept_thunk(self, ty, *method, args),
+            Code::CallOnce(ty) => crate::glue::once_thunk(self, ty),
         };
         if let Some(body) = &mut body {
             let mut elided = self.elided.get();
@@ -895,8 +904,9 @@ impl<'db> Mono<'db> {
                 _ => self.function(method, targs.to_vec()),
             },
             // A call of the closure, not another trait's method of it (`Clone::clone`).
-            Ty::Closure(c) if of(&[Lang::Fn, Lang::FnMut, Lang::FnOnce]) => {
-                Call::Closure(Instance::closure(c))
+            Ty::Closure(c) if of(&[Lang::FnOnce]) => Call::Closure(self.once(c)),
+            Ty::Closure(c) if of(&[Lang::Fn, Lang::FnMut]) => {
+                Call::Closure(Code::Item(Instance::closure(c)))
             }
             _ => self.of_impl(method, targs),
         }
@@ -944,7 +954,10 @@ impl<'db> Mono<'db> {
         moddil_layout::vtable::methods(items, ty, tr)
             .iter()
             .map(|(m, t)| match ty {
-                Ty::Closure(c) => Slot::Closure(Instance::closure(c)),
+                Ty::Closure(c) if items.trait_of(*m) == items.lang(Lang::FnOnce) => {
+                    Slot::Closure(self.once(c))
+                }
+                Ty::Closure(c) => Slot::Closure(Code::Item(Instance::closure(c))),
                 // Each method it defines, or the trait's default for it.
                 Ty::Anon(a) => match a.methods.iter().position(|(f, _)| f == m) {
                     Some(k) => match &a.methods[k].1 {
@@ -985,6 +998,20 @@ impl<'db> Mono<'db> {
                 }
             })
             .collect()
+    }
+
+    /// What a call by value of a closure of type `c` runs (`FnOnce::call_once`, a task's
+    /// closure): its body, if that owns its captures (it moves one out, so it is only ever
+    /// called so) or they need no dropping; else what calls the body and then drops them
+    /// ([`Code::CallOnce`]), as the body is the one a call through a borrow runs, which
+    /// leaves them (`expr.closure.capture.1`).
+    pub fn once(&self, c: &ClosureTy) -> Code {
+        let ty = Ty::Closure(std::sync::Arc::new(c.clone()));
+        if c.kind == moddil_sema::ClosureKind::FnOnce || !self.needs_drop(&ty) {
+            Code::Item(Instance::closure(c))
+        } else {
+            Code::CallOnce(ty)
+        }
     }
 
     /// The thunk a `dyn` value of type `ty` calls trait method `method` through, the trait's

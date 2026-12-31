@@ -435,6 +435,12 @@ impl<'db> Compiler<'db> {
         self.declare(&Instance::closure(c))
     }
 
+    /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]).
+    pub(crate) fn declare_once(&mut self, c: &ClosureTy) -> Result<Func, String> {
+        let code = self.mono.once(c);
+        self.declare_body(&code)
+    }
+
     pub(crate) fn declare(&mut self, inst: &Instance) -> Result<Func, String> {
         self.declare_body(&Code::Item(inst.clone()))
     }
@@ -456,7 +462,11 @@ impl<'db> Compiler<'db> {
     }
 
     fn is_closure(code: &Code) -> bool {
-        matches!(code, Code::Item(inst) if matches!(inst.item, Item::Closure(..)))
+        match code {
+            Code::Item(inst) => matches!(inst.item, Item::Closure(..)),
+            Code::CallOnce(_) => true,
+            _ => false,
+        }
     }
 
     fn declare_code(
@@ -682,8 +692,12 @@ impl<'db> Compiler<'db> {
         let mut slots = HashMap::new();
         let methods = self.dyn_methods(ty, tr);
         for ((m, _), slot) in methods.iter().zip(self.mono.slots(ty, tr)) {
-            if let Slot::Method(instance) | Slot::Closure(instance) = slot {
-                let code = Code::Item(instance);
+            let code = match slot {
+                Slot::Method(instance) => Some(Code::Item(instance)),
+                Slot::Closure(code) => Some(code),
+                _ => None,
+            };
+            if let Some(code) = code {
                 let f = self.declare_for_slot(&code, self.mono.slot_fails(*m))?;
                 slots.insert(code, f.f);
             }
@@ -703,9 +717,9 @@ impl<'db> Compiler<'db> {
             DataRef::Code(Code::Item(instance)) => self.declare(&instance)?.f,
             DataRef::Code(Code::Drop(ty)) => self.glue(&ty)?.f,
             DataRef::Code(code @ (Code::Rebias(_) | Code::Shared(_))) => self.glue_fn(&code)?.f,
-            DataRef::Code(code @ (Code::AnonThunk(..) | Code::KeptThunk(..))) => {
-                self.declare_body(&code)?.f
-            }
+            DataRef::Code(
+                code @ (Code::AnonThunk(..) | Code::KeptThunk(..) | Code::CallOnce(_)),
+            ) => self.declare_body(&code)?.f,
         })
     }
 

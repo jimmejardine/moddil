@@ -246,8 +246,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 )
             }
             // A closure called: its body, with its captures (by pointer) and its arguments.
-            Call::Closure(instance) => {
-                let (id, params, ret) = self.c.declare(instance)?;
+            Call::Closure(code) => {
+                let (id, params, ret) = self.c.declare_body(code)?;
                 let captures = match self.operand(&args[0])? {
                     // Through a borrow (`call`, `call_mut`): the closure itself.
                     Val::Scalar(p) => p,

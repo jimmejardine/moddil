@@ -172,7 +172,7 @@ impl FnLowering<'_, '_, '_> {
             },
             // A closure, whatever value it is kept in: its type says which, so the call is of
             // its body, given what it captured (if anything) and its arguments' tuple.
-            Call::Closure(body) => self.call_instance(body, args, vals)?,
+            Call::Closure(moddil_mir::Code::Item(body)) => self.call_instance(body, args, vals)?,
             // A kernel calls no C, and a function without a body is not there to lower.
             Call::Foreign(f) | Call::Stub(f) => {
                 let name = &self.l.items.fns[*f as usize].name;
@@ -189,6 +189,7 @@ impl FnLowering<'_, '_, '_> {
             }
             // A method no impl of the type has, or one found by the value it is called on.
             Call::Dyn { .. }
+            | Call::Closure(_)
             | Call::AnonMethod(_)
             | Call::ErrorSet(_)
             | Call::Borrowed(_)

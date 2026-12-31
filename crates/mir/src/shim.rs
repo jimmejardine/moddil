@@ -55,7 +55,7 @@ pub enum Does {
     /// Runs what a task is moved its captures by, if anything ([`Mono::rebias`], on the
     /// closure's type), then calls the closure's body with the captures and the argument,
     /// its result and its error written and its status given as an entry's are.
-    Run(Instance, Option<Rebias>),
+    Run(Code, Option<Rebias>),
     /// Calls the type's drop glue on the value, if the type has any: the status is 0, or
     /// what unwound out of it.
     Drop(Option<Code>),
@@ -109,7 +109,7 @@ impl Mono<'_> {
                 let Ty::Closure(c) = ty else {
                     unreachable!("a task's code for `{ty}`, which is no closure's type")
                 };
-                Does::Run(Instance::closure(c), self.rebias(ty))
+                Does::Run(self.once(c), self.rebias(ty))
             }
             Shim::EntryDrop(ty, _) | Shim::Drop(ty) => {
                 Does::Drop(self.needs_drop(ty).then(|| Code::Drop(ty.clone())))

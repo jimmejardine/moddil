@@ -155,7 +155,13 @@ pub(crate) fn plan(
             values.push(tuple(rest));
             closure(instance, &values, stack)
         }
-        Call::Closure(instance) => closure(instance, &values, stack),
+        Call::Closure(moddil_mir::Code::Item(instance)) => closure(instance, &values, stack),
+        // Called by value, where its body is the one a borrow calls: what runs the body and
+        // drops the closure, given the closure itself.
+        Call::Closure(code) => {
+            values[0] = stack.deref(&values[0]);
+            CallPlan::Kept(code.clone(), values)
+        }
         // Only `Clone` is built in with a method; any other method found nowhere is a bug, not
         // a copy to make quietly.
         Call::Copy { method } => {
