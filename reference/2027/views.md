@@ -95,8 +95,9 @@ follows, each for the reason it gives:
 - **A type parameter with no bound is only moved.** The body is checked knowing nothing of
   `T`: it calls no method of a `T`, makes a `T` of nothing else, and cannot look in one. So
   nothing given for another parameter becomes a `T` (`fn keep<T>(slot: &mut Option<T>, x:
-  &Vec<int>)` cannot keep `x`); an argument given by value or behind `&`, whose type writes no
-  `&mut` and names no other type not known, is a place that keeps nothing (the `xs` of
+  &Vec<int>)` cannot keep `x`); an argument given by value or behind `&`, whose type holds no
+  `&mut` (a view's field is one it holds) and names no other type not known, is a place that
+  keeps nothing (the `xs` of
   `fn len<T>(xs: &Vec<T>)`, the `x` of `fn push<T>(xs: &mut Vec<T>, x: T)`); and through a
   `&mut Vec<T>` the function changes the `Vec` alone, never a place one of its `T` values has
   `&mut` access to. A closure bound on the type parameter, or one that gives its closure a

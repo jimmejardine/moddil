@@ -1,0 +1,28 @@
+// covers: view.borrow.4
+//
+// A view given by value gives `&mut` access to what its fields borrow: with no bound on `T`,
+// a `T` is still put in the place a view of it holds.
+
+view Slot<T> {
+    o: &mut Option<T>,
+}
+
+fn fill<T>(x: Slot<T>, y: T) {
+    *x.o = Some(y);
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+test "the place a view holds keeps what it is given" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        fill(Slot { o: &mut o }, &v);  //~ E0308
+    }
+    assert(first(&o) == 7);
+}

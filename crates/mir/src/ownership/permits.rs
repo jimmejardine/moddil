@@ -747,8 +747,14 @@ impl<'a> Reach<'a> {
     /// caller's place it has shared access to, or its own copy of a value, keeps nothing
     /// the caller sees.
     pub(super) fn changes(&self, ty: &Ty) -> bool {
-        ty.any(&|t| match t {
-            Ty::Ref(true, _) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
+        let hit = |t: &Ty| match t {
+            Ty::Ref(true, _)
+            | Ty::Assoc(_)
+            | Ty::Dyn(..)
+            | Ty::Opaque(_)
+            | Ty::Infer(_)
+            | Ty::Closure(_)
+            | Ty::Anon(_) => true,
             Ty::Param(i, _) => {
                 let i = *i as usize;
                 self.lent.is_none()
@@ -756,7 +762,10 @@ impl<'a> Reach<'a> {
                     || self.called.get(i) != Some(&false)
             }
             _ => false,
-        })
+        };
+        // In what it holds by value too: a view's `&mut` field (`view Out<T> { o: &mut
+        // Option<T> }`).
+        self.items.holds_where(ty, &hit)
     }
 
     /// What of an argument declared `from` a new hidden value may hold: all of it.
@@ -821,7 +830,8 @@ mod tests {
         trait Get { fn get(&self) -> int; }\n\
         trait Kept: Owned { fn get(&self) -> int; }\n\
         trait Has { type S: Sink<&Vec<int>>; fn has(&mut self) -> &mut Self::S; }\n\
-        trait Place { fn place(&mut self) -> &mut Option<&Vec<int>>; }\n";
+        trait Place { fn place(&mut self) -> &mut Option<&Vec<int>>; }\n\
+        view Hole<T> { o: &mut Option<T> }\n";
 
     use Flow::{Held, No, Passed};
 
@@ -1061,6 +1071,14 @@ mod tests {
             result: &[No, No, No],
             error: &[No, No, No],
             keeps: &[(1, 0, No), (2, 0, Held), (0, 2, No), (1, 2, No)],
+        },
+        // A view given by value gives `&mut` access to what its fields borrow.
+        Row {
+            text: "fn f<T>(x: Hole<T>, y: T, z: &Vec<int>) {}",
+            name: "f",
+            result: &[No, No, No],
+            error: &[No, No, No],
+            keeps: &[(1, 0, Held), (2, 0, No)],
         },
         Row {
             text: "fn f<T, F: FnMut(&mut T)>(x: &mut T, f: F) {}",

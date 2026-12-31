@@ -658,6 +658,12 @@ own, as `mods/sync`, `alloc`, `trace`, `aws-lc` and `rand` call them. To decide:
 a function that takes a raw pointer is `unsafe` (the mods' calls are in `unsafe` blocks
 already, or get one), or those functions are marked so one by one.
 
+**P150. A body of hundreds of locals overflows the stack when lowered to WASM**
+(`crates/wasm`; M). `moddil test --wasm` of one function with 400 `let`s of a `Vec` each, and
+a borrow of each pushed to another, ends with `thread 'main' has overflowed its stack`; the
+native runner and the interpreter run it. Left: find what recurses once for each local's
+scope and make it a loop, with a test of a body of a thousand locals on every runner.
+
 **P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
 `crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
 hands out standard output, standard error and standard input, on every runner. Left:

@@ -1951,6 +1951,12 @@ impl ItemTree {
         ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
     }
 
+    /// Whether `ty` names a type `hit` says, or a value of it holds one by value: in a
+    /// field of a struct, an enum or a view it is or holds.
+    pub fn holds_where(&self, ty: &Ty, hit: &dyn Fn(&Ty) -> bool) -> bool {
+        ty.any(&|t| hit(t)) || self.type_has(ty, &mut Vec::new(), hit)
+    }
+
     /// Whether a value of type `ty` holds a `&mut` borrow, itself or in what it holds by
     /// value.
     pub fn holds_mut_borrow(&self, ty: &Ty) -> bool {
