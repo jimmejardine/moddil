@@ -110,7 +110,7 @@ impl<'db, M: Target> Compiler<'db, M> {
             .collect();
         let ret = body.locals[0].ty.clone();
         let sig = self.signature(&params, &ret, closure, true)?;
-        let name = format!("{}$status", moddil_mir::symbol(self.items, code));
+        let name = self.instances.in_slot(self.items, code);
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)

@@ -59,6 +59,24 @@ impl Instances {
         (i, true)
     }
 
+    /// The name of the second form of `code`'s function, the one a vtable's slot holds where
+    /// its calls expect a status the function does not return: the function's own name with
+    /// `$status`, which no other symbol has.
+    pub fn in_slot(&mut self, items: &ItemTree, code: &Code) -> String {
+        let base = match self.index.get(code) {
+            Some(&i) => self.list[i].1.clone(),
+            None => symbol(items, code),
+        };
+        let mut name = format!("{base}$status");
+        let mut n = 1;
+        while self.taken.contains(&name) {
+            n += 1;
+            name = format!("{base}$status.{n}");
+        }
+        self.taken.insert(name.clone());
+        name
+    }
+
     /// `code`'s index, if it was reached.
     pub fn index_of(&self, code: &Code) -> Option<usize> {
         self.index.get(code).copied()
@@ -167,7 +185,10 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
                     if let Some(tr) = &imp.trait_ref {
                         out.push('.');
                         plain(&tr.name, &mut out);
-                        let _ = write!(exact, " as {tr:?}");
+                        let _ = write!(exact, " as {}", tr.name);
+                        for t in tr.args.iter() {
+                            let _ = write!(exact, "\u{1f}{}", exactly(t));
+                        }
                     }
                 }
             }
@@ -191,7 +212,7 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
             }
             let shown = t.to_string();
             plain(&shown, &mut out);
-            let _ = write!(exact, "\u{1f}{t:?}");
+            let _ = write!(exact, "\u{1f}{}", exactly(t));
         }
     }
     if !exact.is_empty() {
@@ -205,8 +226,30 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
 fn of_type(what: &str, ty: &Ty) -> String {
     let mut out = format!("_M${what}.");
     plain(&ty.to_string(), &mut out);
-    let _ = write!(out, "${:016x}", hash(&format!("{ty:?}")));
+    let _ = write!(out, "${:016x}", hash(&exactly(ty)));
     out
+}
+
+/// `ty` as text no other type has: as it reads, then where each closure and each anonymous
+/// impl in it is written (its owner, its expression and the owner's type arguments), which
+/// how it reads leaves out. Two closures of the same parameters and result read alike, and
+/// so do two types that hold them.
+fn exactly(ty: &Ty) -> String {
+    let written = std::cell::RefCell::new(String::new());
+    ty.any(&|t| {
+        let mut out = written.borrow_mut();
+        match t {
+            Ty::Closure(c) => {
+                let _ = write!(out, "\u{1e}{:?}.{}{:?}", c.owner, c.expr, c.args);
+            }
+            Ty::Anon(a) => {
+                let _ = write!(out, "\u{1e}{:?}.{}", a.owner, a.expr);
+            }
+            _ => {}
+        }
+        false
+    });
+    format!("{ty:?}{}", written.into_inner())
 }
 
 /// FNV-1a of `text`, which is the same on every machine and in every build.

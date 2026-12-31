@@ -1,0 +1,60 @@
+// covers: expr.closure.stored.1
+//
+// Two closures of the same parameters and result are two types that read alike: what is made
+// for each (a generic impl's method for a type that holds it, its drop, what a vtable calls)
+// is its own.
+
+struct Bad {}
+
+trait Gives {
+    fn give(&self) -> int with fail(Bad);
+}
+
+struct Wrap<F> {
+    f: F,
+}
+
+impl<F: Fn() -> int> Gives for Wrap<F> {
+    fn give(&self) -> int {
+        (self.f)() ?! "it gives"
+    }
+}
+
+fn one() -> impl Fn() -> int {
+    || 1
+}
+
+fn two() -> impl Fn() -> int {
+    || 2
+}
+
+fn ask(g: &dyn Gives) -> int {
+    g.give() ?! "it gives"
+}
+
+test "a generic impl's method for each, through a vtable whose calls expect a status" {
+    let a = Wrap { f: one() };
+    let b = Wrap { f: two() };
+    (ask(&a), ask(&b))  // => (1, 2)
+}
+
+fn counts(x: Rc<int>) -> impl FnOnce() -> int {
+    || *x + 1
+}
+
+fn measures(x: String) -> impl FnOnce() -> int {
+    || x.len()
+}
+
+test "each boxed and called by value, and each dropped as what it owns is" {
+    let r = 5.to_rc();
+    let a: Box<dyn FnOnce() -> int> = Box::new(counts(r.share()));
+    let b: Box<dyn FnOnce() -> int> = Box::new(measures("four".to_string()));
+    (a(), b(), Rc::strong_count(&r))  // => (6, 4, 1)
+    ;
+    {
+        let a: Box<dyn FnOnce() -> int> = Box::new(counts(r.share()));
+        let b: Box<dyn FnOnce() -> int> = Box::new(measures("never called".to_string()));
+    }
+    Rc::strong_count(&r)  // => 1
+}
