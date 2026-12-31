@@ -33,6 +33,14 @@ pub struct Program {
     /// decide the types and items `if const` chooses. Not whether it is a debug build, which
     /// decides code alone: `debug` is true here.
     pub target: Target,
+    /// The mods, by index, whose bodies are not checked here: they were, in a program whose
+    /// mod was the same to its last byte with the same dependencies, and what was found is
+    /// kept (`moddil`'s cache of checked mods). Their items are collected as any mod's, and
+    /// what a check of the whole program finds in them is found; none, unless a command sets
+    /// some.
+    #[default]
+    #[returns(ref)]
+    pub trusted: Vec<u32>,
 }
 
 /// A file's index in its [`Program`].
@@ -102,6 +110,20 @@ pub(crate) fn checked_for(target: Target) -> Target {
 }
 
 impl Program {
+    /// Has the program trust `mods` from here on ([`Program::trusted`]).
+    pub fn trust(self, db: &mut Database, mods: Vec<u32>) {
+        use salsa::Setter;
+        self.set_trusted(db).to(mods);
+    }
+
+    /// Gives file `file` the text `text` from here on: what was found of the program that
+    /// does not depend on the file stays found.
+    pub fn retext(self, db: &mut Database, file: FileId, text: String) {
+        use salsa::Setter;
+        let source = self.files(db)[file as usize].source;
+        source.set_text(db).to(text);
+    }
+
     /// The program of one file, which is the root module of a mod of its own.
     pub fn single(db: &dyn Db, path: String, text: String) -> Program {
         let source = SourceFile::new(db, path, text);

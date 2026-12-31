@@ -2719,3 +2719,212 @@ fn events_lists_the_interned_events() {
     );
     assert!(!stdout.contains("made"), "{stdout}");
 }
+
+/// A mod checked before, the same to its last byte with the same dependencies, is not checked
+/// again: what was found in it is kept in the cache of checked mods, whatever directory it is
+/// read from, and shown as a check shows it. One that changed, or that depends on one that
+/// did, is checked.
+#[test]
+fn a_mod_checked_before_is_not_checked_again() {
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-checked"));
+    let cache = root.join("cache");
+    let tree = |at: &str| {
+        let (app, lib) = (root.join(at).join("app"), root.join(at).join("lib"));
+        for d in [&app, &lib] {
+            std::fs::create_dir_all(d.join("src")).expect("a directory");
+        }
+        write(
+            app.join("moddil.toml"),
+            "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        );
+        write(
+            app.join("src/lib.moddil"),
+            "pub fn two() -> int { lib::one(true) + 1 }\n",
+        );
+        write(
+            lib.join("moddil.toml"),
+            "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+        );
+        // Its second arm is one no value reaches: a warning.
+        write(
+            lib.join("src/lib.moddil"),
+            "pub fn one(b: bool) -> int {\n    match b {\n        _ => 1,\n        true => 2,\n    }\n}\n",
+        );
+        (app, lib)
+    };
+    // What a check says: whether it passed, its diagnostics, and what `--timings` says of the
+    // cache.
+    let check = |app: &Path, off: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(["--timings", "check"])
+            .arg(app)
+            .env("MODDIL_CACHE", &cache);
+        if off {
+            cmd.env("MODDIL_CHECKED_CACHE", "off");
+        }
+        let out = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+        let (timings, shown): (Vec<&str>, Vec<&str>) =
+            stderr.lines().partition(|l| l.starts_with("timings: "));
+        let cached = timings
+            .iter()
+            .find(|l| l.contains("from the cache"))
+            .map(|l| l.trim_start_matches("timings: ").to_string())
+            .unwrap_or_default();
+        (out.status.success(), shown.join("\n"), cached)
+    };
+    let (app, lib) = tree("one");
+    let (ok, first, cached) = check(&app, false);
+    assert!(ok && first.contains("W0201"), "{first}");
+    assert_eq!(
+        cached,
+        "0 mods from the cache of checked mods, 2 checked: app, lib"
+    );
+    let (ok, again, cached) = check(&app, false);
+    assert!(ok);
+    assert_eq!(again, first);
+    assert_eq!(cached, "2 mods from the cache of checked mods, 0 checked");
+    // The same mods in another directory: the same entries.
+    let (elsewhere, _) = tree("two");
+    let (ok, there, cached) = check(&elsewhere, false);
+    assert!(ok);
+    assert_eq!(there.replace("/two/", "/one/"), first);
+    assert_eq!(cached, "2 mods from the cache of checked mods, 0 checked");
+    // With the cache off, none is read.
+    let (ok, off, cached) = check(&app, true);
+    assert!(ok);
+    assert_eq!(off, first);
+    assert_eq!(
+        cached,
+        "0 mods from the cache of checked mods, 2 checked: app, lib"
+    );
+    // A change to the mod that uses the other checks that one alone.
+    write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one(false) + 1 }\n",
+    );
+    let (ok, changed, cached) = check(&app, false);
+    assert!(ok);
+    assert_eq!(changed, first);
+    assert_eq!(
+        cached,
+        "1 mod from the cache of checked mods, 1 checked: app"
+    );
+    // A change to the mod that is used checks both, and its error is found; nothing is kept
+    // of a program with errors.
+    write(
+        lib.join("src/lib.moddil"),
+        "pub fn one(b: bool) -> int { if b { 1 } else { \"two\" } }\n",
+    );
+    for _ in 0..2 {
+        let (ok, wrong, cached) = check(&app, false);
+        assert!(!ok && wrong.contains("Error"), "{wrong}");
+        assert_eq!(
+            cached,
+            "0 mods from the cache of checked mods, 2 checked: app, lib"
+        );
+    }
+}
+
+/// `moddil check` asks a daemon that runs, and shows what it would have shown by itself: of a
+/// program the daemon knows, of one whose file changed since, and of one with an error. The
+/// daemon runs from `cache start` until `cache stop`, or until it was idle too long.
+#[test]
+fn a_daemon_checks_as_the_command_does() {
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-daemon"));
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    for d in [&app, &lib] {
+        std::fs::create_dir_all(d.join("src")).expect("a directory");
+    }
+    write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one(true) + 1 }\n",
+    );
+    write(
+        lib.join("moddil.toml"),
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+    );
+    let good = "pub fn one(b: bool) -> int {\n    match b {\n        _ => 1,\n        true => 2,\n    }\n}\n";
+    write(lib.join("src/lib.moddil"), good);
+    // A cache of its own, so a daemon of its own; one that a failure here leaves behind
+    // ends by itself.
+    let moddil = |args: &[&str], idle: &str, daemon: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(args)
+            .current_dir(&root)
+            .env("MODDIL_CACHE", root.join("cache"))
+            .env("MODDIL_DAEMON_IDLE", idle)
+            .env("MODDIL_DAEMON", if daemon { "on" } else { "off" })
+            .output()
+            .expect("moddil runs");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    // A check's diagnostics, and whether `--timings` says the daemon made it, knowing the
+    // program or not.
+    let check = |daemon: bool| {
+        let (code, _, stderr) = moddil(&["--timings", "check", "app"], "60", daemon);
+        let (timings, shown): (Vec<&str>, Vec<&str>) =
+            stderr.lines().partition(|l| l.starts_with("timings: "));
+        let by = timings
+            .iter()
+            .find_map(|l| l.strip_prefix("timings: by the daemon, which "))
+            .map(str::to_string);
+        (code, shown.join("\n"), by)
+    };
+    let (_, said, _) = moddil(&["cache", "status"], "60", true);
+    assert_eq!(said.trim(), "moddil: no daemon runs");
+    let (code, alone, by) = check(true);
+    assert!(
+        code == Some(0) && alone.contains("W0201") && by.is_none(),
+        "{alone}"
+    );
+
+    let (code, said, stderr) = moddil(&["cache", "start"], "60", true);
+    assert!(
+        code == Some(0) && said.contains("the daemon runs"),
+        "{said}{stderr}"
+    );
+    let (code, first, by) = check(true);
+    assert_eq!((code, first.as_str()), (Some(0), alone.as_str()));
+    assert_eq!(by.as_deref(), Some("did not know the program"));
+    let (code, again, by) = check(true);
+    assert_eq!((code, again.as_str()), (Some(0), alone.as_str()));
+    assert_eq!(by.as_deref(), Some("knew the program"));
+    // A file that changed is read again, and its error is the command's own.
+    write(
+        lib.join("src/lib.moddil"),
+        "pub fn one(b: bool) -> int { if b { 1 } else { \"two\" } }\n",
+    );
+    let (code, wrong, by) = check(true);
+    let (code_alone, wrong_alone, _) = check(false);
+    assert_eq!(by.as_deref(), Some("knew the program"));
+    assert!(
+        code == Some(1) && wrong.contains("moddil: 1 error"),
+        "{wrong}"
+    );
+    assert_eq!((code, wrong), (code_alone, wrong_alone));
+    write(lib.join("src/lib.moddil"), good);
+    let (code, mended, _) = check(true);
+    assert_eq!((code, mended.as_str()), (Some(0), alone.as_str()));
+    let (_, said, _) = moddil(&["cache", "status"], "60", true);
+    assert!(said.contains("keeping 1 program"), "{said}");
+
+    let (_, said, _) = moddil(&["cache", "stop"], "60", true);
+    assert_eq!(said.trim(), "moddil: the daemon is stopped");
+    let (_, said, _) = moddil(&["cache", "status"], "60", true);
+    assert_eq!(said.trim(), "moddil: no daemon runs");
+
+    // One nothing asks anything of ends.
+    let (code, _, stderr) = moddil(&["cache", "start"], "1", true);
+    assert_eq!(code, Some(0), "{stderr}");
+    let ended = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        moddil(&["cache", "status"], "1", false).1.trim() == "moddil: no daemon runs"
+    });
+    assert!(ended, "the daemon still runs");
+}

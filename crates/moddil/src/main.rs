@@ -2,7 +2,9 @@
 //! or on the MIR interpreter), builds them into executables, and formats them. See `crates/moddil/README.md`.
 
 mod build;
+mod cache;
 mod contracts;
+mod daemon;
 mod doc;
 mod explain;
 mod link;
@@ -32,6 +34,10 @@ struct Cli {
     /// (`[configurations.<name>]`): its `[config]` values as they are if none is named.
     #[arg(long, global = true)]
     configuration: Option<String>,
+    /// Show, on standard error, how long reading and checking the program took, and which
+    /// mods were checked and which were found in the cache of checked mods.
+    #[arg(long, global = true)]
+    timings: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -208,6 +214,14 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// What is kept between commands. `start` starts the compiler's daemon, a process that
+    /// keeps the programs it checked, which `moddil check` asks while it runs; `stop` ends
+    /// it, and it ends by itself after 30 minutes without a command. None runs unless
+    /// started here.
+    Cache {
+        #[command(subcommand)]
+        what: daemon::What,
+    },
     /// Runs the language server on standard input and output (LSP): diagnostics, hover, go to
     /// definition, inlay hints and completion, for an editor.
     Lsp,
@@ -321,6 +335,7 @@ fn options(
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let _ = program::CONFIGURATION.set(cli.configuration);
+    let _ = program::TIMINGS.set(cli.timings);
     match command(cli.command) {
         Ok(code) => code,
         Err(why) => {
@@ -341,7 +356,11 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Lock { dir } => lock::run(&program::load(&dir)?, &dir, false),
         Command::Audit { dir } => lock::run(&program::load(&dir)?, &dir, true),
         Command::Fetch { dir } => build::fetch(&program::load(&dir)?),
-        Command::Check { file } => Checked::new(&file).map(|_| ExitCode::SUCCESS),
+        Command::Cache { what } => daemon::command(&what),
+        Command::Check { file } => match daemon::check(&file) {
+            Some(done) => done,
+            None => Checked::new(&file).map(|_| ExitCode::SUCCESS),
+        },
         // Recording the contracts is what mends a broken one.
         Command::Contracts { dir } => contracts::record(&Checked::but_for(&dir, |d| {
             d.code == moddil_sema::Code::E0709

@@ -20,6 +20,11 @@ impl Code {
         self.0
     }
 
+    /// The code whose text is `text`, if there is one.
+    pub fn of(text: &str) -> Option<Code> {
+        CODES.iter().map(|(c, _)| *c).find(|c| c.0 == text)
+    }
+
     /// The one-line description from the codes table.
     pub fn description(self) -> &'static str {
         CODES

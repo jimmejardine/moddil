@@ -30,6 +30,66 @@ pub(crate) fn load(path: &Path) -> Result<Project, String> {
 /// (`comptime.config.1`), set once as the command starts.
 pub(crate) static CONFIGURATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
+/// The diagnostics of every setting of a project (`checks`), and how many of its mods were
+/// found in the cache of checked mods with the names of those that were checked: a mod checked
+/// before, as it is now, is not checked again (`cache`).
+pub(crate) fn diagnostics(
+    db: &mut Database,
+    checks: &moddil_sema::Checks,
+) -> (Vec<Diagnostic>, (usize, Vec<String>)) {
+    let programs = checks.programs().to_vec();
+    let mods: Vec<crate::cache::Mods> = programs
+        .iter()
+        .map(|p| crate::cache::Mods::trusted(db, *p))
+        .collect();
+    let db = &*db;
+    let all = checks.diagnostics(|p| {
+        let found = moddil_interp::diagnostics(db, p);
+        match programs.iter().position(|q| *q == p) {
+            Some(i) => mods[i].settled(db, found),
+            None => found,
+        }
+    });
+    (all, mods[0].counts(db))
+}
+
+/// What `--timings` shows of a check that read the program in `read` and was done after
+/// `done`, `cached` being what [`diagnostics`] gave of the cache.
+pub(crate) fn timings(
+    read: std::time::Duration,
+    done: std::time::Duration,
+    cached: &(usize, Vec<String>),
+) -> [String; 2] {
+    let (hits, checked) = cached;
+    [
+        format!(
+            "timings: read in {}, checked in {}",
+            took(read),
+            took(done.saturating_sub(read))
+        ),
+        format!(
+            "timings: {hits} mod{} from the cache of checked mods, {} checked{}{}",
+            if *hits == 1 { "" } else { "s" },
+            checked.len(),
+            if checked.is_empty() { "" } else { ": " },
+            checked.join(", ")
+        ),
+    ]
+}
+
+/// `--timings`: whether the command shows how long reading and checking took, and what the
+/// cache of checked mods gave.
+pub(crate) static TIMINGS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// A length of time as `--timings` shows it.
+fn took(d: std::time::Duration) -> String {
+    if d.as_secs() >= 1 {
+        format!("{:.1} s", d.as_secs_f64())
+    } else {
+        format!("{} ms", d.as_millis())
+    }
+}
+
 /// The argument that gives a process this command starts the configuration it is for.
 pub(crate) fn configuration_arg() -> Option<String> {
     let name = CONFIGURATION.get()?.as_ref()?;
@@ -66,18 +126,25 @@ impl Checked {
         path: &Path,
         excused: impl Fn(&Diagnostic) -> bool,
     ) -> Result<Checked, String> {
+        let started = std::time::Instant::now();
         let project = load(path)?;
+        let read = started.elapsed();
         let files: Vec<(String, String)> = project
             .files
             .iter()
             .map(|f| (f.display.clone(), f.text.clone()))
             .collect();
-        let db = moddil_interp::database();
+        let mut db = moddil_interp::database();
         // Each setting that chooses its types or items differently is a program of its own,
         // and each is checked: a diagnostic only some settings have says which.
         let checks = moddil_sema::Checks::of(&db, &project);
         let program = checks.program();
-        let all = checks.diagnostics(|p| moddil_interp::diagnostics(&db, p));
+        let (all, cached) = diagnostics(&mut db, &checks);
+        if TIMINGS.get() == Some(&true) {
+            for line in timings(read, started.elapsed(), &cached) {
+                eprintln!("{line}");
+            }
+        }
         let shown: Vec<&Diagnostic> = all.iter().filter(|d| !excused(d)).collect();
         for d in &shown {
             let (name, text) = &files[d.file as usize];

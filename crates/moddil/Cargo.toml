@@ -31,14 +31,19 @@ moddil-fmt.workspace = true
 ariadne.workspace = true
 clap.workspace = true
 cc.workspace = true
+# The entries of the cache of checked mods.
+serde_json.workspace = true
 
+
+# The daemon's named pipe.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 
 [dev-dependencies]
 moddil-layout.workspace = true
 # Whether the OS does file I/O itself here, for the test of file operations cancelled.
 moddil-os.workspace = true
 moddil-test-support.workspace = true
-serde_json.workspace = true
 
 # The named pipe of the test of file operations cancelled.
 [target.'cfg(windows)'.dev-dependencies]

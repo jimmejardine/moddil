@@ -31,7 +31,14 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     for (i, f) in items.fns.iter().enumerate() {
         // A generic or trait's const is checked for each instance (`comptime.static.1`).
-        if !f.const_item || !f.src.is_file() || !items.is_frozen_const(i as u32) {
+        if !f.const_item || !items.is_frozen_const(i as u32) {
+            continue;
+        }
+        if !f
+            .src
+            .file()
+            .is_some_and(|file| moddil_sema::checks_file(db, program, file))
+        {
             continue;
         }
         let item = Item::Fn(i as u32);

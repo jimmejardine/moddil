@@ -355,17 +355,39 @@ pub fn owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
 /// The owners whose diagnostics the program is shown ([`in_file`]): its files' and its derives'.
 /// The prelude's bodies are the same in every program and are checked once, by the compiler's
 /// own tests, so a program's diagnostics do not check them again.
+///
+/// But for the bodies of the mods the program trusts ([`Program::trusted`]): those were checked
+/// in a program they were the same in.
 pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
     let items = item_tree(db, program);
     let mut all = owners(db, program);
-    all.retain(|o| match o.item(db) {
-        Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
-            sig.src.is_file() || (sig.src == Src::Derived && sig.origin.is_some())
-        }
-        _ => true,
+    all.retain(|o| {
+        let file = match o.item(db) {
+            Item::Fn(i) => {
+                let sig = &items.fns[i as usize];
+                match (sig.src, sig.origin) {
+                    (Src::File(f), _) => f,
+                    (Src::Derived, Some(origin)) => origin.file,
+                    _ => return false,
+                }
+            }
+            Item::Test(t) => items.tests[t as usize].file,
+            Item::Closure(..) => return true,
+        };
+        checks_file(db, program, file)
     });
     all
+}
+
+/// Whether the bodies and consts of `file` are checked in `program`: not those of a mod it
+/// trusts ([`Program::trusted`]).
+pub fn checks_file(db: &dyn Db, program: Program, file: u32) -> bool {
+    let trusted = program.trusted(db);
+    trusted.is_empty()
+        || program
+            .files(db)
+            .get(file as usize)
+            .is_none_or(|f| !trusted.contains(&f.mod_))
 }
 
 /// Whether the program installs an allocator anywhere (`with Alloc = …`, `alloc.with.1`): if it

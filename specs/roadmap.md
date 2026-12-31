@@ -674,32 +674,37 @@ a borrow of each pushed to another, ends with `thread 'main' has overflowed its 
 native runner and the interpreter run it. Left: find what recurses once for each local's
 scope and make it a loop, with a test of a body of a thousand locals on every runner.
 
-**P151. A warm compiler and a local cache of checked mods** (`crates/sema`, `crates/syntax`,
-`crates/moddil`; L, decisions first; layers 1 and 2 of
-[`build-times.md`: Cached builds](build-times.md#cached-builds)). Each `moddil` command parses,
-collects and checks the prelude and every mod the program depends on, all over again: a program
-that depends on the umbrella `mods/moddil` takes about 20 s to check (0.3 s with no
-dependencies), and the CLI's tests pay that check hundreds of times
-([`build-times.md`: Budgets](build-times.md#budgets)).
-- The local cache: a mod's checked state (its items, the signatures it exports, its bodies'
-  diagnostics) is stored on disk, keyed by a hash of its sources, the keys of the mods it
-  depends on, the prelude and the compiler's version; a later command loads it in place of
-  checking the mod. It is shared by branches and worktrees, and old entries are removed by size
-  and age. The prelude is the first entry: its base (`Base`, parsed and collected once a
-  process) gets a form that can be stored and loaded, and a program's tree, a clone of the base
-  today (about 3 ms), reads the base's parts through accessors in place of copying them.
-- The daemon: a process keeps the query database warm between commands (`check`, `run`,
-  `build`, `test`, the language server); a command finds a running one and hands it the work,
-  and with none running works alone, as today
-  ([`compiler.md`: Compiler architecture](compiler.md#compiler-architecture)).
-- Checking by mod needs queries the size of a mod whose results do not depend on the program
-  that uses it: effects are settled by one query of the whole program (`settled`,
-  `check/needs.rs`). A dependency's diagnostics are replayed from the cache, so a hit reports
-  what a check would.
-- To decide: where the cache lives; the daemon's transport (a named pipe on Windows, a Unix
-  socket elsewhere), when it stops, and how it learns of an edit.
-- Done when a second `moddil check` of a program on the umbrella takes well under a second, and
-  `moddil build --timings` shows the hits and misses of each layer.
+**P151. A warm compiler and a local cache of checked mods, what is left** (`crates/sema`,
+`crates/syntax`, `crates/moddil`; each M or L; layers 1 and 2 of
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). A mod checked before is not
+checked again (its bodies' diagnostics are kept on disk, by a key of its sources, its
+dependencies' keys, the target and the compiler), and `moddil check` asks a daemon that was
+started, which keeps the programs it checked: a second check of a program on the umbrella
+`mods/moddil` takes about 1.5 s with the cache alone and 0.1 s by the daemon, where a first
+takes 12 s or more. Left:
+- `moddil cache`, further (it starts and stops the daemon: `start`, `stop`, `status`): showing
+  what the cache holds (the entries of checked mods, the fetched sources and the built C
+  code: how many, how large, how old) and cleaning it, all of it or the entries older than a
+  given age.
+- The second that the cache does not save: every command still parses and collects the prelude
+  and every mod (about 0.7 s on the umbrella) and settles their inferred effects (0.45 s). The
+  prelude's base (`Base`, parsed and collected once a process) in a form that can be stored and
+  loaded, a program's tree reading the base's parts through accessors in place of copying them
+  (about 3 ms), and then a mod's collected items stored with its entry.
+- Queries the size of a mod, whose results do not depend on the program that uses it: the
+  items are collected and the effects settled by one query each of the whole program
+  (`item_tree`, `settled` in `check/needs.rs`), so a daemon that knows a program takes about a
+  second over a check after an edit to one file, and a mod found in the cache is collected and
+  settled all the same.
+- The daemon for the other commands: `run`, `build` and `test` check by themselves (with the
+  cache), since they run or write from the database in their own process; and the language
+  server keeps a database of its own. A daemon that is the `moddil` in a build directory keeps
+  that file from being written again on Windows until it is stopped.
+- The cache for what does not go through `moddil`: the conformance suite and the language
+  server check in their own process and read no entry.
+- `--timings`, further: for a mod that was checked, which input changed (a file, a dependency,
+  the compiler); the time of each mod and each query
+  ([`build-times.md`: Budgets](build-times.md#budgets)).
 
 ## Potential roadmap
 

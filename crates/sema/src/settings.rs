@@ -340,6 +340,11 @@ impl Checks {
         }
     }
 
+    /// The program in each setting that differs, [`Checks::program`] first.
+    pub fn programs(&self) -> &[Program] {
+        &self.programs
+    }
+
     /// The program the project is read for: this machine's, with the configuration chosen.
     pub fn program(&self) -> Program {
         self.programs[0]

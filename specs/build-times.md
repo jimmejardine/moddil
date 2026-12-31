@@ -152,6 +152,18 @@ deploys with compiler-checked compatibility between versions
   build scripts and no environment access. Bazel achieves this only when every rule is written
   carefully; in Moddil it is not optional.
 
+**Where the local layers are, and when the daemon runs**
+- The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
+  one fetched sources are kept in), so branches and worktrees share it: a key is made from a
+  mod's contents, not from where it is.
+- The daemon runs only when asked for (`moddil cache start`): no command starts a process
+  that outlives it. It ends after 30 minutes without a command, when it is stopped, or when
+  the compiler it was started from is replaced.
+- A command reaches it over a named pipe on Windows and a Unix socket elsewhere, named for the
+  user, the compiler and the cache directory.
+- It learns of an edit by reading the program's files again for each command, and gives the
+  files that differ their new text in the database it kept: no file watcher.
+
 **Trust**
 - A shared cache is a supply-chain risk (cache poisoning).
 - Remote and shared-artefact entries are **signed**; only trusted CI writes, developers read.
@@ -195,6 +207,10 @@ PGO from recorded runs and the debug-build speed target are in [`performance.md`
 ## Budgets
 
 Tracked in CI as benchmarks. A regression is a bug.
+
+A program on the umbrella mod `moddil` (27 mods, about 64k lines) is checked in 12 s or more
+the first time, in about 1.5 s when its mods are in the local store, and in 0.1 s by a daemon
+that knows it (a debug build of the compiler, late 2026).
 
 | Operation | Target |
 |---|---|

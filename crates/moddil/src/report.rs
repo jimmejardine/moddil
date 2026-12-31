@@ -37,20 +37,33 @@ pub(crate) fn problem(p: &moddil_project::Problem) {
 
 /// A diagnostic of the file `name`, whose text is `text`.
 pub(crate) fn diagnostic(name: &str, text: &str, d: &Diagnostic) {
+    let colour = std::io::stderr().is_terminal();
+    // Writing to stderr can only fail if stderr is gone, and then there is nobody to tell.
+    diagnostic_to(&mut std::io::stderr().lock(), colour, name, text, d);
+}
+
+/// [`diagnostic`], written to `w`, in colour or not.
+pub(crate) fn diagnostic_to(
+    w: &mut dyn Write,
+    colour: bool,
+    name: &str,
+    text: &str,
+    d: &Diagnostic,
+) {
     let kind = match d.severity {
         Severity::Error => ReportKind::Error,
         Severity::Warning => ReportKind::Warning,
     };
     let span = (name, d.range.to_range());
     let mut r = Report::build(kind, span.clone())
-        .with_config(config())
+        .with_config(config().with_color(colour))
         .with_code(d.code)
         .with_message(&d.message)
         .with_label(Label::new(span).with_message(d.code.description()));
     for (range, message) in &d.labels {
         r = r.with_label(Label::new((name, range.to_range())).with_message(message));
     }
-    let _ = r.finish().eprint((name, Source::from(text)));
+    let _ = r.finish().write((name, Source::from(text)), w);
 }
 
 /// How a run of `main` or of a test ended, when not well: the same whichever runtime ran it.
