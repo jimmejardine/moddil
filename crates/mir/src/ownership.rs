@@ -629,7 +629,12 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let live_out = liveness(body);
+        // A local whose drop reads no borrow it holds does not use them where it is dropped.
+        let quiet: HashSet<Local> = (body.locals.iter().enumerate())
+            .filter(|(_, l)| !drop_reads(items, owned, &l.ty, &mut Vec::new()))
+            .map(|(i, _)| Local(i as u32))
+            .collect();
+        let live_out = liveness(body, &quiet);
         Checker {
             body,
             items,
@@ -2736,6 +2741,47 @@ fn rvalue_uses(r: &Rvalue, local: Local) -> bool {
     }
 }
 
+/// Whether dropping a value of type `ty` may read a borrow the value holds
+/// (`view.borrow.9`). Letting a borrow go reads nothing, and neither does dropping what
+/// holds one where no destructor is written for it: a `Vec<&T>` frees its storage, a tuple or
+/// a struct drops its parts. A destructor written for a type that holds a borrow may read
+/// it (an `Rc<&T>`'s is taken to, as any other), and so may that of a type not known here.
+/// `owned` are the types the bounds in scope say hold no borrow.
+fn drop_reads(items: &ItemTree, owned: &[Ty], ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+    if !items.is_view(ty) && !items.may_be_view_but(ty, owned) {
+        return false;
+    }
+    match ty {
+        Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => false,
+        Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
+        Ty::Adt(a, _, args) => {
+            if seen.contains(ty) {
+                return false;
+            }
+            seen.push(ty.clone());
+            let def = &items.adts[*a as usize];
+            if items.has_drop_impl(*a) {
+                return true;
+            }
+            let fields = def.variants.iter().flat_map(|v| v.fields.iter());
+            let in_fields = fields
+                .map(|f| f.ty.subst(args))
+                .any(|t| drop_reads(items, owned, &t, seen));
+            // What a built-in type holds that its fields do not show (a `Vec`'s buffer).
+            in_fields || args.iter().any(|t| drop_reads(items, owned, t, seen))
+        }
+        other => {
+            // `map` gives each type directly inside this one.
+            let mut reads = false;
+            let _ = other.map(&mut |t| {
+                reads = reads || drop_reads(items, owned, t, seen);
+                t.clone()
+            });
+            reads
+        }
+    }
+}
+
 /// The locals each statement and terminator uses, and the local it defines wholly.
 fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>, Option<Local>) {
     let mut uses = Vec::new();
@@ -2841,7 +2887,20 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
 
 /// For each point, the locals live on exit from it (used later on some path before being
 /// defined again).
-fn liveness(body: &Body) -> Vec<Vec<HashSet<Local>>> {
+///
+/// The drop of a local in `quiet` is no use of it: it reads none of the borrows the local
+/// holds, so they need not last until then (`view.borrow.9`).
+fn liveness(body: &Body, quiet: &HashSet<Local>) -> Vec<Vec<HashSet<Local>>> {
+    let uses_defs = |stmt: Option<&Statement>, term: Option<&Terminator>| {
+        let (mut uses, def) = uses_defs(stmt, term);
+        if let Some(Terminator::Drop { place, .. }) = term
+            && place.projection.is_empty()
+            && quiet.contains(&place.local)
+        {
+            uses.clear();
+        }
+        (uses, def)
+    };
     let n = body.blocks.len();
     let mut live_in: Vec<HashSet<Local>> = vec![HashSet::new(); n];
     let mut changed = true;

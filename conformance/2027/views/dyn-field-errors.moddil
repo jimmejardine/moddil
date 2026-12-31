@@ -1,0 +1,35 @@
+// covers: view.2
+//
+// A struct or enum that is no view holds no `dyn` value that may hold a borrow: a stored
+// closure may borrow a handler or a parameter, and a `dyn Trait` whatever its value does,
+// unless the trait says `Owned`.
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+trait Kept: Owned {
+    fn get(&self) -> int;
+}
+
+struct Button {
+    on: Box<dyn Fn(int) -> int>,  //~ E0309
+}
+
+struct Table {
+    rows: Vec<Box<dyn Get>>,  //~ E0309
+}
+
+enum Either {
+    One(Box<dyn Get>),  //~ E0309
+    None,
+}
+
+struct Owning {
+    rows: Vec<Box<dyn Kept>>,
+}
+
+view Handlers {
+    on: Vec<Box<dyn Fn(int) -> int>>,
+    get: Box<dyn Get>,
+}

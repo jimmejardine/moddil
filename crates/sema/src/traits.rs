@@ -209,6 +209,32 @@ pub struct Solver<'a> {
     /// The inference variables.
     pub table: Table,
     depth: u32,
+    /// What was found of a type with no inference variable in it: whether it implements a
+    /// trait, and what an associated type of it is. Neither changes with what is inferred,
+    /// and an adaptor over an adaptor (`it.map(f).map(g)`) asks each of the one inside many
+    /// times over.
+    /// How deep the bound being worked out may ask for others.
+    limit: u32,
+    known: std::collections::HashMap<(Ty, TraitRef), Answer>,
+    assoc: std::collections::HashMap<AssocTy, Ty>,
+}
+
+/// How deep the types in `t` nest, as far as `cap`.
+fn nesting(t: &Ty, cap: u32) -> u32 {
+    if cap == 0 {
+        return 0;
+    }
+    let mut deepest = 0;
+    let _ = t.map(&mut |x| {
+        deepest = deepest.max(1 + nesting(x, cap - 1));
+        x.clone()
+    });
+    deepest
+}
+
+/// Whether `t` has an inference variable in it.
+fn open(t: &Ty) -> bool {
+    t.any(&|x| matches!(x, Ty::Infer(_)))
 }
 
 /// `preds` with the supertrait bounds they imply, transitively.
@@ -293,6 +319,9 @@ impl<'a> Solver<'a> {
             env: elaborate(tree, preds),
             table: Table::default(),
             depth: 0,
+            limit: 32,
+            known: std::collections::HashMap::new(),
+            assoc: std::collections::HashMap::new(),
         }
     }
 
@@ -345,6 +374,26 @@ impl<'a> Solver<'a> {
     }
 
     fn normalize_assoc(&mut self, a: &AssocTy) -> Ty {
+        // As what is inferred so far makes it.
+        let key = AssocTy {
+            self_ty: self.table.resolve(&a.self_ty),
+            trait_ref: a.trait_ref.map(&mut |t| self.table.resolve(t)),
+            index: a.index,
+            name: a.name.clone(),
+        };
+        let closed = !open(&key.self_ty) && !key.trait_ref.args.iter().any(open);
+        if closed && let Some(t) = self.assoc.get(&key) {
+            return t.clone();
+        }
+        let t = self.normalize_assoc_inner(a);
+        // One left as it was may be so only for the depth it was asked at.
+        if closed && !open(&t) && (self.depth == 0 || !matches!(t, Ty::Assoc(_))) {
+            self.assoc.insert(key, t.clone());
+        }
+        t
+    }
+
+    fn normalize_assoc_inner(&mut self, a: &AssocTy) -> Ty {
         let self_ty = self.deep(&a.self_ty);
         let trait_ref = a.trait_ref.map(&mut |x| self.deep(x));
         let unchanged = || {
@@ -670,12 +719,36 @@ impl<'a> Solver<'a> {
     /// Whether `ty` implements `trait_ref`, and how. If exactly one impl applies, the variables
     /// it fixes stay bound.
     pub fn implements(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Answer {
-        if self.depth > 32 {
+        // A bound of a type nested `n` deep is worked out through its parts, `n` bounds one
+        // in another (an adaptor over an adaptor): 32 more than that is a bound that asks
+        // for itself without end.
+        if self.depth == 0 {
+            self.limit = 32 + nesting(ty, 4096);
+        }
+        if self.depth > self.limit {
             return Answer::Maybe;
+        }
+        // As what is inferred so far makes them.
+        let key = (
+            self.table.resolve(ty),
+            trait_ref.map(&mut |t| self.table.resolve(t)),
+        );
+        let closed = !open(&key.0) && !key.1.args.iter().any(open);
+        if closed && let Some(a) = self.known.get(&key) {
+            return a.clone();
         }
         self.depth += 1;
         let a = self.implements_inner(ty, trait_ref);
         self.depth -= 1;
+        // Not an answer the depth above cut short, nor one with a variable made on the way.
+        let settled = match &a {
+            Answer::Yes(Source::Impl(_, args)) => !args.iter().any(open),
+            Answer::Maybe => false,
+            _ => true,
+        };
+        if closed && settled {
+            self.known.insert(key, a.clone());
+        }
         a
     }
 

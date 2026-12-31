@@ -1,0 +1,80 @@
+// covers: view.borrow.5
+//
+// What a method of a bound gives is a place of the type the trait declares: a helper, a closure
+// or a swap given it keeps there what the trait's declaration lets it.
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<&Vec<int>> for Out {
+    fn put(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);
+    }
+}
+
+view HO {
+    out: Out,
+}
+
+trait Has {
+    fn get(&mut self) -> &mut Option<&Vec<int>>;
+}
+impl Has for HO {
+    fn get(&mut self) -> &mut Option<&Vec<int>> {
+        self.out.o
+    }
+}
+fn f(h: &mut dyn Has, x: &Vec<int>) {
+    *h.get() = Some(x);
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        let mut ho = HO { out: Out { o: &mut o } };
+        f(&mut ho, &v);  //~ E0308
+    }
+    churn();
+    assert(first(&o) == 7);
+}

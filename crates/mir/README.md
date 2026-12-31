@@ -33,9 +33,19 @@ permits (`view.borrow.3`): both ask one function from a signature to what it per
 hold of each argument, by the declared types, the `from` clause, which type parameters reach
 which through the bounds, and for a closure the bound it was written for). An impl's method is
 held to its trait's declaration, and a closure written for no bound to the strictest reading.
+A type a signature does not know (a type parameter, an associated type, a `dyn` or `impl Trait`
+value) may keep and hold any borrow unless the signature shows it cannot (`view.borrow.4`):
+`Reach` is the graph of what shows it, over the type parameters, the borrows as written and
+the hidden values, with an edge only where a rule of the reference gives one (a type parameter
+with no bound is only moved; a bound ties the types its trait's declaration names; a closure
+bound says which borrows it lends). What a closure's `escape` values hold of its captures is
+part of what its check gives (`Checked::escapes`), and the function it is written in checks
+that as a value it returns (`view.borrow.8`). A local is live at its drop only if dropping it
+may read a borrow it holds (`drop_reads`, `view.borrow.9`).
 A parameter's borrows arrive as loans of what the caller passed and of what that holds, so a
 body keeps or gives back what it is lent only where its callers see it. A closure that moves a
-capture out owns its captures (they are dropped where its body ends).
+capture out owns its captures (they are dropped where its body ends), so a reborrow through
+one that has a destructor ends there.
 `diagnostics(file)` combines it with the front end's.
 
 `call_graph(program)` also says which instances reach what can differ for the same value (the
@@ -686,6 +696,9 @@ its error again.
   and what a runner does for a form no call names: the prelude's functions it calls itself
   (`Helper`), the claim or rebias glue of what a task is moved, and the drops the runtime is
   handed (a task's result and error, a suppressed error, an entry point's result).
+  The walk stops at an instance whose type arguments nest more than 64 deep, as it does past
+  `cap` instances: `grows(mono, roots, cap)` gives that instance, a function that calls itself
+  with type arguments that grow, which the interpreter's checks report (`generic.grow.1`).
   It gives the code in the order first reached (breadth first, a body's in the body's
   order) and the C functions. `Instances` is that set of `Code`: each has an index and a
   symbol name (`symbol`: `_M`, the mod, the module's path, the type and trait, the name, the

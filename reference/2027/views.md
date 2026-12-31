@@ -11,7 +11,11 @@ it is otherwise a struct ([Structs](items/structs.md)), built, read and matched 
 struct or enum whose type holds one, including through its type arguments: `Option<&int>`,
 `(&str, int)` and `Wrap<&int>` are views. So a type argument may be a borrow.
 
-**view.2** A field of a struct or enum that is not a view cannot hold a borrow or a view (E0309).
+**view.2** A field of a struct or enum that is not a view cannot hold a borrow or a view (E0309),
+nor a `dyn` value that may hold one: a `dyn Trait` whose trait does not have `Owned` as a
+supertrait (**alloc.owned.1**), a stored closure's `dyn Fn…` among them, which may borrow a
+handler or a parameter (**expr.closure.stored.1**). `trait Name: Owned` makes its `dyn` values
+ones a struct holds; a view holds any.
 A function returning a view follows the rules for returning a borrow
 ([Functions](items/functions.md)).
 
@@ -45,14 +49,16 @@ signature a body's callers see is its own; for an impl's method, the trait's
 - **The result.** A result declared a borrow or a view holds the borrows passed for, and held
   by, the parameters of its `from` clause; without one, every lent parameter
   (**item.fn.ret-borrow.1**). A parameter of a type parameter's type is among them only if the
-  `from` names it. A `from` on a result that is declared with no borrow adds the borrow passed
-  for the parameters it names (**item.fn.ret-borrow.2**). Besides, a result holds what is held
+  `from` names it, and of a parameter a `from` does not name the result holds no borrow written
+  in the parameter's type. A `from` on a result that is declared with no borrow adds the borrow
+  passed for the parameters it names (**item.fn.ret-borrow.2**). Besides, a result holds what is held
   by each argument whose declared type can reach the result's (**view.borrow.4**):
   `fn first<T>(xs: &Vec<T>) -> T` gives what an element holds, never the borrow of `xs`. An
   `impl Trait` result may hold what any argument of a type parameter's type holds.
 - **The error.** What a function fails with (`with fail(E)`) holds what a result of type `E`
-  with no `from` would. A call's error is followed like its result, and so is what a body
-  fails with: not a borrow of its own locals (E0308).
+  with no `from` would; an `E` declared with no borrow holds, of a parameter declared a borrow,
+  only what the value it points to holds. A call's error is followed like its result, and so is
+  what a body fails with: not a borrow of its own locals (E0308).
 - **Another argument's place.** A place an argument gives `&mut` access to (the argument
   itself, a view's `&mut` field, what a closure captured by `&mut`) may keep the borrow passed
   for, and what is held by, any other argument, if the place's declared type holds a borrow as
@@ -74,28 +80,70 @@ fn id<S: Mk<&Vec<int>>>(x: &Vec<int>) -> S { S::mk(x) } // may: the bound names 
 ```
 
 **view.borrow.4** *Types the signature does not know.* A value of a type parameter, `Self`, an
-associated type, an `impl Trait` or a `dyn` type may hold borrows the function cannot see. It is
-treated as a place that may keep one, and as a value that may hold one, unless a bound in scope
-says the type is `Owned` (**alloc.owned.1**) or the `dyn` type's trait has `Owned` as a
-supertrait. A `dyn Trait` value is a place that may keep a borrow only if a method of the trait,
-or of a supertrait, takes a value of a type parameter's type, or the trait is given a type that
-holds a borrow (`dyn Sink<&Vec<int>>`): the trait's declaration is the signature of whatever the
-value is (**view.borrow.5**), and no other method keeps what it is lent. A declared type *reaches* another when a value of the first could be made into, or
-put in, a value of the second by what the signature names:
-- a type parameter reaches itself, and each type naming it (`T` reaches `Option<T>`, `&mut
-  Vec<T>`, `Self::Item` is reached from `Self`);
-- a bound that is not a closure's (`S: Sink<T>`, `I: Iterator<Item = T>`, a supertrait of one,
-  a `where` clause of the trait or impl the function is in) lets each type parameter it names
-  reach each other: its impl knows them all. If it names a type that holds borrows as written
-  (`S: Sink<&Vec<int>>`), every lent parameter reaches those type parameters too, the borrow
-  passed included, and they reach each other through it (`S: Sink<&Vec<int>>, G: Give<&Vec<int>>`):
-  but only a borrow of what the type written could be a borrow of (a `&String` is not kept
-  as an `S: Sink<&Vec<int>>` keeps a `&Vec<int>`);
-- in a trait, `Self` and the trait's type parameters reach each other;
-- a closure bound reaches as **view.borrow.6** says.
+associated type, an `impl Trait` or a `dyn` type may hold borrows the function cannot see, and may
+give `&mut` access to a place it cannot see. **Such a value is taken to keep any borrow the call
+is given, and to hold any borrow it could have been made with, unless the signature shows that
+it cannot.** A call is checked for every type its caller may give, and an impl for every bound it
+may be used through, so only the signature can show it. A bound in scope that says the type is
+`Owned` (**alloc.owned.1**), or a `dyn` type whose trait has `Owned` as a supertrait, shows the
+value holds no borrow. The rest is which declared type *reaches* which: a value of the first
+could be made into, or put in, a value of the second. One type reaches another only by what
+follows, each for the reason it gives:
+
+- **A type parameter reaches itself, and each type naming it**: `T` reaches `Option<T>` and
+  `&mut Vec<T>`, and `Self::Item` is reached from `Self`.
+- **A type parameter with no bound is only moved.** The body is checked knowing nothing of
+  `T`: it calls no method of a `T`, makes a `T` of nothing else, and cannot look in one. So
+  nothing given for another parameter becomes a `T` (`fn keep<T>(slot: &mut Option<T>, x:
+  &Vec<int>)` cannot keep `x`); an argument given by value or behind `&`, whose type writes no
+  `&mut` and names no other type not known, is a place that keeps nothing (the `xs` of
+  `fn len<T>(xs: &Vec<T>)`, the `x` of `fn push<T>(xs: &mut Vec<T>, x: T)`); and through a
+  `&mut Vec<T>` the function changes the `Vec` alone, never a place one of its `T` values has
+  `&mut` access to. A closure bound on the type parameter, or one that gives its closure a
+  value of it (`F: FnMut(&mut T)`), lets the function call a `T` or have one changed: none of
+  this holds then.
+- **A bound ties every type it names** (a bound that is not a closure's: `S: Sink<T>`,
+  `I: Iterator<Item = T>`). Its impl knows them all, so each reaches each other; and so do the
+  types its supertraits, the bounds of its associated types and the trait's own `where`
+  clauses name, read for the bound's types. In a trait, `Self` and the trait's type
+  parameters reach each other. The borrows as written (what the lent parameters are, the
+  borrow passed included) reach the bound's types, and are reached from them, only where the
+  bound names a type that holds borrows as written (`S: Sink<&Vec<int>>`), or the trait's
+  declaration lets a method put one in a value of those types or take one out: a method takes
+  a value or a place that holds borrows as written (not a borrow that is only lent, `&Node`),
+  gives such a place, or makes a result that is no borrow `from` one. Every impl's body is
+  checked against the trait's declaration (**view.borrow.5**), so no impl does what the
+  declaration does not let it.
+- **A closure bound says which borrows it lends** (**view.borrow.6**): `F: Fn(&T) -> U` makes
+  a `U` of a borrow of a `T`. Where a signature's only bounds are closures', the borrow of a
+  place becomes a type parameter's value only if the place holds a value of a type a closure
+  is lent: the function, checked with the types it declares, passes its closures no other
+  borrow.
+- **A `from` clause names every argument whose borrows the result holds**
+  (**item.fn.ret-borrow.1**), and the body is held to it (E0310): of a parameter it does not
+  name, the result holds only what the parameter's values of a type parameter's type hold,
+  where that type reaches the result's.
+- **`dyn` and `impl Trait`.** Any value can be made a `dyn` value, and the trait's
+  declaration is all a signature shows of one (**view.borrow.5**). So a `dyn` or `impl Trait`
+  result declared with no `from` holds all the call was given, the borrows passed included; a
+  place that owns a `dyn` value which may hold a borrow (`&mut Box<dyn Trait>`,
+  `&mut Vec<Box<dyn Trait>>`) keeps what every other argument holds, and the borrow passed
+  for it; and a bound whose trait has a method that takes or gives such a value, or gives an
+  `impl Trait`, ties it to the types the bound names. A struct that is no view holds no such
+  value (**view.2**), so no other type hides one.
 
 Reaching composes. Type parameters no bound relates do not reach each other:
 `fn pair<T, U>(a: &mut T, b: U)` cannot put `b` in `*a`.
+
+```rust
+trait Get { fn get(&self) -> int; }
+fn boxed(v: &Vec<int>) -> Box<dyn Get> { … }     // the result may borrow `v`: no `from` says not
+fn fill(out: &mut Vec<Box<dyn Get>>, v: &Vec<int>) { … }   // `*out` may keep the borrow of `v`
+trait Owning: Owned { fn get(&self) -> int; }
+fn owned(v: &Vec<int>) -> Box<dyn Owning> { … }  // holds no borrow: the trait says so
+fn count<T>(xs: &Vec<T>, x: T) -> int { … }      // keeps nothing: a `T` is only moved
+fn run<T, F: FnMut(&mut T)>(x: &mut T, f: F) { … }   // `f` may change what `*x` holds
+```
 
 **view.borrow.5** *Traits.* A trait's declaration of a method is the signature of every impl's
 method: the impl's body may do only what the trait's declaration permits, read with `Self` and
@@ -172,4 +220,21 @@ place in the source is still used (in a loop) conflicts with it (E0305).
 
 **view.borrow.8** *`escape`.* The value of an `escape` in a closure reaches the function the
 closure is written in. It holds only what the closure captured: not what the closure was given
-or lent, and not a borrow of the closure's own locals (E0308).
+or lent, and not a borrow of the closure's own locals (E0308). In that function it is a value
+returned from where the closure is made: what a closure's `escape` values may hold of what it
+captured, the function's result may hold only as its signature permits (E0308, E0310), a borrow
+of the function's own local never; and a local the closure changes may come to hold it too.
+
+**view.borrow.9** *Drops.* Dropping a value uses the borrows it holds only where a destructor
+may read them: a `Drop` impl of the value's type or of a type it holds, or a value of a type
+not known (a type parameter, an associated type, a `dyn` or `impl Trait` value). Letting a
+borrow go reads nothing, and a `Vec`, a `Box`, a tuple, a closure or a struct with no `Drop` impl
+only drops its parts. So a collector may be declared before what it collects, and a borrow it
+holds ends with its last use, not where it is dropped; one whose type has a `Drop` impl holds
+its borrows until it is dropped (E0308).
+
+```rust
+let mut keep: Vec<&Vec<int>> = [];
+let a: Vec<int> = [1];
+keep.push(&a);                     // `a` is dropped before `keep`, which reads no borrow then
+```

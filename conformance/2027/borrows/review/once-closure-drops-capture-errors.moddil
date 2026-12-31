@@ -1,0 +1,64 @@
+// covers: view.borrow.7, expr.closure.capture.1
+//
+// A closure called once drops what it captured when it returns: a reborrow through a capture
+// that has a destructor does not outlive the call.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+fn once<R, F: FnOnce() -> R>(f: F) -> R {
+    f()
+}
+
+fn v_is(n: int) -> bool {
+    n == 2
+}
+
+test "t" {
+    let mut v: Vec<int> = [7];
+    {
+        let g = G { r: &mut v };
+        let c = v_is(1);
+        let e: Option<&int> = once(|| {
+            if c {
+                let h = g;
+                return None;
+            }
+            Some(&g.r[0])  //~ E0308
+        });
+        churn();
+        match e {
+            Some(x) => {
+                assert(*x == 7);
+            }
+            None => {}
+        }
+    }
+    assert(v.len() == 10);
+}

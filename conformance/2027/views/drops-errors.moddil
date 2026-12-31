@@ -1,0 +1,67 @@
+// covers: view.borrow.9
+//
+// A value whose destructor may read the borrows it holds keeps them until it is dropped.
+
+view Guard {
+    r: &mut Vec<int>,
+}
+
+impl Drop for Guard {
+    fn drop(self) {
+        self.r.push(9);
+    }
+}
+
+struct Wrap<T> {
+    t: T,
+}
+
+impl<T> Drop for Wrap<T> {
+    fn drop(self) {}
+}
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+view Slot {
+    r: &Vec<int>,
+}
+
+impl Get for Slot {
+    fn get(&self) -> int {
+        self.r[0]
+    }
+}
+
+fn guard() {
+    let g: Option<Guard>;
+    let mut v: Vec<int> = [1];
+    g = Some(Guard { r: &mut v });  //~ E0308
+}
+
+fn wrapped() {
+    let mut ws: Vec<Wrap<&Vec<int>>> = [];
+    let v: Vec<int> = [1];
+    ws.push(Wrap { t: &v });  //~ E0308
+}
+
+fn hidden() {
+    let mut gs: Vec<Box<dyn Get>> = [];
+    let v: Vec<int> = [1];
+    gs.push(Box::new(Slot { r: &v }));  //~ E0308
+}
+
+fn unknown<T>(mut keep: Vec<T>, make: impl Fn(&Vec<int>) -> T) {
+    let v: Vec<int> = [1];
+    keep.push(make(&v));  //~ E0308
+}
+
+fn used() -> int {
+    let mut keep: Vec<&Vec<int>> = [];
+    {
+        let a: Vec<int> = [1];
+        keep.push(&a);  //~ E0308
+    }
+    keep.len()
+}

@@ -7,7 +7,44 @@ use super::Checker;
 use super::errors::FailCx;
 use super::finish::Deferred;
 
+/// The most types a value's type holds, written out (`type.size.2`).
+const TYPE_PARTS: u32 = 1 << 14;
+
+/// Counts the types in `t` off `left`, as far as it lasts.
+fn count_parts(t: &Ty, left: &mut u32) {
+    if *left == 0 {
+        return;
+    }
+    *left -= 1;
+    let _ = t.map(&mut |x| {
+        count_parts(x, left);
+        Ty::Unit
+    });
+}
+
 impl Checker<'_> {
+    /// `t`, the type inferred for the value `init` a `let` binds; an error in its place
+    /// (E0233) if, written out, it holds more types than any program means (`type.size.2`):
+    /// each of `let b = P { a: &a, b: &a };`, `let c = P { a: &b, b: &b };` and so on
+    /// doubles it, and the next would take twice as long to check again.
+    fn written_out(&mut self, init: ExprId, t: Ty) -> Ty {
+        let whole = self.solver.table.resolve(&t);
+        let mut left = TYPE_PARTS;
+        count_parts(&whole, &mut left);
+        if left > 0 {
+            return t;
+        }
+        self.report(
+            Code::E0233,
+            self.range(init),
+            format!(
+                "the type of this value, written out, holds more than {TYPE_PARTS} types: \
+                 name a part of it (a struct, a `Box<dyn …>`) to make it smaller"
+            ),
+        );
+        Ty::Error
+    }
+
     pub(super) fn block(&mut self, stmts: &[Stmt], tail: Option<ExprId>) -> Ty {
         let mut diverges = false;
         for s in stmts {
@@ -27,7 +64,7 @@ impl Checker<'_> {
                         (None, Some(init)) => {
                             let t = self.infer(init);
                             self.unsized_value(init);
-                            t
+                            self.written_out(init, t)
                         }
                         // `let x;`: the type written, or the one its assignments give
                         // (`stmt.let.uninit.1`).

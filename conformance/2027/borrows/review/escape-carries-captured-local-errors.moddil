@@ -1,0 +1,51 @@
+// covers: view.borrow.8
+//
+// The value of an `escape` is what the function the closure is written in returns: it holds
+// of what the closure captured only what that function's result may.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+fn each<F: FnMut()>(mut f: F) {
+    f();
+}
+fn find(d: &Vec<int>) -> &Vec<int> {
+    let v: Vec<int> = [7];
+    let q = &v;  //~ E0308
+    each(|| {
+        escape q;
+    });
+    d
+}
+test "t" {
+    let d: Vec<int> = [1];
+    let r = find(&d);
+    churn();
+    assert(r[0] == 7);
+}

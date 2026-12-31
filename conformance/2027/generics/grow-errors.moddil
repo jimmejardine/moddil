@@ -1,0 +1,12 @@
+// covers: generic.grow.1
+//
+// A generic function that calls itself with type arguments that grow has instances without
+// end: it is refused where the program reaches it.
+
+fn deeper<T>(t: T, n: int) -> int {  //~ E0211
+    if n == 0 { 0 } else { deeper(Some(t), n - 1) }
+}
+
+fn main() {
+    deeper(1, 3);
+}

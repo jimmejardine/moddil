@@ -1,0 +1,52 @@
+// covers: view.2
+//
+// A struct that is no view holds no `dyn` value that may hold a borrow: its trait says `Owned`,
+// or the struct is a view.
+
+view Slot {
+    r: &Vec<int>,
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+impl Get for Slot {
+    fn get(&self) -> int {
+        self.r[0]
+    }
+}
+
+struct Own {
+    a: int,
+}
+
+impl Get for Own {
+    fn get(&self) -> int {
+        self.a
+    }
+}
+
+struct Reg {
+    gs: Vec<Box<dyn Get>>,  //~ E0309
+}
+impl Reg {
+    fn add(&mut self, g: Box<dyn Get>) {
+        self.gs.push(g);
+    }
+}
+test "t" {
+    let mut r = Reg { gs: [] };
+    {
+        let v: Vec<int> = [7];
+        r.add(Box::new(Slot { r: &v }));
+    }
+    churn();
+    assert(r.gs[0].get() == 7);
+}

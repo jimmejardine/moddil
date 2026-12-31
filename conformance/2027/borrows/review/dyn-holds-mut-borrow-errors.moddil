@@ -1,0 +1,61 @@
+// covers: view.borrow.4
+//
+// A `dyn` value may hold any borrow it was made with, and a place that owns one keeps what
+// it is given: only its trait's declaration, or `Owned`, says otherwise.
+
+view Slot {
+    r: &Vec<int>,
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+impl Get for Slot {
+    fn get(&self) -> int {
+        self.r[0]
+    }
+}
+
+trait Mu {
+    fn grow(&mut self);
+}
+view MV {
+    r: &mut Vec<int>,
+}
+impl Mu for MV {
+    fn grow(&mut self) {
+        grow(self.r);
+    }
+}
+test "t" {
+    let mut v: Vec<int> = [7];
+    let mut ms: Vec<Box<dyn Mu>> = [];
+    ms.push(Box::new(MV { r: &mut v }));
+    let e = &v[0];  //~ E0305
+    ms[0].grow();
+    assert(*e == 7);
+}

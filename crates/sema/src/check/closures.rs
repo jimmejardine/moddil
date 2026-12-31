@@ -205,7 +205,13 @@ impl Checker<'_> {
                     }
                     t
                 }
-                None => hint_params.get(i).cloned().unwrap_or_else(|| self.fresh()),
+                // The type the bound gives, with its associated types worked out: an
+                // adaptor's item (`<Map<I, F> as Iterator>::Item`) names the whole adaptor,
+                // and the closure's type would hold the type it is an argument of again.
+                None => match hint_params.get(i) {
+                    Some(h) => self.solver.deep(h),
+                    None => self.fresh(),
+                },
             };
             self.check_pat(*pat, &t, None);
             self.deferred.push(super::finish::Deferred::Irrefutable(
@@ -222,7 +228,10 @@ impl Checker<'_> {
                 }
                 t
             }
-            None => hint_ret.unwrap_or_else(|| self.fresh()),
+            None => match hint_ret {
+                Some(h) => self.solver.deep(&h),
+                None => self.fresh(),
+            },
         };
         let option =
             matches!(self.norm(&rt), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option));

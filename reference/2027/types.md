@@ -30,6 +30,11 @@ value is held there, behind a borrow or in a collection (`Vec<[[u8; 65536]; 6553
 code it is an error for each instance the program reaches whose type is too large, which the
 message names.
 
+**type.size.2** A value's type, written out in full, holds at most 16,384 types: one a `let`
+infers that holds more is an error (E0233). Only a type that doubles at each step gets there
+(`let b = P { a: &a, b: &a }; let c = P { a: &b, b: &b };` and so on, fourteen deep), and what is
+done with such a value would take as long as its type is.
+
 **type.slice.1** A slice type `[T]` is a run of values of type `T` whose length is known only when
 the program runs. It has no size of its own, so it is named only behind a borrow (`&[T]`,
 `&mut [T]`) or as the type an impl is for (E0901). `xs.len()` is its length.

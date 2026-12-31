@@ -124,6 +124,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             &sizes.check(&closed, None),
         ));
     }
+    out.extend(check_growth(db, program));
     out.extend(check_instances(db, program, &generic, &mut sizes));
     out.extend(check_allocation(db, program));
     out.extend(check_predicates(db, program));
@@ -842,6 +843,29 @@ fn allocation_in(
         }
     }
     out
+}
+
+/// A generic function the program reaches with type arguments that grow at each call of
+/// itself (`generic.grow.1`): its instances have no end, and no program can hold them all
+/// (E0211, at the function).
+fn check_growth(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
+    let Some(instance) = moddil_mir::grows(&mono, &written(db, program), CAP) else {
+        return Vec::new();
+    };
+    let (Item::Fn(f) | Item::Closure(f, false, _)) = instance.item else {
+        return Vec::new();
+    };
+    let sig = &items.fns[f as usize];
+    let message = format!(
+        "`{}` is reached with type arguments that grow without end: each instance of it \
+         calls one with a larger type (`f::<T>` calling `f::<Option<T>>`), and a program \
+         holds every instance it can reach",
+        sig.name
+    );
+    let d = Diagnostic::error(Code::E0211, sig.name_range, message);
+    moddil_sema::in_file(items, Item::Fn(f), &[d])
 }
 
 /// The most instances walked: past it, a program's instances are not all checked.

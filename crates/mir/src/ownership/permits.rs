@@ -817,7 +817,11 @@ mod tests {
         trait Step { type Item; fn step(&mut self) -> Option<Self::Item>; }\n\
         trait Lend { type Item; fn lend(&mut self) -> Option<Self::Item> from self; }\n\
         impl Visitor for Collect { fn visit(&mut self, n: &Node) {} }\n\
-        impl Taker<&Node> for Collect { fn take(&mut self, n: &Node) {} }\n";
+        impl Taker<&Node> for Collect { fn take(&mut self, n: &Node) {} }\n\
+        trait Get { fn get(&self) -> int; }\n\
+        trait Kept: Owned { fn get(&self) -> int; }\n\
+        trait Has { type S: Sink<&Vec<int>>; fn has(&mut self) -> &mut Self::S; }\n\
+        trait Place { fn place(&mut self) -> &mut Option<&Vec<int>>; }\n";
 
     use Flow::{Held, No, Passed};
 
@@ -1010,6 +1014,60 @@ mod tests {
             result: &[Passed],
             error: &[No],
             keeps: &[],
+        },
+        // A `dyn` value may hold all it was made with, and a place that owns one keeps
+        // what it is given (`view.borrow.4`); a trait that is `Owned` says neither.
+        Row {
+            text: "fn f(x: &Vec<int>) -> Box<dyn Get> {}",
+            name: "f",
+            result: &[Passed],
+            error: &[No],
+            keeps: &[],
+        },
+        Row {
+            text: "fn f(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>) {}",
+            name: "f",
+            result: &[No, No],
+            error: &[No, No],
+            keeps: &[(1, 0, Passed)],
+        },
+        Row {
+            text: "fn f(out: &mut Vec<Box<dyn Kept>>, x: &Vec<int>) -> Box<dyn Kept> {}",
+            name: "f",
+            result: &[No, No],
+            error: &[No, No],
+            keeps: &[(1, 0, No)],
+        },
+        // A bound ties what the bounds of its trait's associated types name, and the
+        // borrows as written where a method gives a place that holds them.
+        Row {
+            text: "fn f<H: Has>(h: &mut H, x: &Vec<int>) {}",
+            name: "f",
+            result: &[No, No],
+            error: &[No, No],
+            keeps: &[(1, 0, Passed)],
+        },
+        Row {
+            text: "fn f<H: Place>(h: &mut H, x: &Vec<int>) {}",
+            name: "f",
+            result: &[No, No],
+            error: &[No, No],
+            keeps: &[(1, 0, Passed)],
+        },
+        // With no bound a value is only moved: nothing else is kept in it, or through it.
+        Row {
+            text: "fn f<T>(xs: &mut Vec<T>, x: &Vec<int>, y: T) {}",
+            name: "f",
+            result: &[No, No, No],
+            error: &[No, No, No],
+            keeps: &[(1, 0, No), (2, 0, Held), (0, 2, No), (1, 2, No)],
+        },
+        Row {
+            text: "fn f<T, F: FnMut(&mut T)>(x: &mut T, f: F) {}",
+            name: "f",
+            result: &[No, No],
+            error: &[No, No],
+            keeps: &[(1, 0, Held)],
         },
     ];
 

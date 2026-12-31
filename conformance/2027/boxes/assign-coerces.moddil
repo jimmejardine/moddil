@@ -1,0 +1,57 @@
+// covers: type.box.dyn.1, type.deref.coerce.1
+//
+// A value assigned is converted as one a `let` with a type binds is: a `Box<T>` to the
+// `Box<dyn Trait>` the variable holds, and a borrow of a `Box` to a borrow of what it holds.
+
+trait Get: Owned {
+    fn get(&self) -> int;
+}
+
+struct One;
+
+struct Num {
+    n: int,
+}
+
+impl Get for One {
+    fn get(&self) -> int {
+        1
+    }
+}
+
+impl Get for Num {
+    fn get(&self) -> int {
+        self.n
+    }
+}
+
+struct Node {
+    v: int,
+    next: Option<Box<Node>>,
+}
+
+fn sum(first: &Node) -> int {
+    let mut total = 0;
+    let mut cur: &Node = first;
+    loop {
+        total += cur.v;
+        match &cur.next {
+            Some(b) => cur = b,
+            None    => break,
+        }
+    }
+    total
+}
+
+test "a box assigned to a variable of a `dyn` type is converted" {
+    let mut g: Box<dyn Get> = Box::new(One);
+    let a = g.get();
+    g = Box::new(Num { n: 41 });
+    a + g.get()  // => 42
+}
+
+test "a borrow of a box assigned to a borrow of what it holds" {
+    let last = Node { v: 4, next: None };
+    let list = Node { v: 1, next: Some(Box::new(Node { v: 2, next: Some(Box::new(last)) })) };
+    sum(&list)  // => 7
+}

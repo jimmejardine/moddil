@@ -53,6 +53,13 @@ the trait, the associated type is the one its impl defines: a field of type `T::
 `EnumSet<Color>` is of `Color`'s `Bits`. `T::Name::f` names function `f` of the associated type,
 as `T::f` does of `T`.
 
+**generic.grow.1** A generic function is compiled once for each choice of type arguments the
+program reaches, so the choices it reaches are finitely many: a function that
+calls itself with type arguments that grow at each call
+(`fn f<T>(t: T, n: int) { if n > 0 { f(Some(t), n - 1) } }`, which reaches `f::<Option<int>>`,
+`f::<Option<Option<int>>>` and so on) is an error at the function, where the program reaches
+it (E0211). A `Box<dyn Trait>` or an enum takes the place of the type that grows.
+
 **generic.borrow.1** A type argument may be a borrow, or hold one: `Some(&x)` is an
 `Option<&int>`. A type with such an argument is a view ([Views](views.md)), second-class as a
 borrow is.

@@ -47,7 +47,7 @@ and a code never changes meaning.
 | E0208 | Non-exhaustive `match` | [expr.match.exhaustive.1](expressions/match.md), [text.pat.2](text.md), [expr.for.2](expressions/loops.md) |
 | E0209 | A pattern that can fail where one that cannot is needed | [pat.irrefutable.1](patterns.md) |
 | E0210 | `let … else` whose block can finish normally | [stmt.let.else.1](statements.md) |
-| E0211 | A recursive type of infinite size, one that holds itself with type arguments that grow, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [item.struct.recursive.2](items/structs.md), [type.impl.ret.4](types.md) |
+| E0211 | A recursive type of infinite size, one that holds itself with type arguments that grow, a generic function that calls itself with type arguments that grow, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [item.struct.recursive.2](items/structs.md), [generic.grow.1](generics.md), [type.impl.ret.4](types.md) |
 | E0212 | `break` with a value out of `while` | [expr.break.value.1](expressions/loops.md) |
 | E0213 | Wrong number of fields in a pattern | [pat.tuple.1](patterns.md), [pat.struct.tuple.1](patterns.md) |
 | E0214 | An empty range pattern | [pat.range.1](patterns.md) |
@@ -69,7 +69,7 @@ and a code never changes meaning.
 | E0230 | A `Simd` or `Mask` of a lane type that is not a number of at most 64 bits, or with a lane count outside 1 to 64 | [simd.type.1](simd.md) |
 | E0231 | A `#[repr(packed)]` struct that is generic, has a field it cannot pack or more than 128 bits, or a `&mut` of its field | [num.packed.1](numbers.md) |
 | E0232 | Foreign code in a mod without the `ffi` capability: a C function declared, `core::ffi` named, or `[[c]]` parts | [mod.caps.2](unsafe.md), [ffi.extern.1](interop.md), [ffi.core.1](interop.md) |
-| E0233 | A value of a type of 2^32 bytes or more | [type.size.1](types.md) |
+| E0233 | A value of a type of 2^32 bytes or more, or of a type that holds more than 16,384 types | [type.size.1](types.md), [type.size.2](types.md) |
 | E0301 | Mutation of an immutable local (assigning, or borrowing with `&mut`; a `let x;` assigned again) | [expr.assign.1](expressions/assignment.md), [borrow.mut.1](borrows.md), [stmt.let.uninit.1](statements.md) |
 | E0302 | Mutation through a shared borrow | [borrow.mut.1](borrows.md) |
 | E0303 | Use of a moved value, or of a `let x;` not yet assigned | [own.move.1](ownership.md), [own.move.partial.1](ownership.md), [stmt.let.uninit.1](statements.md) |
@@ -77,8 +77,8 @@ and a code never changes meaning.
 | E0305 | Conflicting borrows | [borrow.rules.1](borrows.md) |
 | E0306 | Assignment to or move of a borrowed value | [borrow.rules.1](borrows.md), [borrow.guard.1](borrows.md) |
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
-| E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
-| E0309 | A borrow, closure or view stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
+| E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [view.borrow.9](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
+| E0309 | A borrow, closure or view, or a `dyn` value that may hold one, stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
 | E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given allocated, returned in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
 | E0311 | A type that cannot be `Copy` | [own.copy.derive.1](ownership.md) |
 | E0312 | A `Copy` type over 64 bytes | [own.copy.derive.1](ownership.md) |
@@ -133,7 +133,7 @@ and a code never changes meaning.
 | E0801 | A closure whose kind is weaker than a bound needs, or an anonymous impl's method that changes what it owns without `&mut self`, or moves it out | [expr.closure.param.1](expressions/closures.md), [expr.anon-impl.2](expressions/closures.md) |
 | E0802 | A stored closure (`Box<dyn Fn…>`) that captures a local holding a borrow | [expr.closure.stored.1](expressions/closures.md) |
 | E0803 | `escape` with no function to leave: in a stored closure, a `defer` block, an anonymous impl's method, a test or a const | [expr.escape.2](expressions/closures.md) |
-| E0701 | A path or import naming an item its module cannot see | [mod.vis.1](modules.md), [mod.use.1](modules.md) |
+| E0701 | A path or import naming an item its module cannot see, or a field or function that is the prelude's own | [mod.vis.1](modules.md), [mod.vis.3](modules.md), [mod.use.1](modules.md) |
 | E0702 | A `use` that names nothing, a glob import of a module not named `prelude`, or a declared module | [mod.use.1](modules.md), [mod.use.glob.1](modules.md), [mod.tree.1](modules.md) |
 | E0703 | An item whose signature names something less visible than itself | [mod.expose.1](modules.md) |
 | E0704 | A manifest that is not as a manifest is, or names files that are not there | [mod.1](modules.md), [mod.tree.1](modules.md), [comptime.config.1](comptime.md) |

@@ -15,7 +15,8 @@ exclusively. A borrow of any other expression borrows a temporary holding its va
 
 **borrow.type.1** Borrows are **second-class**: `&T` and `&mut T` are the types of parameters,
 variables and results, and of the parts of views ([Views](views.md)): a value holding a borrow is a
-view. A field of a struct or enum that is not a view cannot hold one (E0309). A shared borrow may
+view. A field of a struct or enum that is not a view cannot hold one, nor a `dyn` value that may
+(E0309, **view.2**). A shared borrow may
 point to a borrow (`&&str`, as a map keyed by `&str` gives); a `&mut` cannot (E0309), so nothing
 writes into a borrow one that lives less. A borrow of a borrow keeps alive what the inner one
 borrows. Borrows hash and compare (`eq`) as what they point to; `==` on them is still an error

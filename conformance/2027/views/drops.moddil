@@ -1,0 +1,44 @@
+// covers: view.borrow.9
+//
+// Dropping what only holds borrows reads none of them: a collector may be declared before
+// what it collects, and a borrow it holds ends with its last use.
+
+fn longest(words: &Vec<String>) -> int {
+    let mut best: (Option<&String>, int) = (None, 0);
+    for w in words.iter() {
+        if w.len() > best.1 {
+            best = (Some(w), w.len());
+        }
+    }
+    best.1
+}
+
+test "a collector declared before what it collects" {
+    let mut keep: Vec<&Vec<int>> = [];
+    let a: Vec<int> = [1];
+    let b: Vec<int> = [2];
+    keep.push(&a);
+    keep.push(&b);
+    keep[0][0] + keep[1][0]  // => 3
+}
+
+test "a borrow a collector holds ends with its last use" {
+    let mut v: Vec<int> = [1];
+    let mut slots: Vec<&mut Vec<int>> = [];
+    slots.push(&mut v);
+    slots[0].push(2);
+    v.push(3);
+    v.len()  // => 3
+}
+
+test "a closure declared before what it captures" {
+    let f;
+    let v: Vec<int> = [4];
+    f = || v[0];
+    f()  // => 4
+}
+
+test "a tuple of borrows" {
+    let words: Vec<String> = ["a".to_string(), "abc".to_string()];
+    longest(&words)  // => 3
+}

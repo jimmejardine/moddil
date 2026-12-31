@@ -1,0 +1,27 @@
+// covers: type.size.2
+//
+// A type that doubles at each `let` is refused where it holds more types than any value's
+// does.
+
+view P<A, B> {
+    a: &A,
+    b: &B,
+}
+
+fn main() {
+    let a = 1;
+    let b = P { a: &a, b: &a };
+    let c = P { a: &b, b: &b };
+    let d = P { a: &c, b: &c };
+    let e = P { a: &d, b: &d };
+    let f = P { a: &e, b: &e };
+    let g = P { a: &f, b: &f };
+    let h = P { a: &g, b: &g };
+    let i = P { a: &h, b: &h };
+    let j = P { a: &i, b: &i };
+    let k = P { a: &j, b: &j };
+    let l = P { a: &k, b: &k };
+    let m = P { a: &l, b: &l };
+    let n = P { a: &m, b: &m };
+    let o = P { a: &n, b: &n };  //~ E0233
+}

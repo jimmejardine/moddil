@@ -626,6 +626,42 @@ fn collect_with<'a, 'db>(
     lowering: Option<&'a dyn Lowering>,
     graph: bool,
 ) -> Option<Collector<'a, 'db>> {
+    collect_until(mono, roots, cap, lowering, graph).ok()
+}
+
+/// How deep the type arguments of an instance nest before the instances are taken to have
+/// no end: `f::<T>` calling `f::<Option<T>>` makes each one deeper than the last, and the
+/// walk stops long before a type is too deep to work with.
+const DEPTH: u32 = 64;
+
+/// Whether `ty` holds types nested more than `depth` deep.
+fn nests(ty: &Ty, depth: u32) -> bool {
+    if depth == 0 {
+        return true;
+    }
+    let mut deep = false;
+    let _ = ty.map(&mut |t| {
+        deep = deep || nests(t, depth - 1);
+        t.clone()
+    });
+    deep
+}
+
+/// The first instance `mono`'s program reaches from `roots` whose type arguments nest deeper
+/// than any written type does: the program's instances have no end (`generic.grow.1`).
+pub fn grows(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Instance> {
+    collect_until(mono, roots, cap, None, false).err().flatten()
+}
+
+/// [`collect_with`]; past `cap` instances, `Err`, with the instance whose type arguments
+/// nest too deep, if that is why.
+fn collect_until<'a, 'db>(
+    mono: &'a Mono<'db>,
+    roots: &[Instance],
+    cap: usize,
+    lowering: Option<&'a dyn Lowering>,
+    graph: bool,
+) -> Result<Collector<'a, 'db>, Option<Instance>> {
     let mut c = Collector {
         mono,
         lowering,
@@ -660,7 +696,10 @@ fn collect_with<'a, 'db>(
         match code {
             Code::Item(instance) => {
                 if walked >= cap {
-                    return None;
+                    return Err(None);
+                }
+                if instance.targs.iter().any(|t| nests(t, DEPTH)) {
+                    return Err(Some(instance));
                 }
                 walked += 1;
                 if lowering.is_some() {
@@ -685,7 +724,7 @@ fn collect_with<'a, 'db>(
             }
         }
     }
-    Some(c)
+    Ok(c)
 }
 
 /// The most instances walked for the C a program reaches: past it (a program whose instances

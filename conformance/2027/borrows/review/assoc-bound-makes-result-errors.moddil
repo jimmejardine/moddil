@@ -1,0 +1,79 @@
+// covers: view.borrow.4
+//
+// A bound ties the types its trait's associated types are bound by: the impl's types meet
+// those bounds, and the function uses them.
+
+view Slot {
+    r: &Vec<int>,
+}
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<&Vec<int>> for Out {
+    fn put(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);
+    }
+}
+
+trait Mk {
+    fn mk(x: &Vec<int>) -> Self from x;
+}
+impl Mk for Slot {
+    fn mk(x: &Vec<int>) -> Slot {
+        Slot { r: x }
+    }
+}
+trait Has {
+    type M: Mk;
+}
+struct Tag;
+impl Has for Tag {
+    type M = Slot;
+}
+fn f<H: Has>(x: &Vec<int>) -> H::M {
+    H::M::mk(x)
+}
+test "t" {
+    let s: Slot;
+    {
+        let v: Vec<int> = [7];
+        s = f::<Tag>(&v);  //~ E0308
+    }
+    churn();
+    assert(s.r[0] == 7);
+}
