@@ -240,6 +240,12 @@ impl Analysis {
         let Some((r, _)) = self.find(&path) else {
             return Vec::new();
         };
+        // Every setting's, one that not every setting has saying which do. A mod checked
+        // before as it is now is not checked again (`moddil_interp::checked`).
+        let found = match &self.roots[r].checks {
+            Some(c) => moddil_interp::checked::diagnostics(&mut self.db, c).0,
+            None => moddil_interp::diagnostics(&self.db, self.roots[r].program),
+        };
         let root = &self.roots[r];
         let files = root.program.files(&self.db);
         let mut out: Vec<(PathBuf, Vec<Problem>)> = files
@@ -248,11 +254,6 @@ impl Analysis {
             .filter(|(_, f)| f.mod_ == 0)
             .map(|(i, _)| (root.paths[i].clone(), Vec::new()))
             .collect();
-        // Every setting's, one that not every setting has saying which do.
-        let found = match &root.checks {
-            Some(c) => c.diagnostics(|p| moddil_interp::diagnostics(&self.db, p)),
-            None => moddil_interp::diagnostics(&self.db, root.program),
-        };
         for d in found {
             if files.get(d.file as usize).is_none_or(|f| f.mod_ != 0) {
                 continue;

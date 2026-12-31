@@ -42,6 +42,21 @@ pub(crate) enum What {
     Stop,
     /// Says whether a daemon runs, and how many programs it keeps.
     Status,
+    /// Shows what the per-user cache holds: its directory, and for each part (the checked
+    /// mods, the fetched sources, the built C code) how many entries, how large and how old.
+    Show,
+    /// Removes what the cache holds: all of it, or the parts named, or of those only the
+    /// entries nothing wrote or read for `--older-than` days. All of it is made again when
+    /// it is needed.
+    Clean {
+        /// The parts to clean: `checked` (the checked mods), `src` (the fetched sources),
+        /// `c` (the built C code). By default, all.
+        #[arg(value_parser = cache::PARTS.map(|(name, _)| name))]
+        parts: Vec<String>,
+        /// Only the entries at least this many days old.
+        #[arg(long, value_name = "DAYS")]
+        older_than: Option<u64>,
+    },
     /// The daemon itself, as `start` runs it.
     #[command(hide = true)]
     Run,
@@ -60,7 +75,7 @@ fn id() -> String {
     let cache = moddil_project::cache_dir();
     let hash = Sha256::digest(format!(
         "{user}\n{}\n{}",
-        cache::compiler(),
+        moddil_interp::checked::compiler(),
         cache.display()
     ));
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
@@ -288,6 +303,8 @@ pub(crate) fn command(what: &What) -> Result<ExitCode, String> {
         )
     };
     match what {
+        What::Show => cache::show(),
+        What::Clean { parts, older_than } => cache::clean(parts, *older_than),
         What::Run => {
             serve().map_err(|e| format!("the daemon: {e}"))?;
         }
@@ -367,7 +384,7 @@ fn shape(mut project: Project) -> (Project, Vec<String>) {
 fn serve() -> std::io::Result<()> {
     static ASKED: AtomicU64 = AtomicU64::new(0);
     let began = Instant::now();
-    let compiler = cache::identity();
+    let compiler = moddil_interp::checked::identity();
     // Away from any directory a command was run in: none is kept from being removed.
     let home = moddil_project::cache_dir();
     let _ = std::fs::create_dir_all(&home);
@@ -378,7 +395,7 @@ fn serve() -> std::io::Result<()> {
             std::thread::sleep(Duration::from_secs(1).min(idle));
             let since = began.elapsed().as_secs() - ASKED.load(Ordering::Relaxed);
             // The compiler it is was replaced: its answers would be an old compiler's.
-            if since >= idle.as_secs() || cache::identity() != compiler {
+            if since >= idle.as_secs() || moddil_interp::checked::identity() != compiler {
                 os::leave();
                 std::process::exit(0);
             }
@@ -504,7 +521,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         _ => warm.last_mut()?,
     };
     w.used = Instant::now();
-    let (all, cached) = program::diagnostics(&mut w.db, &w.checks);
+    let (all, cached) = moddil_interp::checked::diagnostics(&mut w.db, &w.checks);
     let mut shown: Vec<u8> = Vec::new();
     if request["timings"] == true {
         for line in program::timings(read, started.elapsed(), &cached) {

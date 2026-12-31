@@ -153,6 +153,9 @@ deploys with compiler-checked compatibility between versions
   carefully; in Moddil it is not optional.
 
 **Where the local layers are, and when the daemon runs**
+- The checked mods are rows of one SQLite database a compiler, not a file each: commands
+  that run at once read and write it together, and a compiler that is gone takes one file
+  with it.
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.

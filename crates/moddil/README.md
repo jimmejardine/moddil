@@ -19,6 +19,8 @@ moddil doc dir [-o out]            # its API pages, a Markdown file a module (ta
 moddil explain file.moddil [item]  # what its derives, wrappers and tagged literals expand to
 moddil --timings check dir         # and how long it took, and what the cache of checked mods gave
 moddil cache start|stop|status    # a process that keeps checked programs, which `check` asks
+moddil cache show                  # what the per-user cache holds: entries, size, age
+moddil cache clean [checked|src|c] [--older-than DAYS]  # remove it, or parts of it
 moddil perf checks file.moddil [fn] # the checks left in its compiled functions, and why each
 moddil run file.moddil             # run `fn main()` natively and print its result (70 on a trap)
 moddil test file.moddil            # run the file's `test` items natively, checking `// =>` values
@@ -47,18 +49,27 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
   (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,
   `explain`, `perf` and `doc` are a command each.
-- **A mod checked before is not checked again** ([`src/cache.rs`](src/cache.rs)): what
+- **A mod checked before is not checked again** (`moddil_interp::checked`): what
   checking a mod's bodies found is kept in `checked/` of the per-user cache (`MODDIL_CACHE`,
-  or the platform's), under a hash of this compiler (the file it runs from), the target, the
+  or the platform's), in one SQLite database a compiler (the file it runs from: a compiler
+  built again starts another), under a hash of the target, the
   mod's manifest settings and files (their texts and module paths, not where they are) and
   the keys of the mods it depends on. So every command that checks a program (`check`, `run`,
   `build`, `test`), in any worktree, checks only the mods that changed and those that depend
   on them, and shows what was kept for the rest. Only a program checked whole, with no
   errors, leaves entries (its warnings); the items and the effects of every mod are still
-  collected and settled each time. An entry nothing read for 14 days is removed, and the
-  oldest past 256 MiB. `MODDIL_CHECKED_CACHE=off` reads and writes none, and a program of one
+  collected and settled each time. An entry nothing read for 14 days is removed, and so is
+  the database of a compiler no command ran for as long. A method a derive function's template
+  makes for another mod's type is checked every time, and a mod with a warning in a method
+  made from a template has no entry. `MODDIL_CHECKED_CACHE=off` reads and writes none, and a program of one
   file has none. `--timings` (before the command) shows on standard error how long reading
-  and checking took, how many mods the cache gave and which were checked.
+  and checking took, how many mods the cache gave, and which were checked with why each was
+  (a module of it changed, a mod it depends on did, this compiler never checked it).
+- **`cache show`** lists what the per-user cache holds, a line a part (`checked`, the checked
+  mods; `src`, the fetched sources; `c`, the built C code): how many entries (for the checked mods, how many mods of how many
+  compilers), how large, how old the oldest. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
+  parts named (all, by default), or of those the ones at least that old; nothing else in the
+  directory is touched ([`src/cache.rs`](src/cache.rs)).
 - **The daemon** ([`src/daemon.rs`](src/daemon.rs)) keeps the programs it checked, in the
   database each was checked in: `moddil cache start` starts one, `moddil cache stop` ends
   it, `moddil cache status` says whether one runs, and it ends by itself after 30 minutes

@@ -2778,7 +2778,8 @@ fn a_mod_checked_before_is_not_checked_again() {
     assert!(ok && first.contains("W0201"), "{first}");
     assert_eq!(
         cached,
-        "0 mods from the cache of checked mods, 2 checked: app, lib"
+        "0 mods from the cache of checked mods, 2 checked: app (not checked before by this compiler), lib \
+         (not checked before by this compiler)"
     );
     let (ok, again, cached) = check(&app, false);
     assert!(ok);
@@ -2808,7 +2809,44 @@ fn a_mod_checked_before_is_not_checked_again() {
     assert_eq!(changed, first);
     assert_eq!(
         cached,
-        "1 mod from the cache of checked mods, 1 checked: app"
+        "1 mod from the cache of checked mods, 1 checked: app (its root module changed)"
+    );
+    // The cache shown, and cleaned: its mods are checked again.
+    let cache_command = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .arg("cache")
+            .args(args)
+            .env("MODDIL_CACHE", &cache)
+            .output()
+            .expect("moddil runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let shown = cache_command(&["show"]);
+    assert!(
+        shown.contains("checked  checked mods: 3 mods of 1 compiler"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("src      fetched sources: 0 entries, 0 B\n"),
+        "{shown}"
+    );
+    let cleaned = cache_command(&["clean", "checked", "--older-than", "1"]);
+    assert!(cleaned.contains("removed 0 entries"), "{cleaned}");
+    let cleaned = cache_command(&["clean"]);
+    assert!(!cleaned.contains("removed 0 entries"), "{cleaned}");
+    let shown = cache_command(&["show"]);
+    assert!(
+        shown.contains("checked  checked mods: 0 mods of 0 compilers"),
+        "{shown}"
+    );
+    let (ok, _, cached) = check(&app, false);
+    assert!(
+        ok && cached.starts_with("0 mods from the cache"),
+        "{cached}"
+    );
+    assert_eq!(
+        check(&app, false).2,
+        "2 mods from the cache of checked mods, 0 checked"
     );
     // A change to the mod that is used checks both, and its error is found; nothing is kept
     // of a program with errors.
@@ -2821,7 +2859,8 @@ fn a_mod_checked_before_is_not_checked_again() {
         assert!(!ok && wrong.contains("Error"), "{wrong}");
         assert_eq!(
             cached,
-            "0 mods from the cache of checked mods, 2 checked: app, lib"
+            "0 mods from the cache of checked mods, 2 checked: app (it depends on `lib`, which \
+             changed), lib (its root module changed)"
         );
     }
 }

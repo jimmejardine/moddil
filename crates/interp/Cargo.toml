@@ -21,6 +21,11 @@ moddil-os.workspace = true
 moddil-ffi.workspace = true
 la-arena.workspace = true
 smallvec.workspace = true
+# The cache of checked mods: its directory, its keys and its entries.
+moddil-project.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
 
 
 [lints]

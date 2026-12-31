@@ -357,7 +357,8 @@ pub fn owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
 /// own tests, so a program's diagnostics do not check them again.
 ///
 /// But for the bodies of the mods the program trusts ([`Program::trusted`]): those were checked
-/// in a program they were the same in.
+/// in a program they were the same in. A method made from a derive function's template for a
+/// type of another mod is checked in every program.
 pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
     let items = item_tree(db, program);
     let mut all = owners(db, program);
@@ -365,6 +366,25 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
         let file = match o.item(db) {
             Item::Fn(i) => {
                 let sig = &items.fns[i as usize];
+                // A method made from a derive function's template is checked for the type
+                // it was made for: if that is another mod's, what it finds (a refusal of
+                // that type) is not the template's mod's alone, and it is checked.
+                if sig.template.is_some() {
+                    let made_for = match sig.container {
+                        Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
+                        _ => None,
+                    };
+                    let mod_of = |src: Src| {
+                        let file = program.files(db).get(src.file()? as usize)?;
+                        Some(file.mod_)
+                    };
+                    // The prelude's templates are the compiler's: only the type's mod
+                    // counts for those.
+                    let of = made_for.and_then(|a| mod_of(items.adts[a as usize].src));
+                    if mod_of(sig.src).is_some_and(|m| Some(m) != of) {
+                        return true;
+                    }
+                }
                 match (sig.src, sig.origin) {
                     (Src::File(f), _) => f,
                     (Src::Derived, Some(origin)) => origin.file,

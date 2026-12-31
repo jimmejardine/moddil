@@ -1,0 +1,559 @@
+//! The cache of checked mods (layer 2 of `specs/build-times.md`: Cached builds): what checking
+//! a mod's bodies found, kept on disk under a key of all it could depend on, so a later
+//! command, in any worktree, does not check them again.
+//!
+//! A mod's key is a hash of the target, the mod's
+//! manifest settings and files (each module's path and text, not where it is on disk) and the
+//! keys of the mods it depends on. An entry is the diagnostics in the mod's files of a program
+//! that was checked whole and had no errors: its warnings. A mod with an entry is one the
+//! program trusts (`moddil_sema::Program::trusted`): its bodies are not checked, and the
+//! entry's diagnostics are shown. A method made from a derive function's template for another
+//! mod's type is checked in every program, and a mod with a diagnostic in such a method (or
+//! in any made from a template) gets no entry: it is checked each time. What a check of the whole program finds (the items, the
+//! effects, what is reached from the mods that are checked) is found either way.
+//!
+//! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
+//! SQLite database a compiler (a compiler built again starts another), which the commands
+//! that run at once read and write together. An entry not read for [`KEPT_FOR`] is removed,
+//! and so is the database of a compiler that no command ran for as long.
+//! `MODDIL_CHECKED_CACHE=off` reads and writes none.
+//!
+//! [`diagnostics`] is a project's check through it: what `moddil`'s commands, its daemon and
+//! the language server show.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
+
+use moddil_sema::{Checks, Code, Database, Diagnostic, Program, Severity};
+use moddil_syntax::TextRange;
+use sha2::{Digest, Sha256};
+
+/// How long an entry nothing read is kept, and a database no command opened.
+const KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How often a command that stores an entry looks for what to remove, and how often an
+/// entry read is marked as read.
+const PRUNED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Where the databases are, or `None` with the cache off.
+fn dir() -> Option<PathBuf> {
+    if std::env::var_os("MODDIL_CHECKED_CACHE").is_some_and(|v| v == "off") {
+        return None;
+    }
+    Some(moddil_project::cache_dir().join("checked"))
+}
+
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |d| d.as_secs() as i64)
+}
+
+/// This compiler's database: the entries of the mods it checked (`mods`: a mod's key, what
+/// was found, when it was last read), and what each mod was made of when it was last
+/// checked whole (`seen`). Several commands read and write it at once.
+struct Store(rusqlite::Connection);
+
+impl Store {
+    /// The database's file: named for the compiler.
+    fn path(dir: &std::path::Path) -> PathBuf {
+        let id = hex(Sha256::new().chain_update(compiler()));
+        dir.join(format!("{}.db", &id[..16]))
+    }
+
+    /// The database, made if it is not there; `None` if it cannot be opened, and then
+    /// nothing is read or kept.
+    fn open(dir: &std::path::Path) -> Option<Store> {
+        std::fs::create_dir_all(dir).ok()?;
+        let db = rusqlite::Connection::open(Store::path(dir)).ok()?;
+        db.busy_timeout(Duration::from_secs(5)).ok()?;
+        // Readers do not wait for a writer, and a command that is killed loses at most
+        // what it was writing.
+        db.pragma_update(None, "journal_mode", "WAL").ok()?;
+        db.pragma_update(None, "synchronous", "NORMAL").ok()?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS mods (
+                 key TEXT PRIMARY KEY, found TEXT NOT NULL, used INTEGER NOT NULL
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS seen (
+                 id TEXT PRIMARY KEY, parts TEXT NOT NULL
+             ) WITHOUT ROWID;",
+        )
+        .ok()?;
+        Some(Store(db))
+    }
+
+    /// The entry under `key`, and whether it was last marked as read long enough ago to be
+    /// marked again.
+    fn entry(&self, key: &str) -> Option<(String, bool)> {
+        let row = self
+            .0
+            .query_row("SELECT found, used FROM mods WHERE key = ?1", [key], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            });
+        let (found, used) = row.ok()?;
+        Some((found, now() - used > PRUNED_EVERY.as_secs() as i64))
+    }
+
+    /// Marks the entries under `keys` as read now.
+    fn used(&self, keys: &[&str]) {
+        for key in keys {
+            let _ = self
+                .0
+                .execute("UPDATE mods SET used = ?1 WHERE key = ?2", (now(), key));
+        }
+    }
+
+    /// What the mod `id` names was made of when it was last checked whole.
+    fn seen(&self, id: &str) -> Option<Parts> {
+        let row = self
+            .0
+            .query_row("SELECT parts FROM seen WHERE id = ?1", [id], |r| {
+                r.get::<_, String>(0)
+            });
+        serde_json::from_str(&row.ok()?).ok()
+    }
+
+    /// Keeps `entries`, each a mod's key, what was found in it, what names the mod and what
+    /// it is made of: all of them or none.
+    fn keep(&mut self, entries: &[(&str, String, String, &Parts)]) -> Option<()> {
+        let tx = self.0.transaction().ok()?;
+        for (key, found, id, parts) in entries {
+            tx.execute(
+                "INSERT OR REPLACE INTO mods (key, found, used) VALUES (?1, ?2, ?3)",
+                (key, found, now()),
+            )
+            .ok()?;
+            let parts = serde_json::to_string(parts).ok()?;
+            tx.execute(
+                "INSERT OR REPLACE INTO seen (id, parts) VALUES (?1, ?2)",
+                (id, parts),
+            )
+            .ok()?;
+        }
+        tx.commit().ok()
+    }
+}
+
+/// This compiler, as a key knows it: its version and the file it runs from, by its size and
+/// when it was written. A compiler built again checks again.
+pub fn compiler() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(identity)
+}
+
+/// [`compiler`], as the file is now.
+pub fn identity() -> String {
+    let file = std::env::current_exe()
+        .and_then(std::fs::metadata)
+        .map(|m| {
+            let at = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}/{at}", m.len())
+        })
+        .unwrap_or_default();
+    format!("{} {file}", env!("CARGO_PKG_VERSION"))
+}
+
+/// What a mod's key is made of, each part with its hash: this compiler, the mod's settings
+/// (the target and its manifest's), each file by its module, each dependency by its name.
+/// A part's first letter says which it is.
+type Parts = Vec<(String, String)>;
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// The key of each mod of `program`, by its index, and what it is made of.
+fn keys(db: &Database, program: Program) -> Vec<(String, Parts)> {
+    let mods = program.mods(db).len();
+    let mut keys: Vec<Option<(String, Parts)>> = vec![None; mods];
+    // A mod's key is made after those of the mods it depends on: the loader refuses a cycle,
+    // and one met here anyway gets no key, so is checked.
+    fn key(
+        db: &Database,
+        program: Program,
+        m: usize,
+        keys: &mut Vec<Option<(String, Parts)>>,
+        open: &mut Vec<usize>,
+    ) -> String {
+        if let Some((k, _)) = &keys[m] {
+            return k.clone();
+        }
+        if open.contains(&m) {
+            return String::new();
+        }
+        open.push(m);
+        let (mods, files) = (program.mods(db), program.files(db));
+        let mut parts: Parts = Vec::new();
+        let mut own = mods[m].clone();
+        let deps = std::mem::take(&mut own.deps);
+        let settings = Sha256::new().chain_update(format!("{:?}\n{own:?}", program.target(db)));
+        parts.push(("s".to_string(), hex(settings)));
+        for f in files.iter().filter(|f| f.mod_ as usize == m) {
+            let text = f.source.text(db);
+            let hash = Sha256::new()
+                .chain_update(format!("{} {:?}\0", f.exe, f.compiler_from))
+                .chain_update(text.as_bytes());
+            let module = match f.module.is_empty() {
+                true => "its root module".to_string(),
+                false => format!("module `{}`", f.module.join("::")),
+            };
+            parts.push((format!("f{module}"), hex(hash)));
+        }
+        for (name, dep) in deps {
+            let k = key(db, program, dep as usize, keys, open);
+            parts.push((format!("d{name}"), k));
+        }
+        open.pop();
+        let mut hash = Sha256::new();
+        for (part, of) in &parts {
+            hash.update(format!("{part}\0{of}\0").as_bytes());
+        }
+        let k = hex(hash);
+        keys[m] = Some((k.clone(), parts));
+        k
+    }
+    for m in 0..mods {
+        key(db, program, m, &mut keys, &mut Vec::new());
+    }
+    keys.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// Where what mod `m` was made of when it was last checked whole is recorded: a file for the
+/// mod's name and target, beside the entries.
+fn seen_at(db: &Database, program: Program, m: usize) -> String {
+    let name = &program.mods(db)[m].name;
+    let hash = Sha256::new().chain_update(format!("{name}\n{:?}", program.target(db)));
+    format!("seen-{}", &hex(hash)[..16])
+}
+
+/// Why a mod made of `now` is checked, `before` being what it was made of when a mod of its
+/// name was last checked.
+fn why(before: Option<&Parts>, now: &Parts) -> String {
+    let Some(before) = before else {
+        return "not checked before by this compiler".to_string();
+    };
+    let differs = |kind: char| -> Vec<&str> {
+        let of = |ps: &'_ Parts| -> Vec<(String, String)> {
+            ps.iter()
+                .filter(|p| p.0.starts_with(kind))
+                .cloned()
+                .collect()
+        };
+        let (b, n) = (of(before), of(now));
+        let mut names: Vec<&str> = Vec::new();
+        for (part, hash) in now.iter().filter(|p| p.0.starts_with(kind)) {
+            if !b.iter().any(|(p, h)| p == part && h == hash) {
+                names.push(&part[1..]);
+            }
+        }
+        for (part, _) in before.iter().filter(|p| p.0.starts_with(kind)) {
+            if !n.iter().any(|(p, _)| p == part) {
+                names.push(&part[1..]);
+            }
+        }
+        names
+    };
+    let one_of = |names: &[&str]| match names {
+        [one] => (*one).to_string(),
+        [one, rest @ ..] => format!("{one} and {} more", rest.len()),
+        [] => String::new(),
+    };
+    let (files, deps) = (differs('f'), differs('d'));
+    if !files.is_empty() {
+        return format!("{} changed", one_of(&files));
+    }
+    if !differs('s').is_empty() {
+        return "its settings or the target changed".to_string();
+    }
+    if !deps.is_empty() {
+        return match deps[..] {
+            [one] => format!("it depends on `{one}`, which changed"),
+            _ => format!(
+                "it depends on `{}` and {} more that changed",
+                deps[0],
+                deps.len() - 1
+            ),
+        };
+    }
+    "it had errors, or its entry was removed".to_string()
+}
+
+/// The files of mod `m`, by their indices in the program: an entry names a file by its place
+/// among them.
+fn files_of(db: &Database, program: Program, m: usize) -> Vec<u32> {
+    let files = program.files(db).iter().enumerate();
+    files
+        .filter(|(_, f)| f.mod_ as usize == m)
+        .map(|(i, _)| i as u32)
+        .collect()
+}
+
+fn range(v: &serde_json::Value) -> Option<TextRange> {
+    Some(TextRange {
+        start: u32::try_from(v.get(0)?.as_u64()?).ok()?,
+        end: u32::try_from(v.get(1)?.as_u64()?).ok()?,
+    })
+}
+
+/// An entry's diagnostics, in the files `files`; `None` if it is not one this compiler wrote.
+fn read(text: &str, files: &[u32]) -> Option<Vec<Diagnostic>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mut out = Vec::new();
+    for d in v.as_array()? {
+        let labels = d.get("labels")?.as_array()?;
+        out.push(Diagnostic {
+            code: Code::of(d.get("code")?.as_str()?)?,
+            severity: match d.get("severity")?.as_str()? {
+                "warning" => Severity::Warning,
+                _ => return None,
+            },
+            range: range(d.get("range")?)?,
+            message: d.get("message")?.as_str()?.to_string(),
+            labels: labels
+                .iter()
+                .map(|l| Some((range(l.get(0)?)?, l.get(1)?.as_str()?.to_string())))
+                .collect::<Option<_>>()?,
+            file: *files.get(usize::try_from(d.get("file")?.as_u64()?).ok()?)?,
+        });
+    }
+    Some(out)
+}
+
+fn written(ds: &[&Diagnostic], files: &[u32]) -> String {
+    let pair = |r: TextRange| serde_json::json!([r.start, r.end]);
+    let all: Vec<serde_json::Value> = ds
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "code": d.code.as_str(),
+                "severity": "warning",
+                "range": pair(d.range),
+                "message": d.message,
+                "labels": d.labels.iter().map(|(r, m)| serde_json::json!([pair(*r), m])).collect::<Vec<_>>(),
+                "file": files.iter().position(|f| *f == d.file),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(all).to_string()
+}
+
+/// What the cache knows of a program's mods: each one's key, and what was kept for those
+/// that were checked before.
+pub struct Mods {
+    program: Program,
+    keys: Vec<(String, Parts)>,
+    /// For each mod, its entry's diagnostics if it has one.
+    kept: Vec<Option<Vec<Diagnostic>>>,
+    /// For each mod without one, why (with the cache on).
+    whys: Vec<String>,
+}
+
+impl Mods {
+    /// The mods of `program`, those the cache has an entry for trusted in it from here on.
+    /// A program of one file is checked as it is: nothing of it would be found again.
+    pub fn trusted(db: &mut Database, program: Program) -> Mods {
+        let mods = program.mods(db).len();
+        let dir = dir().filter(|_| program.files(db).len() > 1);
+        let Some(dir) = dir else {
+            if !program.trusted(db).is_empty() {
+                program.trust(db, Vec::new());
+            }
+            return Mods {
+                program,
+                keys: Vec::new(),
+                kept: vec![None; mods],
+                whys: Vec::new(),
+            };
+        };
+        let keys = keys(db, program);
+        let store = Store::open(&dir);
+        let mut read_long_ago: Vec<&str> = Vec::new();
+        let kept: Vec<Option<Vec<Diagnostic>>> = (0..mods)
+            .map(|m| {
+                let (found, long_ago) = store.as_ref()?.entry(&keys[m].0)?;
+                let found = read(&found, &files_of(db, program, m))?;
+                // Read now: kept longer.
+                if long_ago {
+                    read_long_ago.push(&keys[m].0);
+                }
+                Some(found)
+            })
+            .collect();
+        if let Some(store) = &store {
+            store.used(&read_long_ago);
+        }
+        let trusted: Vec<u32> = (0..mods as u32)
+            .filter(|m| kept[*m as usize].is_some())
+            .collect();
+        if *program.trusted(db) != trusted {
+            program.trust(db, trusted);
+        }
+        let whys = (0..mods)
+            .map(|m| {
+                if kept[m].is_some() {
+                    return String::new();
+                }
+                let before = store
+                    .as_ref()
+                    .and_then(|s| s.seen(&seen_at(db, program, m)));
+                why(before.as_ref(), &keys[m].1)
+            })
+            .collect();
+        Mods {
+            program,
+            keys,
+            kept,
+            whys,
+        }
+    }
+
+    /// How many mods had an entry, and the names of those that were checked, each with
+    /// why.
+    pub fn counts(&self, db: &Database) -> (usize, Vec<String>) {
+        let mods = self.program.mods(db);
+        let missed = (0..mods.len()).filter(|m| self.kept[*m].is_none());
+        (
+            self.kept.iter().flatten().count(),
+            missed
+                .map(|m| match self.whys.get(m) {
+                    Some(why) => format!("{} ({why})", mods[m].name),
+                    None => mods[m].name.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    /// The program's diagnostics, `found` being what checking it with its trusted mods
+    /// found: with what was kept for those, in the order a check gives. If there are no
+    /// errors, each mod that was checked gets its entry.
+    pub fn settled(&self, db: &Database, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        for d in self.kept.iter().flatten().flatten() {
+            if !found.contains(d) {
+                found.push(d.clone());
+            }
+        }
+        if self.kept.iter().any(Option::is_some) {
+            moddil_sema::settle(&mut found);
+        }
+        if self.keys.is_empty() || found.iter().any(|d| d.severity == Severity::Error) {
+            return found;
+        }
+        let Some(dir) = dir() else { return found };
+        let Some(mut store) = Store::open(&dir) else {
+            return found;
+        };
+        let files = self.program.files(db);
+        let mut entries = Vec::new();
+        for (m, _) in self.kept.iter().enumerate().filter(|(_, k)| k.is_none()) {
+            let own = files_of(db, self.program, m);
+            let ds: Vec<&Diagnostic> = found
+                .iter()
+                .filter(|d| {
+                    files
+                        .get(d.file as usize)
+                        .is_some_and(|f| f.mod_ as usize == m)
+                })
+                .collect();
+            // What a template's method found may be of another mod's type.
+            if ds.iter().any(|d| d.of_template()) {
+                continue;
+            }
+            let (key, parts) = &self.keys[m];
+            // With what it is made of, for a later check that finds it changed to say how.
+            let id = seen_at(db, self.program, m);
+            entries.push((key.as_str(), written(&ds, &own), id, parts));
+        }
+        if !entries.is_empty() && store.keep(&entries).is_some() {
+            prune(&dir, &store);
+        }
+        found
+    }
+}
+
+/// Removes this compiler's entries nothing read for [`KEPT_FOR`], and the databases of the
+/// compilers no command ran for as long: once in [`PRUNED_EVERY`], as a file in the
+/// directory records.
+fn prune(dir: &std::path::Path, store: &Store) {
+    let now_at = SystemTime::now();
+    let age = |t: SystemTime| now_at.duration_since(t).unwrap_or_default();
+    let mark = dir.join("pruned");
+    let last = std::fs::metadata(&mark).and_then(|m| m.modified());
+    if last.is_ok_and(|t| age(t) < PRUNED_EVERY) {
+        return;
+    }
+    let _ = std::fs::write(&mark, "");
+    let _ = store.0.execute(
+        "DELETE FROM mods WHERE used < ?1",
+        [now() - KEPT_FOR.as_secs() as i64],
+    );
+    // This compiler ran now, whatever its database's file says.
+    let own = Store::path(dir);
+    if let Ok(f) = std::fs::File::options().write(true).open(&own) {
+        let _ = f.set_modified(now_at);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| age(t) > KEPT_FOR);
+        if old && e.file_name() != "pruned" && !e.path().starts_with(&own) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// What the cache holds: how many databases (a compiler each), how many mods' entries in
+/// them, and how long ago the oldest database was written.
+pub fn held() -> (usize, u64, Duration) {
+    let dir = moddil_project::cache_dir().join("checked");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0, Duration::ZERO);
+    };
+    let (mut compilers, mut mods, mut oldest) = (0, 0, Duration::ZERO);
+    for e in entries.flatten() {
+        if e.path().extension().is_none_or(|x| x != "db") {
+            continue;
+        }
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let Ok(db) = rusqlite::Connection::open_with_flags(e.path(), flags) else {
+            continue;
+        };
+        let count = db.query_row("SELECT COUNT(*) FROM mods", [], |r| r.get::<_, i64>(0));
+        compilers += 1;
+        mods += count.unwrap_or(0) as u64;
+        let at = e.metadata().and_then(|m| m.modified());
+        let age = at
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok());
+        oldest = oldest.max(age.unwrap_or_default());
+    }
+    (compilers, mods, oldest)
+}
+
+/// The diagnostics of every setting of a project (`checks`), and how many of its mods were
+/// found in the cache with the names of those that were checked, each with why: a mod checked
+/// before, as it is now, is not checked again.
+pub fn diagnostics(db: &mut Database, checks: &Checks) -> (Vec<Diagnostic>, (usize, Vec<String>)) {
+    let programs = checks.programs().to_vec();
+    let mods: Vec<Mods> = programs.iter().map(|p| Mods::trusted(db, *p)).collect();
+    let db = &*db;
+    let all = checks.diagnostics(|p| {
+        let found = crate::diagnostics(db, p);
+        match programs.iter().position(|q| *q == p) {
+            Some(i) => mods[i].settled(db, found),
+            None => found,
+        }
+    });
+    (all, mods[0].counts(db))
+}

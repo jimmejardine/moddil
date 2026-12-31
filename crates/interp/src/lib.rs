@@ -13,6 +13,7 @@
 //! empty, which is the drop flag: dropping an empty place does nothing.
 
 mod calls;
+pub mod checked;
 mod checks;
 mod cmem;
 mod dispatch;

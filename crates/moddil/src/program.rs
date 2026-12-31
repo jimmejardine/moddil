@@ -30,31 +30,8 @@ pub(crate) fn load(path: &Path) -> Result<Project, String> {
 /// (`comptime.config.1`), set once as the command starts.
 pub(crate) static CONFIGURATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
-/// The diagnostics of every setting of a project (`checks`), and how many of its mods were
-/// found in the cache of checked mods with the names of those that were checked: a mod checked
-/// before, as it is now, is not checked again (`cache`).
-pub(crate) fn diagnostics(
-    db: &mut Database,
-    checks: &moddil_sema::Checks,
-) -> (Vec<Diagnostic>, (usize, Vec<String>)) {
-    let programs = checks.programs().to_vec();
-    let mods: Vec<crate::cache::Mods> = programs
-        .iter()
-        .map(|p| crate::cache::Mods::trusted(db, *p))
-        .collect();
-    let db = &*db;
-    let all = checks.diagnostics(|p| {
-        let found = moddil_interp::diagnostics(db, p);
-        match programs.iter().position(|q| *q == p) {
-            Some(i) => mods[i].settled(db, found),
-            None => found,
-        }
-    });
-    (all, mods[0].counts(db))
-}
-
 /// What `--timings` shows of a check that read the program in `read` and was done after
-/// `done`, `cached` being what [`diagnostics`] gave of the cache.
+/// `done`, `cached` being what `moddil_interp::checked::diagnostics` gave of the cache.
 pub(crate) fn timings(
     read: std::time::Duration,
     done: std::time::Duration,
@@ -139,7 +116,7 @@ impl Checked {
         // and each is checked: a diagnostic only some settings have says which.
         let checks = moddil_sema::Checks::of(&db, &project);
         let program = checks.program();
-        let (all, cached) = diagnostics(&mut db, &checks);
+        let (all, cached) = moddil_interp::checked::diagnostics(&mut db, &checks);
         if TIMINGS.get() == Some(&true) {
             for line in timings(read, started.elapsed(), &cached) {
                 eprintln!("{line}");
