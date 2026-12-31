@@ -168,9 +168,9 @@ enum Command {
         /// into a debug file where the platform has one.
         #[arg(long, conflicts_with = "wasm")]
         release: bool,
-        /// With `--release`, what generates the code: `llvm` or `cranelift`. By default LLVM,
-        /// where an LLVM 22 is installed and it compiles all the program reaches, and
-        /// Cranelift otherwise, saying so.
+        /// With `--release`, what generates the code: `llvm` (the default, which needs an
+        /// LLVM 22 installed) or `cranelift`. A build LLVM cannot make fails; it is never
+        /// Cranelift's unless this asks.
         #[arg(long, requires = "release", value_parser = build::Backend::parse)]
         backend: Option<build::Backend>,
         /// Build the mod's `#[export]` functions as a C library instead (`ffi.export.1`): a

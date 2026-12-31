@@ -63,10 +63,10 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   compiler ([`moddil-ffi`](../ffi/src/build.rs)) and [`link.rs`](src/link.rs) read: its triple,
   linker and file names are the description's, not `moddil`'s own build's.
 - **`build --release`** is LLVM's code ([`moddil-llvm`](../llvm/README.md)), where an LLVM 22
-  is installed (in the directory `MODDIL_LLVM_DIR` names, or where LLVM installs itself) and
-  its lowering compiles all the program reaches; otherwise Cranelift's, and the build says
-  which and why. `--backend cranelift` builds Cranelift's whatever is installed, and
-  `--backend llvm` fails where LLVM's cannot be built, so the two can be compared. It links
+  is installed (in the directory `MODDIL_LLVM_DIR` names, or where LLVM installs itself);
+  with none, or where its lowering does not compile something the program reaches, the build
+  fails and says so: it is never Cranelift's unless asked. `--backend cranelift` builds
+  Cranelift's whatever is installed, so the two can be compared. It links
   with the Rust toolchain's `rust-lld`, found in the sysroot and under the host `rustc --print
   sysroot --print host-tuple` names (or with `mold`, where it is installed). Cranelift's code
   has DWARF line tables, split into `name.debug` on Linux (`name` is the executable's whole

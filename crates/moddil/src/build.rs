@@ -141,9 +141,9 @@ pub(crate) struct How<'a> {
 }
 
 /// The objects of `main`, built as `how` says. A release build's code is LLVM's unless
-/// Cranelift is asked for; where no LLVM is installed, or the program reaches what LLVM's
-/// lowering does not compile yet, it is Cranelift's, and the build says so, unless LLVM
-/// was asked for by name: then that is the error.
+/// Cranelift is asked for: where no LLVM is installed, or the program reaches what LLVM's
+/// lowering does not compile yet, the build fails, and says `--backend cranelift` builds
+/// it without (unless LLVM was asked for by name).
 fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
     let (db, program, name) = (&checked.db, checked.program, &checked.name);
     let build = moddil_native::Build {
@@ -156,13 +156,19 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
     if how.release && how.backend != Some(Backend::Cranelift) {
         match moddil_llvm::build_object(db, program, main, build) {
             Ok(objects) => return Ok(objects),
-            Err(why) if how.backend == Some(Backend::Llvm) => {
-                return native_object(name, Err(why)).map(|o| vec![o]);
+            Err(why) => {
+                let Err(why) = native_object(name, Err(why)) else {
+                    unreachable!("an error is given back")
+                };
+                return Err(if how.backend == Some(Backend::Llvm) {
+                    why
+                } else {
+                    format!(
+                        "{why}\nmoddil: a release build is LLVM's: `--backend cranelift` \
+                         builds it with Cranelift instead"
+                    )
+                });
             }
-            Err(moddil_native::Native::Unsupported(why)) => {
-                eprintln!("moddil: built by Cranelift, not LLVM: {why}");
-            }
-            Err(_) => eprintln!("moddil: built by Cranelift, not LLVM"),
         }
     }
     let built = moddil_native::build_object(db, program, main, build);

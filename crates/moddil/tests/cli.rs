@@ -1225,7 +1225,7 @@ fn a_release_build_runs_and_splits_its_line_tables() {
     );
     let exe = path.with_extension(std::env::consts::EXE_EXTENSION);
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .args(["build", "--release"])
+        .args(["build", "--release", "--backend", "cranelift"])
         .arg(&path)
         .arg("-o")
         .arg(&exe)
@@ -1254,8 +1254,8 @@ fn a_release_build_runs_and_splits_its_line_tables() {
 
 /// A release build's code is LLVM's, or Cranelift's where `--backend` asks for it: either
 /// way a program that does the same, tasks, an isolated scope's trap and its cleanup
-/// included. Where no LLVM is to be used, the build is Cranelift's and says so, and one
-/// that asks for LLVM by name fails.
+/// included. Where no LLVM is to be used, the build fails, and says `--backend cranelift`
+/// builds it.
 #[test]
 fn a_release_build_is_llvms_or_cranelifts() {
     runtime::ensure();
@@ -1314,13 +1314,15 @@ fn main() -> (bool, bool, int) {
     assert!(ok, "{stderr}");
     assert!(!stderr.contains("Cranelift"), "{stderr}");
     assert_eq!(ran(&exe), "(true, true, 42)");
-    // With no LLVM: Cranelift's, said so; and LLVM by name is refused.
+    // With no LLVM a release build fails, and says how Cranelift builds it; by name, LLVM
+    // is refused without that.
     let (ok, stderr, exe) = build("without", &[], Some("none"));
-    assert!(ok, "{stderr}");
-    assert!(stderr.contains("built by Cranelift, not LLVM"), "{stderr}");
-    assert_eq!(ran(&exe), "(true, true, 42)");
+    assert!(!ok && !exe.exists(), "{stderr}");
+    assert!(stderr.contains("MODDIL_LLVM_DIR"), "{stderr}");
+    assert!(stderr.contains("`--backend cranelift`"), "{stderr}");
     let (ok, stderr, _) = build("refused", &["--backend", "llvm"], Some("none"));
     assert!(!ok && stderr.contains("MODDIL_LLVM_DIR"), "{stderr}");
+    assert!(!stderr.contains("cranelift"), "{stderr}");
     // By LLVM, where there is one: by name, and by default, without a word.
     let (ok, stderr, exe) = build("by-llvm", &["--backend", "llvm"], None);
     if !ok && stderr.contains("no LLVM") {

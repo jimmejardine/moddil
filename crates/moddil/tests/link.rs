@@ -116,7 +116,7 @@ fn a_link_whose_tool_does_not_start_leaves_no_file() {
     runtime::ensure();
     let kinds: [(&str, &[&str]); 4] = [
         ("executable", &["build"]),
-        ("release", &["build", "--release"]),
+        ("release", &["build", "--release", "--backend", "cranelift"]),
         ("shared", &["build", "--lib"]),
         ("static", &["build", "--lib", "--static"]),
     ];
@@ -176,7 +176,11 @@ fn a_link_leaves_the_files_beside_its_output() {
     };
     let kinds: [(&str, &[&str], &str); 4] = [
         ("executable", &["build"], "app.bar"),
-        ("release", &["build", "--release"], "app.bar"),
+        (
+            "release",
+            &["build", "--release", "--backend", "cranelift"],
+            "app.bar",
+        ),
         ("shared", &["build", "--lib"], shared),
         ("static", &["build", "--lib", "--static"], archive),
     ];
@@ -349,7 +353,7 @@ fn a_build_names_its_target() {
 fn release_build_with_rustc(dir: &Path, rustc: &Path) -> (bool, String) {
     runtime::ensure();
     let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .args(["build", "--release"])
+        .args(["build", "--release", "--backend", "cranelift"])
         .arg(program(dir))
         .arg("-o")
         .arg(dir.join("app.bar"))

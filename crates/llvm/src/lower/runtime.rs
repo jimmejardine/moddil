@@ -1146,14 +1146,16 @@ impl Lower<'_, '_> {
             | OsOp::WallClock
             | OsOp::TaskTreeLen
             | OsOp::TermOpen
+            | OsOp::StdinOpen
             | OsOp::TermSize => (&[], true),
+            OsOp::FlushStdout => (&[], false),
             OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent | OsOp::TermRaw => {
                 (&[V(0)], true)
             }
             OsOp::ArgCopy => (&[V(0), T(1)], false),
             OsOp::EnvLen => (&[T(0)], true),
             OsOp::EnvCopy => (&[T(0), T(1)], false),
-            OsOp::WriteStderr | OsOp::TaskTreeCopy => (&[T(0)], false),
+            OsOp::WriteStderr | OsOp::WriteStdout | OsOp::TaskTreeCopy => (&[T(0)], false),
             OsOp::Connect => (&[T(0), V(1)], true),
             OsOp::Fetch => (&[T(0), T(1), T(2), T(3)], true),
             OsOp::Take | OsOp::Send | OsOp::FileRead | OsOp::FileWrite => (&[V(0), T(1)], true),
@@ -1232,6 +1234,9 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::EnvLen => RtFn::OsEnvLen,
         OsOp::EnvCopy => RtFn::OsEnvCopy,
         OsOp::WriteStderr => RtFn::OsWriteStderr,
+        OsOp::WriteStdout => RtFn::OsWriteStdout,
+        OsOp::FlushStdout => RtFn::OsFlushStdout,
+        OsOp::StdinOpen => RtFn::OsStdinOpen,
         OsOp::TaskTreeLen => RtFn::OsTaskTreeLen,
         OsOp::TaskTreeCopy => RtFn::OsTaskTreeCopy,
         OsOp::Random => RtFn::OsRandom,

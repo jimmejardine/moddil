@@ -364,10 +364,10 @@ Cranelift IR as WASM is:
 bindings look each function up in LLVM's shared library the first time a release build asks
 (the directory `MODDIL_LLVM_DIR` names, or where LLVM installs itself), and take only the
 pinned major version. So the compiler builds, and checks, runs and tests programs, on a
-machine with none. `moddil build --release` is LLVM's code where there is one and it compiles
-all the program reaches, and Cranelift's otherwise, which the build says; `--backend
-cranelift` and `--backend llvm` choose, so the two can be compared, and the conformance suite
-and the benchmarks run both.
+machine with none. `moddil build --release` is LLVM's code, and fails where there is no LLVM or
+it does not compile all the program reaches, saying that `--backend cranelift` builds it:
+a release build is never silently the slower backend's. With that flag the two can be
+compared, and the conformance suite and the benchmarks run both.
 
 **A build's target is one description** (`moddil-layout`'s `TargetSpec`): its triple, its
 processor and features (the target's baseline, or the building machine's own on request), its

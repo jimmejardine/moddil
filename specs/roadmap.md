@@ -135,7 +135,7 @@ Left:
   - AArch64: `raise` and the landing in the runtime are not written (the reading of an ELF
     object's frames is, and tested on bytes); Mach-O objects, whose unwind information is
     compact and whose relocations are pairs, and COFF for AArch64 are not read: a release
-    build there is Cranelift's. Code loaded into the compiler's own process (the
+    build there is `--backend cranelift`'s. Code loaded into the compiler's own process (the
     conformance runner, the benchmarks) is x86-64's, from COFF and ELF objects.
 
 **P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; L)
