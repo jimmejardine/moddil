@@ -37,7 +37,7 @@ borrow. Writes are not read through: the target of `+=` through a borrow is writ
 
 **borrow.mut.1** A place can be changed (assigned, compound-assigned or borrowed with `&mut`) if
 it is a variable declared `mut` (E0301), or is reached through a `&mut` borrow; through a `&`
-borrow it cannot (E0302).
+borrow it cannot (E0302), wherever on the way the `&` is (**view.borrow.7**).
 
 **borrow.coerce.1** A `&mut T` can be used where a `&T` is expected.
 

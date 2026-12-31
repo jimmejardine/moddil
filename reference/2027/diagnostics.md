@@ -47,14 +47,14 @@ and a code never changes meaning.
 | E0208 | Non-exhaustive `match` | [expr.match.exhaustive.1](expressions/match.md), [text.pat.2](text.md), [expr.for.2](expressions/loops.md) |
 | E0209 | A pattern that can fail where one that cannot is needed | [pat.irrefutable.1](patterns.md) |
 | E0210 | `let … else` whose block can finish normally | [stmt.let.else.1](statements.md) |
-| E0211 | A recursive type of infinite size, one that holds itself with type arguments that grow, a generic function that calls itself with type arguments that grow, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [item.struct.recursive.2](items/structs.md), [generic.grow.1](generics.md), [type.impl.ret.4](types.md) |
+| E0211 | A recursive type of infinite size, one that holds itself with type arguments that grow, a `type` item or an impl's associated type defined in terms of itself, a generic function that calls itself with type arguments that grow, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [item.struct.recursive.2](items/structs.md), [type.alias.cycle.1](refinements.md), [trait.assoc.cycle.1](traits.md), [generic.grow.1](generics.md), [type.impl.ret.4](types.md) |
 | E0212 | `break` with a value out of `while` | [expr.break.value.1](expressions/loops.md) |
 | E0213 | Wrong number of fields in a pattern | [pat.tuple.1](patterns.md), [pat.struct.tuple.1](patterns.md) |
 | E0214 | An empty range pattern | [pat.range.1](patterns.md) |
 | E0215 | A named argument with no parameter of its name, given twice, or before a positional one; a `#[rest(p)]` whose `p` is not the function's last parameter, a `Vec<(&str, T)>` | [expr.call.named.1](expressions/calls.md), [expr.call.rest.1](expressions/calls.md) |
 | E0216 | A default on a method of an impl of a trait | [expr.call.default.1](expressions/calls.md) |
 | E0217 | A `select` arm whose operation is not one a `select` waits on, `#[selectable]` on a function that does not suspend, or one that does not receive first or whose rest uses a handler, or an impl's method of a `#[selectable]` trait method not marked so | [task.select.1](concurrency.md), [task.select.3](concurrency.md), [task.select.4](concurrency.md), [task.select.5](concurrency.md) |
-| E0218 | A raw pointer dereferenced, or a C function or one marked `#[unsafe]` called, outside an `unsafe` block; `#[unsafe]` on a method | [type.ptr.1](unsafe.md) |
+| E0218 | A raw pointer dereferenced, or a C function, one marked `#[unsafe]`, `claim_memory` or `release_memory` called, outside an `unsafe` block; `#[unsafe]` on a method | [type.ptr.1](unsafe.md), [alloc.claim.1](alloc.md) |
 | E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given; `Alloc` implemented in one | [expr.unsafe.1](unsafe.md), [mod.caps.1](unsafe.md), [alloc.trait.1](alloc.md) |
 | E0220 | `core::os` or `core::gpu` named in a mod without the `os` capability | [os.cap.1](os.md), [gpu.cap.1](gpu.md) |
 | E0221 | A `#[kernel]` that is not `fn k(params: &P, out: &mut Tile)`, or that needs handlers, can fail, suspends or spawns, or holds what a GPU does not have | [gpu.kernel.1](gpu.md), [gpu.kernel.2](gpu.md) |
@@ -79,14 +79,14 @@ and a code never changes meaning.
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
 | E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [view.borrow.9](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
 | E0309 | A borrow, closure or view, or a `dyn` value that may hold one, stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
-| E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given allocated, returned in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
+| E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given allocated, returned or failed with in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
 | E0311 | A type that cannot be `Copy` | [own.copy.derive.1](ownership.md) |
 | E0312 | A `Copy` type over 64 bytes | [own.copy.derive.1](ownership.md) |
 | E0313 | `return`, `break` or `continue` out of a `defer` block | [stmt.defer.1](statements.md) |
 | E0314 | A field moved out of a value whose type has a destructor | [own.drop.partial.1](ownership.md) |
 | E0315 | An element moved out of an array or slice | [expr.index.move.1](expressions/arrays.md), [own.move.array.1](ownership.md) |
 | E0316 | Text sliced with a position found in other text | [text.pos.1](text.md) |
-| E0317 | In a `with Alloc` block, a place the caller lent given what the block's allocator may give | [alloc.view.1](alloc.md) |
+| E0317 | In a `with Alloc` block, a place the caller lent, or state shared with a value made outside the block, given what the block's allocator may give | [alloc.view.1](alloc.md) |
 | E0318 | A place that may still hold a linear value where it would be dropped, or across a call that may suspend | [lin.consume.1](linear.md), [lin.cancel.1](linear.md) |
 | E0319 | A linear type made `Copy`, `Clone` or `Drop`, or a linear value made a `dyn` | [lin.forbid.1](linear.md) |
 | E0320 | A linear type given to a generic function or type that may drop values of it | [lin.generic.1](linear.md) |

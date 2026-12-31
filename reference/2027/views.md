@@ -11,6 +11,17 @@ it is otherwise a struct ([Structs](items/structs.md)), built, read and matched 
 struct or enum whose type holds one, including through its type arguments: `Option<&int>`,
 `(&str, int)` and `Wrap<&int>` are views. So a type argument may be a borrow.
 
+**view.hold.1** *What a value may hold.* Every rule here that asks something of a type asks it
+of what a value of the type may hold or reach, not of how the type is written: its fields with
+its arguments in place, each variant's, a tuple's and an array's elements, a closure's captures,
+what a `Box`, an `Rc` or a raw pointer points to, what a borrow borrows (the bytes of a `&str`
+among them), and each type argument, whatever the fields show of it (an `Rc<&int>` holds its
+`&int` behind a pointer). An associated type is what its impl says, where the type it is of is
+known (`struct W<X: Has> { v: X::T }` holds an `X::T`, and a `W<A>` what `A`'s `T` is). A type
+that holds itself is asked once. Where it cannot be known (a type parameter, an associated type
+of one, an `impl Trait`, a `dyn` value, or a type nested past a depth) the value may hold
+anything: a borrow, a `&mut`, a cell, a buffer.
+
 **view.2** A field of a struct or enum that is not a view cannot hold a borrow or a view (E0309),
 nor a `dyn` value that may hold one: a `dyn Trait` whose trait does not have `Owned` as a
 supertrait (**alloc.owned.1**), a stored closure's `dyn Fn…` among them, which may borrow a
@@ -211,9 +222,15 @@ what its closure makes of the value only as an `R: Owned`. `scope` lends its han
 for the call alone, which the handle's type says (**task.scope.2**): what the body gives holds
 neither the handle nor a task of it, and may borrow what the body captured.
 
-**view.borrow.7** *A `&mut` reached through a borrow.* A `&mut` borrow that a value holds can be
-reborrowed through a borrow of that value only for as long as that borrow lasts: the reborrow is
-a borrow of the value, as a signature sees it. So `fn next(&mut self) -> Option<&mut T>` of a
+**view.borrow.7** *A `&mut` reached through a borrow.* Nothing is changed through a `&mut` borrow
+reached through a shared one (E0302, **borrow.mut.1**): not through a `&` of a view that holds
+it or a `&self` method of one, a `&&mut`, an element read through `Index`, a closure called
+through `Fn`, a `&dyn` value or a shared handle of an `Rc`; two shared borrows of one `&mut`
+would otherwise change the same place. A place that holds the `&mut` is borrowed `&mut` on the
+way to it (`slots[0].push(x)` of a `Vec<&mut Vec<int>>` goes through `IndexMut`). What a raw
+pointer points to is its user's to see to. A `&mut` borrow that a value holds can be
+reborrowed through a `&mut` borrow of that value only for as long as that borrow lasts: the
+reborrow is a borrow of the value, as a signature sees it. So `fn next(&mut self) -> Option<&mut T>` of a
 view holding `&mut T` gives it only where the trait says `from self`, a closure called through
 `FnMut` does not return its captured `&mut`, and `fn dup(&mut self) -> Self` does not give a
 `&mut` `*self` is (E0308). A closure that owns a value with a destructor gives no reborrow

@@ -47,6 +47,8 @@ the allocator that claimed it, as it is installed when it last allocated there. 
 allocator's allocations are recorded one by one as they are made, and forgotten as they are
 freed; an address that is in no claimed block and no recorded allocation is the default
 allocator's. `Alloc`'s own `claims` says no; `moddil/alloc`'s `Arena` claims its blocks.
+Every free trusts what was claimed, so `claim_memory` and `release_memory` are called only in an
+`unsafe` block (E0218).
 
 **alloc.system.1** `System` is the default allocator as a value: an allocator of its own may take
 its memory from it. Its `alloc` fails with `OutOfMemory` where the host gives no memory.
@@ -130,15 +132,33 @@ its `try_` form. A `try_` form asks the allocator in scope, so one is an error t
 that installs an allocator whose own functions may trap for storage. The mods a program
 depends on are checked through the calls it makes of them, not where they are written.
 
-**alloc.view.1** What a `with Alloc = a` block may allocate is a view of `a`
-([Views](views.md)), as if it borrowed `a`: the result or error of each call in the block whose
-type may hold storage (a buffer or a borrow, anywhere in it), each place the block borrows `&mut`
-whose type may, and each place it borrows shared whose type has interior mutability (an
-`UnsafeCell`, a channel's end, a scope, `dyn`). So none of it outlives `a`, is alive where `a` is
-changed or moved, or leaves the function (E0308, E0306, E0310). What an allocator a function or
-closure is given allocates may leave it only in a type that holds a borrow, so that its caller
-keeps it no longer than the allocator: in another (a `Vec<int>`), it is E0310. A place reached
-through a borrow the caller lent cannot be such a place (E0317).
+**alloc.view.1** What a `with Alloc = a` block allocates borrows `a`, as a view of it would
+([Views](views.md)), wherever it goes. Any call or drop in the block may allocate, so each lends
+`a` to what it could put memory in:
+
+- its result and its error, where their type may hold storage (a buffer, a borrow or a raw
+  pointer, anywhere in it; or a type not known there);
+- each place an argument gives a way to change: one borrowed `&mut` with no shared borrow on the
+  way, or one borrowed shared that is changed without a `&mut` (an `UnsafeCell`, as a `Mutex`
+  has; a channel's end; a scope; a type not known there). A view, a closure or an iterator made
+  outside the block and used in it gives its own places so;
+- what an argument could take memory out of: a buffer given by value or behind a `&mut`, a second
+  handle of an `Rc`.
+
+A place that takes `a`'s loan holds it as it would a borrow: by assignment, a move of a part, a
+pattern, a `for` item, a value written through a borrow (`*r = make()`) or one failed with. A
+value that owns memory uses the loan until it is dropped, whatever its destructor reads, so none
+of it outlives `a`, is alive where `a` is changed or moved, or leaves the function (E0308, E0305,
+E0306, E0310). What an allocator a function or closure is given allocates may leave it, as its
+result or its error, only in a type that holds a borrow, so that its caller keeps it no longer
+than the allocator: in another (a `Vec<int>`), it is E0310.
+
+Where the memory could go cannot be followed in two cases, which are errors in the block (E0317):
+a place reached through a borrow the caller lent; and state shared with a value no borrow ties to
+it, made outside the block (an `Rc` of a `Mutex`, a channel's end, a `Box<dyn FnMut()>`). The
+same state made in the block is the block's own. A handler of a trait that has `KeepsNothing`
+(**alloc.handler.2**) and an allocator itself are given none. The allocator's own parts
+(`with Alloc = &self.arena`) take no loan of it.
 
 **alloc.owned.1** The prelude's `Owned` is implemented by every type that holds no borrow
 anywhere: no `&` or `&mut`, no view, and no closure, `dyn` value or type argument that may hold
