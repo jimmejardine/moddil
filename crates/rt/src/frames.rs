@@ -24,6 +24,10 @@
 //!   from C, or above drop glue the runtime calls, are listed too.
 //! - **The call sites on WASM,** where no return address can be read: each call stores its
 //!   site at its depth in the block ([`SITES`]) before it counts itself.
+//! - **The call sites of code LLVM made** are kept in the block too, natively ([`KEPT`]):
+//!   its code generator inlines calls and lays frames out as it likes, so no return address
+//!   names a call's site, and a call stores it at its depth as WASM's does. A shim of that
+//!   code says so in the block for as long as it runs, and a trap reads the sites from there.
 //! - **A task's block goes with it** ([`save`], [`restore`]) as the other things a task keeps
 //!   of its thread's do. Natively it is the task's own memory, so the register a suspended
 //!   coroutine kept still points at it on whichever worker resumes it; WASM's one block is
@@ -38,21 +42,24 @@ use crate::unwind::Called;
 
 /// Where the block keeps the depth, a `u32`.
 pub const DEPTH: i32 = 0;
+/// Where it keeps whether the running code stores its calls' sites in it ([`SITES`]), a
+/// `u32`: not 0 while a shim of code LLVM made runs.
+pub const KEPT: i32 = 4;
 /// Where it keeps the frame pointer of the compiled frame that last called out (a word).
 pub const FRAME: i32 = 8;
 /// Where it keeps the address of the innermost shim's two words (a word; 0 for none): the link
 /// before it, then the frame pointer stored when the shim was called.
 pub const LINK: i32 = 16;
-/// Where, in a WASM module's, the sites of the calls begin: a `u32` each, outermost first.
+/// Where the sites of the calls begin, for code that stores them (a WASM module's, and
+/// LLVM's): a `u32` each, outermost first.
 pub const SITES: i32 = 24;
 
 #[repr(C)]
 struct Block {
     depth: u32,
-    _pad: u32,
+    kept: u32,
     frame: u64,
     link: u64,
-    #[cfg(target_arch = "wasm32")]
     sites: [u32; crate::MAX_DEPTH as usize],
 }
 
@@ -64,6 +71,7 @@ impl Block {
 
     fn clear(&mut self) {
         self.depth = 0;
+        self.kept = 0;
         self.frame = 0;
         self.link = 0;
     }
@@ -169,6 +177,15 @@ pub(crate) fn call_sites() -> Vec<u32> {
 /// the compiled frame that called the runtime.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn call_sites() -> Vec<u32> {
+    let kept = BLOCK.with(|b| {
+        b.borrow()
+            .as_deref()
+            .filter(|block| block.kept != 0)
+            .map(|block| block.sites[..(block.depth as usize).min(block.sites.len())].to_vec())
+    });
+    if let Some(sites) = kept {
+        return sites;
+    }
     let (frame, link) = BLOCK.with(|b| {
         b.borrow()
             .as_deref()

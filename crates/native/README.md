@@ -146,8 +146,9 @@ holds each to its ceilings; `ci.py scaling` runs the first across worker counts.
   - **A column a backend.** A backend is an entry of `BACKENDS` in `compiled.rs`: its name, how
     it makes a kernel ready, whether that compiles, and how many runs it is timed over. Its
     column, its ratio and its rows of the CSV follow from the entry. Today: `cranelift` (the
-    JIT) and `mir`, the MIR interpreter, no backend but what every backend's results must
-    equal. The LLVM backend (P43) is one more entry, and a `[llvm]` section of the ceilings.
+    JIT), `llvm` (a release build's code, [`moddil-llvm`](../llvm/README.md), where an LLVM is
+    installed; it has no ceilings yet) and `mir`, the MIR interpreter, no backend but what
+    every backend's results must equal.
   - **Every run's result is checked.** A kernel gives a checksum of all its work, and its
     `// =>` line says which: each run on each backend is compared with it, and another value
     fails the benchmark. A kernel with no such line fails too.
@@ -156,8 +157,8 @@ holds each to its ceilings; `ci.py scaling` runs the first across worker counts.
     runs' median was, which says how busy the machine was; the time to compile the kernel, in ms, the least of 5: its test
     and all it reaches lowered and its code generated, after one compile that leaves the front
     end's and the MIR's work done. Then each other backend's cost as a ratio of the first's
-    (or of `--against=NAME`'s), and the ratios' geometric mean: `llvm/cranelift` is what P43
-    reads.
+    (or of `--against=NAME`'s), and the ratios' geometric mean: `llvm/cranelift` is what a
+    release build gains.
   - **The interpreter's column** is one run a kernel, and is empty for the kernels named in
     `TOO_SLOW_INTERPRETED` (none, now); a kernel it takes more than 10 s over fails, to be
     made smaller or named there.

@@ -14,12 +14,12 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
   (read with [`moddil-project`](../project/README.md)), and their inline expectations: `// =>`
   values, `//~ E…` diagnostic codes, `//~ trap`, `//~ error`, and `#~ E…` in a manifest.
 - Runs each test on every available implementation (the MIR interpreter, native code, native code under the parallel runtime, native code built for one
-  thread, and WASM) and reports any disagreement; under the parallel runtime a `// =>` line may
+  thread, LLVM's code where an LLVM is installed, and WASM) and reports any disagreement; under the parallel runtime a `// =>` line may
   also give what its `(in parallel, …)` lists (`item.test.value.2`).
 - Holds each backend's skips to a list,
   [`conformance/2027/skips.toml`](../../conformance/2027/skips.toml) (`src/skips.rs`): a section
   a runner, named as it names itself (`[native]`, `["native, parallel"]`,
-  `["native, one thread"]`, `[wasm]`; a new backend is a new section), and in it each test the
+  `["native, one thread"]`, `[llvm]`, `[wasm]`; a new backend is a new section), and in it each test the
   runner does not compile yet, by its path from the edition's directory, with what the runner
   says of it, word for word. A backend runs every test that expects no diagnostics, and
   - a test it refuses that its section does not name fails, with the line to add;
@@ -31,7 +31,8 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
 
   So a gap in a backend is written down, and the list cannot outlive it. What is not a refusal
   is not in the list: where WASM has no host (no Node, or one that cannot run a module with
-  tasks), each area's test prints how many files that kept from running, and why.
+  tasks), or no LLVM is installed, each area's test prints how many files that kept from
+  running, and why.
 - Validates the MIR of each file's own functions, tests and closures
   ([`moddil-mir`'s validator](../mir/README.md#the-validator)), as built and as compiled for
   this machine and for WASM: a body that breaks a rule fails the file, named with the rule.

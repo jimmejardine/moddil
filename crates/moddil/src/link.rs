@@ -50,22 +50,29 @@ fn library(t: &TargetSpec) -> Result<PathBuf, String> {
     ))
 }
 
-/// Links `object` (the object file's bytes, built for `t`) with the runtime into executable
-/// `out`.
+/// Links `objects` (the object files' bytes, built for `t`: the program's first) with the
+/// runtime into executable `out`.
 pub(crate) fn link(
-    object: &[u8],
+    objects: &[Vec<u8>],
     out: &Path,
     release: bool,
     c: &[moddil_ffi::Built],
     t: &TargetSpec,
 ) -> Result<(), String> {
     let lib = library(t)?;
+    let (object, more) = objects.split_first().ok_or("no object to link")?;
     let obj = Object::beside(out, object, t)?;
     let mut cmd = if release {
         release_linker(obj.path(), &lib, out, t)?
     } else {
         linker(obj.path(), &lib, out, t)?
     };
+    let more = (more.iter())
+        .map(|bytes| Object::beside(out, bytes, t))
+        .collect::<Result<Vec<_>, _>>()?;
+    for o in &more {
+        cmd.arg(o.path());
+    }
     c_libs(&mut cmd, c, t);
     run(cmd, "the linker")?;
     if release {

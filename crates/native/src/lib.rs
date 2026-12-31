@@ -51,6 +51,7 @@ pub type Observed = (u32, TextRange, String);
 /// after the `?`.
 pub type TraceStep = (u32, TextRange, Option<String>);
 
+pub use jit::Loaded;
 pub use lower::Threads;
 pub use moddil_layout::{TargetSpec, target};
 

@@ -13,6 +13,9 @@
 ["native, one thread"]
 "simd/shuffled.moddil" = "a value of type `[u8]`"
 
+[llvm]
+"simd/shuffled.moddil" = "a value of type `[u8]`"
+
 [wasm]
 "comptime/frozen-fn" = "C code on wasm32-browser"
 "simd/shuffled.moddil" = "a value of type `[u8]`"

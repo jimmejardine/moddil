@@ -1,9 +1,51 @@
 # moddil-llvm
 
 The LLVM release backend ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends);
-[`specs/roadmap.md`](../../specs/roadmap.md): P43). It has no lowering yet. What it has is how
-its code will unwind.
+[`specs/roadmap.md`](../../specs/roadmap.md): P43): instance MIR lowered to LLVM IR, optimised
+and compiled by LLVM. `moddil build --release` uses it where an LLVM 22 is installed, and the
+conformance suite and the benchmarks run its code beside Cranelift's.
 
+- **LLVM is loaded, not linked** ([`src/ffi.rs`](src/ffi.rs)): bindings of our own to its C
+  API (no `llvm-sys`, `inkwell` or `llvm-config`), each function looked up in LLVM's shared
+  library the first time a build asks for it. So the compiler builds, and every other command
+  runs, on a machine with no LLVM. The library is the one in the directory `MODDIL_LLVM_DIR`
+  names, or where LLVM installs itself (`C:\Program Files\LLVM`, `/usr/lib/llvm-22`,
+  Homebrew's), and must be LLVM 22: another major version is refused by name.
+  `MODDIL_LLVM_DIR=none` uses none. [`src/ir.rs`](src/ir.rs) is the builder the lowering
+  writes through, and [`src/emit.rs`](src/emit.rs) the target's machine (its triple, processor
+  and features from `moddil_layout::TargetSpec`), the passes (`default<O2>`) and the object.
+- **The lowering** ([`src/lower/`](src/lower/mod.rs)) reads what Cranelift's does: the
+  instances `moddil-mir` lists, their MIR, `moddil-layout`'s layouts and how a value is
+  passed, the runtime's functions by `moddil_rt::RtFn`, and each shim by `moddil_mir::Shim`.
+  What it chooses for itself:
+  - a local with bytes is a slot of bytes, which LLVM's passes take apart; a borrow, a raw
+    pointer and a function pointer are LLVM pointers, and a `bool` is a byte;
+  - a function takes its task's block first (`swiftself`), then its parameters as
+    `moddil-layout` passes them, where a large result goes and where an error goes; it
+    returns its status with its result;
+  - a call counts itself in the task's block and stores its site there at its depth, as
+    WASM's code does: LLVM inlines calls and lays frames out as it likes, so no return
+    address names a call's site. A shim says so in the block while it runs
+    (`moddil_rt::frames::KEPT`), and a trap's sites are read from there;
+  - a call that can unwind into a frame with cleanup is an `invoke` whose landing pad
+    restores the depth the frame began with; a trap an isolated scope takes, and `Resume`,
+    are the runtime's `raise`; a shim catches whatever is thrown and returns its status;
+  - C is called as the platform's C convention says, a struct by value as
+    `moddil_layout::c_abi` passes it (its parts, a pointer to a copy, `byval`, `sret`), a
+    variadic function as LLVM's own variadic call; a callback is a wrapper C calls;
+  - `Simd` and `Mask` are lowered lane by lane, in memory: the vectors are LLVM's to make;
+  - a `const` and a `const { }` block are data frozen when compiling, as Cranelift's are.
+- **Run in this process** ([`src/load.rs`](src/load.rs)): `Compiled` and `Tests` compile
+  entry points into one object, which is loaded here (its sections copied into memory that
+  can run, its COFF or ELF relocations applied, what it names outside itself found among
+  the runtime's functions and the C libraries loaded), its frames registered, and run as
+  `moddil-native` runs Cranelift's code (`moddil_native::Loaded`): the same observed values,
+  results and traps. The conformance suite's `llvm` runner and the benchmarks' `llvm` column
+  are this.
+- **Built ahead of time** (`build_object`): two objects, the program's, which exports what
+  Cranelift's does for `moddil-rt-main` (`moddil_entry`, `moddil_drop_result`,
+  `moddil_exit_code` and the tables a trap is reported from), and the table its code is
+  unwound by, which its entry registers (`moddil_rt_register_frames`).
 - **Frames from an object** ([`src/eh.rs`](src/eh.rs)). LLVM's code leaves by `invoke` and
   `landingpad`, with a personality of ours that nothing calls: for a personality it does not
   know, LLVM writes the Itanium ABI's call-site tables, on Windows too (with the MSVC triple,
@@ -17,7 +59,7 @@ its code will unwind.
   global symbol, and one that keeps no frame pointer is refused. Read: ELF for x86-64 and
   AArch64, COFF for x86-64; not Mach-O.
 - **The fixtures** ([`tests/eh/frames.ll`](tests/eh/frames.ll)) are functions as the lowering
-  will write them. [`build.rs`](build.rs) compiles them for each machine whose objects are
+  writes them, by hand. [`build.rs`](build.rs) compiles them for each machine whose objects are
   read, with the `clang` of the LLVM in `MODDIL_LLVM_DIR` or of the default install; a machine
   without one takes another's objects from `MODDIL_LLVM_FIXTURES`, and with neither the tests
   say they are skipped. [`tests/unwind.rs`](tests/unwind.rs) reads each object, and on x86-64

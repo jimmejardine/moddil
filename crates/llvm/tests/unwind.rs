@@ -92,7 +92,7 @@ mod fixtures {
     #[test]
     fn a_trap_that_ends_the_run_runs_no_cleanup_and_is_caught() {
         let (r, notes) = thrown(ABORT);
-        assert_eq!(notes, []);
+        assert_eq!(notes, Vec::<i64>::new());
         assert_eq!(r, -(i64::from(ABORT) | 1 << 8));
     }
 

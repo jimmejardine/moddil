@@ -40,6 +40,10 @@ windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 name = "runtime"
 harness = false
 
+# For the benchmarks' LLVM column: `moddil-llvm` runs its code through this crate.
+[dev-dependencies]
+moddil-llvm.workspace = true
+
 # The compiled code's benchmarks (P118), a column a backend, run by `ci.py bench` too.
 [[bench]]
 name = "compiled"

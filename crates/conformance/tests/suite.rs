@@ -6,8 +6,8 @@
 //! over every core; `every_area_has_a_test` catches an area missing from the list.
 
 use moddil_conformance::{
-    EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel, Skips, Wasm,
-    areas, coverage, run_area,
+    EDITION, Implementation, Llvm, MirInterpreter, Native, NativeOneThread, NativeParallel, Skips,
+    Wasm, areas, coverage, run_area,
 };
 use moddil_test_support::repo;
 
@@ -19,17 +19,19 @@ fn with_runners<R>(then: impl FnOnce(&[&dyn Implementation]) -> R) -> R {
         &NativeParallel,
         &NativeOneThread,
         &Wasm::default(),
+        &Llvm,
     ])
 }
 
 fn run(area: &str) {
     let report = with_runners(|runners| run_area(&repo(), EDITION, area, runners));
     println!(
-        "{area}: {} files, {} disputed, {} run natively, {} as WASM",
+        "{area}: {} files, {} disputed, {} run natively, {} as WASM, {} by LLVM",
         report.files,
         report.disputed.len(),
         report.ran.get("native").copied().unwrap_or(0),
-        report.ran.get("wasm").copied().unwrap_or(0)
+        report.ran.get("wasm").copied().unwrap_or(0),
+        report.ran.get("llvm").copied().unwrap_or(0)
     );
     for (runner, n) in &report.skipped {
         println!("{area}: {runner} skips {n}, as skips.toml lists");

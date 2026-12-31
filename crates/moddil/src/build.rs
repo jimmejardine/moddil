@@ -113,27 +113,74 @@ pub(crate) fn wasm(checked: &Checked, path: &Path, output: Option<&Path>) -> Res
     Ok(())
 }
 
-/// `moddil build`: `main` compiled ahead of time for `target`, linked into an executable.
+/// What generates a release build's code (`moddil build --release --backend`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Backend {
+    Llvm,
+    Cranelift,
+}
+
+impl Backend {
+    /// The backend `--backend` names.
+    pub(crate) fn parse(name: &str) -> Result<Backend, String> {
+        match name {
+            "llvm" => Ok(Backend::Llvm),
+            "cranelift" => Ok(Backend::Cranelift),
+            _ => Err("a backend is `llvm` or `cranelift`".to_string()),
+        }
+    }
+}
+
+/// How an executable is built.
+pub(crate) struct How<'a> {
+    pub(crate) release: bool,
+    /// The backend asked for, if one was.
+    pub(crate) backend: Option<Backend>,
+    pub(crate) options: &'a moddil_native::Options,
+    pub(crate) target: &'a TargetSpec,
+}
+
+/// The objects of `main`, built as `how` says. A release build's code is LLVM's unless
+/// Cranelift is asked for; where no LLVM is installed, or the program reaches what LLVM's
+/// lowering does not compile yet, it is Cranelift's, and the build says so, unless LLVM
+/// was asked for by name: then that is the error.
+fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
+    let (db, program, name) = (&checked.db, checked.program, &checked.name);
+    let build = moddil_native::Build {
+        target: *how.target,
+        release: how.release,
+        threads: how.options.threads,
+        parallel: how.options.parallel,
+        workers: how.options.workers,
+    };
+    if how.release && how.backend != Some(Backend::Cranelift) {
+        match moddil_llvm::build_object(db, program, main, build) {
+            Ok(objects) => return Ok(objects),
+            Err(why) if how.backend == Some(Backend::Llvm) => {
+                return native_object(name, Err(why)).map(|o| vec![o]);
+            }
+            Err(moddil_native::Native::Unsupported(why)) => {
+                eprintln!("moddil: built by Cranelift, not LLVM: {why}");
+            }
+            Err(_) => eprintln!("moddil: built by Cranelift, not LLVM"),
+        }
+    }
+    let built = moddil_native::build_object(db, program, main, build);
+    Ok(vec![native_object(name, built)?])
+}
+
+/// `moddil build`: `main` compiled ahead of time for `how.target`, linked into an
+/// executable.
 pub(crate) fn executable(
     checked: &Checked,
     path: &Path,
     output: Option<&Path>,
-    release: bool,
-    options: &moddil_native::Options,
+    how: &How<'_>,
     c: &[moddil_ffi::Built],
-    target: &TargetSpec,
 ) -> Result<(), String> {
-    let (db, program, name) = (&checked.db, checked.program, &checked.name);
+    let (release, target) = (how.release, how.target);
     let main = checked.main_fn()?;
-    let how = moddil_native::Build {
-        target: *target,
-        release,
-        threads: options.threads,
-        parallel: options.parallel,
-        workers: options.workers,
-    };
-    let built = moddil_native::build_object(db, program, main, how);
-    let object = native_object(name, built)?;
+    let objects = objects(checked, main, how)?;
     let out = output.map_or_else(
         || {
             let stem = path
@@ -143,7 +190,7 @@ pub(crate) fn executable(
         },
         Path::to_path_buf,
     );
-    link::link(&object, &out, release, c, target)
+    link::link(&objects, &out, release, c, target)
         .map_err(|why| format!("linking {}: {why}", out.display()))
 }
 

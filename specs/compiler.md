@@ -39,7 +39,7 @@ other ([The interpreter and differential testing](#the-interpreter-and-different
   - `naga`: shader translation between WGSL, SPIR-V, MSL and HLSL ([Concurrency across GPUs and accelerators](accelerators.md)).
   - `gimli`: DWARF debug info.
   - `salsa`: query-based incremental compilation, as used by rust-analyzer ([Build times](build-times.md), compiler-as-a-service [LLMs as first-class programmers](agent-interface.md)).
-  - `inkwell` / `llvm-sys`: LLVM.
+  - LLVM, through bindings of our own to its C API, loaded when a build asks for it.
   - `lsp-server` with `lsp-types` (rust-analyzer's synchronous loop, which suits salsa),
     `ariadne`/`codespan-reporting`, `logos`: language server, diagnostics, lexing.
 - **Familiarity.** The project owner works in Rust daily (Hashiverse).
@@ -135,7 +135,9 @@ problem, which is exactly the supply-chain concern of [Package management and su
     system unwinder, so the walk is the same on a task's stack. The task's block is not in a
     register reserved for it there (LLVM reserves none on x86-64): it is a parameter every
     function passes on in a register of its own (`swiftself`: `r13`, `x20`), which is
-    callee-saved, so a pad has it back with the rest.
+    callee-saved, so a pad has it back with the rest. And a trap's call sites are not read
+    from return addresses there, since LLVM inlines calls and lays frames out as it likes:
+    each call stores its site at its depth in the task's block, as WASM's code does.
   - **On WASM** the exceptions are the exception-handling proposal's (exnref), with two tags, a
     trap's that ends the run and unwinding's, each carrying the status. The runtime's `throw`
     is translated to a `throw`, and a `try_call` to its call in a `try_table` that catches the
@@ -340,7 +342,7 @@ moddil/
 | **MIR + front end** | All Moddil-specific semantics | **Own** | This is where the language's value lies |
 | MIR interpreter | Compile-time evaluation, fast tests | **Own** | Needed anyway for [Metaprogramming](comptime.md) |
 | **Cranelift** | Debug/dev builds | Reuse | Fast compile; x86-64, AArch64, RISC-V 64, s390x |
-| **LLVM** | Release builds; iOS/Android/embedded; mature optimisation | Reuse | Pin one major version, upgraded about once a year in one change with the full suite on every runner; use via the C API / `inkwell` |
+| **LLVM** | Release builds; iOS/Android/embedded; mature optimisation | Reuse | Pin one major version, upgraded about once a year in one change with the full suite on every runner; use via its C API, by bindings of our own |
 | **WASM** | Browser, Node, WASI, components, bootstrap | **Own** emitter (`wasm-encoder`), translating the native lowering's Cranelift IR (one lowering for both), + Binaryen `wasm-opt` | WASM is simple; needs stack switching, JSPI glue, exnref, GC and Component Model earlier than LLVM provides them; binary size matters |
 | **GPU** | Kernels | Reuse | `naga` for WGSL/SPIR-V/MSL/HLSL; LLVM NVPTX/AMDGPU for CUDA/ROCm-class targets. **No MLIR export**: tensors go through `moddil/tensor`; revisited only if an NPU or vendor graph compiler target needs it |
 | **C** | Third bootstrap path, odd platforms | Own (optional) | Not decided ([Open questions](#open-questions)) |
@@ -357,6 +359,15 @@ Cranelift IR as WASM is:
   resolved, drops elaborated and intrinsics named ([`mir.md`](mir.md)), which
   Cranelift's lowering, the interpreter and LLVM's lowering all read. What is then built twice
   is the choice of instructions.
+
+**LLVM is found where the build runs, not built in.** The compiler links no LLVM: its
+bindings look each function up in LLVM's shared library the first time a release build asks
+(the directory `MODDIL_LLVM_DIR` names, or where LLVM installs itself), and take only the
+pinned major version. So the compiler builds, and checks, runs and tests programs, on a
+machine with none. `moddil build --release` is LLVM's code where there is one and it compiles
+all the program reaches, and Cranelift's otherwise, which the build says; `--backend
+cranelift` and `--backend llvm` choose, so the two can be compared, and the conformance suite
+and the benchmarks run both.
 
 **A build's target is one description** (`moddil-layout`'s `TargetSpec`): its triple, its
 processor and features (the target's baseline, or the building machine's own on request), its

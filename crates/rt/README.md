@@ -119,7 +119,9 @@ the host takes it once a run ends.
   pointer the code stored before it called the runtime, each return address looked up in the
   module's table of counted calls, and a shim's frame (whose caller is Rust or C) goes on at
   the compiled frame that called out, which the shim linked; on WASM each call stores its
-  site at its depth in the block. A frame an exception lands in writes back the depth it
+  site at its depth in the block, and so does LLVM's code natively, whose frames and inlined
+  calls no return address names: its shims say so in the block while they run (`KEPT`), and a
+  trap reads the sites from there. A frame an exception lands in writes back the depth it
   began with. The block goes with its task when another runs on the thread.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.

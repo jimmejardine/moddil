@@ -57,12 +57,21 @@ struct Backend {
 }
 
 /// The backends, in the table's order. The first is the baseline the others are compared with
-/// unless `--against` names another. The LLVM backend (P43) is an entry here, behind its
-/// feature.
+/// unless `--against` names another. LLVM's column is left out where no LLVM is installed,
+/// unless `--backends` names it.
 const BACKENDS: &[Backend] = &[
     Backend {
         name: "cranelift",
         compile: cranelift,
+        compiles: true,
+        runs: 15,
+        run_for: Duration::from_millis(400),
+        leaves_out: &[],
+    },
+    // A release build's code: LLVM's, optimised.
+    Backend {
+        name: "llvm",
+        compile: llvm,
         compiles: true,
         runs: 15,
         run_for: Duration::from_millis(400),
@@ -106,6 +115,26 @@ fn cranelift<'a>(suite: &'a Suite, b: &Benchmark) -> Result<Box<dyn Kernel + 'a>
     let threads = moddil_native::Options::default().threads;
     match moddil_native::Tests::compile(&suite.db, suite.program, &[b.test], threads) {
         Ok(tests) => Ok(Box::new(Jitted(tests))),
+        Err(why) => Err(format!("{why:?}")),
+    }
+}
+
+struct ByLlvm<'a>(moddil_llvm::Tests<'a>);
+
+impl Kernel for ByLlvm<'_> {
+    fn run(&self) -> Result<Vec<Observed>, String> {
+        let (observed, result) = self.0.run(0, moddil_native::Options::default());
+        result.map(|()| observed).map_err(|e| format!("{e:?}"))
+    }
+}
+
+/// LLVM: the kernel's test and all it reaches lowered, optimised and loaded into this
+/// process.
+fn llvm<'a>(suite: &'a Suite, b: &Benchmark) -> Result<Box<dyn Kernel + 'a>, String> {
+    let threads = moddil_native::Options::default().threads;
+    let opt = moddil_llvm::Opt::Speed;
+    match moddil_llvm::Tests::compile(&suite.db, suite.program, &[b.test], threads, opt) {
+        Ok(tests) => Ok(Box::new(ByLlvm(tests))),
         Err(why) => Err(format!("{why:?}")),
     }
 }
@@ -255,7 +284,16 @@ fn checks(suite: &Suite) {
 fn main() {
     let args = Args::read();
     let backends: Vec<&Backend> = match args.value("backends") {
-        None => BACKENDS.iter().collect(),
+        None => BACKENDS
+            .iter()
+            .filter(|b| match (b.name, moddil_llvm::available()) {
+                ("llvm", Err(why)) => {
+                    println!("no `llvm` column: {why}");
+                    false
+                }
+                _ => true,
+            })
+            .collect(),
         Some(names) => names
             .split(',')
             .map(|n| {

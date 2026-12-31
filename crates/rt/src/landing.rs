@@ -137,8 +137,8 @@ unsafe fn read(table: *const u8) -> Vec<Frame> {
     }
 }
 
-/// Registers, for as long as the process runs, the functions whose table is at `table`,
-/// unless it is already.
+/// Registers the functions whose table is at `table`, unless it is already: for as long
+/// as the process runs, or until [`unregister_frames`].
 ///
 /// # Safety
 ///
@@ -156,6 +156,20 @@ pub unsafe extern "C" fn register_frames(table: *const u8) {
     // SAFETY: as the caller promises.
     let frames = unsafe { read(table) };
     modules.push(Module { table: at, frames });
+}
+
+/// Forgets the functions whose table is at `table`, registered by [`register_frames`]:
+/// for code loaded into the process that is about to be unloaded.
+///
+/// # Safety
+///
+/// None of those functions is running, on any thread.
+pub unsafe fn unregister_frames(table: *const u8) {
+    let at = table as usize;
+    MODULES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|m| m.table != at);
 }
 
 /// The function a return address `pc` is in: a call's return address is the instruction

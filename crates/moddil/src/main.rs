@@ -168,6 +168,11 @@ enum Command {
         /// into a debug file where the platform has one.
         #[arg(long, conflicts_with = "wasm")]
         release: bool,
+        /// With `--release`, what generates the code: `llvm` or `cranelift`. By default LLVM,
+        /// where an LLVM 22 is installed and it compiles all the program reaches, and
+        /// Cranelift otherwise, saying so.
+        #[arg(long, requires = "release", value_parser = build::Backend::parse)]
+        backend: Option<build::Backend>,
         /// Build the mod's `#[export]` functions as a C library instead (`ffi.export.1`): a
         /// shared library and its header, `name.h`, in the directory `-o` names (by default,
         /// here).
@@ -401,6 +406,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             output,
             wasm,
             release,
+            backend,
             lib,
             static_lib,
             wheel,
@@ -432,8 +438,13 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 } else if wheel {
                     build::wheel(&checked, output, &c, &target)?;
                 } else {
-                    let (c, t) = (&c, &target);
-                    build::executable(&checked, &file, output, release, &options, c, t)?;
+                    let how = build::How {
+                        release,
+                        backend,
+                        options: &options,
+                        target: &target,
+                    };
+                    build::executable(&checked, &file, output, &how, &c)?;
                 }
             }
             Ok(ExitCode::SUCCESS)

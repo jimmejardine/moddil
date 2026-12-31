@@ -385,11 +385,55 @@ impl Implementation for NativeOneThread {
     }
 }
 
+/// The LLVM release backend (`specs/compiler.md`: Backends): the front end, then a file's
+/// tests compiled by LLVM into one module, optimised as a release build is, loaded and run
+/// in process. A file whose tests reach code it does not compile yet is refused
+/// ([`Attempt::Refused`]); where no LLVM is installed it has no host ([`Attempt::NoHost`]).
+pub struct Llvm;
+
+impl Implementation for Llvm {
+    fn name(&self) -> &str {
+        "llvm"
+    }
+
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
+        self.attempt(loaded, checked).outcome()
+    }
+
+    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
+        if let Err(why) = moddil_llvm::available() {
+            return Attempt::NoHost(why);
+        }
+        run_compiled(loaded, checked, moddil_native::Options::default(), true)
+    }
+
+    fn checks(&self) -> bool {
+        false
+    }
+}
+
 /// A file's tests natively, with `options`, or native code's refusal of it.
 fn run_native(
     loaded: &Loaded,
     checked: Option<Checked>,
     options: moddil_native::Options,
+) -> Attempt {
+    run_compiled(loaded, checked, options, false)
+}
+
+/// A file's tests compiled to this machine's code, by LLVM if `llvm` and else by Cranelift.
+enum Compiled<'db> {
+    Cranelift(Box<moddil_native::Tests<'db>>),
+    Llvm(moddil_llvm::Tests<'db>),
+}
+
+/// A file's tests as this machine's code, with `options`, compiled by LLVM if `llvm` and
+/// else by Cranelift; or the code generator's refusal of it.
+fn run_compiled(
+    loaded: &Loaded,
+    checked: Option<Checked>,
+    options: moddil_native::Options,
+    llvm: bool,
 ) -> Attempt {
     let (Ok(project), Some(Checked { db, program, .. })) = (loaded, checked) else {
         return Attempt::Unchecked;
@@ -410,7 +454,15 @@ fn run_native(
             panic!("loading the C code: {why}");
         }
     }
-    let tests = match moddil_native::Tests::compile(&db, program, &indices, options.threads) {
+    let compiled = if llvm {
+        let opt = moddil_llvm::Opt::Speed;
+        moddil_llvm::Tests::compile(&db, program, &indices, options.threads, opt)
+            .map(Compiled::Llvm)
+    } else {
+        moddil_native::Tests::compile(&db, program, &indices, options.threads)
+            .map(|t| Compiled::Cranelift(Box::new(t)))
+    };
+    let tests = match compiled {
         Ok(tests) => tests,
         Err(moddil_native::Native::Unsupported(why)) => return Attempt::Refused(why),
         // Compiling gives no other error.
@@ -418,7 +470,10 @@ fn run_native(
     };
     let mut outcome = Outcome::default();
     for k in 0..indices.len() {
-        let (observed, result) = tests.run(k, options);
+        let (observed, result) = match &tests {
+            Compiled::Cranelift(tests) => tests.run(k, options),
+            Compiled::Llvm(tests) => tests.run(k, options),
+        };
         outcome.observed.extend(
             observed
                 .into_iter()

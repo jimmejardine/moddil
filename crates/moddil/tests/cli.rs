@@ -1252,9 +1252,99 @@ fn a_release_build_runs_and_splits_its_line_tables() {
     }
 }
 
+/// A release build's code is LLVM's, or Cranelift's where `--backend` asks for it: either
+/// way a program that does the same, tasks, an isolated scope's trap and its cleanup
+/// included. Where no LLVM is to be used, the build is Cranelift's and says so, and one
+/// that asks for LLVM by name fails.
+#[test]
+fn a_release_build_is_llvms_or_cranelifts() {
+    runtime::ensure();
+    let path = file(
+        "backends.moddil",
+        "fn overflow(x: int) -> int { x * 9223372036854775807 }
+fn main() -> (bool, bool, int) {
+    let mut cleaned = false;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                defer { cleaned = true; }
+                yield_now();
+            });
+            s.spawn(|| overflow(2));
+            0
+        }, isolate: true)?
+    };
+    let (tx, rx) = channel::<int>(1);
+    let sum = scope(|s| {
+        s.spawn(|| { tx.send(20) ?! \"open\"; tx.send(22) ?! \"open\"; });
+        rx.recv().unwrap_or(0) + rx.recv().unwrap_or(0)
+    });
+    (r.is_err(), cleaned, sum)
+}\n",
+    );
+    let build = |name: &str, more: &[&str], llvm_dir: Option<&str>| {
+        let exe = path
+            .with_file_name(name)
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(["build", "--release"])
+            .args(more)
+            .arg(&path)
+            .arg("-o")
+            .arg(&exe);
+        if let Some(dir) = llvm_dir {
+            cmd.env("MODDIL_LLVM_DIR", dir);
+        }
+        let out = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), stderr, exe)
+    };
+    let ran = |exe: &Path| {
+        let out = Command::new(exe).output().expect("the built program runs");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let (ok, stderr, exe) = build("by-cranelift", &["--backend", "cranelift"], None);
+    if stderr.contains("the runtime library")
+        || stderr.contains("link.exe")
+        || stderr.contains("rust-lld is not in")
+    {
+        eprintln!("skipped: {stderr}");
+        return;
+    }
+    assert!(ok, "{stderr}");
+    assert!(!stderr.contains("Cranelift"), "{stderr}");
+    assert_eq!(ran(&exe), "(true, true, 42)");
+    // With no LLVM: Cranelift's, said so; and LLVM by name is refused.
+    let (ok, stderr, exe) = build("without", &[], Some("none"));
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("built by Cranelift, not LLVM"), "{stderr}");
+    assert_eq!(ran(&exe), "(true, true, 42)");
+    let (ok, stderr, _) = build("refused", &["--backend", "llvm"], Some("none"));
+    assert!(!ok && stderr.contains("MODDIL_LLVM_DIR"), "{stderr}");
+    // By LLVM, where there is one: by name, and by default, without a word.
+    let (ok, stderr, exe) = build("by-llvm", &["--backend", "llvm"], None);
+    if !ok && stderr.contains("no LLVM") {
+        eprintln!("skipped: {stderr}");
+        return;
+    }
+    assert!(ok, "{stderr}");
+    assert_eq!(ran(&exe), "(true, true, 42)");
+    let (ok, stderr, exe) = build("by-default", &[], None);
+    assert!(ok && stderr.is_empty(), "{stderr}");
+    assert_eq!(ran(&exe), "(true, true, 42)");
+    // A backend is a release build's to choose.
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--backend", "llvm"])
+        .arg(&path)
+        .output()
+        .expect("moddil runs");
+    assert!(!out.status.success());
+}
+
 /// A debugger stopped where a release build records a trap shows the statement that failed,
 /// in a function with checks of one class at several lines: `gdb`'s frame for the function
-/// that trapped (on Linux, where `gdb` is installed: a build's line tables are DWARF).
+/// that trapped (on Linux, where `gdb` is installed: a build's line tables are DWARF). By
+/// Cranelift's code: LLVM's has no line tables yet.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_debugger_shows_the_line_of_the_statement_that_trapped() {
@@ -1277,7 +1367,7 @@ fn main() -> ExitCode {
     );
     let exe = path.with_extension("debugged");
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .args(["build", "--release"])
+        .args(["build", "--release", "--backend", "cranelift"])
         .arg(&path)
         .arg("-o")
         .arg(&exe)

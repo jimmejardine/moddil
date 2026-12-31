@@ -4,6 +4,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
 use crate::lower::{Compiled, Site};
@@ -100,14 +101,60 @@ impl Compiled<'_> {
         options: crate::Options,
     ) -> (Vec<Observed>, Result<String, Native>, Option<u8>) {
         let entry = &self.entries[k];
-        let ptr = self.module.get_finalized_function(entry.entry) as usize;
-        let drop_ptr = self.module.get_finalized_function(entry.drop_result) as usize;
-        let (sites, items, ret) = (&self.sites, self.items, &entry.ret);
-        let dyn_types = &self.dyn_types;
-        let errors = &entry.errors;
-        let host = crate::host::HostData {
+        Loaded {
+            entry: self.module.get_finalized_function(entry.entry) as usize,
+            drop_result: self.module.get_finalized_function(entry.drop_result) as usize,
+            ret: &entry.ret,
+            errors: &entry.errors,
             sites: &self.sites,
+            items: self.items,
+            dyn_types: &self.dyn_types,
             files: &self.files,
+        }
+        .run(os, options)
+    }
+}
+
+/// An entry point of compiled code loaded in this process, whichever code generator made
+/// it, with what a run of it is reported from.
+pub struct Loaded<'a> {
+    /// Its trampoline's address, a `fn(out: *mut u8, err: *mut u8) -> i8` in the platform's
+    /// C convention.
+    pub entry: usize,
+    /// The address of what drops its result, a `fn(out: *mut u8) -> i8`.
+    pub drop_result: usize,
+    /// Its result's type.
+    pub ret: &'a Ty,
+    /// The types of the errors it can fail with.
+    pub errors: &'a [Ty],
+    /// The code's sites, by their numbers.
+    pub sites: &'a [Site],
+    /// The program's items.
+    pub items: &'a moddil_sema::ItemTree,
+    /// The types its vtables are of, by their numbers.
+    pub dyn_types: &'a [Ty],
+    /// The program's files: each one's path and text.
+    pub files: &'a [(String, String)],
+}
+
+impl Loaded<'_> {
+    /// Runs the entry point, as [`Compiled::run`] says.
+    ///
+    /// # Panics
+    ///
+    /// If the thread it runs on cannot be made, or the code panics.
+    pub fn run(
+        &self,
+        os: Option<Vec<String>>,
+        options: crate::Options,
+    ) -> (Vec<Observed>, Result<String, Native>, Option<u8>) {
+        let (ptr, drop_ptr) = (self.entry, self.drop_result);
+        let (sites, items, ret) = (self.sites, self.items, self.ret);
+        let dyn_types = self.dyn_types;
+        let errors = self.errors;
+        let host = crate::host::HostData {
+            sites: self.sites,
+            files: self.files,
         };
         let host = &host;
         let (status, text, observed, (record, shown_suppressed), leaked, parts, exit) =
@@ -230,14 +277,14 @@ impl Compiled<'_> {
                     *file,
                     *range,
                     t,
-                    crate::backend::trace_steps(&self.sites, &record.trace),
+                    crate::backend::trace_steps(self.sites, &record.trace),
                     shown_suppressed,
                 )),
                 _ => Err(Native::Unsupported("an error without a site".to_string())),
             },
             _ => match record.trap {
                 // A failed `assert`'s parts, if it is reported where it is (not in its caller).
-                Some(t) => Err(match crate::backend::reported(&self.sites, &t) {
+                Some(t) => Err(match crate::backend::reported(self.sites, &t) {
                     Native::Trap(class, file, range, _, _)
                         if t.reported_at(|_| false) == t.site && !t.tracked =>
                     {

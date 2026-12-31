@@ -98,42 +98,45 @@ The LLVM backend lowers from MIR, not from the Cranelift IR
 in `crates/mir` (an instance's body, its calls, drops, glue and data, the list of what to
 compile and its shims), so that LLVM's lowering selects instructions and no more:
 
-**P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR; on one pinned LLVM major version, upgraded about
-once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
-- `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
-  LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
+**P43. The LLVM release backend, what is left** (`crates/llvm`, `crates/moddil`; XL as a
+whole, each part M or L). Release builds are LLVM's where one is installed, lowered from
+instance MIR, on one pinned LLVM major version, upgraded about once a year in one change
+([`compiler.md`: Backends](compiler.md#backends)); every conformance test runs on its code.
+Left:
+- An LLVM where the work is checked: CI's runners install none, so there its conformance
+  runner, its tests and the CLI's are skipped (they say so); a pinned LLVM an OS that CI
+  installs and caches, and one a `moddil` release ships with or fetches.
 - A release profile in place of `--release`'s flag: optimisation levels, unused code dropped
-  by the linker on ELF and Mach-O too, stripping; `--lib` and `--wheel` in release; a linker
-  that ships with `moddil` (a release link asks `rustc` for its `rust-lld`); the runtime
-  library built optimised whatever the compiler's own profile.
-- What a runtime function is (never returns, cold, pure, a result nothing aliases) beside its
-  signature in `runtime_fns!`, and `memmove`, `fmod` and `i128` as LLVM's own.
+  by the linker on ELF and Mach-O too, stripping; `--lib` and `--wheel` in release, by LLVM
+  (the wrapper of an `#[export]` is written, a library's object and its frames' registration
+  are not); a linker that ships with `moddil` (a release link asks `rustc` for its
+  `rust-lld`); the runtime library built optimised whatever the compiler's own profile.
+- What the optimiser is not told yet: what a borrow cannot alias, that it is not null, what
+  a function only reads; what a runtime function is (never returns, cold, pure, a result
+  nothing aliases) beside its signature in `runtime_fns!`; and `memmove`, `fmod` and `i128`
+  division as LLVM's own. A `Simd` as LLVM's vector types, where its lanes are slots today
+  (P63).
 - The symbols a program and the runtime share, named in one place, with a version `main`
   checks (`MODDIL_RT_LIB` can name a stale runtime).
 - Instances lowered on several threads: nothing in the compiler is parallel, and LLVM's time
-  will be most of a release build's.
-- A conformance runner, and P108's differential half before it.
-- Debug info with variables: the MIR says each (`Body::variables`, in its scopes), and
-  LLVM's builder is given them; Cranelift's objects have lines only.
-- How its code unwinds is built for x86-64, on fixtures written by hand (`crates/llvm`,
-  `crates/rt/src/landing.rs`). Left for the lowering:
-  - the table of frames made of each object it writes and registered as a program starts;
-    a function with a frame is named by its symbol, so internal functions are made global
-    (hidden) before code is generated, and function sections wait for that;
-  - the task's block as a `swiftself` parameter (`r13`, `x20`), which shims set, since no
-    register can be reserved for it on x86-64; the depth a frame began with stored at each
-    landing pad, and the frame pointer stored before a runtime or C call, as Cranelift's
-    code does;
-  - the walks that read a frame pointer's two words (a trap's call sites in
-    `rt/src/unwind.rs`, `whereabouts.rs`) going by the table instead: under Windows LLVM's
-    frame pointer is not at the caller's saved one; and a trap's sites for a call LLVM
-    inlined, which has no return address, from its inlining records;
+  is most of a release build's (about five times Cranelift's on the benchmarks' kernels).
+- Debug info: LLVM's code has no line tables, so a debugger shows no lines in a default
+  release build (`--backend cranelift` has them, P112); and variables, which the MIR says
+  (`Body::variables`, in its scopes) and LLVM's builder is to be given.
+- Ceilings for the benchmarks' `llvm` column (`crates/native/benches/compiled/budgets.toml`),
+  so `ci.py bench` holds its costs as it holds Cranelift's.
+- How its code unwinds, what is left:
+  - function sections: every function is a global (hidden) symbol the table of frames names,
+    which keeps each alive through the link;
+  - a call stores its site in the task's block, as WASM's does: from LLVM's inlining
+    records and the frames' table instead, a call would cost a store less;
   - `throw` and `raise` behind one entry (one takes its caller's frame pointer, the other
     keeps the registers itself);
   - AArch64: `raise` and the landing in the runtime are not written (the reading of an ELF
     object's frames is, and tested on bytes); Mach-O objects, whose unwind information is
-    compact and whose relocations are pairs, and COFF for AArch64 are not read.
+    compact and whose relocations are pairs, and COFF for AArch64 are not read: a release
+    build there is Cranelift's. Code loaded into the compiler's own process (the
+    conformance runner, the benchmarks) is x86-64's, from COFF and ELF objects.
 
 **P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; L)
 - `async` functions as `asyncio` awaitables, on Moddil's executor.
@@ -227,8 +230,8 @@ each)
 - Vector integer `/` and `%` (neither x64 nor WASM divides integer lanes: through `f64`
   lanes, exact for 32-bit integers), a checked `*` of 64-bit lanes, and lanes past the last
   whole 128 bits, all lane by lane today.
-- AVX2 and AVX-512 through P43's LLVM backend: Cranelift's x64 backend has no 256- or 512-bit
-  registers. Without contracting `*` and `+` into FMA, so results stay the same bits.
+- AVX2 and AVX-512 through P43's LLVM backend, whose lowering gives LLVM a `Simd`'s lanes one
+  by one today: Cranelift's x64 backend has no 256- or 512-bit registers. Without contracting `*` and `+` into FMA, so results stay the same bits.
 - `#[multiversion]` for binaries built ahead of time; relaxed SIMD under `nondet`; `Simd` in
   GPU kernels; `#[vectorise]`.
 
@@ -319,7 +322,7 @@ and gets a test. Run when asked, not on every CI run.
 
 **P108. A program fuzzer** (`crates/fuzz`, new; L), in Csmith and YARPGen's style
 ([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)):
-- Generated valid programs run on the MIR interpreter, native code and WASM (and LLVM, P43),
+- Generated valid programs run on the MIR interpreter, native code, LLVM's code and WASM,
   which must give the same results; a trap the MIR interpreter's checker reports is a bug.
 - Metamorphic rewrites, for the front end every runner shares: a call inlined, names changed,
   expressions wrapped in blocks, an `if` negated with its branches swapped, independent `let`s

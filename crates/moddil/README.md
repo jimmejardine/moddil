@@ -23,7 +23,8 @@ moddil test file.moddil            # run the file's `test` items natively, check
 moddil run --interp file.moddil    # the same on the MIR interpreter (and `test --interp`)
 moddil run --topology local dir    # its components as topology.toml's `local` says
 moddil build file.moddil [-o out]  # an executable: `main`'s exit code, 70 on a trap
-moddil build --release file.moddil # linked with lld (or mold), with line tables
+moddil build --release file.moddil # optimised by LLVM; linked with lld (or mold)
+moddil build --release --backend cranelift file.moddil  # Cranelift's code, with line tables
 moddil build --target native file  # for this machine's own processor, not its target's baseline
 moddil build --wasm file.moddil    # name.mjs, name.wasm, moddil-rt.wasm, name.html
 moddil build --lib dir             # a mod's `#[export]` functions: a shared library and name.h
@@ -61,10 +62,15 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   description ([`moddil_layout::TargetSpec`](../layout/src/target.rs)) that the lowering, the C
   compiler ([`moddil-ffi`](../ffi/src/build.rs)) and [`link.rs`](src/link.rs) read: its triple,
   linker and file names are the description's, not `moddil`'s own build's.
-- **`build --release`** links with the Rust toolchain's `rust-lld`, found in the sysroot and
-  under the host `rustc --print sysroot --print host-tuple` names (or with `mold`, where it is
-  installed). It writes DWARF line tables, split into `name.debug` on Linux (`name` is the
-  executable's whole file name); on Windows there are none yet.
+- **`build --release`** is LLVM's code ([`moddil-llvm`](../llvm/README.md)), where an LLVM 22
+  is installed (in the directory `MODDIL_LLVM_DIR` names, or where LLVM installs itself) and
+  its lowering compiles all the program reaches; otherwise Cranelift's, and the build says
+  which and why. `--backend cranelift` builds Cranelift's whatever is installed, and
+  `--backend llvm` fails where LLVM's cannot be built, so the two can be compared. It links
+  with the Rust toolchain's `rust-lld`, found in the sysroot and under the host `rustc --print
+  sysroot --print host-tuple` names (or with `mold`, where it is installed). Cranelift's code
+  has DWARF line tables, split into `name.debug` on Linux (`name` is the executable's whole
+  file name); LLVM's has none yet, and on Windows there are none.
 - **`build --wasm`** writes the files that run the program in a browser or in Node
   ([`moddil-wasm`](../wasm/README.md)): `node name.mjs`, or serve the directory over HTTP and
   open `name.html`. The tests run the page in headless Chrome, found as `MODDIL_CHROME`, on the
