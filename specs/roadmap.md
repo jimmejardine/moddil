@@ -664,14 +664,21 @@ a function that takes a raw pointer is `unsafe` (the mods' calls are in `unsafe`
 already, or get one), or those functions are marked so one by one.
 
 **P150. A body of a thousand locals takes the square of their number to compile**
-(`crates/mir`, `crates/native`; M). One function of 1000 `let`s of an `int` each is checked
-in 4 s (250 of them in a quarter of a second), and of 1000 `let`s of a `Vec` each in 5 s, then
-made native code in 17 s more (WASM, from the same Cranelift IR, in less: so some of it is
-Cranelift's own work on a body of a thousand landing pads, and some what is lowered for them).
-A body of as many calls and no locals takes under a second. Left: find what looks at every
-local for each local (in the checks of a body, then in the lowering of what each call's
-failure drops), and `conformance/2027/ownership/drop-many.moddil` at a thousand locals in
-place of three hundred, which is what its time allows now.
+(`crates/mir`, `crates/native`; M). One function of 1000 `let`s of a `Vec` each is checked in
+2 s and of 1000 `let`s of an `int` each, with a borrow of each pushed to one `Vec`, in 2.3 s
+(a debug compiler), then made native code in 12 to 16 s more. Left:
+- The native code: all of that time is Cranelift's on the one function of 12 000 blocks, two
+  thirds of it its register allocator (`regalloc_algorithm=single_pass` takes a third of the
+  time) and a sixth its verifier, which is on in a release compiler too. To find: what the
+  lowering keeps live across every call that it could make again where it is used (each
+  local's address), and whether the verifier is for a debug compiler alone.
+- The ownership check of a call given a place that holds a thousand borrows
+  (`all.push(&v)`): what the place holds is gathered and each borrow of it asked again
+  whether it may enter the place, for each call (`Checker::permitted`, `lend`: half of the
+  check's time).
+- `moddil test` of a file checks the program twice, as two programs.
+- `conformance/2027/ownership/drop-many.moddil` at a thousand locals in place of three
+  hundred, once its time allows.
 
 **P151. A warm compiler and a local cache of checked mods, what is left** (`crates/sema`,
 `crates/mir`, `crates/interp`, `crates/moddil`; each L; layers 1 and 2 of

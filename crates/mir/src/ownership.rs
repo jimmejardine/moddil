@@ -25,7 +25,7 @@
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
 
 use moddil_sema::{Lang, Seen};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use moddil_sema::{
     Code, Container, Db, Diagnostic, Item, ItemTree, Owner, Program, Severity, Src, Ty,
@@ -358,8 +358,16 @@ struct Checker<'a> {
     loans: Vec<Loan>,
     /// The loan created at each `Rvalue::Ref`.
     loan_at: std::collections::HashMap<Point, usize>,
+    /// The loans of each local: those of a place in it or reached through it.
+    loans_on: std::collections::HashMap<Local, Vec<usize>>,
+    /// What [`ItemTree::may_borrow_of`] said of two types, which is asked of each borrow a
+    /// call is given and each place it could put it.
+    borrows_of: std::cell::RefCell<std::collections::HashMap<(Ty, Ty), bool>>,
     /// Locals live on exit from each point.
     live_out: Vec<Vec<HashSet<Local>>>,
+    /// The locals named on some path from each block's entry before being defined again: a
+    /// drop names its local, whatever it reads.
+    mentioned: Vec<Locals>,
     diagnostics: Vec<Diagnostic>,
     reported: HashSet<(Code, u32, u32)>,
     /// Whether the signature the body's callers see declares a result that holds a borrow.
@@ -407,15 +415,118 @@ struct Checker<'a> {
     alloc_loans: HashSet<usize>,
 }
 
-/// The loans each local may hold.
-/// Who holds each loan: by local, and, last, the loans kept in a view the caller lent, which live
-/// until the body ends.
-type Holders = Vec<BTreeSet<usize>>;
+/// The loans each local may hold: who holds each loan, by local, and ([`Holders::KEPT`]) the
+/// loans kept in a view the caller lent, which live until the body ends. Only the locals that
+/// hold one are kept: a body of a thousand locals has a state at each of its blocks, and most
+/// of its locals hold none.
+#[derive(Clone, Default)]
+struct Holders {
+    /// Each set is shared with the states it was carried to until one of them changes it: a
+    /// local that holds a thousand loans holds them at each block after.
+    held: BTreeMap<usize, std::rc::Rc<BTreeSet<usize>>>,
+}
+
+impl Holders {
+    /// Where the loans kept in a view the caller lent are held.
+    const KEPT: usize = usize::MAX;
+
+    /// What `other` holds too; whether that is more.
+    fn join(&mut self, other: &Holders) -> bool {
+        let mut changed = false;
+        for (&at, more) in &other.held {
+            if more.is_empty() {
+                continue;
+            }
+            match self.held.get_mut(&at) {
+                None => {
+                    self.held.insert(at, more.clone());
+                }
+                Some(mine) if std::rc::Rc::ptr_eq(mine, more) || more.is_subset(mine) => continue,
+                Some(mine) => std::rc::Rc::make_mut(mine).extend(more.iter().copied()),
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Each loan held is kept only where `keep` says so.
+    fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        self.held.retain(|_, held| {
+            if held.iter().any(|&l| !keep(l)) {
+                std::rc::Rc::make_mut(held).retain(|&l| keep(l));
+            }
+            !held.is_empty()
+        });
+    }
+
+    fn clear(&mut self, at: usize) {
+        self.held.remove(&at);
+    }
+
+    /// What goes on to a block where the locals `mentioned` are still named: what they hold,
+    /// what is kept, and what the locals those loans borrow hold, which is read through them.
+    /// What a local named nowhere later holds is read by nothing.
+    fn carried(&self, mentioned: &Locals, loans: &[Loan]) -> Holders {
+        let mut out = Holders::default();
+        let mut reached: Vec<usize> = Vec::new();
+        for (&at, held) in &self.held {
+            if at == Self::KEPT || mentioned.has(Local(at as u32)) {
+                out.held.insert(at, held.clone());
+                reached.extend(held.iter());
+            }
+        }
+        let mut looked = Locals::default();
+        while let Some(li) = reached.pop() {
+            let local = loans[li].place.local;
+            let at = local.index();
+            if looked.has(local) {
+                continue;
+            }
+            looked.insert(local);
+            if !out.held.contains_key(&at)
+                && let Some(held) = self.held.get(&at)
+            {
+                out.held.insert(at, held.clone());
+                reached.extend(held.iter());
+            }
+        }
+        out
+    }
+
+    /// The loans held where `live` says a local is, and those kept.
+    fn of<'h>(
+        &'h self,
+        live: impl Fn(Local) -> bool + 'h,
+    ) -> impl Iterator<Item = &'h BTreeSet<usize>> {
+        (self.held.iter())
+            .filter(move |&(&at, _)| at == Self::KEPT || live(Local(at as u32)))
+            .map(|(_, held)| &**held)
+    }
+}
+
+impl std::ops::Index<usize> for Holders {
+    type Output = BTreeSet<usize>;
+
+    fn index(&self, at: usize) -> &BTreeSet<usize> {
+        static NONE: BTreeSet<usize> = BTreeSet::new();
+        self.held.get(&at).map_or(&NONE, |held| held)
+    }
+}
+
+impl std::ops::IndexMut<usize> for Holders {
+    fn index_mut(&mut self, at: usize) -> &mut BTreeSet<usize> {
+        std::rc::Rc::make_mut(self.held.entry(at).or_default())
+    }
+}
 
 /// The places that may have been moved out of, or have no value yet.
 #[derive(Clone, Default)]
 struct Moved {
-    places: BTreeSet<PlaceKey>,
+    /// The locals that may have been moved out of whole, a bit each: most of what is moved is
+    /// a whole local, and a body of a thousand has this state at each of its blocks.
+    whole: Vec<u64>,
+    /// The parts of locals that may have been.
+    parts: BTreeSet<PlaceKey>,
     /// The locals declared without a value (`let x;`) that may have been given one.
     given: BTreeSet<u32>,
 }
@@ -423,22 +534,68 @@ struct Moved {
 impl Moved {
     /// On entry: the locals declared without a value have none yet (`stmt.let.uninit.1`).
     fn entry(body: &Body) -> Moved {
-        Moved {
-            places: body
-                .late
-                .iter()
-                .map(|&(l, _)| PlaceKey::of(&Place::local(l)))
-                .collect(),
-            given: BTreeSet::new(),
+        let mut m = Moved {
+            whole: vec![0; body.locals.len().div_ceil(64)],
+            ..Moved::default()
+        };
+        for &(l, _) in &body.late {
+            m.insert(PlaceKey::of(&Place::local(l)));
+        }
+        m
+    }
+
+    fn insert(&mut self, key: PlaceKey) {
+        if key.path.is_empty() {
+            let at = key.local as usize / 64;
+            if self.whole.len() <= at {
+                self.whole.resize(at + 1, 0);
+            }
+            self.whole[at] |= 1 << (key.local % 64);
+        } else {
+            self.parts.insert(key);
+        }
+    }
+
+    /// The places of `local` that may have been moved, the whole of it first.
+    fn on(&self, local: u32) -> impl Iterator<Item = PlaceKey> + '_ {
+        let whole = PlaceKey {
+            local,
+            path: Vec::new(),
+        };
+        let all = (self.whole.get(local as usize / 64)).is_some_and(|w| w >> (local % 64) & 1 == 1);
+        let parts = (self.parts.range(whole.clone()..))
+            .take_while(move |k| k.local == local)
+            .cloned();
+        all.then_some(whole).into_iter().chain(parts)
+    }
+
+    /// `key` has a value again: it and its parts are not moved.
+    fn assigned(&mut self, key: &PlaceKey) {
+        if key.path.is_empty()
+            && let Some(w) = self.whole.get_mut(key.local as usize / 64)
+        {
+            *w &= !(1 << (key.local % 64));
+        }
+        let gone: Vec<PlaceKey> = self.on(key.local).filter(|k| key.contains(k)).collect();
+        for k in gone {
+            self.parts.remove(&k);
         }
     }
 
     /// Adds what `other` may have moved or given; whether that changed anything.
     fn join(&mut self, other: &Moved) -> bool {
-        let before = (self.places.len(), self.given.len());
-        self.places.extend(other.places.iter().cloned());
+        let before = (self.parts.len(), self.given.len());
+        self.parts.extend(other.parts.iter().cloned());
         self.given.extend(other.given.iter().copied());
-        before != (self.places.len(), self.given.len())
+        let mut changed = before != (self.parts.len(), self.given.len());
+        if self.whole.len() < other.whole.len() {
+            self.whole.resize(other.whole.len(), 0);
+        }
+        for (mine, more) in self.whole.iter_mut().zip(&other.whole) {
+            changed |= *more & !*mine != 0;
+            *mine |= *more;
+        }
+        changed
     }
 }
 
@@ -512,7 +669,7 @@ fn held_on(block: &crate::BasicBlock, succ: crate::BlockId, m: &Moved) -> Moved 
     };
     let k = PlaceKey::of(p);
     let mut out = m.clone();
-    out.places.retain(|x| !k.contains(x));
+    out.assigned(&k);
     out
 }
 
@@ -608,12 +765,21 @@ impl<'a> Checker<'a> {
             }
         }
         let mut loan_at = std::collections::HashMap::new();
+        // The locals a `Statement::Read` reads: few, and only one of them is a guard's borrow.
+        let read: HashSet<Local> = (body.blocks.iter())
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match s {
+                Statement::Read(p) => Some(p.local),
+                _ => None,
+            })
+            .collect();
         for (b, block) in body.blocks.iter().enumerate() {
             for (s, stmt) in block.statements.iter().enumerate() {
                 if let Statement::Assign(dest, Rvalue::Ref(m, place)) = stmt {
                     loan_at.insert((b, s), loans.len());
                     let guard = body.locals[dest.local.index()].name.is_none()
                         && !*m
+                        && read.contains(&dest.local)
                         && is_guard_borrow(body, dest.local);
                     loans.push(Loan {
                         place: place.clone(),
@@ -635,6 +801,11 @@ impl<'a> Checker<'a> {
             .map(|(i, _)| Local(i as u32))
             .collect();
         let live_out = liveness(body, &quiet);
+        let mut loans_on: std::collections::HashMap<Local, Vec<usize>> = Default::default();
+        for (i, l) in loans.iter().enumerate() {
+            loans_on.entry(l.place.local).or_default().push(i);
+        }
+        let mentioned = live_at_entry(body, &HashSet::new());
         Checker {
             body,
             items,
@@ -647,7 +818,10 @@ impl<'a> Checker<'a> {
             callees: std::collections::HashMap::new(),
             loans,
             loan_at,
+            loans_on,
+            borrows_of: Default::default(),
             live_out,
+            mentioned,
             diagnostics: Vec::new(),
             reported: HashSet::new(),
             declares_borrow: false,
@@ -774,11 +948,10 @@ impl<'a> Checker<'a> {
         if n == 0 {
             return;
         }
-        let locals = self.body.locals.len();
         // Forward analyses to a fixed point: loan holders and moved places at each block entry.
         let mut holders_in: Vec<Option<Holders>> = vec![None; n];
         let mut moved_in: Vec<Option<Moved>> = vec![None; n];
-        let mut entry = vec![BTreeSet::new(); locals + 1];
+        let mut entry = Holders::default();
         for (i, l) in self.loans.iter().enumerate() {
             if l.param.is_some() {
                 entry[l.place.local.index()].insert(i);
@@ -800,18 +973,14 @@ impl<'a> Checker<'a> {
             for succ in block.terminator.successors() {
                 let i = succ.index();
                 let m = held_on(block, succ, &m);
+                let h = h.carried(&self.mentioned[i], &self.loans);
                 let changed = match (&mut holders_in[i], &mut moved_in[i]) {
                     (Some(hi), Some(mi)) => {
-                        let mut changed = false;
-                        for (a, b) in hi.iter_mut().zip(&h) {
-                            let before = a.len();
-                            a.extend(b.iter().copied());
-                            changed |= a.len() != before;
-                        }
+                        let changed = hi.join(&h);
                         changed | mi.join(&m)
                     }
                     (hi, mi) => {
-                        *hi = Some(h.clone());
+                        *hi = Some(h);
                         *mi = Some(m);
                         true
                     }
@@ -834,13 +1003,21 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The loans live after point `at`: those held by a local used later.
-    fn live_loans(&self, at: Point, h: &Holders) -> BTreeSet<usize> {
+    /// The loans of `local`'s places the body made that are live after point `at`: those held
+    /// by a local used later.
+    fn live_loans(&self, at: Point, h: &Holders, local: Local) -> Vec<usize> {
+        // Most locals are borrowed nowhere: nothing is looked at for one.
+        if !self.loans_on.contains_key(&local) {
+            return Vec::new();
+        }
         let live = &self.live_out[at.0][at.1];
-        live.iter()
-            .flat_map(|l| h[l.index()].iter().copied())
-            .chain(h.last().into_iter().flatten().copied())
-            .collect()
+        let on: BTreeSet<usize> = h
+            .of(|l| live.contains(&l))
+            .flatten()
+            .copied()
+            .filter(|&li| self.loans[li].param.is_none() && self.loans[li].place.local == local)
+            .collect();
+        on.into_iter().collect()
     }
 
     /// Checks one access of `place` against the moved places and the live loans.
@@ -856,10 +1033,10 @@ impl<'a> Checker<'a> {
         // Use after move: anything touching a place that may have been moved out of.
         let key = PlaceKey::of(&direct(place));
         if kind != Access::Write || !place.projection.is_empty() {
-            let moved_part = m.places.iter().find(|mv| {
+            let moved_part = m.on(key.local).find(|mv| {
                 if kind == Access::Write {
                     // Assigning a part of a moved value is an error; assigning all of it is not.
-                    mv.contains(&key) && *mv != &key
+                    mv.contains(&key) && *mv != key
                 } else {
                     mv.overlaps(&key)
                 }
@@ -930,7 +1107,7 @@ impl<'a> Checker<'a> {
         }
         // Conflicts with live loans.
         let full = PlaceKey::of(place);
-        for li in self.live_loans(at, h) {
+        for li in self.live_loans(at, h, place.local) {
             if Some(li) == except {
                 continue;
             }
@@ -1001,7 +1178,7 @@ impl<'a> Checker<'a> {
                     self.move_out_of_drop(span, p);
                 }
                 if !p.is_indirect() {
-                    m.places.insert(PlaceKey::of(p));
+                    m.insert(PlaceKey::of(p));
                 }
             }
             Operand::Const(_) => {}
@@ -1546,7 +1723,13 @@ impl<'a> Checker<'a> {
                     if loan.param.is_none()
                         && fits.as_ref().is_some_and(|holder| {
                             let of = self.body.place_ty(self.items, &loan.place);
-                            !self.items.may_borrow_of(holder, &of)
+                            let key = (holder.clone(), of);
+                            let known = self.borrows_of.borrow().get(&key).copied();
+                            !known.unwrap_or_else(|| {
+                                let may = self.items.may_borrow_of(&key.0, &key.1);
+                                self.borrows_of.borrow_mut().insert(key, may);
+                                may
+                            })
                         })
                     {
                         return false;
@@ -1699,11 +1882,11 @@ impl<'a> Checker<'a> {
             }
             // What it keeps lives as long as the caller's view: until the end.
             // A borrow of a local put there is reported above, once.
-            if let Some(kept) = h.last_mut() {
-                kept.extend(given.into_iter().filter(|&g| {
+            h[Holders::KEPT].extend(
+                (given.into_iter()).filter(|&g| {
                     self.loans[g].param.is_some() || self.loans[g].place.is_indirect()
-                }));
-            }
+                }),
+            );
         }
     }
 
@@ -1745,10 +1928,12 @@ impl<'a> Checker<'a> {
         if !dest.is_indirect() {
             let key = PlaceKey::of(dest);
             // The borrows made through what `dest` held end: they no longer depend on it.
-            for held in h.iter_mut() {
-                held.retain(|&li| !PlaceKey::of(&self.loans[li].place).through(&key));
+            let through = |li: usize| PlaceKey::of(&self.loans[li].place).through(&key);
+            let on = self.loans_on.get(&dest.local);
+            if on.is_some_and(|on| on.iter().any(|&li| through(li))) {
+                h.retain(|li| !through(li));
             }
-            m.places.retain(|mv| !key.contains(mv));
+            m.assigned(&key);
             if dest.projection.is_empty() && self.body.late.iter().any(|&(l, _)| l == dest.local) {
                 m.given.insert(dest.local.0);
             }
@@ -1844,11 +2029,9 @@ impl<'a> Checker<'a> {
                             // A `&mut` borrow made here before, still used: this one
                             // conflicts with it as any other would (`view.borrow.7`).
                             let whole = dest.projection.is_empty().then_some(dest.local);
+                            let live = &self.live_out[at.0][at.1];
                             let again = *mutable
-                                && (self.live_out[at.0][at.1].iter())
-                                    .filter(|&&l| Some(l) != whole)
-                                    .map(|l| &h[l.index()])
-                                    .chain(h.last())
+                                && h.of(|l| Some(l) != whole && live.contains(&l))
                                     .any(|held| held.contains(&loan));
                             let except = (!again).then_some(loan);
                             self.access((at, span), p, Access::Borrow(*mutable), h, m, except);
@@ -1924,8 +2107,8 @@ impl<'a> Checker<'a> {
                 if check {
                     self.storage_dead(at, *l, h);
                 }
-                h[l.index()].clear();
-                m.places.retain(|mv| mv.local != l.0);
+                h.clear(l.index());
+                m.assigned(&PlaceKey::of(&Place::local(*l)));
                 m.given.remove(&l.0);
             }
         }
@@ -1995,7 +2178,7 @@ impl<'a> Checker<'a> {
 
     /// A local leaving scope while a live loan still borrows it (E0308).
     fn storage_dead(&mut self, at: Point, l: Local, h: &Holders) {
-        for li in self.live_loans(at, h) {
+        for li in self.live_loans(at, h, l) {
             let loan = &self.loans[li];
             if loan.param.is_none() && loan.place.local == l && !loan.place.is_indirect() {
                 let what = self.name(&Place::local(l));
@@ -2025,7 +2208,7 @@ impl<'a> Checker<'a> {
                 // Like a move, but a value already moved out of is simply not dropped.
                 if check {
                     let full = PlaceKey::of(place);
-                    for li in self.live_loans(at, h) {
+                    for li in self.live_loans(at, h, place.local) {
                         let loan = &self.loans[li];
                         if loan.param.is_some() || !PlaceKey::of(&loan.place).overlaps(&full) {
                             continue;
@@ -2094,7 +2277,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !place.is_indirect() {
-                    m.places.insert(PlaceKey::of(place));
+                    m.insert(PlaceKey::of(place));
                 }
             }
             Terminator::Call {
@@ -2314,7 +2497,7 @@ impl<'a> Checker<'a> {
                     && p.projection.is_empty()
                     && p.local != dest.local
                 {
-                    h[p.local.index()].clear();
+                    h.clear(p.local.index());
                 }
             }
         }
@@ -2936,53 +3119,130 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
     (uses, def)
 }
 
+/// The locals live on entry to each block: used on some path from there before being defined
+/// again. The drop of a local in `quiet` is no use of it.
+/// What a statement or a terminator uses and defines, the drop of a local in `quiet` being no
+/// use of it.
+fn uses_defs_but(
+    quiet: &HashSet<Local>,
+    stmt: Option<&Statement>,
+    term: Option<&Terminator>,
+) -> (Vec<Local>, Option<Local>) {
+    let (mut uses, def) = uses_defs(stmt, term);
+    if let Some(Terminator::Drop { place, .. }) = term
+        && place.projection.is_empty()
+        && quiet.contains(&place.local)
+    {
+        uses.clear();
+    }
+    (uses, def)
+}
+
+fn live_at_entry(body: &Body, quiet: &HashSet<Local>) -> Vec<Locals> {
+    let n = body.blocks.len();
+    let succs: Vec<Vec<crate::BlockId>> = (body.blocks.iter())
+        .map(|b| b.terminator.successors())
+        .collect();
+    // The blocks, each after those it goes on at where no loop stands in the way: what is
+    // live comes back from a body's end, and a body's blocks are a long line, so a pass in
+    // this order is the only one a body with no loop needs.
+    let mut order = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    for root in 0..n {
+        if std::mem::replace(&mut seen[root], true) {
+            continue;
+        }
+        let mut stack = vec![(root, 0)];
+        while let Some((b, k)) = stack.pop() {
+            match succs[b].get(k) {
+                Some(s) => {
+                    stack.push((b, k + 1));
+                    if !std::mem::replace(&mut seen[s.index()], true) {
+                        stack.push((s.index(), 0));
+                    }
+                }
+                None => order.push(b),
+            }
+        }
+    }
+    let mut live_in = vec![Locals::default(); n];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in &order {
+            let block = &body.blocks[b];
+            let mut live = Locals::default();
+            for s in &succs[b] {
+                live.join(&live_in[s.index()]);
+            }
+            let term = uses_defs_but(quiet, None, Some(&block.terminator));
+            let steps =
+                (block.statements.iter().rev()).map(|s| uses_defs_but(quiet, Some(s), None));
+            for (uses, def) in [term].into_iter().chain(steps) {
+                if let Some(d) = def {
+                    live.remove(d);
+                }
+                uses.into_iter().for_each(|l| live.insert(l));
+            }
+            changed |= live_in[b].join(&live);
+        }
+    }
+    live_in
+}
+
+/// A set of locals, a bit each.
+#[derive(Clone, Default)]
+struct Locals(Vec<u64>);
+
+impl Locals {
+    fn has(&self, l: Local) -> bool {
+        (self.0.get(l.index() / 64)).is_some_and(|w| w >> (l.index() % 64) & 1 == 1)
+    }
+
+    fn insert(&mut self, l: Local) {
+        if self.0.len() <= l.index() / 64 {
+            self.0.resize(l.index() / 64 + 1, 0);
+        }
+        self.0[l.index() / 64] |= 1 << (l.index() % 64);
+    }
+
+    fn remove(&mut self, l: Local) {
+        if let Some(w) = self.0.get_mut(l.index() / 64) {
+            *w &= !(1 << (l.index() % 64));
+        }
+    }
+
+    /// Those of `other` too; whether that is more.
+    fn join(&mut self, other: &Locals) -> bool {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        let mut more = false;
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+            more |= *theirs & !*mine != 0;
+            *mine |= *theirs;
+        }
+        more
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Local> + '_ {
+        (self.0.iter().enumerate()).flat_map(|(i, &w)| {
+            (0..64)
+                .filter(move |k| w >> k & 1 == 1)
+                .map(move |k| Local((i * 64 + k) as u32))
+        })
+    }
+}
+
 /// For each point, the locals live on exit from it (used later on some path before being
 /// defined again).
 ///
 /// The drop of a local in `quiet` is no use of it: it reads none of the borrows the local
 /// holds, so they need not last until then (`view.borrow.9`).
 fn liveness(body: &Body, quiet: &HashSet<Local>) -> Vec<Vec<HashSet<Local>>> {
-    let uses_defs = |stmt: Option<&Statement>, term: Option<&Terminator>| {
-        let (mut uses, def) = uses_defs(stmt, term);
-        if let Some(Terminator::Drop { place, .. }) = term
-            && place.projection.is_empty()
-            && quiet.contains(&place.local)
-        {
-            uses.clear();
-        }
-        (uses, def)
-    };
+    let live_in = live_at_entry(body, quiet);
+    let uses_defs = |stmt, term| uses_defs_but(quiet, stmt, term);
     let n = body.blocks.len();
-    let mut live_in: Vec<HashSet<Local>> = vec![HashSet::new(); n];
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for b in (0..n).rev() {
-            let block = &body.blocks[b];
-            let mut live: HashSet<Local> = block
-                .terminator
-                .successors()
-                .iter()
-                .flat_map(|s| live_in[s.index()].iter().copied())
-                .collect();
-            let (uses, def) = uses_defs(None, Some(&block.terminator));
-            if let Some(d) = def {
-                live.remove(&d);
-            }
-            live.extend(uses);
-            for s in block.statements.iter().rev() {
-                let (uses, def) = uses_defs(Some(s), None);
-                if let Some(d) = def {
-                    live.remove(&d);
-                }
-                live.extend(uses);
-            }
-            if live != live_in[b] {
-                live_in[b] = live;
-                changed = true;
-            }
-        }
-    }
     let mut out = Vec::with_capacity(n);
     for block in body.blocks.iter().take(n) {
         let mut points = vec![HashSet::new(); block.statements.len() + 1];
@@ -2990,7 +3250,7 @@ fn liveness(body: &Body, quiet: &HashSet<Local>) -> Vec<Vec<HashSet<Local>>> {
             .terminator
             .successors()
             .iter()
-            .flat_map(|s| live_in[s.index()].iter().copied())
+            .flat_map(|s| live_in[s.index()].iter())
             .collect();
         points[block.statements.len()] = live.clone();
         let (uses, def) = uses_defs(None, Some(&block.terminator));
