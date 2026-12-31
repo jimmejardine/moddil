@@ -177,6 +177,7 @@ impl Cfg {
             name,
             span,
             scope,
+            alloc: self.alloc_in.last().copied(),
         });
         Local(self.body.locals.len() as u32 - 1)
     }
@@ -238,7 +239,7 @@ impl Cfg {
             (Rvalue::Ref(m, p), Some(&from)) => Some(Statement::AllocTaint {
                 place: p.clone(),
                 from,
-                borrow: Some(*m),
+                how: crate::Taint::Borrow(*m),
             }),
             _ => None,
         };
@@ -264,7 +265,7 @@ impl Cfg {
             self.push(Statement::AllocTaint {
                 place: place.clone(),
                 from,
-                borrow: None,
+                how: crate::Taint::Result,
             });
         }
     }
@@ -279,10 +280,20 @@ impl Cfg {
     /// Ends the current block with `t` and continues in `next`.
     pub(super) fn terminate_into(&mut self, t: Terminator, next: BlockId) {
         let block = &mut self.body.blocks[self.current.index()];
+        // Code a `with Alloc` block runs, a call or a destructor, has the block's allocator
+        // in scope (`alloc.view.1`): the block it goes on in says so first.
+        let ran = matches!(t, Terminator::Call { .. } | Terminator::Drop { .. });
         block.terminator = t;
         block.terminator_span = self.span;
         block.terminator_node = self.node;
         self.current = next;
+        if let (true, Some(&from)) = (ran, self.alloc_in.last()) {
+            self.push(Statement::AllocTaint {
+                place: Place::local(from),
+                from,
+                how: crate::Taint::Ran,
+            });
+        }
     }
 
     /// Continues in a new block if `cond` holds, and goes to `fail` if not.

@@ -414,6 +414,9 @@ pub struct LocalDecl {
     pub span: TextRange,
     /// The scope it is declared in ([`Body::scopes`]).
     pub scope: ScopeId,
+    /// The allocator of the innermost `with Alloc` block it is declared in, if it is in one
+    /// (`alloc.view.1`): it has no value from outside the block but one moved into it.
+    pub alloc: Option<Local>,
 }
 
 impl LocalDecl {
@@ -426,6 +429,7 @@ impl LocalDecl {
             name: None,
             span: TextRange::default(),
             scope: ScopeId::BODY,
+            alloc: None,
         }
     }
 }
@@ -844,18 +848,28 @@ pub enum Statement {
         value: Operand,
     },
     /// In a `with Alloc` block (`alloc.view.1`): `place` may now hold what the allocator `from`
-    /// (the block's `&dyn Alloc`) allocated. For a call's result or error (`borrow` is `None`),
-    /// the value at `place`; for a borrow of `place` (`Some(mutable)`), what the borrowed place
-    /// may be given through it. The borrow checker keeps such a place inside the allocator's
-    /// life, as if it borrowed the allocator; it runs nothing.
+    /// (the block's `&dyn Alloc`) allocated, as `how` says. The borrow checker keeps such a
+    /// place inside the allocator's life, as if it borrowed the allocator; it runs nothing.
     AllocTaint {
         /// What may hold the allocator's memory.
         place: Place,
         /// The block's allocator.
         from: Local,
-        /// For a borrow of `place`: whether it is `&mut`.
-        borrow: Option<bool>,
+        /// Which place, and why.
+        how: Taint,
     },
+}
+
+/// What a [`Statement::AllocTaint`] says may hold an allocator's memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Taint {
+    /// The value at the place: a call's result or error.
+    Result,
+    /// What the place, borrowed here (`&mut` if `true`), may be given through the borrow.
+    Borrow(bool),
+    /// Nothing yet: the first statement after a call or a drop made in the block, which
+    /// ran code with the allocator in scope. The place is the allocator.
+    Ran,
 }
 
 /// A step of an error's trace (`err.trace.1`).

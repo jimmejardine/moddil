@@ -843,6 +843,7 @@ impl Pass<'_> {
                     name: None,
                     span: of.span,
                     scope: of.scope,
+                    alloc: of.alloc,
                 };
                 body.locals.push(flag);
                 body.flags.push((*l, self.places[id].clone()));

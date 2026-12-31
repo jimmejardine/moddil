@@ -368,6 +368,9 @@ struct Checker<'a> {
     /// The locals named on some path from each block's entry before being defined again: a
     /// drop names its local, whatever it reads.
     mentioned: Vec<Locals>,
+    /// In a body with a `with Alloc` block: the same, where the drop of a local that owns
+    /// memory uses it (`alloc.view.1`).
+    frees_out: Option<Vec<Vec<HashSet<Local>>>>,
     diagnostics: Vec<Diagnostic>,
     reported: HashSet<(Code, u32, u32)>,
     /// Whether the signature the body's callers see declares a result that holds a borrow.
@@ -413,6 +416,12 @@ struct Checker<'a> {
     /// The loans of the allocators of `with Alloc` blocks, which what they allocate holds
     /// (`alloc.view.1`).
     alloc_loans: HashSet<usize>,
+    /// Those of them that are borrows of an allocator itself, not of what one is reached
+    /// through (`&self.arena` holds the borrow `self` is too).
+    alloc_own: HashSet<usize>,
+    /// The locals that may hold a value from outside the `with Alloc` block they are
+    /// declared in, or are declared in none (`alloc.view.1`): `None` until a block asks.
+    foreign: Option<HashSet<Local>>,
 }
 
 /// The loans each local may hold: who holds each loan, by local, and ([`Holders::KEPT`]) the
@@ -806,6 +815,16 @@ impl<'a> Checker<'a> {
             loans_on.entry(l.place.local).or_default().push(i);
         }
         let mentioned = live_at_entry(body, &HashSet::new());
+        // What an allocator gave is given back where the value that holds it is dropped
+        // (`alloc.view.1`): a use of the allocator, whatever the drop reads.
+        let lends = (body.blocks.iter().flat_map(|b| &b.statements))
+            .any(|st| matches!(st, Statement::AllocTaint { .. }));
+        let frees_out = lends.then(|| {
+            let quiet = (quiet.iter().copied())
+                .filter(|l| !items.owns_heap(&body.locals[l.index()].ty))
+                .collect();
+            liveness(body, &quiet)
+        });
         Checker {
             body,
             items,
@@ -822,6 +841,7 @@ impl<'a> Checker<'a> {
             borrows_of: Default::default(),
             live_out,
             mentioned,
+            frees_out,
             diagnostics: Vec::new(),
             reported: HashSet::new(),
             declares_borrow: false,
@@ -836,6 +856,8 @@ impl<'a> Checker<'a> {
             destructor: false,
             static_result: false,
             alloc_loans: HashSet::new(),
+            alloc_own: HashSet::new(),
+            foreign: None,
             apart: body
                 .blocks
                 .iter()
@@ -1125,7 +1147,13 @@ impl<'a> Checker<'a> {
         }
         // Conflicts with live loans.
         let full = PlaceKey::of(place);
-        for li in self.live_loans(at, h, place.local) {
+        let mut live = self.live_loans(at, h, place.local);
+        for li in self.alloc_held(at, h, place.local) {
+            if !live.contains(&li) {
+                live.push(li);
+            }
+        }
+        for li in live {
             if Some(li) == except {
                 continue;
             }
@@ -1210,15 +1238,283 @@ impl<'a> Checker<'a> {
             return BTreeSet::new();
         };
         let ty = self.body.place_ty(self.items, p);
+        // What an allocator gave goes where the value does, whatever its type shows
+        // (`alloc.view.1`), unless the type can hold no memory.
+        let heap = !self.alloc_loans.is_empty() && self.items.may_own_heap(&ty);
+        let lent = |cx: &Self, l: usize| heap && cx.alloc_loans.contains(&l);
         let mut held = if p.projection.is_empty() {
             h[p.local.index()].clone()
         } else if !self.items.is_view(&ty) && !self.items.may_be_view_but(&ty, self.owned) {
-            return BTreeSet::new();
+            if !heap {
+                return BTreeSet::new();
+            }
+            let mut held = self.held_in(p, h);
+            held.retain(|&l| lent(self, l));
+            return held;
         } else {
             self.held_in(p, h)
         };
-        held.retain(|&l| self.may_carry(&ty, l));
+        held.retain(|&l| lent(self, l) || self.may_carry(&ty, l));
         held
+    }
+
+    /// The loans a value in `local` holds or reaches: its own, and those of each place one
+    /// of them borrows, and so on.
+    fn reach(&self, local: Local, h: &Holders) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let mut todo = vec![local];
+        let mut seen = Vec::new();
+        while let Some(l) = todo.pop() {
+            if seen.contains(&l) {
+                continue;
+            }
+            seen.push(l);
+            for &li in &h[l.index()] {
+                if out.insert(li) && self.loans[li].param.is_none() {
+                    todo.push(self.loans[li].place.local);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `local` may hold a value from outside the `with Alloc` block it is declared
+    /// in, or is declared in none: a parameter, a local of the code around the block, or
+    /// one such a local's value is moved or borrowed into. What a call in the block gives
+    /// is not from outside.
+    fn foreign(&mut self, local: Local) -> bool {
+        if self.foreign.is_none() {
+            let body = self.body;
+            let mut foreign: HashSet<Local> = (0..body.locals.len())
+                .map(|i| Local(i as u32))
+                .filter(|l| body.locals[l.index()].alloc.is_none())
+                .collect();
+            let from = |r: &Rvalue| -> Vec<Local> {
+                let of = |o: &Operand| match o {
+                    Operand::Copy(p) | Operand::Move(p) => Some(p.local),
+                    Operand::Const(_) => None,
+                };
+                match r {
+                    Rvalue::Use(o) | Rvalue::Unsize(o, _) | Rvalue::Widen(o, _) => {
+                        of(o).into_iter().collect()
+                    }
+                    Rvalue::Repeat(o, _) => of(o).into_iter().collect(),
+                    Rvalue::Aggregate(_, ops) => ops.iter().filter_map(of).collect(),
+                    Rvalue::Ref(_, p) => vec![p.local],
+                    _ => Vec::new(),
+                }
+            };
+            loop {
+                let mut changed = false;
+                for st in body.blocks.iter().flat_map(|b| &b.statements) {
+                    if let Statement::Assign(dest, r) = st
+                        && !foreign.contains(&dest.local)
+                        && from(r).iter().any(|l| {
+                            foreign.contains(l)
+                                || body.locals[l.index()].alloc != body.locals[dest.local.index()].alloc
+                        })
+                    {
+                        changed |= foreign.insert(dest.local);
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            self.foreign = Some(foreign);
+        }
+        self.foreign.as_ref().is_some_and(|f| f.contains(&local))
+    }
+
+    /// The loans of the allocator in `from`, a `with Alloc` block's (`alloc.view.1`): what
+    /// the block allocates holds them.
+    fn allocator(&mut self, from: Local, h: &Holders) -> BTreeSet<usize> {
+        let lent = h[from.index()].clone();
+        self.alloc_loans.extend(lent.iter().copied());
+        // A borrow made here of the allocator, if there is one: the others are of what it
+        // is reached through.
+        let made = lent.iter().any(|&l| self.loans[l].param.is_none());
+        self.alloc_own.extend(
+            (lent.iter().copied()).filter(|&l| !made || self.loans[l].param.is_none()),
+        );
+        lent
+    }
+
+    /// The loans of the allocators whose memory code that is given `given`, and goes on in
+    /// block `target`, may come to hold or put where it can write (`alloc.view.1`): a call
+    /// with its arguments, or a destructor with the value dropped. In a `with Alloc` block
+    /// that is the block's allocator; anywhere, the allocators of the memory the values
+    /// given hold where the code can take it out. Each place the code can write through
+    /// what it is given takes those loans, as if it borrowed the allocators; a place the
+    /// caller lent cannot (E0317); and neither can what shares state with a value no borrow
+    /// ties to it, unless it was made in the block, with all that shares its state.
+    fn alloc_run(
+        &mut self,
+        span: TextRange,
+        target: crate::BlockId,
+        given: &[&Place],
+        h: &mut Holders,
+        check: bool,
+    ) -> BTreeSet<usize> {
+        let inside = match self.body.blocks[target.index()].statements.first() {
+            Some(Statement::AllocTaint {
+                from,
+                how: crate::Taint::Ran,
+                ..
+            }) => Some(*from),
+            _ => None,
+        };
+        let mut lent: BTreeSet<usize> = inside.map(|f| self.allocator(f, h)).unwrap_or_default();
+        if lent.is_empty() && self.alloc_loans.is_empty() {
+            return lent;
+        }
+        let tys: Vec<Ty> = (given.iter())
+            .map(|p| self.body.place_ty(self.items, p))
+            .collect();
+        let reach: Vec<BTreeSet<usize>> = given.iter().map(|p| self.reach(p.local, h)).collect();
+        for (ty, r) in tys.iter().zip(&reach) {
+            if self.items.gives_heap(ty) {
+                lent.extend(r.iter().copied().filter(|l| self.alloc_loans.contains(l)));
+            }
+        }
+        if lent.is_empty() {
+            return lent;
+        }
+        self.alloc_loans.extend(lent.iter().copied());
+        let keeps_nothing = |t: &Ty| match (t, self.items.lang(Lang::KeepsNothing)) {
+            (Ty::Dyn(tr, _), Some(k)) => {
+                self.items.supertraits_of(tr.trait_).contains(&k)
+                    || self.items.lang(Lang::Alloc) == Some(tr.trait_)
+            }
+            _ => false,
+        };
+        for ((p, ty), r) in given.iter().zip(&tys).zip(&reach) {
+            // A borrow of the allocator itself, or of a part of it, is given no memory of
+            // its own: each loan it holds is the allocator's, or of what the allocator is
+            // reached through.
+            let own = |cx: &Self, li: usize| {
+                cx.alloc_own.contains(&li)
+                    || (cx.loans[li].param.is_none()
+                        && cx.alloc_own.iter().any(|&o| {
+                            cx.loans[o].param.is_none()
+                                && PlaceKey::of(&cx.loans[o].place)
+                                    .contains(&PlaceKey::of(&cx.loans[li].place))
+                        }))
+            };
+            let held = &h[p.local.index()];
+            let itself = matches!(ty, Ty::Ref(..))
+                && p.projection.is_empty()
+                && held.iter().any(|&li| own(self, li))
+                && held.iter().all(|&li| {
+                    own(self, li)
+                        || (self.loans[li].param.is_some() && self.alloc_loans.contains(&li))
+                });
+            if itself {
+                continue;
+            }
+            // What shares state no borrow shows.
+            if check && let Some(shared) = self.items.shares_untracked(ty, &keeps_nothing) {
+                let born = !self.foreign(p.local)
+                    && r.iter().all(|&li| {
+                        self.alloc_loans.contains(&li)
+                            || (self.loans[li].param.is_none()
+                                && !self.foreign.as_ref().is_some_and(|f| {
+                                    f.contains(&self.loans[li].place.local)
+                                }))
+                    });
+                if !born {
+                    let what = self.name(&direct(p));
+                    let shared = self.items.named(&shared);
+                    self.report(Diagnostic::error(
+                        Code::E0317,
+                        span,
+                        format!(
+                            "this could give what {what} shares with another value (`{shared}`) \
+                             memory from the allocator a `with Alloc` installs, which nothing \
+                             would keep inside the allocator's life: make the value in the \
+                             block, or use it outside the block"
+                        ),
+                    ));
+                }
+            }
+            if !self.items.writes_through(ty) {
+                continue;
+            }
+            self.alloc_into(span, p, r, &lent, h, check);
+        }
+        lent
+    }
+
+    /// The places the loans `reach` borrow, which what is at `through` gives a way to write
+    /// to, take the allocators' loans `lent` (`alloc.view.1`): a place of the body's as if it
+    /// borrowed the allocators; a place the caller lent cannot (E0317).
+    fn alloc_into(
+        &mut self,
+        span: TextRange,
+        through: &Place,
+        reach: &BTreeSet<usize>,
+        lent: &BTreeSet<usize>,
+        h: &mut Holders,
+        check: bool,
+    ) {
+        for &li in reach {
+            if self.alloc_own.contains(&li) {
+                continue;
+            }
+            let loan = &self.loans[li];
+            if loan.param.is_some() {
+                if check {
+                    let what = self.name(&direct(through));
+                    self.report(Diagnostic::error(
+                        Code::E0317,
+                        span,
+                        format!(
+                            "this could give {what}, which the caller lent, memory from the \
+                             allocator a `with Alloc` around it installs, which may not \
+                             outlive the block: change it outside the block, or make the \
+                             value in the block and return it"
+                        ),
+                    ));
+                }
+                continue;
+            }
+            let of = self.body.place_ty(self.items, &loan.place);
+            if !loan.mutable && !self.items.shared_writes(&of) {
+                continue;
+            }
+            let t = loan.place.local;
+            if !self.items.may_own_heap(&self.body.locals[t.index()].ty) {
+                continue;
+            }
+            let own: Vec<usize> = (lent.iter().copied())
+                .filter(|&g| self.loans[g].place.local != t)
+                .collect();
+            h[t.index()].extend(own);
+        }
+    }
+
+    /// The loans of the allocators whose memory a local holds and will give back when it is
+    /// dropped (`alloc.view.1`): they are in use until then, whether or not the local is
+    /// read again.
+    fn alloc_held(&self, at: Point, h: &Holders, local: Local) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let Some(live) = &self.frees_out else {
+            return out;
+        };
+        if self.alloc_loans.is_empty() || !self.loans_on.contains_key(&local) {
+            return out;
+        }
+        for l in &live[at.0][at.1] {
+            let held = &h[l.index()];
+            if !held.is_empty() && self.items.owns_heap(&self.body.locals[l.index()].ty) {
+                out.extend((held.iter().copied()).filter(|&li| {
+                    self.alloc_loans.contains(&li)
+                        && self.loans[li].param.is_none()
+                        && self.loans[li].place.local == local
+                }));
+            }
+        }
+        out
     }
 
     /// Whether a value of type `ty` may hold loan `l` (`view.borrow.4`). One that holds a
@@ -1955,6 +2251,15 @@ impl<'a> Checker<'a> {
         if dest.is_indirect() && !flowing.is_empty() {
             let through = h[dest.local.index()].clone();
             self.lend(span, &through, &flowing, (true, false), h, check);
+            // What an allocator gave, written there, whatever the place's type shows
+            // (`alloc.view.1`).
+            let lent: BTreeSet<usize> = (flowing.iter().copied())
+                .filter(|l| self.alloc_loans.contains(l))
+                .collect();
+            if !lent.is_empty() {
+                let reach = self.reach(dest.local, h);
+                self.alloc_into(span, dest, &reach, &lent, h, check);
+            }
         }
         if dest.projection.is_empty() {
             h[dest.local.index()] = flowing;
@@ -2106,6 +2411,13 @@ impl<'a> Checker<'a> {
                                 || self.items.may_be_view_but(&ty, self.owned)
                             {
                                 flowing.extend(self.held_in(p, h));
+                            } else if !self.alloc_loans.is_empty() {
+                                // A borrow of what an allocator gave is one of the
+                                // allocator (`alloc.view.1`).
+                                flowing.extend(
+                                    (self.held_in(p, h).into_iter())
+                                        .filter(|l| self.alloc_loans.contains(l)),
+                                );
                             }
                         }
                     }
@@ -2121,11 +2433,14 @@ impl<'a> Checker<'a> {
                 self.operand(at, span, cond, h, m, check);
             }
             Statement::Observe { value, .. } => self.operand(at, span, value, h, m, check),
-            Statement::AllocTaint {
-                place,
-                from,
-                borrow,
-            } => self.alloc_taint(span, place, *from, *borrow, h, check),
+            Statement::AllocTaint { how, .. } if *how == crate::Taint::Ran => {}
+            Statement::AllocTaint { place, from, how } => {
+                let borrow = match how {
+                    crate::Taint::Borrow(m) => Some(*m),
+                    _ => None,
+                };
+                self.alloc_taint(span, place, *from, borrow, h, check);
+            }
             Statement::Read(p) => {
                 if check {
                     self.access((at, span), p, Access::Read, h, m, None);
@@ -2163,7 +2478,7 @@ impl<'a> Checker<'a> {
         h: &mut Holders,
         check: bool,
     ) {
-        let given = h[from.index()].clone();
+        let given = self.allocator(from, h);
         if given.is_empty() {
             return;
         }
@@ -2175,7 +2490,14 @@ impl<'a> Checker<'a> {
         if !taints {
             return;
         }
-        self.alloc_loans.extend(given.iter().copied());
+        // The allocator itself, or a part of it, is given no memory of its own.
+        let key = PlaceKey::of(place);
+        let itself = self.alloc_own.iter().any(|&o| {
+            self.loans[o].param.is_none() && PlaceKey::of(&self.loans[o].place).contains(&key)
+        });
+        if itself {
+            return;
+        }
         // What it is reached through: the locals a borrow it goes through borrows.
         let mut targets = Vec::new();
         if place.is_indirect() {
@@ -2214,7 +2536,13 @@ impl<'a> Checker<'a> {
 
     /// A local leaving scope while a live loan still borrows it (E0308).
     fn storage_dead(&mut self, at: Point, l: Local, h: &Holders) {
-        for li in self.live_loans(at, h, l) {
+        let mut live = self.live_loans(at, h, l);
+        for li in self.alloc_held(at, h, l) {
+            if !live.contains(&li) {
+                live.push(li);
+            }
+        }
+        for li in live {
             let loan = &self.loans[li];
             if loan.param.is_none() && loan.place.local == l && !loan.place.is_indirect() {
                 let what = self.name(&Place::local(l));
@@ -2240,11 +2568,19 @@ impl<'a> Checker<'a> {
         let span = block.terminator_span;
         match &block.terminator {
             Terminator::SwitchBool { cond, .. } => self.operand(at, span, cond, h, m, check),
-            Terminator::Drop { place, .. } => {
+            Terminator::Drop { place, target, .. } => {
+                // Its destructor is code given the value (`alloc.view.1`).
+                self.alloc_run(span, *target, &[place], h, check);
                 // Like a move, but a value already moved out of is simply not dropped.
                 if check {
                     let full = PlaceKey::of(place);
-                    for li in self.live_loans(at, h, place.local) {
+                    let mut live = self.live_loans(at, h, place.local);
+                    for li in self.alloc_held(at, h, place.local) {
+                        if !live.contains(&li) {
+                            live.push(li);
+                        }
+                    }
+                    for li in live {
                         let loan = &self.loans[li];
                         if loan.param.is_some() || !PlaceKey::of(&loan.place).overlaps(&full) {
                             continue;
@@ -2419,7 +2755,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let [mut flowing, failing] = out;
+                let [mut flowing, mut failing] = out;
                 // A task borrows its scope, as the scope's handle holds it: it does not leave
                 // the scope (`task.scope.2`).
                 if self.is_spawn(callee.func())
@@ -2431,9 +2767,28 @@ impl<'a> Checker<'a> {
                 if check && self.is_text_between(callee.func()) {
                     self.positions_of(span, &after);
                 }
-                let Terminator::Call { args, .. } = &block.terminator else {
+                let Terminator::Call { args, target, .. } = &block.terminator else {
                     return;
                 };
+                // What an allocator gave the call, or what it was given, its result and its
+                // error may hold (`alloc.view.1`).
+                let given: Vec<&Place> = (args.iter())
+                    .filter_map(|a| match a {
+                        Operand::Copy(p) | Operand::Move(p) => Some(p),
+                        Operand::Const(_) => None,
+                    })
+                    .collect();
+                let lent = self.alloc_run(span, *target, &given, h, check);
+                if !lent.is_empty() {
+                    if (self.items).may_own_heap(&self.body.place_ty(self.items, dest)) {
+                        flowing.extend(lent.iter().copied());
+                    }
+                    if let Some((e, _)) = on_error
+                        && (self.items).may_own_heap(&self.body.place_ty(self.items, e))
+                    {
+                        failing.extend(lent.iter().copied());
+                    }
+                }
                 for a in args {
                     self.operand(at, span, a, h, m, check);
                 }
@@ -2470,9 +2825,16 @@ impl<'a> Checker<'a> {
             }
             // What it fails with holds only what the signature permits (`view.borrow.3`).
             Terminator::Fail(e) => {
-                if check && self.fails {
-                    let leaving = self.flows(e, h);
-                    self.leaves(span, &leaving, Leaves::Error);
+                if check {
+                    let mut leaving = self.flows(e, h);
+                    // An error that holds no borrow holds only what an allocator gave
+                    // (`alloc.view.1`).
+                    if !self.fails {
+                        leaving.retain(|l| self.alloc_loans.contains(l));
+                    }
+                    if !leaving.is_empty() {
+                        self.leaves(span, &leaving, Leaves::Error);
+                    }
                 }
                 self.operand(at, span, e, h, m, check);
             }
@@ -2757,17 +3119,24 @@ impl<'a> Checker<'a> {
         let mut through = Vec::new();
         for &li in leaving {
             let loan = &self.loans[li];
-            if how == Leaves::Result
-                && !ret_view
-                && loan.param.is_some()
-                && self.alloc_loans.contains(&li)
-            {
+            let shows = match how {
+                Leaves::Result => ret_view,
+                Leaves::Error => self.items.is_view(&self.body.fails),
+                Leaves::Escape => true,
+            };
+            if !shows && loan.param.is_some() && self.alloc_loans.contains(&li) {
+                let does = match how {
+                    Leaves::Error => "fails with",
+                    _ => "returns",
+                };
                 found.push(Diagnostic::error(
                     Code::E0310,
                     span,
-                    "this returns memory an allocator it was given allocated, in a type that \
-                     holds no borrow, so its caller could not keep it from outliving the \
-                     allocator: allocate it where it is used",
+                    format!(
+                        "this {does} memory an allocator it was given allocated, in a type \
+                         that holds no borrow, so its caller could not keep it from outliving \
+                         the allocator: allocate it where it is used"
+                    ),
                 ));
                 continue;
             }

@@ -152,8 +152,8 @@ impl fmt::Display for Statement {
             Statement::AllocTaint {
                 place,
                 from,
-                borrow,
-            } => write!(f, "alloc_taint({place:?}, {from:?}, {borrow:?});"),
+                how,
+            } => write!(f, "alloc_taint({place:?}, {from:?}, {how:?});"),
         }
     }
 }
