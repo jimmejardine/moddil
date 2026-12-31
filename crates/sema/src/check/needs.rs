@@ -249,20 +249,30 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
         };
     }
     let items = crate::typed_item_tree(db, program);
+    // The functions of the mods the program is collected on are the first of its own, and
+    // their effects are settled: they call nothing of the mod on top.
+    let beneath = crate::collect::layer(db, program).map(|under| &settled(db, under).fx);
+    let settled_before = beneath.map_or(0, |fx| fx.fns.len().min(items.fns.len()));
     let mut fx = Effects {
         fns: items
             .fns
             .iter()
-            .map(|f| FnEffects {
-                needs: canonical(f.effects.iter().map(|e| e.ty.clone()).collect()),
-                fails: with_closure_fails(items, f),
-                control: f.control,
+            .enumerate()
+            .map(|(i, f)| match beneath {
+                Some(fx) if i < settled_before => fx.fns[i].clone(),
+                _ => FnEffects {
+                    needs: canonical(f.effects.iter().map(|e| e.ty.clone()).collect()),
+                    fails: with_closure_fails(items, f),
+                    control: f.control,
+                },
             })
             .collect(),
-        diagnostics: Vec::new(),
+        diagnostics: beneath.map_or_else(Vec::new, |fx| fx.diagnostics.clone()),
     };
     let count = items.fns.len();
-    let open: Vec<u32> = (0..count as u32).filter(|&i| inferred(items, i)).collect();
+    let open: Vec<u32> = (settled_before as u32..count as u32)
+        .filter(|&i| inferred(items, i))
+        .collect();
     let mut checked: HashMap<u32, Checked> = HashMap::new();
     // How often each function's effects have grown, and the functions whose check read them.
     let mut grown = vec![0u32; count];

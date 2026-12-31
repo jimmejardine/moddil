@@ -160,6 +160,11 @@ deploys with compiler-checked compatibility between versions
   diagnostics), under the key of all its mods: the unit that is cheap to make and to find
   again, and what a test's child process and a second run of a command start from. The
   dependencies kept as a layer of their own, for a program that changed, come after.
+- A program is two layers, the mods its own depends on and that mod on top, as every
+  program is on the prelude: the items of the first are the start of each list of the
+  program's, so they keep their indices whatever the mod on top holds, and what is kept of
+  them (collected, settled) serves every state of that mod. One layer and not one a mod: it
+  is the mod being built that changes between two commands.
 - A build's objects are kept under the program whole before any smaller unit: a second
   build of a program is the common case a cache answers with one row, and a function's code
   or a mod's object needs keys the whole program's does not (what was inlined into it, the

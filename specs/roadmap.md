@@ -679,24 +679,32 @@ failure drops), and `conformance/2027/ownership/drop-many.moddil` at a thousand 
 place of three hundred, which is what its time allows now.
 
 **P151. A warm compiler and a local cache of checked mods, what is left** (`crates/sema`,
-`crates/syntax`, `crates/interp`, `crates/moddil`; each L; layers 1 and 2 of
+`crates/mir`, `crates/interp`, `crates/moddil`; each L; layers 1 and 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). A mod checked before is not
-checked again, a program checked before as it is now is not collected again either (its
-items, effects and diagnostics are kept whole: `moddil_sema::Kept`), and `moddil check` asks
-a daemon that was started. With a release compiler on the umbrella `mods/moddil`: a first
-check 9 to 11 s, one of the program unchanged 0.17 s, one after a change to a file 1.5 s.
-Left:
-- The mods a program depends on, collected once, for a program that changed: a change to one
-  file has every mod parsed and collected again (about 0.7 s on the umbrella) and their
-  inferred effects settled (0.45 s), in a command and in a daemon, since the items are
-  collected and the effects settled by one query each of the whole program
-  (`typed_item_tree`, `settled` in `check/needs.rs`). The prelude is collected once a process
-  and a program collected on top of it (`Base`, `collect/mod.rs`); the same again a layer up:
-  a program's dependencies collected before the mod being built, as a query that reads their
-  files alone, and the mod on top (its items after theirs, so theirs keep their indices
-  whatever the mod holds), with the derived source, the tagged literals' items, the lengths
-  evaluated when compiling and the settled effects each made a layer the same way. That
-  layer kept as the whole program is (`Kept`), under the key of the dependencies' mods.
+checked again; a program checked before as it is now is not collected again (its items,
+effects and diagnostics are kept whole: `moddil_sema::Kept`); a program is collected on top
+of the mods its own depends on (`Program::under`, `collect::layer`), which are collected and
+settled once and kept, so a change to the mod being built reads that mod's files alone; and
+`moddil check` asks a daemon that was started. With a release compiler on a program of the
+umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program unchanged
+0.06 s, one after a change to its own mod 0.75 s (1.5 s before the layer). Left:
+- What a check of the program whole finds in generic code, for a program that changed:
+  0.4 s of the 0.75 s is `moddil_interp`'s checks of the instances the program reaches
+  (`check_growth`, `check_instances`, `check_allocation`, `check_predicates` in
+  `checks.rs`), which walk every instance from the program's entry points through the mods
+  it trusts. An instance all of whose code and type arguments are a trusted mod's was
+  checked with that mod: kept with its entry, or not walked into.
+- The base's own share: collecting the prelude (45 ms) and parsing its derived source
+  (60 ms) each process, which a program collected on kept items reads little of.
+- A program whose own mod has a tagged literal with fields, a `#[repr(packed)]` struct, a
+  call in a length or a const item that is run is collected whole (`collect::layer`,
+  `lengths::layers`): each of those reads every mod together. Each as a layer of its own.
+- More than one layer: the program beneath is every mod but the one being built, so a
+  change to a mod that others of the project depend on collects all of them. A layer a
+  mod, in the order they depend on each other.
+- A body checked in the program beneath is checked again in the one on top when it is
+  reached (`infer`, `body`, `mir` are queries of an owner in its program): the daemon and
+  the language server check them once if an owner of a mod beneath is the one beneath's.
 - A program kept whole holds its prelude's items too (1 MiB a program on the umbrella): the
   items after the base's alone, once the collector says which of the base's it changed.
 - The daemon for the other commands: `run`, `build` and `test` run or write from the database
@@ -739,6 +747,22 @@ to its IR, 0.1 s the types and the MIR of what is reached), `moddil run examples
   runtime library's and the linker's.
 - **WASM's function bodies**, as Cranelift's code.
 - `moddil cache show` says what of the database is checked mods, programs and built code.
+
+**P153. The built C code that is kept, removed** (`crates/ffi`, `crates/native`,
+`crates/project`, `crates/moddil`; M). A mod's C code is built once into `c/` of the per-user
+cache, an entry a key (`moddil_ffi::build`), and nothing removes one: on a machine that
+develops the compiler, 31 entries of `moddil.com/aws-lc` and 49 of the tests' `app` in two
+days, and the directory of a CMake build that was stopped (`…-cmake-<key>.<pid>`, hundreds of
+MiB while aws-lc builds) stays.
+- An entry read is marked (its directory's time), and one not read for 14 days is removed,
+  by the sweep that prunes the checked mods (`moddil_interp::checked`'s, once a day), with
+  the build directories no process holds.
+- A ceiling on the whole of `c/` (a few GiB), the entries read longest ago going first.
+- A fetched source (`src/`) goes when no kept build is of it, not by its age: getting it
+  again needs the network.
+- Why a mod whose C code did not change gets a new entry (what the key holds beside the
+  sources, the options and the target), and the key without it.
+- `moddil cache show` says what each part holds a mod.
 
 ## Potential roadmap
 

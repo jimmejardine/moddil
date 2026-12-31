@@ -140,7 +140,13 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = crate::item_tree(db, program);
     let fx = crate::effects(db, program);
     let mut out = Vec::new();
+    // Not the bodies of the mods the program trusts: a check before found theirs sound.
+    let reported: Option<std::collections::HashSet<_>> = (!program.trusted(db).is_empty())
+        .then(|| crate::reported_owners(db, program).into_iter().collect());
     for owner in crate::owners(db, program) {
+        if reported.as_ref().is_some_and(|r| !r.contains(&owner)) {
+            continue;
+        }
         let item = owner.item(db);
         let whole = match item {
             Item::Fn(i) => {

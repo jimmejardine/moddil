@@ -244,6 +244,10 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         if !sig.kernel || !sig.has_body {
             continue;
         }
+        // Not one of a mod the program trusts: a check before found it sound.
+        if !moddil_sema::checks_file(db, program, file) {
+            continue;
+        }
         // The parameters' layout does not matter here, only that they can be read: a native
         // target's.
         let mut layouts = Layouts::new(items, Scalar::I64);

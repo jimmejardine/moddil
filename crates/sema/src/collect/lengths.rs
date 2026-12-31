@@ -17,7 +17,7 @@ use crate::db::{Db, LengthRequest, Program};
 use super::parse;
 
 /// What was evaluated before `program` is collected.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Evaluations {
     /// The value of each call in a length, by its file and range, or why it has none.
     pub calls: BTreeMap<(u32, u32, u32), Result<crate::Evaluated, String>>,
@@ -29,6 +29,13 @@ pub(crate) struct Evaluations {
 /// argument may name whose initialiser is code: empty if nothing evaluates them.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
+    if let Some(beneath) = super::kept_beneath(db, program) {
+        return beneath.evaluated.clone();
+    }
+    // Those of the mods a program is collected on: its own mod has none.
+    if let Some(under) = super::layer(db, program) {
+        return length_calls(db, under).clone();
+    }
     let Some(evaluator) = db.evaluator() else {
         return Evaluations::default();
     };
@@ -73,6 +80,94 @@ pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
         calls: found.into_iter().zip(answer.calls).collect(),
         items: items.into_iter().zip(answer.items).collect(),
     }
+}
+
+/// The names of the free const items of `program`'s files of another type than `int`: those a
+/// const argument may name for a value that is run for ([`run_items`]).
+#[salsa::tracked(returns(ref))]
+pub(super) fn valued_consts(db: &dyn Db, program: Program) -> BTreeSet<String> {
+    if let Some(beneath) = super::kept_beneath(db, program) {
+        return beneath.valued_consts.clone();
+    }
+    let mut names = BTreeSet::new();
+    for file in program.files(db) {
+        names.extend(
+            valued(&parse(db, file.source).syntax())
+                .into_iter()
+                .map(|c| c.0),
+        );
+    }
+    names
+}
+
+/// The free const items of the file `root` of another type than `int`: each one's name and
+/// initialiser.
+fn valued(root: &SyntaxNode) -> Vec<(String, SyntaxNode)> {
+    let mut out = Vec::new();
+    for node in root.descendants_of(|k| k == K::CONST_ITEM) {
+        let free = node
+            .ancestors()
+            .skip(1)
+            .all(|a| !matches!(a.kind(), K::IMPL_ITEM | K::TRAIT_ITEM));
+        let int = node
+            .children()
+            .find_map(ast::Type::cast)
+            .is_none_or(|t| t.syntax().text() == "int");
+        let name = super::name_of(&node).0;
+        if let Some(init) = node.children().find_map(ast::Expr::cast)
+            && free
+            && !int
+            && !name.is_empty()
+        {
+            out.push((name, init.syntax().clone()));
+        }
+    }
+    out
+}
+
+/// Whether `program` can be collected on top of `under`, the mods its own depends on
+/// ([`super::layer`]), for what is evaluated: its own mod has no call in a length and no const
+/// item of another type than `int` whose initialiser is code, and names none of theirs in a
+/// const or type argument or in such an item's initialiser, so what was evaluated for `under`
+/// is all that is for it.
+pub(crate) fn layers(db: &dyn Db, program: Program, under: Program) -> bool {
+    let theirs = valued_consts(db, under);
+    let names_theirs = |node: &SyntaxNode| {
+        let segments = node.descendants_of(|k| k == K::PATH_SEGMENT);
+        let mut names = segments.iter().filter_map(|s| s.token(K::IDENT));
+        names.any(|t| theirs.contains(t.text()))
+    };
+    let is_code = |k| {
+        matches!(
+            k,
+            K::CALL_EXPR | K::METHOD_CALL_EXPR | K::IF_EXPR | K::MATCH_EXPR
+        )
+    };
+    for file in program.files(db).iter().filter(|f| f.mod_ == 0) {
+        let root = parse(db, file.source).syntax();
+        if !calls(&root).is_empty() {
+            return false;
+        }
+        for (_, init) in valued(&root) {
+            if is_code(init.kind()) || !init.descendants_of(is_code).is_empty() {
+                return false;
+            }
+            if !theirs.is_empty() && names_theirs(&init) {
+                return false;
+            }
+        }
+        if theirs.is_empty() {
+            continue;
+        }
+        if root
+            .descendants_of(|k| k == K::GENERIC_ARGS)
+            .iter()
+            .any(names_theirs)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// The free const items of the files `roots` to run for their values: those of a type other

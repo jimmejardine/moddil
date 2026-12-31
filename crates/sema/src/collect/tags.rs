@@ -17,7 +17,7 @@ use crate::{Code, Db, Diagnostic, Ty};
 
 /// The hidden items of a program's tagged literals with fields: each line, and the file and
 /// range of the literal it is for; and the errors in finding their fields.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TagItems {
     pub(crate) lines: Vec<(String, u32, TextRange)>,
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -42,6 +42,13 @@ pub(crate) fn is_wrapper_impl(node: &SyntaxNode) -> bool {
 /// The hidden items of `program`'s tagged literals with fields.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
+    if let Some(beneath) = super::kept_beneath(db, program) {
+        return beneath.tags.clone();
+    }
+    // Those of the mods a program is collected on: its own mod has none.
+    if let Some(under) = super::layer(db, program) {
+        return tag_items(db, under).clone();
+    }
     let mut out = TagItems::default();
     let files = program.files(db);
     // The literals, found before anything is collected twice: most programs have none.

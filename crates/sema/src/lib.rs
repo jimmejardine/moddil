@@ -83,7 +83,12 @@ pub const PRELUDE: &str = collect::PRELUDE;
 #[salsa::tracked(returns(ref))]
 pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let mut out: Vec<Diagnostic> = Vec::new();
-    for (f, file) in program.files(db).iter().enumerate() {
+    // The files of a mod the program trusts were read by the check that found it sound.
+    let files = || {
+        let files = program.files(db).iter().enumerate();
+        files.filter(|(f, _)| checks_file(db, program, *f as u32))
+    };
+    for (f, file) in files() {
         out.extend(
             parse(db, file.source).errors().iter().map(|e| {
                 Diagnostic::error(Code::E0001, e.range, e.message.clone()).in_file(f as u32)
@@ -91,7 +96,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         );
     }
     if out.is_empty() {
-        for (f, file) in program.files(db).iter().enumerate() {
+        for (f, file) in files() {
             let own = file.compiler_from.unwrap_or(u32::MAX);
             let found = reserved::reserved_names(db, file.source);
             let runtime = program

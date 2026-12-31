@@ -2778,6 +2778,25 @@ fn a_program_kept_whole_tests_as_it_did() {
     let (ok, again, kept, stderr) = test(false);
     assert!(ok && kept, "{again:?}\n{stderr}");
     assert_eq!(again, checked);
+    // The mod changed: it is collected on what was kept of the mod it depends on, whose
+    // items it names, and what it now says is found.
+    write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one() + 1 }\n\nfn double(n: int) -> int { n * 2 }\n\n\
+         test \"two doubled is five\" {\n    assert(double(two()) == 5);\n}\n",
+    );
+    let (ok, changed, kept, stderr) = test(false);
+    assert!(!ok && !kept, "{changed:?}\n{stderr}");
+    assert!(
+        changed.iter().any(|l| l.contains("0 passed, 1 failed")),
+        "{changed:?}"
+    );
+    write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one() + true }\n",
+    );
+    let (ok, _, _, stderr) = test(false);
+    assert!(!ok && stderr.contains("E0201"), "{stderr}");
 }
 
 /// The code a build generated is kept: a second build of the program as it is links it, and

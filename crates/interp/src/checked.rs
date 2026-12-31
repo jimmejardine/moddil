@@ -17,6 +17,10 @@
 //! the program as it is collects and checks nothing of it. The [`PROGRAMS`] states of the
 //! same mods read last are kept.
 //!
+//! The mods a program's own depends on are kept as a program too
+//! ([`moddil_sema::Kept::of_beneath`]), under a key of them: a program that changed is
+//! collected on top of them, from its own mod's files.
+//!
 //! What a build of a program generated is kept the same way ([`made`], [`keep_made`]):
 //! the objects, under the program whole, where its files are and how they were built.
 //!
@@ -335,6 +339,13 @@ fn whole(db: &Database, program: Program, keys: &[(String, Parts)]) -> (String, 
     (hex(key), hex(named))
 }
 
+/// The key of `under`, the mods a program's own depends on as a program
+/// ([`Program::under`]), and what names such programs of the same mods.
+fn beneath_key(db: &Database, under: Program) -> (String, String) {
+    let (key, named) = whole(db, under, &keys(db, under));
+    (format!("{key}-beneath"), format!("{named}-beneath"))
+}
+
 /// Where what mod `m` was made of when it was last checked whole is recorded: a file for the
 /// mod's name and target, beside the entries.
 fn seen_at(db: &Database, program: Program, m: usize) -> String {
@@ -510,6 +521,19 @@ impl Mods {
                 found
             }
         };
+        // And the mods its own depends on, as they were collected before: a program that
+        // changed is collected from that and the files of its own mod.
+        if let Some(under) = program.under(db) {
+            let (key, _) = beneath_key(db, under);
+            if found.is_none() && under.kept(db).as_ref().is_none_or(|k| k.name != key) {
+                let kept = store.as_ref().and_then(|s| s.program(&key));
+                let kept = kept.and_then(|bytes| moddil_sema::Kept::read(&bytes));
+                let kept = kept.filter(|k| k.name == key);
+                if kept.is_some() || under.kept(db).is_some() {
+                    under.keep(db, kept.map(std::sync::Arc::new));
+                }
+            }
+        }
         let mut read_long_ago: Vec<&str> = Vec::new();
         let kept: Vec<Option<Vec<Diagnostic>>> = (0..mods)
             .map(|m| {
@@ -616,6 +640,18 @@ impl Mods {
         let whole = moddil_sema::Kept::of(db, self.program, self.whole.0.clone(), found.clone());
         let whole = whole.bytes();
         let whole = whole.and_then(|b| store.keep_program(&self.whole.0, &self.whole.1, &b));
+        // And the mods its own depends on, if it was collected on top of them.
+        let mut named = String::new();
+        let name = |under| {
+            let (key, of) = beneath_key(db, under);
+            named = of;
+            key
+        };
+        if let Some((_, Some(beneath))) = moddil_sema::Kept::of_beneath(db, self.program, name)
+            && let Some(bytes) = beneath.bytes()
+        {
+            store.keep_program(&beneath.name, &named, &bytes);
+        }
         if kept || whole.is_some() {
             prune(&dir, &store);
         }

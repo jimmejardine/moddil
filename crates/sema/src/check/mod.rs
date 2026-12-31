@@ -511,6 +511,14 @@ pub fn infer<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Inference {
     {
         return types.clone();
     }
+    // And one of the mods the program is collected on was checked to infer theirs: its
+    // items are the same in both, and it names none of the mod on top.
+    if let Item::Fn(i) = owner.item(db)
+        && let Some(under) = crate::collect::layer(db, program)
+        && let Some(types) = needs::settled(db, under).bodies.get(&i)
+    {
+        return types.clone();
+    }
     check_body(db, owner, effects(db, program)).0
 }
 

@@ -39,7 +39,7 @@ pub(crate) fn derivable(name: &str) -> bool {
 /// The derived source: the impls derived for structs and enums and the other items the compiler
 /// writes for a program, as Moddil source, with where each one comes from. The prelude's come
 /// first ([`prelude`]), the same text in every program, then the program's.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Expansion {
     /// The source text: one item per line.
     pub text: String,
@@ -416,9 +416,16 @@ struct OddTemplate {
 /// (`crate::wrap`). `items` are the files' top-level nodes, each with its file; `paths` is each
 /// file's module path.
 pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expansion {
-    let packed = packed_structs(items);
+    let mut out = PRELUDE.expansion.clone();
+    expand_onto(&mut out, items, paths, &[]);
+    out
+}
+
+/// The integers of odd widths that `items` name, or that their packed structs are as wide
+/// as: those the prelude's impls are made for.
+pub(crate) fn odd_of(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
     let mut odd = odd_widths(items);
-    for (.., bits) in &packed {
+    for (.., bits) in &packed_structs(items) {
         if let Some(n) = Num::from_name(bits)
             && n.is_odd()
             && !odd.contains(&n)
@@ -426,7 +433,25 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
             odd.push(n);
         }
     }
-    let mut out = PRELUDE.expansion.clone();
+    odd
+}
+
+/// Whether `node` is a `#[repr(packed)]` struct: one whose width may be of another's.
+pub(crate) fn is_packed(node: &SyntaxNode) -> bool {
+    !packed_structs(&[(0, node.clone())]).is_empty()
+}
+
+/// [`expand`], onto `out`: the derived source of `items`, after that of the items `out` is
+/// of, which name the integers of odd widths `has`.
+pub(crate) fn expand_onto(
+    out: &mut Expansion,
+    items: &[(u32, SyntaxNode)],
+    paths: &[Vec<String>],
+    has: &[Num],
+) {
+    let packed = packed_structs(items);
+    let mut odd = odd_of(items);
+    odd.retain(|n| !has.contains(n));
     // Each `#[repr(packed)]` struct's bits (`num.packed.1`): the prelude's `Packed`, its
     // `Bits` the integer as wide as its fields (which the collector settles).
     for (file, range, name, bits) in &packed {
@@ -462,7 +487,7 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
         let module = || paths.get(*file as usize).cloned().unwrap_or_default();
         match node.kind() {
             // A wrapped function's items (`attr.around.1`).
-            K::FN_ITEM => wrapped_items(src, node, None, module(), &mut out),
+            K::FN_ITEM => wrapped_items(src, node, None, module(), out),
             // Those of each wrapped method of an impl, inherent or of a trait
             // (`attr.around.method.1`).
             K::IMPL_ITEM => {
@@ -472,17 +497,16 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
                         .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
                         .unwrap_or_default();
                     for func in fns {
-                        wrapped_items(src, &func, Some((node, &owner)), module(), &mut out);
+                        wrapped_items(src, &func, Some((node, &owner)), module(), out);
                     }
                 }
             }
             // A trait's own method, its default body (`attr.around.method.3`): its items are
             // the trait's, generic over the type that implements it.
-            K::TRAIT_ITEM => trait_wrapped_items(src, node, &module(), &mut out),
-            _ => adt_impls(src, node, &mut out),
+            K::TRAIT_ITEM => trait_wrapped_items(src, node, &module(), out),
+            _ => adt_impls(src, node, out),
         }
     }
-    out
 }
 
 /// The items the expansion of wrapped function `func` names (`attr.around.1`), if it is

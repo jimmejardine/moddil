@@ -110,13 +110,74 @@ pub(crate) fn prelude() -> &'static ItemTree {
     &base().tree
 }
 
-/// The derived source of the program's files, after the prelude's, and its parse.
+/// The program `program` is collected on top of, if it is: the mods its own depends on
+/// ([`Program::under`]), whose items are the first of its tree, each list of them the start of
+/// the program's, as the prelude's are of theirs. The files of the mod being built are then
+/// all that is read to collect it.
+///
+/// Not a program whose own mod has what is found by reading every mod together: a tagged
+/// literal (its fields' items come from a tree of the whole program), a `#[repr(packed)]`
+/// struct (as wide as its fields, which may be another mod's packed structs), or a length
+/// that is evaluated ([`lengths::layers`]). It is collected whole.
+#[salsa::tracked(returns(copy))]
+pub(crate) fn layer(db: &dyn Db, program: Program) -> Option<Program> {
+    static OFF: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MODDIL_LAYERS").is_some_and(|v| v == "off"));
+    let under = program.under(db).filter(|_| !*OFF)?;
+    let files = program.files(db);
+    if under.files(db).len() != files.len() || under.mods(db).len() != program.mods(db).len() {
+        return None;
+    }
+    for file in files.iter().filter(|f| f.mod_ == 0) {
+        let root = parse(db, file.source).syntax();
+        for tok in root.tokens() {
+            if tok.kind() == K::TAGGED_STRING && !tok.text().starts_with("fmt\"") {
+                return None;
+            }
+        }
+        let structs = root.descendants_of(|k| k == K::STRUCT_ITEM);
+        if structs.iter().any(derive::is_packed) {
+            return None;
+        }
+    }
+    lengths::layers(db, program, under).then_some(under)
+}
+
+/// The integers of odd widths `program`'s files name ([`derive::odd_of`]): what the derived
+/// source of a program collected on top of it need not make the prelude's impls for.
+#[salsa::tracked(returns(ref))]
+fn odd_named(db: &dyn Db, program: Program) -> Vec<crate::ty::Num> {
+    if let Some(beneath) = kept_beneath(db, program) {
+        return beneath.odd.clone();
+    }
+    let mut items: Vec<(u32, SyntaxNode)> = Vec::new();
+    for (f, file) in program.files(db).iter().enumerate() {
+        let root = parse(db, file.source).syntax();
+        let config = program
+            .mods(db)
+            .get(file.mod_ as usize)
+            .map_or(&[][..], |m| &m.config[..]);
+        let chosen = crate::resolve::chosen_items(&root, &mut |c| {
+            crate::resolve::decide(c, program.target(db), config).ok()
+        });
+        items.extend(chosen.into_iter().map(|n| (f as u32, n)));
+    }
+    derive::odd_of(&items)
+}
+
+/// The derived source of the program's files, after the prelude's, and its parse. That of a
+/// program collected on top of another ([`layer`]) is the other's, then its own mod's.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
+    let under = layer(db, program);
     let mut items: Vec<(u32, SyntaxNode)> = Vec::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
+        paths.push(file.module.clone());
+        if under.is_some() && file.mod_ != 0 {
+            continue;
+        }
         let root = parse(db, file.source).syntax();
         // The items this build has (`comptime.config.item.1`); a condition that is not one is
         // reported where they are collected.
@@ -128,7 +189,6 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
             crate::resolve::decide(c, program.target(db), config).ok()
         });
         items.extend(chosen.into_iter().map(|n| (f as u32, n)));
-        paths.push(file.module.clone());
         let remote = program
             .mods(db)
             .get(file.mod_ as usize)
@@ -140,6 +200,14 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
             root,
             remote,
         });
+    }
+    if let Some(under) = under {
+        let (beneath, parsed) = derived(db, under);
+        let mut expansion = beneath.clone();
+        derive::expand_onto(&mut expansion, &items, &paths, odd_named(db, under));
+        crate::components::expand(&files, &mut expansion);
+        let own = moddil_syntax::parse(&expansion.text[beneath.text.len()..]);
+        return (expansion, parsed.followed_by(&own));
     }
     let mut expansion = derive::expand(&items, &paths);
     // The components' clients and servers (`dist.remote.1`).
@@ -159,7 +227,15 @@ fn parse_derived(expansion: &Expansion) -> Parse {
 /// fields (`comptime.tag.fields.1`), which come from the tree of the first.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn derived(db: &dyn Db, program: Program) -> (Expansion, Parse) {
+    if let Some(beneath) = kept_beneath(db, program) {
+        return (beneath.expansion.clone(), parse_derived(&beneath.expansion));
+    }
     let (base, parse) = derived_base(db, program);
+    // A program collected on another has no tagged literal of its own, and the other's are
+    // in its derived source already.
+    if layer(db, program).is_some() {
+        return (base.clone(), parse.clone());
+    }
     let tags = tags::tag_items(db, program);
     if tags.lines.is_empty() {
         return (base.clone(), parse.clone());
@@ -293,12 +369,135 @@ pub fn typed_item_tree(db: &dyn Db, program: Program) -> ItemTree {
     if let Some(kept) = program.kept(db) {
         return kept.items.clone();
     }
-    let (expansion, dparse) = derived(db, program);
-    let mut tree = collect(db, program, expansion, dparse);
-    tree.diagnostics
-        .extend(tags::tag_items(db, program).diagnostics.iter().cloned());
+    let mut tree = collected(db, program).tree.clone();
     tree.has_quantities = tree.any_units();
     tree
+}
+
+/// A program's items as they are collected, and what collecting one on top of it starts
+/// from.
+struct Collected {
+    /// The items, with the tagged literals' and all the diagnostics of collecting them.
+    tree: ItemTree,
+    left: Left,
+}
+
+/// What a collector knows beside its tree when it is done, which one collecting more on top
+/// of that tree starts with.
+#[derive(Clone, Default)]
+struct Left {
+    /// [`Collector::file_modules`].
+    file_modules: Vec<u32>,
+    /// [`Collector::core_modules`].
+    core_modules: Vec<(usize, u32)>,
+    /// [`Collector::derivers`].
+    derivers: HashMap<u32, Site>,
+    /// [`Collector::derive_for`].
+    derive_for: HashMap<TextRange, u32>,
+    /// [`Collector::derive_by_names`].
+    derive_by_names: HashMap<u32, (String, TextRange)>,
+    /// [`Collector::extern_fns`].
+    extern_fns: std::collections::HashSet<(Src, TextRange)>,
+}
+
+/// What is kept of a program that another is collected on top of ([`layer`]), beside its
+/// items and effects ([`crate::Kept`]): what collecting the other reads of it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Beneath {
+    /// Its derived source ([`derived`]).
+    expansion: Expansion,
+    /// [`Left::file_modules`].
+    file_modules: Vec<u32>,
+    /// [`Left::derivers`], those of its files: each one's function, file, module and where
+    /// its node is.
+    derivers: Vec<(u32, u32, u32, TextRange)>,
+    /// [`Left::derive_by_names`].
+    derive_by_names: Vec<(u32, (String, TextRange))>,
+    /// [`Left::extern_fns`].
+    extern_fns: Vec<(Src, TextRange)>,
+    /// [`odd_named`].
+    odd: Vec<crate::ty::Num>,
+    /// [`tags::tag_items`].
+    pub(crate) tags: tags::TagItems,
+    /// [`lengths::length_calls`].
+    pub(crate) evaluated: lengths::Evaluations,
+    /// `lengths::valued_consts`.
+    pub(crate) valued_consts: std::collections::BTreeSet<String>,
+}
+
+impl Beneath {
+    /// What is kept of `program`, which is collected: `None` if it has a derive function that
+    /// is not in a file.
+    pub(crate) fn of(db: &dyn Db, program: Program) -> Option<Beneath> {
+        let left = &collected(db, program).left;
+        let base = base();
+        let mut derivers = Vec::new();
+        for (f, (src, module, node)) in &left.derivers {
+            match src {
+                Src::File(file) => derivers.push((*f, *file, *module, node.text_range())),
+                Src::Prelude if base.derivers.contains_key(f) => {}
+                _ => return None,
+            }
+        }
+        derivers.sort_unstable_by_key(|d| d.0);
+        let mut derive_by_names: Vec<_> = left.derive_by_names.clone().into_iter().collect();
+        derive_by_names.sort_unstable_by_key(|d| d.0);
+        let mut extern_fns: Vec<_> = left.extern_fns.iter().copied().collect();
+        extern_fns.sort_unstable_by_key(|(s, r)| (*s, r.start, r.end));
+        Some(Beneath {
+            expansion: derived(db, program).0.clone(),
+            file_modules: left.file_modules.clone(),
+            derivers,
+            derive_by_names,
+            extern_fns,
+            odd: odd_named(db, program).clone(),
+            tags: tags::tag_items(db, program).clone(),
+            evaluated: lengths::length_calls(db, program).clone(),
+            valued_consts: lengths::valued_consts(db, program).clone(),
+        })
+    }
+}
+
+/// What is kept of `program` for one collected on top of it, if a check before kept it
+/// ([`crate::Program::keep`]).
+pub(crate) fn kept_beneath(db: &dyn Db, program: Program) -> Option<&Beneath> {
+    program.kept(db).as_ref()?.beneath.as_ref()
+}
+
+/// `program`'s items, collected ([`typed_item_tree`] before its units are looked for).
+#[salsa::tracked(returns(ref), no_eq)]
+fn collected(db: &dyn Db, program: Program) -> Collected {
+    // Kept by a check before: its derive functions' nodes are found in their files, which
+    // are the only ones read.
+    if let (Some(kept), Some(beneath)) = (program.kept(db), kept_beneath(db, program)) {
+        let base = base();
+        let mut derivers = base.derivers.clone();
+        for (f, file, module, range) in &beneath.derivers {
+            let root = parse(db, file_source(db, program, *file)).syntax();
+            if let Some(node) = node_at(&root, K::FN_ITEM, *range) {
+                derivers.insert(*f, (Src::File(*file), *module, node));
+            }
+        }
+        return Collected {
+            tree: kept.items.clone(),
+            left: Left {
+                file_modules: beneath.file_modules.clone(),
+                core_modules: base.core_modules.clone(),
+                derivers,
+                derive_for: base.derive_for.clone(),
+                derive_by_names: beneath.derive_by_names.iter().cloned().collect(),
+                extern_fns: beneath.extern_fns.iter().copied().collect(),
+            },
+        };
+    }
+    let (expansion, dparse) = derived(db, program);
+    let (mut tree, left) = collect(db, program, expansion, dparse);
+    // Those of a program collected on another are the other's, which its tree has.
+    if layer(db, program).is_none() {
+        tree.diagnostics
+            .extend(tags::tag_items(db, program).diagnostics.iter().cloned());
+    }
+    Collected { tree, left }
 }
 
 /// The program's items with their units erased (`unit.erase.1`).
@@ -324,24 +523,61 @@ pub fn item_tree(db: &dyn Db, program: Program) -> &ItemTree {
 #[salsa::tracked(returns(ref))]
 pub(crate) fn item_tree_base(db: &dyn Db, program: Program) -> ItemTree {
     let (expansion, dparse) = derived_base(db, program);
-    collect(db, program, expansion, dparse)
+    collect(db, program, expansion, dparse).0
 }
 
 /// The tree of `program`'s items, with the derived items `expansion` (parsed as `dparse`):
 /// the base's, and the program's own collected on top.
-fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse) -> ItemTree {
-    let base = base();
-    let mut c = Collector::new(base.tree.clone(), expansion);
-    c.core_modules.clone_from(&base.core_modules);
-    c.derivers.clone_from(&base.derivers);
-    c.derive_for.clone_from(&base.derive_for);
-    let evaluated = lengths::length_calls(db, program);
-    c.tree.length_calls.clone_from(&evaluated.calls);
-    c.tree.const_evals.clone_from(&evaluated.items);
+fn collect(
+    db: &dyn Db,
+    program: Program,
+    expansion: &Expansion,
+    dparse: &Parse,
+) -> (ItemTree, Left) {
+    let under = layer(db, program);
+    let mut c = match under {
+        // On the items of the mods its own depends on: the modules are theirs (the program's
+        // files and mods are the same), and so is what was evaluated, the program's own mod
+        // having none.
+        Some(under) => {
+            let beneath = collected(db, under);
+            let mut c = Collector::new(beneath.tree.clone(), expansion);
+            let left = beneath.left.clone();
+            c.file_modules = left.file_modules;
+            c.core_modules = left.core_modules;
+            c.derivers = left.derivers;
+            c.derive_for = left.derive_for;
+            c.derive_by_names = left.derive_by_names;
+            c.extern_fns = left.extern_fns;
+            // What was found in the mod's files while they were empty is of no program.
+            let files = program.files(db);
+            let own = |d: &Diagnostic| files.get(d.file as usize).is_some_and(|f| f.mod_ == 0);
+            c.tree.diagnostics.retain(|d| !own(d));
+            if let (Some(def), Some(m)) = (c.tree.mods.first_mut(), program.mods(db).first()) {
+                def.config.clone_from(&m.config);
+            }
+            c
+        }
+        None => {
+            let base = base();
+            let mut c = Collector::new(base.tree.clone(), expansion);
+            c.core_modules.clone_from(&base.core_modules);
+            c.derivers.clone_from(&base.derivers);
+            c.derive_for.clone_from(&base.derive_for);
+            let evaluated = lengths::length_calls(db, program);
+            c.tree.length_calls.clone_from(&evaluated.calls);
+            c.tree.const_evals.clone_from(&evaluated.items);
+            c.program_modules(program.files(db), program.mods(db));
+            c
+        }
+    };
     c.tree.target = Some(*program.target(db));
-    c.program_modules(program.files(db), program.mods(db));
+    let before = c.tree.diagnostics.clone();
     let mut sources = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
+        if under.is_some() && file.mod_ != 0 {
+            continue;
+        }
         let root = parse(db, file.source).syntax();
         // The items this build has: an `if const` among them is its branch taken
         // (`comptime.config.item.1`).
@@ -372,11 +608,34 @@ fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse)
     sources.push(Source {
         src: Src::Derived,
         root: dparse.syntax(),
-        from: derive::prelude().text.len() as u32,
+        from: match under {
+            Some(under) => derived(db, under).0.text.len() as u32,
+            None => derive::prelude().text.len() as u32,
+        },
         items: None,
     });
     c.run(&sources);
-    c.tree
+    // A check of the whole tree finds again what it found in the tree beneath.
+    if under.is_some() {
+        let mut seen = before;
+        let from = seen.len();
+        let more = c.tree.diagnostics.split_off(from);
+        for d in more {
+            if !seen.contains(&d) {
+                seen.push(d.clone());
+                c.tree.diagnostics.push(d);
+            }
+        }
+    }
+    let left = Left {
+        file_modules: c.file_modules,
+        core_modules: c.core_modules,
+        derivers: c.derivers,
+        derive_for: c.derive_for,
+        derive_by_names: c.derive_by_names,
+        extern_fns: c.extern_fns,
+    };
+    (c.tree, left)
 }
 
 /// An item to collect: its source, its module and its node.
@@ -1112,7 +1371,8 @@ impl Collector<'_> {
             })
             .map(|(k, (_, module, node))| ((first + k) as u32, (*module, node.clone())))
             .collect();
-        let mut done = std::collections::BTreeMap::new();
+        // With those of the tree this is collected on, which an initialiser may name.
+        let mut done = std::mem::take(&mut self.tree.const_values);
         for &f in consts.keys() {
             let _ = fold_const(&self.tree, &consts, &mut done, f, &mut Vec::new());
         }
@@ -1141,7 +1401,8 @@ impl Collector<'_> {
         let mut items = ItemConsts {
             tree: &self.tree,
             consts: &consts,
-            done: std::collections::BTreeMap::new(),
+            // With those of the tree this is collected on.
+            done: self.tree.const_data.clone(),
             seen: Vec::new(),
             module: 0,
         };
@@ -1998,7 +2259,9 @@ fn fold_const(
         crate::constfold::Name::Path(segs) => {
             let names: Vec<&str> = segs.iter().map(String::as_str).collect();
             match tree.path(*module, &names) {
-                Ok((Def::Fn(g), n)) if n == segs.len() && consts.contains_key(&g) => {
+                Ok((Def::Fn(g), n))
+                    if n == segs.len() && (consts.contains_key(&g) || done.contains_key(&g)) =>
+                {
                     Some(fold_const(tree, consts, done, g, seen))
                 }
                 _ => None,
@@ -2089,6 +2352,6 @@ impl crate::constvalue::Consts for ItemConsts<'_> {
     }
 
     fn item(&mut self, f: u32) -> Option<Result<crate::ty::ConstValue, String>> {
-        self.consts.contains_key(&f).then(|| self.fold(f))
+        (self.consts.contains_key(&f) || self.done.contains_key(&f)).then(|| self.fold(f))
     }
 }

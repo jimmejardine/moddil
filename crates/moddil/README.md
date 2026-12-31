@@ -62,7 +62,11 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   the database of a compiler no command ran for as long. A program checked before as it is now (every
   mod of it, with no errors) is kept whole beside them, its items, effects and diagnostics:
   the next command on it collects and checks nothing, and checks the functions it runs as
-  it reaches them (the last four states of a project are kept). The objects `moddil build` generates
+  it reaches them (the last four states of a project are kept). The mods a program's own
+  depends on are kept the same way, as they are collected (their items, their effects, their
+  derived source): a program that changed is collected on top of them, from the files of its
+  own mod alone (`MODDIL_LAYERS=off` collects every mod together, as a program is whose own
+  mod has what only that finds). The objects `moddil build` generates
   are kept the same way, under the program whole and the build's options (debug or release,
   the backend and its LLVM, the threads): a second build of the program as it is links them,
   and `--timings` says whether the code was generated or the cache's, and how long the link

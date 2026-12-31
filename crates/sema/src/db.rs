@@ -46,6 +46,13 @@ pub struct Program {
     #[default]
     #[returns(ref)]
     pub kept: Option<std::sync::Arc<Kept>>,
+    /// The mods the program's own depends on, as a program: this one's mods and files, the
+    /// files of the mod being built (the first) empty. Its items are collected and its
+    /// effects settled once, and this program's on top of them (`collect::layer`), so a
+    /// change to the mod being built collects and settles that mod alone.
+    #[default]
+    #[returns(copy)]
+    pub under: Option<Program>,
 }
 
 /// What a check of a whole program found that every later use of the program starts from:
@@ -62,6 +69,9 @@ pub struct Kept {
     pub effects: crate::Effects,
     /// Its diagnostics, as a check of it gives them.
     pub found: Vec<crate::Diagnostic>,
+    /// For the program beneath another ([`Program::under`]): what the other is collected
+    /// from, beside the items.
+    pub(crate) beneath: Option<crate::collect::Beneath>,
 }
 
 impl Kept {
@@ -72,7 +82,31 @@ impl Kept {
             items: crate::typed_item_tree(db, program).clone(),
             effects: crate::effects(db, program).clone(),
             found,
+            beneath: None,
         }
+    }
+
+    /// The program `program` is collected on top of ([`Program::under`]), if it is, and what
+    /// is kept of it, which is `None` if it has it already: a program that changes is
+    /// collected from this and the files of its own mod. `name` gives the name to keep it
+    /// by.
+    pub fn of_beneath(
+        db: &dyn Db,
+        program: Program,
+        name: impl FnOnce(Program) -> String,
+    ) -> Option<(Program, Option<Kept>)> {
+        let under = crate::collect::layer(db, program)?;
+        if under.kept(db).is_some() {
+            return Some((under, None));
+        }
+        let kept = Kept {
+            name: name(under),
+            items: crate::typed_item_tree(db, under).clone(),
+            effects: crate::effects(db, under).clone(),
+            found: Vec::new(),
+            beneath: Some(crate::collect::Beneath::of(db, under)?),
+        };
+        Some((under, Some(kept)))
     }
 
     /// Its bytes, to keep.
@@ -242,7 +276,39 @@ impl Program {
         if mods == *self.mods(db) && target == *self.target(db) {
             return self;
         }
-        Program::new(db, self.files(db).clone(), mods, target)
+        // What the mod depends on is the same in every configuration of it.
+        let under = self.under(db).filter(|u| *u.target(db) == target);
+        let under = under.or_else(|| Program::beneath(db, self.files(db), &mods, target));
+        Program::builder(self.files(db).clone(), mods, target)
+            .under(under)
+            .new(db)
+    }
+
+    /// The program beneath one of `files` and `mods` for `target` ([`Program::under`]), if the
+    /// mod being built depends on others: the same, with that mod's files empty and its
+    /// configuration unset.
+    fn beneath(
+        db: &dyn Db,
+        files: &[ProgramFile],
+        mods: &[ModInfo],
+        target: Target,
+    ) -> Option<Program> {
+        if mods.len() < 2 || files.iter().all(|f| f.mod_ == 0) {
+            return None;
+        }
+        let files = files
+            .iter()
+            .map(|f| ProgramFile {
+                source: match f.mod_ {
+                    0 => SourceFile::new(db, f.source.path(db).clone(), String::new()),
+                    _ => f.source,
+                },
+                ..f.clone()
+            })
+            .collect();
+        let mut mods = mods.to_vec();
+        mods[0].config = Vec::new();
+        Some(Program::new(db, files, mods, target))
     }
 
     /// The program `project` describes, checked for `target`.
@@ -251,7 +317,7 @@ impl Program {
         project: &moddil_project::Project,
         target: Target,
     ) -> Program {
-        let files = project
+        let files: Vec<ProgramFile> = project
             .files
             .iter()
             .map(|f| ProgramFile {
@@ -277,8 +343,10 @@ impl Program {
                 contracts: m.contracts.clone(),
                 config: m.config.values(),
             })
-            .collect();
-        Program::new(db, files, mods, checked_for(target))
+            .collect::<Vec<_>>();
+        let target = checked_for(target);
+        let under = Program::beneath(db, &files, &mods, target);
+        Program::builder(files, mods, target).under(under).new(db)
     }
 }
 
