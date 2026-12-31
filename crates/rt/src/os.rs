@@ -79,6 +79,10 @@ mod native {
             self.0.waits(id);
         }
 
+        pub(crate) fn brought(&self, id: usize) {
+            self.0.brought(id);
+        }
+
         pub(crate) fn watch_signals(&mut self) {
             self.0.watch_signals();
         }
@@ -738,6 +742,10 @@ mod host {
         /// The host writes what standard output holds when the run waits for it, itself.
         #[allow(clippy::unused_self)]
         pub(crate) fn waits(&self, _id: usize) {}
+
+        /// The host has one thread: its tokens need no such word.
+        #[allow(clippy::unused_self)]
+        pub(crate) fn brought(&self, _id: usize) {}
 
         pub(crate) fn watch_signals(&mut self) {
             // SAFETY: as above.

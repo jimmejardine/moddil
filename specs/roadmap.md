@@ -759,6 +759,37 @@ MiB while aws-lc builds) stays.
   sources, the options and the target), and the key without it.
 - `moddil cache show` says what each part holds a mod.
 
+**P154. A stop that met a read of standard input under the parallel runtime on Linux: the
+fix confirmed, and a test that repeats it** (`crates/os` `stdin.rs`, `net.rs`, `crates/sched`;
+`os.stdio.3`; S). What was seen, in WSL (Ubuntu), under `--runtime parallel` only:
+`moddil run --runtime parallel conformance/2027/main/stdio -- stop < <(printf 'one\n'; sleep 100)`
+(the `repl` of [`lifecycle.md`](lifecycle.md), its scope stopped after 700 ms, standard
+input left open) printed `= one` and then never ended: 2 runs of 12, 2 of 13, and once in
+the stdio tests (`a_line_is_an_arm_of_a_select_and_a_stop_ends_its_wait_everywhere::parallel`,
+stopped by its 180 s limit). Never under the deterministic runtime or the interpreter (24
+runs), nor on Windows; a program with the same `select` over a plain channel and
+`stop_requested()` did not hang in 40 runs, so it is standard input's. A run takes 10 s and
+more there (the sources are on a Windows drive), so a time limit under a minute reports
+hangs that are slow starts.
+- The cause found: a traced hung run shows the stop waking nobody, the task being in the
+  plain `recv` of `Lines::next` (the wait for the rest of a line, which a stop does not end:
+  `task.select.4`) and not in the `select`. It got there on a second token for one arrival.
+  A reactor's turn took the token (`stdin::events`), and before it gave it to the scheduler
+  the run asked for the arrivals (`Stdin::arrivals`, `stdin::rewatch`), which made the token
+  again: both came on the new channel, the second chose the arm with nothing to take.
+- The fix made: the handle keeps that its token is on its way (`flying`), the scheduler says
+  when it takes a data event in (`Host::brought`, under its own lock, as the watch is), and
+  `rewatch` makes no second token meanwhile. Some 20 runs of the command above then ended,
+  and the stdio tests pass there; that is too few to rule out a second cause.
+- Left: run the command above some 200 times on Linux (a loop that fails on a run over 60 s
+  whose output has `= one`), and keep a test of the race itself that needs no luck: in
+  `crates/os`, a handle opened on a pipe that has bytes, `events` taken, `rewatch` before
+  `delivered`, then one token and no more; and the same order with `delivered` first, where
+  the token is made again. Standard input is the process's, so such a test wants the reader
+  to take its descriptor as an argument.
+- Also there: once `next` is chosen and has a part of a line, a stop waits for the rest of
+  it. A `repl` that must stop mid-line needs `task.select.4` to say more, a decision.
+
 ## Potential roadmap
 
 Work that is well enough understood to list, with nothing yet showing it is needed: none is

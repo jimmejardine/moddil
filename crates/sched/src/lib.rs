@@ -72,6 +72,10 @@ pub trait Host {
     /// A task begins to wait for what connection `id` brings (a `recv` on its arrivals, or a
     /// `select` with one): for a host with something to do first (`os.stdio.3`).
     fn waits(&mut self, _id: usize) {}
+    /// The run has the event that connection `id` has something for it, on the channel of its
+    /// arrivals if it has one now: said as the event is taken in, with nothing else of the
+    /// run between (`os.stdio.3`).
+    fn brought(&mut self, _id: usize) {}
 }
 
 /// How a task ended.
@@ -549,6 +553,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 Event::Data(conn, n) => {
                     if let Some(&c) = self.arrivals.get(&conn) {
                         self.push(c, V::int(n as i64));
+                    }
+                    if let Some(os) = self.os.as_mut() {
+                        os.brought(conn);
                     }
                 }
                 Event::Ended(conn) => {

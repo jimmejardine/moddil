@@ -78,4 +78,8 @@ impl moddil_sched::Host for RunOs {
     fn waits(&mut self, id: usize) {
         self.os().waits(id);
     }
+
+    fn brought(&mut self, id: usize) {
+        self.os().brought(id);
+    }
 }

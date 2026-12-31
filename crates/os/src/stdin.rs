@@ -31,6 +31,9 @@ struct Handle {
     due: bool,
     /// A token was made, and nothing taken since.
     out: bool,
+    /// The token was given to a turn of the run's ([`events`]), and the run has not said
+    /// yet that it has it ([`delivered`]).
+    flying: bool,
     /// The run was told standard input has ended.
     end_told: bool,
 }
@@ -237,6 +240,7 @@ pub(crate) fn open(wake: Box<dyn Fn() + Send>) -> bool {
         wake,
         due: false,
         out: false,
+        flying: false,
         end_told: false,
     });
     // What was read of a line before it opened is its.
@@ -259,19 +263,30 @@ pub(crate) fn events() -> (bool, bool) {
         return (false, false);
     };
     let token = std::mem::take(&mut h.due);
+    h.flying |= token;
     let ended = over && !h.out && !h.end_told;
     h.end_told |= ended;
     (token, ended)
 }
 
+/// The run has the token [`events`] gave: on the channel it waits on now, or on none.
+pub(crate) fn delivered() {
+    if let Some(h) = &mut input().handle {
+        h.flying = false;
+    }
+}
+
 /// The run waits on the handle anew, with another channel: what it was told and has not
-/// acted on, it is told again.
+/// acted on, it is told again. A token on its way to the run is not made a second time: it
+/// comes on the new channel, since the run takes it only after this (the run says both where
+/// nothing else of it goes on). Two tokens for one arrival would have a reader wait for
+/// bytes that are not coming.
 pub(crate) fn rewatch() {
     let mut i = input();
     let Some(h) = &mut i.handle else {
         return;
     };
-    h.due |= h.out;
+    h.due |= h.out && !h.flying;
     h.end_told = false;
     (h.wake)();
 }

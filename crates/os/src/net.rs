@@ -834,6 +834,14 @@ impl Net {
         }
     }
 
+    /// The run has the event that connection `id` has something for it: of standard input,
+    /// its token.
+    pub(crate) fn brought(&self, id: usize) {
+        if matches!(*lock(&self.stdin), Some((s, _)) if s == id) {
+            crate::stdin::delivered();
+        }
+    }
+
     /// Closes the program's handle on standard input, if it is open: for the end of a run.
     pub(crate) fn end_stdin(&self) {
         let id = lock(&self.stdin).map(|(id, _)| id);

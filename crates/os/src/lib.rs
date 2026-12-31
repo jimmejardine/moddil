@@ -164,6 +164,11 @@ impl Os {
         self.net.waits(id);
     }
 
+    /// The run has the event that connection `id` has something for it ([`net::Net::brought`]).
+    pub fn brought(&self, id: usize) {
+        self.net.brought(id);
+    }
+
     /// Copies into `out` what standard input has, no further than its first line feed
     /// ([`net::Net::take_line`]); how many bytes.
     pub fn take_line(&self, id: usize, out: &mut [u8]) -> usize {
