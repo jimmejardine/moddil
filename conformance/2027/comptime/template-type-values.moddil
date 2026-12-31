@@ -219,3 +219,49 @@ test "a field's type is named and used" {
     r  // => "Port"
     ;
 }
+
+#[derive_by(holds)]
+trait Holds {
+    fn holds(&self) -> int;
+}
+
+// In the impl of a generic type a field's type, and a key's, name its type parameters.
+#[reads(hold(of: type on field))]
+const fn holds(t: type) -> Impl<Holds> {
+    impl Holds for t {
+        fn holds(&self) -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                const F: type = f.ty;
+                const O: type = f.attr_or("of", f.ty);
+                let same: &F = &self.[f];
+                let kept: Vec<&F> = [same];
+                let others: Vec<O> = Vec::new();
+                n += kept.len() + others.len();
+            }
+            n
+        }
+    }
+}
+
+impl Holds for String {
+    fn holds(&self) -> int {
+        0
+    }
+}
+
+// The impl is for every `T` that has the trait, as a template's of a generic type is.
+#[derive(Holds)]
+struct Wrap<T> {
+    inner: T,
+    #[hold(of = Pair<T>)]
+    list: Vec<T>,
+    #[hold(of = Self)]
+    count: int,
+}
+
+test "a type parameter in a field's type and in a key's" {
+    let w: Wrap<String> = Wrap { inner: "a".to_string(), list: Vec::new(), count: 1 };
+    w.holds()  // => 3
+    ;
+}
