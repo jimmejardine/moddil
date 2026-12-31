@@ -543,3 +543,37 @@ test "what the environment says is checked as the argument is, and help names th
     assert(served("--host a", &[("SERVED_PORT", "x")]) == Err(CliError::Invalid { arg: "--port".to_string(), value: "x".to_string(), wanted: "Port".to_string() }));
     assert(is(&Served::help(), "Usage: served [OPTIONS] --host <HOST>\n\nArguments the environment gives.\n\nOptions:\n      --port <PORT>  Where it listens. [default: 8080] [env: SERVED_PORT]\n      --host <HOST>  [required] [env: SERVED_HOST]\n      --quiet        [env: SERVED_QUIET]\n      --tag <TAG>    [env: SERVED_TAG]\n  -h, --help         Print this help."));
 }
+
+/// An `Option` and a `Vec` of a refinement.
+#[derive(Cli, Debug, PartialEq)]
+struct Listen {
+    /// Where to listen, if not on the standard port.
+    port: Option<Port>,
+    /// The others.
+    #[arg(short = 'o')]
+    other: Vec<Port>,
+    #[arg(positional)]
+    rest: Vec<Port>,
+}
+
+test "an `Option` and a `Vec` of a refinement are made with its `new`" {
+    assert(parsed::<Listen>("") == Listen { port: None, other: Vec::new(), rest: Vec::new() });
+    let got = parsed::<Listen>("--port 80 -o 1 -o 65535 7 8");
+    let mut other = Vec::new();
+    other.push(Port::new(1) ?! "a port");
+    other.push(Port::new(65535) ?! "a port");
+    let mut rest = Vec::new();
+    rest.push(Port::new(7) ?! "a port");
+    rest.push(Port::new(8) ?! "a port");
+    assert(got == Listen { port: Some(Port::new(80) ?! "a port"), other, rest });
+    // A value that breaks the refinement names its argument and the clause, and one that is
+    // no number is refused as any other.
+    let said = refused::<Listen>("--port 0");
+    assert(said.contains("--port") && said.contains("`0`") && said.contains("1 <= self && self <= 65535"));
+    let said = refused::<Listen>("-o 1 -o 70000");
+    assert(said.contains("--other") && said.contains("`70000`") && said.contains("1 <= self && self <= 65535"));
+    let said = refused::<Listen>("5 0");
+    assert(said.contains("<REST>") && said.contains("1 <= self && self <= 65535"));
+    let said = refused::<Listen>("--port x");
+    assert(said.contains("--port") && said.contains("`x`") && !said.contains("1 <= self"));
+}

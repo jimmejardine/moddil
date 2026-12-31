@@ -234,3 +234,190 @@ test "a map with text keys is an object, its members in the order of the keys" {
     };
     assert(r.is_err());
 }
+
+/// An enum with fields and no `tag`: each value under its variant's name.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    Stopped,
+    Moved(int),
+    Jumped(int, int),
+    #[serde(rename = "named", rename_all = "camelCase")]
+    Renamed { new_name: String, #[serde(omit_none)]
+    old_name: Option<String> },
+}
+
+test "an enum with fields and no `tag` is written under its variant's name" {
+    let text = json::encode(&Event::Stopped);
+    let written: &str = &text;
+    assert(written == r#""stopped""#);
+    let back: Event = json::decode(written)?;
+    assert(back == Event::Stopped);
+
+    let text = json::encode(&Event::Moved(3));
+    let written: &str = &text;
+    assert(written == r#"{"moved":3}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == Event::Moved(3));
+
+    let text = json::encode(&Event::Jumped(1, 2));
+    let written: &str = &text;
+    assert(written == r#"{"jumped":[1,2]}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == Event::Jumped(1, 2));
+
+    let e = Event::Renamed { new_name: "b".to_string(), old_name: None };
+    let text = json::encode(&e);
+    let written: &str = &text;
+    assert(written == r#"{"named":{"newName":"b"}}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == e);
+    let back: Event = json::decode(r#"{"named":{"oldName":"a","newName":"b"}}"#)?;
+    assert(back == Event::Renamed { new_name: "b".to_string(), old_name: Some("a".to_string()) });
+    // A variant without fields is read from an object of its name too.
+    let back: Event = json::decode(r#"{"stopped":null}"#)?;
+    assert(back == Event::Stopped);
+}
+
+test "what is under no variant's name, or is not its fields, is refused" {
+    let r = try {
+        let e: Event = json::decode(r#"{"flew":1}"#)?;
+        e
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("flew")),
+    }
+    let r = try {
+        let e: Event = json::decode(r#""moved""#)?;
+        e
+    };
+    assert(r.is_err());
+    let r = try {
+        let e: Event = json::decode(r#"{"moved":1,"jumped":[1,2]}"#)?;
+        e
+    };
+    assert(r.is_err());
+    let r = try {
+        let e: Event = json::decode(r#"{"jumped":[1]}"#)?;
+        e
+    };
+    assert(r.is_err());
+    let r = try {
+        let e: Event = json::decode("3")?;
+        e
+    };
+    assert(r.is_err());
+}
+
+type Percent = int where 0 <= self && self <= 100;
+
+#[derive(Serialize, Deserialize)]
+struct Held {
+    at: (int, String),
+    span: (f32, f32, bool),
+    #[serde(omit_none)]
+    next: Option<Box<Held>>,
+    share: Box<Percent>,
+    parts: Vec<(Percent, int, int, String)>,
+}
+
+test "tuples are lists and a box is what it holds" {
+    let seven: Percent = 7;
+    let inner = Held { at: (2, "b".to_string()), span: (0.5, -1.0, false), next: None, share: Box::new(seven), parts: Vec::new() };
+    let half: Percent = 50;
+    let all: Percent = 100;
+    let mut parts: Vec<(Percent, int, int, String)> = Vec::new();
+    parts.push((half, 1, 2, "x".to_string()));
+    let h = Held { at: (1, "a".to_string()), span: (0.1, 2.5, true), next: Some(Box::new(inner)), share: Box::new(all), parts };
+    let text = json::encode(&h);
+    let written: &str = &text;
+    assert(written == r#"{"at":[1,"a"],"span":[0.1,2.5,true],"next":{"at":[2,"b"],"span":[0.5,-1.0,false],"share":7,"parts":[]},"share":100,"parts":[[50,1,2,"x"]]}"#);
+    let back: Held = json::decode(written)?;
+    assert(back.at.0 == 1 && back.span.2 && back.parts.len() == 1 && back.parts[0].3.as_str() == "x");
+    let again = json::encode(&back);
+    assert(again.as_str() == written);
+
+    // A list of another length is no such tuple, and a refined value in one is checked.
+    let r = try {
+        let t: (int, int) = json::decode("[1,2,3]")?;
+        t.0
+    };
+    assert(r.is_err());
+    let r = try {
+        let t: (int, int, int) = json::decode("[1,2]")?;
+        t.0
+    };
+    assert(r.is_err());
+    let r = try {
+        let t: (Percent, int) = json::decode("[101,2]")?;
+        t.1
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("Percent")),
+    }
+    let r = try {
+        let b: Box<Percent> = json::decode("-1")?;
+        let n: int = *b;
+        n
+    };
+    assert(r.is_err());
+}
+
+test "an `f32` is written as itself and read as the nearest" {
+    let x: f32 = 0.1;
+    let text = json::encode(&x);
+    let written: &str = &text;
+    assert(written == "0.1");
+    let back: f32 = json::decode(written)?;
+    assert(back == x);
+    let third: f32 = 1.0 / 3.0;
+    let text = json::encode(&third);
+    let back: f32 = json::decode(&text)?;
+    assert(back == third);
+    // More digits than an `f32` holds, and a number without a fraction.
+    let y: f32 = json::decode("0.30000000000000004")?;
+    let near: f32 = 0.3;
+    assert(y == near);
+    let z: f32 = json::decode("-7")?;
+    let seven: f32 = -7.0;
+    assert(z == seven);
+    let r = try {
+        let big: f32 = json::decode("1e300")?;
+        big
+    };
+    assert(r.is_err());
+    let r = try {
+        let no: f32 = json::decode(r#""1.5""#)?;
+        no
+    };
+    assert(r.is_err());
+}
+
+/// Refined fields in the variants of an enum written without a tag.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+enum Portion {
+    Share(Percent),
+    Pair(Percent, int),
+    Named { share: Percent },
+    Other { n: int },
+}
+
+test "a value that breaks a variant's refinement is not that variant" {
+    let p: Portion = json::decode("50")?;
+    assert(p == Portion::Share(50));
+    let p: Portion = json::decode("[50,1]")?;
+    assert(p == Portion::Pair(50, 1));
+    let p: Portion = json::decode(r#"{"share":7}"#)?;
+    assert(p == Portion::Named { share: 7 });
+    // 700 is no `Percent`, so the value is the next variant it can be read as.
+    let p: Portion = json::decode(r#"{"share":700,"n":1}"#)?;
+    assert(p == Portion::Other { n: 1 });
+    let r = try {
+        let p: Portion = json::decode("500")?;
+        p
+    };
+    assert(r.is_err());
+}

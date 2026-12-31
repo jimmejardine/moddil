@@ -376,11 +376,17 @@ Left:
   (`W.implements(Tr)`, whether it is a refinement), and `W { … }` makes no value of it. A
   function named by its trait (`default = Default::default`) is no key's value.
 - `serde`: a refined field the text leaves out (`#[default]`, `#[serde(skip)]`) is its type's
-  default, which traps where it breaks the refinement and is no `DecodeError`: a template
-  cannot ask `Default::default()` of the base and make the value with `new`. A tuple, a
-  `Box<T>` and an untagged enum's variant with fields have no `Deserialize`.
-- `serde`: `f32` (the prelude has no `f64` to `f32` that may lose digits), and an enum with
-  fields written under its variant's name, with no `tag` and no `untagged` (refused today).
+  default, which traps where it breaks the refinement and is no `DecodeError`. A template can
+  ask the base's default and make the value with `refine` (`F::Base`, `comptime.type.2`), but
+  that is not the type's default where the refinement has an `impl Default` of its own
+  (`refine.own.1`), and reflection does not say whether it has: `f.implements(Tr)` holds for
+  an impl of its own and for its base's alike. `cli` refuses a refinement marked `#[default]`
+  for the same reason.
+- `serde`: an `f32` is read as the `f64` the text is, then as the nearest `f32` to what
+  `Display` writes of that, a second rounding: the prelude has no `f64` to `f32` that rounds
+  (`num.convert.1` has `to`, which fails on a value that is not exact), nor do the number
+  rules ask for one. Tuples of more than four elements have no `Serialize` (a derive
+  function outside the prelude has no `#[derive_for]`).
 
 **P126. Property tests, what is left** (`mods/prop`, `crates/sema`, `crates/moddil`; M;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
@@ -420,8 +426,8 @@ and an enum's variants subcommands, with `--help` from the doc comments
 Left:
 - a field's default of a type that names a type parameter is not built (nor is a
   parameter's: `crates/sema`);
-- an `Option` or a `Vec` of a refinement, and a refinement marked `#[default]`: a template
-  makes a refined value only of the field's own type (`f.new`; a type as a value, P125);
+- a refinement marked `#[default]`: its type's default may break it, and a template cannot
+  tell a refinement's own `impl Default` from its base's (P125);
 - help on standard output, which `Stdio` does not have (P145);
 - `#[derive(Config)]`: the layer of a configuration file between the defaults and the
   environment, `Secret<T>` fields read from neither the command line nor help, the

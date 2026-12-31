@@ -2026,7 +2026,6 @@ fn serde_refuses_attributes_it_cannot_apply() {
         "[E1013] Error: `Alone`: `content` is written beside a `tag`",
         "[E1013] Error: the field `0` of `Placed`: a positional field is written by its place",
         "[E1013] Error: the variant `One` of `Styled2`: `rename_all` is `camelCase`",
-        "[E1013] Error: the variant `One` of `Untagged`: a variant with fields is written under",
         "[E1013] Error: the field `a` of `Fields`: `#[serde(omit_none)]` is for an `Option`",
         // A `default` function that does not give the field's type.
         "[E1013] Error: the value of `default` is a function `fn() -> String`: `standard_port` \
@@ -2034,7 +2033,7 @@ fn serde_refuses_attributes_it_cannot_apply() {
     ] {
         assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
     }
-    assert!(stderr.contains("moddil: 14 errors"), "{stderr}");
+    assert!(stderr.contains("moddil: 13 errors"), "{stderr}");
 }
 
 /// What `cli`'s derive refuses (`mods/cli`): a field whose type is no argument's, an

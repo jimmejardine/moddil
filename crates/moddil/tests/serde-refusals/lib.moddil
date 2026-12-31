@@ -23,11 +23,6 @@ enum Positional {
 }
 
 #[derive(Serialize)]
-enum Untagged {
-    One { a: int },
-}
-
-#[derive(Serialize)]
 struct Fields {
     #[serde(omit_none)]
     a: int,

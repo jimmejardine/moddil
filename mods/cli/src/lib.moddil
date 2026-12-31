@@ -16,8 +16,8 @@
 //!   `bool`, is that where its argument is not given: help shows it if its type is `Display`.
 //!
 //! `T` is a type read from text (`FromStr`: `String`, the integers, `f64`, `bool`, `char`, or
-//! a program's own), and a flag that must be given or has a default may be of a refinement of
-//! one. `#[arg(…)]` on a field says more: `positional` (it is the next bare argument, not a
+//! a program's own), or a refinement of one: its value is made with the refinement's `new`,
+//! and one that breaks it is an error that names the argument. `#[arg(…)]` on a field says more: `positional` (it is the next bare argument, not a
 //! flag), `short = 'v'` (`-v` too), `name = "…"` (the flag's name; a field's is its own with
 //! `-` for `_`), `value = "…"` (what its value is called in help), `default = …` (a
 //! literal, read as the argument's text is), `count` (on an `int`: a switch, and the field
@@ -588,6 +588,45 @@ impl<T: FromStr> Many for Vec<T> {
         if let Some(g) = found.of(field) {
             for v in g.values.iter() {
                 out.push(read(g, v)?);
+            }
+        }
+        out
+    }
+}
+
+// `text` as a value of the argument `g`, a refinement's: its base's is read, and made the
+// refinement's with its `new`, so one that breaks it is an error that names the argument.
+fn read_refined<T: Refined>(g: &Given, text: &str) -> T with fail(CliError)
+    where T::Base: FromStr,
+{
+    let base: T::Base = read(g, text)?;
+    try { T::refine(base)? } catch {
+        e => fail(CliError::Refused { arg: g.shown.clone(), value: text.to_string(), clause: e.clause.to_string() }),
+    }
+}
+
+/// An `Option` or a `Vec` of a refinement of a type read from text: a field that may be left
+/// out, or given any number of times, whose values are each made with the refinement's `new`.
+pub trait OfRefined {
+    /// The value of the field `field`: each value given, as the refinement's.
+    fn of_refined(found: &Found, field: &str) -> Self with fail(CliError);
+}
+
+impl<T: Refined> OfRefined for Option<T> where T::Base: FromStr, {
+    fn of_refined(found: &Found, field: &str) -> Option<T> with fail(CliError) {
+        match found.of(field) {
+            Some(g) => Some(read_refined(g, &g.values[0])?),
+            None    => None,
+        }
+    }
+}
+
+impl<T: Refined> OfRefined for Vec<T> where T::Base: FromStr, {
+    fn of_refined(found: &Found, field: &str) -> Vec<T> with fail(CliError) {
+        let mut out = Vec::new();
+        if let Some(g) = found.of(field) {
+            for v in g.values.iter() {
+                out.push(read_refined(g, v)?);
             }
         }
         out
@@ -1227,7 +1266,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             } else if const f.type_name == "bool" {
                                 sub.switch(f.name)
                             } else if const f.is_option() {
-                                if const f.has_default() { if sub.given(f.name) { sub.optional(f.name)? } else { f.default() } } else { sub.optional(f.name)? }
+                                if const f.has_default() { if sub.given(f.name) { (if const f.implements(OfRefined) { OfRefined::of_refined(sub, f.name)? } else { sub.optional(f.name)? }) } else { f.default() } } else { (if const f.implements(OfRefined) { OfRefined::of_refined(sub, f.name)? } else { sub.optional(f.name)? }) }
                             } else if const f.is_refined() {
                                 if const f.has_default() {
                                     if sub.given(f.name) {
@@ -1247,7 +1286,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             } else if const f.implements(FromStr) {
                                 if const f.has_default() { if sub.given(f.name) { sub.one(f.name)? } else { f.default() } } else if const f.is_default() { sub.or_default(f.name)? } else { sub.one(f.name)? }
                             } else if const f.implements(Many) {
-                                if const f.has_default() { if sub.given(f.name) { Many::many(sub, f.name)? } else { f.default() } } else { Many::many(sub, f.name)? }
+                                if const f.has_default() { if sub.given(f.name) { (if const f.implements(OfRefined) { OfRefined::of_refined(sub, f.name)? } else { Many::many(sub, f.name)? }) } else { f.default() } } else { (if const f.implements(OfRefined) { OfRefined::of_refined(sub, f.name)? } else { Many::many(sub, f.name)? }) }
                             } else {
                                 unreachable("the derive refuses a field of this type")
                             }, } };
@@ -1265,7 +1304,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                 } else if const f.type_name == "bool" {
                     found.switch(f.name)
                 } else if const f.is_option() {
-                    if const f.has_default() { if found.given(f.name) { found.optional(f.name)? } else { f.default() } } else { found.optional(f.name)? }
+                    if const f.has_default() { if found.given(f.name) { (if const f.implements(OfRefined) { OfRefined::of_refined(found, f.name)? } else { found.optional(f.name)? }) } else { f.default() } } else { (if const f.implements(OfRefined) { OfRefined::of_refined(found, f.name)? } else { found.optional(f.name)? }) }
                 } else if const f.is_refined() {
                     if const f.has_default() {
                         if found.given(f.name) {
@@ -1285,7 +1324,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                 } else if const f.implements(FromStr) {
                     if const f.has_default() { if found.given(f.name) { found.one(f.name)? } else { f.default() } } else if const f.is_default() { found.or_default(f.name)? } else { found.one(f.name)? }
                 } else if const f.implements(Many) {
-                    if const f.has_default() { if found.given(f.name) { Many::many(found, f.name)? } else { f.default() } } else { Many::many(found, f.name)? }
+                    if const f.has_default() { if found.given(f.name) { (if const f.implements(OfRefined) { OfRefined::of_refined(found, f.name)? } else { Many::many(found, f.name)? }) } else { f.default() } } else { (if const f.implements(OfRefined) { OfRefined::of_refined(found, f.name)? } else { Many::many(found, f.name)? }) }
                 } else {
                     unreachable("the derive refuses a field of this type")
                 }, } }

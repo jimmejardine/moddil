@@ -161,6 +161,16 @@ impl Encoder {
         }
     }
 
+    /// An `f32`, as `Display` writes it, which reads back as the same `f32`; `null` for one
+    /// that is infinite or none.
+    pub fn float32(&mut self, x: f32) {
+        if x.is_finite() {
+            self.text.push_str(x.text());
+        } else {
+            self.text.push_str("null");
+        }
+    }
+
     /// `true` or `false`.
     pub fn boolean(&mut self, b: bool) {
         self.text.push_str(if b { "true" } else { "false" });
@@ -248,6 +258,24 @@ impl Decoder {
         match &self.value {
             Json::List(_) => {}
             _             => fail(DecodeError::new(String::from_str("expected a list"))),
+        }
+    }
+
+    /// Refuses a value that is not a list of `n` elements.
+    pub fn list_of(&self, n: int) with fail(DecodeError) {
+        match &self.value {
+            Json::List(items) if items.len() == n => {}
+            _                                     => fail(DecodeError::new(fmt"expected a list of {n} elements")),
+        }
+    }
+
+    /// The name of the variant an enum written under its variant's name is: the text itself,
+    /// or the name of the one member of an object.
+    pub fn variant(&self) -> String with fail(DecodeError) {
+        match &self.value {
+            Json::Text(s)                               => s.clone(),
+            Json::Object(members) if members.len() == 1 => members[0].name.clone(),
+            _                                           => fail(DecodeError::new(String::from_str("expected a variant's name, or an object of one member so named"))),
         }
     }
 
