@@ -1,0 +1,9 @@
+// covers: comptime.eval.1
+//
+// A `type` item, an associated type or a const defined in terms of itself names nothing.
+
+const A: int = B + 1;  //~ E1004
+const B: int = A + 1;  //~ E1004
+test "t" {
+    assert(A > 0);
+}

@@ -1,0 +1,6 @@
+[mod]
+name = "closure_made_outside_kept"
+edition = "2027"
+
+[dependencies]
+alloc = { path = "../../../../../mods/alloc" }

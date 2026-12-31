@@ -1,0 +1,25 @@
+// covers: view.borrow.7, view.borrow.4
+//
+// Nothing is changed through a `&mut` borrow reached through a shared one: two shared borrows
+// of it would change the same place.
+
+view Hole<T> {
+    o: &mut Option<T>,
+}
+fn fill<T>(x: &Hole<T>, y: T) {
+    *x.o = Some(y);  //~ E0302
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        let h = Hole { o: &mut o };
+        fill(&h, &v);  //~ E0308
+    }
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    match o {
+        Some(r) => assert(r[0] == 7),
+        None    => assert(false),
+    }
+}

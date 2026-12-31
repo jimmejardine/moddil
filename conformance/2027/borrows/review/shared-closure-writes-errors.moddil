@@ -1,0 +1,19 @@
+// covers: view.borrow.7, expr.closure.capture.1
+//
+// Nothing is changed through a `&mut` borrow reached through a shared one: two shared borrows
+// of it would change the same place.
+
+fn call2<F: Fn()>(f: F) {
+    f();
+    f();
+}
+test "t" {
+    let mut a: Vec<int> = [7];
+    {
+        let m = &mut a;
+        call2(|| {  //~ E0801
+            m.push(1);
+        });
+    }
+    assert(a.len() == 3);
+}

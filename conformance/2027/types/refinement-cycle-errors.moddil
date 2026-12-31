@@ -1,0 +1,9 @@
+// covers: type.alias.cycle.1
+//
+// A `type` item, an associated type or a const defined in terms of itself names nothing.
+
+type P = Q where self > 0;  //~ E0211
+type Q = P where self < 9;
+test "t" {
+    let x: P = 1;
+}

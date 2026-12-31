@@ -1,0 +1,37 @@
+// covers: view.hold.1, view.borrow.4
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+trait Putter<T, U>: Owned {
+    fn put(&self, s: &mut T, x: U);
+}
+struct P {}
+impl Putter<Vec<&Vec<int>>, &Vec<int>> for P {
+    fn put(&self, s: &mut Vec<&Vec<int>>, x: &Vec<int>) {
+        s.push(x);
+    }
+}
+struct Ops<T, U> {
+    p: Box<dyn Putter<T, U>>,
+}
+fn f<T, U>(s: &mut T, x: U, ops: &Ops<T, U>) {
+    ops.p.put(s, x);
+}
+test "t" {
+    let mut keep: Vec<&Vec<int>> = [];
+    let ops: Ops<Vec<&Vec<int>>, &Vec<int>> = Ops { p: Box::new(P {}) };
+    let mut v: Vec<int> = [7];
+    f(&mut keep, &v, &ops);
+    v[0] = 8;  // `v` is still borrowed by `keep`: should be E0306  //~ E0305
+    v.push(1);  //~ E0305
+    v.push(2);  //~ E0305
+    v.push(3);  //~ E0305
+    v.push(4);  //~ E0305
+    v.push(5);  //~ E0305
+    v.push(6);  //~ E0305
+    v.push(7);  //~ E0305
+    v.push(8);  //~ E0305
+    v.push(9);  //~ E0305
+    assert(keep[0][0] == 8);
+}

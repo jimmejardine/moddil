@@ -1,0 +1,30 @@
+// covers: view.borrow.7, view.borrow.5
+//
+// Nothing is changed through a `&mut` borrow reached through a shared one: two shared borrows
+// of it would change the same place.
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+trait Vis {
+    fn visit(&self, n: &Vec<int>);
+}
+impl Vis for Out {
+    fn visit(&self, n: &Vec<int>) {
+        *self.o = Some(n);  //~ E0302
+    }
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        let h = Out { o: &mut o };
+        h.visit(&v);
+    }
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    match o {
+        Some(r) => assert(r[0] == 7),
+        None    => assert(false),
+    }
+}

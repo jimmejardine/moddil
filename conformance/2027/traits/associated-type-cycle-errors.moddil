@@ -1,0 +1,17 @@
+// covers: trait.assoc.cycle.1
+//
+// A `type` item, an associated type or a const defined in terms of itself names nothing.
+
+trait A {
+    type X;
+}
+struct S {}
+struct T {}
+impl A for S {  //~ E0211
+    type X = <T as A>::X;
+}
+impl A for T {  //~ E0211
+    type X = <S as A>::X;
+}
+fn f(x: <S as A>::X) {}
+test "t" {}

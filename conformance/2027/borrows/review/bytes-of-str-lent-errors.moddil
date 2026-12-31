@@ -1,0 +1,15 @@
+// covers: view.hold.1, view.borrow.6
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+fn with_bytes<R, F: Fn(&[u8]) -> R>(a: &str, f: F) -> R {
+    f(a.as_bytes())
+}
+test "t" {
+    let mut s = "hello".to_string();
+    let r = with_bytes(s.as_str(), |b| b);
+    s.clear();  //~ E0305
+    s.push_str("zzzzz");  //~ E0305
+    assert(r[0] == 104);
+}

@@ -1,0 +1,67 @@
+// covers: view.hold.1
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+view G {
+    r: &mut Vec<int>,
+}
+
+impl Drop for G {
+    fn drop(self) {
+        self.r[0] = 99;
+        grow(self.r);
+    }
+}
+
+trait Has {
+    type T;
+}
+
+struct M {}
+
+impl Has for M {
+    type T = &Vec<int>;
+}
+
+struct M2 {}
+
+impl Has for M2 {
+    type T = &mut Vec<int>;
+}
+
+struct WA<X: Has> {
+    v: X::T,
+}
+
+fn id<A>(a: A) -> A {
+    a
+}
+
+test "t" {
+    let o: WA<M>;
+    {
+        let v: Vec<int> = [7];
+        o = id(WA { v: &v });  //~ E0308
+    }
+    churn();
+    assert(o.v[0] == 7);
+}

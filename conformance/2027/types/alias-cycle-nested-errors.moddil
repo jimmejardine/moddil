@@ -1,0 +1,10 @@
+// covers: type.alias.cycle.1
+//
+// A `type` item, an associated type or a const defined in terms of itself names nothing.
+
+type A = Vec<B>;  //~ E0211
+type B = Option<A>;
+test "t" {
+    let x: A = [];
+    assert(x.len() == 0);
+}

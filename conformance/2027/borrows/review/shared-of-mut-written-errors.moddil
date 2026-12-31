@@ -1,0 +1,14 @@
+// covers: view.borrow.7, borrow.mut.1
+//
+// Nothing is changed through a `&mut` borrow reached through a shared one: two shared borrows
+// of it would change the same place.
+
+test "t" {
+    let mut a: Vec<int> = [7];
+    let m = &mut a;
+    let p = &m;
+    let q = &m;
+    let e = &(*p)[0];
+    (*q)[0] = 8;  // should be E0302  //~ E0302
+    assert(*e == 7);
+}

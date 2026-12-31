@@ -1,0 +1,7 @@
+[mod]
+name = "shared_state_made_outside_errors"
+edition = "2027"
+
+[dependencies]
+alloc = { path = "../../../../../mods/alloc" }
+sync = { path = "../../../../../mods/sync" }

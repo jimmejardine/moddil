@@ -1,0 +1,25 @@
+// covers: view.hold.1
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+trait Has {
+    type T;
+}
+struct M2 {}
+impl Has for M2 {
+    type T = &mut Vec<int>;
+}
+struct WA<X: Has> {
+    v: X::T,
+}
+fn id<A>(a: A) -> A {
+    a
+}
+test "t" {
+    let mut a: Vec<int> = [7];
+    let o: WA<M2> = id(WA { v: &mut a });
+    let e = &a[0];  //~ E0305
+    o.v[0] = 8;
+    assert(*e == 7);
+}

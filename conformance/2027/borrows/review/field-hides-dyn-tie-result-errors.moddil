@@ -1,0 +1,31 @@
+// covers: view.hold.1, view.borrow.4
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+trait Mk<T, U>: Owned {
+    fn mk(&self, x: T) -> U;
+}
+struct P {}
+impl Mk<&Vec<int>, &Vec<int>> for P {
+    fn mk(&self, x: &Vec<int>) -> &Vec<int> {
+        x
+    }
+}
+struct M<T, U> {
+    m: Box<dyn Mk<T, U>>,
+}
+fn f<T, U>(x: T, m: &M<T, U>) -> U {
+    m.m.mk(x)
+}
+fn local<U>(m: &M<&Vec<int>, U>) -> U {
+    let v: Vec<int> = [7];
+    m.m.mk(&v)  //~ E0308
+}
+test "t" {
+    let m: M<&Vec<int>, &Vec<int>> = M { m: Box::new(P {}) };
+    let r = local(&m);  // a borrow of `local`'s own local
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    assert(r[0] == 7);
+}

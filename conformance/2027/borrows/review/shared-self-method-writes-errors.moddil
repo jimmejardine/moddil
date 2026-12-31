@@ -1,0 +1,22 @@
+// covers: view.borrow.7
+//
+// Nothing is changed through a `&mut` borrow reached through a shared one: two shared borrows
+// of it would change the same place.
+
+view G2 {
+    r: &mut Vec<int>,
+}
+
+impl G2 {
+    fn add(&self, n: int) {
+        self.r.push(n);  //~ E0302
+    }
+}
+test "t" {
+    let mut a: Vec<int> = [7];
+    {
+        let h = G2 { r: &mut a };
+        h.add(1);
+    }
+    assert(a.len() == 2);
+}

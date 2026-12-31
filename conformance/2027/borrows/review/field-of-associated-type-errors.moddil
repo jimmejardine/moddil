@@ -1,0 +1,28 @@
+// covers: view.hold.1, view.infect.1
+//
+// What a type is asked is asked of what a value of it may hold: a field's `dyn` value, an
+// associated type as its impl gives it, the bytes of a `&str`.
+
+trait Has {
+    type T;
+}
+struct M {}
+impl Has for M {
+    type T = &Vec<int>;
+}
+struct WA<X: Has> {
+    v: X::T,
+}
+fn id<A>(a: A) -> A {
+    a
+}
+fn mk() -> WA<M> {
+    let v: Vec<int> = [7];
+    id(WA { v: &v })  //~ E0308
+}
+test "t" {
+    let o = mk();
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    assert(o.v[0] == 7);
+}

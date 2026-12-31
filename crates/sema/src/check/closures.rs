@@ -828,7 +828,7 @@ impl Checker<'_> {
             *c = c.map(&mut |t| f(t));
         }
         // The method each closure call runs: by the closure's kind, or the strongest bound.
-        for (e, _callee, t, tuple) in std::mem::take(&mut self.closure_calls) {
+        for (e, callee, t, tuple) in std::mem::take(&mut self.closure_calls) {
             let t = f(&self.solver.deep(&t));
             let tuple = f(&super::finish::erase(&self.solver.deep(&tuple)));
             let kind = match &t {
@@ -849,6 +849,11 @@ impl Checker<'_> {
                     .min()
                     .unwrap_or(ClosureKind::FnOnce),
             };
+            // One that changes what it holds is reached with no shared borrow on the way
+            // (`(hs[i])(x)` of a `Vec<Box<dyn FnMut(int)>>`).
+            if kind == ClosureKind::FnMut {
+                self.check_unique(callee);
+            }
             let key = match kind {
                 ClosureKind::Fn => Lang::Fn,
                 ClosureKind::FnMut => Lang::FnMut,

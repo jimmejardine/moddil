@@ -1,0 +1,38 @@
+// covers: alloc.view.1
+//
+// What a `with Alloc` block allocates borrows the allocator wherever it goes: through a
+// closure, a borrow, a view or an iterator made outside the block, a destructor run in it, an
+// error, or state shared with a value made outside.
+
+use alloc::{Arena, Scratch};
+
+fn mk(n: int) -> String {
+    let mut s = "hello hello hello hello ".to_string();
+    s.push_str(n.text());
+    s
+}
+
+fn chk(s: &String) -> bool {
+    s.as_str() == "hello hello hello hello 1"
+}
+
+view K {
+    o: &mut Vec<String>,
+}
+impl K {
+    fn add(&mut self) {
+        self.o.push(mk(1));
+    }
+}
+test "t" {
+    let mut a = Arena::new(4096);
+    let mut outer: Vec<String> = [];
+    {
+        let mut k = K { o: &mut outer };
+        with Alloc = &a {
+            k.add();
+        }
+    }
+    a.reset();  //~ E0305
+    assert(chk(&outer[0]));
+}
