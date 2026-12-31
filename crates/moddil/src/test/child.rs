@@ -4,7 +4,8 @@
 //! `moddil test` starts this command again as `moddil __native-tests`, which checks the program
 //! once, compiles the tests together and runs them, as many at once as there are cores. It
 //! says on its standard output when each starts and how each went, a line each, marked so that
-//! what a test prints itself passes through. If the process dies, the tests that had started
+//! what is printed beside them passes through. What a test writes itself is kept, and sent
+//! with how it went. If the process dies, the tests that had started
 //! and not finished are each run again alone, which names the one that crashes, and the tests
 //! that had not started run in a new process.
 //!
@@ -61,9 +62,15 @@ pub(crate) fn serve(
                     Ok(tests) => {
                         // Under each seed: a time limit is each run's.
                         say(&format!("start {index} {seed}"));
-                        let (observed, result) = tests.run(k, Options { seed, ..options });
+                        // What it writes on this thread is kept, to show with how it went.
+                        let ((observed, result), (out, said)) = moddil_os::capture(|| {
+                            let ran = tests.run(k, Options { seed, ..options });
+                            (ran, moddil_os::captured())
+                        });
                         let result = result.map_err(|stop| Stopped::native(db, program, stop));
-                        judged(files, t, &observed, result, runner)
+                        let mut run = judged(files, t, &observed, result, runner);
+                        (run.out, run.said) = (out, said);
+                        run
                     }
                     Err(why) => {
                         say(&format!("start {index} {seed}"));
@@ -72,10 +79,12 @@ pub(crate) fn serve(
                     }
                 });
                 say(&format!(
-                    "ran {index} {} {}\t{}",
+                    "ran {index} {} {}\t{}\t{}\t{}",
                     u8::from(run.passed),
                     escaped(&run.line),
-                    escaped(&String::from_utf8_lossy(&run.err))
+                    escaped(&String::from_utf8_lossy(&run.err)),
+                    escaped(&String::from_utf8_lossy(&run.out)),
+                    escaped(&String::from_utf8_lossy(&run.said))
                 ));
             }
         },
@@ -323,15 +332,18 @@ impl Batch<'_> {
                     }
                 }
                 ["ran", i, passed, rest] => {
-                    let (shown, err) = rest.split_once('\t').unwrap_or((rest, ""));
+                    let mut parts = rest.split('\t').map(unescaped);
+                    let mut part = || parts.next().unwrap_or_default();
                     if let Ok(i) = i.parse() {
                         running.remove(&i);
                         done.insert(
                             i,
                             TestRun {
                                 passed: passed == "1",
-                                line: unescaped(shown),
-                                err: unescaped(err).into_bytes(),
+                                line: part(),
+                                err: part().into_bytes(),
+                                out: part().into_bytes(),
+                                said: part().into_bytes(),
                             },
                         );
                     }

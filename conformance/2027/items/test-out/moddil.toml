@@ -1,5 +1,5 @@
 [mod]
-name = "stdio_tests"
+name = "test-out"
 edition = "2027"
 
 [dependencies]

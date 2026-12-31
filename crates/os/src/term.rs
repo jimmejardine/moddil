@@ -8,93 +8,21 @@
 //! reader in a process: the same thread that listens for a `stop` line while no terminal is
 //! open ([`crate::net::Net::watch_signals`]).
 //!
-//! Standard input alone (`os.stdio.3`) is such a connection too ([`open_input`]), with nothing
-//! written to its other end: a task that waits for its bytes waits on a channel, so one that
-//! is cancelled leaves them where they are, for the next to read.
+//! Standard input's reader is [`crate::stdin`]'s, which the program's own handle on standard
+//! input shares (`os.stdio.3`).
 
 #![allow(unsafe_code)]
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::{Mutex, Once, PoisonError};
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Mutex, PoisonError};
 
-/// Called with each line standard input brings while no terminal is open: whether to go on.
-type OnLine = Box<dyn FnMut(&str) -> bool + Send>;
-
-/// Where standard input goes: the connection open for it (the terminal's, or standard
-/// input's own), if one is, and else to whoever reads lines.
-struct Input {
-    terminal: Option<TcpStream>,
-    on_line: Option<OnLine>,
-    /// The bytes of a line not yet ended, read while no connection was open: the first a
-    /// connection opened then is given.
-    line: Vec<u8>,
-    /// Whether standard input has ended: a connection opened after has nothing to wait for.
-    ended: bool,
-}
-
-static INPUT: Mutex<Input> = Mutex::new(Input {
-    terminal: None,
-    on_line: None,
-    line: Vec::new(),
-    ended: false,
-});
-static READER: Once = Once::new();
 /// Told once the thread that writes what the program sends the terminal to standard output
 /// has written it all.
 static WRITTEN: Mutex<Option<std::sync::mpsc::Receiver<()>>> = Mutex::new(None);
 
 /// How long the end of a run waits for the terminal to take what it was sent.
 const END: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Starts the one thread that reads standard input, unless it runs.
-fn read_input() {
-    READER.call_once(|| {
-        std::thread::spawn(|| {
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = match std::io::stdin().lock().read(&mut buf) {
-                    Ok(n) if n > 0 => n,
-                    // Standard input ended: a terminal open is told so.
-                    _ => {
-                        let mut input = INPUT.lock().unwrap_or_else(PoisonError::into_inner);
-                        input.ended = true;
-                        if let Some(t) = input.terminal.take() {
-                            let _ = t.shutdown(Shutdown::Write);
-                        }
-                        return;
-                    }
-                };
-                let mut input = INPUT.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(t) = &mut input.terminal {
-                    if t.write_all(&buf[..n]).is_err() {
-                        input.terminal = None;
-                    }
-                    continue;
-                }
-                for &b in &buf[..n] {
-                    if b != b'\n' {
-                        input.line.push(b);
-                        continue;
-                    }
-                    let text = String::from_utf8_lossy(&input.line).into_owned();
-                    input.line.clear();
-                    let go_on = input.on_line.as_mut().is_none_or(|f| f(&text));
-                    if !go_on {
-                        input.on_line = None;
-                    }
-                }
-            }
-        });
-    });
-}
-
-/// Has `f` called with each line standard input brings while no terminal is open, until it
-/// says to stop.
-pub(crate) fn on_lines(f: OnLine) {
-    INPUT.lock().unwrap_or_else(PoisonError::into_inner).on_line = Some(f);
-    read_input();
-}
 
 /// A connection over the loopback: the program's end, and the other.
 fn pair() -> std::io::Result<(TcpStream, TcpStream)> {
@@ -112,34 +40,6 @@ fn pair() -> std::io::Result<(TcpStream, TcpStream)> {
     Ok((ours, theirs))
 }
 
-/// From now on standard input's bytes go to `theirs`, first those of a line read and not yet
-/// ended; if it has ended, `theirs` is told so at once.
-fn route(mut theirs: TcpStream) {
-    let mut input = INPUT.lock().unwrap_or_else(PoisonError::into_inner);
-    let line = std::mem::take(&mut input.line);
-    let taken = theirs.write_all(&line).is_ok();
-    if input.ended || !taken {
-        let _ = theirs.shutdown(Shutdown::Write);
-        input.terminal = None;
-        return;
-    }
-    input.terminal = Some(theirs);
-    drop(input);
-    read_input();
-}
-
-/// Opens standard input alone (`os.stdio.3`): the program's end of a connection whose other
-/// end is standard input. What is sent to it goes nowhere.
-///
-/// # Errors
-///
-/// The loopback's, if it gives no connection.
-pub(crate) fn open_input() -> std::io::Result<TcpStream> {
-    let (ours, theirs) = pair()?;
-    route(theirs);
-    Ok(ours)
-}
-
 /// Opens the terminal: the program's end of a connection whose other end is standard input
 /// and standard output.
 ///
@@ -149,7 +49,7 @@ pub(crate) fn open_input() -> std::io::Result<TcpStream> {
 pub(crate) fn open() -> std::io::Result<TcpStream> {
     let (ours, theirs) = pair()?;
     let mut out = theirs.try_clone()?;
-    route(theirs);
+    crate::stdin::to_terminal(theirs);
     let (done, written) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
@@ -164,10 +64,7 @@ pub(crate) fn open() -> std::io::Result<TcpStream> {
         }
         // The program closed it: standard input is the lines' again, and the terminal as it
         // was found.
-        INPUT
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .terminal = None;
+        crate::stdin::terminal_closed();
         raw(false);
         let _ = done.send(());
     });

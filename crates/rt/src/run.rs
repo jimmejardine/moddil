@@ -1911,6 +1911,23 @@ pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     n as u64
 }
 
+/// `core::os::take_line`: what standard input, handle `id`, has, as far as its first line
+/// feed, into the `n` at `out`; how many.
+///
+/// # Safety
+///
+/// `out` points to `n` writable bytes.
+#[unsafe(export_name = "moddil_rt_os_take_line")]
+pub unsafe extern "C" fn os_take_line(id: u64, out: *mut u8, n: u64) -> u64 {
+    // SAFETY: the caller gives `n` bytes at `out`.
+    let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
+    #[cfg(not(target_arch = "wasm32"))]
+    let n = ctx().net.get().map_or(0, |n| n.take_line(id as usize, buf));
+    #[cfg(target_arch = "wasm32")]
+    let n = with_net(0, |n| n.take_line(id as usize, buf));
+    n as u64
+}
+
 /// `core::os::send`: the `n` bytes at `p` on connection `conn`; 1 if they went.
 ///
 /// # Safety

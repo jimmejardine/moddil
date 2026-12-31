@@ -206,6 +206,12 @@ impl Files {
         std::fs::write(files.dir.join("core.mjs"), include_str!("core.mjs"))?;
         std::fs::write(files.runtime(), crate::runtime::BYTES)?;
         std::fs::write(files.shim(), crate::module::shim())?;
+        // A run whose standard output takes no more ends this process where it is
+        // (`os.stdio.1`), and drops nothing: they are removed first.
+        let dir = files.dir.clone();
+        moddil_os::when_gone(move || {
+            let _ = std::fs::remove_dir_all(dir);
+        });
         Ok(files)
     }
 
@@ -236,6 +242,13 @@ struct Host {
     /// host ends, so its pending read of it ends.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     stdout: BufReader<ChildStdout>,
+    /// What the run of `main` wants of this process's standard input, and what tells who
+    /// reads it of a change.
+    wants: Arc<(Mutex<Wants>, std::sync::Condvar)>,
+    /// Whether a thread reads this process's standard input for it ([`forward_stdin`]).
+    forwards: bool,
+    /// Whether the run has asked for standard input.
+    asked: bool,
 }
 
 impl Host {
@@ -270,6 +283,9 @@ impl Host {
             child: Arc::new(Mutex::new(child)),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             stdout,
+            wants: Arc::default(),
+            forwards: false,
+            asked: false,
         };
         let l = h.line()?;
         if !l.contains_key("ready") {
@@ -366,10 +382,31 @@ impl Host {
                 // written to this process's, in the order it comes.
                 if let Some(text) = l.get("p") {
                     moddil_os::write_stdout(&String::from_utf8_lossy(&unhex(text.str())));
+                    // The host sends it before the run waits with standard input open: it
+                    // may be what the run asks, to be seen before it is answered.
+                    if self.asked {
+                        moddil_os::flush_stdout();
+                    }
                     continue;
                 }
                 if let Some(text) = l.get("e") {
                     moddil_os::write_stderr(&String::from_utf8_lossy(&unhex(text.str())));
+                    continue;
+                }
+                // The run has taken what it was given of standard input, and asks for more.
+                // It gives it up (0) if it has closed it meanwhile.
+                if let Some(n) = l.get("in") {
+                    self.asked = true;
+                    let (wants, more) = &*self.wants;
+                    wants.lock().unwrap_or_else(PoisonError::into_inner).more = n.num() != 0;
+                    more.notify_all();
+                    continue;
+                }
+                // The run watches for signals: a `stop` line is one.
+                if l.contains_key("sig") {
+                    let (wants, more) = &*self.wants;
+                    wants.lock().unwrap_or_else(PoisonError::into_inner).signals = true;
+                    more.notify_all();
                     continue;
                 }
                 // An answer: the run it is of has written what it will.
@@ -401,6 +438,77 @@ impl Drop for Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .wait();
+    }
+}
+
+/// What a run of `main` wants of the runner's standard input.
+#[derive(Default)]
+struct Wants {
+    /// More of it, for the program (`os.stdio.3`): it has taken what it was given.
+    more: bool,
+    /// Its `stop` lines, as interrupts (`os.1`): the program watches for signals.
+    signals: bool,
+}
+
+/// Reads this process's standard input for a run of `main` in the host whose standard input
+/// is `host`, as `wants` says: nothing while the run wants nothing of it. A read the run asked
+/// for is sent as `stdin` and the bytes in hex, or `stdin end`, one read each time it asks;
+/// while it asks for none and watches for signals, a `stop` line is an interrupt for it.
+fn forward_stdin(host: &Mutex<Option<ChildStdin>>, wants: &(Mutex<Wants>, std::sync::Condvar)) {
+    let say = |text: &str| {
+        let mut s = host.lock().unwrap_or_else(PoisonError::into_inner);
+        s.as_mut()
+            .is_some_and(|s| writeln!(s, "{text}").and_then(|()| s.flush()).is_ok())
+    };
+    let wanted = || {
+        let w = wants.0.lock().unwrap_or_else(PoisonError::into_inner);
+        w.more || w.signals
+    };
+    let mut buf = vec![0u8; 1 << 14];
+    // The bytes of a line not yet ended, read while lines were watched for `stop`.
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        {
+            let mut w = wants.0.lock().unwrap_or_else(PoisonError::into_inner);
+            while !(w.more || w.signals) {
+                w = wants.1.wait(w).unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+        let Some(n) = moddil_os::read_stdin_when_ready(&mut buf, wanted) else {
+            continue;
+        };
+        let more = {
+            let mut w = wants.0.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut w.more)
+        };
+        if more {
+            // The program's, with what was read of a line before it asked.
+            line.extend_from_slice(&buf[..n]);
+            let sent = if line.is_empty() {
+                say("stdin end")
+            } else {
+                let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
+                say(&format!("stdin {hex}"))
+            };
+            if !sent || line.is_empty() {
+                return;
+            }
+            line.clear();
+            continue;
+        }
+        if n == 0 {
+            return;
+        }
+        for &b in &buf[..n] {
+            if b != b'\n' {
+                line.push(b);
+                continue;
+            }
+            if String::from_utf8_lossy(&line).trim() == "stop" && !say("signal 1") {
+                return;
+            }
+            line.clear();
+        }
     }
 }
 
@@ -868,6 +976,11 @@ impl Hosts {
                     Some(h) => h,
                     None => host.insert(self.start(&c, seed)?),
                 };
+                // A test with the OS has this process's standard input, if it asks for it.
+                if os && !std::mem::replace(&mut h.forwards, true) {
+                    let (stdin, wants) = (Arc::clone(&h.stdin), Arc::clone(&h.wants));
+                    std::thread::spawn(move || forward_stdin(&stdin, &wants));
+                }
                 // A host that has ended says so when the test is run.
                 let _ = h.send(&format!("seed {order}"));
                 let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
@@ -907,21 +1020,9 @@ impl Hosts {
     ) -> Result<(String, Option<u8>), Wasm> {
         let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
         let mut host = self.start(&c, None)?;
-        // A `stop` line on this process's standard input is an interrupt for the run (`os.1`).
-        let stdin = Arc::clone(&host.stdin);
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-                if line.trim() == "stop" {
-                    let mut s = stdin.lock().unwrap_or_else(PoisonError::into_inner);
-                    let Some(s) = s.as_mut() else { break };
-                    if writeln!(s, "signal 1").and_then(|()| s.flush()).is_err() {
-                        break;
-                    }
-                }
-                line.clear();
-            }
-        });
+        host.forwards = true;
+        let (stdin, wants) = (Arc::clone(&host.stdin), Arc::clone(&host.wants));
+        std::thread::spawn(move || forward_stdin(&stdin, &wants));
         let json: Vec<String> = args
             .iter()
             .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))

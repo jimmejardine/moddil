@@ -57,8 +57,8 @@ fn main(args: Args, env: Env, stdio: Stdio, files: FsRoot, net: NetRoot, clock: 
   **As built** ([`mods/runtime`](../mods/runtime/src/io.moddil), `os.stdio.1` to `os.stdio.3`):
   `with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() { … }`. Standard output is
   held, and written a block at a time, at each line to a terminal, at `flush()`, before
-  anything goes to standard error, before a read of standard input waits, and when the program
-  ends, by a trap too; standard error is written at once. A program whose standard output takes
+  anything goes to standard error, before a task waits for standard input that has nothing for
+  it, and when the program ends, by a trap too; standard error is written at once. A program whose standard output takes
   no more (`program | head`) ends with 74, quietly.
 - Root capabilities are handlers, or build them
   ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
@@ -325,20 +325,28 @@ press Enter after Ctrl-C, and programs connect to their own listening socket jus
 6. **Testable.** Stdin, sockets and timers are effects, so the simulation runtime can feed input,
    stop and cancel deterministically ([`determinism.md`](determinism.md)).
 
-**As built** (`os.stdio.3`): standard input is read by the runtime, which keeps what it has read,
-on every OS and for a console, a pipe and a file alike (natively a thread of the process, not
-the readiness and console waits of the table above), and a task waits for it on a channel: so
-a read is cancelled by cancelling its task (`timeout`, `race`, a scope that stops), with no
-byte lost and no key pressed, and what the runtime has read ahead is not there for another
-process that shares standard input. `moddil::io`'s `lines()` (not yet `stdin.lines()`) is the
-lender, whose `next` is not yet an arm of a `select`; `moddil::sim`'s `SimStdin` feeds a test's.
+**As built** (`os.stdio.3`): standard input is read as the program takes it. One thread of the
+process waits until a read would not wait (readiness on Unix, with the descriptor left as it
+was found; what a pipe holds on Windows) and says so on a channel, and the read is made when
+the program takes the bytes: so a task waits on a channel, a read is cancelled by cancelling
+its task or by losing a `select`, with no byte lost and no key pressed, and what the program
+does not take is left for a process that shares standard input. A Windows console is read by
+that thread while the program has its standard input open, since a line is echoed and edited
+only by a read of it, and the read is ended with `CancelSynchronousIo` when the program gives
+standard input up (not the wait on the console's handle of the table above). The lines are
+the effect's `lines()`, a lender whose `next` is `#[selectable]`: the arm is chosen once
+standard input has something, and `next` then waits for the rest of a line that came in
+pieces. `moddil::sim`'s `SimStdin` feeds a test's.
 
 ```rust
-fn repl() with stdin: Stdin, Stdout, suspend {
-    let input = stdin.lines();
+fn repl() with stdin: Stdin, Stdout, suspend, fail(NotText) {
+    let mut input = stdin.lines();
     loop {
         select {
-            line = input.next()  => eval(line?),
+            line = input.next()? => match line {
+                Some(l) => eval(l),
+                None    => break,
+            },
             _ = stop_requested() => break,      // Ctrl-C: the pending read is cancelled; no Enter needed
         }
     }

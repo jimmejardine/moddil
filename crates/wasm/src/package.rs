@@ -98,11 +98,14 @@ async function load(file) {{
  * Runs the program's `main`: the log, and a trap, go to `error` (by default the console's);
  * its exit code (`main.exit.1`; 70 after a trap). What it writes to standard output goes to
  * `out`, if given, as text, at each line (by default to the descriptor in Node, and to the
- * console in a page: `os.stdio.1`). `opfs` gives an origin-private file system in
+ * console in a page: `os.stdio.1`). `stdin` gives its standard input, in place of Node's (a
+ * page has none otherwise: `os.stdio.3`): `read()` resolves with the next bytes (a
+ * `Uint8Array`) or `null` at the end, and `close()` says the program has given it up.
+ * `opfs` gives an origin-private file system in
  * place of Node's `fs` or the browser's own (`instantiate`'s). `args` are the program's
  * arguments: the command line's in Node unless given, and none in a page unless given.
  */
-export async function run({{ error = (s) => console.error(s), out, opfs, args }} = {{}}) {{
+export async function run({{ error = (s) => console.error(s), out, stdin, opfs, args }} = {{}}) {{
   if (inNode) {{
     if (!jspi) throw new Error('Moddil as WASM needs JSPI: Node 26 or later');
     // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host).
@@ -124,6 +127,7 @@ export async function run({{ error = (s) => console.error(s), out, opfs, args }}
     terminal: true,
     stdout: out,
     lines: out ? true : undefined,
+    stdin,
   }});
   let status;
   try {{

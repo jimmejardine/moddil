@@ -1,0 +1,38 @@
+// covers: test.out.1, test.cap.1
+
+// Tests that take `Stdio` and write: `crates/moddil/tests/stdio.rs` reads what `moddil test`
+// then shows with each. One of them traps.
+
+use moddil::io::{Stderr, Stdout, eprintln, println};
+use moddil::root::Stdio;
+
+test "a test that takes `Stdio` writes to the run's standard output" with stdio: Stdio {
+    with Stdout = stdio.out, Stderr = stdio.err {
+        println("printed by a test".to_string());
+        println("in two lines".to_string());
+        eprintln("and said by it".to_string());
+    }
+}
+
+test "another writes its own" with stdio: Stdio {
+    with Stdout = stdio.out {
+        println("the other's".to_string());
+    }
+}
+
+test "one that fails has what it wrote before" with stdio: Stdio {
+    with Stdout = stdio.out {
+        println("written before it failed".to_string());
+    }
+    let n = 1;
+    assert(n == 2);  //~ trap
+}
+
+test "one that logs has its log under it, as standard error" {
+    log.info("logged by a test".to_string());
+}
+
+test "one that writes nothing has nothing under it" {
+    let n = 1;
+    assert(n == 1);
+}

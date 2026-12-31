@@ -42,12 +42,17 @@ pub fn write_stdout(text: &str);
 #[intrinsic]
 pub fn flush_stdout();
 
-// Standard input, as a connection (`os.stdio.3`): its handle, or -1 if the run has none (under
-// `moddil test`, in a page), or has opened it already, or its terminal. What standard input
-// brings arrives on it as a connection's bytes do (`arrivals`, `take`), and its arrivals have
-// no sender once standard input ends.
+// Standard input (`os.stdio.3`): its handle, or -1 if the run has none (under `moddil test`, in
+// a page), or has it open already, or its terminal. Its `arrivals` have a value whenever a
+// `take` or a `take_line` has bytes to give, and no sender once standard input has ended and
+// what was read is taken; `close` gives it up.
 #[intrinsic]
 pub fn stdin_open() -> int;
+
+// Copies into `out` the bytes standard input, handle `id`, has, as `take` does, but no
+// further than its first line feed: how many. Nothing, for another handle.
+#[intrinsic]
+pub fn take_line(id: int, out: &mut [u8]) -> int;
 
 // The length in bytes of the run's tasks not ended (`observability.md`), which the running task
 // keeps until `task_tree_copy`: `TASK_WORDS` little-endian 64-bit words a task, in the order they

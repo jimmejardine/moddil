@@ -4,7 +4,7 @@
 // argument: `crates/moddil/tests/stdio.rs` runs each on every runner, built, and built as
 // WASM, and reads what comes out.
 
-use moddil::io::{Lines, Stderr, Stdin, Stdout, eprintln, lines, print, println};
+use moddil::io::{Lines, NotText, Stderr, Stdin, Stdout, eprintln, flush, lines, print, println};
 use moddil::root::{Args, Stdio};
 use moddil::runtime::Duration;
 
@@ -105,17 +105,96 @@ fn cancelled() with Stdin, Stdout, spawn, suspend {
     println("<end>".to_string());
 }
 
+/// `lifecycle.md`'s `repl`: each line as it comes, until the input ends or the scope is asked
+/// to stop, which a read that waits does not hold up.
+fn repl() with stdin: Stdin, Stdout, suspend, fail(NotText) {
+    let mut input = stdin.lines();
+    loop {
+        select {
+            line = input.next()? => match line {
+                Some(l) => println(fmt"= {l}"),
+                None    => {
+                    println("<end>".to_string());
+                    break;
+                }
+            },
+            _ = stop_requested() => {
+                println("stopped".to_string());
+                break;
+            }
+        }
+    }
+}
+
+/// The `repl`, asked to stop `ms` milliseconds after it began.
+fn stopped_repl(ms: int) with Stdin, Stdout, spawn, suspend {
+    scope(|s| {
+        s.spawn(|| repl() ?! "what is typed is text");
+        sleep(Duration::millis(ms));
+        s.stop();
+    });
+}
+
+/// Takes one line of standard input and gives standard input up, then goes on for a while:
+/// what follows the line is not this program's.
+fn first(stdio: &Stdio) with Stdout, suspend {
+    with Stdin = stdio.input() {
+        let mut input = lines();
+        match input.next() ?! "what is typed is text" {
+            Some(l) => println(fmt"[{l}]"),
+            None    => println("<end>".to_string()),
+        }
+    }
+    println("gave it up".to_string());
+    flush();
+    sleep(Duration::millis(1500));
+}
+
+/// One line of the input, in brackets, or that it has ended.
+fn one_line() -> String with Stdin, suspend {
+    let mut input = lines();
+    match input.next() ?! "what is typed is text" {
+        Some(l) => fmt"[{l}]",
+        None    => "<end>".to_string(),
+    }
+}
+
+/// Standard input has one reader at a time: a second, while the first is open, has nothing
+/// to read; and once the first is given up, the next reads on from where it left off.
+fn again(stdio: &Stdio) with Stdout, suspend {
+    let first = stdio.input();
+    let second = with Stdin = stdio.input() { one_line() };
+    println(fmt"a second reader: {second}");
+    let a = with Stdin = first { one_line() };
+    println(a);
+    let b = with Stdin = stdio.input() { one_line() };
+    println(b);
+}
+
+/// Opens standard input and reads none of it.
+fn idle(stdio: &Stdio) with Stdout, suspend {
+    let input = stdio.input();
+    println("idle".to_string());
+    sleep(Duration::millis(300));
+    drop(input);
+}
+
 fn main(args: Args, stdio: Stdio) -> ExitCode {
     let all = args.all();
     let case = if all.is_empty() { "" } else { all[0].as_str() };
-    with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() {
+    with Stdout = stdio.out, Stderr = stdio.err {
         match case {
             "order"     => order(),
             "trap"      => trap(),
-            "big"       => big(200_000),
+            "big"       => big(20_000),
             "tasks"     => tasks(),
-            "cat"       => cat(),
-            "cancelled" => cancelled(),
+            "cat"       => with Stdin = stdio.input() { cat() },
+            "cancelled" => with Stdin = stdio.input() { cancelled() },
+            "repl"      => with Stdin = stdio.input() { repl() ?! "what is typed is text" },
+            "stop"      => with Stdin = stdio.input() { stopped_repl(700) },
+            "first"     => first(&stdio),
+            "idle"      => idle(&stdio),
+            "again"     => again(&stdio),
             "exit"      => {
                 print("written before it exits with 3".to_string());
                 return ExitCode::new(3);

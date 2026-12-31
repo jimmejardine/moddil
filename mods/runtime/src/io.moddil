@@ -15,8 +15,8 @@
 //!
 //! What is written to standard output is held, and written when there is a block of it (64
 //! KiB), at each line if it is a terminal, at `flush`, before anything is written to standard
-//! error, before a read of standard input waits, and when the program ends, however it ends
-//! (`os.stdio.1`). Standard error is written at once. A `println` is one write, so lines
+//! error, before a task waits for standard input that has nothing for it, and when the program
+//! ends, however it ends (`os.stdio.1`). Standard error is written at once. A `println` is one write, so lines
 //! written by tasks that run at the same time do not run into each other.
 
 use core::os;
@@ -92,51 +92,81 @@ pub fn eprintln(text: String) with err: Stderr {
     err.write(&line);
 }
 
-/// Reading standard input, as an effect.
+/// Reading standard input, as an effect (`os.stdio.3`). What handles it says when there is
+/// something to take, on a channel, and gives it when asked: so a task that waits for input
+/// waits on a channel, a `select` may wait on it beside other things, and a task cancelled
+/// while it waits has read nothing. One reader at a time: `lines`, or `read`.
 pub trait Stdin {
+    /// A channel that has a value whenever `take` has bytes to give, from this call on, and
+    /// no sender once the input has ended and what was read of it is taken. The channel a
+    /// call before this one gave has no sender from now on.
+    fn arrivals(&self) -> Receiver<int> with suspend;
+
+    /// Copies into `out` the bytes standard input has now, without waiting for any: as far
+    /// as its first line feed, if `line`. How many: none, if it has none now.
+    fn take(&self, out: &mut [u8], line: bool) -> int with suspend;
+
+    /// The lines of standard input from where it is read next, each lent in turn from one
+    /// buffer: a lender (`Lender`), so `for line in stdin.lines() { … }` holds one line at a
+    /// time, and `next` is an operation a `select` waits on. A line is the text before a line
+    /// feed, less a carriage return before that; the text after the last line feed is a line
+    /// too, unless there is none.
+    fn lines(&self) -> Lines with suspend {
+        Lines { arrivals: self.arrivals(), input: self, room: Vec::filled(0, TAKE), held: Vec::new(), lent: false }
+    }
+
     /// The next bytes of standard input, one at least, waiting until some arrive; `None` once
-    /// it has ended. A task cancelled while it waits has read nothing: the bytes are the next
-    /// read's (`os.stdio.3`).
-    fn read(&self) -> Option<Vec<u8>> with suspend;
+    /// it has ended.
+    fn read(&self) -> Option<Vec<u8>> with suspend {
+        let arrivals = self.arrivals();
+        loop {
+            let more = arrivals.recv();
+            let mut bytes: Vec<u8> = Vec::filled(0, TAKE);
+            let got = self.take(bytes.as_mut_slice(), false);
+            if got > 0 {
+                bytes.truncate(got);
+                return Some(bytes);
+            }
+            if more.is_none() {
+                return None;
+            }
+        }
+    }
 }
 
 /// The process's standard input, as `Stdio::input` hands it out. Dropping it gives standard
-/// input up.
+/// input up: what the program has not taken of it is left unread.
 pub struct StdIn {
+    /// The OS's handle, or -1 where there is no standard input to read.
     id: int,
-    /// How many bytes have arrived, each time some do; no sender once input ends. None where
-    /// there is no standard input to read.
-    arrivals: Option<Receiver<int>>,
 }
 
 impl StdIn {
     /// Standard input, opened (`os.stdio.3`): for `Stdio::input`.
     pub(mod) fn open() -> StdIn {
-        let id = os::stdin_open();
-        if id < 0 { StdIn { id, arrivals: None } } else { StdIn { id, arrivals: Some(os::arrivals(id)) } }
+        StdIn { id: os::stdin_open() }
     }
 }
 
+/// How many bytes `read` and `lines` take of standard input at a time, at most.
+const TAKE: int = 4096;
+
 impl Stdin for StdIn {
-    /// Standard output's text is written first, so a prompt is there to read.
-    fn read(&self) -> Option<Vec<u8>> with suspend {
-        let arrivals = match &self.arrivals {
-            Some(a) => a,
-            None    => return None,
-        };
-        os::flush_stdout();
-        loop {
-            let n = match arrivals.recv() {
-                Some(n) => n,
-                None    => return None,
-            };
-            let mut buf: Vec<u8> = Vec::filled(0, n);
-            let got = os::take(self.id, buf.as_mut_slice());
-            if got > 0 {
-                buf.truncate(got);
-                return Some(buf);
-            }
+    fn arrivals(&self) -> Receiver<int> with suspend {
+        if self.id < 0 {
+            // No standard input: it has ended.
+            let (ended, none) = channel::<int>(1);
+            drop(ended);
+            return none;
         }
+        os::arrivals(self.id)
+    }
+
+    fn take(&self, out: &mut [u8], line: bool) -> int {
+        if self.id < 0 {
+            return 0;
+        }
+        if line { os::take_line(self.id, out) } else { os::take(self.id, out) }
     }
 }
 
@@ -160,67 +190,75 @@ impl Display for NotText {
     }
 }
 
-/// The lines of standard input (`lines`). `next` waits for a whole line, or the end of the
-/// input, and fails with `NotText` at a line that is not UTF-8, which it has then passed: the
-/// next call gives the line after.
+/// The lines of standard input (`Stdin::lines`). `next` waits for a whole line, or the end of
+/// the input, and fails with `NotText` at a line that is not UTF-8, which it has then passed:
+/// the next call gives the line after.
 ///
-/// What was read and not yet given is kept here, not in a read under way: a task cancelled
-/// while `next` waits (a `timeout`, a `race`, a scope that stops) has taken nothing from it,
-/// and the next call goes on where that one was, as long as the `Lines` itself is kept.
+/// In a `select`, the arm `line = input.next()?` is chosen once standard input has something
+/// (a terminal gives a line at a time); `next` then puts the line together, waiting for the
+/// rest of it if it came in pieces.
+///
+/// What was read of a line not yet whole is kept here, not in a read under way, and is taken
+/// from the input a line at a time: a task cancelled while `next` waits (a `timeout`, a
+/// `race`, a scope that stops) has lost nothing, and the next call goes on where that one
+/// was, as long as the `Lines` itself is kept; what follows the line is still the input's.
 pub view Lines {
+    /// Has a value whenever the input has bytes to take; no sender at its end.
+    arrivals: Receiver<int>,
     /// Standard input, as `lines` was given it (`eff.capture.1`).
     input: &dyn Stdin,
-    /// The bytes read and not yet lent: a line's are lent from here.
+    /// Where a `take` of the input copies to.
+    room: Vec<u8>,
+    /// The line being put together; once lent, the line lent, until the next is asked for.
     held: Vec<u8>,
-    /// Where the next line starts in them, and how far they have been searched.
-    at: int,
-    seen: int,
-    /// Whether the input has no more bytes.
-    ended: bool,
+    lent: bool,
 }
 
-/// The lines of standard input from where it is read next, each lent in turn from one buffer:
-/// a lender (`Lender`), so `for line in lines() { … }` holds one line at a time. A line is the
-/// text before a line feed, less a carriage return before that; the text after the last line
-/// feed is a line too, unless there is none.
-pub fn lines() -> Lines with input: Stdin {
-    Lines { input, held: Vec::new(), at: 0, seen: 0, ended: false }
+/// The lines of standard input (`Stdin::lines`), as a function that performs the effect.
+pub fn lines() -> Lines with input: Stdin, suspend {
+    input.lines()
 }
 
 impl Lines {
-    /// Where the next line is in `held`, reading as much more of the input as it takes, and
-    /// stepping past it; `None` after the last.
-    fn step(&mut self) -> Option<(int, int)> with suspend {
+    /// The next line, or `None` after the last.
+    #[selectable]
+    pub fn next(&mut self) -> Option<&str> with suspend, fail(NotText) {
+        match self.arrivals.recv() {
+            more => self.line(more)?,
+        }
+    }
+
+    /// Puts the next line together, now that the input said it has `more` (or has ended),
+    /// waiting for the rest of it while it is not whole.
+    fn line(&mut self, more: Option<int>) -> Option<&str> with suspend, fail(NotText) {
+        if self.lent {
+            self.held.clear();
+            self.lent = false;
+        }
+        let mut more = more;
         loop {
-            while self.seen < self.held.len() {
-                self.seen += 1;
-                if self.held[self.seen - 1] == 10 {
-                    let start = self.at;
-                    self.at = self.seen;
-                    let cr = self.seen - 2 >= start && self.held[self.seen - 2] == 13;
-                    return Some((start, self.seen - if cr { 2 } else { 1 }));
+            if more.is_none() {
+                // The end: what there is of a last line is one.
+                if self.held.is_empty() {
+                    return None;
                 }
+                break;
             }
-            if self.ended {
-                let start = self.at;
-                self.at = self.held.len();
-                return if start < self.at { Some((start, self.at)) } else { None };
+            let got = self.input.take(self.room.as_mut_slice(), true);
+            self.held.extend_from_slice(&self.room[..got]);
+            if !self.held.is_empty() && self.held[self.held.len() - 1] == 10 {
+                self.held.pop();
+                if !self.held.is_empty() && self.held[self.held.len() - 1] == 13 {
+                    self.held.pop();
+                }
+                break;
             }
-            // Waits here: nothing of `held` has changed yet, so a task cancelled now leaves
-            // it whole.
-            let more = self.input.read();
-            // What was lent is done with: the rest moves to the front, and more follows.
-            let mut rest: Vec<u8> = Vec::new();
-            for i in self.at..self.held.len() {
-                rest.push(self.held[i]);
-            }
-            self.seen -= self.at;
-            self.at = 0;
-            match more {
-                Some(bytes) => rest.extend_from_slice(bytes.as_slice()),
-                None        => self.ended = true,
-            }
-            self.held = rest;
+            // Waits here with what there is of the line kept: a task cancelled now leaves it.
+            more = self.arrivals.recv();
+        }
+        self.lent = true;
+        try { Some(str::from_utf8(self.held.as_slice())?) } catch {
+            _ => fail(NotText { bytes: self.held.clone() }),
         }
     }
 }
@@ -229,12 +267,6 @@ impl Lender for Lines {
     type Item = &str;
     type Fails = NotText;
     fn next(&mut self) -> Option<&str> with suspend, fail(NotText) {
-        let (start, to) = match self.step() {
-            Some(line) => line,
-            None       => return None,
-        };
-        try { Some(str::from_utf8(&self.held[start..to])?) } catch {
-            _ => fail(NotText { bytes: Vec::from_slice(&self.held[start..to]) }),
-        }
+        Lines::next(self)?
     }
 }

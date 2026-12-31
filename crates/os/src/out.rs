@@ -57,19 +57,39 @@ fn held() -> MutexGuard<'static, Held> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What is run before the process ends for standard output ([`when_gone`]).
+static LAST: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+
+/// Has `f` run if the process ends because standard output takes no more, just before it
+/// does: for what the process would leave behind and nothing else would remove (a runner's
+/// temporary files). It runs on the thread that found standard output gone, so it is to
+/// wait for nothing.
+pub fn when_gone(f: impl FnOnce() + Send + 'static) {
+    LAST.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Box::new(f));
+}
+
 /// Ends the process, standard output having failed with `e`: quietly if its reader is gone,
 /// and saying why otherwise. The terminal is put back first, if it was raw.
 fn gone(e: &std::io::Error) -> ! {
     crate::term::raw(false);
+    let last = std::mem::take(&mut *LAST.lock().unwrap_or_else(PoisonError::into_inner));
+    for f in last {
+        f();
+    }
     if e.kind() != std::io::ErrorKind::BrokenPipe {
         let _ = writeln!(std::io::stderr(), "moddil: standard output: {e}");
     }
     end(GONE)
 }
 
-/// Ends the process now, with `code`, as a signal would: nothing is run on the way out. The
-/// thread that finds standard output gone may be on a task's stack, which the OS's own
-/// teardown of a process (`ExitProcess`, the handlers `exit` runs) is not to be run on.
+/// Ends the process now, with `code`, as a signal would: nothing is run on the way out. Not
+/// by `exit`: on Windows `ExitProcess` runs the calling thread's destructors of thread-locals,
+/// and the thread that found standard output gone holds what standard output holds locked;
+/// where the run's state is one of its thread-locals (the native deterministic runtime), its
+/// [`crate::Os`] is dropped there, which writes what standard output holds, and waits for
+/// that lock for ever, the process's one thread left.
 #[allow(unsafe_code)]
 fn end(code: i32) -> ! {
     #[cfg(windows)]
@@ -113,9 +133,75 @@ fn flush(held: &mut Held) {
     }
 }
 
+/// Where what is written to standard output and to standard error is kept, and not written
+/// ([`capture`]): shared by the threads that write for one capture.
+#[derive(Clone, Default)]
+pub struct Kept(std::sync::Arc<Mutex<(Vec<u8>, Vec<u8>)>>);
+
+thread_local! {
+    /// Where the running thread's writes are kept, while they are.
+    static KEPT: std::cell::RefCell<Option<Kept>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Adds `text` to what the thread's writes are kept in, standard error's (`err`) or standard
+/// output's: whether they are kept.
+fn keeps(text: &str, err: bool) -> bool {
+    KEPT.with_borrow(|k| match k {
+        Some(k) => {
+            let mut k = k.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let k = &mut *k;
+            if err { &mut k.1 } else { &mut k.0 }.extend_from_slice(text.as_bytes());
+            true
+        }
+        None => false,
+    })
+}
+
+/// Runs `f` with what this thread writes to standard output and standard error kept, not
+/// written: its result. [`captured`] takes what was kept. A thread that `f` starts writes as
+/// ever, unless it is given this thread's [`kept`] to [`keep`] its own in. For `moddil test`,
+/// which shows what a test wrote with its result.
+pub fn capture<R>(f: impl FnOnce() -> R) -> R {
+    /// Puts back what the thread kept its writes in before, however `f` ends.
+    struct Back(Option<Kept>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            KEPT.set(self.0.take());
+        }
+    }
+    let _back = Back(KEPT.replace(Some(Kept::default())));
+    f()
+}
+
+/// Takes what was written to standard output and to standard error since it was last asked,
+/// by this thread inside a [`capture`] and by those that keep theirs with it: nothing,
+/// outside one.
+#[must_use]
+pub fn captured() -> (Vec<u8>, Vec<u8>) {
+    KEPT.with_borrow(|k| match k {
+        Some(k) => std::mem::take(&mut *k.0.lock().unwrap_or_else(PoisonError::into_inner)),
+        None => Default::default(),
+    })
+}
+
+/// Where this thread's writes are kept, if they are ([`capture`]): for a thread it starts.
+#[must_use]
+pub fn kept() -> Option<Kept> {
+    KEPT.with_borrow(Clone::clone)
+}
+
+/// From now on this thread's writes are kept in `kept`, the [`kept`] of the thread that
+/// started it, if that has one: a run's threads write for the run.
+pub fn keep(kept: Option<Kept>) {
+    KEPT.set(kept);
+}
+
 /// Writes `text` to standard output (`os.stdio.1`): held, until there is a block of it, or a
 /// line if standard output is a terminal.
 pub fn write_stdout(text: &str) {
+    if keeps(text, false) {
+        return;
+    }
     let mut held = held();
     let terminal = *held
         .terminal
@@ -141,6 +227,9 @@ pub(crate) fn write_through(bytes: &[u8]) -> bool {
 
 /// Writes `text` to standard error (`os.stdio.2`), after what standard output holds.
 pub fn write_stderr(text: &str) {
+    if keeps(text, true) {
+        return;
+    }
     // Held across the write, so what another thread writes to standard output meanwhile
     // comes after it.
     let mut held = held();

@@ -412,7 +412,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .expect("a handle");
                 self.write(d, Val::Scalar(r))
             }
-            OsOp::Take => {
+            OsOp::Take | OsOp::TakeLine => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
                 let r = self.rt_call(f, &[conn, p, n]).expect("a count");
@@ -581,6 +581,7 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::Fetch => RtFn::OsFetch,
         OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => RtFn::OsChannel,
         OsOp::Take => RtFn::OsTake,
+        OsOp::TakeLine => RtFn::OsTakeLine,
         OsOp::Unsent => RtFn::OsUnsent,
         OsOp::Send => RtFn::OsSend,
         OsOp::WebCrypto => RtFn::OsWebCrypto,

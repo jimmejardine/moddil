@@ -70,6 +70,7 @@ ops! {
         Fetch = "fetch",
         Arrivals = "arrivals",
         Take = "take",
+        TakeLine = "take_line",
         Send = "send",
         Unsent = "unsent",
         Room = "room",

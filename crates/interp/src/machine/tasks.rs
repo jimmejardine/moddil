@@ -542,6 +542,16 @@ impl Machine<'_> {
                 self.store_bytes(p, buf.into_iter().map(byte).collect());
                 Value::Int(n as i64)
             }
+            OsOp::TakeLine => {
+                let conn = id(&values[0]);
+                let Value::Ref(p, _) = &values[1] else {
+                    return Value::Int(0);
+                };
+                let mut buf = bytes(&self.stack.load(p));
+                let n = self.sched.os().map_or(0, |os| os.take_line(conn, &mut buf));
+                self.store_bytes(p, buf.into_iter().map(byte).collect());
+                Value::Int(n as i64)
+            }
             OsOp::Unsent => {
                 let conn = id(&values[0]);
                 Value::Int(self.sched.os().map_or(0, |os| os.unsent(conn)) as i64)

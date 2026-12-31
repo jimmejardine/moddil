@@ -460,6 +460,8 @@ impl Conn {
 enum Slot {
     Listener(Arc<Mutex<Listener>>),
     Conn(Arc<Mutex<Conn>>),
+    /// The program's handle on standard input (`os.stdio.3`), which [`crate::stdin`] has.
+    Stdin,
     Closed,
 }
 
@@ -592,8 +594,9 @@ pub struct Net {
     signals: Mutex<Option<Receiver<i64>>>,
     /// The terminal's connection (`os.term.1`), once opened.
     terminal: Mutex<Option<usize>>,
-    /// Whether standard input alone was opened (`os.stdio.3`): it is given once a run.
-    stdin: AtomicBool,
+    /// The program's handle on standard input (`os.stdio.3`), while it is open: its id, and
+    /// whether it is counted among the handles that may still bring an event.
+    stdin: Mutex<Option<(usize, bool)>>,
     /// How many handles may still bring an event: the listeners watched, and the connections
     /// watched and not ended, or waiting for room.
     expecting: AtomicUsize,
@@ -630,7 +633,7 @@ impl Net {
             next: AtomicUsize::new(0),
             signals: Mutex::new(None),
             terminal: Mutex::new(None),
-            stdin: AtomicBool::new(false),
+            stdin: Mutex::new(None),
             expecting: AtomicUsize::new(0),
             began: Instant::now(),
         }
@@ -792,20 +795,51 @@ impl Net {
         Ok(id)
     }
 
-    /// Standard input alone (`os.stdio.3`), as a connection: what it brings arrives on it, and
-    /// it ends when standard input does; its id.
+    /// The program's handle on standard input (`os.stdio.3`); its id. Watched, it brings
+    /// [`Event::Data`] each time a [`Net::take`] has something to give, and [`Event::Ended`]
+    /// once standard input has ended and what was read is taken.
     ///
     /// # Errors
     ///
-    /// That the run has it already, or its terminal, which reads standard input too; or the
-    /// OS's message, if the loopback gives no connection.
-    pub fn stdin(&self) -> Result<usize, String> {
-        if lock(&self.terminal).is_some() || self.stdin.swap(true, Ordering::AcqRel) {
+    /// That the run has it open already, or its terminal, which reads standard input too.
+    pub fn stdin(self: &Arc<Net>) -> Result<usize, String> {
+        let mut stdin = lock(&self.stdin);
+        let net = Arc::downgrade(self);
+        let wake = Box::new(move || {
+            if let Some(net) = net.upgrade() {
+                net.wake(0);
+            }
+        });
+        if stdin.is_some() || lock(&self.terminal).is_some() || !crate::stdin::open(wake) {
             return Err("standard input has a reader".to_string());
         }
-        let stream = crate::term::open_input().map_err(|e| e.to_string())?;
-        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
-        self.add_conn(TcpStream::from_std(stream), None)
+        let id = self.add(|_| Ok(Slot::Stdin))?;
+        *stdin = Some((id, false));
+        Ok(id)
+    }
+
+    /// Copies into `out` what standard input has, as [`Net::take`] does for its handle `id`,
+    /// but no further than its first line feed; how many bytes. Nothing, for another handle.
+    pub fn take_line(&self, id: usize, out: &mut [u8]) -> usize {
+        match *lock(&self.stdin) {
+            Some((s, _)) if s == id => crate::stdin::take(out, Some(b'\n')),
+            _ => 0,
+        }
+    }
+
+    /// A task begins to wait for what `id` brings ([`crate::Os::waits`]).
+    pub(crate) fn waits(&self, id: usize) {
+        if matches!(*lock(&self.stdin), Some((s, _)) if s == id) {
+            crate::stdin::before_wait();
+        }
+    }
+
+    /// Closes the program's handle on standard input, if it is open: for the end of a run.
+    pub(crate) fn end_stdin(&self) {
+        let id = lock(&self.stdin).map(|(id, _)| id);
+        if let Some(id) = id {
+            self.close(id);
+        }
     }
 
     /// Ends the terminal, if it was opened: what the program sent it is on standard output,
@@ -925,6 +959,15 @@ impl Net {
                 // What came before it was watched is seen only so.
                 self.run.again(id);
             }
+            Some(Slot::Stdin) => {
+                if let Some((_, counted)) = &mut *lock(&self.stdin)
+                    && !std::mem::replace(counted, true)
+                {
+                    self.expecting.fetch_add(1, Ordering::AcqRel);
+                }
+                // What it was told before this watch, it is told again.
+                crate::stdin::rewatch();
+            }
             Some(Slot::Conn(c)) => {
                 let mut c = lock(c);
                 c.watched = true;
@@ -960,7 +1003,7 @@ impl Net {
         });
         // Standard input's lines, while no terminal is open (`os.term.1`).
         let net = Arc::downgrade(self);
-        crate::term::on_lines(Box::new(move |line| {
+        crate::stdin::on_lines(Box::new(move |line| {
             if line.trim() != "stop" {
                 return true;
             }
@@ -991,7 +1034,13 @@ impl Net {
         here: Option<usize>,
     ) -> (usize, Option<usize>) {
         let Some(c) = self.slot(conn) else {
-            return (0, None);
+            let stdin = matches!(*lock(&self.stdin), Some((s, _)) if s == conn);
+            let n = if stdin {
+                crate::stdin::take(out, None)
+            } else {
+                0
+            };
+            return (n, None);
         };
         let mut c = lock(&c);
         let left = here.and_then(|k| self.settled(conn, &mut c, k));
@@ -1088,10 +1137,17 @@ impl Net {
             match table.get(id) {
                 Some(Slot::Listener(l)) => Slot::Listener(l.clone()),
                 Some(Slot::Conn(c)) => Slot::Conn(c.clone()),
+                Some(Slot::Stdin) => Slot::Stdin,
                 _ => return,
             }
         };
         match slot {
+            Slot::Stdin => {
+                crate::stdin::close();
+                if let Some((_, true)) = lock(&self.stdin).take() {
+                    self.expecting.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
             Slot::Conn(c) => {
                 let mut c = lock(&c);
                 if c.gone {
@@ -1261,6 +1317,8 @@ impl Net {
         // until then, so that a runtime which finds every task waiting, with an event on its
         // way, still sees the OS has something for it.
         let mut settled = Vec::new();
+        // Standard input, likewise, once its end is among the events.
+        let mut stdin_settled = false;
         let waits = wait != Some(Duration::ZERO);
         loop {
             // Woken since its last wait: this one is for nothing, and the caller looks again.
@@ -1303,6 +1361,19 @@ impl Net {
             {
                 while let Ok(s) = rx.try_recv() {
                     out.push(Event::Signal(s));
+                }
+            }
+            if k == 0
+                && let Some((id, counted)) = &mut *lock(&self.stdin)
+            {
+                let (token, ended) = crate::stdin::events();
+                if token {
+                    out.push(Event::Data(*id, 1));
+                }
+                if ended {
+                    out.push(Event::Ended(*id));
+                    // Nothing more comes of it, once the run has this.
+                    stdin_settled |= std::mem::take(counted);
                 }
             }
             for (id, look) in looks {
@@ -1351,7 +1422,7 @@ impl Net {
                             self.expect(&mut c);
                         }
                     }
-                    Slot::Closed => {}
+                    Slot::Closed | Slot::Stdin => {}
                 }
             }
             if !(on && out.is_empty()) {
@@ -1362,6 +1433,9 @@ impl Net {
         let result = then(out);
         for c in settled {
             self.expect(&mut lock(&c));
+        }
+        if stdin_settled {
+            self.expecting.fetch_sub(1, Ordering::AcqRel);
         }
         result
     }

@@ -163,9 +163,11 @@ pub struct Stdio {
 }
 
 impl Stdio {
-    /// Standard input, which has one reader in a run: the first call's. A later call's has
-    /// nothing to read, nor has any where there is no standard input (under `moddil test`,
-    /// in a page), or once the program has opened the terminal (`moddil/term`).
+    /// Standard input, which has one reader at a time: a call's while an earlier call's is
+    /// still held has nothing to read, and once that is dropped the next call's reads on from
+    /// where it left standard input (`os.stdio.3`). Nor has any something to read where there
+    /// is no standard input (under `moddil test` unless the test takes `Stdio`, in a page
+    /// that gives none), or while the program has the terminal open (`moddil/term`).
     pub fn input(&self) -> StdIn {
         StdIn::open()
     }

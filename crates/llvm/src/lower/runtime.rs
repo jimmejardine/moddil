@@ -1158,7 +1158,9 @@ impl Lower<'_, '_> {
             OsOp::WriteStderr | OsOp::WriteStdout | OsOp::TaskTreeCopy => (&[T(0)], false),
             OsOp::Connect => (&[T(0), V(1)], true),
             OsOp::Fetch => (&[T(0), T(1), T(2), T(3)], true),
-            OsOp::Take | OsOp::Send | OsOp::FileRead | OsOp::FileWrite => (&[V(0), T(1)], true),
+            OsOp::Take | OsOp::TakeLine | OsOp::Send | OsOp::FileRead | OsOp::FileWrite => {
+                (&[V(0), T(1)], true)
+            }
             OsOp::WebCrypto => (&[V(0), T(1), T(2), T(3), T(4)], true),
             OsOp::Close => (&[V(0)], false),
             // The file system (`os.file.1`): what the runtime's function shared by several
@@ -1249,6 +1251,7 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::Fetch => RtFn::OsFetch,
         OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => RtFn::OsChannel,
         OsOp::Take => RtFn::OsTake,
+        OsOp::TakeLine => RtFn::OsTakeLine,
         OsOp::Unsent => RtFn::OsUnsent,
         OsOp::Send => RtFn::OsSend,
         OsOp::WebCrypto => RtFn::OsWebCrypto,

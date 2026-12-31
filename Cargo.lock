@@ -1363,6 +1363,7 @@ dependencies = [
  "moddil-layout",
  "moddil-llvm",
  "moddil-mir",
+ "moddil-os",
  "moddil-project",
  "moddil-rt",
  "moddil-sema",

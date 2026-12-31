@@ -67,8 +67,8 @@ pub use run::{
     os_arg_len, os_channel, os_close, os_connect, os_env_copy, os_env_len, os_fetch, os_file_at,
     os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
     os_file_set, os_file_write, os_flush_stdout, os_listen, os_random, os_send, os_stdin_open,
-    os_take, os_term_open, os_term_raw, os_term_size, os_unsent, os_wall_clock, os_web_crypto,
-    os_write_stderr, os_write_stdout, trapped,
+    os_take, os_take_line, os_term_open, os_term_raw, os_term_size, os_unsent, os_wall_clock,
+    os_web_crypto, os_write_stderr, os_write_stdout, trapped,
 };
 pub use symbols::{Abi, RtData, RtFn, symbols};
 

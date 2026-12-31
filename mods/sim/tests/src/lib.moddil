@@ -2,7 +2,7 @@ use fs::{File, Fs, FsError, FsErrorKind, Writer};
 use net::{Net, Stream};
 use time::Time;
 use net::http::{self, Handler, Request, Response, Router, Status};
-use runtime::io::{Lines, Stderr, Stdin, Stdout, eprintln, flush, lines, print, println};
+use runtime::io::{Lines, NotText, Stderr, Stdin, Stdout, eprintln, flush, lines, print, println};
 use sim::{Sim, SimDisk, drop_messages};
 
 fn echo(req: &Request) -> Response with suspend {
@@ -501,6 +501,65 @@ test "a read a cancelled task leaves loses nothing, and the next read goes on fr
         let fifth = line_within(&mut typed, 10);
         (first, second, third, fourth, fifth, line_within(&mut typed, 10))  // => (None, None, Some("hello"), None, Some("and more"), Some("<end>"))
     }
+}
+
+/// `lifecycle.md`'s `repl`: each line answered as it comes, until the input ends or the scope
+/// is asked to stop.
+fn repl() with stdin: Stdin, Stdout, suspend, fail(NotText) {
+    let mut input = stdin.lines();
+    loop {
+        select {
+            line = input.next()? => match line {
+                Some(l) => println(fmt"= {l}"),
+                None    => {
+                    println("<end>".to_string());
+                    break;
+                }
+            },
+            _ = stop_requested() => {
+                println("stopped".to_string());
+                break;
+            }
+        }
+    }
+}
+
+test "a line is an arm of a select, which a stop that comes first ends with nothing read" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    let out = sim.output();
+    scope(|s| {
+        s.spawn(|| {
+            with Stdin = &input, Stdout = &out {
+                repl() ?! "what is typed is text";
+            }
+        });
+        sleep(Duration::seconds(1));
+        keys.line("one");
+        // A line that comes in pieces is one line, once it is whole.
+        keys.text("tw");
+        sleep(Duration::seconds(1));
+        keys.line("o");
+        sleep(Duration::seconds(1));
+        s.stop();
+    });
+    // What is typed after the stop was not read: it is the next reader's.
+    keys.line("three");
+    keys.end();
+    let rest = with Stdin = &input { bracketed() };
+    (out.text(), rest)  // => ("= one\n= two\nstopped\n", "[three]")
+}
+
+test "the lines of a select end with the input" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    let out = sim.output();
+    keys.text("only\nlast");
+    keys.end();
+    with Stdin = &input, Stdout = &out {
+        repl() ?! "what is typed is text";
+    }
+    out.text()  // => "= only\n= last\n<end>\n"
 }
 
 test "a reader that waits gives way to the tasks that are ready, and reads what they type" {

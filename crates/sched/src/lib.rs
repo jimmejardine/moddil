@@ -69,6 +69,9 @@ pub trait Host {
     fn poll(&mut self, wait: Option<Duration>) -> Vec<Event>;
     /// The time since the run began, in nanoseconds: the wall clock's.
     fn elapsed(&self) -> i64;
+    /// A task begins to wait for what connection `id` brings (a `recv` on its arrivals, or a
+    /// `select` with one): for a host with something to do first (`os.stdio.3`).
+    fn waits(&mut self, _id: usize) {}
 }
 
 /// How a task ended.
@@ -399,6 +402,8 @@ pub struct Scheduler<V, T, D, H> {
     /// arrivals, and the signals.
     incoming: HashMap<usize, usize>,
     arrivals: HashMap<usize, usize>,
+    /// The connection each channel of `arrivals` is fed by.
+    fed: HashMap<usize, usize>,
     /// The channels of the tasks waiting for each connection to have room to write.
     rooms: HashMap<usize, Vec<usize>>,
     /// The channel of each kernel launch in flight on the GPU, which its completion goes to.
@@ -452,6 +457,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             os: None,
             incoming: HashMap::new(),
             arrivals: HashMap::new(),
+            fed: HashMap::new(),
             rooms: HashMap::new(),
             launches: HashMap::new(),
             signals: None,
@@ -493,7 +499,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             }
             (OsSource::Arrivals, Some(os)) => {
                 os.watch(id);
-                self.arrivals.insert(id, c);
+                // The channel asked for before gets no more: whoever waits on it is told so.
+                if let Some(before) = self.arrivals.insert(id, c) {
+                    self.fed.remove(&before);
+                    self.drop_sender(before);
+                }
+                self.fed.insert(c, id);
             }
             (OsSource::Signals, Some(os)) => {
                 os.watch_signals();
@@ -542,6 +553,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 }
                 Event::Ended(conn) => {
                     if let Some(c) = self.arrivals.remove(&conn) {
+                        self.fed.remove(&c);
                         self.drop_sender(c);
                     }
                 }
@@ -1114,17 +1126,32 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         !self.executors.is_empty()
     }
 
+    /// A task begins to wait on channel `c`: the OS is told, if a connection feeds it.
+    fn waits(&mut self, c: usize) {
+        if let Some(&id) = self.fed.get(&c)
+            && let Some(os) = self.os.as_mut()
+        {
+            os.waits(id);
+        }
+    }
+
     /// Suspends task `t` until `w` happens.
     pub fn block(&mut self, t: usize, w: Wait) {
         self.forget_wait(t);
         match &w {
             Wait::Send(c) | Wait::Taken(c, _) => self.used(*c, t, true),
-            Wait::Recv(c) => self.used(*c, t, false),
+            Wait::Recv(c) => {
+                self.used(*c, t, false);
+                self.waits(*c);
+            }
             Wait::Select(ops) => {
                 for op in ops {
                     match op {
                         Op::Send(c) => self.used(*c, t, true),
-                        Op::Recv(c) => self.used(*c, t, false),
+                        Op::Recv(c) => {
+                            self.used(*c, t, false);
+                            self.waits(*c);
+                        }
                         _ => {}
                     }
                 }

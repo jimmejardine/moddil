@@ -40,13 +40,17 @@ when the worker has no task left to run, and after 61 tasks, or 10 ms, at the la
 **os.stdio.1** `write_stdout(text)` writes to standard output, which is **held**: one buffer a
 process, written when it holds a block (64 KiB) and, if standard output is a terminal, at each
 write that has a line break; at `flush_stdout()`; before anything is written to standard error
-(**os.stdio.2**) or to the terminal (**os.term.1**); and when the run ends, however it ends: when
+(**os.stdio.2**) or to the terminal (**os.term.1**); before a task waits for standard input
+that has nothing for it to take (**os.stdio.3**); and when the run ends, however it ends: when
 `main` returns (before its result is printed), at a trap (before it is reported), and when a
-test ends. A write is whole: texts written by tasks running at the same time are in some order,
-none inside another. Standard output that takes no more **ends the process**, with exit code 74
-(`EX_IOERR`, `ExitCode::IoErr`) and nothing run on the way out, as a signal ends one: saying
-nothing if its reader is gone (a closed pipe, `program | head`), and why on standard error
-otherwise (a full disk). On Unix the process ignores `SIGPIPE` from its first write on, so the
+test ends. A write is whole: texts written by tasks running at the same time are in some
+order, none inside another. Standard output that takes no more **ends the process**, with exit code 74
+(`EX_IOERR`, `ExitCode::IoErr`), as a trap outside an isolated scope ends it (**trap.1**):
+nothing after the write runs, no `defer` and no destructor (**stmt.defer.1**), saying nothing
+if its reader is gone (a closed pipe, `program | head`), and why on standard error otherwise
+(a full disk). (To run them the write would have to unwind its task from a place that is no
+suspension point, and cancel the others, as a trap does in an isolated scope: the program
+would go on meanwhile, writing to nobody, and what its `defer`s write has nowhere to go.) On Unix the process ignores `SIGPIPE` from its first write on, so the
 failed write is what ends it, with the same code everywhere. The root capability `Stdio`'s `out`
 handles `moddil::io`'s `Stdout` effect with these (`print`, `println`, each one write, and
 `flush`). As WASM the host holds and writes it: Node to the descriptor, before the call returns,
@@ -58,31 +62,60 @@ holds, so that the two are in the order they were written wherever they go (one 
 file). What cannot be written is left out. `Stdio`'s `err` handles `Stderr` with it
 (`eprintln`, one write).
 
-**os.stdio.3** Standard input is a connection: `stdin_open()` gives its handle, once a run, or
--1 if the host has none (**os.test.1**, a page, a program under `moddil run --wasm`, whose
-standard input is the runner's), if the run has opened it already, or if it has its terminal open
-(**os.term.1**, which reads standard input itself). What standard input brings arrives on it as
-a connection's bytes do (`arrivals`, `take`, bounded as **os.net.2** says), and its arrivals have
-no sender once standard input ends. While it is open a `stop` line is the program's to read,
-and no signal (**os.1**). `Stdio`'s `input()` gives what handles `Stdin` with it: `read()` gives
-the next bytes, waiting for some, or `None` at the end, and writes what standard output holds
-before it waits, so a prompt is there to answer; `moddil::io`'s `lines()` lends each line in
-turn (`Lender`), the text before a line feed less a carriage return before that, the text after
-the last line feed too unless there is none, failing with `NotText`, which has the line's bytes,
-at a line that is not UTF-8 (**text.utf8.1**) and going on after it.
+**os.stdio.3** `stdin_open()` gives the handle of standard input, or -1 if the host has none
+(**os.test.1**, a page), while the run has it open already, or while it has its terminal open
+(**os.term.1**, which reads standard input itself); `close` gives it up, and it may be opened
+again. Its `arrivals` are **exact**: the channel has a value whenever a `take` would give bytes
+at once, and none otherwise, and it has no sender once standard input has ended and what was
+read of it is taken. `take(id, out)` copies the bytes standard input has, without waiting, and
+`take_line(id, out)` those as far as its first line feed. A second `arrivals` is a new
+channel, with a value at once if there is something to take; the one before has no sender.
+While the handle is open a `stop` line is the program's to read, and no signal (**os.1**).
 
-A read is a wait on a channel, never a call into the OS by the task: the runtime reads
-standard input itself (natively a thread of the process, started when standard input is opened;
-Node's stream as WASM), and keeps what it has read for `take`. So a task cancelled while it
-waits (a `timeout`, a `race`, a scope that stops, **task.cancel.1**) has taken nothing: on every
-OS, for a console, a pipe and a file alike, the bytes that had arrived and those that arrive
-after are the next read's, each once, and no key need be pressed for the task to end. `lines()`
-keeps what it has read and not yet lent in its own value, and changes it only once a read has
-returned, so a `next` that is cancelled leaves half a line that had arrived for the next `next`
-of the same `Lines`; what a `Lines` holds is lost with it if it is dropped. What the runtime
-has read ahead of the program (as much as its connection holds, a megabyte and what the OS
-keeps for it) is this process's: another process that shares standard input does not see it,
-and it is lost when the program ends.
+Standard input is read **as the program takes it**. Nothing is read for a handle that is only
+open: the runtime waits until a read would not wait (on Unix, for the descriptor to be
+readable, which it is left as it was found; on Windows it asks a pipe what it holds, 16 ms
+apart at most while it holds nothing, and a file always has its bytes), says so on `arrivals`, and reads once, at the `take`. So what a program
+does not take is left for a process that shares its standard input (one line of three, read
+with `take` a byte at a time, leaves two; `lines()` takes what one read gives, and keeps what
+follows its line for its next), and a program that gives standard input up reads no more of it.
+Three hosts read ahead of the program, one read at most, while the handle is open and the
+program has taken all it was given: a Windows console, whose line is echoed and edited only
+by a read of it, which is ended when the handle is closed; Node, for a program built as WASM,
+whose stream it is; and `moddil run --wasm`, whose runner reads its own standard input for the
+program when it first waits for it and each time it has taken what was read. What was read
+ahead and not taken is the handle's that the run opens next.
+
+A read is a wait on a channel, never a call into the OS by the task. So a task cancelled while
+it waits (a `timeout`, a `race`, a scope that stops, **task.cancel.1**) has taken nothing: on
+every OS, for a console, a pipe and a file alike, the bytes that had arrived and those that
+arrive after are the next read's, each once, and no key need be pressed for the task to end.
+And a `select` may wait for standard input beside other things. What standard output holds
+is written before a task waits for standard input (a `recv` on its `arrivals`, or a `select`
+with one) while there is nothing for it to take (**os.stdio.1**; as WASM, before the run
+waits for its host with standard input open), so a prompt is there to answer; a program that reads what is there already, line after line, writes a block at a
+time.
+
+`Stdio`'s `input()` gives what handles `moddil::io`'s `Stdin` with these. The effect's
+`arrivals()` and `take(out, line)` are those above; `read()` gives the next bytes, waiting for
+some, or `None` at the end; and `lines()` lends each line in turn (`Lender`): the text before a
+line feed less a carriage return before that, the text after the last line feed too unless
+there is none, failing with `NotText`, which has the line's bytes, at a line that is not UTF-8
+(**text.utf8.1**) and going on after it. Its `next` is `#[selectable]` (**task.select.4**):
+`select { line = input.next()? => …, _ = stop_requested() => break }` is chosen for its line
+once standard input has something, and `next` then puts the line together, waiting for the
+rest of it if it came in pieces (a terminal gives a line whole); a stop that comes first ends
+the wait, with nothing read. `lines()` takes from standard input a line at a time and keeps
+only what it has of a line not yet whole, in its own value: a `next` that is cancelled leaves
+that for the next `next` of the same `Lines`, and it is lost with a `Lines` that is dropped.
+One reader at a time reads standard input: a `Lines`, or `read`.
+
+A page has no standard input, unless what runs the program there gives it one: the function
+`run` of a program built as WASM takes `stdin`, an object whose `read()` resolves with the
+next bytes (a `Uint8Array`) or `null` at the end, called each time the program waits and has
+taken what it was given, and whose `close()` says the program has given standard input up.
+(A page's own input is its elements' events, which a program takes through the page's code;
+a console to type into is the page's to make.)
 `moddil/sim` gives a test a `SimStdin` whose bytes it types (`SimKeys`), read the same way, and
 a `SimOutput` that keeps what is written.
 

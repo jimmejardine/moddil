@@ -1193,3 +1193,87 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
         ],
     );
 }
+
+/// A page has no standard input unless it gives the program one (`os.stdio.3`): the `stdin` of
+/// `run`, read each time the program waits for more, a piece at a time, and closed when the
+/// program has done with it. Without one the program's standard input has ended.
+#[test]
+fn a_page_gives_a_built_program_its_standard_input() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("web")
+        .join("stdin-page");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--wasm"])
+        .arg(repo().join("conformance/2027/main/stdio"))
+        .arg("-o")
+        .arg(dir.join("stdio.mjs"))
+        .output()
+        .expect("moddil runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(
+        dir.join("typed.html"),
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
+         <script type=\"module\">\n\
+         import { run } from './stdio.mjs';\n\
+         const said = [];\n\
+         const pieces = ['one\\ntw', 'o\\n', 'last'];\n\
+         let reads = 0, closed = 0;\n\
+         const stdin = {\n\
+           read: async () => {\n\
+             reads += 1;\n\
+             await new Promise((r) => setTimeout(r, 20));\n\
+             const p = pieces.shift();\n\
+             return p === undefined ? null : new TextEncoder().encode(p);\n\
+           },\n\
+           close: () => { closed += 1; },\n\
+         };\n\
+         let text = '';\n\
+         const error = (s) => said.push(s);\n\
+         const code = await run({ out: (s) => { text += s; }, error, stdin, args: ['cat'] });\n\
+         let none = '';\n\
+         const other = await run({ out: (s) => { none += s; }, error, args: ['cat'] });\n\
+         document.getElementById('out').textContent =\n\
+           JSON.stringify({ text, reads, closed, none, other, said });\n\
+         document.body.dataset.exit = String(code);\n\
+         </script>\n",
+    )
+    .expect("written");
+    let (port, done) = serve(&dir);
+    let profile = dir.join("chrome-profile");
+    let _browser = Browser(
+        Command::new(chrome)
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-sandbox",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("http://127.0.0.1:{port}/typed.html"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("chrome runs"),
+    );
+    let dom = done
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the page finishes within 120 s");
+    assert!(dom.contains("data-exit=\"0\""), "{dom}");
+    // Each piece was asked for once, and the end; and the program's lines are whole.
+    assert!(
+        dom.contains(
+            r#"{"text":"[one]\n[two]\n[last]\n","reads":4,"closed":1,"none":"","other":0,"#
+        ),
+        "{dom}"
+    );
+}

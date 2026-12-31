@@ -571,23 +571,18 @@ needs one yet: build it when one does.
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
 
-**P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
-`crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
-hands out standard output, standard error and standard input, on every runner. Left:
-- `lifecycle.md`'s `repl` as it is written: the lines as a method of the effect
-  (`stdin.lines()`; they are `moddil::io`'s `lines()`), and `input.next()` as an arm of a
-  `select` beside `stop_requested()`: a selectable function receives first (`task.select.4`),
-  and `next` reads until it has a line, so today a read is left by cancelling its task;
-- standard input read as it is asked for: the runtime reads it ahead on a thread of the
-  process, so another process that shares it does not see what was read and not used. The
-  waits `lifecycle.md` lists (readiness on Unix, the console's handle with a cancel event on
-  Windows) would read only what a program takes;
-- a program's standard input under `moddil run --wasm`, where it is the runner's and the
-  program's has ended (a built program under Node has its own); and a page's, which has none;
-- `moddil test` showing what each test wrote to standard output and standard error with that
-  test's result: they pass through as they are written, among the other tests';
-- a program ended because standard output takes no more (`os.stdio.1`) runs nothing on its way
-  out: no `defer`, and under `moddil run --wasm` the runner's temporary files stay.
+**P145. Standard output and input, what is left** (`crates/os`, `crates/rt`, `crates/moddil`;
+[`lifecycle.md`](lifecycle.md), `os.stdio.1`, `os.stdio.3`). `Stdio` hands out standard
+output, standard error and standard input, read as it is taken, on every runner. Left:
+- a decision first: whether a program ended because standard output takes no more unwinds
+  its tasks, so that their `defer`s and destructors run. It ends as a trap outside an
+  isolated scope does (`os.stdio.1`), with nothing run; to run them is a new way for a
+  program to end (every task cancelled from a write, which is no suspension point), to be
+  ruled in [`lifecycle.md`](lifecycle.md) and the reference before it is built (M after);
+- a Windows console waited for as [`lifecycle.md`](lifecycle.md) lists (its handle and a
+  cancel event, reading once a key is down), in place of the read that is under way while
+  the program has standard input open, and a test that types into a console of its own
+  (`WriteConsoleInput`): the console's path is exercised by hand only (S).
 
 **P147. What the borrow checker refuses that is sound, and the walks over a type left**
 (`crates/mir` `ownership.rs`, `ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`;

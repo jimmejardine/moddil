@@ -39,8 +39,14 @@ const suspending = (f) => new WebAssembly.Suspending(f);
  *   standard error goes, in place of Node's own and a page's console (`os.stdio.1`).
  *   Standard output's is given what is held, at each line if `lines` (or, with no `stdout`
  *   given, if it is a terminal or a console), a block at a time otherwise.
+ * - `stdin`: what gives the program's standard input, in place of Node's (`os.stdio.3`):
+ *   `read()`, called when the program waits for input and has taken what it was given,
+ *   resolves with the next bytes (a `Uint8Array`, not empty), or `null` at the end; and
+ *   `close()` says the program has given standard input up, so a read not yet resolved is
+ *   wanted no more. With none, and outside Node, a program has no standard input.
+ * - `signals`: called when the program first watches for signals (`os.1`).
  */
-export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs, terminal, stdout, stderr, lines }) {
+export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs, terminal, stdout, stderr, lines, stdin, signals }) {
   if (!jspi) throw new Error('Moddil as WASM needs JSPI, which this engine lacks (Node has it from 26)');
   const memory = new WebAssembly.Memory({ initial: layout.pages });
   const table = new WebAssembly.Table({ element: 'anyfunc', initial: layout.table });
@@ -58,9 +64,11 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     // Whether standard input and output are the program's own (`os.term.1`): not under the
     // test host, whose pipes they are.
     terminal: node && !!terminal,
+    stdin: stdin ? () => stdin : node && terminal ? nodeStdin : null,
+    signals,
     out: null,
     promising: !!(layout.tasks || promisingAlways),
-    os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null, stdin: false },
+    os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null, stdin: null, unread: null },
     tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
     rt: null,
     prog: null,
@@ -141,7 +149,7 @@ function entries(ctx) {
     runMain: async (k, args) => {
       begin();
       os.args = args;
-      os.stdin = false;
+      os.stdin = null;
       rt.moddil_wasm_os();
       // A promising call, so the runtime can wait for the OS (`moddil_host_os_poll`).
       let s;
@@ -154,6 +162,7 @@ function entries(ctx) {
       for (const h of os.handles) {
         if (h.kind === 'conn') h.socket.destroy();
         else if (h.kind === 'listener') h.server.close();
+        else if (h.kind === 'stdin') h.source.close();
       }
       // What the connections the program closed still hold goes to the OS before the run is
       // over: its host may end the process then, and their bytes with it.
@@ -445,37 +454,38 @@ function standardOutput(ctx, stdout, stderr, byLine) {
   };
 }
 
-// Standard input as what a connection's socket is (`os.stdio.3`): its bytes are the
-// connection's data, and nothing is written to it. Ended, it leaves standard input as it found
-// it, so the process can end.
-function stdinSocket() {
+// Node's standard input, as what gives a program's handle on it its bytes (`os.stdio.3`):
+// `read()` resolves with the next bytes Node has of it, or `null` at its end, and `close()`
+// leaves it as it was found, so the process can end. Node reads it ahead of the program.
+function nodeStdin() {
   const { stdin } = process;
-  const heard = {};
-  const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
-  const listen = (name, f) => {
-    (heard[name] ??= []).push(f);
+  let waiting = null;
+  const look = () => {
+    if (!waiting) return;
+    const d = stdin.read();
+    const done = d !== null ? new Uint8Array(d) : stdin.readableEnded ? null : undefined;
+    if (done === undefined) return;
+    const r = waiting;
+    waiting = null;
+    r(done);
   };
-  const data = (d) => emit('data', d);
-  const over = () => emit('end');
-  stdin.on('data', data);
-  stdin.on('end', over);
-  stdin.resume();
+  stdin.on('readable', look);
+  stdin.on('end', look);
+  // Waited for again, if a handle before this one gave it up.
+  stdin.ref?.();
   return {
-    writableLength: 0,
-    writableFinished: true,
-    destroyed: false,
-    on: listen,
-    once: listen,
-    pause: () => stdin.pause(),
-    resume: () => stdin.resume(),
-    write() {},
-    end() {
-      this.destroy();
-    },
-    destroy() {
-      stdin.off('data', data);
-      stdin.off('end', over);
+    read: () =>
+      new Promise((r) => {
+        waiting = r;
+        look();
+      }),
+    close: () => {
+      waiting = null;
+      stdin.off('readable', look);
+      stdin.off('end', look);
       stdin.pause();
+      // A read Node has under way is not waited for: the process ends with it open.
+      stdin.unref?.();
     },
   };
 }
@@ -612,8 +622,60 @@ function osImports(ctx) {
     const v = node ? process.env[text(p, n)] : undefined;
     return v === undefined ? null : new TextEncoder().encode(v);
   };
+  // The program's handle on standard input (`os.stdio.3`): what was read and not yet taken
+  // (`held`), and a token (event 1) whenever a take has something to give, which is out
+  // (`out`) until the next take. It is read on, once, each time the program has taken all
+  // that was read.
+  const stdinToken = (h, id) => {
+    if (h.out) return;
+    h.out = true;
+    if (h.watched) event(1, id, 1);
+  };
+  const stdinEnd = (h, id) => {
+    if (!h.ended || h.held.length > 0 || h.out || h.told || !h.watched) return;
+    h.told = true;
+    event(2, id, 0);
+  };
+  const stdinMore = (h, id) => {
+    if (h.reading || h.ended || h.held.length > 0) return;
+    h.reading = true;
+    h.source.read().then((d) => {
+      h.reading = false;
+      if (os.handles[id] !== h) {
+        // Closed meanwhile: what was read is the handle's that is opened next.
+        if (d !== null) os.unread = d;
+        return;
+      }
+      if (d === null) {
+        h.ended = true;
+        stdinEnd(h, id);
+      } else {
+        h.held = d;
+        stdinToken(h, id);
+      }
+    });
+  };
+  const stdinTake = (id, out, n, line) => {
+    const h = os.handles[id];
+    if (!h || h.kind !== 'stdin') return 0;
+    let k = Math.min(n, h.held.length);
+    const at = line ? h.held.subarray(0, k).indexOf(10) : -1;
+    if (at >= 0) k = at + 1;
+    new Uint8Array(memory.buffer).set(h.held.subarray(0, k), out);
+    h.held = h.held.subarray(k);
+    h.out = false;
+    if (h.held.length > 0) stdinToken(h, id);
+    else {
+      stdinEnd(h, id);
+      stdinMore(h, id);
+    }
+    return k;
+  };
   const poll = async (ms) => {
     if (os.events.length === 0) {
+      // A run that waits with standard input open may wait for an answer: what it asked is
+      // written first (`os.stdio.3`).
+      if (os.stdin !== null) ctx.out.flush();
       await new Promise((r) => {
         // An event that comes first ends the timer too: one left running would keep Node from
         // exiting until its time, long after the program is done.
@@ -638,12 +700,27 @@ function osImports(ctx) {
     moddil_host_os_write_stderr: (p, n) => ctx.out.error(text(p, n)),
     moddil_host_os_write_stdout: (p, n) => ctx.out.write(text(p, n)),
     moddil_host_os_flush_stdout: () => ctx.out.flush(),
-    // Standard input (`os.stdio.3`), once a run: Node's, as a connection's socket.
+    // Standard input (`os.stdio.3`), one handle at a time: Node's, or what the host gave.
     moddil_host_os_stdin_open: () => {
-      if (!ctx.terminal || os.stdin) return -1;
-      os.stdin = true;
-      return addConn(stdinSocket());
+      if (!ctx.stdin || os.stdin !== null) return -1;
+      const h = {
+        kind: 'stdin',
+        source: ctx.stdin(),
+        held: os.unread ?? new Uint8Array(0),
+        out: false,
+        watched: false,
+        reading: false,
+        ended: false,
+        told: false,
+      };
+      os.unread = null;
+      const id = os.handles.push(h) - 1;
+      os.stdin = id;
+      // Nothing is read for it until it is watched: a program that only opens it reads none.
+      if (h.held.length > 0) stdinToken(h, id);
+      return id;
     },
+    moddil_host_os_take_line: (id, out, n) => stdinTake(id, out, n, true),
     // 52 random bits from the host's CSPRNG (Web Crypto, in browsers and Node alike).
     moddil_host_os_random: () => {
       const w = crypto.getRandomValues(new Uint32Array(2));
@@ -684,6 +761,7 @@ function osImports(ctx) {
     },
     moddil_host_os_take: (conn, out, n) => {
       const h = os.handles[conn];
+      if (h?.kind === 'stdin') return stdinTake(conn, out, n, false);
       if (!h || h.kind !== 'conn') return 0;
       const mem = new Uint8Array(memory.buffer);
       let k = 0;
@@ -721,10 +799,26 @@ function osImports(ctx) {
         h.socket.end();
         if (!h.ended && h.socket.writableLength > 0) os.closing.push(h.socket);
       } else if (h.kind === 'listener') h.server.close();
+      else if (h.kind === 'stdin') {
+        if (h.held.length > 0) os.unread = h.held;
+        h.source.close();
+        os.stdin = null;
+      }
       os.handles[id] = { kind: 'closed' };
     },
     moddil_host_os_watch: (id) => {
       const h = os.handles[id];
+      if (h?.kind === 'stdin') {
+        // Watched anew, with another channel: what it was told and has not acted on, it is
+        // told again, once.
+        h.watched = true;
+        os.events = os.events.filter(([kind, a]) => !(a === id && (kind === 1 || kind === 2)));
+        if (h.out) event(1, id, 1);
+        h.told = false;
+        stdinEnd(h, id);
+        stdinMore(h, id);
+        return;
+      }
       if (!h || h.watched) return;
       h.watched = true;
       if (h.kind === 'listener') {
@@ -737,12 +831,16 @@ function osImports(ctx) {
       }
     },
     moddil_host_os_watch_signals: () => {
+      if (!os.signals) ctx.signals?.();
       os.signals = true;
     },
     moddil_host_os_waiting: () =>
       os.signals ||
       os.handles.some(
-        (h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && ((h.watched && !h.ended) || h.over)),
+        (h) =>
+          (h.kind === 'listener' && h.watched) ||
+          (h.kind === 'conn' && ((h.watched && !h.ended) || h.over)) ||
+          (h.kind === 'stdin' && h.watched && !h.told),
       )
         ? 1
         : 0,

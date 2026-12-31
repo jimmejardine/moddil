@@ -19,7 +19,11 @@
 //                  own `n` bytes: if it returns, the answer is those bytes and `drop k`'s,
 //                  {"v": bytes, "s": status, "n": live}
 //   main k n args  as `run k n`, as `main`, with the OS and the program's arguments (a JSON
-//                  array); while it runs, `signal n` lines are signals for it (`os.1`)
+//                  array); while it runs, `signal n` lines are signals for it (`os.1`), and
+//                  each {"in": 1} it sends asks for more of standard input, answered with a
+//                  line `stdin bytes`, or `stdin end` (`os.stdio.3`), unless {"in": 0} says
+//                  it is wanted no more; {"sig": 1} says the run watches for signals, so
+//                  a `stop` line on the Rust side's standard input is one
 //   drop k         entry k's drop of its result: {"s": status}, and with status 0 how many
 //                  allocations are not freed, {"s": 0, "n": live}
 //   release        lets go of the suppressed errors a record gave: {"s": 0}
@@ -110,6 +114,20 @@ if (isMainThread) {
   // sockets go on: its lines queue here, and `signal n` lines go to the run.
   let lines = null;
   let waiting = null;
+  // The run of `main`'s standard input is the Rust side's (`os.stdio.3`): asked for with
+  // {"in": 1} each time the run has taken what it was given, and answered with a `stdin` line.
+  let stdinWaiting = null;
+  const stdin = {
+    read: () =>
+      new Promise((r) => {
+        stdinWaiting = r;
+        say({ in: 1 });
+      }),
+    close: () => {
+      if (stdinWaiting) say({ in: 0 });
+      stdinWaiting = null;
+    },
+  };
   // The program loaded, once one is; where its entries' results are; and the observations
   // shown from their own bytes, each site's count of them.
   let p = null;
@@ -139,6 +157,14 @@ if (isMainThread) {
           if (i < 0) break;
           const [, n] = lines.splice(i, 1)[0].split(' ');
           if (p) p.signal(Number(n));
+        }
+        for (;;) {
+          const i = lines.findIndex((l) => l.startsWith('stdin '));
+          if (i < 0) break;
+          const [, hex] = lines.splice(i, 1)[0].split(' ');
+          const w = stdinWaiting;
+          stdinWaiting = null;
+          if (w) w(hex === 'end' ? null : new Uint8Array(Buffer.from(hex, 'hex')));
         }
         if (waiting && lines.length > 0) {
           const w = waiting;
@@ -228,6 +254,8 @@ if (isMainThread) {
         stdout: (text) => say({ p: Buffer.from(text, 'utf8').toString('hex') }),
         stderr: (text) => say({ e: Buffer.from(text, 'utf8').toString('hex') }),
         lines: !!process.env.MODDIL_STDOUT_LINES,
+        stdin,
+        signals: () => say({ sig: 1 }),
         // Every entry a promising call, so an observation may wait for its host (`observe`).
         promisingAlways: true,
       });

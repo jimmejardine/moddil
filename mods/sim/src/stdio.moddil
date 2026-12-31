@@ -15,42 +15,68 @@
 //! ```
 //!
 //! A read of the input waits on a channel, as a read of the OS's does (`os.stdio.3`): the
-//! ready tasks run meanwhile, in the seed's order, and a task cancelled while it waits has
-//! read nothing.
+//! ready tasks run meanwhile, in the seed's order, a `select` may wait on it, and a task
+//! cancelled while it waits has read nothing.
 
 use core::cell::UnsafeCell;
 use runtime::io::{Stderr, Stdin, Stdout};
 
-/// How many pieces typed and not yet read a `SimKeys` holds before `send` waits for a reader.
-const PIECES: int = 1024;
+/// What was typed and not yet read, which a `SimKeys` and its `SimStdin` share.
+struct Typed {
+    bytes: Vec<u8>,
+    /// Nothing more will be typed.
+    ended: bool,
+    /// Where the reader is told there is something to take: the channel it asked for last.
+    tell: Option<Sender<int>>,
+    /// It was told, and has taken nothing since.
+    told: bool,
+}
 
-/// Simulated standard input: a handler for `Stdin`, whose reads give what its `SimKeys`
-/// sent, a piece a read, and end once that has ended.
+/// Simulated standard input: a handler for `Stdin`, which gives what its `SimKeys` typed and
+/// ends once that has ended. Under the deterministic runtime only, whose one task at a time
+/// its cell assumes.
 pub struct SimStdin {
-    incoming: Receiver<Vec<u8>>,
+    typed: Rc<UnsafeCell<Typed>>,
 }
 
 /// The other end of a `SimStdin`: what a test types.
 pub struct SimKeys {
-    out: Sender<Vec<u8>>,
+    typed: Rc<UnsafeCell<Typed>>,
 }
 
 /// Simulated standard input, and what types it.
 pub fn stdin() -> (SimKeys, SimStdin) {
-    let (out, incoming) = channel(PIECES);
-    (SimKeys { out }, SimStdin { incoming })
+    assert(!__parallel());
+    let typed = UnsafeCell::new(Typed { bytes: Vec::new(), ended: false, tell: None, told: false }).to_rc();
+    (SimKeys { typed: typed.share() }, SimStdin { typed })
+}
+
+/// Tells the reader of `typed` there is something to take, unless it was told already or
+/// there is nothing.
+fn tell(typed: &Rc<UnsafeCell<Typed>>) with suspend {
+    let p = typed.get();
+    let to = unsafe("one task runs at a time, and nothing else borrows what was typed") {
+        if (*p).told || (*p).bytes.is_empty() { None } else { (*p).tell.clone() }
+    };
+    if let Some(to) = to {
+        // A reader that is gone is told nothing.
+        try { to.send(1)? } catch {
+            _ => {}
+        }
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            (*p).told = true;
+        }
+    }
 }
 
 impl SimKeys {
-    /// Types `bytes`: what one read gives, as one arrival of the OS's is. Nothing, if there
-    /// are none, or the input's reader is gone.
+    /// Types `bytes`. Nothing, if there are none.
     pub fn send(&self, bytes: &[u8]) with suspend {
-        if bytes.is_empty() {
-            return;
+        let p = self.typed.get();
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            (*p).bytes.extend_from_slice(bytes);
         }
-        try { self.out.send(Vec::from_slice(bytes))? } catch {
-            _ => {}
-        }
+        tell(&self.typed);
     }
 
     /// Types `text`.
@@ -63,14 +89,74 @@ impl SimKeys {
         self.send(fmt"{text}\n".as_bytes());
     }
 
-    /// Ends the input: once what was typed is read, a read gives `None`. Dropping it does
-    /// the same.
+    /// Ends the input: once what was typed is read, there is no more. Dropping it does the
+    /// same.
     pub fn end(self) {}
 }
 
+impl Drop for SimKeys {
+    fn drop(self) {
+        let p = self.typed.get();
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            (*p).ended = true;
+            // The reader's channel has no sender once what was typed is taken.
+            if (*p).bytes.is_empty() {
+                (*p).tell = None;
+            }
+        }
+    }
+}
+
 impl Stdin for SimStdin {
-    fn read(&self) -> Option<Vec<u8>> with suspend {
-        self.incoming.recv()
+    fn arrivals(&self) -> Receiver<int> with suspend {
+        let (tx, rx) = channel::<int>(4);
+        let p = self.typed.get();
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            (*p).told = false;
+            (*p).tell = Some(tx);
+        }
+        tell(&self.typed);
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            if (*p).ended && (*p).bytes.is_empty() {
+                (*p).tell = None;
+            }
+        }
+        rx
+    }
+
+    fn take(&self, out: &mut [u8], line: bool) -> int with suspend {
+        let p = self.typed.get();
+        let n = unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            let mut n = (*p).bytes.len();
+            if out.len() < n {
+                n = out.len();
+            }
+            if line {
+                for i in 0..n {
+                    if (*p).bytes[i] == 10 {
+                        n = i + 1;
+                        break;
+                    }
+                }
+            }
+            // What is left after this is told of first: a task cancelled as it tells has
+            // taken nothing.
+            (*p).told = n == (*p).bytes.len();
+            n
+        };
+        tell(&self.typed);
+        unsafe("one task runs at a time, and nothing else borrows what was typed") {
+            for i in 0..n {
+                out[i] = (*p).bytes[i];
+            }
+            let rest = Vec::from_slice(&(*p).bytes[n..]);
+            (*p).bytes = rest;
+            (*p).told = !(*p).bytes.is_empty();
+            if (*p).ended && (*p).bytes.is_empty() {
+                (*p).tell = None;
+            }
+            n
+        }
     }
 }
 

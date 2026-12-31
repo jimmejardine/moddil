@@ -74,4 +74,8 @@ impl moddil_sched::Host for RunOs {
     fn elapsed(&self) -> i64 {
         self.start.elapsed()
     }
+
+    fn waits(&mut self, id: usize) {
+        self.os().waits(id);
+    }
 }

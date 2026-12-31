@@ -16,6 +16,7 @@ moddil-layout.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true
 moddil-rt.workspace = true
+moddil-os.workspace = true
 moddil-show.workspace = true
 moddil-gpu.workspace = true
 moddil-ffi.workspace = true

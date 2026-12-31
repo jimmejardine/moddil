@@ -22,6 +22,15 @@ checked and run for it.
 taken once (E0608). Such a test runs with the operating system, as `main` does (not as
 **os.test.1** says), and `moddil test` reports the capabilities it used under its result.
 
+**test.out.1** What a test writes to standard output and to standard error (through `Stdio`,
+which it takes: **os.stdio.1**, **os.stdio.2**; and its log's events, which go to standard
+error where no logger is installed, **obs.log.1**) is kept while it runs and shown under its
+result, each under its name and four spaces in: `  standard output:`, then `  standard error:`,
+whether the test passes or fails, and neither if it wrote nothing there. So the tests that run
+at the same time do not write into each other's lines. A test run under several seeds shows
+what it wrote under the last, or under the one it failed with. What a test wrote before its
+process ended (a crash, or a native test stopped for its time limit) is not shown.
+
 **test.property.1** `property "name" for subject (p₁: T₁, …, pₙ: Tₙ) block` is a test that runs
 its block for many values of its parameters. `subject` is as a test's (**test.for.1**). Each
 parameter is a pattern with its type (E0405), and the types' values are made by the mod `prop`,

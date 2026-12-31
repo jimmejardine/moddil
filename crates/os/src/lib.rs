@@ -40,11 +40,16 @@ pub mod aio;
 pub mod files;
 pub mod net;
 mod out;
+mod stdin;
 pub mod term;
 #[cfg(windows)]
 mod win;
 
-pub use out::{BLOCK, GONE, flush_stdout, write_stderr, write_stdout};
+pub use out::{
+    BLOCK, GONE, Kept, capture, captured, flush_stdout, keep, kept, when_gone, write_stderr,
+    write_stdout,
+};
+pub use stdin::read_when_ready as read_stdin_when_ready;
 
 /// A signal: an interrupt (Ctrl-C, or a `stop` line on standard input) or a request to end.
 pub const INTERRUPT: i64 = 1;
@@ -143,13 +148,26 @@ impl Os {
         self.net.terminal()
     }
 
-    /// Standard input as a connection ([`net::Net::stdin`]); its id.
+    /// The program's handle on standard input ([`net::Net::stdin`]); its id.
     ///
     /// # Errors
     ///
-    /// That the run has it already, or the OS's message, if the loopback gives no connection.
+    /// That the run has it open already, or its terminal.
     pub fn stdin(&self) -> Result<usize, String> {
         self.net.stdin()
+    }
+
+    /// A task begins to wait for what `id` brings: if that is standard input and it has
+    /// nothing to take now, what standard output holds is written first, so what the program
+    /// asked is there to answer (`os.stdio.3`).
+    pub fn waits(&self, id: usize) {
+        self.net.waits(id);
+    }
+
+    /// Copies into `out` what standard input has, no further than its first line feed
+    /// ([`net::Net::take_line`]); how many bytes.
+    pub fn take_line(&self, id: usize, out: &mut [u8]) -> usize {
+        self.net.take_line(id, out)
     }
 
     /// A connection to `port` at `host`; its id.
@@ -224,6 +242,7 @@ impl Drop for Os {
             std::thread::sleep(Duration::from_millis(1));
         }
         self.net.end_terminal();
+        self.net.end_stdin();
     }
 }
 

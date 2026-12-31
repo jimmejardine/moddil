@@ -105,8 +105,9 @@ pub(crate) fn test(
             };
             // Each test's run under the first seed it fails with, or the last (`under_seeds`).
             let mut runs: Vec<Option<TestRun>> = tests.iter().map(|_| None).collect();
-            moddil_wasm::Hosts::new()
-                .run_tests_within(
+            let hosts = moddil_wasm::Hosts::new();
+            moddil_os::capture(|| {
+                hosts.run_tests_within(
                     &checked.db,
                     program,
                     &tests,
@@ -114,6 +115,8 @@ pub(crate) fn test(
                     hash_seed,
                     timeout,
                     |k, seed, observed, result| {
+                        // What the test wrote, which the host sent as it ran.
+                        let (out, said) = moddil_os::captured();
                         let t = &items.tests[tests[k] as usize];
                         let result = result.map_err(|stop| match (stop, timeout) {
                             (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
@@ -122,6 +125,7 @@ pub(crate) fn test(
                             (stop, _) => Stopped::wasm(&checked.db, program, stop),
                         });
                         let mut run = judged(files, t, &observed, result, runner);
+                        (run.out, run.said) = (out, said);
                         let passed = run.passed;
                         if !passed && seed != 0 {
                             run.line
@@ -131,10 +135,11 @@ pub(crate) fn test(
                         passed
                     },
                 )
-                .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
-                    Stopped::Broken(why) => why,
-                    _ => unreachable!("a test's own stop is its run's"),
-                })?;
+            })
+            .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
+                Stopped::Broken(why) => why,
+                _ => unreachable!("a test's own stop is its run's"),
+            })?;
             runs.into_iter().map(|r| r.expect("a seed")).collect()
         }
     };
@@ -159,11 +164,20 @@ pub(crate) fn test(
     })
 }
 
-/// How one test went, and what to print for it: its line, and its reports.
+/// How one test went, and what to print for it: its line, its reports, and what it wrote
+/// itself to standard output (`out`) and to standard error (`said`).
 struct TestRun {
     passed: bool,
     line: String,
     err: Vec<u8>,
+    out: Vec<u8>,
+    said: Vec<u8>,
+}
+
+/// `text`, each line after four spaces, with a line break at its end.
+fn indented(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(text);
+    text.lines().map(|l| format!("    {l}\n")).collect()
 }
 
 impl TestRun {
@@ -173,12 +187,21 @@ impl TestRun {
             passed: false,
             line: format!("test \"{name}\" ... {why}"),
             err: Vec::new(),
+            out: Vec::new(),
+            said: Vec::new(),
         }
     }
 
-    /// Prints the test's line and reports, as `moddil test` does.
+    /// Prints the test's line and reports, as `moddil test` does, and under its line what
+    /// the test wrote to standard output and to standard error (`test.out.1`).
     fn show(&self) {
         println!("{}", self.line);
+        if !self.out.is_empty() {
+            print!("  standard output:\n{}", indented(&self.out));
+        }
+        if !self.said.is_empty() {
+            print!("  standard error:\n{}", indented(&self.said));
+        }
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().write_all(&self.err);
     }
@@ -234,6 +257,8 @@ fn judged(
         passed,
         line: format!("test \"{}\" ... {how}", t.name),
         err,
+        out: Vec::new(),
+        said: Vec::new(),
     }
 }
 
@@ -252,11 +277,16 @@ fn interpreted(
         "test \"{}\"",
         items.tests[index as usize].name
     )));
-    let result = moddil_interp::run_test(db, program, index, options, &mut |file, range, value| {
-        observed.push((file, range, value.render(items)));
+    // What it writes is kept, to show with how it went: it runs on this thread.
+    let (result, (out, said)) = moddil_os::capture(|| {
+        let result =
+            moddil_interp::run_test(db, program, index, options, &mut |file, range, value| {
+                observed.push((file, range, value.render(items)));
+            });
+        (result, moddil_os::captured())
     });
     moddil_interp::running(None);
-    judged(
+    let mut run = judged(
         files,
         &items.tests[index as usize],
         &observed,
@@ -265,7 +295,9 @@ fn interpreted(
             (stop, _) => Stopped::interpreted(stop, items),
         }),
         moddil_syntax::Runner::default(),
-    )
+    );
+    (run.out, run.said) = (out, said);
+    run
 }
 
 /// The `// =>` lines of test `t` (`testing.md`: Examples are tests) whose values were not what

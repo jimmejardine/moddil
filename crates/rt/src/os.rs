@@ -75,6 +75,10 @@ mod native {
             self.0.watch(id);
         }
 
+        pub(crate) fn waits(&self, id: usize) {
+            self.0.waits(id);
+        }
+
         pub(crate) fn watch_signals(&mut self) {
             self.0.watch_signals();
         }
@@ -149,6 +153,11 @@ mod native {
             self.left(left, deliver);
             self.did();
             n
+        }
+
+        /// Takes what standard input has, no further than its first line feed.
+        pub(crate) fn take_line(&self, id: usize, out: &mut [u8]) -> usize {
+            self.0.take_line(id, out)
         }
 
         pub(crate) fn write(&self, conn: usize, bytes: &[u8]) -> bool {
@@ -347,6 +356,7 @@ mod host {
             bn: u32,
         ) -> i32;
         fn moddil_host_os_take(conn: u32, out: *mut u8, n: u32) -> u32;
+        fn moddil_host_os_take_line(conn: u32, out: *mut u8, n: u32) -> u32;
         /// How many bytes written to connection `conn` its socket has not taken yet.
         fn moddil_host_os_unsent(conn: u32) -> u32;
         fn moddil_host_os_write(conn: u32, p: *const u8, n: u32) -> u32;
@@ -521,6 +531,13 @@ mod host {
         pub(crate) fn take(&mut self, conn: usize, out: &mut [u8]) -> usize {
             // SAFETY: the host writes at most `out.len()` bytes.
             unsafe { moddil_host_os_take(conn as u32, out.as_mut_ptr(), out.len() as u32) as usize }
+        }
+
+        pub(crate) fn take_line(&mut self, conn: usize, out: &mut [u8]) -> usize {
+            // SAFETY: the host writes at most `out.len()` bytes.
+            unsafe {
+                moddil_host_os_take_line(conn as u32, out.as_mut_ptr(), out.len() as u32) as usize
+            }
         }
 
         pub(crate) fn write(&mut self, conn: usize, bytes: &[u8]) -> bool {
@@ -717,6 +734,10 @@ mod host {
             // SAFETY: as above.
             unsafe { moddil_host_os_watch(id as u32) }
         }
+
+        /// The host writes what standard output holds when the run waits for it, itself.
+        #[allow(clippy::unused_self)]
+        pub(crate) fn waits(&self, _id: usize) {}
 
         pub(crate) fn watch_signals(&mut self) {
             // SAFETY: as above.
