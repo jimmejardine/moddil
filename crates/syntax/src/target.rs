@@ -13,7 +13,7 @@ use crate::ast::{self, AstNode};
 use crate::text::TextRange;
 
 /// The operating system a program is compiled for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Os {
     /// Linux.
     Linux,
@@ -26,7 +26,7 @@ pub enum Os {
 }
 
 /// The processor architecture a program is compiled for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Arch {
     /// x86-64.
     X86_64,
@@ -37,7 +37,7 @@ pub enum Arch {
 }
 
 /// A target: its operating system and architecture, and whether it is a debug build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     /// Its operating system.
     pub os: Os,
@@ -89,7 +89,7 @@ impl Target {
 }
 
 /// What a predicate compares: `target.os` or `target.arch`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Field {
     /// `target.os`, against `Os::…`.
     Os(Os),
@@ -98,7 +98,7 @@ pub enum Field {
 }
 
 /// A value of a mod's configuration (`comptime.config.1`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ConfigValue {
     /// `true` or `false`.
     Bool(bool),
@@ -116,7 +116,7 @@ impl std::fmt::Display for ConfigValue {
 }
 
 /// How a configuration value is compared with a literal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Cmp {
     /// `==`.
     Eq,
@@ -180,7 +180,7 @@ impl Cmp {
 }
 
 /// A predicate over the target, and, until [`Pred::configured`], a mod's configuration.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Pred {
     /// `true` or `false`.
     Bool(bool),

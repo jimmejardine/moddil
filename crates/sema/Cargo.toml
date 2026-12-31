@@ -16,6 +16,8 @@ moddil-project.workspace = true
 salsa.workspace = true
 la-arena.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+postcard.workspace = true
 
 [dev-dependencies]
 moddil-test-support.workspace = true

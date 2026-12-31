@@ -677,27 +677,24 @@ scope and make it a loop, with a test of a body of a thousand locals on every ru
 **P151. A warm compiler and a local cache of checked mods, what is left** (`crates/sema`,
 `crates/syntax`, `crates/interp`, `crates/moddil`; each L; layers 1 and 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). A mod checked before is not
-checked again (its bodies' diagnostics are kept on disk, by a key of its sources, its
-dependencies' keys, the target and the compiler; the commands, the daemon and the language
-server read and fill it), and `moddil check` asks a daemon that was started, which keeps the
-programs it checked: a second check of a program on the umbrella `mods/moddil` takes about
-1.5 s with the cache alone and 0.1 s by the daemon, where a first takes 12 s or more. Left:
-- The mods a program depends on, collected once: every command parses and collects every mod
-  (about 0.7 s on the umbrella) and settles their inferred effects (0.45 s), whatever the
-  cache holds, and so does a daemon after an edit to one file, since the items are collected
-  and the effects settled by one query each of the whole program (`typed_item_tree`,
-  `settled` in `check/needs.rs`). The prelude is collected once a process and a program
-  collected on top of it (`Base`, `collect/mod.rs`); the same again a layer up: a program's
-  dependencies collected before the mod being built, as a query that reads their files alone,
-  and the mod on top (its items after theirs, so theirs keep their indices whatever the mod
-  holds), with the derived source, the tagged literals' items, the lengths evaluated when
-  compiling and the settled effects each made a layer the same way. Then an edit to the mod
-  collects and settles that mod alone, in a daemon or a language server.
-- That layer on disk: the dependencies' tree and effects stored under the key of their mods
-  (the types of `ItemTree` in a form that can be written and read, which none has), so a
-  command loads them in place of collecting, and `run`, `build` and `test`, which check in
-  their own process, start as fast as a check by the daemon. The prelude's base the same way
-  saves little: it is collected in 45 ms.
+checked again, a program checked before as it is now is not collected again either (its
+items, effects and diagnostics are kept whole: `moddil_sema::Kept`), and `moddil check` asks
+a daemon that was started. With a release compiler on the umbrella `mods/moddil`: a first
+check 9 to 11 s, one of the program unchanged 0.17 s, one after a change to a file 1.5 s.
+Left:
+- The mods a program depends on, collected once, for a program that changed: a change to one
+  file has every mod parsed and collected again (about 0.7 s on the umbrella) and their
+  inferred effects settled (0.45 s), in a command and in a daemon, since the items are
+  collected and the effects settled by one query each of the whole program
+  (`typed_item_tree`, `settled` in `check/needs.rs`). The prelude is collected once a process
+  and a program collected on top of it (`Base`, `collect/mod.rs`); the same again a layer up:
+  a program's dependencies collected before the mod being built, as a query that reads their
+  files alone, and the mod on top (its items after theirs, so theirs keep their indices
+  whatever the mod holds), with the derived source, the tagged literals' items, the lengths
+  evaluated when compiling and the settled effects each made a layer the same way. That
+  layer kept as the whole program is (`Kept`), under the key of the dependencies' mods.
+- A program kept whole holds its prelude's items too (1 MiB a program on the umbrella): the
+  items after the base's alone, once the collector says which of the base's it changed.
 - The daemon for the other commands: `run`, `build` and `test` run or write from the database
   in their own process, and ask the daemon nothing. A daemon that is the `moddil` in a build
   directory keeps that file from being written again on Windows until it is stopped, and
@@ -706,27 +703,36 @@ programs it checked: a second check of a program on the umbrella `mods/moddil` t
 - `--timings`, further: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
-**P152. Compiled code that is kept** (`crates/native`, `crates/llvm`, `crates/wasm`,
-`crates/interp`, `crates/moddil`; L, a decision first; after P151's layer of collected mods;
-layer 2 of [`build-times.md`: Cached builds](build-times.md#cached-builds)). Every `run`,
-`test` and `build` generates the code of all the program reaches again: once its mods are
-found checked, that is most of what a command on the umbrella mod takes (a `test` of
-`examples/orders` checks in 1.2 s and takes 3.8 s). The code a build made, kept under a key
-of what it was made from, and loaded in place of generating it:
-- a function's machine code for a debug build (Cranelift's, and what the JIT loads: the code,
-  its relocations, its unwind and site tables), keyed by the function's instance MIR, the
-  layouts and the signatures of what it calls, the target and the build's options; a mod's
-  object for a release build (LLVM's), keyed by the instances it holds; a WASM module's
-  functions the same way;
-- the key is of the MIR after the passes that depend on other functions (inlining, the
-  checks proven), or of all they read, so a change to a callee that was put into its caller
-  misses;
-- in the cache's database (`moddil_interp::checked`), with the checked mods, pruned the same
-  way and shown and cleaned by `moddil cache`; `--timings` says what was generated and what
-  was loaded.
-- To decide: what a debug build's unit is (a function, or a mod's functions together), and
-  whether the JIT loads kept code as it loads LLVM's objects (`moddil_llvm`'s loader) or
-  Cranelift's module is given the bytes.
+**P152. What a build made, kept** (`crates/mir`, `crates/native`, `crates/llvm`,
+`crates/wasm`, `crates/interp`, `crates/moddil`; each L; layer 2 of
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). A program found checked
+still has all it reaches made again by every `run`, `test` and `build`. Measured with a
+release compiler and the program kept whole: `moddil test examples/orders` takes 2.3 s (0.05 s
+to check; each of three workers makes about 600 functions in 0.45 s, 0.3 s of it Cranelift's
+code generation, 0.1 s the lowering to its IR, the MIR's building little), `moddil run
+examples/fmsynth` 1.35 s (204 functions in 0.4 s). The layers, in the order of what each
+gives:
+- **The built program.** `moddil build`'s executable (and a `test`'s, once tests are built
+  that way) under the key of the program whole (`moddil_interp::checked`'s) and the build's
+  options: a program built before as it is now is copied out, with no code generated and no
+  link. For LLVM's release builds, the slowest, this is the whole of a second build.
+- **A function's types and its MIR**, for every runner (the interpreter runs MIR, and all
+  three compilers lower it): a program kept whole checks each function it reaches again
+  (`infer`, then `moddil_mir::mir`). Kept a function, under the key of its mod and of what it
+  names; it needs MIR and `Inference` in a form that can be written, and source offsets that
+  are the function's own, so a change above it in the file changes nothing of it.
+- **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
+  that read other functions (inlining, the checks proven), the target and the options: a
+  release build after a change generates the changed mods' code and links.
+- **Cranelift's code**, a function: `cranelift-codegen`'s `incremental-cache`
+  (`Context::compile_with_cache`, a `CacheKvStore` over the cache's database), which keys a
+  function by its IR. First the numbers that code holds of the whole program have to be the
+  function's own: a trap's and a call's site (`sites`, `body/trap.rs`, `call.rs`,
+  `frames.rs`) and a source location (`places`) are numbered in the order compiled, so a
+  change to one function changes the IR of every one after it.
+- **WASM's function bodies**, the same way, once Cranelift's are.
+- All in the cache's database, pruned as the checked mods are and shown and cleaned by
+  `moddil cache`; `--timings` says what was made and what was loaded.
 
 ## Potential roadmap
 

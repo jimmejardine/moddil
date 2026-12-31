@@ -290,6 +290,9 @@ pub(crate) fn simple_binding(
 /// and their units (`unit.type.1`): what checking sees.
 #[salsa::tracked(returns(ref))]
 pub fn typed_item_tree(db: &dyn Db, program: Program) -> ItemTree {
+    if let Some(kept) = program.kept(db) {
+        return kept.items.clone();
+    }
     let (expansion, dparse) = derived(db, program);
     let mut tree = collect(db, program, expansion, dparse);
     tree.diagnostics

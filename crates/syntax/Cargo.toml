@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 unicode-ident.workspace = true
 unicode-normalization.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 moddil-test-support.workspace = true

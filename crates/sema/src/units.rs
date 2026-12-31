@@ -13,7 +13,9 @@ use std::fmt;
 use std::sync::Arc;
 
 /// A rational number, reduced, with a positive denominator: an exponent, or an exact scale.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct Ratio {
     /// The numerator.
     pub num: i128,
@@ -179,7 +181,7 @@ impl fmt::Display for Ratio {
 
 /// How many of its dimension's base unit a unit is: exactly, or (an irrational root, or past
 /// what 128 bits hold) as a float.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Scale {
     /// Exactly.
     Exact(Ratio),
@@ -291,7 +293,7 @@ pub fn dim_mul(d: &mut Dim, e: &Dim, k: Ratio) -> Option<()> {
 }
 
 /// A part of a unit in a type.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum UnitAtom {
     /// A declared unit, by its index among the `unit` items, with its name.
     Named(u32, Arc<str>),
@@ -303,7 +305,9 @@ pub enum UnitAtom {
 
 /// A unit in a type: its parts to their (nonzero) powers, sorted, so two units are the same
 /// exactly when their `UnitTy`s are equal. The empty product is one: dimensionless.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(
+    Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize,
+)]
 pub struct UnitTy(Arc<[(UnitAtom, Ratio)]>);
 
 impl UnitTy {

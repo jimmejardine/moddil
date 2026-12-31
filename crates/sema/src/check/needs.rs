@@ -21,7 +21,7 @@ use crate::{Code, Db, Diagnostic, Item, Owner, Ty};
 use super::{Checker, Inference, check_body, index};
 
 /// Every function's effects and errors: as written, or as inferred for a private function.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Effects {
     /// For each function of the item tree, by index.
     pub fns: Vec<FnEffects>,
@@ -30,7 +30,7 @@ pub struct Effects {
 }
 
 /// What a function needs and how it can fail.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FnEffects {
     /// The effects it needs (as types: `dyn Time`, `AppConfig`), in a canonical order, which is
     /// also the order of its hidden handler parameters.
@@ -240,6 +240,14 @@ fn components(count: usize, open: &[u32], reads: &dyn Fn(u32) -> Vec<u32>) -> Ve
 /// (`eff.infer.1`).
 #[salsa::tracked(returns(ref))]
 pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
+    // Found before: a function whose effects were inferred is checked when its types are
+    // asked for, with these.
+    if let Some(kept) = program.kept(db) {
+        return Settled {
+            fx: kept.effects.clone(),
+            bodies: HashMap::new(),
+        };
+    }
     let items = crate::typed_item_tree(db, program);
     let mut fx = Effects {
         fns: items

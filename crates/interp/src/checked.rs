@@ -12,6 +12,11 @@
 //! in any made from a template) gets no entry: it is checked each time. What a check of the whole program finds (the items, the
 //! effects, what is reached from the mods that are checked) is found either way.
 //!
+//! A program checked whole with no errors is kept whole as well ([`moddil_sema::Kept`]: its
+//! items, its effects, its diagnostics), under a key of all its mods: a later command on
+//! the program as it is collects and checks nothing of it. The [`PROGRAMS`] states of the
+//! same mods read last are kept.
+//!
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for [`KEPT_FOR`] is removed,
@@ -35,6 +40,10 @@ const KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// How often a command that stores an entry looks for what to remove, and how often an
 /// entry read is marked as read.
 const PRUNED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How many programs of the same mods are kept whole: the states of a project a developer
+/// goes between (its worktrees, a change and its undoing), not each one it was ever in.
+const PROGRAMS: u32 = 4;
 
 /// Where the databases are, or `None` with the cache off.
 fn dir() -> Option<PathBuf> {
@@ -77,7 +86,12 @@ impl Store {
              ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS seen (
                  id TEXT PRIMARY KEY, parts TEXT NOT NULL
-             ) WITHOUT ROWID;",
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS programs (
+                 key TEXT PRIMARY KEY, named TEXT NOT NULL, kept BLOB NOT NULL,
+                 used INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS programs_named ON programs (named, used);",
         )
         .ok()?;
         Some(Store(db))
@@ -102,6 +116,42 @@ impl Store {
                 .0
                 .execute("UPDATE mods SET used = ?1 WHERE key = ?2", (now(), key));
         }
+    }
+
+    /// What was kept of the program under `key` ([`moddil_sema::Kept`]'s bytes), marked as
+    /// read now.
+    fn program(&self, key: &str) -> Option<Vec<u8>> {
+        let row = self.0.query_row(
+            "SELECT kept, used FROM programs WHERE key = ?1",
+            [key],
+            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)),
+        );
+        let (kept, used) = row.ok()?;
+        if now() - used > 60 {
+            let _ = self
+                .0
+                .execute("UPDATE programs SET used = ?1 WHERE key = ?2", (now(), key));
+        }
+        Some(kept)
+    }
+
+    /// Keeps `kept` of the program under `key`, one of those `named` names: with the
+    /// [`PROGRAMS`] of them read last, the others going.
+    fn keep_program(&mut self, key: &str, named: &str, kept: &[u8]) -> Option<()> {
+        let tx = self.0.transaction().ok()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO programs (key, named, kept, used) VALUES (?1, ?2, ?3, ?4)",
+            (key, named, kept, now()),
+        )
+        .ok()?;
+        tx.execute(
+            "DELETE FROM programs WHERE named = ?1 AND key NOT IN (
+                 SELECT key FROM programs WHERE named = ?1 ORDER BY used DESC, key LIMIT ?2
+             )",
+            (named, PROGRAMS),
+        )
+        .ok()?;
+        tx.commit().ok()
     }
 
     /// What the mod `id` names was made of when it was last checked whole.
@@ -224,6 +274,22 @@ fn keys(db: &Database, program: Program) -> Vec<(String, Parts)> {
         key(db, program, m, &mut keys, &mut Vec::new());
     }
     keys.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// The key of the whole of `program`, whose mods have `keys`, and what names the programs of
+/// the same mods: a program is its mods as they are and its files in their order.
+fn whole(db: &Database, program: Program, keys: &[(String, Parts)]) -> (String, String) {
+    let (mods, files) = (program.mods(db), program.files(db));
+    let mut key = Sha256::new().chain_update(format!("{:?}\0", program.target(db)));
+    let mut named = key.clone();
+    for (m, (k, _)) in mods.iter().zip(keys) {
+        key.update(format!("{}\0{k}\0", m.name).as_bytes());
+        named.update(format!("{}\0", m.name).as_bytes());
+    }
+    for f in files {
+        key.update(format!("{} {}\0", f.mod_, f.module.join("::")).as_bytes());
+    }
+    (hex(key), hex(named))
 }
 
 /// Where what mod `m` was made of when it was last checked whole is recorded: a file for the
@@ -354,6 +420,11 @@ pub struct Mods {
     kept: Vec<Option<Vec<Diagnostic>>>,
     /// For each mod without one, why (with the cache on).
     whys: Vec<String>,
+    /// The key of the program whole, and what names the programs of the same mods.
+    whole: (String, String),
+    /// What a check of this very program found, if it was kept: the program's items and
+    /// effects are then the kept ones, and nothing of it is checked.
+    found: Option<Vec<Diagnostic>>,
 }
 
 impl Mods {
@@ -366,15 +437,36 @@ impl Mods {
             if !program.trusted(db).is_empty() {
                 program.trust(db, Vec::new());
             }
+            if program.kept(db).is_some() {
+                program.keep(db, None);
+            }
             return Mods {
                 program,
                 keys: Vec::new(),
                 kept: vec![None; mods],
                 whys: Vec::new(),
+                whole: Default::default(),
+                found: None,
             };
         };
         let keys = keys(db, program);
         let store = Store::open(&dir);
+        let whole = whole(db, program, &keys);
+        // The program as it was checked before: the one the database holds already, or the
+        // store's.
+        let found = match program.kept(db) {
+            Some(kept) if kept.name == whole.0 => Some(kept.found.clone()),
+            before => {
+                let kept = store.as_ref().and_then(|s| s.program(&whole.0));
+                let kept = kept.and_then(|bytes| moddil_sema::Kept::read(&bytes));
+                let kept = kept.filter(|k| k.name == whole.0);
+                let found = kept.as_ref().map(|k| k.found.clone());
+                if kept.is_some() || before.is_some() {
+                    program.keep(db, kept.map(std::sync::Arc::new));
+                }
+                found
+            }
+        };
         let mut read_long_ago: Vec<&str> = Vec::new();
         let kept: Vec<Option<Vec<Diagnostic>>> = (0..mods)
             .map(|m| {
@@ -412,6 +504,8 @@ impl Mods {
             keys,
             kept,
             whys,
+            whole,
+            found,
         }
     }
 
@@ -419,6 +513,9 @@ impl Mods {
     /// why.
     pub fn counts(&self, db: &Database) -> (usize, Vec<String>) {
         let mods = self.program.mods(db);
+        if self.found.is_some() {
+            return (mods.len(), Vec::new());
+        }
         let missed = (0..mods.len()).filter(|m| self.kept[*m].is_none());
         (
             self.kept.iter().flatten().count(),
@@ -471,7 +568,12 @@ impl Mods {
             let id = seen_at(db, self.program, m);
             entries.push((key.as_str(), written(&ds, &own), id, parts));
         }
-        if !entries.is_empty() && store.keep(&entries).is_some() {
+        let kept = !entries.is_empty() && store.keep(&entries).is_some();
+        // The program whole, for the next command on it as it is.
+        let whole = moddil_sema::Kept::of(db, self.program, self.whole.0.clone(), found.clone());
+        let whole = whole.bytes();
+        let whole = whole.and_then(|b| store.keep_program(&self.whole.0, &self.whole.1, &b));
+        if kept || whole.is_some() {
             prune(&dir, &store);
         }
         found
@@ -492,6 +594,10 @@ fn prune(dir: &std::path::Path, store: &Store) {
     let _ = std::fs::write(&mark, "");
     let _ = store.0.execute(
         "DELETE FROM mods WHERE used < ?1",
+        [now() - KEPT_FOR.as_secs() as i64],
+    );
+    let _ = store.0.execute(
+        "DELETE FROM programs WHERE used < ?1",
         [now() - KEPT_FOR.as_secs() as i64],
     );
     // This compiler ran now, whatever its database's file says.
@@ -549,9 +655,14 @@ pub fn diagnostics(db: &mut Database, checks: &Checks) -> (Vec<Diagnostic>, (usi
     let mods: Vec<Mods> = programs.iter().map(|p| Mods::trusted(db, *p)).collect();
     let db = &*db;
     let all = checks.diagnostics(|p| {
+        let of = programs.iter().position(|q| *q == p).map(|i| &mods[i]);
+        // A program kept whole is not checked: what its check found is known.
+        if let Some(found) = of.and_then(|m| m.found.clone()) {
+            return found;
+        }
         let found = crate::diagnostics(db, p);
-        match programs.iter().position(|q| *q == p) {
-            Some(i) => mods[i].settled(db, found),
+        match of {
+            Some(mods) => mods.settled(db, found),
             None => found,
         }
     });

@@ -156,6 +156,10 @@ deploys with compiler-checked compatibility between versions
 - The checked mods are rows of one SQLite database a compiler, not a file each: commands
   that run at once read and write it together, and a compiler that is gone takes one file
   with it.
+- A program checked whole with no errors is kept whole too (its items, its effects, its
+  diagnostics), under the key of all its mods: the unit that is cheap to make and to find
+  again, and what a test's child process and a second run of a command start from. The
+  dependencies kept as a layer of their own, for a program that changed, come after.
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.

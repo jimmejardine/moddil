@@ -7,7 +7,7 @@ use crate::units::{UnitAtom, UnitTy};
 
 /// A type: the built-in scalars, tuples, borrows, structs and enums with their type arguments,
 /// type parameters and associated types.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ty {
     /// `int`: a signed 64-bit integer.
     Int,
@@ -103,7 +103,7 @@ pub enum Ty {
 
 /// The value of a const argument of a type other than `int` (`generic.const.5`), or of a field
 /// of one.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ConstValue {
     /// An `int`: a field's (a const argument that is an `int` is a [`Ty::Len`]).
     Int(i64),
@@ -118,7 +118,7 @@ pub enum ConstValue {
 }
 
 /// A struct's or a variant's value as a const argument (`generic.const.5`).
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtValue {
     /// The struct or enum, by its index in the item tree.
     pub adt: u32,
@@ -189,7 +189,7 @@ impl fmt::Display for ConstValue {
 pub(crate) const DYN_CONTROL: u32 = 101;
 
 /// A closure's type: where it is written, and what checking it found.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClosureTy {
     /// The function or test whose body it is written in.
     pub owner: crate::Item,
@@ -213,7 +213,7 @@ pub struct ClosureTy {
 /// A length that is a sum: a constant and terms, each a const parameter or a length being
 /// inferred (a [`Ty::Param`] or [`Ty::Infer`]) times a coefficient that is not zero, in the
 /// order of [`len_atom_key`], each once.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LenSum {
     /// The constant.
     pub k: i64,
@@ -223,7 +223,7 @@ pub struct LenSum {
 
 /// An operation on lengths that a [`LenSum`] cannot hold: its operands are lengths, one of them
 /// at least with a const parameter or a length being inferred in it.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LenOp {
     /// The operation.
     pub op: LenOpKind,
@@ -234,7 +234,7 @@ pub struct LenOp {
 }
 
 /// What a [`LenOp`] does.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LenOpKind {
     /// `*`
     Mul,
@@ -340,7 +340,7 @@ fn len_atom_key(t: &Ty) -> (u8, u32, String) {
 }
 
 /// An anonymous impl's type: where it is written, its trait, and its methods' closures.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AnonTy {
     /// The function or test whose body it is written in.
     pub owner: crate::Item,
@@ -364,7 +364,9 @@ impl AnonTy {
 }
 
 /// The sized integer and float types (`num.types.1`). `int` (`i64`) is [`Ty::Int`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Num {
     /// `i8`.
     I8,
@@ -599,7 +601,7 @@ impl Num {
 
 /// An opaque result type: the function whose result it is, the type arguments of its call
 /// (for its type parameters), and how it is written (`impl Handler`).
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OpaqueTy {
     /// The function.
     pub func: u32,
@@ -610,7 +612,9 @@ pub struct OpaqueTy {
 }
 
 /// Which closure traits a closure implements: every one does `FnOnce`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum ClosureKind {
     /// `Fn`, `FnMut` and `FnOnce`: it only reads what it captures.
     Fn,
@@ -638,7 +642,7 @@ impl ClosureTy {
 }
 
 /// An associated type of a trait, for some type: `<T as Add>::Output`.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AssocTy {
     /// The type the trait is implemented for.
     pub self_ty: Ty,
@@ -651,7 +655,7 @@ pub struct AssocTy {
 }
 
 /// A trait with its type arguments: `PartialEq`, `From<int>`.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitRef {
     /// The trait, by its index in the item tree.
     pub trait_: u32,

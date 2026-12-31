@@ -4,7 +4,7 @@ use std::fmt;
 use std::ops::Range;
 
 /// A half-open byte range in the source text.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct TextRange {
     /// The first byte.
     pub start: u32,

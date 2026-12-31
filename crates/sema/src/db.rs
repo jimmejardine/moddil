@@ -41,6 +41,49 @@ pub struct Program {
     #[default]
     #[returns(ref)]
     pub trusted: Vec<u32>,
+    /// What a check of this very program found before, if the one that made the program has
+    /// it ([`Kept`]): its items and effects are these, and are not collected again.
+    #[default]
+    #[returns(ref)]
+    pub kept: Option<std::sync::Arc<Kept>>,
+}
+
+/// What a check of a whole program found that every later use of the program starts from:
+/// the items of [`crate::typed_item_tree`], the effects of [`crate::effects`] and the
+/// program's diagnostics. It is of one program exactly (its files' texts, its mods' settings,
+/// its target, this compiler): `name` is whatever names that to the one who keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    /// What names the program this is of.
+    pub name: String,
+    /// Its items.
+    pub items: crate::ItemTree,
+    /// Its functions' effects.
+    pub effects: crate::Effects,
+    /// Its diagnostics, as a check of it gives them.
+    pub found: Vec<crate::Diagnostic>,
+}
+
+impl Kept {
+    /// What a check of `program` found, which had the diagnostics `found`.
+    pub fn of(db: &dyn Db, program: Program, name: String, found: Vec<crate::Diagnostic>) -> Kept {
+        Kept {
+            name,
+            items: crate::typed_item_tree(db, program).clone(),
+            effects: crate::effects(db, program).clone(),
+            found,
+        }
+    }
+
+    /// Its bytes, to keep.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        postcard::to_stdvec(self).ok()
+    }
+
+    /// What `bytes` are of, if they are whole and this compiler's.
+    pub fn read(bytes: &[u8]) -> Option<Kept> {
+        postcard::from_bytes(bytes).ok()
+    }
 }
 
 /// A file's index in its [`Program`].
@@ -114,6 +157,13 @@ impl Program {
     pub fn trust(self, db: &mut Database, mods: Vec<u32>) {
         use salsa::Setter;
         self.set_trusted(db).to(mods);
+    }
+
+    /// Has the program's items and effects be `kept`'s from here on ([`Program::kept`]), or
+    /// found from its files again with `None`.
+    pub fn keep(self, db: &mut Database, kept: Option<std::sync::Arc<Kept>>) {
+        use salsa::Setter;
+        self.set_kept(db).to(kept);
     }
 
     /// Gives file `file` the text `text` from here on: what was found of the program that
@@ -246,7 +296,9 @@ pub struct Owner<'db> {
 
 /// A function or a test, by its index in the program's [`ItemTree`](crate::ItemTree), or a
 /// closure in one's body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Item {
     /// `fn`.
     Fn(u32),
@@ -329,7 +381,7 @@ impl Lengths {
 
 /// A value a const item's code gave when it was run (`generic.const.5`), as its parts: the
 /// type the item declares says which struct or enum they are of.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Evaluated {
     /// An `int`.
     Int(i64),

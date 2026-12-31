@@ -7,7 +7,9 @@ use crate::ty::TraitRef;
 use crate::{Diagnostic, Ty};
 
 /// Where an item's source is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Src {
     /// The prelude (`reference/2027/prelude/`).
     Prelude,
@@ -34,7 +36,7 @@ impl Src {
 
 /// A program's items: of each kind the prelude's first, with the impls derived for them, then
 /// the files', then those derived for the files'. Items refer to each other by index.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct ItemTree {
     /// What the program is checked for (`comptime.target.1`), which decides the types and
     /// items `if const` chooses; `None` in the base, which has none.
@@ -137,7 +139,9 @@ pub const PRELUDE_MODULE: u32 = 0;
 pub const PRELUDE_MOD: u32 = u32::MAX;
 
 /// Who can name an item (`modules.md`: Three visibility levels).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Vis {
     /// Its own module only: the default.
     Private,
@@ -148,7 +152,9 @@ pub enum Vis {
 }
 
 /// What a name in a module stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Def {
     /// A free function.
     Fn(u32),
@@ -169,7 +175,7 @@ pub enum Def {
 }
 
 /// A name a module declares: its item, who can name it, and where it is declared.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// What it stands for.
     pub def: Def,
@@ -180,7 +186,7 @@ pub struct Entry {
 }
 
 /// A `use` of one name: `use mod::a::b as c;` imports `b` as `c`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Import {
     /// The name it brings in.
     pub name: String,
@@ -196,7 +202,7 @@ pub struct Import {
 }
 
 /// A module: a file of a mod, or a directory of them, or the prelude.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleDef {
     /// The mod it belongs to ([`PRELUDE_MOD`] for the prelude).
     pub mod_: u32,
@@ -234,7 +240,9 @@ impl ModuleDef {
 }
 
 /// Where a component runs (`dist.component.1`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Placement {
     /// A browser or app: a user's machine, which the other placements do not trust.
     Client,
@@ -276,7 +284,7 @@ impl Placement {
 }
 
 /// A mod: its name, root module and dependencies.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModDef {
     /// Its name.
     pub name: String,
@@ -298,7 +306,7 @@ pub struct ModDef {
 }
 
 /// A type parameter.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct GenericParam {
     /// Its name.
     pub name: String,
@@ -322,7 +330,7 @@ pub struct GenericParam {
 }
 
 /// The type parameters an item can name, and the bounds on them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct Generics {
     /// The parameters: the enclosing impl's or trait's first (a trait's start with `Self`),
     /// then the item's own.
@@ -346,7 +354,7 @@ impl Generics {
 
 /// A bound: `ty` implements `trait_ref`, with some of its associated types fixed
 /// (`T: Add<Output = int>`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Pred {
     /// The type bounded.
     pub ty: Ty,
@@ -362,7 +370,7 @@ pub struct Pred {
 }
 
 /// What a function belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Container {
     /// Nothing: a free function.
     Free,
@@ -433,7 +441,7 @@ pub enum Unasked {
 }
 
 /// How a method takes `self`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SelfKind {
     /// `self` (or `mut self`): by value.
     Value,
@@ -444,7 +452,7 @@ pub enum SelfKind {
 }
 
 /// A function's signature.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
     /// The name.
     pub name: String,
@@ -576,7 +584,7 @@ pub struct FnSig {
 
 /// A derive function's template, instantiated for one struct: its parameter's name, and the
 /// struct (as a type, and by its index among the structs and enums).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Template {
     /// The parameter's name (`t`), which names the type in the template.
     pub var: String,
@@ -612,7 +620,7 @@ pub(crate) fn show_control(c: Control) -> String {
 
 /// An effect a signature lists: `time: Time` (named, for a body that calls it), `Time` (only
 /// passed on), `config: &AppConfig` (context data).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct EffectSig {
     /// The effect, as a type: `dyn Time` for a trait, `AppConfig` for context data. The body sees
     /// it as a shared borrow of this type.
@@ -686,7 +694,7 @@ impl FnSig {
 
 /// A part of a trait's method's contracts, a hidden function of the trait (`contract.trait.1`):
 /// each takes the method's parameters, each as a borrow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ContractPart {
     /// Whether every `requires` holds.
     Requires,
@@ -697,7 +705,7 @@ pub enum ContractPart {
 }
 
 /// The hidden functions of a trait's method's contracts (`contract.trait.1`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ContractFns {
     /// Its `requires`, if any.
     pub requires: Option<u32>,
@@ -711,7 +719,7 @@ pub struct ContractFns {
 }
 
 /// A parameter.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ParamSig {
     /// The name bound (`None` for `_` or a destructuring pattern).
     pub name: Option<String>,
@@ -742,7 +750,7 @@ pub(crate) fn rest_elem(ty: &Ty) -> Option<Ty> {
 }
 
 /// A struct or an enum. A struct has exactly one variant, named like the struct.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AdtDef {
     /// The name.
     pub name: String,
@@ -792,7 +800,7 @@ pub struct AdtDef {
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a
 /// product of others (`dimension Velocity = Length / Time;`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DimensionDef {
     /// The name.
     pub name: String,
@@ -810,7 +818,7 @@ pub struct DimensionDef {
 
 /// A `unit` item (`unit.decl.1`): a dimension's base unit (`unit m: Length;`), or one defined by
 /// others (`unit cm = m / 100;`, affine `unit degC = K + 273.15;`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UnitDef {
     /// The name.
     pub name: String,
@@ -842,7 +850,7 @@ impl std::hash::Hash for UnitDef {
 }
 
 /// A `type` item (`refine.1`): `type X = T;`, an alias, or `type X = T where p;`, a refinement.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TypeDef {
     /// The name.
     pub name: String,
@@ -880,7 +888,7 @@ impl TypeDef {
 }
 
 /// What makes a `type` item a refinement.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Refinement {
     /// The predicate as written, which `RefinementError` names.
     pub clause: String,
@@ -898,7 +906,7 @@ pub struct Refinement {
 }
 
 /// One variant of an enum, or a struct's shape.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct VariantDef {
     /// The name.
     pub name: String,
@@ -919,7 +927,7 @@ pub struct VariantDef {
 }
 
 /// How a struct or variant writes its fields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Shape {
     /// `{ x: int, y: int }`.
     Named,
@@ -930,7 +938,7 @@ pub enum Shape {
 }
 
 /// A field.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FieldDef {
     /// The name (`0`, `1`, … for positional fields).
     pub name: String,
@@ -957,7 +965,7 @@ pub struct FieldDef {
 
 /// An attribute written on a field or a variant for a derive to read, `#[serde(rename = "id",
 /// omit_none)]` (`comptime.derive.reads.1`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AttrUse {
     /// Its name (`serde`).
     pub name: String,
@@ -973,7 +981,7 @@ pub(crate) type Reads = Vec<(String, Vec<ReadKey>)>;
 
 /// A key a derive function declares for an attribute it reads, `rename: str`
 /// (`comptime.derive.reads.3`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ReadKey {
     /// Its name.
     pub name: String,
@@ -989,7 +997,7 @@ pub struct ReadKey {
 
 /// The signature a derive function declares for a `fn` key, `fn(&Self) -> int with fail(E)`
 /// (`comptime.derive.reads.4`): `Self` in it is [`FnShape::subject`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FnShape {
     /// The parameters' types.
     pub params: Vec<Ty>,
@@ -1056,7 +1064,7 @@ impl std::fmt::Display for FnShape {
 }
 
 /// What an attribute's key is written on (`comptime.derive.reads.5`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Place {
     /// A struct or an enum.
     Type,
@@ -1114,7 +1122,7 @@ impl Place {
 }
 
 /// The type a derive function declares for a key's value (`comptime.derive.reads.3`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyTy {
     /// `str`: a string literal.
     Str,
@@ -1166,7 +1174,7 @@ impl KeyTy {
 }
 
 /// The value of an attribute's key: a literal, or a function.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AttrValue {
     /// A path as written, `mod::codec::date`: the function it names once the type's derives
     /// are known to read one ([`AttrValue::Fn`]), and nothing a template reads otherwise.
@@ -1207,7 +1215,7 @@ pub(crate) fn attr_key<'a>(
 }
 
 /// A trait.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitDef {
     /// The name.
     pub name: String,
@@ -1242,7 +1250,7 @@ pub struct TraitDef {
 }
 
 /// An impl: inherent (`impl Point { … }`) or of a trait (`impl Clone for Point { … }`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImplDef {
     /// Which source it is in.
     pub src: Src,
@@ -1267,7 +1275,7 @@ pub struct ImplDef {
 /// The impls of a tree, in the order they were collected (a slice of them, as it is read), and
 /// which of them are of each trait. An impl is added with [`Impls::push`], and is of the same
 /// trait ever after.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Impls {
     defs: Vec<ImplDef>,
     /// The impls of each trait, by the trait's index, in order.
@@ -1338,7 +1346,7 @@ impl<'a> IntoIterator for &'a mut Impls {
 
 /// What in a program's files derived code comes from: a `derive` attribute, a wrapped function,
 /// a tagged literal. Its problems are reported there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Origin {
     /// The file it is in.
     pub file: u32,
@@ -1347,7 +1355,7 @@ pub struct Origin {
 }
 
 /// A test.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TestSig {
     /// The test's name, without quotes.
     pub name: String,

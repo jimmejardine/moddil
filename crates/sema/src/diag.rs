@@ -14,6 +14,20 @@ use moddil_syntax::TextRange;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Code(&'static str);
 
+/// A code is kept as its text, and read back as the table's own.
+impl serde::Serialize for Code {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Code {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(from)?;
+        Code::of(&text).ok_or_else(|| serde::de::Error::custom("a code this compiler has not"))
+    }
+}
+
 impl Code {
     /// The code's text: `"E0201"`.
     pub fn as_str(self) -> &'static str {
@@ -410,7 +424,7 @@ codes! {
 }
 
 /// How serious a diagnostic is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Severity {
     /// The program is rejected.
     Error,
@@ -419,7 +433,7 @@ pub enum Severity {
 }
 
 /// A diagnostic: a code, a primary range, a message and secondary labels.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
     /// The code.
     pub code: Code,

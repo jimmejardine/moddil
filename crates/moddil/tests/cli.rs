@@ -2724,6 +2724,37 @@ fn events_lists_the_interned_events() {
 /// again: what was found in it is kept in the cache of checked mods, whatever directory it is
 /// read from, and shown as a check shows it. One that changed, or that depends on one that
 /// did, is checked.
+/// A program kept whole (its items, its effects and what its check found) tests as one that
+/// is collected and checked: the functions it reaches are checked from the kept items.
+#[test]
+fn a_program_kept_whole_tests_as_it_did() {
+    let shorty = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tour/shorty");
+    let test = |off: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(["--timings", "test"]).arg(&shorty);
+        if off {
+            cmd.env("MODDIL_CHECKED_CACHE", "off");
+        }
+        let out = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let kept = stderr.lines().any(|l| l.ends_with(", 0 checked"));
+        // A test's line without how long it took.
+        let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.starts_with("hash seed "))
+            .map(|l| l.split(" (").next().unwrap_or(l).to_string())
+            .collect();
+        (out.status.success(), lines, kept)
+    };
+    let (ok, checked, _) = test(true);
+    assert!(ok, "{checked:?}");
+    // Kept by the first, if no test before this one kept it; read by the second.
+    test(false);
+    let (ok, again, kept) = test(false);
+    assert!(ok && kept, "{again:?}");
+    assert_eq!(again, checked);
+}
+
 #[test]
 fn a_mod_checked_before_is_not_checked_again() {
     let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-checked"));
