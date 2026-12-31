@@ -1,0 +1,74 @@
+// covers: alloc.none.1
+//
+// A program of more than 10,000 instances of generic code: a `#[no_alloc]` function with no type
+// parameters is checked from itself (E0614), and one with type parameters cannot be checked (E1004).
+
+fn f0<T>(n: int) -> int {
+    f1::<(T, int)>(n) + f1::<(T, bool)>(n)
+}
+fn f1<T>(n: int) -> int {
+    f2::<(T, int)>(n) + f2::<(T, bool)>(n)
+}
+fn f2<T>(n: int) -> int {
+    f3::<(T, int)>(n) + f3::<(T, bool)>(n)
+}
+fn f3<T>(n: int) -> int {
+    f4::<(T, int)>(n) + f4::<(T, bool)>(n)
+}
+fn f4<T>(n: int) -> int {
+    f5::<(T, int)>(n) + f5::<(T, bool)>(n)
+}
+fn f5<T>(n: int) -> int {
+    f6::<(T, int)>(n) + f6::<(T, bool)>(n)
+}
+fn f6<T>(n: int) -> int {
+    f7::<(T, int)>(n) + f7::<(T, bool)>(n)
+}
+fn f7<T>(n: int) -> int {
+    f8::<(T, int)>(n) + f8::<(T, bool)>(n)
+}
+fn f8<T>(n: int) -> int {
+    f9::<(T, int)>(n) + f9::<(T, bool)>(n)
+}
+fn f9<T>(n: int) -> int {
+    f10::<(T, int)>(n) + f10::<(T, bool)>(n)
+}
+fn f10<T>(n: int) -> int {
+    f11::<(T, int)>(n) + f11::<(T, bool)>(n)
+}
+fn f11<T>(n: int) -> int {
+    f12::<(T, int)>(n) + f12::<(T, bool)>(n)
+}
+fn f12<T>(n: int) -> int {
+    f13::<(T, int)>(n) + f13::<(T, bool)>(n)
+}
+fn f13<T>(n: int) -> int {
+    f14::<(T, int)>(n) + f14::<(T, bool)>(n)
+}
+fn f14<T>(n: int) -> int {
+    n
+}
+
+#[no_alloc]
+fn plain(n: int) -> Vec<int> {
+    let mut v: Vec<int> = Vec::new();  //~ E0614
+    v.push(n);                         //~ E0614
+    v
+}
+
+#[no_alloc]
+fn quiet(n: int) -> int {
+    n + 1
+}
+
+#[no_alloc]
+fn generic<T>(x: T) -> T {  //~ E1004
+    x
+}
+
+test "more than 10,000 instances" {
+    assert(f0::<int>(0) == 0);
+    assert(plain(1).len() == 1);
+    assert(quiet(1) == 2);
+    assert(generic(1) == 1);
+}

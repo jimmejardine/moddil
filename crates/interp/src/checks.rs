@@ -534,8 +534,10 @@ fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
 /// that reads the clock, the OS, a task or a channel, a cell, an `Rc`'s counts, whether a
 /// `Weak`'s value is still there, or how much storage a buffer has ([`moddil_mir::observes`],
 /// [`moddil_mir::observer`]), itself or through what it calls: what a trait's method does for
-/// the type a use gives the refinement counts, as that type's impl has it. A program of more
-/// instances than are walked is not checked here: its consts' check says so (E1004).
+/// the type a use gives the refinement counts, as that type's impl has it. In a program of more
+/// instances than are walked ([`CAP`]), a refinement with no parameters is checked from its
+/// own predicate, and one with parameters, whose instances the walk would find, is an error
+/// (E1004): no predicate is left unchecked without a word.
 fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     // Each predicate's functions, and the refinement they are of.
@@ -567,15 +569,52 @@ fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         Item::Fn(f) => f,
         _ => 0,
     });
-    if generic {
-        roots.extend(written(db, program));
-    }
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let Some(graph) = moddil_mir::call_graph(&mono, &roots, CAP) else {
-        return Vec::new();
+    let mut out = Vec::new();
+    // The refinements that cannot be checked: E1004 at each, once.
+    let unchecked = |out: &mut Vec<Diagnostic>, generic: bool| {
+        let mut told = HashSet::new();
+        let mut fs: Vec<(&u32, &usize)> = of.iter().collect();
+        fs.sort();
+        for (&f, &t) in fs {
+            if items.types[t].params.is_empty() == generic || !told.insert(t) {
+                continue;
+            }
+            let d = Diagnostic::error(
+                Code::E1004,
+                items.types[t].name_range,
+                format!(
+                    "checking that the predicate of `{}` is a matter of the value alone \
+                     reaches more than {CAP} instances of generic code",
+                    items.types[t].name
+                ),
+            );
+            out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
+        }
+    };
+    let whole = if generic {
+        let mut all = roots.clone();
+        all.extend(written(db, program));
+        let graph = moddil_mir::call_graph(&mono, &all, CAP);
+        if graph.is_none() {
+            unchecked(&mut out, true);
+        }
+        graph
+    } else {
+        None
+    };
+    // Past the cap, or with no refinement that has parameters: from the predicates alone.
+    let graph = match whole {
+        Some(g) => g,
+        None => match moddil_mir::call_graph(&mono, &roots, CAP) {
+            Some(g) => g,
+            None => {
+                unchecked(&mut out, false);
+                return out;
+            }
+        },
     };
     let way = graph.observing();
-    let mut out = Vec::new();
     let mut seen = HashSet::new();
     for i in 0..graph.instances.len() {
         let moddil_mir::Code::Item(instance) = graph.instances.code(i) else {
@@ -632,8 +671,10 @@ fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 /// may (`alloc.none.1`: E0614, at each such call). In a program whose manifest has
 /// `alloc = "checked"`, the code of its own mod does neither with a form that traps where
 /// there is no room (`alloc.checked.1`: E0615, at each such call in that code). Each says how
-/// the call leads to the storage asked for. A program of more instances than are walked is not
-/// checked here: its consts' check says so (E1004).
+/// the call leads to the storage asked for. In a program of more instances than are walked
+/// ([`CAP`]), a `#[no_alloc]` function with no type parameters is checked from itself; one
+/// with type parameters, and the manifest's `alloc = "checked"`, cannot be, which is an error
+/// (E1004): nothing is left unchecked without a word.
 fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     let checked = program.mods(db).first().is_some_and(|m| m.alloc_checked);
@@ -641,9 +682,72 @@ fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         return Vec::new();
     }
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let Some(graph) = moddil_mir::call_graph(&mono, &written(db, program), CAP) else {
-        return Vec::new();
-    };
+    let roots = written(db, program);
+    if let Some(graph) = moddil_mir::call_graph(&mono, &roots, CAP) {
+        return allocation_in(items, &graph, checked);
+    }
+    let mut out = Vec::new();
+    let over = format!("reaches more than {CAP} instances of generic code");
+    // The manifest's rule is of all the mod's code: at the first of it the walk starts from.
+    if checked {
+        let first = roots.iter().find_map(|r| {
+            let (range, module) = match r.item {
+                Item::Fn(f) => (
+                    items.fns[f as usize].name_range,
+                    items.fns[f as usize].module,
+                ),
+                Item::Test(t) => (
+                    items.tests[t as usize].name_range,
+                    items.tests[t as usize].module,
+                ),
+                Item::Closure(..) => return None,
+            };
+            let message =
+                format!("checking the manifest's `alloc = \"checked\"` for the program {over}");
+            let d = Diagnostic::error(Code::E1004, range, message);
+            let ds = moddil_sema::in_file(items, r.item, &[d]);
+            (items.mod_of(module) == 0 && !ds.is_empty()).then_some(ds)
+        });
+        out.extend(first.unwrap_or_default());
+    }
+    let mut own = Vec::new();
+    for (f, sig) in items.fns.iter().enumerate() {
+        if !sig.no_alloc || !sig.src.is_file() {
+            continue;
+        }
+        if sig.generics.params.is_empty() {
+            own.push(moddil_mir::Instance::new(Item::Fn(f as u32), Vec::new()));
+            continue;
+        }
+        let message = format!(
+            "checking `#[no_alloc]` for each instance of `{}` the program reaches {over}",
+            sig.name
+        );
+        let d = Diagnostic::error(Code::E1004, sig.name_range, message);
+        out.extend(moddil_sema::in_file(items, Item::Fn(f as u32), &[d]));
+    }
+    match moddil_mir::call_graph(&mono, &own, CAP) {
+        Some(graph) => out.extend(allocation_in(items, &graph, false)),
+        None => {
+            for r in &own {
+                let Item::Fn(f) = r.item else { continue };
+                let sig = &items.fns[f as usize];
+                let message = format!("checking `#[no_alloc]` for `{}` {over}", sig.name);
+                let d = Diagnostic::error(Code::E1004, sig.name_range, message);
+                out.extend(moddil_sema::in_file(items, r.item, &[d]));
+            }
+        }
+    }
+    out
+}
+
+/// [`check_allocation`], over the calls `graph` has; `checked` says the manifest's rule is
+/// checked too.
+fn allocation_in(
+    items: &moddil_sema::ItemTree,
+    graph: &moddil_mir::CallGraph,
+    checked: bool,
+) -> Vec<Diagnostic> {
     // The function or test an instance is code of, if it is an item's.
     let owner = |i: usize| match graph.instances.code(i) {
         moddil_mir::Code::Item(instance) => Some(instance),

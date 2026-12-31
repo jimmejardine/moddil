@@ -114,7 +114,10 @@ itself (a task, a channel).
 in it that may, and each closure's in it, is an error (E0614), for each instance of it the
 program makes: generic code is refused for the type arguments whose code allocates, and not
 for the others. A `try_` form asks for storage too. A call of another `#[no_alloc]` function is
-that function's to answer for. The attribute takes no arguments.
+that function's to answer for. The attribute takes no arguments. In a program that reaches more
+than 10,000 instances of generic code, the instances are not walked: a `#[no_alloc]` function
+with no type parameters is checked from itself all the same, and one with type parameters is an
+error (E1004), as `alloc = "checked"` in such a program's manifest is (**alloc.checked.1**).
 
 **alloc.checked.1** `alloc = "checked"` under `[mod]` in a program's manifest forbids, in the
 code of the program's own mod, storage asked for with a form that traps where there is no room

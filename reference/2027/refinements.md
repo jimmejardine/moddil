@@ -23,7 +23,10 @@ lock), how much storage a buffer has (`capacity()`, which a clone need not keep)
 function. A method of a trait called through a bound (`type AllGood<T: Chk> = Vec<T> where
 self[0].good();`) is the impl's of each type the refinement is used with, wherever the program's
 code reaches it, generic code included: `AllGood<Clock>` is refused where `Clock`'s `good` reads
-the time. A predicate may trap (an overflow, an index out of bounds), as any code may.
+the time. A predicate may trap (an overflow, an index out of bounds), as any code may. In a
+program that reaches more than 10,000 instances of generic code, the instances are not walked: a
+refinement with no type parameters is checked from its own predicate all the same, and one with
+type parameters, whose uses only that walk finds, is an error (E1004).
 
 **type.alias.generic.1** An alias may be generic, `type Pairs<T> = Vec<(T, T)>;`: each use gives
 its parameters arguments (E0404 for another number), `Pairs<int>` being `Vec<(int, int)>`, or
