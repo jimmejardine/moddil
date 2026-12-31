@@ -59,7 +59,7 @@ pub(crate) fn timings(
 pub(crate) static TIMINGS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// A length of time as `--timings` shows it.
-fn took(d: std::time::Duration) -> String {
+pub(crate) fn took(d: std::time::Duration) -> String {
     if d.as_secs() >= 1 {
         format!("{:.1} s", d.as_secs_f64())
     } else {

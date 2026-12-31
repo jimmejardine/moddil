@@ -145,7 +145,7 @@ pub(crate) struct How<'a> {
 /// lowering does not compile yet, the build fails, and says `--backend cranelift` builds
 /// it without (unless LLVM was asked for by name).
 fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
-    let (db, program, name) = (&checked.db, checked.program, &checked.name);
+    let (db, program) = (&checked.db, checked.program);
     let build = moddil_native::Build {
         target: *how.target,
         release: how.release,
@@ -153,7 +153,43 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         parallel: how.options.parallel,
         workers: how.options.workers,
     };
-    if how.release && how.backend != Some(Backend::Cranelift) {
+    let llvm = how.release && how.backend != Some(Backend::Cranelift);
+    // All the code depends on beside the program and this compiler: the build's options,
+    // what generates it, and the checks a verifying build keeps.
+    let by = if llvm { moddil_llvm::version() } else { None };
+    let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
+    let made_as = format!("objects {build:?} llvm {llvm} {by:?} verifying {verifying}");
+    // A build that shows LLVM's IR generates it, and one by an LLVM that is not there fails
+    // as it says.
+    let kept = std::env::var_os("MODDIL_LLVM_IR").is_none() && (by.is_some() || !llvm);
+    let started = std::time::Instant::now();
+    if kept && let Some(objects) = moddil_interp::checked::made(db, program, &made_as) {
+        if crate::program::TIMINGS.get() == Some(&true) {
+            eprintln!("timings: the code from the cache, as a build made it before");
+        }
+        return Ok(objects);
+    }
+    let objects = generated(checked, main, how, build, llvm)?;
+    if crate::program::TIMINGS.get() == Some(&true) {
+        let took = crate::program::took(started.elapsed());
+        eprintln!("timings: the code generated in {took}");
+    }
+    if kept {
+        moddil_interp::checked::keep_made(db, program, &made_as, &objects);
+    }
+    Ok(objects)
+}
+
+/// [`objects`], generated.
+fn generated(
+    checked: &Checked,
+    main: u32,
+    how: &How<'_>,
+    build: moddil_native::Build,
+    llvm: bool,
+) -> Result<Vec<Vec<u8>>, String> {
+    let (db, program, name) = (&checked.db, checked.program, &checked.name);
+    if llvm {
         match moddil_llvm::build_object(db, program, main, build) {
             Ok(objects) => return Ok(objects),
             Err(why) => {
@@ -196,8 +232,14 @@ pub(crate) fn executable(
         },
         Path::to_path_buf,
     );
+    let started = std::time::Instant::now();
     link::link(&objects, &out, release, c, target)
-        .map_err(|why| format!("linking {}: {why}", out.display()))
+        .map_err(|why| format!("linking {}: {why}", out.display()))?;
+    if crate::program::TIMINGS.get() == Some(&true) {
+        let took = crate::program::took(started.elapsed());
+        eprintln!("timings: linked in {took}");
+    }
+    Ok(())
 }
 
 /// `moddil build --wheel` (`ffi.python.1`): the root mod's `#[export(python)]` functions and

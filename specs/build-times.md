@@ -160,6 +160,10 @@ deploys with compiler-checked compatibility between versions
   diagnostics), under the key of all its mods: the unit that is cheap to make and to find
   again, and what a test's child process and a second run of a command start from. The
   dependencies kept as a layer of their own, for a program that changed, come after.
+- A build's objects are kept under the program whole before any smaller unit: a second
+  build of a program is the common case a cache answers with one row, and a function's code
+  or a mod's object needs keys the whole program's does not (what was inlined into it, the
+  numbers its code holds of the rest of the program).
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.

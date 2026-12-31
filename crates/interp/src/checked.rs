@@ -17,6 +17,9 @@
 //! the program as it is collects and checks nothing of it. The [`PROGRAMS`] states of the
 //! same mods read last are kept.
 //!
+//! What a build of a program generated is kept the same way ([`made`], [`keep_made`]):
+//! the objects, under the program whole, where its files are and how they were built.
+//!
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for [`KEPT_FOR`] is removed,
@@ -91,7 +94,12 @@ impl Store {
                  key TEXT PRIMARY KEY, named TEXT NOT NULL, kept BLOB NOT NULL,
                  used INTEGER NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS programs_named ON programs (named, used);",
+             CREATE INDEX IF NOT EXISTS programs_named ON programs (named, used);
+             CREATE TABLE IF NOT EXISTS made (
+                 key TEXT PRIMARY KEY, named TEXT NOT NULL, parts BLOB NOT NULL,
+                 used INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS made_named ON made (named, used);",
         )
         .ok()?;
         Some(Store(db))
@@ -147,6 +155,41 @@ impl Store {
         tx.execute(
             "DELETE FROM programs WHERE named = ?1 AND key NOT IN (
                  SELECT key FROM programs WHERE named = ?1 ORDER BY used DESC, key LIMIT ?2
+             )",
+            (named, PROGRAMS),
+        )
+        .ok()?;
+        tx.commit().ok()
+    }
+
+    /// What a build made under `key`, marked as read now.
+    fn made(&self, key: &str) -> Option<Vec<u8>> {
+        let row = self
+            .0
+            .query_row("SELECT parts, used FROM made WHERE key = ?1", [key], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+            });
+        let (parts, used) = row.ok()?;
+        if now() - used > 60 {
+            let _ = self
+                .0
+                .execute("UPDATE made SET used = ?1 WHERE key = ?2", (now(), key));
+        }
+        Some(parts)
+    }
+
+    /// Keeps what a build made under `key`, one of those `named` names: with the
+    /// [`PROGRAMS`] of them read last, the others going.
+    fn keep_made(&mut self, key: &str, named: &str, parts: &[u8]) -> Option<()> {
+        let tx = self.0.transaction().ok()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO made (key, named, parts, used) VALUES (?1, ?2, ?3, ?4)",
+            (key, named, parts, now()),
+        )
+        .ok()?;
+        tx.execute(
+            "DELETE FROM made WHERE named = ?1 AND key NOT IN (
+                 SELECT key FROM made WHERE named = ?1 ORDER BY used DESC, key LIMIT ?2
              )",
             (named, PROGRAMS),
         )
@@ -600,6 +643,10 @@ fn prune(dir: &std::path::Path, store: &Store) {
         "DELETE FROM programs WHERE used < ?1",
         [now() - KEPT_FOR.as_secs() as i64],
     );
+    let _ = store.0.execute(
+        "DELETE FROM made WHERE used < ?1",
+        [now() - KEPT_FOR.as_secs() as i64],
+    );
     // This compiler ran now, whatever its database's file says.
     let own = Store::path(dir);
     if let Ok(f) = std::fs::File::options().write(true).open(&own) {
@@ -645,6 +692,53 @@ pub fn held() -> (usize, u64, Duration) {
         oldest = oldest.max(age.unwrap_or_default());
     }
     (compilers, mods, oldest)
+}
+
+/// The key of what a build of `program` makes as `how` says (its options, what generates the
+/// code), and what names the builds of the same mods made the same way: the program whole,
+/// and where its files are, which a built program names when it traps.
+fn made_key(db: &Database, program: Program, how: &str) -> (String, String) {
+    let (key, named) = whole(db, program, &keys(db, program));
+    let mut key = Sha256::new().chain_update(format!("{key}\0{how}\0"));
+    for f in program.files(db) {
+        key.update(format!("{}\0", f.source.path(db)).as_bytes());
+    }
+    let named = Sha256::new().chain_update(format!("{named}\0{how}"));
+    (hex(key), hex(named))
+}
+
+/// The objects a build of `program` made before as `how` says, if they were kept
+/// ([`keep_made`]): of this very program, by this compiler. The program is one that checked.
+pub fn made(db: &Database, program: Program, how: &str) -> Option<Vec<Vec<u8>>> {
+    let store = Store::open(&dir()?)?;
+    let bytes = store.made(&made_key(db, program, how).0)?;
+    // Each part after its length.
+    let (mut parts, mut rest) = (Vec::new(), &bytes[..]);
+    while !rest.is_empty() {
+        let (n, after) = rest.split_first_chunk::<8>()?;
+        let n = usize::try_from(u64::from_le_bytes(*n)).ok()?;
+        let (part, after) = after.split_at_checked(n)?;
+        parts.push(part.to_vec());
+        rest = after;
+    }
+    Some(parts)
+}
+
+/// Keeps the objects `parts` that a build of `program` made as `how` says, for [`made`].
+pub fn keep_made(db: &Database, program: Program, how: &str, parts: &[Vec<u8>]) {
+    let Some(dir) = dir() else { return };
+    let Some(mut store) = Store::open(&dir) else {
+        return;
+    };
+    let mut bytes = Vec::with_capacity(parts.iter().map(|p| p.len() + 8).sum());
+    for p in parts {
+        bytes.extend_from_slice(&(p.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(p);
+    }
+    let (key, named) = made_key(db, program, how);
+    if store.keep_made(&key, &named, &bytes).is_some() {
+        prune(&dir, &store);
+    }
 }
 
 /// The diagnostics of every setting of a project (`checks`), and how many of its mods were

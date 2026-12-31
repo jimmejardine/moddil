@@ -360,6 +360,14 @@ fn load() -> Result<Api, String> {
 /// # Errors
 ///
 /// Why there is none: no library found, or one of another major version.
+/// The library's version: `22.1.7`.
+pub(crate) fn version(api: &Api) -> String {
+    let (mut major, mut minor, mut patch) = (0, 0, 0);
+    // SAFETY: three places for the three numbers.
+    unsafe { (api.LLVMGetVersion)(&raw mut major, &raw mut minor, &raw mut patch) };
+    format!("{major}.{minor}.{patch}")
+}
+
 pub(crate) fn api() -> Result<&'static Api, String> {
     static API: OnceLock<Result<Api, String>> = OnceLock::new();
     API.get_or_init(load).as_ref().map_err(Clone::clone)

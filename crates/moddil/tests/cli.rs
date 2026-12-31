@@ -2728,10 +2728,31 @@ fn events_lists_the_interned_events() {
 /// is collected and checked: the functions it reaches are checked from the kept items.
 #[test]
 fn a_program_kept_whole_tests_as_it_did() {
-    let shorty = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tour/shorty");
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-kept"));
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    for d in [&app, &lib] {
+        std::fs::create_dir_all(d.join("src")).expect("a directory");
+    }
+    write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    // `double`'s effects are inferred: its body is checked when the test reaches it.
+    write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one() + 1 }\n\nfn double(n: int) -> int { n * 2 }\n\n\
+         test \"two doubled is four\" {\n    assert(double(two()) == 4);\n}\n",
+    );
+    write(
+        lib.join("moddil.toml"),
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+    );
+    write(lib.join("src/lib.moddil"), "pub fn one() -> int { 1 }\n");
     let test = |off: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
-        cmd.args(["--timings", "test"]).arg(&shorty);
+        cmd.args(["--timings", "test"])
+            .arg(&app)
+            .env("MODDIL_CACHE", root.join("cache"));
         if off {
             cmd.env("MODDIL_CHECKED_CACHE", "off");
         }
@@ -2744,15 +2765,63 @@ fn a_program_kept_whole_tests_as_it_did() {
             .filter(|l| !l.starts_with("hash seed "))
             .map(|l| l.split(" (").next().unwrap_or(l).to_string())
             .collect();
-        (out.status.success(), lines, kept)
+        (out.status.success(), lines, kept, stderr)
     };
-    let (ok, checked, _) = test(true);
-    assert!(ok, "{checked:?}");
-    // Kept by the first, if no test before this one kept it; read by the second.
+    let (ok, checked, _, stderr) = test(true);
+    assert!(ok, "{checked:?}\n{stderr}");
+    assert!(
+        checked.iter().any(|l| l.contains("1 passed")),
+        "{checked:?}"
+    );
+    // Kept by the first, read by the second.
     test(false);
-    let (ok, again, kept) = test(false);
-    assert!(ok && kept, "{again:?}");
+    let (ok, again, kept, stderr) = test(false);
+    assert!(ok && kept, "{again:?}\n{stderr}");
     assert_eq!(again, checked);
+}
+
+/// The code a build generated is kept: a second build of the program as it is links it, and
+/// one of the program changed generates its own.
+#[test]
+fn a_second_build_links_the_code_the_first_generated() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-made"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n",
+    );
+    let exe = dir.join(format!("made{}", std::env::consts::EXE_SUFFIX));
+    // Whether the build's code was the cache's, and what the program built exits with.
+    let build = |main: &str, off: bool| {
+        write(dir.join("src/main.moddil"), main);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(["--timings", "build"])
+            .arg(&dir)
+            .arg("-o")
+            .arg(&exe)
+            .env("MODDIL_CACHE", dir.join("cache"));
+        if off {
+            cmd.env("MODDIL_CHECKED_CACHE", "off");
+        }
+        let out = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        let kept = stderr.contains("timings: the code from the cache");
+        assert!(kept || stderr.contains("timings: the code generated in "));
+        let ran = Command::new(&exe).output().expect("it runs");
+        (
+            kept,
+            String::from_utf8_lossy(&ran.stdout).trim().to_string(),
+        )
+    };
+    let s = str::to_string;
+    assert_eq!(build("fn main() -> int { 3 }\n", false), (false, s("3")));
+    assert_eq!(build("fn main() -> int { 3 }\n", false), (true, s("3")));
+    assert_eq!(build("fn main() -> int { 4 }\n", false), (false, s("4")));
+    // The first again: one of the states kept.
+    assert_eq!(build("fn main() -> int { 3 }\n", false), (true, s("3")));
+    // With the cache off, none is read.
+    assert_eq!(build("fn main() -> int { 3 }\n", true), (false, s("3")));
 }
 
 #[test]

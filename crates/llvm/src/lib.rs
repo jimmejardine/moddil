@@ -27,6 +27,11 @@ pub fn available() -> Result<(), String> {
     ffi::api().map(|_| ())
 }
 
+/// The version of the LLVM this backend uses, if one is installed: what its code is of.
+pub fn version() -> Option<String> {
+    ffi::api().ok().map(ffi::version)
+}
+
 /// The program's files: each one's path and text.
 fn files_of(db: &dyn Db, program: Program) -> Vec<(String, String)> {
     program

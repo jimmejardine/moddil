@@ -703,36 +703,38 @@ Left:
 - `--timings`, further: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
-**P152. What a build made, kept** (`crates/mir`, `crates/native`, `crates/llvm`,
-`crates/wasm`, `crates/interp`, `crates/moddil`; each L; layer 2 of
-[`build-times.md`: Cached builds](build-times.md#cached-builds)). A program found checked
-still has all it reaches made again by every `run`, `test` and `build`. Measured with a
-release compiler and the program kept whole: `moddil test examples/orders` takes 2.3 s (0.05 s
-to check; each of three workers makes about 600 functions in 0.45 s, 0.3 s of it Cranelift's
-code generation, 0.1 s the lowering to its IR, the MIR's building little), `moddil run
-examples/fmsynth` 1.35 s (204 functions in 0.4 s). The layers, in the order of what each
-gives:
-- **The built program.** `moddil build`'s executable (and a `test`'s, once tests are built
-  that way) under the key of the program whole (`moddil_interp::checked`'s) and the build's
-  options: a program built before as it is now is copied out, with no code generated and no
-  link. For LLVM's release builds, the slowest, this is the whole of a second build.
-- **A function's types and its MIR**, for every runner (the interpreter runs MIR, and all
-  three compilers lower it): a program kept whole checks each function it reaches again
-  (`infer`, then `moddil_mir::mir`). Kept a function, under the key of its mod and of what it
-  names; it needs MIR and `Inference` in a form that can be written, and source offsets that
-  are the function's own, so a change above it in the file changes nothing of it.
+**P152. What a build made, kept, what is left** (`crates/mir`, `crates/native`,
+`crates/llvm`, `crates/wasm`, `crates/interp`, `crates/moddil`; each L; layer 2 of
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). `moddil build` keeps the
+objects it generated under the key of the program whole and the build's options, and a
+second build of the program as it is links them (`moddil_interp::checked::made`). A `run`
+and a `test` make all they reach again. Measured with a release compiler and the program
+kept whole: `moddil test examples/orders` takes 2.3 s (0.05 s to check; each of three workers
+makes about 600 functions in 0.42 s: 0.3 s Cranelift's code generation, 0.03 s the lowering
+to its IR, 0.1 s the types and the MIR of what is reached), `moddil run examples/fmsynth`
+1.35 s (204 functions in 0.4 s). The layers left, in the order of what each gives:
+- **A run's and a test's code, the program whole.** What `moddil build` keeps, for the
+  runners: a debug build's object loaded in place of the JIT's code (as `moddil_llvm`'s loader
+  loads LLVM's), under the same key, so a second `run` or `test` of a program generates
+  nothing. It needs the tests' entry points in the object, and the sites and the unwind table
+  read from it.
 - **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
   that read other functions (inlining, the checks proven), the target and the options: a
   release build after a change generates the changed mods' code and links.
-- **Cranelift's code**, a function: `cranelift-codegen`'s `incremental-cache`
-  (`Context::compile_with_cache`, a `CacheKvStore` over the cache's database), which keys a
-  function by its IR. First the numbers that code holds of the whole program have to be the
-  function's own: a trap's and a call's site (`sites`, `body/trap.rs`, `call.rs`,
-  `frames.rs`) and a source location (`places`) are numbered in the order compiled, so a
-  change to one function changes the IR of every one after it.
-- **WASM's function bodies**, the same way, once Cranelift's are.
-- All in the cache's database, pruned as the checked mods are and shown and cleaned by
-  `moddil cache`; `--timings` says what was made and what was loaded.
+- **Cranelift's code**, a function, for a program that changed: `cranelift-codegen`'s
+  `incremental-cache` (`Context::compile_with_cache`, a `CacheKvStore` over the cache's
+  database), which keys a function by its IR. First the numbers that code holds of the whole
+  program have to be the function's own: a trap's and a call's site (`sites`,
+  `body/trap.rs`, `call.rs`, `frames.rs`) and a source location (`places`) are numbered in
+  the order compiled, so a change to one function changes the IR of every one after it.
+- **A function's types and its MIR**, for every runner (the interpreter runs MIR, and all
+  three compilers lower it): 0.1 s of a run of 600 functions, so after the others. Kept a
+  function, under the key of its mod and of what it names; it needs MIR and `Inference` in a
+  form that can be written, and source offsets that are the function's own.
+- **The executable**, a link saved (0.2 s): under the objects' key, the C code's, the
+  runtime library's and the linker's.
+- **WASM's function bodies**, as Cranelift's code.
+- `moddil cache show` says what of the database is checked mods, programs and built code.
 
 ## Potential roadmap
 
