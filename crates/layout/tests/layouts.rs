@@ -186,7 +186,7 @@ fn a_type_s_parts_are_where_a_kernel_reads_them() {
 struct P { gain: f32, marks: Vec<Mark>, greys: [f32; 3] }
 fn main() {
     let p = P { gain: 1.0, marks: Vec::new(), greys: [0.0; 3] };
-    let buf = p.marks.buf;
+    let buf: Buf<Mark> = Buf::with_capacity(0);
     let greys = p.greys;
     let some: &[f32] = &greys[1..];
     let name: &str = \"a\";
