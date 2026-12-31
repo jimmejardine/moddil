@@ -24,6 +24,46 @@ fn moddil(args: &[&str], path: &PathBuf) -> Output {
         .expect("moddil runs")
 }
 
+/// A test for each way a check runs, side by side: `each_way!(check: native => &["run"], …)`
+/// makes `check::native` and the rest, each calling `check(&["run"], "native")`. Its short
+/// forms are each runner of `moddil run` (with the parallel runtime or not) and of `moddil test`.
+/// Each way is a `moddil` process that checks the program and its mods whole, so the ways are
+/// tests of their own: run one after another, a check took minutes.
+macro_rules! each_way {
+    ($check:ident: $($way:ident => $how:expr),+ $(,)?) => {
+        mod $check {
+            $(
+                #[test]
+                fn $way() {
+                    super::$check($how, stringify!($way));
+                }
+            )+
+        }
+    };
+    ($check:ident, run) => {
+        each_way!($check:
+            native => &["run"],
+            interp => &["run", "--interp"],
+            wasm => &["run", "--wasm"],
+        );
+    };
+    ($check:ident, run_and_parallel) => {
+        each_way!($check:
+            native => &["run"],
+            parallel => &["run", "--runtime", "parallel"],
+            interp => &["run", "--interp"],
+            wasm => &["run", "--wasm"],
+        );
+    };
+    ($check:ident, test) => {
+        each_way!($check:
+            native => &["test"],
+            interp => &["test", "--interp"],
+            wasm => &["test", "--wasm"],
+        );
+    };
+}
+
 const PROGRAM: &str = "\
 fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
 fn main() -> int { fib(20) }
@@ -623,18 +663,23 @@ fn run_exits_with_mains_exit_code() {
 
 /// Its `main` reads the real time through `Clock`, so exiting with 0 says the clock is the
 /// system's, in each runner (`os.clock.1`).
+fn a_main_with_root_capabilities_runs(how: &[&str], _: &str) {
+    runtime::ensure();
+    let out = moddil(how, &repo().join("conformance/2027/main/roots"));
+    assert!(
+        out.status.success(),
+        "{how:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+each_way!(a_main_with_root_capabilities_runs, run);
+
+/// Built, it does as it does run (`os.clock.1`).
 #[test]
-fn a_main_with_root_capabilities_runs_and_builds() {
+fn a_main_with_root_capabilities_builds() {
     runtime::ensure();
     let dir = repo().join("conformance/2027/main/roots");
-    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
-        let out = moddil(how, &dir);
-        assert!(
-            out.status.success(),
-            "{how:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
     let exe = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("cli")
         .join("roots")
@@ -660,126 +705,119 @@ fn a_main_with_root_capabilities_runs_and_builds() {
 /// Its `main` makes, reads, lists, renames and removes files through `FsRoot`, narrowed to
 /// `out`, and checks the errors; it leaves `out/done.txt`. Each runner works in a directory of
 /// its own (`os.file.1`).
-#[test]
-fn a_main_reads_and_writes_files_through_fs_root() {
+fn a_main_reads_and_writes_files_through_fs_root(how: &[&str], way: &str) {
     let project = repo().join("conformance/2027/main/files");
-    for (k, how) in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]]
-        .into_iter()
-        .enumerate()
-    {
-        if how.contains(&"--wasm") && node().is_none() {
-            eprintln!("skipped: no Node");
-            continue;
-        }
-        let dir = fresh_dir(
-            Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join("cli")
-                .join(format!("files-{k}")),
-        );
-        std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
-        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(how)
-            .arg(&project)
-            .current_dir(&dir)
-            .output()
-            .expect("moddil runs");
-        assert!(
-            out.status.success(),
-            "{how:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let left: Vec<String> = std::fs::read_dir(dir.join("out"))
-            .expect("the directory is there")
-            .map(|e| {
-                e.expect("an entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        assert_eq!(left, ["done.txt"], "{how:?}");
-        assert_eq!(
-            std::fs::read_to_string(dir.join("out/done.txt")).expect("it was written"),
-            "done"
-        );
+    if how.contains(&"--wasm") && node().is_none() {
+        eprintln!("skipped: no Node");
+        return;
     }
+    let dir = fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("files-{way}")),
+    );
+    std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(how)
+        .arg(&project)
+        .current_dir(&dir)
+        .output()
+        .expect("moddil runs");
+    assert!(
+        out.status.success(),
+        "{how:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let left: Vec<String> = std::fs::read_dir(dir.join("out"))
+        .expect("the directory is there")
+        .map(|e| {
+            e.expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(left, ["done.txt"], "{how:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out/done.txt")).expect("it was written"),
+        "done"
+    );
 }
+
+each_way!(a_main_reads_and_writes_files_through_fs_root, run);
 
 /// A task that writes to a connection whose other end does not read waits, once the connection
 /// holds its bound unsent (`os.net.1`): the program writes 64 MiB to a peer that reads nothing
 /// until the program says, half a second on, and exits with 0 only if its writer had not
 /// finished by then. Then the peer reads it all, the end of it more slowly than the program
 /// ends: what a connection closed still held is sent before the run is over.
-#[test]
-fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
+fn a_task_writing_faster_than_its_peer_reads_waits_everywhere(how: &[&str], _: &str) {
     use std::io::{BufRead, Read};
     runtime::ensure();
     let project = repo().join("conformance/2027/main/unsent");
-    for how in [
-        &["run"][..],
-        &["run", "--runtime", "parallel"],
-        &["run", "--interp"],
-        &["run", "--wasm"],
-    ] {
-        if how.contains(&"--wasm") && node().is_none() {
-            continue;
-        }
-        let port = free_port();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(how)
-            .arg(&project)
-            .args(["--", "--port", &port.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("moddil runs");
-        let start = std::time::Instant::now();
-        let mut peer = loop {
-            match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                Ok(s) => break s,
-                Err(_) => {
-                    assert!(
-                        start.elapsed() < std::time::Duration::from_secs(120)
-                            && child.try_wait().expect("its state").is_none(),
-                        "{how:?}: the program did not listen"
-                    );
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            }
-        };
-        let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
-        let mut line = String::new();
-        said.read_line(&mut line).expect("a line");
-        assert_eq!(line.trim(), "read", "{how:?}");
-        let mut got = 0usize;
-        let mut buf = vec![0u8; 1 << 16];
-        while got < 64 << 20 {
-            match peer.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    assert!(
-                        buf[..n]
-                            .iter()
-                            .enumerate()
-                            .all(|(i, b)| *b == b"0123456789abcdef"[(got + i) % 16]),
-                        "{how:?}: the bytes arrived changed"
-                    );
-                    got += n;
-                    // The last of it is read slowly, so the program has closed the connection
-                    // and ended with bytes still unsent: they arrive all the same.
-                    if got > 56 << 20 {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                }
-            }
-        }
-        let mut rest = String::new();
-        let _ = said.read_to_string(&mut rest);
-        let status = child.wait().expect("it ends");
-        assert_eq!(got, 64 << 20, "{how:?}: not all arrived");
-        assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
+    if how.contains(&"--wasm") && node().is_none() {
+        return;
     }
+    let port = free_port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(how)
+        .arg(&project)
+        .args(["--", "--port", &port.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("moddil runs");
+    let start = std::time::Instant::now();
+    let mut peer = loop {
+        match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => break s,
+            Err(_) => {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(120)
+                        && child.try_wait().expect("its state").is_none(),
+                    "{how:?}: the program did not listen"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    };
+    let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
+    let mut line = String::new();
+    said.read_line(&mut line).expect("a line");
+    assert_eq!(line.trim(), "read", "{how:?}");
+    let mut got = 0usize;
+    let mut buf = vec![0u8; 1 << 16];
+    while got < 64 << 20 {
+        match peer.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                assert!(
+                    buf[..n]
+                        .iter()
+                        .enumerate()
+                        .all(|(i, b)| *b == b"0123456789abcdef"[(got + i) % 16]),
+                    "{how:?}: the bytes arrived changed"
+                );
+                got += n;
+                // The last of it is read slowly, so the program has closed the connection
+                // and ended with bytes still unsent: they arrive all the same.
+                if got > 56 << 20 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+    }
+    let mut rest = String::new();
+    let _ = said.read_to_string(&mut rest);
+    let status = child.wait().expect("it ends");
+    assert_eq!(got, 64 << 20, "{how:?}: not all arrived");
+    assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
 }
+
+each_way!(
+    a_task_writing_faster_than_its_peer_reads_waits_everywhere,
+    run_and_parallel
+);
 
 /// A pipe nothing has written to, by its path, and the end of it this test writes to: a FIFO,
 /// open to read and write so that its opening for reading does not wait, or on Windows a named
@@ -843,8 +881,7 @@ fn pipe(_: &Path, name: &str) -> Pipe {
 /// given: the cancelled reads took nothing. The parallel runtime runs once more with the
 /// blocking executor doing the file I/O (`MODDIL_FILE_IO=threads`), as where the OS has none
 /// of its own, and no pipe: a call there is not interrupted.
-#[test]
-fn a_cancelled_task_ends_its_file_operation_everywhere() {
+fn a_cancelled_task_ends_its_file_operation_everywhere(how: &[&str], way: &str) {
     use std::io::{BufRead, Read, Write};
     use std::sync::{Arc, Mutex, mpsc};
     runtime::ensure();
@@ -852,79 +889,77 @@ fn a_cancelled_task_ends_its_file_operation_everywhere() {
     let by_os = moddil_os::aio::backend() != "threads";
     eprintln!("file I/O: {}", moddil_os::aio::backend());
     let parallel = &["run", "--runtime", "parallel"][..];
-    for (k, (how, threads)) in [
-        (&["run"][..], false),
-        (parallel, false),
-        (parallel, true),
-        (&["run", "--interp"], false),
-        (&["run", "--wasm"], false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if how.contains(&"--wasm") && node().is_none() {
-            eprintln!("skipped: no Node");
-            continue;
-        }
-        let dir = fresh_dir(
-            Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join("cli")
-                .join(format!("cancelled-{k}")),
-        );
-        std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
-        let waits = by_os && how == parallel && !threads;
-        let mut read = waits.then(|| pipe(&dir, "cancelled"));
-        let closed = waits.then(|| pipe(&dir, "closed"));
-        let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
-        run.args(how).arg(&project).current_dir(&dir);
-        if threads {
-            run.env("MODDIL_FILE_IO", "threads");
-        }
-        if let (Some(p), Some(o)) = (&read, &closed) {
-            run.args(["--", "--pipe", &p.path, "--other", &o.path]);
-        }
-        let mut child = run
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("moddil runs");
-        let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
-        // A program whose task was not cancelled waits for ever: stopped, it fails the test.
-        let child = Arc::new(Mutex::new(child));
-        let (ended, watched) = mpsc::channel::<()>();
-        let stopper = {
-            let child = child.clone();
-            std::thread::spawn(move || {
-                if watched.recv_timeout(std::time::Duration::from_secs(120))
-                    == Err(mpsc::RecvTimeoutError::Timeout)
-                {
-                    let _ = child.lock().expect("the program").kill();
-                }
-            })
-        };
-        if let Some(p) = &mut read {
-            let mut line = String::new();
-            said.read_line(&mut line).expect("a line");
-            assert_eq!(
-                line.trim(),
-                "write",
-                "{how:?}: a task waiting for the pipe was not cancelled"
-            );
-            p.far.write_all(b"pipe").expect("written");
-        }
-        let mut rest = String::new();
-        let _ = said.read_to_string(&mut rest);
-        let status = child.lock().expect("the program").wait().expect("it ends");
-        let _ = ended.send(());
-        stopper.join().expect("the stopper");
-        assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
-        drop(closed);
-        let left = std::fs::read_dir(dir.join("out"))
-            .expect("the directory is there")
-            .count();
-        assert_eq!(left, 0, "{how:?}: a cancelled task's files were made");
+    let threads = way == "parallel_threads";
+    if how.contains(&"--wasm") && node().is_none() {
+        eprintln!("skipped: no Node");
+        return;
     }
+    let dir = fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("cancelled-{way}")),
+    );
+    std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
+    let waits = by_os && how == parallel && !threads;
+    let mut read = waits.then(|| pipe(&dir, "cancelled"));
+    let closed = waits.then(|| pipe(&dir, "closed"));
+    let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    run.args(how).arg(&project).current_dir(&dir);
+    if threads {
+        run.env("MODDIL_FILE_IO", "threads");
+    }
+    if let (Some(p), Some(o)) = (&read, &closed) {
+        run.args(["--", "--pipe", &p.path, "--other", &o.path]);
+    }
+    let mut child = run
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("moddil runs");
+    let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
+    // A program whose task was not cancelled waits for ever: stopped, it fails the test.
+    let child = Arc::new(Mutex::new(child));
+    let (ended, watched) = mpsc::channel::<()>();
+    let stopper = {
+        let child = child.clone();
+        std::thread::spawn(move || {
+            if watched.recv_timeout(std::time::Duration::from_secs(120))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                let _ = child.lock().expect("the program").kill();
+            }
+        })
+    };
+    if let Some(p) = &mut read {
+        let mut line = String::new();
+        said.read_line(&mut line).expect("a line");
+        assert_eq!(
+            line.trim(),
+            "write",
+            "{how:?}: a task waiting for the pipe was not cancelled"
+        );
+        p.far.write_all(b"pipe").expect("written");
+    }
+    let mut rest = String::new();
+    let _ = said.read_to_string(&mut rest);
+    let status = child.lock().expect("the program").wait().expect("it ends");
+    let _ = ended.send(());
+    stopper.join().expect("the stopper");
+    assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
+    drop(closed);
+    let left = std::fs::read_dir(dir.join("out"))
+        .expect("the directory is there")
+        .count();
+    assert_eq!(left, 0, "{how:?}: a cancelled task's files were made");
 }
+
+each_way!(a_cancelled_task_ends_its_file_operation_everywhere:
+    native => &["run"],
+    parallel => &["run", "--runtime", "parallel"],
+    parallel_threads => &["run", "--runtime", "parallel"],
+    interp => &["run", "--interp"],
+    wasm => &["run", "--wasm"],
+);
 
 /// A program a test runs, stopped if the test fails before it ends.
 struct Stopped(std::process::Child);
@@ -941,8 +976,7 @@ impl Drop for Stopped {
 /// connection until its second says to, and the peer, writing 32 MiB, is stopped before it has
 /// written half. Told to, the program takes it all. Under the parallel runtime the connection
 /// is a worker's reactor's: on Linux, an `io_uring`'s.
-#[test]
-fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
+fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere(how: &[&str], _: &str) {
     use std::io::{ErrorKind, Write};
     use std::time::{Duration, Instant};
     runtime::ensure();
@@ -951,144 +985,138 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
     // the two sockets' buffers and the program's megabyte.
     const ALL: usize = 32 << 20;
     let chunk = vec![7u8; 1 << 16];
-    for how in [
-        &["run"][..],
-        &["run", "--runtime", "parallel"],
-        &["run", "--interp"],
-        &["run", "--wasm"],
-    ] {
-        if how.contains(&"--wasm") && node().is_none() {
-            continue;
-        }
-        let port = free_port();
-        let kib = ALL >> 10;
-        let mut child = Stopped(
-            Command::new(env!("CARGO_BIN_EXE_moddil"))
-                .args(how)
-                .arg(&project)
-                .args(["--", "--port", &port.to_string()])
-                .args(["--kib", &kib.to_string()])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .expect("moddil runs"),
-        );
-        let child = &mut child.0;
-        let start = Instant::now();
-        let mut data = loop {
-            match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                Ok(s) => break s,
-                Err(_) => {
-                    assert!(
-                        start.elapsed() < Duration::from_secs(120)
-                            && child.try_wait().expect("its state").is_none(),
-                        "{how:?}: the program did not listen"
-                    );
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        };
-        let mut word = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a second");
-        data.set_nonblocking(true)
-            .expect("a socket that does not wait");
-        // Written until there is no room for half a second: then the program is told to read.
-        let (mut written, mut told, mut full) = (0, false, None::<Instant>);
-        let began = Instant::now();
-        while written < ALL {
-            assert!(began.elapsed() < Duration::from_secs(120), "{how:?}: stuck");
-            match data.write(&chunk[..chunk.len().min(ALL - written)]) {
-                Ok(n) => {
-                    written += n;
-                    full = None;
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                    let since = *full.get_or_insert_with(Instant::now);
-                    if !told && since.elapsed() > Duration::from_millis(500) {
-                        assert!(written < ALL / 2, "{how:?}: {written} bytes were taken");
-                        word.write_all(b"read").expect("the word");
-                        told = true;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Err(e) => panic!("{how:?}: {e}"),
-            }
-        }
-        assert!(told, "{how:?}: the peer was never slowed");
-        drop(data);
-        assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
+    if how.contains(&"--wasm") && node().is_none() {
+        return;
     }
+    let port = free_port();
+    let kib = ALL >> 10;
+    let mut child = Stopped(
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .args(["--", "--port", &port.to_string()])
+            .args(["--kib", &kib.to_string()])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("moddil runs"),
+    );
+    let child = &mut child.0;
+    let start = Instant::now();
+    let mut data = loop {
+        match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => break s,
+            Err(_) => {
+                assert!(
+                    start.elapsed() < Duration::from_secs(120)
+                        && child.try_wait().expect("its state").is_none(),
+                    "{how:?}: the program did not listen"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    };
+    let mut word = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a second");
+    data.set_nonblocking(true)
+        .expect("a socket that does not wait");
+    // Written until there is no room for half a second: then the program is told to read.
+    let (mut written, mut told, mut full) = (0, false, None::<Instant>);
+    let began = Instant::now();
+    while written < ALL {
+        assert!(began.elapsed() < Duration::from_secs(120), "{how:?}: stuck");
+        match data.write(&chunk[..chunk.len().min(ALL - written)]) {
+            Ok(n) => {
+                written += n;
+                full = None;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                let since = *full.get_or_insert_with(Instant::now);
+                if !told && since.elapsed() > Duration::from_millis(500) {
+                    assert!(written < ALL / 2, "{how:?}: {written} bytes were taken");
+                    word.write_all(b"read").expect("the word");
+                    told = true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(e) => panic!("{how:?}: {e}"),
+        }
+    }
+    assert!(told, "{how:?}: the peer was never slowed");
+    drop(data);
+    assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
 }
+
+each_way!(
+    a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere,
+    run_and_parallel
+);
 
 /// Connections served by tasks on executors of their own (a pinned one that polls, an affine
 /// one, a pool) answer everywhere: each echoes many round trips. Under the parallel runtime
 /// those executors' workers have reactors, which each connection follows its task to.
-#[test]
-fn connections_are_served_on_executors_of_their_own_everywhere() {
+fn connections_are_served_on_executors_of_their_own_everywhere(how: &[&str], _: &str) {
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
     runtime::ensure();
     let project = repo().join("conformance/2027/main/placed");
-    for how in [
-        &["run"][..],
-        &["run", "--runtime", "parallel"],
-        &["run", "--interp"],
-        &["run", "--wasm"],
-    ] {
-        if how.contains(&"--wasm") && node().is_none() {
-            continue;
-        }
-        let port = free_port();
-        let mut child = Stopped(
-            Command::new(env!("CARGO_BIN_EXE_moddil"))
-                .args(how)
-                .arg(&project)
-                .args(["--", "--port", &port.to_string()])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .expect("moddil runs"),
-        );
-        let child = &mut child.0;
-        let start = Instant::now();
-        let first = loop {
-            match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                Ok(s) => break s,
-                Err(_) => {
-                    assert!(
-                        start.elapsed() < Duration::from_secs(120)
-                            && child.try_wait().expect("its state").is_none(),
-                        "{how:?}: the program did not listen"
-                    );
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        };
-        let mut conns = vec![first];
-        for _ in 0..2 {
-            conns.push(std::net::TcpStream::connect(("127.0.0.1", port)).expect("another"));
-        }
-        for c in &conns {
-            c.set_read_timeout(Some(Duration::from_secs(60)))
-                .expect("a time limit");
-        }
-        for round in 0..200u32 {
-            for (i, c) in conns.iter_mut().enumerate() {
-                let sent = format!("{i}:{round:04}");
-                c.write_all(sent.as_bytes()).expect("it takes them");
-                let mut got = vec![0u8; sent.len()];
-                c.read_exact(&mut got)
-                    .unwrap_or_else(|e| panic!("{how:?}: connection {i}, round {round}: {e}"));
-                assert_eq!(got, sent.as_bytes(), "{how:?}");
-            }
-        }
-        drop(conns);
-        assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
+    if how.contains(&"--wasm") && node().is_none() {
+        return;
     }
+    let port = free_port();
+    let mut child = Stopped(
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .args(["--", "--port", &port.to_string()])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("moddil runs"),
+    );
+    let child = &mut child.0;
+    let start = Instant::now();
+    let first = loop {
+        match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => break s,
+            Err(_) => {
+                assert!(
+                    start.elapsed() < Duration::from_secs(120)
+                        && child.try_wait().expect("its state").is_none(),
+                    "{how:?}: the program did not listen"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    };
+    let mut conns = vec![first];
+    for _ in 0..2 {
+        conns.push(std::net::TcpStream::connect(("127.0.0.1", port)).expect("another"));
+    }
+    for c in &conns {
+        c.set_read_timeout(Some(Duration::from_secs(60)))
+            .expect("a time limit");
+    }
+    for round in 0..200u32 {
+        for (i, c) in conns.iter_mut().enumerate() {
+            let sent = format!("{i}:{round:04}");
+            c.write_all(sent.as_bytes()).expect("it takes them");
+            let mut got = vec![0u8; sent.len()];
+            c.read_exact(&mut got)
+                .unwrap_or_else(|e| panic!("{how:?}: connection {i}, round {round}: {e}"));
+            assert_eq!(got, sent.as_bytes(), "{how:?}");
+        }
+    }
+    drop(conns);
+    assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
 }
+
+each_way!(
+    connections_are_served_on_executors_of_their_own_everywhere,
+    run_and_parallel
+);
 
 /// An `http::Client`'s requests to an HTTPS server are answered on every runner: over TLS of
 /// its own natively and on the MIR interpreter, and through the host's `fetch` as WASM
 /// (`os.web.2`), where Node is told to trust the test CA. The server runs natively.
-#[test]
-fn an_https_server_answers_a_client_on_every_runner() {
+fn an_https_server_answers_a_client_on_every_runner(how: &[&str], _: &str) {
     use std::time::{Duration, Instant};
     runtime::ensure();
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/https");
@@ -1110,25 +1138,25 @@ fn an_https_server_answers_a_client_on_every_runner() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
-        if how.contains(&"--wasm") && node().is_none() {
-            continue;
-        }
-        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(how)
-            .arg(&project)
-            .args(["--", "--port", &port, "--ask", "yes"])
-            .env("NODE_EXTRA_CA_CERTS", project.join("ca.pem"))
-            .output()
-            .expect("moddil runs");
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{how:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if how.contains(&"--wasm") && node().is_none() {
+        return;
     }
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(how)
+        .arg(&project)
+        .args(["--", "--port", &port, "--ask", "yes"])
+        .env("NODE_EXTRA_CA_CERTS", project.join("ca.pem"))
+        .output()
+        .expect("moddil runs");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{how:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
+
+each_way!(an_https_server_answers_a_client_on_every_runner, run);
 
 /// A test that crashes native code fails alone: the tests run with it are run again, and the
 /// crash is reported as the one test's.
@@ -1178,42 +1206,38 @@ fn a_property_that_does_not_hold_names_the_smallest_value_found() {
 
 /// A test that takes a root capability runs with the real file system, on every runner, and
 /// says so (`test.cap.1`).
-#[test]
-fn a_test_takes_a_root_capability() {
+fn a_test_takes_a_root_capability(how: &[&str], way: &str) {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/caps");
-    for (k, how) in [&["test"][..], &["test", "--interp"], &["test", "--wasm"]]
-        .into_iter()
-        .enumerate()
-    {
-        let dir = fresh_dir(
-            Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join("cli")
-                .join(format!("caps-{k}")),
-        );
-        std::fs::create_dir_all(dir.join("data")).expect("a temporary directory");
-        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(how)
-            .arg(&project)
-            .current_dir(&dir)
-            .output()
-            .expect("moddil runs");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.contains("no Node") {
-            continue;
-        }
-        assert!(out.status.success(), "{how:?}: {stdout}{stderr}");
-        assert!(
-            stdout.contains("real capabilities: FsRoot"),
-            "{how:?}: {stdout}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("data/note.txt")).expect("it was written"),
-            "hello",
-            "{how:?}"
-        );
+    let dir = fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("caps-{way}")),
+    );
+    std::fs::create_dir_all(dir.join("data")).expect("a temporary directory");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(how)
+        .arg(&project)
+        .current_dir(&dir)
+        .output()
+        .expect("moddil runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("no Node") {
+        return;
     }
+    assert!(out.status.success(), "{how:?}: {stdout}{stderr}");
+    assert!(
+        stdout.contains("real capabilities: FsRoot"),
+        "{how:?}: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("data/note.txt")).expect("it was written"),
+        "hello",
+        "{how:?}"
+    );
 }
+
+each_way!(a_test_takes_a_root_capability, test);
 
 #[test]
 fn a_release_build_runs_and_splits_its_line_tables() {
@@ -2186,9 +2210,8 @@ fn cli_refuses_fields_it_cannot_take() {
 /// runs with them, its greetings on standard output; `--help` writes the help made from the
 /// doc comments there too and exits with 0; and arguments that are not the struct's write the
 /// error and the usage line to standard error and exit with `ExitCode::Usage`, 64.
-#[test]
-fn a_programs_arguments_are_a_struct_everywhere() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-args"));
+fn a_programs_arguments_are_a_struct_everywhere(how: &[&str], way: &str) {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cli-args-{way}")));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     let mods = repo().join("mods");
     let mods = mods.display().to_string().replace('\\', "/");
@@ -2209,69 +2232,68 @@ fn a_programs_arguments_are_a_struct_everywhere() {
     const HELP: &str = "Usage: greet [OPTIONS] <NAME>\n\nGreets someone.\n\nArguments:\n  \
         <NAME>  Who to greet.\n\nOptions:\n  -c, --count <COUNT>  How many times. [default: 1] \
         [env: GREET_COUNT]\n      --loud           Say it loudly.\n  -h, --help           Print this help.\n";
-    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
-        let run_in = |args: &[&str], count: Option<&str>| {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
-            cmd.args(how).arg(&dir).arg("--").args(args);
-            cmd.env_remove("GREET_COUNT");
-            if let Some(n) = count {
-                cmd.env("GREET_COUNT", n);
-            }
-            let out = cmd.output().expect("moddil runs");
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
-            (out.status.code(), text(&out.stdout), text(&out.stderr))
-        };
-        let run = |args: &[&str]| run_in(args, None);
-        // What it wrote to standard output, and to standard error.
-        let wrote = |text: &str| (Some(0), text.to_string(), String::new());
-        let refused = |text: &str| (Some(64), String::new(), text.to_string());
-        let (code, out, err) = run(&["ada", "-c", "2", "--loud"]);
-        if err.contains("no Node") {
-            eprintln!("skipped {how:?}: {err}");
-            continue;
+    let run_in = |args: &[&str], count: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(how).arg(&dir).arg("--").args(args);
+        cmd.env_remove("GREET_COUNT");
+        if let Some(n) = count {
+            cmd.env("GREET_COUNT", n);
         }
-        assert_eq!(
-            (code, out, err),
-            wrote("HELLO, ADA!\nHELLO, ADA!\n"),
-            "{how:?}"
-        );
-        assert_eq!(run(&["--help"]), wrote(HELP), "{how:?}");
-        // An argument not given is what the environment says (`os.env.1`): over the default,
-        // under the command line, and checked as the argument is.
-        assert_eq!(
-            run_in(&["ada"], Some("3")),
-            wrote(&"hello, ada\n".repeat(3)),
-            "{how:?}"
-        );
-        assert_eq!(
-            run_in(&["ada", "-c", "1"], Some("3")),
-            wrote("hello, ada\n"),
-            "{how:?}"
-        );
-        assert_eq!(
-            run_in(&["ada"], Some("many")),
-            refused(
-                "error: `--count`: `many` is no `int`\n\n\
-                 Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
-            ),
-            "{how:?}"
-        );
-        assert_eq!(
-            run(&["ada", "--cuont", "2"]),
-            refused(
-                "error: unknown flag `--cuont`: did you mean `--count`?\n\n\
-                 Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
-            ),
-            "{how:?}"
-        );
+        let out = cmd.output().expect("moddil runs");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let run = |args: &[&str]| run_in(args, None);
+    // What it wrote to standard output, and to standard error.
+    let wrote = |text: &str| (Some(0), text.to_string(), String::new());
+    let refused = |text: &str| (Some(64), String::new(), text.to_string());
+    let (code, out, err) = run(&["ada", "-c", "2", "--loud"]);
+    if err.contains("no Node") {
+        eprintln!("skipped {how:?}: {err}");
+        return;
     }
+    assert_eq!(
+        (code, out, err),
+        wrote("HELLO, ADA!\nHELLO, ADA!\n"),
+        "{how:?}"
+    );
+    assert_eq!(run(&["--help"]), wrote(HELP), "{how:?}");
+    // An argument not given is what the environment says (`os.env.1`): over the default,
+    // under the command line, and checked as the argument is.
+    assert_eq!(
+        run_in(&["ada"], Some("3")),
+        wrote(&"hello, ada\n".repeat(3)),
+        "{how:?}"
+    );
+    assert_eq!(
+        run_in(&["ada", "-c", "1"], Some("3")),
+        wrote("hello, ada\n"),
+        "{how:?}"
+    );
+    assert_eq!(
+        run_in(&["ada"], Some("many")),
+        refused(
+            "error: `--count`: `many` is no `int`\n\n\
+             Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
+        ),
+        "{how:?}"
+    );
+    assert_eq!(
+        run(&["ada", "--cuont", "2"]),
+        refused(
+            "error: unknown flag `--cuont`: did you mean `--count`?\n\n\
+             Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
+        ),
+        "{how:?}"
+    );
 }
 
-/// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
-/// process and in two, the second calling the first over HTTP. The program is `tests/split`.
-#[test]
-fn a_topology_runs_components_in_processes() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-topology"));
+each_way!(a_programs_arguments_are_a_struct_everywhere, run);
+
+/// The program `tests/split`, written to a directory of its own, `name`, with a topology of
+/// each mode.
+fn split_project(name: &str) -> PathBuf {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     let mods = repo().join("mods");
     let mods = mods.display().to_string().replace('\\', "/");
@@ -2298,21 +2320,33 @@ fn a_topology_runs_components_in_processes() {
              api = {{ address = \"127.0.0.1:{port}\", deadline = \"30s\", retries = \"1\" }}\n"
         ),
     );
-    for topology in ["dev", "sim", "local"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(["run", "--topology", topology])
-            .arg(&dir)
-            .output()
-            .expect("moddil runs");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            out.status.success(),
-            "{topology}: {stdout}{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(stdout.trim(), "42", "{topology}");
-    }
-    // Told of a peer that is not there, the call goes over the network, and fails.
+    dir
+}
+
+/// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
+/// process and in two, the second calling the first over HTTP. The program is `tests/split`.
+fn a_topology_runs_components_in_processes(topology: &str, _: &str) {
+    let dir = split_project(&format!("cli-topology-{topology}"));
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["run", "--topology", topology])
+        .arg(&dir)
+        .output()
+        .expect("moddil runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{topology}: {stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout.trim(), "42", "{topology}");
+}
+
+each_way!(a_topology_runs_components_in_processes: dev => "dev", sim => "sim", local => "local");
+
+/// A component whose peer is not there: told of it, the call goes over the network, and fails.
+#[test]
+fn a_component_whose_peer_is_not_there_fails() {
+    let dir = split_project("cli-topology-peer");
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .arg("run")
         .arg(&dir)
