@@ -36,9 +36,9 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   - `Simd` and `Mask` are lowered lane by lane, in memory: the vectors are LLVM's to make;
   - a `const` and a `const { }` block are data frozen when compiling, as Cranelift's are.
 - **Run in this process** ([`src/load.rs`](src/load.rs)): `Compiled` and `Tests` compile
-  entry points into one object, which is loaded here (its sections copied into memory that
-  can run, its COFF or ELF relocations applied, what it names outside itself found among
-  the runtime's functions and the C libraries loaded), its frames registered, and run as
+  entry points into one object, which `moddil_native::Image` loads (its sections copied into
+  memory that can run, its COFF or ELF relocations applied, what it names outside itself
+  found among the runtime's functions and the C libraries loaded), its frames registered, and run as
   `moddil-native` runs Cranelift's code (`moddil_native::Loaded`): the same observed values,
   results and traps. The conformance suite's `llvm` runner and the benchmarks' `llvm` column
   are this.

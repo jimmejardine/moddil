@@ -34,6 +34,7 @@ mod entry;
 mod frames;
 mod frozen;
 mod header;
+mod kept;
 mod rt;
 mod unwind;
 mod vtable;
@@ -54,23 +55,46 @@ pub(crate) use build::build;
 pub(crate) use compile::compile_in;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
+pub(crate) use kept::compile_kept;
 use rt::Rt;
 
 /// A program compiled for its entry points, ready to run. Its code is freed when it is dropped,
 /// with the module's memory ([`crate::arena::Arena`]): a run borrows it until all its tasks
 /// have ended.
 pub(crate) struct Compiled<'db> {
-    pub(crate) module: JITModule,
+    /// Its unwinding table, registered with the runtime while it lives: forgotten before the
+    /// code is freed.
+    pub(crate) _unwinding: moddil_rt::unwind::Registration,
+    pub(crate) _code: Code,
     /// The entry points, in the order they were asked for.
-    pub(crate) entries: Vec<Entry>,
+    pub(crate) entries: Vec<Ready>,
     pub(crate) sites: Vec<Site>,
     pub(crate) items: &'db ItemTree,
     /// The types `dyn` borrows point to, by the number their vtables start with.
     pub(crate) dyn_types: Vec<Ty>,
     /// The program's files: each one's path and text.
     pub(crate) files: Vec<(String, String)>,
-    /// Its unwinding table, registered with the runtime while it lives.
-    pub(crate) _unwinding: moddil_rt::unwind::Registration,
+    /// Whether the code was read from the cache of what the compiler made ([`kept`]).
+    pub(crate) kept: bool,
+}
+
+/// A compiled program's code, which lives as long as it is held.
+pub(crate) enum Code {
+    /// Made in memory.
+    #[allow(dead_code)] // Held, not read.
+    Made(Box<JITModule>),
+    /// An object's, loaded.
+    #[allow(dead_code)] // Held, not read.
+    Loaded(crate::Image),
+}
+
+/// An entry point ready to run: its trampoline's address and that of what drops its result
+/// (as [`Entry`] says), its result type, and the types of the errors it can fail with.
+pub(crate) struct Ready {
+    pub(crate) entry: usize,
+    pub(crate) drop_result: usize,
+    pub(crate) ret: Ty,
+    pub(crate) errors: Vec<Ty>,
 }
 
 pub use moddil_layout::ERROR_VALUE;

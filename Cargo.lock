@@ -1344,6 +1344,7 @@ dependencies = [
  "moddil-sema",
  "moddil-syntax",
  "salsa",
+ "serde",
 ]
 
 [[package]]
@@ -1357,6 +1358,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "gimli",
+ "libloading",
  "moddil-ffi",
  "moddil-gpu",
  "moddil-interp",
@@ -1370,7 +1372,9 @@ dependencies = [
  "moddil-show",
  "moddil-syntax",
  "object",
+ "postcard",
  "region",
+ "serde",
  "wasmtime-internal-jit-icache-coherence",
  "windows-sys 0.61.2",
 ]

@@ -153,14 +153,25 @@ pub(crate) fn compile_in<'db>(
     let mut module = c.module;
     module.finalize_definitions().map_err(|e| e.to_string())?;
     let unwinding = crate::jit::register_unwinding(&module, table);
+    let entries = b
+        .entries
+        .into_iter()
+        .map(|e| super::Ready {
+            entry: module.get_finalized_function(e.entry) as usize,
+            drop_result: module.get_finalized_function(e.drop_result) as usize,
+            ret: e.ret,
+            errors: e.errors,
+        })
+        .collect();
     Ok(Compiled {
-        module,
-        entries: b.entries,
+        _code: super::Code::Made(Box::new(module)),
+        entries,
         sites: c.sites,
         items: c.items,
         dyn_types: c.dyn_types,
         files: files_of(db, program),
         _unwinding: unwinding,
+        kept: false,
     })
 }
 

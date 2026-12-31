@@ -714,17 +714,16 @@ umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program un
 `crates/llvm`, `crates/wasm`, `crates/interp`, `crates/moddil`; each L; layer 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). `moddil build` keeps the
 objects it generated under the key of the program whole and the build's options, and a
-second build of the program as it is links them (`moddil_interp::checked::made`). A `run`
-and a `test` make all they reach again. Measured with a release compiler and the program
-kept whole: `moddil test examples/orders` takes 2.3 s (0.05 s to check; each of three workers
-makes about 600 functions in 0.42 s: 0.3 s Cranelift's code generation, 0.03 s the lowering
-to its IR, 0.1 s the types and the MIR of what is reached), `moddil run examples/fmsynth`
-1.35 s (204 functions in 0.4 s). The layers left, in the order of what each gives:
-- **A run's and a test's code, the program whole.** What `moddil build` keeps, for the
-  runners: a debug build's object loaded in place of the JIT's code (as `moddil_llvm`'s loader
-  loads LLVM's), under the same key, so a second `run` or `test` of a program generates
-  nothing. It needs the tests' entry points in the object, and the sites and the unwind table
-  read from it.
+second build of the program as it is links them (`moddil_interp::checked::made`); `moddil
+run` and each worker of `moddil test` keep theirs the same way and load them
+(`moddil_native::Image`), so a second run of a program generates nothing. A program that
+changed makes all it reaches again. The layers left, in the order of what each gives:
+- **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
+  veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
+  which reads COFF and ELF for x86-64.
+- **A test's code whatever the workers**: a worker's object is of its share of the tests, so
+  a run of other tests (a filter, another number of cores) generates its own. One object
+  of every test of the program, which each worker loads and runs its share of.
 - **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
   that read other functions (inlining, the checks proven), the target and the options: a
   release build after a change generates the changed mods' code and links.

@@ -41,8 +41,22 @@ pub(crate) fn run(
     let main = checked.main_fn()?;
     let (db, program) = (&checked.db, checked.program);
     let result = match runner {
-        Runner::Native(options) => moddil_native::run_main(db, program, main, args, options)
-            .map_err(|stop| Stopped::native(db, program, stop)),
+        Runner::Native(options) => {
+            let started = std::time::Instant::now();
+            // `--timings`: where the code came from.
+            let ready = |kept: bool| {
+                if crate::program::TIMINGS.get() == Some(&true) {
+                    let took = crate::program::took(started.elapsed());
+                    if kept {
+                        eprintln!("timings: the code from the cache, read in {took}");
+                    } else {
+                        eprintln!("timings: the code generated in {took}");
+                    }
+                }
+            };
+            moddil_native::run_main_kept(db, program, main, args, options, &ready)
+                .map_err(|stop| Stopped::native(db, program, stop))
+        }
         Runner::Interp => interpreted(checked, main, args),
         Runner::Wasm => moddil_wasm::Hosts::new()
             .run_main(db, program, main, &args)

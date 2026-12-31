@@ -16,6 +16,8 @@ moddil-sema.workspace = true
 moddil-syntax.workspace = true
 salsa.workspace = true
 la-arena.workspace = true
+# A site, kept with the code that names it by its number.
+serde.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

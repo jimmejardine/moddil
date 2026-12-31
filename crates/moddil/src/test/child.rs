@@ -55,7 +55,14 @@ pub(crate) fn serve(
                 .step_by(workers)
                 .collect();
             let items = moddil_sema::item_tree(db, program);
-            let compiled = moddil_native::Tests::compile(db, program, &share, options.threads);
+            let began = Instant::now();
+            let compiled = moddil_native::Tests::compile_kept(db, program, &share, options.threads);
+            // For `--timings`: where the code came from.
+            if let Ok(tests) = &compiled {
+                let from = if tests.kept() { "kept" } else { "made" };
+                let took = crate::program::took(began.elapsed());
+                say(&format!("code {from} {} {took}", share.len()));
+            }
             for (k, &index) in share.iter().enumerate() {
                 let t = &items.tests[index as usize];
                 let run = under_seeds(seeds, |seed| match &compiled {
@@ -325,6 +332,13 @@ impl Batch<'_> {
             print!("{own}");
             let words: Vec<&str> = said.map(|s| s.splitn(4, ' ').collect()).unwrap_or_default();
             match words[..] {
+                ["code", from, tests, took] if crate::program::TIMINGS.get() == Some(&true) => {
+                    let how = match from {
+                        "kept" => "from the cache, read",
+                        _ => "generated",
+                    };
+                    eprintln!("timings: the code of {tests} tests {how} in {took}");
+                }
                 ["start", i, seed] => {
                     if let (Ok(i), Ok(seed)) = (i.parse::<u32>(), seed.parse::<u64>()) {
                         started.insert(i);

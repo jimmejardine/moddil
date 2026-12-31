@@ -7,7 +7,7 @@
 use std::fmt;
 
 /// Why a program traps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TrapClass {
     /// Integer overflow: arithmetic, negation or a shift.
     Overflow,

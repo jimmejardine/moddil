@@ -2843,6 +2843,64 @@ fn a_second_build_links_the_code_the_first_generated() {
     assert_eq!(build("fn main() -> int { 3 }\n", true), (false, s("3")));
 }
 
+/// The code a run and a test generated is kept: the next of the program as it is loads it,
+/// and does as the first did.
+#[test]
+fn a_second_run_loads_the_code_the_first_generated() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-ran"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n",
+    );
+    // Whether the command's code was the cache's, whether it passed, and what it printed.
+    let moddil = |command: &str, main: &str, off: bool| {
+        write(dir.join("src/main.moddil"), main);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.args(["--timings", command])
+            .arg(&dir)
+            .env("MODDIL_CACHE", dir.join("cache"));
+        if off {
+            cmd.env("MODDIL_CHECKED_CACHE", "off");
+        }
+        let out = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let kept = stderr.contains(" from the cache, read in ");
+        assert!(kept || stderr.contains(" generated in "), "{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let said: Vec<&str> = stdout
+            .lines()
+            .filter(|l| !l.starts_with("hash seed"))
+            .collect();
+        (kept, out.status.success(), said.join("\n"), stderr)
+    };
+    let main = |n: u32| {
+        format!(
+            "fn half(n: int) -> int {{ n / (n - {n}) }}\n\nfn main() -> int {{ half(4) }}\n\n\
+             test \"halves\" {{\n    half(4) // => 4\n}}\n"
+        )
+    };
+    let loads = cfg!(all(
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ));
+    for command in ["run", "test"] {
+        let first = moddil(command, &main(3), false);
+        assert!(!first.0 && first.1, "{first:?}");
+        let again = moddil(command, &main(3), false);
+        assert_eq!((again.0, again.1, &again.2), (loads, true, &first.2));
+        // A program that traps does so from the code kept, at the place it says.
+        let traps = moddil(command, &main(4), false);
+        assert!(!traps.0 && !traps.1, "{traps:?}");
+        let again = moddil(command, &main(4), false);
+        assert_eq!((again.0, again.1, &again.2), (loads, false, &traps.2));
+        assert!(again.3.contains("src/main.moddil:1:"), "{}", again.3);
+        // The first again: one of the states kept. With the cache off, none is read.
+        assert_eq!(moddil(command, &main(3), false).0, loads);
+        assert!(!moddil(command, &main(3), true).0);
+    }
+}
+
 #[test]
 fn a_mod_checked_before_is_not_checked_again() {
     let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-checked"));

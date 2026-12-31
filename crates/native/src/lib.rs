@@ -11,6 +11,7 @@ pub mod backend;
 pub mod c_code;
 mod dwarf;
 mod host;
+mod image;
 mod jit;
 mod lower;
 pub mod show;
@@ -51,6 +52,7 @@ pub type Observed = (u32, TextRange, String);
 /// after the `?`.
 pub type TraceStep = (u32, TextRange, Option<String>);
 
+pub use image::Image;
 pub use jit::Loaded;
 pub use lower::Threads;
 pub use moddil_layout::{TargetSpec, target};
@@ -174,6 +176,35 @@ impl<'db> Tests<'db> {
         Ok(Tests { compiled, os })
     }
 
+    /// As [`Tests::compile`], the code kept: read from the cache of what this compiler made
+    /// (`moddil_interp::checked::made`) if it compiled these tests before for the program as
+    /// it is, and kept there if not, so that the next run generates nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tests::compile`]'s.
+    pub fn compile_kept(
+        db: &'db moddil_sema::Database,
+        program: Program,
+        indices: &[u32],
+        threads: Threads,
+    ) -> Result<Tests<'db>, Native> {
+        let entries: Vec<Item> = indices.iter().map(|&i| Item::Test(i)).collect();
+        let compiled =
+            lower::compile_kept(db, program, &entries, threads).map_err(Native::Unsupported)?;
+        let tests = &moddil_sema::item_tree(db, program).tests;
+        let os = indices
+            .iter()
+            .map(|&i| !tests[i as usize].caps.is_empty())
+            .collect();
+        Ok(Tests { compiled, os })
+    }
+
+    /// Whether the tests' code was read from the cache ([`Tests::compile_kept`]).
+    pub fn kept(&self) -> bool {
+        self.compiled.kept
+    }
+
     /// Runs the `k`th of the tests compiled, with `options`: its observed values (those before
     /// a trap are given with it), and how it ended.
     pub fn run(&self, k: usize, options: Options) -> (Vec<Observed>, Result<(), Native>) {
@@ -200,6 +231,27 @@ pub fn run_main(
 ) -> Result<(String, Option<u8>), Native> {
     let compiled = lower::compile(db, program, &[Item::Fn(index)], options.threads)
         .map_err(Native::Unsupported)?;
+    let (_, result, exit) = compiled.run(0, Some(args), options);
+    result.map(|shown| (shown, exit))
+}
+
+/// As [`run_main`], the code kept, as [`Tests::compile_kept`] keeps a test's. `ready` is told,
+/// once the code is there to run, whether it was read from the cache.
+///
+/// # Errors
+///
+/// As [`run_main`]'s.
+pub fn run_main_kept(
+    db: &moddil_sema::Database,
+    program: Program,
+    index: u32,
+    args: Vec<String>,
+    options: Options,
+    ready: &dyn Fn(bool),
+) -> Result<(String, Option<u8>), Native> {
+    let compiled = lower::compile_kept(db, program, &[Item::Fn(index)], options.threads)
+        .map_err(Native::Unsupported)?;
+    ready(compiled.kept);
     let (_, result, exit) = compiled.run(0, Some(args), options);
     result.map(|shown| (shown, exit))
 }

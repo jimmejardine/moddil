@@ -743,6 +743,11 @@ fn made_key(db: &Database, program: Program, how: &str) -> (String, String) {
     (hex(key), hex(named))
 }
 
+/// Whether what a compiler made is kept: unless `MODDIL_CHECKED_CACHE` is `off`.
+pub fn keeps() -> bool {
+    dir().is_some()
+}
+
 /// The objects a build of `program` made before as `how` says, if they were kept
 /// ([`keep_made`]): of this very program, by this compiler. The program is one that checked.
 pub fn made(db: &Database, program: Program, how: &str) -> Option<Vec<Vec<u8>>> {

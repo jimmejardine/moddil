@@ -102,8 +102,8 @@ impl Compiled<'_> {
     ) -> (Vec<Observed>, Result<String, Native>, Option<u8>) {
         let entry = &self.entries[k];
         Loaded {
-            entry: self.module.get_finalized_function(entry.entry) as usize,
-            drop_result: self.module.get_finalized_function(entry.drop_result) as usize,
+            entry: entry.entry,
+            drop_result: entry.drop_result,
             ret: &entry.ret,
             errors: &entry.errors,
             sites: &self.sites,

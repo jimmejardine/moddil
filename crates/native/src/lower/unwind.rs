@@ -32,7 +32,7 @@ use super::data::{self, Addr};
 use crate::backend::Target;
 
 /// The symbol the table is exported under.
-const TABLE: &str = "moddil_unwind_table";
+pub(super) const TABLE: &str = "moddil_unwind_table";
 
 /// Each function's call sites with handlers, and the data the table is written to.
 pub(super) struct Unwinding {

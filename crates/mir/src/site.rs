@@ -10,7 +10,7 @@ use moddil_syntax::TextRange;
 use crate::TrapClass;
 
 /// What a site is.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Site {
     /// A check: its class, the file and where.
     Trap(TrapClass, u32, TextRange),

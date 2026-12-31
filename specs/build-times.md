@@ -169,6 +169,10 @@ deploys with compiler-checked compatibility between versions
   build of a program is the common case a cache answers with one row, and a function's code
   or a mod's object needs keys the whole program's does not (what was inlined into it, the
   numbers its code holds of the rest of the program).
+- A run's and a test's code is kept as a build's is, an object under the program whole,
+  and loaded into the compiler's process in place of code made in memory: one format for
+  what is linked and what is run, and a loader small enough to own (the relocations of one
+  code generator's objects). A test's worker keeps the object of its share of the tests.
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.

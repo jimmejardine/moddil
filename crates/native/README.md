@@ -86,8 +86,21 @@ so both are the same code.
   description also gives the lowering its word, which `if const` branches it compiles, and how C
   passes structs. A target whose architecture this Cranelift is built without (any but the
   host's) is refused by name.
-- **`unsafe`** is confined to `jit.rs`, which calls the finished code, and `arena.rs`, which
-  maps its memory.
+- **`unsafe`** is confined to `jit.rs`, which calls the finished code, `arena.rs`, which
+  maps its memory, and `image.rs` and `lower/kept.rs`, which load an object's.
+- **A run's code, kept** ([`lower/kept.rs`](src/lower/kept.rs)): `Tests::compile_kept` and
+  `run_main_kept`, which `moddil test` and `moddil run` use, compile what the entries reach
+  into an object file (Cranelift's, for this machine's own processor, not position
+  independent) and load it in place of the JIT's code ([`image.rs`](src/image.rs): its
+  sections copied into one block of memory that can run, its COFF or ELF relocations for
+  x86-64 applied, what it names outside itself found among the runtime's functions and words
+  and the C libraries loaded, its `moddil_unwind_table` registered). The object is kept in
+  the cache of what the compiler made (`moddil_interp::checked::made`) with what a run reads
+  beside the code (each entry's symbols and types, the sites, the types of its vtables),
+  under the key of the program whole, the entries, the threads and the processor's features:
+  the next run of the program as it is loads it and generates nothing. Where objects are
+  not loaded (AArch64, macOS), under ThreadSanitizer, or with the cache off, the JIT compiles
+  as before. `moddil-llvm` loads its objects with the same `Image`.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address
   space, reserved and given back with the module, in three parts (code, constants, data)
   committed 64 KiB at a time as they fill. A function takes the address of another of its
