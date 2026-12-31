@@ -1079,6 +1079,7 @@ impl Collector<'_> {
             let (name, range) = name_of(node);
             let vis = match src {
                 Src::File(_) => vis_of(node),
+                Src::Prelude if vis_of(node) == Vis::Mod => Vis::Mod,
                 _ => Vis::Pub,
             };
             // A prelude derive function with `#[derive_for]` is never named: its impls are

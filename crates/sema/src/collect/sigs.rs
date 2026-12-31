@@ -237,6 +237,13 @@ impl Collector<'_> {
                 {
                     super::vis_of(node)
                 }
+                // The prelude's and `core`'s functions are everyone's, but those marked
+                // `pub(mod)`, which are their own (`mod.vis.3`).
+                (Src::Prelude, Container::Free | Container::Impl(_))
+                    if super::vis_of(node) == crate::items::Vis::Mod =>
+                {
+                    crate::items::Vis::Mod
+                }
                 _ => crate::items::Vis::Pub,
             },
             module: self.module,

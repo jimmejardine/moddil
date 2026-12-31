@@ -147,7 +147,7 @@ fn rc_box<T>(x: T) -> RcBox<T> {
 
 // How many owners the allocation at `p` has: both counts (the owner's read as it is now, from
 // another task).
-fn rc_owners<T>(p: *mut RcBox<T>) -> int {
+pub(mod) fn rc_owners<T>(p: *mut RcBox<T>) -> int {
     unsafe("p is live") {
         let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
         if v & RC_MERGED != 0 { v >> 2 } else { core::atomic::load(&(*p).count, core::atomic::Ordering::Relaxed) + (v >> 2) }
@@ -232,7 +232,7 @@ impl<T> Drop for RcMerge<T> {
 }
 
 // The last owner has gone: drops the value, unless it was taken already.
-fn rc_drop_value<T>(p: *mut RcBox<T>) {
+pub(mod) fn rc_drop_value<T>(p: *mut RcBox<T>) {
     unsafe("the last owner: nothing borrows the value") {
         if (*p).alive {
             (*p).alive = false;
@@ -331,7 +331,7 @@ impl<T> Rc<T> {
 // The value of `rc`, if `rc` is its only owner, the allocation kept: its value gone and the
 // owners' weak count still held, unless it is queued to its owner (`queued`), which then lets
 // go of it. Otherwise `rc` back.
-fn rc_take<T>(rc: Rc<T>, queued: &mut bool) -> Result<T, Rc<T>> {
+pub(mod) fn rc_take<T>(rc: Rc<T>, queued: &mut bool) -> Result<T, Rc<T>> {
     let p = rc.p;
     // The counts merged, then the one owner taken from them in one step, so that no weak
     // handle makes another meanwhile.
@@ -530,7 +530,7 @@ impl<T> Drop for Rc<T> {
 }
 
 // Lets go of one weak count of the allocation at `p`, freeing it with the last.
-fn rc_release<T>(p: *mut RcBox<T>) {
+pub(mod) fn rc_release<T>(p: *mut RcBox<T>) {
     let last = unsafe("p is a live allocation: the caller holds a weak count") {
         core::atomic::fetch_add(&mut (*p).weak, -1, core::atomic::Ordering::AcqRel) == 1
     };

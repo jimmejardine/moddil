@@ -2553,11 +2553,14 @@ impl ItemTree {
     /// Whether something with visibility `vis`, declared in module `at`, can be named in module
     /// `from` (`mod.vis.1`).
     pub fn can_see(&self, vis: Vis, at: u32, from: u32) -> bool {
-        match vis {
-            Vis::Pub => true,
-            Vis::Mod => self.mod_of(at) == self.mod_of(from),
-            Vis::Private => at == from,
-        }
+        self.visible(at, vis, from)
+    }
+
+    /// Whether module `m` is the prelude's or one of `core`'s: the two are one for what is
+    /// private to them (`mod.vis.3`), since each is written with the other's parts.
+    pub fn built_in(&self, m: u32) -> bool {
+        let of = self.mod_of(m);
+        of == PRELUDE_MOD || of as usize + 1 == self.mods.len()
     }
 
     /// The prelude's `String` (`text.string.1`), written in Moddil.

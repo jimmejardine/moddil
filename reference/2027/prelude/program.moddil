@@ -392,12 +392,12 @@ const log: Log = Log;
 #[derive(Debug, Clone)]
 struct Span {
     // The trace it is of (`obs.trace.1`), if its task is in one.
-    trace: Option<(int, int)>,
-    id: int,
-    parent: Option<int>,
-    task: int,
-    name: String,
-    fields: Vec<(String, Field)>,
+    pub trace: Option<(int, int)>,
+    pub id: int,
+    pub parent: Option<int>,
+    pub task: int,
+    pub name: String,
+    pub fields: Vec<(String, Field)>,
 }
 
 // What is told of the spans (`obs.span.2`): `with Tracer = t { … }` tells `t` of each span the
@@ -615,9 +615,9 @@ fn __trace_now() -> Option<(int, int)> {
 // W3C Trace Context's `traceparent`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TraceContext {
-    high: int,
-    low: int,
-    span: int,
+    pub high: int,
+    pub low: int,
+    pub span: int,
 }
 
 impl TraceContext {
@@ -736,9 +736,9 @@ fn traced<F: FnOnce() -> R, R>(name: &str, fields: &[(&str, Field)], body: F) ->
 // name, its `where` clause as written, and the value as `Debug` shows it.
 #[derive(Debug, Clone, PartialEq)]
 struct RefinementError {
-    ty: String,
-    clause: String,
-    value: String,
+    pub ty: String,
+    pub clause: String,
+    pub value: String,
 }
 
 // Every refinement implements `Refined`, built in, and nothing else does (`refine.trait.1`):
@@ -780,17 +780,17 @@ fn __refined<T: Refined>(v: &T::Base) -> bool {
 // effects, as written.
 #[derive(Debug, Clone, PartialEq)]
 struct FnInfo {
-    path: String,
-    params: Vec<ParamInfo>,
-    attrs: Vec<String>,
-    effects: Vec<String>,
+    pub path: String,
+    pub params: Vec<ParamInfo>,
+    pub attrs: Vec<String>,
+    pub effects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct ParamInfo {
-    name: String,
-    ty: String,
-    attrs: Vec<String>,
+    pub name: String,
+    pub ty: String,
+    pub attrs: Vec<String>,
 }
 
 // A wrapped function's arguments, `f::Args`, each shown on its own (`attr.around.args.3`):

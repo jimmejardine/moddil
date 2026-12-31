@@ -279,8 +279,8 @@ impl<I: Iterator> IntoIterator for I {
 
 // `a..b`: the integers from `a` up to but not including `b`.
 struct Range {
-    start: int,
-    end: int,
+    pub start: int,
+    pub end: int,
 }
 
 impl Iterator for Range {
@@ -298,9 +298,9 @@ impl Iterator for Range {
 
 // `a..=b`: the integers from `a` to `b`, both included.
 struct RangeInclusive {
-    start: int,
-    end: int,
-    done: bool,
+    pub start: int,
+    pub end: int,
+    pub done: bool,
 }
 
 impl Iterator for RangeInclusive {
@@ -321,7 +321,7 @@ impl Iterator for RangeInclusive {
 
 // `a..`: the integers from `a` on.
 struct RangeFrom {
-    start: int,
+    pub start: int,
 }
 
 impl Iterator for RangeFrom {
@@ -426,9 +426,10 @@ impl<T> [T] {
         (a, b)
     }
 
-    // The two parts, disjoint, of an `&mut` borrow (`expr.slice.1`).
+    // The two parts, disjoint, of an `&mut` borrow (`expr.slice.1`). The prelude's own: it does
+    // not check that `at` and `len` are within the slice.
     #[intrinsic]
-    fn split_at_mut_unchecked(&mut self, at: int, len: int) -> (&mut [T], &mut [T]);
+    pub(mod) fn split_at_mut_unchecked(&mut self, at: int, len: int) -> (&mut [T], &mut [T]);
 }
 
 impl<T, const N: int> [T; N] {

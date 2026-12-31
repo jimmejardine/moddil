@@ -5,8 +5,8 @@
 // Where a match is in the text searched: byte offsets, its start and its end.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Match {
-    start: int,
-    end: int,
+    pub start: int,
+    pub end: int,
 }
 
 impl Match {

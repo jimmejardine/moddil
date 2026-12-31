@@ -1630,13 +1630,14 @@ impl Checker<'_> {
             return true;
         }
         let (name, ty) = (f.name.clone(), def.name.clone());
-        self.report(
-            Code::E0701,
-            range,
+        let text = if self.items.built_in(def.module) {
+            format!("the field `{name}` of `{ty}` is the prelude's own: no other code names it")
+        } else {
             format!(
                 "the field `{name}` of `{ty}` is private to its module: mark it `pub` to share it"
-            ),
-        );
+            )
+        };
+        self.report(Code::E0701, range, text);
         false
     }
 
@@ -1646,15 +1647,17 @@ impl Checker<'_> {
         let sig = &self.items.fns[f as usize];
         let inherent = matches!(sig.container, crate::items::Container::Impl(k)
             if self.items.impls[k as usize].trait_ref.is_none());
-        if !inherent || !sig.src.is_file() || self.items.can_see(sig.vis, sig.module, self.here()) {
+        let derived = sig.src == crate::items::Src::Derived;
+        if !inherent || derived || self.items.can_see(sig.vis, sig.module, self.here()) {
             return true;
         }
         let name = sig.name.clone();
-        self.report(
-            Code::E0701,
-            range,
-            format!("`{name}` is private to its module: mark it `pub` to share it"),
-        );
+        let text = if self.items.built_in(sig.module) {
+            format!("`{name}` is the prelude's own: no other code calls it")
+        } else {
+            format!("`{name}` is private to its module: mark it `pub` to share it")
+        };
+        self.report(Code::E0701, range, text);
         false
     }
 

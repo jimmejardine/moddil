@@ -177,7 +177,7 @@ impl str {
 
     // The first `len` bytes of `bytes`, which are UTF-8, as text (`text.string.inline.1`).
     #[intrinsic]
-    fn view(bytes: &[u8], len: int) -> &str;
+    pub(mod) fn view(bytes: &[u8], len: int) -> &str;
 
     // Whether `part`'s bytes are at byte `at`.
     fn has_at<P: Pattern>(&self, part: &P, at: int) -> bool {
@@ -755,7 +755,7 @@ impl StrPos {
 
 // A byte offset that is not a character boundary of the text, or is past its end (`text.pos.1`).
 struct NotABoundary {
-    offset: int,
+    pub offset: int,
 }
 
 impl str {
@@ -915,13 +915,13 @@ impl String {
 
 // Bytes that are not UTF-8 (`text.utf8.1`): how many from the start are.
 struct Utf8Error {
-    valid_up_to: int,
+    pub valid_up_to: int,
 }
 
 // The same, for `String::from_utf8`, which gives the bytes back.
 struct FromUtf8Error {
-    bytes: Vec<u8>,
-    valid_up_to: int,
+    pub bytes: Vec<u8>,
+    pub valid_up_to: int,
 }
 
 // How many of `bytes`, from the start, are UTF-8 (`text.utf8.1`): each character its shortest

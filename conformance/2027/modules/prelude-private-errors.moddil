@@ -1,0 +1,36 @@
+// covers: mod.vis.3
+//
+// What the prelude keeps to itself, no other code names: the fields of its structs that are not
+// marked `pub`, so a value of such a type is made only by the prelude's functions, and its
+// functions marked `pub(mod)`, which do not check what they are given.
+
+// A scope's handle is not made from an id.
+fn forged() {
+    let s = Scope { id: 3 };  //~ E0701
+}
+
+// An iterator's place in its slice is its own.
+fn rewound(v: &mut Vec<int>) -> int {
+    let mut it = v.iter_mut();
+    let first = it.next();
+    it.pos = 0;            //~ E0701
+    let again = it.slice;  //~ E0701
+    0
+}
+
+fn made(v: &mut [int]) {
+    let it = IterMut { slice: v, pos: 0 };  //~ E0701
+}
+
+// A `Vec`'s buffer and an `Rc`'s pointer are theirs.
+fn inside(v: &Vec<int>, r: &Rc<int>) -> int {
+    let n = v.buf.len();  //~ E0701
+    let p = r.p;          //~ E0701
+    n
+}
+
+// The split that does not check where it splits, and the text that does not check its bytes.
+fn unchecked(v: &mut [int], bytes: &[u8]) {
+    let (a, b) = v.split_at_mut_unchecked(1, 9);  //~ E0701
+    let s = str::view(bytes, 2);                  //~ E0701
+}

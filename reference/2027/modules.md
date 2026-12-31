@@ -78,8 +78,17 @@ named at most once in a group (E0702), and `self` alone, outside a group, names 
 items do: private to their module unless marked `pub(mod)` or `pub`. Reading or writing a field,
 naming it in a struct expression or a pattern, or calling such a function from where it is not
 visible is an error (E0701); so a struct with a private field can only be built in its module. A
-trait's methods are as visible as the trait, and an enum's variants' fields as the enum. The
-prelude's and `core`'s fields and functions are everyone's.
+trait's methods are as visible as the trait, and an enum's variants' fields as the enum.
+
+**mod.vis.3** The prelude and `core` are one for this: what is private to either, both may name,
+and no other code. A field of a struct of theirs is private unless marked `pub`, as any struct's
+is (E0701): a `Vec`'s buffer, a `Scope`'s or a channel's id, an iterator's place in its slice
+are theirs alone, so a value of such a type is made only by their functions, and what their
+`unsafe` blocks rely on of the fields holds (`Range { start, end }`, an error's fields and the
+like are marked `pub`). Their functions are everyone's, except those marked `pub(mod)`, which
+only they call (E0701): the ones that do not check what they are given
+(`split_at_mut_unchecked`, `str::view`). Their items whose names start with `__` are reserved
+besides (**names.reserved.1**).
 
 **mod.expose.1** An item may not name in its signature something less visible than itself (E0703):
 a `pub` function's parameter, result, error and effect types and the traits of its bounds must be

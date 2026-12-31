@@ -161,9 +161,9 @@ fn stop_requested() with suspend;
 // does not say: the kernel instance it was in (`gpu.trap.2`), and for most traps nothing.
 #[derive(Debug, Clone, PartialEq)]
 struct Trapped {
-    class: String,
-    at: String,
-    note: String,
+    pub class: String,
+    pub at: String,
+    pub note: String,
 }
 
 impl Display for Trapped {
@@ -356,7 +356,7 @@ struct TimedOut;
 // were given (a slice's items' order).
 #[derive(Debug, Clone, PartialEq)]
 struct AllFailed<E> {
-    errors: Vec<E>,
+    pub errors: Vec<E>,
 }
 
 // Runs `a` and `b` as two tasks and gives both results (`task.all.1`). The first to fail cancels

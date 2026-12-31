@@ -277,10 +277,11 @@ impl Collector<'_> {
             }
         }
         self.reporter.report(src, None, ds);
-        // The prelude's, `core`'s and derived types' fields are everyone's; so are an enum's
-        // variants' fields, which are reached by matching (`mod.vis.2`).
+        // A derived type's fields are everyone's; so are an enum's variants' fields, which
+        // are reached by matching (`mod.vis.2`). The prelude's and `core`'s (`mod.vis.3`) are private to
+        // them unless marked `pub`, as a file's are to its module.
         let mut variants = variants;
-        if !src.is_file() || node.kind() == K::ENUM_ITEM {
+        if src == Src::Derived || node.kind() == K::ENUM_ITEM {
             for f in variants.iter_mut().flat_map(|v| v.fields.iter_mut()) {
                 f.vis = Vis::Pub;
             }

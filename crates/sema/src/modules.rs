@@ -46,6 +46,8 @@ impl ItemTree {
     pub fn visible(&self, owner: u32, vis: Vis, from: u32) -> bool {
         match vis {
             Vis::Pub => true,
+            // What the prelude and `core` keep to themselves, either may name.
+            _ if self.built_in(owner) => self.built_in(from),
             Vis::Mod => self.modules[owner as usize].mod_ == self.modules[from as usize].mod_,
             Vis::Private => owner == from,
         }
