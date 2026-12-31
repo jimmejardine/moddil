@@ -900,7 +900,9 @@ impl Builder<'_> {
         let ty = self.ty(target);
         let changed = match op {
             None => {
-                let t = self.temp(self.ty(value));
+                // The value as it is used: converted to a `dyn` value, or to the borrow it
+                // dereferences to, as a `let` with a type converts it.
+                let t = self.temp(self.value_ty(value));
                 self.eval_into(t, value);
                 let place = self.place(target);
                 // The old value is dropped before the new one is stored.

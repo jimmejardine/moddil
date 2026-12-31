@@ -2297,51 +2297,29 @@ impl ItemTree {
     /// the value: it holds a `&mut` borrow of what holds borrows (`view.borrow.1`: a `&mut
     /// Vec<&int>`, a view with one in a field, a closure that captured one).
     pub fn may_take_borrow(&self, ty: &Ty) -> bool {
-        let hit = |t: &Ty| matches!(t, Ty::Ref(true, to) if self.is_view(to));
+        let hit = |t: &Ty| matches!(t, Ty::Ref(true, to) if self.is_view(to) || self.owns_dyn(to));
         ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
     }
 
-    /// Whether a borrow can be put in a value of type `ty` by what it holds of a type not
-    /// known here, where the types `owned` hold no borrow: a type parameter, an associated
-    /// type, an `impl Trait`; a `dyn Trait` only if a method of the trait, or of a
-    /// supertrait, takes a value of a type parameter, or the trait is given a type that
-    /// holds a borrow, since a trait's declaration is the signature of every impl
-    /// (`view.borrow.5`).
-    pub fn unknown_takes(&self, ty: &Ty, owned: &[Ty]) -> bool {
-        match ty {
-            Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) => !owned.contains(ty),
-            Ty::Dyn(d, fixed) => {
-                let holds = |t: &Ty| self.is_view(t) || self.may_be_view_but(t, owned);
-                let names_param = |t: &Ty| {
-                    t.any(&|x: &Ty| matches!(x, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_)))
-                };
-                let own = |t: &Ty| match t {
-                    Ty::Ref(_, to) => matches!(**to, Ty::Param(0, _)),
-                    t => matches!(t, Ty::Param(0, _)),
-                };
-                self.may_be_view_but(ty, owned)
-                    && (fixed.iter().any(|(_, t)| holds(t))
-                        || crate::traits::with_supertraits(self, ty, d)
-                            .iter()
-                            .any(|t| {
-                                t.args.iter().any(holds)
-                                    || self.traits[t.trait_ as usize].methods.iter().any(|&m| {
-                                        let sig = &self.fns[m as usize];
-                                        (sig.params.iter().enumerate()).any(|(i, p)| {
-                                            !(i == 0 && own(&p.ty)) && names_param(&p.ty)
-                                        })
-                                    })
-                            }))
-            }
-            _ => {
-                let mut found = false;
-                let _ = ty.map(&mut |t| {
-                    found = found || self.unknown_takes(t, owned);
-                    t.clone()
-                });
-                found
-            }
-        }
+    /// Whether `ty` is or holds a `dyn Trait` that may hold a borrow: one whose trait has
+    /// not `Owned` as a supertrait (`view.borrow.4`).
+    pub fn holds_dyn(&self, ty: &Ty) -> bool {
+        ty.any(&|t| matches!(t, Ty::Dyn(..)) && self.may_be_view(t))
+    }
+
+    /// Whether a place of type `ty` holds such a `dyn` value in a place of its own, a
+    /// `Box<dyn Trait>`, which a new value can be put in: not a `dyn Trait` itself, nor a
+    /// borrow of one (`&mut dyn Trait`), which only the trait's methods change.
+    pub fn owns_dyn(&self, ty: &Ty) -> bool {
+        let mut found = false;
+        // `map` gives each type directly inside this one.
+        let _ = ty.map(&mut |t| {
+            found = found
+                || (matches!(t, Ty::Dyn(..)) && !matches!(ty, Ty::Ref(..)) && self.may_be_view(t))
+                || self.owns_dyn(t);
+            t.clone()
+        });
+        found
     }
 
     /// Whether a value of type `holder` can hold a borrow of a place of type `of`, or of a
@@ -2558,7 +2536,7 @@ impl ItemTree {
             Ty::Ref(m, to) => Seen {
                 passed: true,
                 held: view(to) || self.lent_item(to),
-                keeps_passed: *m && view(to),
+                keeps_passed: *m && (view(to) || self.owns_dyn(to)),
                 keeps_held: self.may_take_borrow(to),
                 alone: self.scope_handle(declared),
             },

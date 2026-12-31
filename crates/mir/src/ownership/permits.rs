@@ -36,38 +36,14 @@ pub(super) struct Permits {
     /// Whether each parameter is declared a borrow: what it holds is then what the value it
     /// points to does.
     by_ref: Vec<bool>,
+    /// Of each parameter declared a `&mut` borrow: that the function cannot change a place
+    /// through what the value it points to holds, only the value itself.
+    outer: Vec<bool>,
     /// What the result may hold of an argument after the declared ones: a handler.
     rest: Flow,
-    /// For a function's: which of its type parameters reach which, and, of each parameter,
-    /// the type parameters its declared type names and whether it holds a borrow as written.
-    /// Node `reach.len() - 1` is the written borrows.
-    reach: Vec<Vec<bool>>,
-    named: Vec<(Vec<usize>, bool)>,
-    /// Whether each parameter's declared type, or what the borrow it is points to, holds
-    /// a borrow as written.
-    inner: Vec<bool>,
-    /// Which type parameters a bound names.
-    asked: Vec<bool>,
-    /// The type parameters the declared types of the result, the error and each parameter
-    /// name; `None` for one declared to hold borrows as written, which holds any.
-    sinks: Vec<Option<Vec<usize>>>,
-    /// Of each parameter: that what it holds, or what it points to does, the function only
-    /// moves ([`Permits::only_moves`]).
-    moves: Vec<bool>,
     /// Of each parameter: that its declared type gives `&mut` access to a place that holds
     /// borrows, which keeps what the other arguments borrow.
     takes: Vec<bool>,
-}
-
-/// Where a call may put what an argument holds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Sink {
-    /// The result.
-    Result,
-    /// The error.
-    Error,
-    /// What a parameter gives `&mut` access to.
-    Into(usize),
 }
 
 impl Permits {
@@ -92,78 +68,16 @@ impl Permits {
         }
     }
 
-    /// What of argument `from` a value of one of the function's type parameters `nodes`
-    /// may come to hold, where the function's own types say (`view.borrow.4`); `None` where
-    /// the signature is not a function's.
-    pub(super) fn params_keep(&self, from: usize, nodes: &[usize]) -> Option<Flow> {
-        let c = self.reach.len().checked_sub(1)?;
-        let (named, written) = self.named.get(from)?;
-        let reaches = |a: usize| nodes.iter().any(|&b| self.reach[a].get(b) == Some(&true));
-        Some(if *written && reaches(c) {
-            Flow::Passed
-        } else if named.iter().copied().any(reaches) {
-            Flow::Held
-        } else {
-            Flow::No
-        })
-    }
-
-    /// Whether what a value of one of the function's type parameters `of` holds, in the
-    /// argument `from`, may be carried to `sink`: the parameter's declared type names one
-    /// of them that reaches a type parameter the sink's declared type names
-    /// (`view.borrow.4`). With `made`, the argument may hold it in a type a bound made of
-    /// such a value, which holds borrows as written. `nodes` are the sink's type parameters,
-    /// where the caller knows them better.
-    pub(super) fn carries(
-        &self,
-        of: &[usize],
-        made: bool,
-        from: usize,
-        sink: Sink,
-        nodes: Option<&[usize]>,
-    ) -> bool {
-        let Some(c) = self.reach.len().checked_sub(1) else {
-            return true;
-        };
-        let Some((named, _)) = self.named.get(from) else {
-            return true;
-        };
-        let mut src: Vec<usize> = (named.iter().copied()).filter(|q| of.contains(q)).collect();
-        if made && self.inner.get(from) == Some(&true) {
-            src.push(c);
-        }
-        let k = match sink {
-            Sink::Result => 0,
-            Sink::Error => 1,
-            Sink::Into(j) => j + 2,
-        };
-        let declared = self.sinks.get(k).cloned().flatten();
-        let into = match (nodes, &declared) {
-            (Some(n), _) => n,
-            (None, Some(n)) => n.as_slice(),
-            (None, None) => return !src.is_empty(),
-        };
-        (src.iter()).any(|&q| into.iter().any(|&s| self.reach[q].get(s) == Some(&true)))
-    }
-
-    /// Whether the function can change a value of one of its type parameters `nodes`
-    /// through what the value holds: a bound names one. A function that asks nothing of a
-    /// type only moves its values.
-    pub(super) fn asks(&self, nodes: &[usize]) -> bool {
-        nodes.iter().any(|&q| self.asked.get(q) != Some(&false))
-    }
-
-    /// Whether the function only moves what argument `i` holds, or what it points to does:
-    /// its declared type holds borrows only in values of type parameters of which the
-    /// signature asks nothing, so that it puts no borrow in what one of them holds
-    /// (`view.borrow.4`).
-    pub(super) fn only_moves(&self, i: usize) -> bool {
-        self.moves.get(i).copied().unwrap_or(false)
-    }
-
     /// Whether parameter `i` is declared a borrow.
     pub(super) fn by_ref(&self, i: usize) -> bool {
         self.by_ref.get(i).copied().unwrap_or(false)
+    }
+
+    /// Whether, through argument `i`, the function changes only the place the borrow it is
+    /// declared points to, and none that what is there holds a borrow of: a `&mut Vec<T>`
+    /// of a `T` with no bound, whose values it can only move (`view.borrow.4`).
+    pub(super) fn outer(&self, i: usize) -> bool {
+        self.outer.get(i).copied().unwrap_or(false)
     }
 
     /// The number of declared parameters.
@@ -176,19 +90,7 @@ impl Permits {
     pub(super) fn of_fn(items: &ItemTree, func: u32) -> Permits {
         match super::trait_method(items, func) {
             // Its type parameters are the trait's, not those the method is called with.
-            Some(t) => {
-                let p = Permits::of_decl(items, t);
-                Permits {
-                    reach: Vec::new(),
-                    named: Vec::new(),
-                    inner: Vec::new(),
-                    asked: Vec::new(),
-                    sinks: Vec::new(),
-                    moves: Vec::new(),
-                    takes: p.takes.clone(),
-                    ..p
-                }
-            }
+            Some(t) => Permits::of_decl(items, t),
             None => Permits::of_decl(items, func),
         }
     }
@@ -201,12 +103,7 @@ impl Permits {
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let g = Reach::of(items, func);
         let view = |t: &Ty| items.is_view(t) || matches!(t, Ty::Opaque(_));
-        // An `impl Trait` result hides what it is made of: any type parameter's value.
-        let all: Vec<usize> = (0..g.n).collect();
-        let into = |t: &Ty| match t {
-            Ty::Opaque(_) => all.clone(),
-            t => g.named(t),
-        };
+        let into = |t: &Ty| g.named(t);
         let lends = view(&sig.ret) || sig.ret_lends;
         let (ret, fails) = (into(&sig.ret), into(&sig.fails));
         let result = (params.iter().enumerate())
@@ -217,6 +114,15 @@ impl Permits {
                     // A borrow of what those arguments reach: what it points to holds
                     // what another argument does only where they came to hold it.
                     Flow::No
+                } else if lends && !sig.ret_from.is_empty() {
+                    // The clause names each argument whose borrows, as written, the
+                    // result holds (`view.borrow.5`): of another it holds only a value of
+                    // a type parameter's type, moved into it.
+                    g.moved(p, &ret)
+                } else if !lends && items.owns_dyn(&sig.ret) {
+                    // A new `dyn` value may be made of anything: of a borrow the function
+                    // was lent too, where no `from` clause says which.
+                    g.fresh(p)
                 } else {
                     g.flow(p, &ret)
                 }
@@ -230,6 +136,12 @@ impl Permits {
                     Flow::Passed
                 } else if view(&sig.fails) && !g.named(p).is_empty() {
                     Flow::Held
+                } else if items.owns_dyn(&sig.fails) {
+                    g.fresh(p)
+                } else if matches!(p, Ty::Ref(..)) {
+                    // No clause says an error holds a borrow the function was lent: one
+                    // that is no view holds none, only what the value lent holds.
+                    g.flow(p, &fails).min(Flow::Held)
                 } else {
                     g.flow(p, &fails)
                 }
@@ -247,61 +159,24 @@ impl Permits {
             error,
             keeps,
             by_ref: params.iter().map(|p| matches!(p, Ty::Ref(..))).collect(),
+            outer: (params.iter())
+                .map(|p| match p {
+                    Ty::Ref(true, to) => !g.changes(to) && !items.may_take_borrow(to),
+                    _ => false,
+                })
+                .collect(),
             rest: if view(&sig.ret) {
                 Flow::Passed
             } else {
                 Flow::No
             },
-            named: (params.iter())
-                .map(|p| (g.named(p), g.written(p)))
-                .collect(),
-            asked: g.asked.clone(),
             takes: (params.iter())
                 .map(|p| {
                     let seen = items.seen_as(p);
                     seen.keeps_passed || seen.keeps_held
                 })
                 .collect(),
-            moves: (params.iter())
-                .map(|p| {
-                    let held = match p {
-                        Ty::Ref(_, to) => to,
-                        other => *other,
-                    };
-                    let mut own = Vec::new();
-                    param_tys(held, &mut own);
-                    !items.is_view(held)
-                        && !items.may_be_view_but(held, &own)
-                        && !g.named(held).iter().any(|&q| g.asked[q])
-                })
-                .collect(),
-            inner: (params.iter())
-                .map(|p| match p {
-                    Ty::Ref(_, to) => g.written(to),
-                    other => g.written(other),
-                })
-                .collect(),
-            sinks: [
-                (!(lends && !sig.ret_from.is_empty())).then(|| ret.clone()),
-                (!view(&sig.fails)).then(|| fails.clone()),
-            ]
-            .into_iter()
-            .chain(params.iter().map(|p| {
-                let seen = items.seen_as(p);
-                (!seen.keeps_passed && !seen.keeps_held).then(|| g.named(p))
-            }))
-            .collect(),
-            reach: g.reach,
         }
-    }
-
-    /// Which of the type parameters of function `func` reach which, by its own signature
-    /// (`view.borrow.4`): `[a][b]` says a value of parameter `a` may be made into, or put
-    /// in, a value of parameter `b`; the last is the borrows as written. And the types
-    /// whose borrows those are, where the bounds say.
-    pub(super) fn reach_of(items: &ItemTree, func: u32) -> (Vec<Vec<bool>>, Option<Vec<Ty>>) {
-        let g = Reach::of(items, func);
-        (g.reach, g.lent)
     }
 
     /// What a closure's call permits (`view.borrow.6`): argument 0 is the closure, holding
@@ -362,13 +237,8 @@ impl Permits {
             by_ref: (0..n)
                 .map(|i| if i == 0 { borrowed } else { seen[i - 1].passed })
                 .collect(),
+            outer: Vec::new(),
             rest: Flow::No,
-            reach: Vec::new(),
-            named: Vec::new(),
-            inner: Vec::new(),
-            asked: Vec::new(),
-            sinks: Vec::new(),
-            moves: Vec::new(),
             takes: Vec::new(),
         }
     }
@@ -387,66 +257,76 @@ impl Permits {
     }
 }
 
-/// The type parameters `t` names, as types.
-fn param_tys(t: &Ty, out: &mut Vec<Ty>) {
-    if let Ty::Param(..) = t {
-        out.push(t.clone());
-        return;
+/// The traits of the `dyn` types `t` names, each with whether its arguments name a type
+/// parameter.
+fn dyns_in(t: &Ty, out: &mut Vec<(u32, bool)>) {
+    if let Ty::Dyn(tr, fixed) = t {
+        let names = (tr.args.iter().chain(fixed.iter().map(|(_, t)| t)))
+            .any(|a| a.any(&|x| matches!(x, Ty::Param(..) | Ty::Assoc(_))));
+        out.push((tr.trait_, names));
     }
     let _ = t.map(&mut |x| {
-        param_tys(x, out);
+        dyns_in(x, out);
         x.clone()
     });
 }
 
-/// Whether `t` names one of the first `own` type parameters, other than in an associated
-/// type, which is a type of its own.
-fn made_of(t: &Ty, own: usize) -> bool {
-    match t {
-        Ty::Param(i, _) => (*i as usize) < own,
-        Ty::Assoc(_) => false,
-        _ => {
-            let mut found = false;
-            let _ = t.map(&mut |x| {
-                found = found || made_of(x, own);
-                x.clone()
-            });
-            found
-        }
-    }
-}
-
-/// Which declared types reach which (`view.borrow.4`): the type parameters of one signature,
-/// and one more node, the borrows the signature writes out (what its lent parameters are and
-/// hold).
-struct Reach<'a> {
+/// Which declared types reach which (`view.borrow.4`). The nodes are the type parameters of
+/// one signature, and two more: the borrows the signature writes out (what its lent
+/// parameters are, and what its declared views hold), and the values whose type no
+/// signature shows (`dyn Trait`, `impl Trait`), which may hold any borrow.
+///
+/// `reach[a][b]` says what a value of node `a` holds may come to be held by a value of node
+/// `b`. With no bound, nothing a function is given of one type parameter's type becomes a
+/// value of another's: it can only move such values. Everything else is taken to reach:
+/// a bound ties every type it names, since its impl knows them all; any value may be made
+/// a `dyn` value; and what a trait's declaration lets its methods do with a borrow as
+/// written, each bound on that trait lets the function do.
+pub(super) struct Reach<'a> {
     items: &'a ItemTree,
-    /// The number of type parameters; node `n` is the written borrows.
+    /// The number of type parameters; node `n` is the written borrows, node `n + 1` the
+    /// values of a type no signature shows.
     n: usize,
     reach: Vec<Vec<bool>>,
-    /// Which type parameters a bound, a `dyn` type or a function pointer names.
-    asked: Vec<bool>,
-    /// The types whose borrows a bound lends, or makes a type of: what the written borrows
-    /// that reach a type parameter are of. `None` where a bound does not say.
+    /// The traits whose declarations are being read, or were: one met again adds nothing.
+    read: Vec<(u32, Vec<usize>)>,
+    /// The types whose borrows the bounds make a type parameter's value of: what a closure
+    /// bound lends its closure (`F: Fn(&T) -> U` makes a `U` of a borrow of a `T`, and of
+    /// no other borrow). `None` where a bound does not say which: any borrow.
     lent: Option<Vec<Ty>>,
+    /// Of each type parameter: that a bound other than a closure's is on it, whose methods
+    /// may give a borrow of another type out of a borrow of its value.
+    bounded: Vec<bool>,
+    /// Of each type parameter: that a closure bound is on it, so that the function can
+    /// call a value of it, or that a closure bound gives the closure a value of it.
+    called: Vec<bool>,
 }
 
 impl<'a> Reach<'a> {
     /// Of the signature of function `func`, as it is declared.
-    fn of(items: &'a ItemTree, func: u32) -> Self {
+    pub(super) fn of(items: &'a ItemTree, func: u32) -> Self {
         let sig = &items.fns[func as usize];
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let mut g = Reach::new(items, sig.generics.params.len());
         let outer: &[Pred] = match sig.container {
             Container::Impl(k) => &items.impls[k as usize].generics.preds,
             Container::Trait(t) => {
-                // The impl knows `Self` and the trait's parameters, and the types its
-                // supertraits name.
+                // The impl knows `Self` and the trait's parameters, and what the trait's
+                // declaration says of them: its supertraits, its associated types' bounds
+                // and its other methods.
                 let of = &items.traits[t as usize];
-                let own = of.generics.params.len();
-                g.tie(&(0..own.min(g.n)).collect::<Vec<_>>());
-                for s in &of.supertraits {
-                    g.trait_bound(&Ty::Param(0, "Self".into()), s, &[], 0);
+                let own = of.generics.params.len().min(g.n);
+                let args: Vec<Ty> = (of.generics.params.iter().enumerate())
+                    .take(own)
+                    .map(|(i, p)| Ty::Param(i as u32, p.name.as_str().into()))
+                    .collect();
+                if let Some(this) = args.first() {
+                    let tr = TraitRef {
+                        trait_: t,
+                        name: of.name.as_str().into(),
+                        args: args[1..].iter().cloned().collect(),
+                    };
+                    g.trait_bound(this, &tr, &[], 0);
                 }
                 &of.generics.preds
             }
@@ -470,21 +350,29 @@ impl<'a> Reach<'a> {
         Reach {
             items,
             n,
-            reach: (0..=n).map(|p| (0..=n).map(|q| p == q).collect()).collect(),
-            asked: vec![false; n + 1],
+            reach: (0..n + 2)
+                .map(|p| (0..n + 2).map(|q| p == q).collect())
+                .collect(),
+            read: Vec::new(),
             lent: Some(Vec::new()),
+            bounded: vec![false; n],
+            called: vec![false; n],
         }
     }
 
-    /// A bound lends a value of type `t`, or makes a type of one: a borrow as written.
-    fn lends(&mut self, t: &Ty) {
-        let plain = |to: &Ty| {
-            !self.items.is_view(to) && !to.any(&|x: &Ty| matches!(x, Ty::Dyn(..) | Ty::Infer(_)))
-        };
-        match (&mut self.lent, t) {
-            (Some(lent), Ty::Ref(_, to)) if plain(to) => lent.push((**to).clone()),
-            _ => self.lent = None,
-        }
+    /// Whether what a value of node `a` holds may come to be held by a value of node `b`.
+    pub(super) fn reaches(&self, a: usize, b: usize) -> bool {
+        self.reach[a][b]
+    }
+
+    /// The node of the borrows as written.
+    pub(super) fn written_node(&self) -> usize {
+        self.n
+    }
+
+    /// The node of the values of a type no signature shows.
+    fn hidden(&self) -> usize {
+        self.n + 1
     }
 
     /// Each of `nodes` reaches each other.
@@ -496,25 +384,61 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// Every node reaches every other: what is read when a declaration is nested too deep
+    /// to follow.
+    fn tie_all(&mut self) {
+        for row in &mut self.reach {
+            row.fill(true);
+        }
+        self.lent = None;
+    }
+
+    /// Whether a borrow of a place of type `place` may be one the bounds make a type
+    /// parameter's value of (`view.borrow.4`): the place holds a value of a type a closure
+    /// bound lends, where a borrow of the place can reach. The function cannot pass a
+    /// borrow of another type for it: it is checked with the types it declares. A place
+    /// that holds a value of a type not known here may hold one, unless that is a type
+    /// parameter with no bound but a closure's, which gives no borrow of another type.
+    pub(super) fn lends_of(&self, place: &Ty) -> bool {
+        let Some(lent) = &self.lent else {
+            return true;
+        };
+        let opaque = place.any(&|t| match t {
+            Ty::Param(i, _) => self.bounded.get(*i as usize) != Some(&false),
+            Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
+            _ => false,
+        });
+        opaque || self.items.holds_lent(place, lent)
+    }
+
     fn is_closure(&self, t: u32) -> Option<Lang> {
         [Lang::Fn, Lang::FnMut, Lang::FnOnce]
             .into_iter()
             .find(|&l| self.items.lang(l) == Some(t))
     }
 
-    /// The type parameters `t` names.
-    fn named(&self, t: &Ty) -> Vec<usize> {
+    /// The nodes `t` names: its type parameters, and the node of hidden values if it names
+    /// a `dyn Trait` that may hold a borrow, or an `impl Trait`.
+    pub(super) fn named(&self, t: &Ty) -> Vec<usize> {
         let mut out = Vec::new();
         self.collect(t, &mut out);
+        out.sort_unstable();
+        out.dedup();
         out
     }
 
     fn collect(&self, t: &Ty, out: &mut Vec<usize>) {
-        if let Ty::Param(i, _) = t {
-            if (*i as usize) < self.n {
-                out.push(*i as usize);
+        match t {
+            Ty::Param(i, _) => {
+                if (*i as usize) < self.n {
+                    out.push(*i as usize);
+                }
+                return;
             }
-            return;
+            Ty::Dyn(..) if self.items.may_be_view(t) => out.push(self.hidden()),
+            // An `impl Trait` hides what it is made of: any type parameter's value too.
+            Ty::Opaque(_) => out.extend((0..self.n).chain([self.hidden()])),
+            _ => {}
         }
         // The types directly inside this one are those `map` gives.
         let _ = t.map(&mut |x| {
@@ -541,7 +465,9 @@ impl<'a> Reach<'a> {
         // other; the closure reaches them.
         let of = self.named(&p.ty);
         for &f in &of {
-            self.asked[f] = true;
+            if let Some(c) = self.called.get_mut(f) {
+                *c = true;
+            }
         }
         let args: Vec<&Ty> = match p.trait_ref.args.first() {
             Some(Ty::Tuple(ts)) => ts.iter().collect(),
@@ -560,9 +486,15 @@ impl<'a> Reach<'a> {
                 result.extend(self.named(t));
             }
         }
+        // The closure is written for the types it is given, as no code here is: it can
+        // change a place through a value of one.
+        for &g in &given {
+            if let Some(c) = self.called.get_mut(g) {
+                *c = true;
+            }
+        }
         self.tie(&given);
         for &g in &given {
-            self.asked[g] = true;
             for &f in &of {
                 self.reach[f][g] = true;
                 if !shared {
@@ -577,71 +509,165 @@ impl<'a> Reach<'a> {
         }
         // What the closure is lent may be in its result: what the function was lent.
         // A scope's handle is not: it is lent for the call alone (`task.scope.2`).
+        let w = self.written_node();
         for a in args {
             if self.written(a) && !self.items.scope_handle(a) {
-                self.lends(a);
+                let plain = match a {
+                    Ty::Ref(_, to) => {
+                        !self.written(to)
+                            && !to.any(&|x: &Ty| matches!(x, Ty::Dyn(..) | Ty::Infer(_)))
+                    }
+                    _ => false,
+                };
+                match (&mut self.lent, a) {
+                    (Some(lent), Ty::Ref(_, to)) if plain => lent.push((**to).clone()),
+                    _ => self.lent = None,
+                }
                 for &o in &result {
-                    self.reach[self.n][o] = true;
+                    self.reach[w][o] = true;
+                }
+                // A place it is lent that holds borrows as written keeps what the closure
+                // captured; and the closure, unless the call has only shared access to
+                // it, what the place holds.
+                let seen = self.items.seen_as(a);
+                if seen.keeps_passed || seen.keeps_held {
+                    for &f in &of {
+                        self.reach[f][w] = true;
+                    }
+                }
+                if !shared && seen.held {
+                    for &f in &of {
+                        self.reach[w][f] = true;
+                    }
                 }
             }
         }
     }
 
-    /// A bound that is no closure's, or a `dyn` type: its impl knows every type it names.
+    /// A bound that is no closure's, or a `dyn` type: its impl knows every type it names,
+    /// so each reaches each other; and the borrows as written do too, where the trait's
+    /// declaration lets a method put one in a value of those types, or take one out
+    /// ([`Reach::trait_writes`]).
     fn trait_bound(&mut self, of: &Ty, trait_ref: &TraitRef, assoc: &[&Ty], depth: u32) {
         let mut named = self.named(of);
         let mut written = false;
         for t in trait_ref.args.iter().chain(assoc.iter().copied()) {
             named.extend(self.named(t));
-            if self.written(t) {
-                written = true;
-                self.lends(t);
-            }
+            written |= self.written(t);
         }
-        // A method whose result holds what a parameter declared a borrow lends, by its
-        // `from` (`item.fn.ret-borrow.2`), makes a value of the types its result names of
-        // a borrow as written.
-        let own = 1 + trait_ref.args.len();
-        for &m in &self.items.traits[trait_ref.trait_ as usize].methods {
-            let sig = &self.items.fns[m as usize];
-            if !sig.ret_lends {
-                continue;
-            }
-            let from: Vec<&Ty> = (sig.ret_from.iter())
-                .filter_map(|&i| sig.params.get(i as usize).map(|p| &p.ty))
-                .filter(|t| self.written(t))
-                .collect();
-            let made = made_of(&sig.ret, own);
-            if from.is_empty() || !made {
-                continue;
-            }
-            written = true;
-            for t in from {
-                if t.any(&|x: &Ty| matches!(x, Ty::Param(..))) {
-                    self.lent = None;
-                } else {
-                    self.lends(t);
+        let (writes, hides) = self.trait_writes(trait_ref.trait_);
+        if written || writes {
+            named.push(self.written_node());
+            self.lent = None;
+        }
+        // A trait with a method may give a borrow of another type out of a borrow of the
+        // value.
+        let decl = &self.items.traits[trait_ref.trait_ as usize];
+        if !decl.methods.is_empty() {
+            for &q in &named {
+                if let Some(b) = self.bounded.get_mut(q) {
+                    *b = true;
                 }
             }
         }
-        if written {
-            named.push(self.n);
+        if hides {
+            named.push(self.hidden());
         }
+        named.sort_unstable();
+        named.dedup();
         self.tie(&named);
-        for &q in &named {
-            self.asked[q] = true;
-        }
-        if depth > 8 {
+        let key = (trait_ref.trait_, named.clone());
+        if self.read.contains(&key) {
             return;
         }
-        // Its supertraits, with the bound's types for the trait's parameters.
+        self.read.push(key);
+        if depth > 16 {
+            self.tie_all();
+            return;
+        }
         let mut args = vec![of.clone()];
         args.extend(trait_ref.args.iter().cloned());
-        let supers = &self.items.traits[trait_ref.trait_ as usize].supertraits;
-        for s in supers {
+        let decl = &self.items.traits[trait_ref.trait_ as usize];
+        // Its supertraits, with the bound's types for the trait's parameters.
+        for s in &decl.supertraits {
             let s = s.subst(&args);
             self.trait_bound(of, &s, &[], depth + 1);
         }
+        // The bounds of its associated types: its impl's types meet them, and the function
+        // may use them (`item.trait.assoc.bound.1`).
+        for p in decl.assoc_bounds.iter().flatten() {
+            let ty = p.ty.subst(&args);
+            let tr = p.trait_ref.subst(&args);
+            let fixed: Vec<Ty> = p.assoc.iter().map(|(_, t)| t.subst(&args)).collect();
+            if self.is_closure(tr.trait_).is_some() {
+                let pred = Pred {
+                    ty,
+                    trait_ref: tr,
+                    assoc: (p.assoc.iter().zip(fixed))
+                        .map(|((i, _), t)| (*i, t))
+                        .collect(),
+                    ..p.clone()
+                };
+                self.bound(&pred, false);
+            } else {
+                self.trait_bound(&ty, &tr, &fixed.iter().collect::<Vec<_>>(), depth + 1);
+            }
+        }
+        // The bounds the trait declares on its own parameters.
+        for p in &decl.generics.preds {
+            let ty = p.ty.subst(&args);
+            let tr = p.trait_ref.subst(&args);
+            let fixed: Vec<Ty> = p.assoc.iter().map(|(_, t)| t.subst(&args)).collect();
+            if self.is_closure(tr.trait_).is_none() {
+                self.trait_bound(&ty, &tr, &fixed.iter().collect::<Vec<_>>(), depth + 1);
+            }
+        }
+    }
+
+    /// What the declaration of trait `t` lets its methods do with the values of the types
+    /// the trait names (`view.borrow.5`). First, put a borrow as written in one, or take one
+    /// out: a method takes a value or a place that holds borrows as written (not a borrow
+    /// that is only lent, `&Node`); gives a place that holds them; or has a `from` clause
+    /// that makes its result, which is no borrow, of one (`item.fn.ret-borrow.2`). Second,
+    /// the same of a hidden value: a method takes or gives a `dyn` value that may hold a
+    /// borrow, or gives an `impl Trait`.
+    fn trait_writes(&self, t: u32) -> (bool, bool) {
+        self.trait_writes_in(t, &mut vec![t])
+    }
+
+    fn trait_writes_in(&self, t: u32, seen: &mut Vec<u32>) -> (bool, bool) {
+        let lent_only = |p: &Ty| match p {
+            Ty::Ref(_, to) => !self.written(to),
+            other => !self.written(other),
+        };
+        let (mut writes, mut hides) = (false, false);
+        for &m in &self.items.traits[t as usize].methods {
+            let sig = &self.items.fns[m as usize];
+            let opaque = matches!(sig.ret, Ty::Opaque(_));
+            writes |= sig.ret_lends
+                || opaque
+                || self.items.may_take_borrow(&sig.ret)
+                || sig.params.iter().any(|p| !lent_only(&p.ty));
+            hides |= opaque
+                || self.items.owns_dyn(&sig.ret)
+                || sig.params.iter().any(|p| self.items.owns_dyn(&p.ty));
+            // A `dyn` value it is lent, or gives a borrow of: what that trait's declaration
+            // lets its methods do.
+            let mut lent = Vec::new();
+            for ty in sig.params.iter().map(|p| &p.ty).chain([&sig.ret]) {
+                dyns_in(ty, &mut lent);
+            }
+            for (d, names) in lent {
+                if seen.contains(&d) {
+                    continue;
+                }
+                seen.push(d);
+                let (w, h) = self.trait_writes_in(d, seen);
+                writes |= w;
+                hides |= h || names;
+            }
+        }
+        (writes, hides)
     }
 
     /// The `dyn` types and function pointers `t` names: each is a bound on what it names.
@@ -649,18 +675,15 @@ impl<'a> Reach<'a> {
         match t {
             Ty::Dyn(tr, assoc) => {
                 let assoc: Vec<&Ty> = assoc.iter().map(|(_, t)| t).collect();
-                self.trait_bound(&Ty::Unit, tr, &assoc, 0);
+                self.trait_bound(t, tr, &assoc, 0);
             }
             Ty::FnPtr(..) => {
                 let mut named = self.named(t);
                 if self.written(t) {
-                    named.push(self.n);
+                    named.push(self.written_node());
                     self.lent = None;
                 }
                 self.tie(&named);
-                for &q in &named {
-                    self.asked[q] = true;
-                }
             }
             _ => {}
         }
@@ -672,7 +695,7 @@ impl<'a> Reach<'a> {
 
     /// Reaching composes.
     fn close(&mut self) {
-        let n = self.n + 1;
+        let n = self.reach.len();
         for k in 0..n {
             for a in 0..n {
                 for b in 0..n {
@@ -685,16 +708,63 @@ impl<'a> Reach<'a> {
     }
 
     /// What of an argument declared `from` a value of a type naming `into` may hold: what it
-    /// holds, where a type parameter it names reaches one of `into`; the borrow passed too,
-    /// where it is lent and the written borrows reach one.
+    /// holds, where a node it names reaches one of `into`; the borrow passed too, where it
+    /// is lent and the written borrows reach one.
     fn flow(&self, from: &Ty, into: &[usize]) -> Flow {
         let reaches = |a: usize| into.iter().any(|&b| self.reach[a][b]);
-        if self.written(from) && reaches(self.n) {
+        // The borrow passed, where the bounds may make a value of it: a borrow that is
+        // only lent, of a type they lend.
+        let lends = match from {
+            Ty::Ref(_, to) if !self.written(to) => self.lends_of(to),
+            _ => true,
+        };
+        if self.written(from) && reaches(self.written_node()) && lends {
             Flow::Passed
         } else if self.named(from).into_iter().any(reaches) {
             Flow::Held
         } else {
             Flow::No
+        }
+    }
+
+    /// What of an argument declared `from` a value of a type naming `into` may hold where
+    /// it holds no borrow as written of it: what a value of a type parameter's type the
+    /// argument holds does, where that type reaches one of `into`.
+    fn moved(&self, from: &Ty, into: &[usize]) -> Flow {
+        let own = |q: &usize| *q < self.n;
+        let reaches = |a: usize| into.iter().filter(|q| own(q)).any(|&b| self.reach[a][b]);
+        if self.named(from).into_iter().filter(own).any(reaches) {
+            Flow::Held
+        } else {
+            Flow::No
+        }
+    }
+
+    /// Whether the function can change a place through a value of type `ty`, other than
+    /// one a holder of borrows shows: the type shows a `&mut` borrow, or may hide one in a
+    /// type not known here that a bound gives the function a method of, or lets it call.
+    /// With no bound it can only move such a value or let it go (`view.borrow.4`), and a
+    /// caller's place it has shared access to, or its own copy of a value, keeps nothing
+    /// the caller sees.
+    pub(super) fn changes(&self, ty: &Ty) -> bool {
+        ty.any(&|t| match t {
+            Ty::Ref(true, _) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
+            Ty::Param(i, _) => {
+                let i = *i as usize;
+                self.lent.is_none()
+                    || self.bounded.get(i) != Some(&false)
+                    || self.called.get(i) != Some(&false)
+            }
+            _ => false,
+        })
+    }
+
+    /// What of an argument declared `from` a new hidden value may hold: all of it.
+    fn fresh(&self, from: &Ty) -> Flow {
+        if self.written(from) {
+            Flow::Passed
+        } else {
+            Flow::Held
         }
     }
 
@@ -713,6 +783,9 @@ impl<'a> Reach<'a> {
         let seen = self.items.seen_as(into);
         if seen.keeps_passed || seen.keeps_held {
             return Flow::Passed;
+        }
+        if !self.changes(into) {
+            return Flow::No;
         }
         self.flow(from, &self.named(into))
     }

@@ -36,7 +36,7 @@ use crate::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminat
 
 mod permits;
 
-use permits::{Flow, Permits, Sink};
+use permits::{Flow, Permits, Reach};
 
 /// Every diagnostic for `program`: the front end's, then, if it found no errors, the ownership
 /// and borrow errors of each function and test.
@@ -137,6 +137,10 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Vec<Diagnostic>
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct Checked {
     diagnostics: Vec<Diagnostic>,
+    /// For a closure's body: the captures, by their place among them, that the value of an
+    /// `escape` in it, or in a closure it makes, may hold a borrow of, or of what they hold
+    /// (`view.borrow.8`). The function the `escape` returns from returns what they hold.
+    escapes: Vec<u32>,
 }
 
 /// What the callers of the closure `c` see of its parameters (`view.borrow.6`): as the bound
@@ -176,6 +180,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
     // trait's; for a closure, the bound it was written for.
     let mut once = false;
     let mut captured = Vec::new();
+    let mut escape_capture = None;
     let mut fails = Ty::Never;
     let permits = match owner.item(db) {
         Item::Fn(i) => {
@@ -194,6 +199,11 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
                     _ => None,
                 })
                 .collect();
+            escape_capture = (types.captures(expr).iter())
+                .position(
+                    |c| matches!(c, moddil_sema::Capture::Local(l, _) if hir.escape == Some(*l)),
+                )
+                .map(|k| k as u32);
             match types.expr(expr) {
                 Ty::Closure(c) => {
                     once = c.kind == moddil_sema::ClosureKind::FnOnce
@@ -228,12 +238,19 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         _ => Vec::new(),
     };
     let closure = matches!(owner.item(db), Item::Closure(..));
-    let mut cx = Checker::new(body, items, permits, closure, &contract, &owned);
+    let escapes = move |c: &moddil_sema::ClosureTy| {
+        let item = Item::closure(c.owner, c.expr);
+        checked(db, Owner::new(db, program, item)).escapes.clone()
+    };
+    let mut cx = Checker::new(body, items, permits, closure, &contract, &escapes, &owned);
     cx.destructor = destructor;
     cx.once = once;
     cx.captured = captured;
+    if let Some(k) = escape_capture {
+        cx.escape = Escaping::Capture(k);
+    }
     if let Item::Fn(i) = owner.item(db).owner() {
-        (cx.reach, cx.lent) = Permits::reach_of(items, i);
+        cx.graph = Some(Reach::of(items, i));
     }
     cx.fails = items.is_view(&fails) || items.may_be_view_but(&fails, &owned);
     cx.of_trait = matches!(owner.item(db), Item::Fn(i) if trait_method(items, i).is_some());
@@ -257,6 +274,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
     }
     cx.run();
     Checked {
+        escapes: cx.escaping.into_iter().collect(),
         diagnostics: cx.diagnostics,
     }
 }
@@ -304,6 +322,17 @@ enum Target {
     Unknown,
 }
 
+/// Where a body's `escape`s put their value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Escaping {
+    /// Nowhere: no closure of the function escapes.
+    None,
+    /// The function's slot, a local of this body.
+    Slot(Local),
+    /// The capture of this closure that is the borrow of the slot.
+    Capture(u32),
+}
+
 /// A point in the body: a block and a statement index (the terminator is at `statements.len()`).
 type Point = (usize, usize);
 
@@ -321,16 +350,11 @@ struct Checker<'a> {
     items: &'a ItemTree,
     /// What the signature the body's callers see permits (`view.borrow.3`).
     permits: Permits,
-    /// Which of the type parameters in scope reach which, by the body's own signature
-    /// ([`Permits::reach_of`]); empty where there are none.
-    reach: Vec<Vec<bool>>,
+    /// Which of the types the body's own signature names reach which (`view.borrow.4`);
+    /// `None` where there is no signature.
+    graph: Option<Reach<'a>>,
     /// What the signatures of the functions it calls permit.
-    /// The types whose borrows the body's signature lends to its type parameters' values,
-    /// where its bounds say ([`Permits::reach_of`]).
-    lent: Option<Vec<Ty>>,
     callees: std::collections::HashMap<u32, std::rc::Rc<Permits>>,
-    /// Their signatures as they are declared ([`Checker::graph_of`]).
-    declared: std::collections::HashMap<u32, std::rc::Rc<Permits>>,
     loans: Vec<Loan>,
     /// The loan created at each `Rvalue::Ref`.
     loan_at: std::collections::HashMap<Point, usize>,
@@ -347,6 +371,17 @@ struct Checker<'a> {
     /// For a closure's body: the names of the locals it captured, in the order of its
     /// captures, for messages.
     captured: Vec<Option<String>>,
+    /// Where an `escape` puts its value (`expr.escape.1`): the function's slot, or, in a
+    /// closure, the capture that is the borrow of it.
+    escape: Escaping,
+    /// For each closure made in the body: which of its captures its `escape`s' values may
+    /// hold a borrow of, or of what they hold ([`Checked::escapes`]).
+    escapes: &'a dyn Fn(&moddil_sema::ClosureTy) -> Vec<u32>,
+    /// For a closure's body: the captures its `escape`s' values may hold, so far.
+    escaping: BTreeSet<u32>,
+    /// The locals a closure that may `escape` with what they hold has a `&mut` borrow of:
+    /// what they come to hold later, the escape slot may hold too.
+    feeds: BTreeSet<Local>,
     /// For a closure's body: whether it is called once, by value, so that it may give away
     /// a `&mut` it captured (`view.borrow.7`).
     once: bool,
@@ -501,6 +536,7 @@ impl<'a> Checker<'a> {
         permits: Permits,
         closure: bool,
         contract: &'a dyn Fn(&moddil_sema::ClosureTy) -> Vec<Seen>,
+        escapes: &'a dyn Fn(&moddil_sema::ClosureTy) -> Vec<u32>,
         owned: &'a [Ty],
     ) -> Self {
         let mut loans = Vec::new();
@@ -511,7 +547,7 @@ impl<'a> Checker<'a> {
                 Target::No
             } else if items.is_view(ty) {
                 Target::View
-            } else if items.unknown_takes(ty, owned) {
+            } else if items.may_be_view_but(ty, owned) {
                 Target::Unknown
             } else {
                 Target::No
@@ -535,7 +571,7 @@ impl<'a> Checker<'a> {
                     Target::No
                 } else if items.may_take_borrow(ty) {
                     Target::View
-                } else if items.unknown_takes(ty, owned) {
+                } else if items.may_be_view_but(ty, owned) {
                     Target::Unknown
                 } else {
                     Target::No
@@ -598,10 +634,12 @@ impl<'a> Checker<'a> {
             body,
             items,
             permits,
-            reach: Vec::new(),
-            lent: None,
+            graph: None,
+            escape: body.escape.map_or(Escaping::None, Escaping::Slot),
+            escapes,
+            escaping: BTreeSet::new(),
+            feeds: BTreeSet::new(),
             callees: std::collections::HashMap::new(),
-            declared: std::collections::HashMap::new(),
             loans,
             loan_at,
             live_out,
@@ -983,52 +1021,46 @@ impl<'a> Checker<'a> {
         held
     }
 
-    /// Whether a value of type `ty` may hold loan `l`. What a parameter of a type not known
-    /// here holds is in values of that type, of the types the body's signature lets it
-    /// reach (`view.borrow.4`), and of types that hold a borrow as written, which a bound may
-    /// make of it.
+    /// Whether a value of type `ty` may hold loan `l` (`view.borrow.4`). One that holds a
+    /// borrow as written, or a `dyn` value in a place of its own, may hold any. One that
+    /// holds neither holds a borrow only in the values of the type parameters it names:
+    /// what the body's own signature lets reach one of them, since the body cannot make a
+    /// value of a type parameter, or put anything in one, but by what its bounds give it.
     fn may_carry(&self, ty: &Ty, l: usize) -> bool {
-        let Some(own) = self.unknown_of(l) else {
-            // A borrow as written is in a value of the body's type parameters only where
-            // the signature makes one of it.
-            let mut named = Vec::new();
-            params_in(ty, &mut named);
-            let Some(written) = self.reach.last() else {
-                return true;
-            };
-            if named.is_empty() || self.items.is_view(ty) {
-                return true;
-            }
-            // And then only a borrow of a type a bound lends.
-            if (named.iter()).any(|&b| written.get(b as usize) != Some(&false)) && self.lends(l) {
-                return true;
-            }
-            // An associated type may be a borrow of a value of the type it is of, as a
-            // lender's item is of the lender (`iter.lend.1`).
-            let of_unknown = |t: &Ty| t.any(&|x| matches!(x, Ty::Param(..) | Ty::Assoc(_)));
-            if ty.any(&|x| matches!(x, Ty::Assoc(_)))
-                && self.lent_ty(l).is_none_or(|t| of_unknown(&t))
-            {
-                return true;
-            }
-            let mut owned = self.owned.to_vec();
-            param_tys(ty, &mut owned);
-            return self.items.may_be_view_but(ty, &owned);
-        };
-        let inner = ty;
-        if self.reach.is_empty() || self.items.is_view(inner) {
+        let hidden = ty.any(&|t| matches!(t, Ty::Opaque(_)));
+        if self.items.is_view(ty) || self.items.owns_dyn(ty) || hidden {
             return true;
         }
-        let mut named = Vec::new();
-        params_in(inner, &mut named);
-        if named.is_empty() {
-            return self.items.may_be_view_but(inner, self.owned);
+        if !self.items.may_be_view_but(ty, self.owned) {
+            // A type that holds no borrow: only what the allocator that gave its memory
+            // lends it (`alloc.view.1`), a borrow as written.
+            return self.unknown_ty(l).is_none() && !ty.any(&|t| matches!(t, Ty::Param(..)));
         }
-        own.iter().any(|&a| {
-            named.iter().any(|&b| {
-                (self.reach.get(a as usize)).is_none_or(|r| r.get(b as usize) != Some(&false))
-            })
-        })
+        let Some(g) = &self.graph else {
+            return true;
+        };
+        let into = g.named(ty);
+        // No type parameter in it: an associated type of a type that is known, which may
+        // hold any borrow.
+        into.is_empty() || self.reaches(l, &into)
+    }
+
+    /// Whether what loan `l` stands for may come to be held by a value of one of the nodes
+    /// `into` of the body's signature: what a parameter of a type that shows no borrow
+    /// holds is a value of the type parameters its type names; any other loan is a borrow as
+    /// written.
+    fn reaches(&self, l: usize, into: &[usize]) -> bool {
+        let Some(g) = &self.graph else {
+            return true;
+        };
+        let from = match self.unknown_ty(l) {
+            Some(ty) if self.items.owns_dyn(ty) => return true,
+            Some(ty) => g.named(ty),
+            // A borrow as written: one the bounds may make a type parameter's value of.
+            None if self.lent_ty(l).is_some_and(|place| !g.lends_of(&place)) => return false,
+            None => vec![g.written_node()],
+        };
+        from.is_empty() || from.iter().any(|&a| into.iter().any(|&b| g.reaches(a, b)))
     }
 
     /// The type of the place loan `l` is a borrow of, where it is one borrow as written: one
@@ -1048,37 +1080,32 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether loan `l`, a borrow as written, may be one the bounds of the body's signature
-    /// lend to a value of a type parameter: a borrow of a place that holds a value of a
-    /// type they lend (`view.borrow.4`).
-    fn lends(&self, l: usize) -> bool {
-        match (&self.lent, self.lent_ty(l)) {
-            (Some(lent), Some(place)) => self.items.holds_lent(&place, lent),
-            _ => true,
+    /// For loan `l`, what a parameter of the body of a type that shows no borrow holds: the
+    /// parameter's declared type.
+    fn unknown_ty(&self, l: usize) -> Option<&Ty> {
+        let loan = &self.loans[l];
+        if !loan.unknown {
+            return None;
+        }
+        match (&self.body.locals[loan.place.local.index()].ty, loan.elem) {
+            (Ty::Tuple(ts), Some(k)) if self.closure => ts.get(k as usize),
+            (ty, _) => Some(ty),
         }
     }
 
     /// Whether loan `g` may be put in what loan `t` stands for. What a parameter of a type
-    /// not known here holds is a value of the body's type parameters: it comes to hold only
-    /// what the body's signature lets reach them (`view.borrow.4`), a borrow as written
-    /// only where a bound names one.
+    /// that shows no borrow holds is a value of the type parameters its type names: a call
+    /// puts there only what the body's own signature lets reach one of them
+    /// (`view.borrow.4`). A `dyn` value in a place of its own may be put anything.
     fn may_enter(&self, t: usize, g: usize) -> bool {
-        let Some(into) = self.unknown_of(t) else {
+        let (Some(graph), Some(ty)) = (&self.graph, self.unknown_ty(t)) else {
             return true;
         };
-        let Some(written) = self.reach.len().checked_sub(1) else {
+        if self.items.owns_dyn(ty) {
             return true;
-        };
-        let from = match self.unknown_of(g) {
-            Some(own) => own.iter().map(|&a| a as usize).collect(),
-            // A borrow as written: one of a type a bound lends.
-            None if !self.lends(g) => return false,
-            None => vec![written],
-        };
-        from.iter().any(|&a| {
-            into.iter()
-                .any(|&b| (self.reach.get(a)).is_none_or(|r| r.get(b as usize) != Some(&false)))
-        })
+        }
+        let into = graph.named(ty);
+        into.is_empty() || self.reaches(g, &into)
     }
 
     /// The loans a value read out of the place `p`, a part of its local, may hold: those the
@@ -1245,6 +1272,17 @@ impl<'a> Checker<'a> {
     fn target(&self, l: usize) -> Target {
         let loan = &self.loans[l];
         if loan.param.is_some() {
+            // What a parameter's value holds is changed through it only where the
+            // function can: not through a value of a type parameter no bound is on.
+            if loan.target == Target::Unknown && loan.part == Part::Held && !self.closure {
+                let held = match &self.body.locals[loan.place.local.index()].ty {
+                    Ty::Ref(_, to) => to,
+                    ty => ty,
+                };
+                if self.graph.as_ref().is_some_and(|g| !g.changes(held)) {
+                    return Target::No;
+                }
+            }
             return loan.target;
         }
         if !loan.mutable {
@@ -1253,7 +1291,7 @@ impl<'a> Checker<'a> {
         let ty = self.body.place_ty(self.items, &loan.place);
         if self.items.is_view(&ty) {
             Target::View
-        } else if self.items.unknown_takes(&ty, self.owned) {
+        } else if self.items.may_be_view_but(&ty, self.owned) {
             Target::Unknown
         } else {
             Target::No
@@ -1275,6 +1313,107 @@ impl<'a> Checker<'a> {
             }
         }
         derefs > 1
+    }
+
+    /// The escape slot may come to hold the loans of `given` that a value of its type may
+    /// hold (`view.borrow.4`): a borrow of a local only of a type it holds a borrow of. The
+    /// function returns what the slot holds, on a path of its own, where a closure's
+    /// `escape` unwinds to it: they are checked as what it returns is (`view.borrow.8`).
+    fn slot_takes(&mut self, span: TextRange, given: &BTreeSet<usize>, check: bool) {
+        let Escaping::Slot(e) = self.escape else {
+            return;
+        };
+        if !check {
+            return;
+        }
+        let slot = &self.body.locals[e.index()].ty;
+        let fits = |l: usize| {
+            let loan = &self.loans[l];
+            self.may_carry(slot, l)
+                && (loan.param.is_some() || {
+                    let of = self.body.place_ty(self.items, &loan.place);
+                    self.items.may_borrow_of(slot, &of)
+                })
+        };
+        let given: BTreeSet<usize> = given.iter().copied().filter(|&l| fits(l)).collect();
+        self.leaves(span, &given, Leaves::Result);
+    }
+
+    /// A closure's `escape` gives `leaving` to the function it returns from: the captures
+    /// they are of are those the closure escapes with.
+    fn escapes_with(&mut self, leaving: &BTreeSet<usize>) {
+        if !self.closure {
+            return;
+        }
+        let count = match &self.body.locals[1].ty {
+            Ty::Tuple(ts) => ts.len() as u32,
+            _ => 0,
+        };
+        for &l in leaving {
+            let loan = &self.loans[l];
+            match (loan.param, loan.elem) {
+                (Some(0), Some(k)) => {
+                    self.escaping.insert(k);
+                }
+                (Some(0), None) => self.escaping.extend(0..count),
+                _ => {}
+            }
+        }
+    }
+
+    /// A closure `c` is made of `ops`, what it captures. Its `escape`s give the function
+    /// they return from a value that may hold what some of its captures do
+    /// ([`Checked::escapes`]): the function's escape slot, which it returns, comes to hold
+    /// that, and what a local the closure can change comes to hold later (`view.borrow.8`).
+    /// In a closure, they are what an `escape` of its own gives.
+    fn escaping_closure(
+        &mut self,
+        span: TextRange,
+        c: &moddil_sema::ClosureTy,
+        ops: &[Operand],
+        h: &mut Holders,
+        check: bool,
+    ) {
+        if self.escape == Escaping::None {
+            return;
+        }
+        let mut given = BTreeSet::new();
+        for k in (self.escapes)(c) {
+            if let Some(o) = ops.get(k as usize) {
+                given.extend(self.flows(o, h));
+            }
+        }
+        if given.is_empty() {
+            return;
+        }
+        if self.closure {
+            self.escapes_with(&given);
+            if check {
+                self.leaves(span, &given, Leaves::Escape);
+            }
+            return;
+        }
+        for &l in &given {
+            let loan = &self.loans[l];
+            if loan.param.is_none() && loan.mutable && !loan.place.is_indirect() {
+                self.feeds.insert(loan.place.local);
+            }
+        }
+        self.slot_takes(span, &given, check);
+    }
+
+    /// Whether the capture the place `p` is in, a part of what a closure captured, runs
+    /// code when it is dropped.
+    fn capture_drops(&self, p: &Place) -> bool {
+        let captures = &self.body.locals[p.local.index()].ty;
+        let ty = match (captures, p.projection.first()) {
+            (Ty::Tuple(ts), Some(Projection::Field(k))) => ts.get(*k as usize),
+            _ => None,
+        };
+        match ty {
+            Some(ty) => moddil_sema::Solver::new(self.items, &[]).needs_drop(ty),
+            None => true,
+        }
     }
 
     /// Whether the place `p` is reached through a borrow or a raw pointer: through a
@@ -1439,7 +1578,11 @@ impl<'a> Checker<'a> {
             }
             let loan = &self.loans[t];
             let Some(param) = loan.param else {
-                h[loan.place.local.index()].extend(given);
+                let local = loan.place.local;
+                if self.feeds.contains(&local) {
+                    self.slot_takes(span, &given, check);
+                }
+                h[local.index()].extend(given);
                 continue;
             };
             if check {
@@ -1542,6 +1685,10 @@ impl<'a> Checker<'a> {
         h: &mut Holders,
         m: &mut Moved,
     ) {
+        // What a local an escaping closure changes comes to hold, the escape slot may.
+        if self.feeds.contains(&dest.local) {
+            self.slot_takes(span, &flowing, check);
+        }
         // A value written through a borrow goes where the borrow points: each place it may
         // point to comes to hold what the value holds (`view.borrow.1`).
         if dest.is_indirect() && !flowing.is_empty() {
@@ -1635,7 +1782,10 @@ impl<'a> Checker<'a> {
                         self.operand(at, span, b2, h, m, check);
                     }
                     // A tuple, struct or view holds the loans of what it is built from.
-                    Rvalue::Aggregate(_, ops) => {
+                    Rvalue::Aggregate(kind, ops) => {
+                        if let crate::AggregateKind::Closure(Ty::Closure(c)) = kind {
+                            self.escaping_closure(span, c, ops, h, check);
+                        }
                         for o in ops {
                             flowing.extend(self.flows(o, h));
                             self.operand(at, span, o, h, m, check);
@@ -1840,9 +1990,14 @@ impl<'a> Checker<'a> {
                         }
                         // What a shared borrow the value holds points to is not dropped with
                         // it; nor what a `&mut` a closure called once captured does, which
-                        // it may give away (`view.borrow.7`). A reborrow through a `&mut`
+                        // it may give away (`view.borrow.7`), unless what holds the `&mut`
+                        // has a destructor, which runs when the closure ends and could
+                        // change what the borrow points to. A reborrow through a `&mut`
                         // another value holds lasts no longer than the value.
-                        let captures = self.closure && self.once && place.local == Local(1);
+                        let captures = self.closure
+                            && self.once
+                            && place.local == Local(1)
+                            && !self.capture_drops(&loan.place);
                         if self.through_borrow(&loan.place, !captures) {
                             continue;
                         }
@@ -1924,11 +2079,8 @@ impl<'a> Checker<'a> {
                 // A place that holds borrows, changed through a `&mut` borrow the call is
                 // given, in an argument or in what one holds, keeps what the signature
                 // permits of each argument (`view.borrow.3`): `v.push(&x)`.
-                let graph = self.graph_of(callee);
                 let route = Route {
                     permits: &permits,
-                    graph: graph.as_ref().map(|(g, targs)| (&**g, targs.as_slice())),
-                    args,
                     merged,
                 };
                 for into in 0..count {
@@ -1949,65 +2101,15 @@ impl<'a> Checker<'a> {
                             permits.keeps(from, into)
                         };
                         let same = (from == into) as usize;
-                        given[same].extend(self.carried(
-                            &route,
-                            from,
-                            flow,
-                            Sink::Into(into),
-                            None,
-                            f,
-                            h,
-                        ));
+                        given[same].extend(self.carried(&route, from, flow, f, h));
                     }
-                    // What a parameter of a type not known here holds is a value of the
-                    // body's type parameters: the function called changes it only as a
-                    // value of its own type parameters that are given those
-                    // (`view.borrow.4`).
-                    let mut through = BTreeSet::new();
-                    // What the function only moves, it puts nothing in.
-                    let moved = match route.graph {
-                        Some((g, _)) if g.only_moves(into) => {
-                            self.permitted(Flow::Held, g.by_ref(into), &before[into], h)
-                        }
-                        _ => BTreeSet::new(),
-                    };
-                    for &t in &before[into] {
-                        if moved.contains(&t) {
-                            continue;
-                        }
-                        let (Some((graph, _)), Some(nodes)) =
-                            (route.graph, self.held_as(t, &route))
-                        else {
-                            through.insert(t);
-                            continue;
-                        };
-                        // A function that asks nothing of the type only moves its values.
-                        if !graph.asks(&nodes) {
-                            continue;
-                        }
-                        let mut given = [BTreeSet::new(), BTreeSet::new()];
-                        for (from, f) in before.iter().enumerate() {
-                            let flow = if from == into {
-                                permits.keeps(into, into)
-                            } else {
-                                (graph.params_keep(from, &nodes).unwrap_or(Flow::No))
-                                    .min(permits.keeps(from, into).max(Flow::Held))
-                            };
-                            let sink = Sink::Into(into);
-                            let same = (from == into) as usize;
-                            given[same].extend(self.carried(
-                                &route,
-                                from,
-                                flow,
-                                sink,
-                                Some(&nodes),
-                                f,
-                                h,
-                            ));
-                        }
-                        let one = BTreeSet::from([t]);
-                        self.lend(span, &one, &given[0], (false, false), h, check);
-                        self.lend(span, &one, &given[1], (false, true), h, check);
+                    // The places the call may change through the argument: where its
+                    // signature shows it changes only what the borrow points to, not those
+                    // that holds borrows of.
+                    let mut through = before[into].clone();
+                    if !merged && permits.outer(into) {
+                        let inner = self.permitted(Flow::Held, true, &through, h);
+                        through.retain(|l| !inner.contains(l));
                     }
                     // A task may borrow the scope it is in: a sibling it joins.
                     if self.is_spawn(callee.func()) {
@@ -2042,11 +2144,11 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     for (i, f) in after.iter().enumerate() {
-                        let (flow, sink) = match k {
-                            0 => (permits.result(i), Sink::Result),
-                            _ => (permits.error(i), Sink::Error),
+                        let flow = match k {
+                            0 => permits.result(i),
+                            _ => permits.error(i),
                         };
-                        for li in self.carried(&route, i, flow, sink, None, f, h) {
+                        for li in self.carried(&route, i, flow, f, h) {
                             if self.may_hold(&ty, li)
                                 && self.may_carry(&ty, li)
                                 && !(joins && self.of_scope(li))
@@ -2117,8 +2219,9 @@ impl<'a> Checker<'a> {
             // it: a write the escape makes, not the closure (`expr.escape.1`). It holds only
             // what the closure captured (`view.borrow.8`).
             Terminator::Escape { value, .. } => {
+                let leaving = self.flows(value, h);
+                self.escapes_with(&leaving);
                 if check {
-                    let leaving = self.flows(value, h);
                     self.leaves(span, &leaving, Leaves::Escape);
                 }
                 self.operand(at, span, value, h, m, check);
@@ -2175,119 +2278,19 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The loans of argument `from` of a call that its signature permits to reach `sink`, by
-    /// `flow` ([`Checker::permitted`]): of those, what a parameter of a type not known here
-    /// holds goes only where the argument's type here can hold it, and the function called
-    /// can carry a value of that type (`view.borrow.4`). `nodes` are the sink's type
-    /// parameters, where they are known better than by the declared type.
-    #[allow(clippy::too_many_arguments)]
+    /// The loans of argument `from` of a call that its signature permits to be somewhere, by
+    /// `flow` ([`Checker::permitted`]), where the argument's type here can hold a borrow.
     fn carried(
         &self,
         route: &Route<'_>,
         from: usize,
         flow: Flow,
-        sink: Sink,
-        nodes: Option<&[usize]>,
         f: &BTreeSet<usize>,
         h: &Holders,
     ) -> BTreeSet<usize> {
         let permits = route.permits;
         let by_ref = permits.by_ref(from) && (from == 0 || !route.merged);
-        let mut out = self.permitted(flow, by_ref, f, h);
-        let at = if route.merged { from.min(1) } else { from };
-        let ty = match route.args.get(at) {
-            Some(Operand::Copy(p) | Operand::Move(p)) => self.body.place_ty(self.items, p),
-            _ => return out,
-        };
-        // What the argument holds is in what it points to, where it is passed by borrow.
-        let ty = match (&ty, by_ref && flow == Flow::Held) {
-            (Ty::Ref(_, to), true) => (**to).clone(),
-            _ => ty,
-        };
-        out.retain(|&g| {
-            if !self.may_carry(&ty, g) {
-                return false;
-            }
-            let (Some(own), Some((graph, targs))) = (self.unknown_of(g), route.graph) else {
-                return true;
-            };
-            let of: Vec<usize> = (targs.iter().enumerate())
-                .filter(|(_, a)| {
-                    let mut named = Vec::new();
-                    params_in(a, &mut named);
-                    named.iter().any(|p| own.contains(p))
-                })
-                .map(|(q, _)| q)
-                .collect();
-            graph.carries(&of, self.items.is_view(&ty), from, sink, nodes)
-        });
-        out
-    }
-
-    /// For loan `l`, what a parameter of the body of a type not known here holds: the type
-    /// parameters that type names.
-    fn unknown_of(&self, l: usize) -> Option<Vec<u32>> {
-        let loan = &self.loans[l];
-        if !loan.unknown {
-            return None;
-        }
-        let of = match (&self.body.locals[loan.place.local.index()].ty, loan.elem) {
-            (Ty::Tuple(ts), Some(k)) if self.closure => ts.get(k as usize)?,
-            (ty, _) => ty,
-        };
-        let mut own = Vec::new();
-        params_in(of, &mut own);
-        (!own.is_empty()).then_some(own)
-    }
-
-    /// For loan `t`, what a parameter of the body of a type not known here holds, which can
-    /// be changed through it: the type parameters of the function called that are given, in
-    /// this call, a type naming one the parameter's type does. `None` for another loan.
-    fn held_as(&self, t: usize, route: &Route<'_>) -> Option<Vec<usize>> {
-        let (_, targs) = route.graph?;
-        if self.loans[t].target != Target::Unknown {
-            return None;
-        }
-        let own = self.unknown_of(t)?;
-        let nodes = (targs.iter().enumerate())
-            .filter(|(_, a)| {
-                let mut named = Vec::new();
-                params_in(a, &mut named);
-                named.iter().any(|p| own.contains(p))
-            })
-            .map(|(q, _)| q)
-            .collect();
-        Some(nodes)
-    }
-
-    /// The signature of the function a call of `callee` runs, as it is declared, with its
-    /// type arguments: the impl's method, where the call names a trait's and the impl is
-    /// known. What it can do with values of its type parameters is bounded by its own
-    /// bounds (`view.borrow.4`). `None` for a closure's call.
-    fn graph_of(
-        &mut self,
-        callee: &moddil_sema::Callee,
-    ) -> Option<(std::rc::Rc<Permits>, Vec<Ty>)> {
-        if self.calls_closure(callee) {
-            return None;
-        }
-        let declared = callee.func();
-        let resolved = match (self.items.trait_of(declared), callee.args().first()) {
-            (Some(_), Some(this)) if matches!(callee, moddil_sema::Callee::Trait { .. }) => {
-                self.items.impl_call(declared, this, callee.args())
-            }
-            _ => None,
-        };
-        let (func, targs) = resolved.unwrap_or_else(|| (declared, callee.args().to_vec()));
-        let graph = match self.declared.get(&func) {
-            Some(g) => g.clone(),
-            None => {
-                let g = std::rc::Rc::new(Permits::of_decl(self.items, func));
-                self.declared.insert(func, g.clone());
-                g
-            }
-        };
-        Some((graph, targs))
+        self.permitted(flow, by_ref, f, h)
     }
 
     /// Whether `callee` is a closure trait's method.
@@ -2650,40 +2653,8 @@ impl<'a> Checker<'a> {
 struct Route<'a> {
     /// What the signature called permits.
     permits: &'a Permits,
-    /// The signature of the function the call runs, as it is declared, and its type
-    /// arguments ([`Checker::graph_of`]).
-    graph: Option<(&'a Permits, &'a [Ty])>,
-    /// The arguments: a closure's as its signature has them, or, with `merged`, as the one
-    /// tuple the call passes.
-    args: &'a [Operand],
+    /// That the arguments after the first are passed as one tuple: a closure's.
     merged: bool,
-}
-
-/// The type parameters `t` names.
-fn params_in(t: &Ty, out: &mut Vec<u32>) {
-    if let Ty::Param(i, _) = t {
-        out.push(*i);
-        return;
-    }
-    let _ = t.map(&mut |x| {
-        params_in(x, out);
-        x.clone()
-    });
-}
-
-/// The type parameters `t` names, and the associated types of them, as types.
-fn param_tys(t: &Ty, out: &mut Vec<Ty>) {
-    if let Ty::Param(..) = t {
-        out.push(t.clone());
-        return;
-    }
-    if let Ty::Assoc(_) = t {
-        out.push(t.clone());
-    }
-    let _ = t.map(&mut |x| {
-        param_tys(x, out);
-        x.clone()
-    });
 }
 
 /// How a value leaves a body.

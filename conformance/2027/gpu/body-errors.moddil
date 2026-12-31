@@ -82,13 +82,13 @@ fn formats(p: &int, out: &mut Tile) {  //~ E0221
     out.x = s.len();
 }
 
-struct Owned {
+struct Named {
     name: String,
 }
 
 // Nor reads a `String` of its parameters.
 #[kernel]
-fn reads_a_string(p: &Owned, out: &mut Tile) {  //~ E0221
+fn reads_a_string(p: &Named, out: &mut Tile) {  //~ E0221
     out.x = p.name.len();
 }
 
@@ -98,7 +98,7 @@ fn trims(p: &Name, out: &mut Tile) {
     out.x = p.name.trim().len();  //~ E0221
 }
 
-trait Shade {
+trait Shade: Owned {
     fn shade(&self) -> int;
 }
 

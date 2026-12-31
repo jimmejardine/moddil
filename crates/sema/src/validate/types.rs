@@ -237,6 +237,36 @@ pub(crate) fn odd_width_fields(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     found
 }
 
+/// A field of a struct or an enum that is no view, of a type that holds a `dyn Trait` value
+/// which may hold a borrow (`view.borrow.4`): borrows live only in parameters, locals and
+/// views, and nothing in such a struct's type would show the borrow (E0309). A trait with
+/// `Owned` as a supertrait has only impls that hold none.
+pub(crate) fn hidden_fields(tree: &ItemTree, from: &Counts) -> Vec<Found> {
+    let mut found = Vec::new();
+    for a in &tree.adts[from.adts..] {
+        if a.is_view {
+            continue;
+        }
+        for f in a.variants.iter().flat_map(|v| &v.fields) {
+            if tree.holds_dyn(&f.ty) {
+                found.push((
+                    a.src,
+                    None,
+                    Diagnostic::error(
+                        Code::E0309,
+                        f.range,
+                        "a field cannot hold a `dyn` value that may hold a borrow: borrows \
+                         live only in parameters, locals and views (`view Name { … }`). A \
+                         trait with `Owned` as a supertrait (`trait Name: Owned`) has no \
+                         impl that holds one",
+                    ),
+                ));
+            }
+        }
+    }
+    found
+}
+
 /// A `#[repr(packed)]` struct (`num.packed.1`): not generic, its fields integers, `bool`s and
 /// packed structs, of at most 128 bits together (E0231).
 pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {

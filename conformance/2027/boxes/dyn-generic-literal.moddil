@@ -2,7 +2,7 @@
 
 // A conversion to a `Box<dyn Trait<T>>` in a struct literal of a generic function, whose type
 // arguments are inferred: the vtable is the instance's.
-trait Wipe<T> {
+trait Wipe<T>: Owned {
     fn wipe(&self, x: &T) -> int;
 }
 
