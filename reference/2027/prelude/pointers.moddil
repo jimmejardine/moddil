@@ -139,7 +139,7 @@ impl<T> ToRc for T {
 }
 
 // What a new allocation holds: `x`, with one owner, the running task's.
-fn rc_box<T>(x: T) -> RcBox<T> {
+pub(mod) fn rc_box<T>(x: T) -> RcBox<T> {
     // Made where no task runs: no task's, its counts merged from the start.
     let t = __task_id();
     if t < 0 { RcBox { owner: -1, count: 0, shared: 4 + RC_MERGED, weak: 1, alive: true, value: x } } else { RcBox { owner: t, count: 1, shared: 0, weak: 1, alive: true, value: x } }
@@ -243,7 +243,7 @@ pub(mod) fn rc_drop_value<T>(p: *mut RcBox<T>) {
 
 // The last owner has gone: drops the value, and lets go of the owners' weak count, unless the
 // allocation is queued to its owner (`queued`), which then does.
-fn rc_dispose_unless<T>(p: *mut RcBox<T>, queued: bool) {
+pub(mod) fn rc_dispose_unless<T>(p: *mut RcBox<T>, queued: bool) {
     rc_drop_value(p);
     if !queued {
         rc_release(p);
@@ -251,7 +251,7 @@ fn rc_dispose_unless<T>(p: *mut RcBox<T>, queued: bool) {
 }
 
 // The last owner has gone: drops the value, and lets go of the owners' weak count.
-fn rc_dispose<T>(p: *mut RcBox<T>) {
+pub(mod) fn rc_dispose<T>(p: *mut RcBox<T>) {
     rc_dispose_unless(p, false);
 }
 

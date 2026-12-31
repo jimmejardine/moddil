@@ -335,9 +335,17 @@ impl String {
         }
     }
 
-    // Adds byte `b` at the end; when the inline room is full the bytes move to the heap, and a
-    // full heap buffer doubles.
-    fn push_byte(&mut self, b: u8) {
+    // Adds byte `b`, an ASCII character, at the end.
+    fn push_byte(&mut self, b: u8)
+        requires b < 128
+    {
+        self.push_utf8_byte(b);
+    }
+
+    // Adds byte `b` at the end, one of a character's in turn: the prelude's own, as it does
+    // not check that the text stays UTF-8. When the inline room is full the bytes move to the
+    // heap, and a full heap buffer doubles.
+    pub(mod) fn push_utf8_byte(&mut self, b: u8) {
         match &mut self.repr {
             StringRepr::Inline(bytes, n) => {
                 let k: int = *n;
@@ -401,7 +409,7 @@ impl String {
     }
 
     // Adds byte `b` at the end in the room it has, asking for none: after `try_reserve`.
-    fn push_byte_within(&mut self, b: u8) {
+    pub(mod) fn push_byte_within(&mut self, b: u8) {
         match &mut self.repr {
             StringRepr::Inline(bytes, n) => {
                 let k: int = *n;
@@ -456,7 +464,7 @@ impl String {
     fn push_str(&mut self, s: &str) {
         let mut i = 0;
         while i < s.len() {
-            self.push_byte(s.byte_at(i));
+            self.push_utf8_byte(s.byte_at(i));
             i += 1;
         }
     }
@@ -515,7 +523,7 @@ impl String {
         let n = c.len_utf8();
         let mut i = 0;
         while i < n {
-            self.push_byte(utf8_byte(c, i));
+            self.push_utf8_byte(utf8_byte(c, i));
             i += 1;
         }
     }
@@ -536,8 +544,10 @@ impl String {
         c
     }
 
-    // Keeps its first `len` bytes.
-    fn cut(&mut self, len: int) {
+    // Keeps its first `len` bytes, which end at a character boundary.
+    fn cut(&mut self, len: int)
+        requires 0 <= len && len <= self.len() && self.as_str().is_boundary(len)
+    {
         match &mut self.repr {
             StringRepr::Inline(_, n) => {
                 *n = len.truncate::<u8>();

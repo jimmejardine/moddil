@@ -679,6 +679,23 @@ impl Checker<'_> {
                 ),
             );
         }
+        // What says whose a block of memory is, is trusted by every free (`alloc.claim.1`).
+        let sig = &self.items.fns[func as usize];
+        if sig.src == crate::Src::Prelude
+            && matches!(sig.container, Container::Free)
+            && matches!(sig.name.as_str(), "claim_memory" | "release_memory")
+            && !self.body.in_unsafe.contains(&e)
+        {
+            let name = sig.name.clone();
+            self.report(
+                Code::E0218,
+                range,
+                format!(
+                    "`{name}` is called only in an `unsafe(\"why\") {{ … }}` block: nothing \
+                     checks that the memory is the allocator's"
+                ),
+            );
+        }
         let (params, ret) = self.instantiate_sig(func, target.args(), range);
         self.needs_of_call(e, func, target.args(), range);
         let targs = target.args().to_vec();

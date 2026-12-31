@@ -102,7 +102,8 @@ with it, first to last.
 `Vec::with_capacity(n)` are empty, and `push`, `pop`, `insert`, `remove`, `swap`, `truncate`,
 `clear`, `len`, `is_empty`, `capacity`, `reserve`, `get`, `get_mut`, `first`, `last`, `as_slice`,
 `as_mut_slice`, `iter` and (for `T: PartialEq`) `contains` are its methods. Pushing into a full
-`Vec` gives it more room, at least twice as much. For `T: Copy`, `Vec::from_slice(items)` is a
+`Vec` gives it more room, at least twice as much. `truncate(len)` requires a `len` of 0 or
+more, and a capacity whose bytes cannot be counted is one no allocator has room for. For `T: Copy`, `Vec::from_slice(items)` is a
 vector of copies of a slice's elements, `Vec::filled(x, n)` one of `n` copies of `x` (empty for
 an `n` below 1), and `v.extend_from_slice(items)` adds copies of a slice's elements at the end,
 making room for them: each copies its elements as one operation, on every implementation.

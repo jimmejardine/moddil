@@ -16,6 +16,12 @@ use crate::value::{Pointer, Value};
 
 /// The bytes an installed allocator is asked for, for storage of `size` bytes: one at least
 /// (`alloc.make.2`), as the prelude's `__asked` has it for compiled code.
+/// The bytes of `n` elements of `stride` bytes each: no more than can be counted, which no
+/// allocator has.
+fn bytes_of(n: usize, stride: i64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX).saturating_mul(stride)
+}
+
 fn asked(size: i64) -> i64 {
     size.max(1)
 }
@@ -298,7 +304,7 @@ impl Machine<'_> {
                 let Value::Buf(cap, _) = result else {
                     return false;
                 };
-                let size = asked(cap.n as i64 * stride);
+                let size = asked(bytes_of(cap.n, stride));
                 self.stack.store(dest, result.clone());
                 let args = vec![owner.clone(), Value::Int(size), Value::Int(align)];
                 let ret = Ret::Buf(dest.clone(), target, Box::new(owner), size, align);
@@ -320,7 +326,7 @@ impl Machine<'_> {
                     return false;
                 };
                 let owner = r[0].clone();
-                let size = asked(cap.n as i64 * stride);
+                let size = asked(bytes_of(cap.n, stride));
                 self.stack.store(dest, result.clone());
                 let ret = Ret::Buf(at.clone(), target, Box::new(owner), size, align);
                 self.call_prelude(Helper::ReallocBy, vec![*rec, Value::Int(size)], ret);
@@ -338,7 +344,7 @@ impl Machine<'_> {
                 let n = usize::try_from(values[1].as_int())
                     .unwrap_or(0)
                     .max(xs.len());
-                let size = asked(n as i64 * stride);
+                let size = asked(bytes_of(n, stride));
                 let owner = if cap.unmade {
                     self.alloc_top(self.stack.current())
                 } else {

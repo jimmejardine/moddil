@@ -87,7 +87,8 @@ are theirs alone, so a value of such a type is made only by their functions, and
 `unsafe` blocks rely on of the fields holds (`Range { start, end }`, an error's fields and the
 like are marked `pub`). Their functions are everyone's, except those marked `pub(mod)`, which
 only they call (E0701): the ones that do not check what they are given
-(`split_at_mut_unchecked`, `str::view`). Their items whose names start with `__` are reserved
+(`split_at_mut_unchecked`, `str::view`, `String::push_utf8_byte`, an `Rc`'s `rc_box` and
+`rc_dispose`). Their items whose names start with `__` are reserved
 besides (**names.reserved.1**).
 
 **mod.expose.1** An item may not name in its signature something less visible than itself (E0703):

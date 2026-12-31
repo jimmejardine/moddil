@@ -89,7 +89,9 @@ impl Arena {
             }
             while blocks.len() > 1 {
                 if let Some((p, size, align)) = blocks.pop() {
-                    release_memory(p);
+                    unsafe("the block was claimed where it was taken, and nothing in it is used") {
+                        release_memory(p);
+                    }
                     System.free(p, size, align);
                 }
             }
@@ -133,7 +135,9 @@ impl Arena {
                 };
                 // Claimed, so what it hands out of the block needs no record of its own
                 // (`alloc.claim.1`).
-                claim_memory(self, current, n);
+                unsafe("the block is this arena's, just taken") {
+                    claim_memory(self, current, n);
+                }
                 blocks.push((current, n, al));
                 off = 0;
             }

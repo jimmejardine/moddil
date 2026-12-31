@@ -185,7 +185,9 @@ impl<T> Vec<T> {
     }
 
     // Drops the elements from `len` on.
-    fn truncate(&mut self, len: int) {
+    fn truncate(&mut self, len: int)
+        requires len >= 0
+    {
         while self.buf.len() > len {
             self.buf.pop();
         }

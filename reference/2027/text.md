@@ -25,6 +25,9 @@ text. `s.len()` is its length in bytes, so `"café".len()` is `5`.
 **text.string.1** `String` is owned, growable text. `String::new()` is empty; `s.push_str(t)`
 appends the text `t`, `s.push(c)` a character, `s.pop()` removes and returns the last character
 (`None` if there is none), `s.clear()` empties it, and `s.as_str()` borrows its text as a `&str`.
+`s.push_byte(b)` appends an ASCII character by its byte, and `s.cut(len)` keeps the first `len`
+bytes: each requires what keeps the text UTF-8, a `b` below 128 and a `len` within the text at a
+character boundary ([Contracts](contracts.md)).
 
 **text.string.inline.1** `String` is the prelude's struct, written in Moddil over its UTF-8
 bytes ([`prelude/text.moddil`](prelude/text.moddil)): up to 23 bytes are held inside the `String` itself,

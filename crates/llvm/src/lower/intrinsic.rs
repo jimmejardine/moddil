@@ -432,7 +432,11 @@ impl Lower<'_, '_> {
                 let ir = &self.c.ir;
                 let zero = ir.i64(0);
                 let neg = ir.icmp(ffi::int::SLT, n, zero);
-                (ir.select(neg, zero, n), zero, None)
+                let n = ir.select(neg, zero, n);
+                // No more than its bytes can be counted: the allocator has no such room.
+                let most = ir.i64(i64::MAX / i64::from(stride).max(1));
+                let over = ir.icmp(ffi::int::SLT, most, n);
+                (ir.select(over, most, n), zero, None)
             } else {
                 let Ty::Array(_, k) = self.operand_ty(&args[0])? else {
                     return Err("`from_array` of a value that is not an array".to_string());
@@ -524,6 +528,10 @@ impl Lower<'_, '_> {
                 let ir = &self.c.ir;
                 let small = ir.icmp(ffi::int::SLT, c, n);
                 let c = ir.select(small, n, c);
+                // No more than its bytes can be counted: the allocator has no such room.
+                let most = ir.i64(i64::MAX / i64::from(stride).max(1));
+                let over = ir.icmp(ffi::int::SLT, most, c);
+                let c = ir.select(over, most, c);
                 let old = ir.mul(cap, stride_v);
                 let new = ir.mul(c, stride_v);
                 if op == BufOp::SetCapacity {

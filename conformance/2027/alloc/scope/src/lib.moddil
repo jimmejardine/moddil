@@ -377,7 +377,9 @@ struct Claiming {
 impl Alloc for Claiming {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
         let p = System.alloc(size, align)?;
-        claim_memory(self, p, size);
+        unsafe("the block is this allocator's, just taken") {
+            claim_memory(self, p, size);
+        }
         p
     }
 
@@ -385,7 +387,9 @@ impl Alloc for Claiming {
         unsafe("the pointer is to a value that is alive here") {
             atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst)
         };
-        release_memory(p);
+        unsafe("the block was claimed where it was taken") {
+            release_memory(p);
+        }
         System.free(p, size, align);
     }
 
