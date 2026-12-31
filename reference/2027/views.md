@@ -22,11 +22,11 @@ that holds itself is asked once. Where it cannot be known (a type parameter, an 
 of one, an `impl Trait`, a `dyn` value, or a type nested past a depth) the value may hold
 anything: a borrow, a `&mut`, a cell, a buffer.
 
-**view.2** A field of a struct or enum that is not a view cannot hold a borrow or a view (E0309),
-nor a `dyn` value that may hold one: a `dyn Trait` whose trait does not have `Owned` as a
-supertrait (**alloc.owned.1**), a stored closure's `dyn Fn…` among them, which may borrow a
-handler or a parameter (**expr.closure.stored.1**). `trait Name: Owned` makes its `dyn` values
-ones a struct holds; a view holds any.
+**view.2** A field of a struct or enum that is not a view cannot hold a borrow or a view (E0309).
+It may hold a `dyn` value (`struct Scene { shapes: Vec<Box<dyn Shape>> }`, a stored closure's
+`dyn Fn…`): the struct is then a type that may hold a borrow where its `dyn` value may
+(**view.hold.1**, **view.borrow.4**), as a `Vec<Box<dyn Shape>>` is, and is not `Owned` unless
+the trait has `Owned` as a supertrait (**alloc.owned.1**).
 A function returning a view follows the rules for returning a borrow
 ([Functions](items/functions.md)).
 
@@ -136,20 +136,26 @@ follows, each for the reason it gives:
   name, the result holds only what the parameter's values of a type parameter's type hold,
   where that type reaches the result's.
 - **`dyn` and `impl Trait`.** Any value can be made a `dyn` value, and the trait's
-  declaration is all a signature shows of one (**view.borrow.5**). So a `dyn` or `impl Trait`
-  result declared with no `from` holds all the call was given, the borrows passed included; a
+  declaration is all a signature shows of one (**view.borrow.5**). So an `impl Trait` result
+  declared with no `from` holds all the call was given, the borrows passed included. A result
+  that holds a `dyn` value does of each argument whose type holds one not known here (a type
+  parameter's, a `dyn` value, a closure), whose borrows the body cannot see; of an argument
+  whose type is known, the body shows every borrow that reaches the result, so it holds only
+  what a `from` clause names (E0308 in the body otherwise). A
   place that owns a `dyn` value which may hold a borrow (`&mut Box<dyn Trait>`,
   `&mut Vec<Box<dyn Trait>>`) keeps what every other argument holds, and the borrow passed
   for it; and a bound whose trait has a method that takes or gives such a value, or gives an
-  `impl Trait`, ties it to the types the bound names. A struct that is no view holds no such
-  value (**view.2**), so no other type hides one.
+  `impl Trait`, ties it to the types the bound names. A struct that holds such a value in a
+  field is asked as the value is (**view.hold.1**), so no type hides one.
 
 Reaching composes. Type parameters no bound relates do not reach each other:
 `fn pair<T, U>(a: &mut T, b: U)` cannot put `b` in `*a`.
 
 ```rust
 trait Get { fn get(&self) -> int; }
-fn boxed(v: &Vec<int>) -> Box<dyn Get> { … }     // the result may borrow `v`: no `from` says not
+fn boxed(v: &Vec<int>) -> Box<dyn Get> from v { … }   // the result may borrow `v`
+fn make(kind: &str) -> Box<dyn Get> { … }        // holds no borrow of `kind`: no `from` names it
+fn wrap<T: Get>(x: T) -> Box<dyn Get> { … }      // holds what `x` does: a `T` is not known
 fn fill(out: &mut Vec<Box<dyn Get>>, v: &Vec<int>) { … }   // `*out` may keep the borrow of `v`
 trait Owning: Owned { fn get(&self) -> int; }
 fn owned(v: &Vec<int>) -> Box<dyn Owning> { … }  // holds no borrow: the trait says so

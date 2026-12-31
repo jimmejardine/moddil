@@ -26,7 +26,9 @@ parameter may return only static data (**borrow.static.1**). Returning a borrow 
 own variables or temporaries is an error (E0308). A caller treats the result as borrowing what it
 passed for those parameters, for as long as the result is used ([Borrows](../borrows.md)). A
 result of a type parameter may hold a borrow too, for type arguments that do (`fn id<T>(x: T) -> T`
-given `&x` keeps `x` borrowed), and may be written with `from`.
+given `&x` keeps `x` borrowed), and may be written with `from`. So may a result that holds a
+`dyn` value which may hold a borrow (`-> Box<dyn Shape> from name`): with no `from`, it holds no
+borrow the function was lent as a parameter whose type is known (**view.borrow.4**).
 
 **item.fn.ret-borrow.2** `from` may name `self`. On a result whose type, as declared, holds no
 borrow (an associated type, a type parameter), `from p` for a parameter `p` declared a borrow says

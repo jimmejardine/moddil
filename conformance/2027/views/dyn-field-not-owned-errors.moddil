@@ -1,0 +1,40 @@
+// covers: view.2, alloc.owned.1
+//
+// A struct may hold a `dyn` value, and is then asked as the value is: it holds the borrows
+// the value was made with.
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+view Hs {
+    s: &Vec<int>,
+}
+
+impl Get for Hs {
+    fn get(&self) -> int {
+        self.s[0]
+    }
+}
+
+struct Own {
+    n: int,
+}
+
+impl Get for Own {
+    fn get(&self) -> int {
+        self.n
+    }
+}
+
+struct Scene {
+    items: Vec<Box<dyn Get>>,
+}
+
+test "t" {
+    let (tx, rx) = channel::<Scene>(1);  //~ E0402
+    let v: Vec<int> = [7];
+    let mut sc = Scene { items: [] };
+    sc.items.push(Box::new(Hs { s: &v }));
+    tx.send(sc) ?! "open";
+}

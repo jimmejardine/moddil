@@ -1,0 +1,52 @@
+// covers: view.2, view.borrow.4
+//
+// A struct may hold a `dyn` value, and is then asked as the value is: it holds the borrows
+// the value was made with.
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+view Hs {
+    s: &Vec<int>,
+}
+
+impl Get for Hs {
+    fn get(&self) -> int {
+        self.s[0]
+    }
+}
+
+struct Own {
+    n: int,
+}
+
+impl Get for Own {
+    fn get(&self) -> int {
+        self.n
+    }
+}
+
+struct Scene {
+    items: Vec<Box<dyn Get>>,
+}
+
+fn churn() {
+    let mut junk: Vec<Vec<int>> = [];
+    for i in 0..50 {
+        junk.push([i, i, i, i]);
+    }
+}
+
+fn add(sc: &mut Scene, v: &Vec<int>) {
+    sc.items.push(Box::new(Hs { s: v }));
+}
+test "t" {
+    let mut sc = Scene { items: [] };
+    {
+        let v: Vec<int> = [7, 7, 7, 7];
+        add(&mut sc, &v);  //~ E0308
+    }
+    churn();
+    assert(sc.items[0].get() == 7);
+}

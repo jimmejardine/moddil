@@ -1,0 +1,57 @@
+// covers: view.2
+//
+// A struct or an enum may hold a `dyn` value, a stored closure's among them: it is then a type
+// that may hold a borrow where the value may.
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+struct Own {
+    n: int,
+}
+
+impl Get for Own {
+    fn get(&self) -> int {
+        self.n
+    }
+}
+
+struct Button {
+    on: Box<dyn Fn(int) -> int>,
+}
+
+struct Table {
+    rows: Vec<Box<dyn Get>>,
+}
+
+enum Either {
+    One(Box<dyn Get>),
+    None,
+}
+
+test "a struct holds a stored closure" {
+    let k = 3;
+    let b = Button { on: Box::new(|x: int| x + k) };
+    assert((b.on)(4) == 7);
+}
+
+test "a struct holds a list of dyn values" {
+    let mut t = Table { rows: [] };
+    t.rows.push(Box::new(Own { n: 1 }));
+    t.rows.push(Box::new(Own { n: 2 }));
+    let mut sum = 0;
+    for r in t.rows.iter() {
+        sum += r.get();
+    }
+    assert(sum == 3);
+}
+
+test "an enum holds a dyn value" {
+    let e = Either::One(Box::new(Own { n: 5 }));
+    let n = match e {
+        Either::One(g) => g.get(),
+        Either::None   => 0,
+    };
+    assert(n == 5);
+}

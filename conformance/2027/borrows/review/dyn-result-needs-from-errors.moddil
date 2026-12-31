@@ -1,0 +1,48 @@
+// covers: view.borrow.4, item.fn.ret-borrow.1
+//
+// A result that holds a `dyn` value holds a borrow lent as a parameter of a known type only
+// where a `from` clause names it.
+
+trait Get {
+    fn get(&self) -> int;
+}
+
+view Hs {
+    s: &Vec<int>,
+}
+
+impl Get for Hs {
+    fn get(&self) -> int {
+        self.s[0]
+    }
+}
+
+struct Own {
+    n: int,
+}
+
+impl Get for Own {
+    fn get(&self) -> int {
+        self.n
+    }
+}
+
+fn churn() {
+    let mut junk: Vec<Vec<int>> = [];
+    for i in 0..50 {
+        junk.push([i, i, i, i]);
+    }
+}
+
+fn make(v: &Vec<int>) -> Box<dyn Get> {
+    Box::new(Hs { s: v })  //~ E0308
+}
+test "t" {
+    let g;
+    {
+        let v: Vec<int> = [7, 7, 7, 7];
+        g = make(&v);
+    }
+    churn();
+    assert(g.get() == 7);
+}

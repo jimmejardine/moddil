@@ -1289,8 +1289,12 @@ pub(super) fn ret_sources(
         .map(|(i, _)| i as u32)
         .collect();
     // A result of a type parameter may hold borrows too, for the arguments that do.
-    // So may an `impl Trait` result, whose hidden type may hold borrows (`type.impl.ret.2`).
-    let returns = tree.is_view(ret) || ret.has_param() || matches!(ret, Ty::Opaque(_));
+    // So may an `impl Trait` result, whose hidden type may hold borrows (`type.impl.ret.2`),
+    // and one that holds a `dyn` value which may (`view.borrow.4`).
+    let returns = tree.is_view(ret)
+        || ret.has_param()
+        || matches!(ret, Ty::Opaque(_))
+        || tree.may_be_view(ret);
     // With no borrowed parameter, what it returns borrows static data (`memory.md`: Borrows of
     // static data), which the ownership check sees to.
     let Some(clause) = node.child(K::FROM_CLAUSE) else {

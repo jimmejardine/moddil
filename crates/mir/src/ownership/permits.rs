@@ -760,9 +760,26 @@ impl<'a> Reach<'a> {
         self.items.holds_where(ty, &hit)
     }
 
-    /// What of an argument declared `from` a new hidden value may hold: all of it.
+    /// What of an argument declared `from` a new hidden value may hold: all of it, where
+    /// the argument's type holds one not known here, whose borrows the body cannot see. Of
+    /// an argument whose type is known the body shows every borrow that reaches the value,
+    /// so it holds none but by a `from` clause.
     fn fresh(&self, from: &Ty) -> Flow {
-        if self.written(from) {
+        let unknown = self.items.held(from).any(|p| {
+            matches!(
+                p.ty,
+                Ty::Param(..)
+                    | Ty::Assoc(_)
+                    | Ty::Dyn(..)
+                    | Ty::Opaque(_)
+                    | Ty::Infer(_)
+                    | Ty::Closure(_)
+                    | Ty::FnPtr(..)
+            )
+        });
+        if !unknown {
+            Flow::No
+        } else if self.written(from) {
             Flow::Passed
         } else {
             Flow::Held
@@ -1017,13 +1034,29 @@ mod tests {
             error: &[No],
             keeps: &[],
         },
-        // A `dyn` value may hold all it was made with, and a place that owns one keeps
-        // what it is given (`view.borrow.4`); a trait that is `Owned` says neither.
+        // A `dyn` value may hold all it was made with: of an argument whose type is known,
+        // what a `from` clause names, since the body shows the rest; of one whose type is
+        // not, all of it. A place that owns one keeps what it is given (`view.borrow.4`);
+        // a trait that is `Owned` says neither.
         Row {
             text: "fn f(x: &Vec<int>) -> Box<dyn Get> {}",
             name: "f",
+            result: &[No],
+            error: &[No],
+            keeps: &[],
+        },
+        Row {
+            text: "fn f(x: &Vec<int>) -> Box<dyn Get> from x {}",
+            name: "f",
             result: &[Passed],
             error: &[No],
+            keeps: &[],
+        },
+        Row {
+            text: "fn f<T: Get>(x: &T, y: Box<dyn Get>) -> Box<dyn Get> {}",
+            name: "f",
+            result: &[Passed, Held],
+            error: &[No, No],
             keeps: &[],
         },
         Row {

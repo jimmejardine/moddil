@@ -20,7 +20,7 @@ pub(crate) use entry::entry_points;
 pub(crate) use impls::{check_impls, overlap};
 pub(crate) use modules::{exposed, imports};
 pub(crate) use types::{
-    bounded_types, const_params, copy_types, derived_fields, hidden_fields, odd_width_fields,
+    bounded_types, const_params, copy_types, derived_fields, odd_width_fields,
     packed_structs, recursive_types,
 };
 

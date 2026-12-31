@@ -1286,8 +1286,6 @@ impl Collector<'_> {
         self.report_found(found);
         let found = validate::odd_width_fields(&self.tree, &from);
         self.report_found(found);
-        let found = validate::hidden_fields(&self.tree, &from);
-        self.report_found(found);
         let found = validate::packed_structs(&self.tree, &from);
         self.report_found(found);
         let found = validate::overlap(&self.tree, &from);

@@ -1,7 +1,8 @@
 // covers: view.borrow.4
 //
 // A `dyn` value may hold any borrow it was made with, and a place that owns one keeps what
-// it is given: only its trait's declaration, or `Owned`, says otherwise.
+// it is given: only its trait's declaration, or `Owned`, says otherwise. A result that holds
+// one holds the borrow a `from` clause names.
 
 view Slot {
     r: &Vec<int>,
@@ -46,7 +47,7 @@ impl Get for Slot {
     }
 }
 
-fn mk(x: &Vec<int>) -> Option<Box<dyn Get>> {
+fn mk(x: &Vec<int>) -> Option<Box<dyn Get>> from x {
     let mut gs: Vec<Box<dyn Get>> = [];
     gs.push(Box::new(Slot { r: x }));
     gs.pop()
