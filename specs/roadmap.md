@@ -668,11 +668,15 @@ own, as `mods/sync`, `alloc`, `trace`, `aws-lc` and `rand` call them. To decide:
 a function that takes a raw pointer is `unsafe` (the mods' calls are in `unsafe` blocks
 already, or get one), or those functions are marked so one by one.
 
-**P150. A body of hundreds of locals overflows the stack when lowered to WASM**
-(`crates/wasm`; M). `moddil test --wasm` of one function with 400 `let`s of a `Vec` each, and
-a borrow of each pushed to another, ends with `thread 'main' has overflowed its stack`; the
-native runner and the interpreter run it. Left: find what recurses once for each local's
-scope and make it a loop, with a test of a body of a thousand locals on every runner.
+**P150. A body of a thousand locals takes the square of their number to compile**
+(`crates/mir`, `crates/native`; M). One function of 1000 `let`s of an `int` each is checked
+in 4 s (250 of them in a quarter of a second), and of 1000 `let`s of a `Vec` each in 5 s, then
+made native code in 17 s more (WASM, from the same Cranelift IR, in less: so some of it is
+Cranelift's own work on a body of a thousand landing pads, and some what is lowered for them).
+A body of as many calls and no locals takes under a second. Left: find what looks at every
+local for each local (in the checks of a body, then in the lowering of what each call's
+failure drops), and `conformance/2027/ownership/drop-many.moddil` at a thousand locals in
+place of three hundred, which is what its time allows now.
 
 **P151. A warm compiler and a local cache of checked mods, what is left** (`crates/sema`,
 `crates/syntax`, `crates/interp`, `crates/moddil`; each L; layers 1 and 2 of

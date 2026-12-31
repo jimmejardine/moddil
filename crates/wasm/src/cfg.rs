@@ -173,99 +173,102 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// What is left to write, the next on top: the calls of a recursive writer, kept in a list so a
+/// body of thousands of nodes one after another (a call for each local's drop, each in the
+/// block the one before left open) takes no more of the stack than a short one.
+enum Todo {
+    /// The node, and all it dominates.
+    Tree(usize),
+    /// The node's own code, and what its end leads to.
+    Node(usize),
+    /// Edge `k` out of the node, to the other.
+    Branch(usize, usize, usize),
+    /// The innermost label ends: with an `end`, or (the block of a call) where its exception
+    /// lands.
+    End,
+    Landing(usize),
+    Else,
+}
+
 /// Writes the structured code of the graph whose node `n` goes on at `succs[n]`.
 pub(crate) fn structure(succs: &[Vec<usize>], e: &mut dyn Emit) -> Result<(), String> {
     let g = Graph::new(succs)?;
     let _ = (&g.succs, &g.idom);
     let mut ctx = Vec::new();
-    do_tree(&g, 0, &mut ctx, e)
-}
-
-fn do_tree(g: &Graph<'_>, x: usize, ctx: &mut Vec<Frame>, e: &mut dyn Emit) -> Result<(), String> {
-    // Its children that are merge nodes, the latest (in reverse postorder) first: the outermost
-    // block ends just before it.
-    let mut merges: Vec<usize> = g.children[x]
-        .iter()
-        .copied()
-        .filter(|&c| g.merge[c])
-        .collect();
-    merges.sort_by_key(|&c| std::cmp::Reverse(g.rpo[c]));
-    if g.loop_header[x] {
-        e.loop_();
-        ctx.push(Frame::LoopHeadedBy(x));
-        node_within(g, x, &merges, ctx, e)?;
-        ctx.pop();
-        e.end();
-        Ok(())
-    } else {
-        node_within(g, x, &merges, ctx, e)
-    }
-}
-
-fn node_within(
-    g: &Graph<'_>,
-    x: usize,
-    merges: &[usize],
-    ctx: &mut Vec<Frame>,
-    e: &mut dyn Emit,
-) -> Result<(), String> {
-    if let Some((&y, rest)) = merges.split_first() {
-        e.block();
-        ctx.push(Frame::BlockFollowedBy(y));
-        node_within(g, x, rest, ctx, e)?;
-        ctx.pop();
-        e.end();
-        return do_tree(g, y, ctx, e);
-    }
-    match e.node(x)? {
-        Exit::Goto(t) => do_branch(g, x, 0, t, ctx, e),
-        Exit::Branch(t, f) => {
-            e.if_();
-            ctx.push(Frame::IfThenElse);
-            do_branch(g, x, 0, t, ctx, e)?;
-            e.else_();
-            do_branch(g, x, 1, f, ctx, e)?;
-            ctx.pop();
-            e.end();
-            Ok(())
+    let mut todo = vec![Todo::Tree(0)];
+    while let Some(next) = todo.pop() {
+        match next {
+            Todo::Tree(x) => {
+                if g.loop_header[x] {
+                    e.loop_();
+                    ctx.push(Frame::LoopHeadedBy(x));
+                    todo.push(Todo::End);
+                }
+                // Its children that are merge nodes, the latest (in reverse postorder) first:
+                // the outermost block ends just before it.
+                let mut merges: Vec<usize> = g.children[x]
+                    .iter()
+                    .copied()
+                    .filter(|&c| g.merge[c])
+                    .collect();
+                merges.sort_by_key(|&c| std::cmp::Reverse(g.rpo[c]));
+                for y in merges {
+                    e.block();
+                    ctx.push(Frame::BlockFollowedBy(y));
+                    todo.push(Todo::Tree(y));
+                    todo.push(Todo::End);
+                }
+                todo.push(Todo::Node(x));
+            }
+            Todo::Node(x) => match e.node(x)? {
+                Exit::Goto(t) => todo.push(Todo::Branch(x, 0, t)),
+                Exit::Branch(t, f) => {
+                    e.if_();
+                    ctx.push(Frame::IfThenElse);
+                    todo.push(Todo::End);
+                    todo.push(Todo::Branch(x, 1, f));
+                    todo.push(Todo::Else);
+                    todo.push(Todo::Branch(x, 0, t));
+                }
+                Exit::Try(t, h) => {
+                    ctx.push(Frame::Catching);
+                    todo.push(Todo::Branch(x, 1, h));
+                    todo.push(Todo::Landing(x));
+                    todo.push(Todo::Branch(x, 0, t));
+                }
+                Exit::Done => {}
+            },
+            Todo::Branch(src, k, t) => {
+                e.edge(src, k)?;
+                let backward = g.rpo[t] <= g.rpo[src];
+                if backward || g.merge[t] {
+                    let want = if backward {
+                        Frame::LoopHeadedBy(t)
+                    } else {
+                        Frame::BlockFollowedBy(t)
+                    };
+                    let depth = ctx
+                        .iter()
+                        .rev()
+                        .position(|f| *f == want)
+                        .ok_or("a branch with no label to go to")?;
+                    e.br(depth as u32);
+                } else {
+                    todo.push(Todo::Tree(t));
+                }
+            }
+            Todo::End => {
+                ctx.pop();
+                e.end();
+            }
+            Todo::Landing(x) => {
+                ctx.pop();
+                e.landing(x)?;
+            }
+            Todo::Else => e.else_(),
         }
-        Exit::Try(t, h) => {
-            ctx.push(Frame::Catching);
-            do_branch(g, x, 0, t, ctx, e)?;
-            ctx.pop();
-            e.landing(x)?;
-            do_branch(g, x, 1, h, ctx, e)
-        }
-        Exit::Done => Ok(()),
     }
-}
-
-fn do_branch(
-    g: &Graph<'_>,
-    src: usize,
-    k: usize,
-    t: usize,
-    ctx: &mut Vec<Frame>,
-    e: &mut dyn Emit,
-) -> Result<(), String> {
-    e.edge(src, k)?;
-    let backward = g.rpo[t] <= g.rpo[src];
-    if backward || g.merge[t] {
-        let want = if backward {
-            Frame::LoopHeadedBy(t)
-        } else {
-            Frame::BlockFollowedBy(t)
-        };
-        let depth = ctx
-            .iter()
-            .rev()
-            .position(|f| *f == want)
-            .ok_or("a branch with no label to go to")?;
-        e.br(depth as u32);
-        Ok(())
-    } else {
-        do_tree(g, t, ctx, e)
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -404,6 +407,20 @@ mod tests {
             shape(&[Try(1, 2), Try(3, 2), Done, Done]),
             "block n0 try n1 try n3 landed br1 landed br0 end n2"
         );
+    }
+
+    #[test]
+    fn a_long_body_is_written_without_a_deep_stack() {
+        // Twenty thousand calls one after another, each landing at the one handler; and as
+        // many nodes in a straight line after them.
+        let n = 20_000;
+        let mut ends: Vec<Exit2> = (0..n).map(|i| Try(i + 1, 2 * n)).collect();
+        ends.extend((n..2 * n - 1).map(|i| Goto(i + 1)));
+        ends.push(Done);
+        ends.push(Done);
+        let s = shape(&ends);
+        assert!(s.starts_with("block n0 try n1 try n2 try"));
+        assert!(s.ends_with(&format!("landed br0 end n{}", 2 * n)));
     }
 
     #[test]
