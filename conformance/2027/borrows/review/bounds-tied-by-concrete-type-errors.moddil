@@ -1,0 +1,50 @@
+// covers: view.borrow.4
+//
+// Two bounds tied by a concrete type: refused.
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+impl Sink<&Vec<int>> for Out {
+    fn put(&mut self, x: &Vec<int>) {
+        *self.o = Some(x);
+    }
+}
+trait Give<R> {
+    fn give(self) -> R;
+}
+impl Give<&Vec<int>> for &Vec<int> {
+    fn give(self) -> &Vec<int> {
+        self
+    }
+}
+fn fill<S: Sink<&Vec<int>>, T: Give<&Vec<int>>>(s: &mut S, x: T) {
+    s.put(x.give());
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        let mut out = Out { o: &mut o };
+        fill(&mut out, &v);  //~ E0308
+    }
+    churn();
+    assert(first(&o) == 7);
+}

@@ -50,17 +50,27 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
             cyclic.push(start);
         }
     }
+    let growing = growing_types(tree, from);
     let mut found = Vec::new();
-    for start in cyclic {
+    for start in from.adts..tree.adts.len() {
+        let (inside, grows) = (cyclic.contains(&start), growing.get(&start));
+        if !inside && grows.is_none() {
+            continue;
+        }
         let a = &mut tree.adts[start];
-        let d = Diagnostic::error(
-            Code::E0211,
-            a.name_range,
-            format!(
+        let message = match grows {
+            _ if inside => format!(
                 "`{}` contains itself, so it would have infinite size",
                 a.name
             ),
-        );
+            Some(with) => format!(
+                "`{}` holds itself with type arguments that grow, `{with}`: each of its \
+                 types would hold another, larger one, without end",
+                a.name
+            ),
+            None => unreachable!("one of the two"),
+        };
+        let d = Diagnostic::error(Code::E0211, a.name_range, message);
         let src = a.src;
         for f in a.variants.iter_mut().flat_map(|v| &mut v.fields) {
             f.ty = Ty::Error;
@@ -68,6 +78,79 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
         found.push((src, d));
     }
     found.into_iter().map(|(src, d)| (src, None, d)).collect()
+}
+
+/// The structs and enums that hold themselves, however indirectly, with type arguments
+/// that grow (`item.struct.recursive.2`: `struct S<T> { v: Vec<S<(T, T)>> }`), each with
+/// the type it names that way. A type parameter of one is given to a parameter of another
+/// wherever a field names that other; it is given grown where the argument is more than the
+/// parameter alone. A type is one of these if a parameter of it comes back to itself
+/// through a step that grows.
+fn growing_types(tree: &ItemTree, from: &Counts) -> std::collections::HashMap<usize, String> {
+    // Each step: from a type's parameter to another's, whether it grows, and the type named.
+    type Node = (u32, u32);
+    use std::cell::RefCell;
+    let steps: RefCell<Vec<(Node, Node, bool, String)>> = RefCell::new(Vec::new());
+    fn named(tree: &ItemTree, at: u32, t: &Ty, out: &RefCell<Vec<(Node, Node, bool, String)>>) {
+        t.any(&|t: &Ty| {
+            if let Ty::Refined(..) = t {
+                named(tree, at, &tree.base(t), out);
+            }
+            let Ty::Adt(b, _, args) = t else { return false };
+            for (j, arg) in args.iter().enumerate() {
+                let params = RefCell::new(Vec::new());
+                arg.any(&|x: &Ty| {
+                    if let Ty::Param(i, _) = x {
+                        params.borrow_mut().push(*i);
+                    }
+                    false
+                });
+                for i in params.into_inner() {
+                    let grows = !matches!(arg, Ty::Param(k, _) if *k == i);
+                    let step = ((at, i), (*b, j as u32), grows, t.to_string());
+                    out.borrow_mut().push(step);
+                }
+            }
+            false
+        });
+    }
+    for (a, def) in tree.adts.iter().enumerate() {
+        if def.generics.params.is_empty() {
+            continue;
+        }
+        for f in def.variants.iter().flat_map(|v| &v.fields) {
+            named(tree, a as u32, &f.ty, &steps);
+        }
+    }
+    let steps = steps.into_inner();
+    // What each parameter reaches, and whether by a way that grows.
+    let mut out = std::collections::HashMap::new();
+    for (start, def) in tree.adts.iter().enumerate().skip(from.adts) {
+        for p in 0..def.generics.params.len() as u32 {
+            let root = (start as u32, p);
+            // Reached with no growing step yet, and with one.
+            let mut seen: std::collections::HashSet<(Node, bool)> = Default::default();
+            let mut work: Vec<(Node, bool, Option<String>)> = vec![(root, false, None)];
+            while let Some((at, grown, first)) = work.pop() {
+                for (f, to, grows, shown) in &steps {
+                    if *f != at {
+                        continue;
+                    }
+                    let grown = grown || *grows;
+                    let first = first.clone().or_else(|| Some(shown.clone()));
+                    if *to == root && grown {
+                        out.entry(start).or_insert(first.unwrap_or_default());
+                        work.clear();
+                        break;
+                    }
+                    if seen.insert((*to, grown)) {
+                        work.push((*to, grown, first));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Checks the structs and enums that are `Copy` (derived, or by a hand-written impl): every

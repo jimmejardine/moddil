@@ -1,0 +1,24 @@
+// covers: view.borrow.5, item.fn.ret-borrow.2
+//
+// A trait's constructor whose result borrows its argument says so with `from`, and its callers
+// see the borrow.
+
+view Lexer {
+    src: &str,
+}
+
+trait FromText {
+    fn from_text(s: &str) -> Self from s;
+}
+
+impl FromText for Lexer {
+    fn from_text(s: &str) -> Lexer {
+        Lexer { src: s }
+    }
+}
+
+test "the view borrows the text" {
+    let a = "xy".to_string();
+    let l = Lexer::from_text(&a);
+    assert(l.src.len() == 2);
+}

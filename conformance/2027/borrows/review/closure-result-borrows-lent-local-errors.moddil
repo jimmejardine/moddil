@@ -1,0 +1,17 @@
+// covers: view.borrow.6
+//
+// A function that lends its own local to a closure and gives the closure's result says the result
+// holds no borrow (`R: Owned`); without it, the result may borrow the local.
+
+fn with_buf<R, F: FnOnce(&mut Vec<int>) -> R>(f: F) -> R {
+    let mut b: Vec<int> = [];
+    f(&mut b)  //~ E0308
+}
+test "t" {
+    let n = with_buf(|b| {
+        b.push(1);
+        b.push(2);
+        b.len()
+    });
+    assert(n == 2);
+}

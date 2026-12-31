@@ -1,0 +1,31 @@
+// covers: view.borrow.6
+//
+// Closure writes its lent argument into its `&mut T` argument: refused.
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn f<T, F: Fn(&mut T, &Vec<int>)>(x: &mut T, y: &Vec<int>, k: F) {
+    k(x, y);
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        f(&mut o, &v, |t, y| {
+            *t = Some(y);  //~ E0308
+        });
+    }
+    churn();
+    assert(first(&o) == 7);
+}

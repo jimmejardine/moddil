@@ -1,0 +1,47 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// A closure that changes a local is not `Owned`, so it has no trait a blanket impl for `T: Owned`
+// gives.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Tr3: Owned {}
+impl<T: Owned> Tr3 for T {}
+
+fn pipe<S: Tr3>() -> (Sender<S>, Receiver<S>) {
+    channel::<S>(1)
+}
+
+test "t" {
+    let mut n: Vec<int> = [7];
+    let (tx, rx) = pipe();  //~ E0402
+    try {
+        tx.send(|| {
+            n.push(1);
+            n.push(2);
+            n.push(3);
+            n.push(4);
+        })?;
+    } catch {
+        Closed => {}
+    }
+    scope(|s| {
+        let e = &n[0];
+        let t = s.spawn(|| {
+            match rx.recv() {
+                Some(f) => {
+                    let mut g = f;
+                    g();
+                }
+                None => {}
+            }
+        });
+        t.join();
+        churn();
+        assert(*e == 7);
+    });
+}

@@ -47,7 +47,7 @@ and a code never changes meaning.
 | E0208 | Non-exhaustive `match` | [expr.match.exhaustive.1](expressions/match.md), [text.pat.2](text.md), [expr.for.2](expressions/loops.md) |
 | E0209 | A pattern that can fail where one that cannot is needed | [pat.irrefutable.1](patterns.md) |
 | E0210 | `let … else` whose block can finish normally | [stmt.let.else.1](statements.md) |
-| E0211 | A recursive type of infinite size, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [type.impl.ret.4](types.md) |
+| E0211 | A recursive type of infinite size, one that holds itself with type arguments that grow, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [item.struct.recursive.2](items/structs.md), [type.impl.ret.4](types.md) |
 | E0212 | `break` with a value out of `while` | [expr.break.value.1](expressions/loops.md) |
 | E0213 | Wrong number of fields in a pattern | [pat.tuple.1](patterns.md), [pat.struct.tuple.1](patterns.md) |
 | E0214 | An empty range pattern | [pat.range.1](patterns.md) |
@@ -151,7 +151,7 @@ and a code never changes meaning.
 | E1001 | Compile-time code calling a function that is not a `const fn` | [comptime.const-fn.2](comptime.md), [attr.around.args.1](attributes.md) |
 | E1002 | Compile-time code with an effect or an error | [comptime.const-fn.2](comptime.md) |
 | E1003 | A const whose type holds a `&mut` borrow, a view, or a borrow of a value holding one | [comptime.static.3](comptime.md) |
-| E1004 | Evaluating a const when compiling traps or runs out of steps | [comptime.eval.1](comptime.md) |
+| E1004 | Evaluating a const when compiling traps or runs out of steps, or a check of each instance of generic code in a program of more than 10,000 of them | [comptime.eval.1](comptime.md), [refine.pure.1](refinements.md), [alloc.none.1](alloc.md) |
 | E1005 | `#[around]` without a wrapper, or with one that is not a function's path or a call of one | [attr.around.1](attributes.md) |
 | E1006 | A derive function not written as `const fn f(t: type) -> Impl<Tr>` with one `impl Tr for t` as its body, a `#[derive_by]` naming none, a derive function called, `type` elsewhere than there and a template's `const W: type`, or a `#[reads]` not written as one | [comptime.derive.1](comptime.md), [comptime.type.1](comptime.md), [comptime.derive.reads.1](comptime.md), [comptime.derive.reads.3](comptime.md), [comptime.derive.reads.4](comptime.md), [comptime.derive.reads.5](comptime.md) |
 | E1007 | A template's `inline for`, reflected field or `if const` written where, or as, it cannot be; a type as a value where no block names it, or a `const W: type` that is given none; an `if const` condition that is not one on the target or the mod's configuration; an `if const` type or items outside a template decided by `target.debug`, or a branch of one that no setting takes | [comptime.template.field.1](comptime.md), [comptime.type.2](comptime.md), [comptime.template.type.1](comptime.md), [comptime.target.1](comptime.md), [comptime.config.2](comptime.md), [comptime.config.type.1](comptime.md), [comptime.config.item.1](comptime.md), [comptime.config.check.1](comptime.md) |

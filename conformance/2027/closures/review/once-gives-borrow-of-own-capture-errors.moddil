@@ -1,0 +1,15 @@
+// covers: view.borrow.3
+//
+// A closure called once does not give back a borrow of a capture it owns, which is dropped when
+// it returns.
+
+fn mk(v: Vec<int>, w: Vec<int>) -> impl FnOnce() -> &int {
+    || {
+        let w = w;
+        &v[0]  //~ E0308
+    }
+}
+test "t" {
+    let f = mk([1], [2]);
+    assert(*f() == 1);
+}

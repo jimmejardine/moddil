@@ -508,7 +508,10 @@ broken` trap. Left, before the checks pass trusts a refined place by its type:
   program's instances (`refine.pure.1`, E1102), which a contract's and an `invariant`'s are
   not: `invariant self.v.capacity() >= 8` is accepted, and a clone breaks it (P144). What the
   check costs a large program is not measured, and it names the first call that leads to
-  what differs, not each;
+  what differs, not each. A program of more than 10,000 instances has an error (E1004) at
+  each refinement with type parameters, and at each generic `#[no_alloc]` function and
+  `alloc = "checked"`, in place of the check: a walk of what those alone reach, for the type
+  arguments the program gives them, is not written;
 - a predicate does not hand `self` to a function that takes a borrow of a base that is not
   `Copy` (`type Alone = Rc<int> where Rc::strong_count(&self) == 1;` is E0201, with `self`
   too: the predicate is checked for a value and for a borrow of one, and only a method call
@@ -575,34 +578,68 @@ needs one yet: build it when one does.
   trace for the whole run.
 
 **P147. What the borrow checker refuses that is sound, and the walks over a type left**
-(`crates/mir` `ownership.rs`, `crates/sema` `items.rs`, `traits.rs`; each M;
-[`views.md`](../reference/2027/views.md) `view.borrow.2`). A borrow written through what
-reaches a place, what a call keeps and what a closure gives back are checked, by rules wider
-than they need be:
-- a closure keeps or gives back what it is lent only where the bound it is written for says
-  so: one with no bound to read (a `let`, a `dyn Fn`, an `impl Fn` parameter's own caller) is
-  taken to keep what it is given and may not be lent a local it could keep; a stored closure
-  gives back no borrow of what it owns (`Box<dyn Fn() -> &Vec<int>>` of `|| &v` is E0308,
-  though the borrow is used only while the closure lives);
+(`crates/mir` `ownership.rs`, `ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`;
+each M; [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.8`). A call
+is taken to do all its signature permits and a body is held to it, by one function from
+signatures to what they permit (`Permits`). What that refuses, though the program is sound:
+- a trait's method keeps an argument only where the argument's type is a type parameter of
+  the trait (`trait Visitor<N> { fn visit(&mut self, n: N); }`): `fn visit(&mut self, n:
+  &Node)` lends `n`, and an impl that pushes it into `self.out` is E0308. Whether a trait says
+  so another way (a `from` naming where the argument goes, as a result's names where it
+  comes from) is not decided;
+- a closure written for no bound (a `let`) is held to the strictest reading, since it may
+  be given for any bound later: `let mut g = |n: &Node| { out.push(n); };` is E0308. Reading
+  it as a function of what it captured (`out: &mut Vec<&Node>` keeps a `&Node`) needs a
+  check where a closure's value meets a bound; a stored closure gives back no borrow of
+  what it owns (`Box<dyn Fn() -> &Vec<int>>` of `|| &v` is E0308, though the borrow is used
+  only while the closure lives); a closure that calls a `FnOnce` it captured borrows it, and
+  cannot (`scope(|s| f(s))`, E0304: `let f = f;` in it moves it in);
+- a function that lends its own local to a closure and gives the closure's result says
+  `R: Owned` (`Mutex::with`); only `scope`, whose handle's type says it is lent for the call
+  alone, gives a result that borrows what the closure captured. A second such type (a
+  transaction, a lock's guard given to a closure) needs the same said of it;
 - a cell holds no borrow (`core.cell.2`), so there is no `Mutex<&T>` or `Mutex<Option<&mut
   T>>`: a cell that ties what it holds to its own borrow, as a `Vec<&T>` does, needs the
   checker to see a write through a shared borrow; `Lender::fold`'s accumulator is `Owned`
   for the same reason;
-- a generic function's result of a type parameter says `from` to hold a borrow of what it
-  was lent; a task's result is told apart from the scope its task borrows only where the
-  scope's handle is a parameter (not a field of a view);
+- a place given a borrow that ends keeps it until the place does: a slot written again
+  before the local it borrowed ends, or a `Vec` of borrows cleared in the loop that made
+  them, is E0308; a task spawned in a loop with a borrow of the loop's item
+  (`for j in jobs.iter() { s.spawn(|| *j) }`) is refused where the item is a local of the
+  loop's body;
+- a struct's field cannot be a `Box<dyn Fn(&str) -> bool>` (E0309: a stored closure is a
+  view's); a borrow of a borrow is not looked through (`rr[0]` on a `&&Vec<int>` is E0205,
+  `u.age` through a `&&User` E0107), and a call's result is not a place
+  (`entry(&mut us, "a").age += 1` is E0206);
 - one place can be given two E0308 or E0402 for one fault (the store and the drop, the bound
   and the trait's supertrait).
-The walks over a type, audited for a key that is not the whole type, a stop at a type's
-arguments and an unsafe answer at a depth, and not changed: `size_of_depth` answers 0 past 32
-types, so `Copy`'s 64-byte cap is not asked there; `shares_state_in` answers no for an
-associated type; `no_length_in` does not follow a refinement to its base; `has_interior`
-does not look behind a shared borrow (`alloc.view.1`); `secret_in` answers no for a closure,
-a `dyn` value, an `impl Trait` and an associated type; and the walks with no limit
-(`selfs_reached`, `shares_state_in`, `no_length_in`, `clones_as_it_is`, `holds_rc`,
-`shares_end`) do not end on a type that holds itself with ever larger arguments
-(`struct S<T> { v: Vec<S<(T, T)>> }`), which nothing refuses. `Seen` and `may_borrow_of`
-have no tests of their own, only the conformance cases.
+The walks over a type that answer for what it holds look into each struct and enum once
+(`type_has`, `borrowed_types`, `holds_as`, `Solver::owned`), and a type that holds itself
+with arguments that grow is refused (`item.struct.recursive.2`). Audited and not changed:
+`size_of_depth` answers 0 past 32 types, so `Copy`'s 64-byte cap is not asked there;
+`shares_state_in` answers no for an associated type; `no_length_in` does not follow a
+refinement to its base; `has_interior` does not look behind a shared borrow
+(`alloc.view.1`); `secret_in` answers no for a closure, a `dyn` value, an `impl Trait` and
+an associated type; and `selfs_reached`, `shares_state_in`, `no_length_in`,
+`clones_as_it_is`, `holds_rc` and `shares_end` keep the types they are in, not those they
+have answered for, so a type that many others hold twice is asked once for each way there.
+`may_borrow_of` has no tests of its own, only the conformance cases.
+
+**P148. A closure called by value drops what it owns** (`crates/mir` `glue.rs`,
+`instance.rs`, `collect.rs`, `shim.rs`, `crates/native` `lower/body/call.rs`, `lower/vtable.rs`,
+`crates/interp` `calls.rs`; L; [`closures.md`](../reference/2027/expressions/closures.md)
+`expr.closure.capture.1`). A closure that moves a capture out owns its captures and drops
+those it leaves. One whose body only reads or changes what it captured by value (a closure
+a function returns: `fn worker(tx: Sender<int>) -> impl FnOnce() { || { tx.send(1) ?! "open"; } }`)
+is called through a borrow by `Fn` and `FnMut`, and its body is the same when it is called
+by value (`FnOnce`: a generic `f()`, a `Box<dyn FnOnce()>`, a task's closure): nothing drops
+the captures then, so an `Rc` it holds is never released and a channel's `Sender` never
+closes (a receiver's loop waits for ever; `let tx = tx;` in the body is the way round).
+Left: a body of its own for the call by value, as an anonymous impl's method has for a
+vtable (`glue::anon_thunk`), which calls the closure through a borrow and then drops it, on
+return and on unwinding; `Mono::method` giving it for `call_once` of such a closure, a
+vtable's `FnOnce` slot holding it, and a task's shim running it (`Does::Run`); tests on
+every runner with an `Rc`'s count and a type with `Drop`, and of no second drop.
 
 **P145. Standard output and input** (`mods/runtime`, `crates/os`, `crates/rt`, `crates/mir`,
 `crates/interp`, `crates/wasm`; each M; [`lifecycle.md`](lifecycle.md)). `Stdio` hands out

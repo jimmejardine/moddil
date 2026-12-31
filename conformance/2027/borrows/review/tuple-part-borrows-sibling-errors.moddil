@@ -1,0 +1,26 @@
+// covers: view.borrow.1
+//
+// A tuple's part borrows its sibling, read by Drop after the sibling is dropped: refused.
+
+view Watch {
+    r: &Vec<int>,
+    out: &mut int,
+}
+impl Drop for Watch {
+    fn drop(self) {
+        let z: Vec<int> = [99];
+        *self.out = self.r[0] + z[0] - 99;
+    }
+}
+fn mk7() -> Vec<int> {
+    [7]
+}
+test "t" {
+    let mut seen = 0;
+    let w0: Vec<int> = [0];
+    {
+        let mut t = (Watch { r: &w0, out: &mut seen }, mk7());
+        t.0.r = &t.1;  //~ E0308
+    }
+    assert(seen == 7);
+}

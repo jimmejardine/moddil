@@ -1,0 +1,43 @@
+// covers: view.borrow.3
+//
+// Views of parts of a text, collected in a `Vec` and looked up.
+
+view Pair {
+    k: &str,
+    v: &str,
+}
+fn parse(s: &str) -> Vec<Pair> {
+    let mut out: Vec<Pair> = [];
+    let mut rest = s;
+    loop {
+        let (line, more) = match rest.split_once(";") {
+            Some((a, b)) => (a, b),
+            None         => (rest, ""),
+        };
+        match line.split_once("=") {
+            Some((k, v)) => {
+                out.push(Pair { k: k.trim(), v: v.trim() });
+            }
+            None => {}
+        }
+        if more.is_empty() {
+            break;
+        }
+        rest = more;
+    }
+    out
+}
+fn lookup(ps: &Vec<Pair>, k: &str) -> Option<&str> {
+    for p in ps.iter() {
+        if p.k == k {
+            return Some(p.v);
+        }
+    }
+    None
+}
+test "t" {
+    let cfg = "a = 1; b = two;c=3".to_string();
+    let ps = parse(&cfg);
+    assert(ps.len() == 3);
+    assert(lookup(&ps, "b") == Some("two"));
+}

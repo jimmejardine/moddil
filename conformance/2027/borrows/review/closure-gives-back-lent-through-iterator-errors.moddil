@@ -1,0 +1,32 @@
+// covers: view.borrow.6
+//
+// Closure gives back what it was lent, through an iterator: refused.
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn with_local<R, F: Fn(&Vec<Vec<int>>) -> R>(f: F) -> R {
+    let v: Vec<Vec<int>> = [[7]];
+    f(&v)  //~ E0308
+}
+test "t" {
+    let r: Option<&Vec<int>> = with_local(|v| {
+        let mut o = None;
+        for x in v {
+            o = Some(x);
+        }
+        o
+    });
+    churn();
+    assert(first(&r) == 7);
+}

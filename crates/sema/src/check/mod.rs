@@ -391,8 +391,8 @@ impl Inference {
     }
 
     /// What its callers see of the closure at `e`, if it was written for a bound or is a
-    /// method of an anonymous impl: of each parameter, and whether its result is declared to
-    /// hold a borrow (`view.borrow.2`).
+    /// method of an anonymous impl: of each parameter, and whether every bound it was
+    /// written for is `FnOnce`, so that it is called once at most (`view.borrow.6`).
     pub fn closure_seen(&self, e: ExprId) -> Option<&(Vec<crate::Seen>, bool)> {
         self.closure_seen.get(&e)
     }
@@ -1203,9 +1203,10 @@ struct Checker<'a> {
     self_opaque: Option<(u32, Ty)>,
     /// The closure traits bounds need (`F: Fn(…)`), checked once closures' kinds are known.
     kind_reqs: Vec<(Ty, u32, TextRange)>,
-    /// `Copy` and `Clone` asked of types, asked again of closures once their captures are known
-    /// (`expr.closure.copy.1`).
-    copy_reqs: Vec<(Ty, u32, TextRange)>,
+    /// The traits asked of types, asked again of closures once their captures are known: a
+    /// closure is `Copy`, `Clone` or `Owned` by what it captures (`expr.closure.copy.1`,
+    /// `alloc.owned.1`), and so has a trait an impl gives each type that is one.
+    copy_reqs: Vec<(Ty, TraitRef, TextRange)>,
     /// Bounds' fixed associated types (`Output = R`) still to settle: the associated type, the
     /// type it must be, and where.
     assoc_eqs: Vec<(Ty, Ty, TextRange)>,
@@ -1690,11 +1691,10 @@ impl Checker<'_> {
         ) {
             self.kind_reqs.push((ty.clone(), trait_ref.trait_, range));
         }
-        if [Lang::Copy, Lang::Clone, Lang::Owned]
-            .into_iter()
-            .any(|l| self.items.lang(l) == Some(trait_ref.trait_))
-        {
-            self.copy_reqs.push((ty.clone(), trait_ref.trait_, range));
+        // Asked again of a closure once its captures are known: `Copy`, `Clone` and `Owned`
+        // are had by what it holds, and so is a trait an impl gives every type that is one.
+        if self.closure_trait(trait_ref.trait_).is_none() {
+            self.copy_reqs.push((ty.clone(), trait_ref.clone(), range));
         }
         self.obligations.push(Obligation {
             ty,

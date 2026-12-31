@@ -1,0 +1,20 @@
+// covers: view.borrow.3
+//
+// Borrows of parts of a text, collected in a `Vec`.
+
+fn words(s: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = [];
+    let mut rest = s;
+    while let Some((a, b)) = rest.split_once(" ") {
+        out.push(a);
+        rest = b;
+    }
+    out.push(rest);
+    out
+}
+test "t" {
+    let text = "a bb ccc".to_string();
+    let ws = words(&text);
+    assert(ws.len() == 3);
+    assert(ws[2] == "ccc");
+}

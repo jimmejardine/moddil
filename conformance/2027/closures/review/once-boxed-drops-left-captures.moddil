@@ -1,0 +1,18 @@
+// covers: expr.closure.capture.1, expr.closure.stored.1
+//
+// A stored `FnOnce` closure that moves a capture out drops the captures it leaves when it is
+// called.
+
+fn mk(r: Rc<int>, q: Rc<int>) -> Box<dyn FnOnce() -> int> {
+    Box::new(|| {
+        let r = r;
+        *r + *q
+    })
+}
+test "t" {
+    let a = (5).to_rc();
+    let f = mk(a.share(), a.share());
+    let x = f();
+    assert(x == 10);
+    assert(Rc::strong_count(&a) == 1);
+}

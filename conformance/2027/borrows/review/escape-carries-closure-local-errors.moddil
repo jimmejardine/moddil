@@ -1,0 +1,26 @@
+// covers: view.borrow.8
+//
+// Escape carries a borrow of the closure's local: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn call<F: Fn()>(f: F) {
+    f();
+}
+fn find(d: &Vec<int>) -> &Vec<int> {
+    call(|| {
+        let v: Vec<int> = [7];
+        escape &v;  //~ E0308
+    });
+    d
+}
+test "t" {
+    let d: Vec<int> = [1];
+    let r = find(&d);
+    churn();
+    assert(r[0] == 7);
+}

@@ -1,0 +1,29 @@
+// covers: view.borrow.7
+//
+// A closure gives its captured &mut twice: refused.
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+fn use2(a: &mut Vec<int>, b: &Vec<int>) -> int {
+    let e = &b[0];
+    grow(a);
+    *e
+}
+
+test "t" {
+    let mut v: Vec<int> = [7];
+    let mut f = || &mut v;  //~ E0308
+    let a = f();
+    let b = f();
+    assert(use2(a, b) == 7);
+}

@@ -1,0 +1,29 @@
+// covers: view.borrow.6
+//
+// A method that calls a closure for a value it then holds, and gives a borrow of.
+
+struct Memo {
+    keys: Vec<int>,
+    vals: Vec<int>,
+}
+impl Memo {
+    fn get_or<F: FnOnce(int) -> int>(&mut self, k: int, f: F) -> &int {
+        let mut i = 0;
+        while i < self.keys.len() {
+            if self.keys[i] == k {
+                return &self.vals[i];
+            }
+            i += 1;
+        }
+        self.keys.push(k);
+        self.vals.push(f(k));
+        &self.vals[self.vals.len() - 1]
+    }
+}
+test "t" {
+    let mut m = Memo { keys: [], vals: [] };
+    let base = 10;
+    let a = *m.get_or(2, |k| k * base);
+    let b = *m.get_or(2, |k| k * 0);
+    assert(a == 20 && b == 20);
+}

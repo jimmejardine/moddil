@@ -1,0 +1,34 @@
+// covers: view.borrow.3
+//
+// A view over a `&str` gives parts of the text, which outlive the view's own borrow.
+
+view Parser {
+    rest: &str,
+}
+impl Parser {
+    fn word(&mut self) -> Option<&str> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        match self.rest.split_once(" ") {
+            Some((a, b)) => {
+                self.rest = b;
+                Some(a)
+            }
+            None => {
+                let a = self.rest;
+                self.rest = "";
+                Some(a)
+            }
+        }
+    }
+}
+test "t" {
+    let text = "hello big world".to_string();
+    let mut p = Parser { rest: &text };
+    let a = p.word();
+    let b = p.word();
+    assert(a == Some("hello"));
+    assert(b == Some("big"));
+    assert(p.rest == "world");
+}

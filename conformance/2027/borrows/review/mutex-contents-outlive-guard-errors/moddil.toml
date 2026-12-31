@@ -1,0 +1,6 @@
+[mod]
+name = "mutex_contents_outlive_guard_errors"
+edition = "2027"
+
+[dependencies]
+sync = { path = "../../../../../mods/sync" }

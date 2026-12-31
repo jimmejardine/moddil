@@ -50,8 +50,9 @@ impl<T: Owned> Mutex<T> {
         Guard { mutex: self }
     }
 
-    /// Runs `f` on the value, holding the lock for the call only.
-    pub fn with<R, F: FnOnce(&mut T) -> R>(&self, f: F) -> R with suspend {
+    /// Runs `f` on the value, holding the lock for the call only: what `f` gives holds no
+    /// borrow, so none of the value outlives the lock.
+    pub fn with<R: Owned, F: FnOnce(&mut T) -> R>(&self, f: F) -> R with suspend {
         let g = self.lock();
         let r = unsafe("the guard holds the lock, so nothing else reaches the value") {
             f(&mut *self.value.get())

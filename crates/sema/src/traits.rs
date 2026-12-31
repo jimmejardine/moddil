@@ -1140,9 +1140,10 @@ impl<'a> Solver<'a> {
     /// checks what it points to), and a `dyn Trait` only if `Owned` is among its trait's
     /// supertraits. A struct's or an enum's type arguments are asked whatever its fields are:
     /// an `Rc<&int>` holds its `&int` behind a raw pointer, and a channel's end holds what it
-    /// carries in the runtime. `seen` holds the types being asked, each with its arguments: a
-    /// type inside itself holds a borrow only if something else in it does. One that holds
-    /// itself with ever other arguments is not `Owned`, past a depth.
+    /// carries in the runtime. `seen` holds the types asked, each with its arguments and each
+    /// once: a type inside itself holds a borrow only if something else in it does, and one
+    /// asked before has given its answer. A walk of more of them than [`ItemTree::WALKED`]
+    /// says the type is not `Owned`.
     fn owned(&mut self, ty: &Ty, seen: &mut Vec<Ty>) -> Answer {
         let Some(owned) = self.tree.lang_ref(Lang::Owned) else {
             return Answer::No;
@@ -1175,7 +1176,7 @@ impl<'a> Solver<'a> {
                 if seen.contains(ty) {
                     return Answer::Yes(Source::Builtin);
                 }
-                if seen.len() > 64 {
+                if seen.len() > ItemTree::WALKED {
                     return Answer::No;
                 }
                 let mut held: Vec<Ty> = def
@@ -1186,9 +1187,7 @@ impl<'a> Solver<'a> {
                     .collect();
                 held.extend(args.iter().cloned());
                 seen.push(ty.clone());
-                let found = all(self, held, seen);
-                seen.pop();
-                found
+                all(self, held, seen)
             }
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => {
                 all(self, vec![(**t).clone()], seen)

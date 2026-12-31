@@ -47,7 +47,7 @@ fn handler_inside_the_scope() with spawn {
     let mut image = Image::new(8, 8);
     let p: f32 = 0.5;
     scope(|s| {
-        with Gpu = (Simulator {}) {  //~ E0308
+        with Gpu = (Simulator {}) {
             launch_in(s, fill, &p, &mut image);  //~ E0308
         }
     });

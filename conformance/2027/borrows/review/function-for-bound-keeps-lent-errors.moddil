@@ -1,0 +1,29 @@
+// covers: view.borrow.6
+//
+// A bound whose first argument is a place that keeps borrows lets what is given for it keep the second:
+// the function with the bound lends it no borrow of a local.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+fn put<T>(slot: &mut Option<T>, x: T) {
+    *slot = Some(x);
+}
+fn lend<F: Fn(&mut Option<&Vec<int>>, &Vec<int>)>(slot: &mut Option<&Vec<int>>, f: F) {
+    let v: Vec<int> = [7];
+    f(slot, &v);  //~ E0308
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    lend(&mut o, put);
+    churn();
+    assert(first(&o) == 7);
+}

@@ -1,0 +1,26 @@
+// covers: view.borrow.6, alloc.owned.1
+//
+// `Mutex::with` gives what its closure makes only if that holds no borrow: the value is lent for
+// the call.
+
+use sync::{Mutex, RwLock, AtomicRc};
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn seven() -> Vec<int> {
+    [7]
+}
+
+test "t" {
+    let m = Mutex::new(seven());
+    let r: &mut Vec<int> = m.with(|v| v);  //~ E0402
+    let e = &r[0];
+    let mut g = m.lock();
+    *g = [1];
+    churn();
+    assert(*e == 7);
+}

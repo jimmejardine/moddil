@@ -1,0 +1,6 @@
+[mod]
+name = "blanket_impl_owned_closure_in_mutex_errors"
+edition = "2027"
+
+[dependencies]
+sync = { path = "../../../../../mods/sync" }

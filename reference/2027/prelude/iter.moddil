@@ -365,7 +365,12 @@ impl<T> Iterator for IterMut<T> {
         if self.pos < self.slice.len() {
             let i = self.pos;
             self.pos += 1;
-            Some(&mut self.slice[i])
+            // A borrow of the element for as long as the slice's, not for this call alone,
+            // which a reborrow through `self` would be (`view.borrow.7`).
+            let p: *mut T = &mut self.slice[i];
+            unsafe("each element is given once, and it is the slice's, which the item borrows") {
+                Some(&mut *p)
+            }
         } else {
             None
         }

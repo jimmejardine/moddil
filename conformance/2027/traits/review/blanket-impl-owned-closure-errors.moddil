@@ -1,0 +1,39 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// A trait with `Owned` above it, had by a blanket impl for `T: Owned`: a closure that borrows a
+// local does not have it.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Tr3: Owned {}
+impl<T: Owned> Tr3 for T {}
+
+fn pipe<S: Tr3>() -> (Sender<S>, Receiver<S>) {
+    channel::<S>(1)
+}
+
+test "t" {
+    let (tx, rx) = pipe();  //~ E0402
+    {
+        let v: Vec<int> = [7];
+        let f = || v[0];
+        try {
+            tx.send(f)?;
+        } catch {
+            Closed => {}
+        }
+    }
+    churn();
+    match rx.recv() {
+        Some(f) => {
+            assert(f() == 7);
+        }
+        None => {
+            assert(false);
+        }
+    }
+}

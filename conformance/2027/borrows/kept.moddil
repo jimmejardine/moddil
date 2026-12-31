@@ -127,9 +127,30 @@ test "what a bound's method and a closure are given, they may keep" {
     first(&o) + first(&p) + *kept[0]  // => 21
 }
 
-fn with_a_local<R, F: Fn(&Vec<int>) -> R>(f: F) -> R {
+fn with_a_local<R: Owned, F: Fn(&Vec<int>) -> R>(f: F) -> R {
     let v: Vec<int> = [7, 8];
     f(&v)
+}
+
+// A closure not known here that is lent what it takes keeps none of it.
+fn a_closure_lent_a_local<F: FnMut(&Vec<int>)>(f: F) {
+    let v: Vec<int> = [1];
+    given_to_a_closure(f, &v);
+}
+
+// What a closure makes of what it is lent borrows what the function was lent.
+fn map_all<T, U, F: Fn(&T) -> U>(xs: &Vec<T>, f: F) -> Vec<U> {
+    let mut out = Vec::new();
+    for x in xs.iter() {
+        out.push(f(x));
+    }
+    out
+}
+
+test "a closure's result holds what the closure was lent" {
+    let ns: Vec<Vec<int>> = [[1, 2], [3]];
+    let firsts = map_all(&ns, |n| &n[0]);
+    *firsts[0] + *firsts[1]  // => 4
 }
 
 fn pick<T, R, F: Fn(T) -> R>(t: T, f: F) -> R {

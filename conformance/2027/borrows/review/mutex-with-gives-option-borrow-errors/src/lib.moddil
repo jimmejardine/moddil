@@ -1,0 +1,29 @@
+// covers: view.borrow.6, alloc.owned.1
+//
+// `Mutex::with` gives no `Option` of a borrow of the value either.
+
+use sync::{Mutex, RwLock, AtomicRc};
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn seven() -> Vec<int> {
+    [7]
+}
+
+test "t" {
+    let m = Mutex::new(seven());
+    let r = m.with(|v| Some(&v[0]));  //~ E0402
+    let mut g = m.lock();
+    *g = [1];
+    churn();
+    match r {
+        Some(e) => {
+            assert(*e == 7);
+        }
+        None => {}
+    }
+}

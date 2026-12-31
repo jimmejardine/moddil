@@ -1,0 +1,29 @@
+// covers: view.borrow.5
+//
+// Index with a borrowed key: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+struct Tbl {
+    a: Vec<int>,
+}
+impl Index<&Vec<int>> for Tbl {
+    type Output = Vec<int>;
+    fn index(&self, i: &Vec<int>) -> &Vec<int> {
+        i  //~ E0310
+    }
+}
+test "t" {
+    let t = Tbl { a: [1] };
+    let r;
+    {
+        let v: Vec<int> = [7];
+        r = &t[&v];
+    }
+    churn();
+    assert(r[0] == 7);
+}

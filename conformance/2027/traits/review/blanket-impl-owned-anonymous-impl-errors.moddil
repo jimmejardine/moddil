@@ -1,0 +1,45 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// An anonymous impl that holds a borrow is not `Owned`, whatever blanket impl is asked.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Tr3: Owned {}
+impl<T: Owned> Tr3 for T {}
+
+fn pipe<S: Tr3>() -> (Sender<S>, Receiver<S>) {
+    channel::<S>(1)
+}
+
+trait G {
+    fn g(&self) -> int;
+}
+test "t" {
+    let (tx, rx) = pipe();  //~ E0402
+    {
+        let v: Vec<int> = [7];
+        let r = &v;
+        try {
+            tx.send(impl G {
+                fn g(&self) -> int {
+                    r[0]
+                }
+            })?;
+        } catch {
+            Closed => {}
+        }
+    }
+    churn();
+    match rx.recv() {
+        Some(f) => {
+            assert(f.g() == 7);
+        }
+        None => {
+            assert(false);
+        }
+    }
+}

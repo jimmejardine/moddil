@@ -184,9 +184,9 @@ impl Checker<'_> {
                 let of: Vec<_> = (self.bound_seen.iter())
                     .filter(|(t, ..)| self.solver.norm(t) == h)
                     .collect();
-                let gives = of.iter().any(|(_, _, gives)| *gives);
+                let once = of.iter().all(|(_, _, once)| *once);
                 (of.iter().find(|(_, seen, _)| seen.len() == params.len()))
-                    .map(|(_, seen, _)| (seen.clone(), gives))
+                    .map(|(_, seen, _)| (seen.clone(), once))
             }
             _ => None,
         });
@@ -306,10 +306,8 @@ impl Checker<'_> {
             let seen = (sig.params.iter().skip(1))
                 .map(|p| self.items.seen_as(&p.ty))
                 .collect();
-            let gives =
-                self.items.is_view(&sig.ret) || matches!(sig.ret, Ty::Opaque(_)) || sig.ret_lends;
             self.sig_hint = Some((params, Some(ret)));
-            self.seen_hint = Some((seen, gives));
+            self.seen_hint = Some((seen, false));
             let t = self.infer(closure);
             self.anon_fails.push((closure, fails));
             out.push((func, t));
@@ -671,12 +669,16 @@ impl Checker<'_> {
     /// Finds what each closure captures and so its kind, completes the closures' types, chooses
     /// the method each closure call runs, and checks the kinds the bounds need.
     pub(super) fn finish_closures(&mut self) {
-        if self.closures.is_empty()
-            && self.closure_calls.is_empty()
-            && self.kind_reqs.is_empty()
-            && self.copy_reqs.is_empty()
-        {
-            return;
+        if self.closures.is_empty() && self.closure_calls.is_empty() && self.kind_reqs.is_empty() {
+            // No closure is written here: none of the traits asked is asked of one.
+            let reqs = std::mem::take(&mut self.copy_reqs);
+            let of_closure = reqs.iter().any(|(t, _, _)| {
+                (self.solver.deep(t)).any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
+            });
+            if !of_closure {
+                return;
+            }
+            self.copy_reqs = reqs;
         }
         self.finish_closures_inner();
         self.check_spawns();
@@ -880,32 +882,75 @@ impl Checker<'_> {
         }
         // `Copy`, `Clone` and `Owned` asked of a closure before its captures were known,
         // asked again (`expr.closure.copy.1`, `alloc.owned.1`).
-        for (t, tr, range) in std::mem::take(&mut self.copy_reqs) {
+        let holds_closure = |t: &Ty| t.any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)));
+        for (t, trait_ref, range) in std::mem::take(&mut self.copy_reqs) {
             let t = f(&self.solver.deep(&t));
-            if !t.any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_))) {
+            if !holds_closure(&t) {
                 continue;
             }
-            let Some(trait_ref) = self.items.traits.get(tr as usize).map(|d| TraitRef {
-                trait_: tr,
-                name: d.name.as_str().into(),
-                args: Vec::new().into(),
-            }) else {
-                continue;
+            let tr = trait_ref.trait_;
+            let trait_ref = TraitRef {
+                args: (trait_ref.args.iter())
+                    .map(|a| f(&self.solver.deep(a)))
+                    .collect(),
+                ..trait_ref
             };
             if self.solver.implements(&t, &trait_ref) == crate::traits::Answer::No {
+                // Reported already, where it did not turn on what the closure captures.
+                let told = (self.out.diagnostics.iter())
+                    .any(|d| d.code == Code::E0402 && d.range == range);
+                if told {
+                    continue;
+                }
                 let shown = self.show(&t);
                 let why = if self.items.lang(Lang::Owned) == Some(tr) {
                     "a closure is `Owned` only if it borrows nothing: each local it uses is \
                      moved in, and holds no borrow itself"
-                } else {
+                } else if [Lang::Copy, Lang::Clone]
+                    .into_iter()
+                    .any(|l| self.items.lang(l) == Some(tr))
+                {
                     "a closure is `Copy` and `Clone` only if it changes nothing it holds and \
                      holds only `Copy` values"
+                } else {
+                    "the impl that gives it asks of the closure what it has only by what it \
+                     captures: a closure is `Owned` only if it borrows nothing, and `Copy` \
+                     and `Clone` only if it changes nothing it holds and holds only `Copy` \
+                     values"
                 };
                 self.report(
                     Code::E0402,
                     range,
                     format!("`{shown}` does not implement `{}`: {why}", trait_ref.name),
                 );
+            }
+        }
+        // The bounds of the types a closure is given for (`struct W<T: Owned>`), asked again.
+        if !self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
+            let at: Vec<(Ty, moddil_syntax::TextRange)> = (self.out.expr_types.iter())
+                .zip(self.body.exprs.iter())
+                .map(|(t, (_, e))| (t.clone(), e.range))
+                .chain(
+                    (self.out.pat_types.iter())
+                        .zip(self.body.pats.iter())
+                        .map(|(t, (_, p))| (t.clone(), p.range)),
+                )
+                .filter(|(t, _)| holds_closure(t) && t.any(&|x| matches!(x, Ty::Adt(..))))
+                .collect();
+            let mut seen: Vec<Ty> = Vec::new();
+            for (t, range) in at {
+                if seen.contains(&t) {
+                    continue;
+                }
+                seen.push(t.clone());
+                for (named, bound) in self.solver.unmet_type_bounds(&t) {
+                    let message = format!("`{named}` needs `{bound}`");
+                    let told = (self.out.diagnostics.iter())
+                        .any(|d| d.code == Code::E0402 && d.message == message);
+                    if !told {
+                        self.report(Code::E0402, range, message);
+                    }
+                }
             }
         }
         // The kinds the bounds need.

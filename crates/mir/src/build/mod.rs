@@ -426,6 +426,11 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
         Ty::tuple(c.params.to_vec()),
         Some("{arguments}".to_string()),
     );
+    // A closure that moves a capture out is called once, by value: the captures are its
+    // own, and it drops those it leaves.
+    if c.kind == moddil_sema::ClosureKind::FnOnce {
+        b.scopes.push(ScopeItem::Local(env));
+    }
     for (k, cap) in types.captures(e).iter().enumerate() {
         let field = Place::local(env).field(k as u32);
         match *cap {

@@ -1,0 +1,42 @@
+// covers: view.borrow.5
+//
+// Lent borrow kept through an iterator, impl called through a bound: refused.
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Sink0 {
+    fn put(&mut self, x: &Vec<Vec<int>>);
+}
+impl Sink0 for Out {
+    fn put(&mut self, x: &Vec<Vec<int>>) {
+        *self.o = x.iter().next();  //~ E0308
+    }
+}
+fn fill<S: Sink0>(s: &mut S, x: &Vec<Vec<int>>) {
+    s.put(x);
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<Vec<int>> = [[7]];
+        let mut out = Out { o: &mut o };
+        fill(&mut out, &v);
+    }
+    churn();
+    assert(first(&o) == 7);
+}

@@ -1,0 +1,20 @@
+// covers: item.struct.recursive.2
+//
+// A type that holds itself on the heap with the same arguments, or with them in another order,
+// names a few types only: it is accepted.
+
+struct L<T> {
+    head: T,
+    next: Option<Box<L<T>>>,
+}
+struct P<A, B> {
+    a: Vec<P<B, A>>,
+    x: Option<A>,
+    y: Option<B>,
+}
+test "t" {
+    let l = L { head: 1, next: None };
+    assert(l.head == 1);
+    let p: P<int, bool> = P { a: [], x: None, y: None };
+    assert(p.a.len() == 0);
+}

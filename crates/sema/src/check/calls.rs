@@ -207,15 +207,10 @@ impl Checker<'_> {
                     Some(Ty::Tuple(ts)) => ts.iter().map(|t| self.items.seen_as(t)).collect(),
                     _ => Vec::new(),
                 };
-                // A result declared a view may hold what the closure was lent; so may what
-                // is made of a lender's item, which borrows the lender as the item does
-                // (`iter.lend.2`).
-                let gives =
-                    p.assoc.iter().any(|(i, t)| {
-                        *i == 0 && (self.items.is_view(t) || matches!(t, Ty::Opaque(_)))
-                    }) || matches!(p.trait_ref.args.first(), Some(Ty::Tuple(ts))
-                    if ts.iter().any(|t| self.items.lent_item(t)));
-                self.bound_seen.push((ty.clone(), seen, gives));
+                // Whether the bound is `FnOnce`: one that is `Fn` or `FnMut` too may call
+                // the closure again (`view.borrow.7`).
+                let once = self.items.lang(Lang::FnOnce) == Some(tr.trait_);
+                self.bound_seen.push((ty.clone(), seen, once));
             }
             for (i, fixed) in &p.assoc {
                 let name = self.items.traits[tr.trait_ as usize].assoc[*i as usize]

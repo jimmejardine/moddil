@@ -1,0 +1,20 @@
+// covers: view.borrow.6, task.scope.2
+//
+// A task of a scope kept past the scope, through a closure's result written to an argument:
+// refused.
+
+fn gput<T, U, F: Fn(U) -> T>(slot: &mut Option<T>, x: U, f: F) {
+    *slot = Some(f(x));
+}
+test "t" {
+    let mut keep = None;
+    scope(|s| {
+        gput(&mut keep, s.spawn(|| 1), |x| x);  //~ E0308
+    });
+    match keep {
+        Some(t) => {
+            assert(t.join() == 1);
+        }
+        None => {}
+    }
+}

@@ -1,0 +1,28 @@
+// covers: view.borrow.6
+//
+// A function given for a closure bound is held to the bound: what it fails with holds no borrow it was lent.
+
+view Slot {
+    r: &Vec<int>,
+}
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+fn bad(x: &Vec<int>) -> int with fail(Slot) {
+    fail(Slot { r: x })
+}
+fn with_local<E, F: Fn(&Vec<int>) -> int with fail(E)>(f: F) -> int with fail(E) {
+    let v: Vec<int> = [7];
+    f(&v)?
+}
+test "t" {
+    let got = try { with_local(bad)? } catch {  //~ E0308
+        s => {
+            churn();
+            s.r[0]
+        }
+    };
+    assert(got == 7);
+}

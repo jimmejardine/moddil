@@ -1,0 +1,35 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// An impl for `Option<T>` with `T: Owned` is not one for an `Option` of a closure that borrows.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Tr4: Owned {}
+impl<T: Owned> Tr4 for Option<T> {}
+fn pipe4<S: Tr4>() -> (Sender<S>, Receiver<S>) {
+    channel::<S>(1)
+}
+test "t" {
+    let (tx, rx) = pipe4();  //~ E0402
+    {
+        let v: Vec<int> = [7];
+        try {
+            tx.send(Some(|| v[0]))?;
+        } catch {
+            Closed => {}
+        }
+    }
+    churn();
+    match rx.recv() {
+        Some(Some(f)) => {
+            assert(f() == 7);
+        }
+        _ => {
+            assert(false);
+        }
+    }
+}

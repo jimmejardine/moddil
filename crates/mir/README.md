@@ -26,12 +26,16 @@ their scope, and locals end with `StorageDead`. The `borrowck(owner)` query chec
 it: moves (maybe-moved places), loans (which locals hold which borrows, and which locals are live)
 and their conflicts, borrows outliving their locals or temporaries, returned borrows, and moves out
 of values with destructors. A borrow written through what reaches a place (a borrow, a field, an
-element, a closure's capture) is held by each place that reaches it, and a call may keep what
-its arguments borrow in what another argument reaches (`view.borrow.2`): by the types the
-function declares, and for a type it does not know by which of its type parameters reach which
-(`ownership/carried.rs`, with each closure's summary: whether its body gives back, or keeps,
-what it is given). A parameter's borrows arrive as loans of what the caller passed and of what
-that holds, so a body keeps or gives back what it is lent only where its callers see it.
+element, a closure's capture) is held by each place that reaches it (`view.borrow.2`). A call is
+taken to do everything its callee's signature permits, and a body is held to what its own
+permits (`view.borrow.3`): both ask one function from a signature to what it permits
+(`ownership/permits.rs`, `Permits`: what the result, the error and each argument's places may
+hold of each argument, by the declared types, the `from` clause, which type parameters reach
+which through the bounds, and for a closure the bound it was written for). An impl's method is
+held to its trait's declaration, and a closure written for no bound to the strictest reading.
+A parameter's borrows arrive as loans of what the caller passed and of what that holds, so a
+body keeps or gives back what it is lent only where its callers see it. A closure that moves a
+capture out owns its captures (they are dropped where its body ends).
 `diagnostics(file)` combines it with the front end's.
 
 `call_graph(program)` also says which instances reach what can differ for the same value (the

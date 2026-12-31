@@ -1,0 +1,35 @@
+// covers: view.borrow.6
+//
+// Closure writes by-value arg U into by-value arg T: refused.
+
+view Out {
+    o: &mut Option<&Vec<int>>,
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn f<T, U, F: Fn(T, U)>(x: T, y: U, k: F) {
+    k(x, y);
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        f(Out { o: &mut o }, &v, |t, y| {  //~ E0308
+            *t.o = Some(y);
+        });
+    }
+    churn();
+    assert(first(&o) == 7);
+}

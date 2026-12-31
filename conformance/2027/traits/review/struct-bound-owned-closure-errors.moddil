@@ -1,0 +1,12 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// A struct's own `T: Owned` bound is asked of a closure in a literal of it.
+
+struct W<T: Owned> {
+    x: T,
+}
+test "t" {
+    let v: Vec<int> = [7];
+    let w = W { x: || v[0] };  //~ E0402
+    assert((w.x)() == 0);
+}

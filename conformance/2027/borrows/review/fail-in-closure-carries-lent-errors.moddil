@@ -1,0 +1,31 @@
+// covers: view.borrow.6
+//
+// Fail in a closure carries what it was lent: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+view EV {
+    r: &Vec<int>,
+}
+fn each_f<F: FnMut(&Vec<int>) with fail(EV)>(mut f: F) with fail(EV) {
+    let v: Vec<int> = [7];
+    f(&v)?;
+}
+test "t" {
+    let r = try {
+        each_f(|v| {
+            fail(EV { r: v });  //~ E0308
+        })?
+    };
+    churn();
+    match r {
+        Ok(_)  => {}
+        Err(e) => {
+            assert(e.r[0] == 7);
+        }
+    }
+}

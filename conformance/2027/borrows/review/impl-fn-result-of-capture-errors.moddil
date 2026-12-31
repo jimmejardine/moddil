@@ -1,0 +1,22 @@
+// covers: view.borrow.4
+//
+// Impl Fn result of a generic capture: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn mk<T: Copy>(v: T) -> impl Fn() -> T {
+    || v
+}
+test "t" {
+    let f;
+    {
+        let v: Vec<int> = [7];
+        f = mk(&v);  //~ E0308
+    }
+    churn();
+    assert(f()[0] == 7);
+}

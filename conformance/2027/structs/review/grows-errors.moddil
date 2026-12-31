@@ -1,0 +1,21 @@
+// covers: item.struct.recursive.2
+//
+// A struct that holds itself, on the heap, with type arguments that grow: there is no end to the
+// types it names.
+
+struct S<T> {  //~ E0211
+    v: Vec<S<(T, T)>>,
+}
+
+enum E<T> {  //~ E0211
+    Leaf(T),
+    Node(Box<E<(T, T)>>),
+}
+
+struct A<T> {  //~ E0211
+    b: Vec<B<Option<T>>>,
+}
+
+struct B<T> {  //~ E0211
+    a: Vec<A<(T, int)>>,
+}

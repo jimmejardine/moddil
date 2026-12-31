@@ -25,3 +25,10 @@ the fields written: each literal has its own value. A positional field has none.
 
 **item.struct.recursive.1** A struct or enum may not contain itself, directly or through other
 structs, enums and tuples, since its values would be infinitely large (E0211).
+
+**item.struct.recursive.2** A struct or enum with type parameters may hold itself behind a
+`Box`, a `Vec` or another type that keeps its values elsewhere, with the type arguments it was
+given, in any order (`struct Tree<T> { kids: Vec<Tree<T>> }`): not with type arguments that
+grow, directly or through the other types it names
+(`struct S<T> { v: Vec<S<(T, T)>> }`, `enum E<T> { Leaf(T), Node(Box<E<Option<T>>>) }`), since
+each of its types would then hold another, larger one, without end (E0211).

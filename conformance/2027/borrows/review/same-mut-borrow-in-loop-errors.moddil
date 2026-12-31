@@ -1,0 +1,42 @@
+// covers: view.borrow.7
+//
+// The same &mut borrow made twice by a loop: refused.
+
+fn grow(r: &mut Vec<int>) {
+    r.push(1);
+    r.push(2);
+    r.push(3);
+    r.push(4);
+    r.push(5);
+    r.push(6);
+    r.push(7);
+    r.push(8);
+    r.push(9);
+}
+
+fn use2(a: &mut Vec<int>, b: &Vec<int>) -> int {
+    let e = &b[0];
+    grow(a);
+    *e
+}
+
+test "t" {
+    let mut v: Vec<int> = [7];
+    let mut a: Option<&mut Vec<int>> = None;
+    let mut b: Option<&mut Vec<int>> = None;
+    for i in 0..2 {
+        b = a;
+        a = Some(&mut v);  //~ E0305
+    }
+    match a {
+        Some(m) => {
+            match b {
+                Some(n) => {
+                    assert(use2(m, n) == 7);
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+}

@@ -1,0 +1,6 @@
+[mod]
+name = "mutex_with_gives_option_borrow_errors"
+edition = "2027"
+
+[dependencies]
+sync = { path = "../../../../../mods/sync" }

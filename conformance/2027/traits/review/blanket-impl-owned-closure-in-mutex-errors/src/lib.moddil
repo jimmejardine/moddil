@@ -1,0 +1,37 @@
+// covers: alloc.owned.1, generic.bound.2
+//
+// A mutex of a closure that borrows, made through a bound a blanket impl for `T: Owned` gives:
+// refused.
+
+use sync::Mutex;
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait Tr3: Owned {}
+impl<T: Owned> Tr3 for T {}
+
+fn empty<S: Tr3>() -> Mutex<Option<S>> {
+    Mutex::new(None)
+}
+
+test "t" {
+    let m = empty();  //~ E0402 E0402
+    {
+        let v: Vec<int> = [7];
+        let f = || v[0];
+        *m.lock() = Some(f);  //~ E0402 E0402 E0402
+    }
+    churn();
+    match m.into_inner() {  //~ E0402
+        Some(f) => {
+            assert(f() == 7);
+        }
+        None => {
+            assert(false);
+        }
+    }
+}

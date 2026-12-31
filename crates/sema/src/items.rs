@@ -97,6 +97,13 @@ pub(crate) struct Counts {
 }
 
 impl ItemTree {
+    /// The most structs and enums, each with its arguments, that a walk of what a type holds
+    /// looks into: each once, so that a walk takes time in the number of them and not in
+    /// the number of ways one holds another. Past it a walk gives its cautious answer. A
+    /// type that holds itself with ever larger arguments, the one way to have more, is
+    /// refused where it is declared (`item.struct.recursive.2`).
+    pub(crate) const WALKED: usize = 4096;
+
     /// `ty` as a message names it: a hidden struct by what code names it by, a wrapped
     /// function's arguments as `f::Args` (`attr.around.args.1`), which is that struct at the
     /// function's parameters' types.
@@ -382,6 +389,10 @@ pub struct Seen {
     pub keeps_passed: bool,
     /// What it holds is declared to hold such a `&mut` borrow.
     pub keeps_held: bool,
+    /// It is a borrow of a scope's handle, which a closure is lent for the call alone
+    /// whatever its result's type: neither its result nor its error holds it
+    /// (`task.scope.2`).
+    pub alone: bool,
 }
 
 /// Why a refinement does not have a trait from its base ([`ItemTree::not_inherited`]).
@@ -2248,9 +2259,9 @@ impl ItemTree {
     /// arguments, which it may hold where no field shows: behind a raw pointer, as an `Rc`
     /// does, or in the runtime, as a channel's end does), is one `hit` says. Not what a
     /// borrow or a raw pointer written in it points to: `hit` says so of those itself.
-    /// `seen` holds the structs and enums being looked into, each with its arguments: an
-    /// `Option<Option<W>>` is looked into twice. A type that holds itself with ever other
-    /// arguments is taken to hold one, past a depth.
+    /// `seen` holds the structs and enums looked into, each with its arguments and each
+    /// once: one that is there holds none that was not found already. A walk of more of
+    /// them than [`ItemTree::WALKED`] takes the type to hold one.
     fn type_has(&self, ty: &Ty, seen: &mut Vec<Ty>, hit: &dyn Fn(&Ty) -> bool) -> bool {
         if hit(ty) {
             return true;
@@ -2267,18 +2278,16 @@ impl ItemTree {
                 if seen.contains(ty) {
                     return false;
                 }
-                if seen.len() > 64 {
+                if seen.len() > Self::WALKED {
                     return true;
                 }
                 seen.push(ty.clone());
                 let n = self.adts[*a as usize].variants.len() as u32;
-                let found = (0..n).any(|v| {
+                (0..n).any(|v| {
                     self.field_types(ty, v)
                         .iter()
                         .any(|t| self.type_has(t, seen, hit))
-                }) || args.iter().any(|t| self.type_has(t, seen, hit));
-                seen.pop();
-                found
+                }) || args.iter().any(|t| self.type_has(t, seen, hit))
             }
             _ => false,
         }
@@ -2290,6 +2299,49 @@ impl ItemTree {
     pub fn may_take_borrow(&self, ty: &Ty) -> bool {
         let hit = |t: &Ty| matches!(t, Ty::Ref(true, to) if self.is_view(to));
         ty.any(&hit) || self.type_has(ty, &mut Vec::new(), &hit)
+    }
+
+    /// Whether a borrow can be put in a value of type `ty` by what it holds of a type not
+    /// known here, where the types `owned` hold no borrow: a type parameter, an associated
+    /// type, an `impl Trait`; a `dyn Trait` only if a method of the trait, or of a
+    /// supertrait, takes a value of a type parameter, or the trait is given a type that
+    /// holds a borrow, since a trait's declaration is the signature of every impl
+    /// (`view.borrow.5`).
+    pub fn unknown_takes(&self, ty: &Ty, owned: &[Ty]) -> bool {
+        match ty {
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) => !owned.contains(ty),
+            Ty::Dyn(d, fixed) => {
+                let holds = |t: &Ty| self.is_view(t) || self.may_be_view_but(t, owned);
+                let names_param = |t: &Ty| {
+                    t.any(&|x: &Ty| matches!(x, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_)))
+                };
+                let own = |t: &Ty| match t {
+                    Ty::Ref(_, to) => matches!(**to, Ty::Param(0, _)),
+                    t => matches!(t, Ty::Param(0, _)),
+                };
+                self.may_be_view_but(ty, owned)
+                    && (fixed.iter().any(|(_, t)| holds(t))
+                        || crate::traits::with_supertraits(self, ty, d)
+                            .iter()
+                            .any(|t| {
+                                t.args.iter().any(holds)
+                                    || self.traits[t.trait_ as usize].methods.iter().any(|&m| {
+                                        let sig = &self.fns[m as usize];
+                                        (sig.params.iter().enumerate()).any(|(i, p)| {
+                                            !(i == 0 && own(&p.ty)) && names_param(&p.ty)
+                                        })
+                                    })
+                            }))
+            }
+            _ => {
+                let mut found = false;
+                let _ = ty.map(&mut |t| {
+                    found = found || self.unknown_takes(t, owned);
+                    t.clone()
+                });
+                found
+            }
+        }
     }
 
     /// Whether a value of type `holder` can hold a borrow of a place of type `of`, or of a
@@ -2341,7 +2393,7 @@ impl ItemTree {
                 if seen.contains(ty) {
                     return;
                 }
-                if seen.len() > 64 {
+                if seen.len() > Self::WALKED {
                     *unknown = true;
                     return;
                 }
@@ -2355,7 +2407,6 @@ impl ItemTree {
                 for t in args.iter() {
                     self.borrowed_types(t, seen, out, unknown);
                 }
-                seen.pop();
                 // A view that shows no borrow holds them where its type does not say: a
                 // scope's handle, which holds what its tasks borrow.
                 if self.adts[*a as usize].is_view && out.len() == before {
@@ -2379,6 +2430,20 @@ impl ItemTree {
     /// place can reach: by value, behind a raw pointer or a `&mut` borrow. Or a type not
     /// known here.
     fn holds_one_of(&self, ty: &Ty, types: &[Ty], seen: &mut Vec<Ty>) -> bool {
+        self.holds_as(ty, types, seen, false)
+    }
+
+    /// Whether a borrow of a place of type `place`, or of part of it, can be a borrow of one
+    /// of the types `lent`: the place holds a value of one, where a borrow of the place can
+    /// reach. A type not known here is itself alone: a place of type `T` is lent as a
+    /// `&T`, and as no other type parameter's borrow.
+    pub fn holds_lent(&self, place: &Ty, lent: &[Ty]) -> bool {
+        let lent: Vec<Ty> = lent.iter().map(|t| self.bare(t)).collect();
+        self.holds_as(place, &lent, &mut Vec::new(), true)
+    }
+
+    /// [`ItemTree::holds_one_of`]; with `nominal`, a type not known here holds only itself.
+    fn holds_as(&self, ty: &Ty, types: &[Ty], seen: &mut Vec<Ty>, nominal: bool) -> bool {
         let plain = self.bare(ty);
         let is = types.iter().any(|t| match (t, &plain) {
             (Ty::Slice(e), Ty::Array(x, _) | Ty::Slice(x) | Ty::Buf(x)) => **e == **x,
@@ -2389,33 +2454,33 @@ impl ItemTree {
             return true;
         }
         match ty {
-            Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
-            Ty::Closure(c) => (c.captures.iter()).any(|t| self.holds_one_of(t, types, seen)),
-            Ty::Anon(a) => (a.captures().iter()).any(|t| self.holds_one_of(t, types, seen)),
-            Ty::Tuple(ts) | Ty::Errors(ts) => ts.iter().any(|t| self.holds_one_of(t, types, seen)),
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => !nominal,
+            Ty::Closure(c) => (c.captures.iter()).any(|t| self.holds_as(t, types, seen, nominal)),
+            Ty::Anon(a) => (a.captures().iter()).any(|t| self.holds_as(t, types, seen, nominal)),
+            Ty::Tuple(ts) | Ty::Errors(ts) => {
+                ts.iter().any(|t| self.holds_as(t, types, seen, nominal))
+            }
             Ty::Array(t, _)
             | Ty::Slice(t)
             | Ty::Buf(t)
             | Ty::Quantity(t, _)
             | Ty::Ptr(_, t)
-            | Ty::Ref(true, t) => self.holds_one_of(t, types, seen),
-            Ty::Refined(..) => self.holds_one_of(&self.base(ty), types, seen),
+            | Ty::Ref(true, t) => self.holds_as(t, types, seen, nominal),
+            Ty::Refined(..) => self.holds_as(&self.base(ty), types, seen, nominal),
             Ty::Adt(a, _, args) => {
                 if seen.contains(ty) {
                     return false;
                 }
-                if seen.len() > 64 {
+                if seen.len() > Self::WALKED {
                     return true;
                 }
                 seen.push(ty.clone());
                 let n = self.adts[*a as usize].variants.len() as u32;
-                let found = (0..n).any(|v| {
+                (0..n).any(|v| {
                     self.field_types(ty, v)
                         .iter()
-                        .any(|t| self.holds_one_of(t, types, seen))
-                }) || args.iter().any(|t| self.holds_one_of(t, types, seen));
-                seen.pop();
-                found
+                        .any(|t| self.holds_as(t, types, seen, nominal))
+                }) || args.iter().any(|t| self.holds_as(t, types, seen, nominal))
             }
             _ => false,
         }
@@ -2470,6 +2535,12 @@ impl ItemTree {
             if self.lang(Lang::Lender) == Some(a.trait_ref.trait_) && &*a.name == "Item")
     }
 
+    /// Whether `ty` is a borrow of a scope's handle (`task.scope.2`).
+    pub fn scope_handle(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Ref(_, to)
+            if to.adt().is_some_and(|a| self.lang(Lang::Scope) == Some(a)))
+    }
+
     /// What the callers of a function see of a parameter it declares as `declared`
     /// ([`Seen`]).
     pub fn seen_as(&self, declared: &Ty) -> Seen {
@@ -2481,18 +2552,22 @@ impl ItemTree {
                 held: true,
                 keeps_passed: false,
                 keeps_held: false,
+                alone: false,
             },
+            // A borrow of a lender's item: what it points to is lent as the item is.
             Ty::Ref(m, to) => Seen {
                 passed: true,
-                held: view(to),
+                held: view(to) || self.lent_item(to),
                 keeps_passed: *m && view(to),
                 keeps_held: self.may_take_borrow(to),
+                alone: self.scope_handle(declared),
             },
             other => Seen {
                 passed: false,
                 held: view(other),
                 keeps_passed: false,
                 keeps_held: self.may_take_borrow(other),
+                alone: false,
             },
         }
     }

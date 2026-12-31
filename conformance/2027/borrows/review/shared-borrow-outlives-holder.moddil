@@ -1,0 +1,20 @@
+// covers: view.borrow.7
+//
+// What a shared borrow a view holds points to is not dropped with the view: a borrow of part of it
+// outlives the view.
+
+view G {
+    r: &Vec<int>,
+}
+impl Drop for G {
+    fn drop(self) {}
+}
+test "t" {
+    let v: Vec<int> = [7];
+    let e: &int;
+    {
+        let g = G { r: &v };
+        e = &g.r[0];
+    }
+    assert(*e == 7);
+}

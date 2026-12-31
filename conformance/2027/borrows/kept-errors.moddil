@@ -129,28 +129,28 @@ fn changed_while_kept() {
 // What a function called may keep: its own local, never.
 fn a_local_through_a_parameter(slot: &mut Option<&Vec<int>>) {
     let v: Vec<int> = [1];
-    *slot = Some(&v);  //~ E0308 E0308
+    *slot = Some(&v);  //~ E0308
 }
 
 fn a_local_through_a_view_parameter(out: Out) {
     let v: Vec<int> = [1];
-    *out.o = Some(&v);  //~ E0308 E0308
+    *out.o = Some(&v);  //~ E0308
 }
 
 fn a_local_by_replace(slot: &mut Option<&Vec<int>>) {
     let v: Vec<int> = [1];
-    let old = replace(slot, Some(&v));  //~ E0308 E0308
+    let old = replace(slot, Some(&v));  //~ E0308
 }
 
 fn a_local_by_swap(slot: &mut Option<&Vec<int>>) {
     let v: Vec<int> = [1];
-    let mut mine = Some(&v);  //~ E0308
-    swap(slot, &mut mine);    //~ E0308
+    let mut mine = Some(&v);
+    swap(slot, &mut mine);  //~ E0308
 }
 
 fn a_local_by_push(xs: &mut Vec<&Vec<int>>) {
     let v: Vec<int> = [1];
-    xs.push(&v);  //~ E0308 E0308
+    xs.push(&v);  //~ E0308
 }
 
 // A call keeps what its arguments borrow in what another reaches.
@@ -221,12 +221,12 @@ impl Sink<&Vec<int>> for Out {
 
 fn a_local_given_to_a_bound<S: Sink<&Vec<int>>>(s: &mut S) {
     let v: Vec<int> = [1];
-    s.put(&v);  //~ E0308 E0308
+    s.put(&v);  //~ E0308
 }
 
 fn a_local_given_to_a_dyn(s: &mut dyn Sink<&Vec<int>>) {
     let v: Vec<int> = [1];
-    s.put(&v);  //~ E0308 E0308
+    s.put(&v);  //~ E0308
 }
 
 trait Take {
@@ -267,11 +267,6 @@ fn a_closure_keeps_what_it_is_given() {
     let n = o.is_some();
 }
 
-fn a_closure_not_known_keeps_a_local(f: impl FnMut(&Vec<int>)) {
-    let v: Vec<int> = [1];
-    given_to_a_closure(f, &v);  //~ E0308 E0308
-}
-
 // A borrow of what a parameter points to, in what that holds.
 view Own {
     o: &mut Option<&Vec<int>>,
@@ -293,8 +288,19 @@ impl Make<&Vec<int>> for Slot {
     }
 }
 
-fn a_result_not_known_to_borrow<S: Make<&Vec<int>>>(x: &Vec<int>) -> S {
-    S::make(x)  //~ E0308
+// A bound that names a borrow says the type may be made of one: the callers take the
+// result to hold what they lent (`view.borrow.4`).
+fn a_result_made_of_a_borrow<S: Make<&Vec<int>>>(x: &Vec<int>) -> S {
+    S::make(x)
+}
+
+fn its_caller_sees_the_borrow() -> int {
+    let s: Slot;
+    {
+        let v: Vec<int> = [1];
+        s = a_result_made_of_a_borrow(&v);  //~ E0308
+    }
+    s.r.len()
 }
 
 fn a_local_in_a_result_not_known<S: Make<&Vec<int>>>() -> S {
@@ -302,13 +308,11 @@ fn a_local_in_a_result_not_known<S: Make<&Vec<int>>>() -> S {
     S::make(&v)  //~ E0308
 }
 
+// A closure's result may hold what the closure was lent (`view.borrow.6`): a function that
+// lends its own local says the result holds no borrow, `R: Owned` (`borrows/kept.moddil`).
 fn with_a_local<R, F: Fn(&Vec<int>) -> R>(f: F) -> R {
     let v: Vec<int> = [1];
-    f(&v)
-}
-
-fn a_closure_gives_back_what_it_is_lent() {
-    let r = with_a_local(|v| v);  //~ E0308
+    f(&v)  //~ E0308
 }
 
 // An `Rc` of a borrow holds it, as each handle shared from it does.
@@ -357,7 +361,7 @@ fn a_task_writes() with spawn, suspend {
     scope(|s| {
         s.spawn(|| {
             let u: Vec<int> = [1];
-            o = Some(&u);  //~ E0308 E0308
+            o = Some(&u);  //~ E0308
         });
     });
 }

@@ -1,0 +1,30 @@
+// covers: view.borrow.3
+//
+// Fail carries a borrow of a local through a generic: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+view EV {
+    r: &Vec<int>,
+}
+fn raise<E>(e: E) with fail(E) {
+    fail(e);
+}
+fn f() with fail(EV) {
+    let v: Vec<int> = [7];
+    raise(EV { r: &v })?;  //~ E0308
+}
+test "t" {
+    let r = try { f()? };
+    churn();
+    match r {
+        Ok(_)  => {}
+        Err(e) => {
+            assert(e.r[0] == 7);
+        }
+    }
+}

@@ -1,0 +1,27 @@
+// covers: view.borrow.1
+//
+// A view borrows its own field, through a method: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+view Both2 {
+    r: &Vec<int>,
+    v: Vec<int>,
+}
+impl Both2 {
+    fn tie(&mut self) {
+        self.r = &self.v;  //~ E0308
+    }
+}
+test "t" {
+    let w0: Vec<int> = [0];
+    let mut b = Both2 { r: &w0, v: [7] };
+    b.tie();
+    b.v = [1];
+    churn();
+    assert(b.r[0] == 7);
+}

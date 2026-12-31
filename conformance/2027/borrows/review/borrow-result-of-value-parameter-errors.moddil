@@ -1,0 +1,27 @@
+// covers: view.borrow.3
+//
+// Result declared a borrow, by-value argument of a type parameter that is a borrow: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+trait AsVec {
+    fn as_vec(self) -> &Vec<int>;
+}
+impl AsVec for &Vec<int> {
+    fn as_vec(self) -> &Vec<int> {
+        self  //~ E0310
+    }
+}
+test "t" {
+    let r;
+    {
+        let v: Vec<int> = [7];
+        r = (&v).as_vec();
+    }
+    churn();
+    assert(r[0] == 7);
+}

@@ -1,0 +1,18 @@
+// covers: view.borrow.6
+//
+// A closure lent a `&mut` borrow of each item in turn changes it.
+
+fn upd<F: Fn(&mut int)>(v: &mut Vec<int>, f: F) {
+    let mut i = 0;
+    while i < v.len() {
+        f(&mut v[i]);
+        i += 1;
+    }
+}
+test "t" {
+    let mut v: Vec<int> = [1, 2];
+    upd(&mut v, |p| {
+        *p = 0;
+    });
+    assert(v[0] == 0);
+}

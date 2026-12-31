@@ -1,0 +1,15 @@
+// covers: view.borrow.3, task.scope.2
+//
+// A closure called once owns what it captured by value, which is dropped when it returns: it
+// lends none of it
+// to a task of a scope it is given.
+
+fn start(v: Vec<int>, w: Vec<int>) -> (impl FnOnce(&mut Scope) -> int with spawn) {
+    |s| {
+        let w = w;
+        s.spawn(|| {  //~ E0308
+            assert(v.len() == 1);
+        });
+        w.len()
+    }
+}

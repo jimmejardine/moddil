@@ -1,0 +1,34 @@
+// covers: view.borrow.5
+//
+// A trait's method that declares its argument a borrow lends it: an impl that keeps it is
+// refused.
+
+struct Node {
+    v: int,
+    kids: Vec<Node>,
+}
+
+view Collect {
+    out: Vec<&Node>,
+}
+
+trait Visitor {
+    fn visit(&mut self, n: &Node);
+}
+impl Visitor for Collect {
+    fn visit(&mut self, n: &Node) {
+        self.out.push(n);  //~ E0308
+    }
+}
+fn walk<V: Visitor>(n: &Node, v: &mut V) {
+    v.visit(n);
+    for k in n.kids.iter() {
+        walk(k, v);
+    }
+}
+test "t" {
+    let t = Node { v: 1, kids: [Node { v: 2, kids: [] }] };
+    let mut c = Collect { out: [] };
+    walk(&t, &mut c);
+    assert(c.out.len() == 2);
+}

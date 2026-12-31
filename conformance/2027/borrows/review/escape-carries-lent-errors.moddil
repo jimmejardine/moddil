@@ -1,0 +1,26 @@
+// covers: view.borrow.8
+//
+// Escape carries a lent borrow out: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn each1<F: FnMut(&Vec<int>)>(mut f: F) {
+    let v: Vec<int> = [7];
+    f(&v);
+}
+fn find(d: &Vec<int>) -> &Vec<int> {
+    each1(|v| {
+        escape v;  //~ E0308
+    });
+    d
+}
+test "t" {
+    let d: Vec<int> = [1];
+    let r = find(&d);
+    churn();
+    assert(r[0] == 7);
+}

@@ -1550,6 +1550,56 @@ fn a_cell_holds_no_borrow() {
     );
 }
 
+/// A type that holds itself with type arguments that grow is refused where it is declared
+/// (`item.struct.recursive.2`: E0211), alone or through another; one that holds itself with
+/// the arguments it was given, in any order, is not.
+#[test]
+fn a_type_that_holds_itself_with_growing_arguments_is_refused() {
+    err("struct S<T> { v: Vec<S<(T, T)>> }", &[("E0211", 1)]);
+    err(
+        "enum E<T> { Leaf(T), Node(Box<E<Option<T>>>) }",
+        &[("E0211", 1)],
+    );
+    err(
+        "struct A<T> { b: Vec<B<Option<T>>> }\nstruct B<T> { a: Vec<A<(T, int)>> }",
+        &[("E0211", 1), ("E0211", 2)],
+    );
+    ok("struct L<T> { head: T, next: Option<Box<L<T>>> }");
+    ok("struct P<A, B> { a: Vec<P<B, A>>, x: Option<A>, y: Option<B> }");
+    ok("struct W<T> { v: Vec<T> }\nstruct S<T> { w: W<S<T>>, t: Option<T> }");
+}
+
+/// A walk of what a type holds looks into each struct and enum once, however many ways one
+/// holds another: a type nested forty deep, and a chain of forty structs each holding the
+/// next twice, are answered for at once (each way apart, either would take 2^40 steps).
+#[test]
+fn type_walks_take_each_type_once() {
+    let started = std::time::Instant::now();
+    let nested = format!("{}int{}", "Vec<Option<".repeat(20), ">>".repeat(20));
+    ok(&format!(
+        "fn need<T: Owned>(x: &T) -> int {{ 1 }}\nfn f(v: &{nested}) -> int {{ need(v) }}\n\
+         struct H {{ v: {nested} }}\nfn g(v: H) -> H {{ v }}"
+    ));
+    let mut chain = String::new();
+    for i in 0..40 {
+        chain += &format!(
+            "struct S{i} {{ a: Vec<S{}>, b: Option<Box<S{}>>, n: int }}\n",
+            i + 1,
+            i + 1
+        );
+    }
+    chain += "struct S40 { n: int }\n";
+    ok(&format!(
+        "{chain}fn need<T: Owned>(x: &T) -> int {{ 1 }}\nfn f(v: &S0) -> int {{ need(v) }}\n\
+         fn g(v: S0) -> S0 {{ v }}\nfn c() -> int {{ let (tx, rx) = channel::<S0>(1); 1 }}"
+    ));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 /// The walks over a type that answer for what it holds follow a refinement to its base and
 /// do not stop at a depth: a struct that holds a refinement of itself (E0211), and a linear
 /// value nested past sixteen types.

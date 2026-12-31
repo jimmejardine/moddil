@@ -80,6 +80,19 @@ fn the_prelude_passes_the_ownership_checks() {
             .chain(linear::generic_drops(&db, owner));
         let name = items.fns[i as usize].name.as_str();
         found.extend(ds.map(|d| (name, d.code.as_str(), d.message.as_str())));
+        // Its closures' bodies too, each against the bound it was written for.
+        let hir = &moddil_sema::body(&db, owner).body;
+        for (e, x) in hir.exprs.iter() {
+            if let moddil_sema::hir::ExprKind::Closure { .. } = x.kind {
+                let item = Item::closure(owner.item(&db), e.into_raw().into_u32());
+                let closure = Owner::new(&db, program, item);
+                let ds = borrowck(&db, closure);
+                found.extend(
+                    ds.iter()
+                        .map(|d| (name, d.code.as_str(), d.message.as_str())),
+                );
+            }
+        }
     }
     assert!(found.is_empty(), "{found:#?}");
 }
@@ -1127,7 +1140,8 @@ fn a_place_through_a_refined_borrow_has_a_type() {
     assert_eq!(borrowed_types(text, "f"), ["(&int, bool)", "bool", "int"]);
 }
 
-/// What is read through a refined borrow holds the borrows its base holds (`refine.view.1`).
+/// What is read through a refined borrow holds the borrows its base holds (`refine.view.1`):
+/// the `&int` read out of the pair borrows `x`, not the pair it was copied out of.
 #[test]
 fn borrows_through_a_refined_borrow() {
     rejected(
@@ -1142,7 +1156,7 @@ fn borrows_through_a_refined_borrow() {
          }\n\
          *r\n\
          }",
-        &[("E0308", 6), ("E0308", 7)],
+        &[("E0308", 6)],
     );
 }
 

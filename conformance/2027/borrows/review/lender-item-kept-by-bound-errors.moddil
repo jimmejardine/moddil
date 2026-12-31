@@ -1,0 +1,53 @@
+// covers: iter.lend.1
+//
+// A closure given a borrow of a lender's item keeps the item: refused.
+
+struct Lines {
+    left: int,
+    line: String,
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    fn next(&mut self) -> Option<&str> {
+        if self.left == 0 {
+            return None;
+        }
+        self.line.clear();
+        if self.left == 3 {
+            self.line.push_str("aaa");
+        } else {
+            self.line.push_str("bbb");
+        }
+        self.left -= 1;
+        Some(self.line.as_str())
+    }
+}
+
+fn lines(n: int) -> Lines {
+    Lines { left: n, line: String::new() }
+}
+
+fn each<L: Lender, F: FnMut(&L::Item) -> bool>(l: L, mut f: F) {
+    let mut it = l;
+    while let Some(x) = it.next() {
+        f(&x);
+    }
+}
+test "t" {
+    let mut keep: Option<&str> = None;
+    each(lines(3), |s| {
+        if keep.is_none() {
+            keep = Some(*s);  //~ E0308
+        }
+        true
+    });
+    match keep {
+        Some(s) => {
+            assert(s == "aaa");
+        }
+        None => {
+            assert(false);
+        }
+    }
+}

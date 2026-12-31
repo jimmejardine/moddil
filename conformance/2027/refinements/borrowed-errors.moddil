@@ -14,8 +14,8 @@ fn through() -> int {
     let r: &int;
     {
         let x = 1;
-        let pair = (&x, 5);                           //~ E0308
-        let rising = Rising::new(&pair) ?! "rising";  //~ E0308
+        let pair = (&x, 5);  //~ E0308
+        let rising = Rising::new(&pair) ?! "rising";
         r = (*rising).0;
     }
     *r

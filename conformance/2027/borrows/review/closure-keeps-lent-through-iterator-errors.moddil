@@ -1,0 +1,24 @@
+// covers: view.borrow.6
+//
+// Closure keeps what it was lent, through an iterator: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn each<F: FnMut(&Vec<Vec<int>>)>(mut f: F) {
+    let v: Vec<Vec<int>> = [[7]];
+    f(&v);
+}
+test "t" {
+    let mut o: Vec<&Vec<int>> = [];
+    each(|x| {
+        for y in x.iter() {
+            o.push(y);  //~ E0308
+        }
+    });
+    churn();
+    assert(o[0][0] == 7);
+}

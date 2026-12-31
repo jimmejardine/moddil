@@ -1,0 +1,27 @@
+// covers: view.borrow.6
+//
+// Closure keeps what it is given through an iter_mut item: refused.
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn run<T, F: FnMut(T)>(mut f: F, x: T) {
+    f(x);
+}
+test "t" {
+    let w: Vec<int> = [0];
+    let mut xs: Vec<&Vec<int>> = [&w];
+    {
+        let v: Vec<int> = [7];
+        run(|y| {
+            for s in xs.iter_mut() {
+                *s = y;
+            }
+        }, &v);  //~ E0308
+    }
+    churn();
+    assert(xs[0][0] == 7);
+}

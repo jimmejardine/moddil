@@ -1,0 +1,47 @@
+// covers: iter.lend.1
+//
+// The closure of a lender's `filter` keeps the item it is lent a borrow of: refused.
+
+struct Lines {
+    left: int,
+    line: String,
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    fn next(&mut self) -> Option<&str> {
+        if self.left == 0 {
+            return None;
+        }
+        self.line.clear();
+        if self.left == 3 {
+            self.line.push_str("aaa");
+        } else {
+            self.line.push_str("bbb");
+        }
+        self.left -= 1;
+        Some(self.line.as_str())
+    }
+}
+
+fn lines(n: int) -> Lines {
+    Lines { left: n, line: String::new() }
+}
+
+test "t" {
+    let mut keep: Option<&str> = None;
+    let n = lines(3).filter(|s| {
+        if keep.is_none() {
+            keep = Some(*s);  //~ E0308
+        }
+        true
+    }).count();
+    match keep {
+        Some(s) => {
+            assert(s == "aaa");
+        }
+        None => {
+            assert(false);
+        }
+    }
+}

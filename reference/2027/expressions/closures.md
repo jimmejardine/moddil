@@ -44,7 +44,9 @@ declared `mut`.
 **expr.closure.capture.1** A closure **captures** the locals of the enclosing body that its body
 names: by a shared borrow if it only reads one (or by a copy, **expr.closure.capture.2**), by an
 `&mut` borrow if it changes it (or calls it
-through `&mut`), and by moving it in if it moves it out, which makes the closure `FnOnce`. A closure
+through `&mut`), and by moving it in if it moves it out, which makes the closure `FnOnce`: called,
+it drops the captures it did not move out when it returns or unwinds, each once, and dropped
+without being called it drops them all. A closure
 is second-class, as a borrow is ([Borrows](../borrows.md)): a value holding one is a view
 ([Views](../views.md)), a field of a struct or enum that is not a view cannot hold one (E0309), and
 the borrows it holds last as long as it does.

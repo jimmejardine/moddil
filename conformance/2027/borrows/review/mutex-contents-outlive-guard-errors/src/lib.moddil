@@ -1,0 +1,38 @@
+// covers: view.borrow.6
+//
+// A borrow of what a mutex guards, kept past the guard through a closure's result: refused.
+
+use sync::{Mutex, RwLock, AtomicRc};
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn seven() -> Vec<int> {
+    [7]
+}
+
+fn gput<T, U, F: Fn(U) -> T>(slot: &mut Option<T>, x: U, f: F) {
+    *slot = Some(f(x));
+}
+test "t" {
+    let m: Mutex<Vec<int>> = Mutex::new(seven());
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let g = m.lock();
+        gput(&mut o, &*g, |x| x);  //~ E0308
+    }
+    let mut g2 = m.lock();
+    *g2 = [1];
+    churn();
+    assert(first(&o) == 7);
+}

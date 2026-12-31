@@ -1,0 +1,29 @@
+// covers: view.borrow.6
+//
+// Closure arg to result, kept in another argument: refused.
+
+fn first(o: &Option<&Vec<int>>) -> int {
+    match *o {
+        Some(v) => v[0],
+        None    => -1,
+    }
+}
+
+fn churn() -> int {
+    let z: Vec<int> = [99];
+    let y: Vec<int> = [98];
+    z[0] + y[0]
+}
+
+fn gput<T, U, F: Fn(U) -> T>(slot: &mut Option<T>, x: U, f: F) {
+    *slot = Some(f(x));
+}
+test "t" {
+    let mut o: Option<&Vec<int>> = None;
+    {
+        let v: Vec<int> = [7];
+        gput(&mut o, &v, |x| x);  //~ E0308
+    }
+    churn();
+    assert(first(&o) == 7);
+}
