@@ -257,20 +257,6 @@ impl Permits {
     }
 }
 
-/// The traits of the `dyn` types `t` names, each with whether its arguments name a type
-/// parameter.
-fn dyns_in(t: &Ty, out: &mut Vec<(u32, bool)>) {
-    if let Ty::Dyn(tr, fixed) = t {
-        let names = (tr.args.iter().chain(fixed.iter().map(|(_, t)| t)))
-            .any(|a| a.any(&|x| matches!(x, Ty::Param(..) | Ty::Assoc(_))));
-        out.push((tr.trait_, names));
-    }
-    let _ = t.map(&mut |x| {
-        dyns_in(x, out);
-        x.clone()
-    });
-}
-
 /// Which declared types reach which (`view.borrow.4`). The nodes are the type parameters of
 /// one signature, and two more: the borrows the signature writes out (what its lent
 /// parameters are, and what its declared views hold), and the values whose type no
@@ -403,7 +389,7 @@ impl<'a> Reach<'a> {
         let Some(lent) = &self.lent else {
             return true;
         };
-        let opaque = place.any(&|t| match t {
+        let opaque = self.items.holds_where(place, &|t| match t {
             Ty::Param(i, _) => self.bounded.get(*i as usize) != Some(&false),
             Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
             _ => false,
@@ -417,34 +403,27 @@ impl<'a> Reach<'a> {
             .find(|&l| self.items.lang(l) == Some(t))
     }
 
-    /// The nodes `t` names: its type parameters, and the node of hidden values if it names
-    /// a `dyn Trait` that may hold a borrow, or an `impl Trait`.
+    /// The nodes `t` names: the type parameters a value of it may hold, reach or be made of
+    /// ([`ItemTree::held`]), and the node of hidden values if one may be a `dyn Trait` that
+    /// may hold a borrow, or an `impl Trait`. Every node, where the type cannot be followed.
     pub(super) fn named(&self, t: &Ty) -> Vec<usize> {
+        let held = self.items.held(t);
+        if held.open {
+            return (0..self.n + 2).collect();
+        }
         let mut out = Vec::new();
-        self.collect(t, &mut out);
+        for p in &held.parts {
+            match &p.ty {
+                Ty::Param(i, _) if (*i as usize) < self.n => out.push(*i as usize),
+                Ty::Dyn(..) if self.items.may_be_view(&p.ty) => out.push(self.hidden()),
+                // An `impl Trait` hides what it is made of: any type parameter's value too.
+                Ty::Opaque(_) => out.extend((0..self.n).chain([self.hidden()])),
+                _ => {}
+            }
+        }
         out.sort_unstable();
         out.dedup();
         out
-    }
-
-    fn collect(&self, t: &Ty, out: &mut Vec<usize>) {
-        match t {
-            Ty::Param(i, _) => {
-                if (*i as usize) < self.n {
-                    out.push(*i as usize);
-                }
-                return;
-            }
-            Ty::Dyn(..) if self.items.may_be_view(t) => out.push(self.hidden()),
-            // An `impl Trait` hides what it is made of: any type parameter's value too.
-            Ty::Opaque(_) => out.extend((0..self.n).chain([self.hidden()])),
-            _ => {}
-        }
-        // The types directly inside this one are those `map` gives.
-        let _ = t.map(&mut |x| {
-            self.collect(x, out);
-            x.clone()
-        });
     }
 
     /// Whether `t` holds a borrow as it is written.
@@ -515,7 +494,8 @@ impl<'a> Reach<'a> {
                 let plain = match a {
                     Ty::Ref(_, to) => {
                         !self.written(to)
-                            && !to.any(&|x: &Ty| matches!(x, Ty::Dyn(..) | Ty::Infer(_)))
+                            && !(self.items)
+                                .holds_where(to, &|x| matches!(x, Ty::Dyn(..) | Ty::Infer(_)))
                     }
                     _ => false,
                 };
@@ -655,7 +635,15 @@ impl<'a> Reach<'a> {
             // lets its methods do.
             let mut lent = Vec::new();
             for ty in sig.params.iter().map(|p| &p.ty).chain([&sig.ret]) {
-                dyns_in(ty, &mut lent);
+                for p in &self.items.held(ty).parts {
+                    if let Ty::Dyn(tr, fixed) = &p.ty {
+                        let names = (tr.args.iter().chain(fixed.iter().map(|(_, t)| t))).any(|a| {
+                            (self.items)
+                                .holds_where(a, &|x| matches!(x, Ty::Param(..) | Ty::Assoc(_)))
+                        });
+                        lent.push((tr.trait_, names));
+                    }
+                }
             }
             for (d, names) in lent {
                 if seen.contains(&d) {
@@ -670,27 +658,31 @@ impl<'a> Reach<'a> {
         (writes, hides)
     }
 
-    /// The `dyn` types and function pointers `t` names: each is a bound on what it names.
+    /// The `dyn` types and function pointers a value of type `t` may hold, reach or name
+    /// ([`ItemTree::held`]: in a field too): each is a bound on what it names.
     fn named_in(&mut self, t: &Ty) {
-        match t {
-            Ty::Dyn(tr, assoc) => {
-                let assoc: Vec<&Ty> = assoc.iter().map(|(_, t)| t).collect();
-                self.trait_bound(t, tr, &assoc, 0);
-            }
-            Ty::FnPtr(..) => {
-                let mut named = self.named(t);
-                if self.written(t) {
-                    named.push(self.written_node());
-                    self.lent = None;
-                }
-                self.tie(&named);
-            }
-            _ => {}
+        let held = self.items.held(t);
+        if held.open {
+            self.tie_all();
+            return;
         }
-        let _ = t.map(&mut |x| {
-            self.named_in(x);
-            x.clone()
-        });
+        for p in &held.parts {
+            match &p.ty {
+                Ty::Dyn(tr, assoc) => {
+                    let assoc: Vec<&Ty> = assoc.iter().map(|(_, t)| t).collect();
+                    self.trait_bound(&p.ty, tr, &assoc, 0);
+                }
+                Ty::FnPtr(..) => {
+                    let mut named = self.named(&p.ty);
+                    if self.written(&p.ty) {
+                        named.push(self.written_node());
+                        self.lent = None;
+                    }
+                    self.tie(&named);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Reaching composes.

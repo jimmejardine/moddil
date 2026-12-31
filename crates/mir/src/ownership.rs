@@ -797,7 +797,7 @@ impl<'a> Checker<'a> {
         }
         // A local whose drop reads no borrow it holds does not use them where it is dropped.
         let quiet: HashSet<Local> = (body.locals.iter().enumerate())
-            .filter(|(_, l)| !drop_reads(items, owned, &l.ty, &mut Vec::new()))
+            .filter(|(_, l)| !items.drop_reads(&l.ty, owned))
             .map(|(i, _)| Local(i as u32))
             .collect();
         let live_out = liveness(body, &quiet);
@@ -1105,6 +1105,24 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
+        // Nothing is changed through a shared borrow, whatever it leads to (E0302): a `&mut`
+        // reached through a `&` is one of as many paths as the `&` has copies.
+        if matches!(kind, Access::Write | Access::Borrow(true)) && self.through_shared(place) {
+            let what = self.name(place);
+            let how = if kind == Access::Write {
+                "assigned to"
+            } else {
+                "borrowed as `&mut`"
+            };
+            self.report(Diagnostic::error(
+                Code::E0302,
+                span,
+                format!(
+                    "{what} is reached through a shared borrow (`&`), so it cannot be {how}: \
+                     a `&mut` behind a `&` gives no way to change what it points to"
+                ),
+            ));
+        }
         // Conflicts with live loans.
         let full = PlaceKey::of(place);
         for li in self.live_loans(at, h, place.local) {
@@ -1209,14 +1227,15 @@ impl<'a> Checker<'a> {
     /// what the body's own signature lets reach one of them, since the body cannot make a
     /// value of a type parameter, or put anything in one, but by what its bounds give it.
     fn may_carry(&self, ty: &Ty, l: usize) -> bool {
-        let hidden = ty.any(&|t| matches!(t, Ty::Opaque(_)));
+        let hidden = self.items.holds_where(ty, &|t| matches!(t, Ty::Opaque(_)));
         if self.items.is_view(ty) || self.items.owns_dyn(ty) || hidden {
             return true;
         }
         if !self.items.may_be_view_but(ty, self.owned) {
             // A type that holds no borrow: only what the allocator that gave its memory
             // lends it (`alloc.view.1`), a borrow as written.
-            return self.unknown_ty(l).is_none() && !ty.any(&|t| matches!(t, Ty::Param(..)));
+            return self.unknown_ty(l).is_none()
+                && !self.items.holds_where(ty, &|t| matches!(t, Ty::Param(..)));
         }
         let Some(g) = &self.graph else {
             return true;
@@ -1624,6 +1643,23 @@ impl<'a> Checker<'a> {
 
     /// Whether the place `p` is reached through a borrow or a raw pointer: through a
     /// shared borrow or a raw pointer only, if `shared`.
+    /// Whether the place `p` goes through a shared borrow, with no raw pointer after it (what
+    /// a raw pointer points to is the `unsafe` block's to answer for, wherever the pointer
+    /// was read from).
+    fn through_shared(&self, p: &Place) -> bool {
+        let mut shared = false;
+        for (k, proj) in p.projection.iter().enumerate() {
+            if *proj == Projection::Deref {
+                match self.body.prefix_ty(self.items, p, k) {
+                    Ty::Ref(false, _) => shared = true,
+                    Ty::Ptr(..) => shared = false,
+                    _ => {}
+                }
+            }
+        }
+        shared
+    }
+
     fn through_borrow(&self, p: &Place, shared: bool) -> bool {
         p.projection.iter().enumerate().any(|(k, proj)| {
             *proj == Projection::Deref
@@ -2972,47 +3008,6 @@ fn rvalue_uses(r: &Rvalue, local: Local) -> bool {
         | Rvalue::Ref(_, p)
         | Rvalue::Len(p)
         | Rvalue::Holds(p) => p.local == local,
-    }
-}
-
-/// Whether dropping a value of type `ty` may read a borrow the value holds
-/// (`view.borrow.9`). Letting a borrow go reads nothing, and neither does dropping what
-/// holds one where no destructor is written for it: a `Vec<&T>` frees its storage, a tuple or
-/// a struct drops its parts. A destructor written for a type that holds a borrow may read
-/// it (an `Rc<&T>`'s is taken to, as any other), and so may that of a type not known here.
-/// `owned` are the types the bounds in scope say hold no borrow.
-fn drop_reads(items: &ItemTree, owned: &[Ty], ty: &Ty, seen: &mut Vec<Ty>) -> bool {
-    if !items.is_view(ty) && !items.may_be_view_but(ty, owned) {
-        return false;
-    }
-    match ty {
-        Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => false,
-        Ty::Param(..) | Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
-        Ty::Adt(a, _, args) => {
-            if seen.contains(ty) {
-                return false;
-            }
-            seen.push(ty.clone());
-            let def = &items.adts[*a as usize];
-            if items.has_drop_impl(*a) {
-                return true;
-            }
-            let fields = def.variants.iter().flat_map(|v| v.fields.iter());
-            let in_fields = fields
-                .map(|f| f.ty.subst(args))
-                .any(|t| drop_reads(items, owned, &t, seen));
-            // What a built-in type holds that its fields do not show (a `Vec`'s buffer).
-            in_fields || args.iter().any(|t| drop_reads(items, owned, t, seen))
-        }
-        other => {
-            // `map` gives each type directly inside this one.
-            let mut reads = false;
-            let _ = other.map(&mut |t| {
-                reads = reads || drop_reads(items, owned, t, seen);
-                t.clone()
-            });
-            reads
-        }
     }
 }
 

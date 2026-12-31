@@ -682,7 +682,8 @@ impl Checker<'_> {
             // No closure is written here: none of the traits asked is asked of one.
             let reqs = std::mem::take(&mut self.copy_reqs);
             let of_closure = reqs.iter().any(|(t, _, _)| {
-                (self.solver.deep(t)).any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
+                let t = self.solver.deep(t);
+                (self.items).holds_where(&t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
             });
             if !of_closure {
                 return;
@@ -891,7 +892,9 @@ impl Checker<'_> {
         }
         // `Copy`, `Clone` and `Owned` asked of a closure before its captures were known,
         // asked again (`expr.closure.copy.1`, `alloc.owned.1`).
-        let holds_closure = |t: &Ty| t.any(&|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)));
+        let items = self.items;
+        let holds_closure =
+            |t: &Ty| items.holds_where(t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)));
         for (t, trait_ref, range) in std::mem::take(&mut self.copy_reqs) {
             let t = f(&self.solver.deep(&t));
             if !holds_closure(&t) {

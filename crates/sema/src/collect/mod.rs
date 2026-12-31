@@ -367,10 +367,13 @@ pub(crate) fn simple_binding(
 #[salsa::tracked(returns(ref))]
 pub fn typed_item_tree(db: &dyn Db, program: Program) -> ItemTree {
     if let Some(kept) = program.kept(db) {
-        return kept.items.clone();
+        let mut tree = kept.items.clone();
+        tree.seal();
+        return tree;
     }
     let mut tree = collected(db, program).tree.clone();
     tree.has_quantities = tree.any_units();
+    tree.seal();
     tree
 }
 
@@ -503,7 +506,9 @@ fn collected(db: &dyn Db, program: Program) -> Collected {
 /// The program's items with their units erased (`unit.erase.1`).
 #[salsa::tracked(returns(ref))]
 fn erased_item_tree(db: &dyn Db, program: Program) -> ItemTree {
-    typed_item_tree(db, program).erase_units()
+    let mut tree = typed_item_tree(db, program).erase_units();
+    tree.seal();
+    tree
 }
 
 /// The program's items, the prelude's, and the derived impls, with their signatures resolved

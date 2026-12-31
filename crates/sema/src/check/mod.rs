@@ -1476,6 +1476,10 @@ impl Checker<'_> {
         if self.fn_pointer(e, expected) {
             return t;
         }
+        // A `&mut` borrow read out of a place to be given on is borrowed again there.
+        if let Ty::Ref(true, _) = self.norm(&t) {
+            self.check_unique(e);
+        }
         self.lend = None;
         if !self.unsize(e, &t, expected) && !self.unit_coercion(e, &t, expected) {
             self.lends_base = lent;

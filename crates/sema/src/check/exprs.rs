@@ -746,6 +746,8 @@ impl Checker<'_> {
                         range,
                         format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
                     );
+                } else {
+                    self.check_unique(base);
                 }
             }
             // A field changed through `DerefMut` (`expr.field.deref.1`): a `Box`'s, not an
@@ -781,6 +783,8 @@ impl Checker<'_> {
                         range,
                         format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
                     );
+                } else {
+                    self.check_unique(base);
                 }
             }
             // Part of a `Vec` changed: through its `as_mut_slice` (`expr.slice.1`).
@@ -805,6 +809,8 @@ impl Checker<'_> {
                         range,
                         format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
                     );
+                } else {
+                    self.check_unique(base);
                 }
             }
             ExprKind::Field { base, .. }
@@ -830,9 +836,33 @@ impl Checker<'_> {
                         range,
                         format!("this is behind a `*const` pointer, so it cannot be {what}"),
                     ),
+                    Ty::Ref(true, _) => self.check_unique(x),
                     _ => {}
                 }
             }
+            _ => {}
+        }
+    }
+
+    /// `e` is a place that holds a `&mut` borrow something is changed through: the place is
+    /// borrowed `&mut` on the way to it wherever a method gives it, an element through
+    /// `IndexMut` (`slots[0].push(x)` of a `Vec<&mut Vec<int>>`) and a box's value through
+    /// `DerefMut`, so that no shared borrow is on the way (E0302). A local that holds the
+    /// borrow need not be `mut`: the borrow is the only way to what it points to.
+    pub(super) fn check_unique(&mut self, e: ExprId) {
+        match self.body.exprs[e].kind {
+            ExprKind::Index { .. } | ExprKind::Deref(_) | ExprKind::Slice { .. }
+                if self.out.index_calls.contains_key(&e) =>
+            {
+                self.check_mutable(e, "borrowed as `&mut`");
+            }
+            ExprKind::Field { .. } if self.out.field_through.contains_key(&e) => {
+                self.check_mutable(e, "borrowed as `&mut`");
+            }
+            ExprKind::Field { base, .. }
+            | ExprKind::Index { base, .. }
+            | ExprKind::Slice { base, .. }
+            | ExprKind::Deref(base) => self.check_unique(base),
             _ => {}
         }
     }

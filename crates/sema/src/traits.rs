@@ -1001,7 +1001,7 @@ impl<'a> Solver<'a> {
         if self.is_lang(tr, Lang::Owned)
             && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
         {
-            return self.owned(&ty, &mut Vec::new());
+            return self.owned(&ty);
         }
         if self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone) {
             match &ty {
@@ -1209,85 +1209,56 @@ impl<'a> Solver<'a> {
     }
 
     /// Whether `ty` holds no borrow anywhere (`alloc.owned.1`): no `&` or `&mut`, no view, and no
-    /// closure, `dyn` value or type argument that may hold one. A raw pointer holds none (nothing
+    /// `dyn` value or type not known here that may hold one, in anything a value of it holds
+    /// by value or behind a borrow ([`ItemTree::held`]). A raw pointer holds none (nothing
     /// checks what it points to), and a `dyn Trait` only if `Owned` is among its trait's
-    /// supertraits. A struct's or an enum's type arguments are asked whatever its fields are:
-    /// an `Rc<&int>` holds its `&int` behind a raw pointer, and a channel's end holds what it
-    /// carries in the runtime. `seen` holds the types asked, each with its arguments and each
-    /// once: a type inside itself holds a borrow only if something else in it does, and one
-    /// asked before has given its answer. A walk of more of them than [`ItemTree::WALKED`]
-    /// says the type is not `Owned`.
-    fn owned(&mut self, ty: &Ty, seen: &mut Vec<Ty>) -> Answer {
+    /// supertraits. A closure holds what it captures: its captures are not known while its
+    /// body is checked, and none are listed; what it is asked then is asked again once they
+    /// are (`Checker::finish_closures`). A type whose walk is cut short is not `Owned`.
+    fn owned(&mut self, ty: &Ty) -> Answer {
         let Some(owned) = self.tree.lang_ref(Lang::Owned) else {
             return Answer::No;
         };
-        let all = |this: &mut Self, ts: Vec<Ty>, seen: &mut Vec<Ty>| {
-            let mut out = Answer::Yes(Source::Builtin);
-            for t in ts {
-                let t = this.norm(&t);
-                let a = match t {
-                    Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Infer(_) => {
-                        this.implements(&t, &owned)
-                    }
-                    _ => this.owned(&t, seen),
-                };
-                match a {
-                    Answer::No => return Answer::No,
-                    Answer::Maybe => out = Answer::Maybe,
-                    Answer::Yes(_) => {}
-                }
-            }
-            out
-        };
-        match ty {
-            Ty::Ref(..) => Answer::No,
-            Ty::Adt(a, _, args) => {
-                let def = &self.tree.adts[*a as usize];
-                if def.is_view {
-                    return Answer::No;
-                }
-                if seen.contains(ty) {
-                    return Answer::Yes(Source::Builtin);
-                }
-                if seen.len() > ItemTree::WALKED {
-                    return Answer::No;
-                }
-                let mut held: Vec<Ty> = def
-                    .variants
-                    .iter()
-                    .flat_map(|v| &v.fields)
-                    .map(|f| f.ty.subst(args))
-                    .collect();
-                held.extend(args.iter().cloned());
-                seen.push(ty.clone());
-                all(self, held, seen)
-            }
-            Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => {
-                all(self, vec![(**t).clone()], seen)
-            }
-            Ty::Refined(..) => {
-                let base = self.tree.base(ty);
-                all(self, vec![base], seen)
-            }
-            Ty::Tuple(ts) | Ty::Errors(ts) => all(self, ts.to_vec(), seen),
-            // What it captures: a borrow of each place it borrows, which is not `Owned`, and
-            // each value it moves in. Its captures are not known while its body is checked,
-            // and none are listed: what it is asked then is asked again once they are
-            // (`Checker::finish_closures`).
-            Ty::Closure(c) => all(self, c.captures.to_vec(), seen),
-            Ty::Anon(a) => all(self, a.captures().to_vec(), seen),
-            Ty::Dyn(d, _) => {
-                if with_supertraits(self.tree, ty, d)
-                    .iter()
-                    .any(|t| t.trait_ == owned.trait_)
-                {
-                    Answer::Yes(Source::Builtin)
-                } else {
-                    Answer::No
-                }
-            }
-            _ => Answer::Yes(Source::Builtin),
+        let held = self.tree.held(ty);
+        if held.open {
+            return Answer::No;
         }
+        let mut out = Answer::Yes(Source::Builtin);
+        for p in &held.parts {
+            if matches!(p.via, crate::held::Via::Raw | crate::held::Via::Named) {
+                continue;
+            }
+            let a = match &p.ty {
+                Ty::Ref(..) => Answer::No,
+                Ty::Adt(a, ..) if self.tree.adts[*a as usize].is_view => Answer::No,
+                Ty::Dyn(d, _) => {
+                    if with_supertraits(self.tree, &p.ty, d)
+                        .iter()
+                        .any(|t| t.trait_ == owned.trait_)
+                    {
+                        Answer::Yes(Source::Builtin)
+                    } else {
+                        Answer::No
+                    }
+                }
+                Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Infer(_) => {
+                    // With the bounds in scope it may be a type that is known.
+                    let t = self.norm(&p.ty);
+                    if t == p.ty || matches!(t, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_)) {
+                        self.implements(&t, &owned)
+                    } else {
+                        self.owned(&t)
+                    }
+                }
+                _ => Answer::Yes(Source::Builtin),
+            };
+            match a {
+                Answer::No => return Answer::No,
+                Answer::Maybe => out = Answer::Maybe,
+                Answer::Yes(_) => {}
+            }
+        }
+        out
     }
 
     /// Whether values of `ty` are copied rather than moved.

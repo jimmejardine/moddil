@@ -32,6 +32,7 @@ mod derive;
 mod diag;
 mod exhaust;
 mod explain;
+mod held;
 pub mod hir;
 mod items;
 mod lower;
@@ -59,6 +60,7 @@ pub use db::{
 };
 pub use diag::{CODES, Code, Diagnostic, Severity, settle};
 pub use explain::{Explained, explain};
+pub use held::{Held, Part, Via};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
     FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Lang, ModDef,

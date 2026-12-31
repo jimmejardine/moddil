@@ -495,8 +495,9 @@ impl Lent<'_, '_> {
         };
         let open = |i: u32| {
             let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j == i));
+            // In what a value of the type holds too: a field's `dyn Trait<T>`.
             let made = |t: &Ty| {
-                t.any(&|t| {
+                self.items.holds_where(t, &|t| {
                     matches!(
                         t,
                         Ty::Dyn(..) | Ty::FnPtr(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Opaque(_)

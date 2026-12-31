@@ -852,6 +852,7 @@ impl Checker<'_> {
         if let Some(p0) = params.first() {
             self.solver.unify(&adjusted, p0);
         }
+        let direct = through.is_none();
         if let Some((base, _)) = through {
             let mutable = pick.adjust.autoref == Some(true);
             let (tr, method) = if mutable {
@@ -902,6 +903,13 @@ impl Checker<'_> {
             } else {
                 self.check_mutable(receiver, "borrowed as `&mut`");
             }
+        }
+        // A `&mut` borrow lent on to a `&mut self` method is borrowed again where it is.
+        if direct
+            && let Some(Ty::Ref(true, _)) = params.first().map(|p| self.norm(p))
+            && let Ty::Ref(true, _) = self.norm(&self.out.expr(receiver))
+        {
+            self.check_unique(receiver);
         }
         self.out.adjusts.insert(e, pick.adjust);
         // A task's closure, whose handlers are checked against its scope (`task.with.1`).
