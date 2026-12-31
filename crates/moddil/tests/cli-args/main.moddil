@@ -1,9 +1,10 @@
 // A program whose arguments are a struct (`moddil/cli`): `Args::parsed_env` gives it, an
-// argument not given being what the environment says, or says why not on standard error and
-// gives the code to exit with.
+// argument not given being what the environment says, or says why not on standard error (the
+// help it was asked for on standard output) and gives the code to exit with. Its greetings are
+// its output, on standard output.
 
 use moddil::cli::Cli;
-use moddil::io::{Stderr, eprintln};
+use moddil::io::{Stderr, Stdout, println};
 use moddil::root::{Args, Env, Stdio};
 
 /// Greets someone.
@@ -21,13 +22,13 @@ struct Greet {
 }
 
 fn main(args: Args, env: Env, stdio: Stdio) -> ExitCode {
-    with Stderr = stdio.err {
+    with Stdout = stdio.out, Stderr = stdio.err {
         let greet: Greet = try { args.parsed_env(&env)? } catch {
             code => return code,
         };
         let mut i = 0;
         while i < greet.count {
-            eprintln(if greet.loud { fmt"HELLO, {greet.name.to_uppercase()}!" } else { fmt"hello, {greet.name}" });
+            println(if greet.loud { fmt"HELLO, {greet.name.to_uppercase()}!" } else { fmt"hello, {greet.name}" });
             i += 1;
         }
         ExitCode::Ok

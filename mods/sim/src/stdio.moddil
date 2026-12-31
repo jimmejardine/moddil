@@ -1,0 +1,141 @@
+//! Simulated standard input and output (`determinism.md`: Deterministic simulation testing):
+//! what a test types arrives as standard input does, a piece at a time and then its end, and
+//! what the code under test writes is kept, to look at.
+//!
+//! ```moddil
+//! let sim = Sim::new(1);
+//! let (keys, input) = sim.stdin();
+//! let out = sim.output();
+//! keys.line("ada");
+//! keys.end();
+//! with Stdin = &input, Stdout = &out {
+//!     greet();
+//! }
+//! out.text()  // => "hello, ada\n"
+//! ```
+//!
+//! A read of the input waits on a channel, as a read of the OS's does (`os.stdio.3`): the
+//! ready tasks run meanwhile, in the seed's order, and a task cancelled while it waits has
+//! read nothing.
+
+use core::cell::UnsafeCell;
+use runtime::io::{Stderr, Stdin, Stdout};
+
+/// How many pieces typed and not yet read a `SimKeys` holds before `send` waits for a reader.
+const PIECES: int = 1024;
+
+/// Simulated standard input: a handler for `Stdin`, whose reads give what its `SimKeys`
+/// sent, a piece a read, and end once that has ended.
+pub struct SimStdin {
+    incoming: Receiver<Vec<u8>>,
+}
+
+/// The other end of a `SimStdin`: what a test types.
+pub struct SimKeys {
+    out: Sender<Vec<u8>>,
+}
+
+/// Simulated standard input, and what types it.
+pub fn stdin() -> (SimKeys, SimStdin) {
+    let (out, incoming) = channel(PIECES);
+    (SimKeys { out }, SimStdin { incoming })
+}
+
+impl SimKeys {
+    /// Types `bytes`: what one read gives, as one arrival of the OS's is. Nothing, if there
+    /// are none, or the input's reader is gone.
+    pub fn send(&self, bytes: &[u8]) with suspend {
+        if bytes.is_empty() {
+            return;
+        }
+        try { self.out.send(Vec::from_slice(bytes))? } catch {
+            _ => {}
+        }
+    }
+
+    /// Types `text`.
+    pub fn text(&self, text: &str) with suspend {
+        self.send(text.as_bytes());
+    }
+
+    /// Types `text` and a line break.
+    pub fn line(&self, text: &str) with suspend {
+        self.send(fmt"{text}\n".as_bytes());
+    }
+
+    /// Ends the input: once what was typed is read, a read gives `None`. Dropping it does
+    /// the same.
+    pub fn end(self) {}
+}
+
+impl Stdin for SimStdin {
+    fn read(&self) -> Option<Vec<u8>> with suspend {
+        self.incoming.recv()
+    }
+}
+
+/// What was written to a simulated standard output or standard error: a handler for `Stdout`
+/// and for `Stderr`, which keeps the text. Under the deterministic runtime only, whose one
+/// task at a time its cell assumes.
+pub struct SimOutput {
+    written: UnsafeCell<String>,
+    flushes: UnsafeCell<int>,
+}
+
+/// A simulated standard output, or standard error, with nothing written.
+pub fn output() -> SimOutput {
+    assert(!__parallel());
+    SimOutput { written: UnsafeCell::new(String::new()), flushes: UnsafeCell::new(0) }
+}
+
+impl SimOutput {
+    fn add(&self, text: &str) {
+        let p = self.written.get();
+        unsafe("one task runs at a time, and nothing else borrows the text") {
+            (*p).push_str(text);
+        }
+    }
+
+    /// What was written, in order.
+    pub fn text(&self) -> String {
+        let p = self.written.get();
+        unsafe("one task runs at a time, and nothing else borrows the text") {
+            (*p).clone()
+        }
+    }
+
+    /// Takes what was written, leaving none.
+    pub fn take(&self) -> String {
+        let p = self.written.get();
+        unsafe("one task runs at a time, and nothing else borrows the text") {
+            replace(&mut *p, String::new())
+        }
+    }
+
+    /// How many times it was flushed.
+    pub fn flushes(&self) -> int {
+        let p = self.flushes.get();
+        unsafe("one task runs at a time, and nothing else borrows the count") {
+            *p
+        }
+    }
+}
+
+impl Stdout for SimOutput {
+    fn write(&self, text: &str) {
+        self.add(text);
+    }
+
+    fn flush(&self) {
+        let p = self.flushes.get();
+        unsafe("one task runs at a time, and nothing else borrows the count") {
+            *p += 1;
+        }
+    }
+}
+
+impl Stderr for SimOutput {
+    fn write(&self, text: &str) {
+        self.add(text);
+    }
+}

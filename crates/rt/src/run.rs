@@ -673,6 +673,8 @@ pub fn end_run() {
     for t in threads {
         let _ = t.join();
     }
+    // What the run wrote to standard output is written, however it ended (`os.stdio.1`).
+    crate::os::flush_stdout();
     if aborting && ABORTING.fetch_sub(1, Ordering::Relaxed) == 1 {
         ask(false);
     }
@@ -1536,6 +1538,30 @@ pub unsafe extern "C" fn os_write_stderr(p: *const u8, n: u64) {
     crate::os::write_stderr(text);
 }
 
+/// `core::os::write_stdout` (`os.stdio.1`): the `n` bytes of text at `p`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[unsafe(export_name = "moddil_rt_os_write_stdout")]
+pub unsafe extern "C" fn os_write_stdout(p: *const u8, n: u64) {
+    // SAFETY: the caller gives `n` bytes of text at `p`.
+    let text = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) };
+    crate::os::write_stdout(text);
+}
+
+/// `core::os::flush_stdout` (`os.stdio.1`).
+#[unsafe(export_name = "moddil_rt_os_flush_stdout")]
+pub extern "C" fn os_flush_stdout() {
+    crate::os::flush_stdout();
+}
+
+/// `core::os::stdin_open`: standard input's handle, a connection's, or -1 (`os.stdio.3`).
+#[unsafe(export_name = "moddil_rt_os_stdin_open")]
+pub extern "C" fn os_stdin_open() -> u64 {
+    with_os(|os| os.map_or(-1, |os| os.stdin())) as u64
+}
+
 /// `core::os::wall_clock`: under a test, the epoch, so a run replays.
 #[unsafe(export_name = "moddil_rt_os_wall_clock")]
 pub extern "C" fn os_wall_clock() -> u64 {
@@ -1719,6 +1745,7 @@ pub extern "C" fn trapped() -> i32 {
 /// value to give C, so the process ends, as a built program's does (`EX_SOFTWARE`).
 #[unsafe(export_name = "moddil_rt_callback_trapped")]
 pub extern "C" fn callback_trapped() {
+    crate::os::flush_stdout();
     eprintln!("moddil: a trap in a Moddil function called from C; the process ends");
     std::process::exit(70);
 }

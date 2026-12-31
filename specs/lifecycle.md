@@ -54,6 +54,12 @@ fn main(args: Args, env: Env, stdio: Stdio, files: FsRoot, net: NetRoot, clock: 
 
 - Nothing writes to the terminal ambiently: `print` and `println` perform `Stdout`, `eprintln`
   performs `Stderr`, and both are handled from `Stdio`. (The write-only `log` effect is separate.)
+  **As built** ([`mods/runtime`](../mods/runtime/src/io.moddil), `os.stdio.1` to `os.stdio.3`):
+  `with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() { … }`. Standard output is
+  held, and written a block at a time, at each line to a terminal, at `flush()`, before
+  anything goes to standard error, before a read of standard input waits, and when the program
+  ends, by a trap too; standard error is written at once. A program whose standard output takes
+  no more (`program | head`) ends with 74, quietly.
 - Root capabilities are handlers, or build them
   ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
 - **Startup sandboxing.** The executable's root set is known at compile time, so the runtime
@@ -126,8 +132,8 @@ struct ServerConfig {
   `args.value::<Port>("port", default: 8080)?`.
   **As built:** [`mods/cli`](../mods/cli/src/lib.moddil) has the derive, a template, as
   `#[derive(Cli)]` (the root capability has the name `Args`): `Opts::parse(&args)?` gives the
-  value or the help asked for, and `args.parsed()?` in `main` writes what there is to say and
-  gives the `ExitCode`. A default is the field's own, or `#[arg(default = 8080)]`.
+  value or the help asked for, and `args.parsed()?` in `main` writes what there is to say (help
+  to standard output, an error to standard error) and gives the `ExitCode`. A default is the field's own, or `#[arg(default = 8080)]`.
 - **A snapshot by default; live on request.** The configuration is an immutable value. A
   program that wants reloading holds `Live<Config>`, refreshed by a task that `select`s on SIGHUP
   from `Signals` and re-validates; readers take a consistent snapshot per request, and a failed
@@ -318,6 +324,14 @@ press Enter after Ctrl-C, and programs connect to their own listening socket jus
    ([Two levels: stop, then cancel](#two-levels-stop-then-cancel)). In raw mode (full-screen terminal apps) it arrives as a key event from the terminal API.
 6. **Testable.** Stdin, sockets and timers are effects, so the simulation runtime can feed input,
    stop and cancel deterministically ([`determinism.md`](determinism.md)).
+
+**As built** (`os.stdio.3`): standard input is read by the runtime, which keeps what it has read,
+on every OS and for a console, a pipe and a file alike (natively a thread of the process, not
+the readiness and console waits of the table above), and a task waits for it on a channel: so
+a read is cancelled by cancelling its task (`timeout`, `race`, a scope that stops), with no
+byte lost and no key pressed, and what the runtime has read ahead is not there for another
+process that shares standard input. `moddil::io`'s `lines()` (not yet `stdin.lines()`) is the
+lender, whose `next` is not yet an arm of a `select`; `moddil::sim`'s `SimStdin` feeds a test's.
 
 ```rust
 fn repl() with stdin: Stdin, Stdout, suspend {

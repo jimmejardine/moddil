@@ -309,10 +309,10 @@ def step_tour():
 
 
 def gives(what, out, value):
-    """Whether the finished process `out` succeeded and printed `value`; if not, says what
-    `what` gave instead."""
+    """Whether the finished process `out` succeeded and printed `value`, after what the program
+    itself wrote to standard output; if not, says what `what` gave instead."""
     printed = out.stdout.strip()
-    if out.returncode == 0 and printed == value:
+    if out.returncode == 0 and printed.splitlines()[-1:] == [value]:
         return True
     print("{} gave {!r} (exit {}), not {}".format(what, printed, out.returncode, value))
     print(out.stderr)
@@ -337,7 +337,7 @@ def fmsynth():
                                    "--out", wav, "--buffers", "40"))
             if not gives("the synthesizer", out, "43254"):
                 return False
-            for line in out.stderr.splitlines()[-10:]:
+            for line in out.stdout.splitlines()[-11:-1]:
                 print(line)
             wavs.append(Path(wav).read_bytes())
     if wavs[0] != wavs[1]:
@@ -376,9 +376,9 @@ def orders():
             out = captured(*moddil("run", "--topology", topology, str(copy)))
             if not gives("the orders under `{}`".format(topology), out, "3336"):
                 return False
-            outputs.append([l for l in out.stderr.splitlines()
+            outputs.append([l for l in out.stdout.splitlines()
                             if " x " in l or l.startswith("refused")])
-    if any(o != outputs[0] for o in outputs):
+    if not outputs[0] or any(o != outputs[0] for o in outputs):
         print("the orders' receipts differ between topologies:", outputs)
         return False
     return True

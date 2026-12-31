@@ -1,13 +1,80 @@
-//! The terminal.
+//! The terminal's streams: standard output, standard error and standard input, each an effect
+//! `Stdio` hands out a handler of (`lifecycle.md`: `main` declares its root capabilities).
+//!
+//! ```moddil
+//! fn main(stdio: Stdio) {
+//!     with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() {
+//!         let mut input = lines();
+//!         while let Some(line) = input.next() ?! "the input is text" {
+//!             println(fmt"> {line}");
+//!         }
+//!         eprintln("done".to_string());
+//!     }
+//! }
+//! ```
+//!
+//! What is written to standard output is held, and written when there is a block of it (64
+//! KiB), at each line if it is a terminal, at `flush`, before anything is written to standard
+//! error, before a read of standard input waits, and when the program ends, however it ends
+//! (`os.stdio.1`). Standard error is written at once. A `println` is one write, so lines
+//! written by tasks that run at the same time do not run into each other.
 
 use core::os;
+
+/// Writing to standard output, as an effect.
+pub trait Stdout {
+    /// Writes `text`, which may be held until `flush`.
+    fn write(&self, text: &str);
+
+    /// Has what was written reach where it goes.
+    fn flush(&self);
+}
+
+/// The process's standard output, as `Stdio` hands it out. If it takes no more (a pipe whose
+/// reader is gone, a full disk), the process ends with code 74 (`ExitCode::IoErr`), saying
+/// nothing if the reader is gone (`os.stdio.1`). It is copied, not moved: `stdio.out` leaves
+/// `stdio` whole.
+#[derive(Clone, Copy)]
+pub struct StdOut {
+    handle: int,
+}
+
+impl Stdout for StdOut {
+    fn write(&self, text: &str) {
+        os::write_stdout(text);
+    }
+
+    fn flush(&self) {
+        os::flush_stdout();
+    }
+}
+
+/// Writes `text` to standard output.
+pub fn print(text: String) with out: Stdout {
+    out.write(&text);
+}
+
+/// Writes `text` and a line break to standard output, as one write.
+pub fn println(text: String) with out: Stdout {
+    let mut line = text;
+    line.push_str("\n");
+    out.write(&line);
+}
+
+/// Has what was written to standard output reach where it goes: a prompt its reader waits
+/// for, progress a line at a time. A program that ends need not: what it wrote is written.
+pub fn flush() with out: Stdout {
+    out.flush();
+}
 
 /// Writing to standard error, as an effect.
 pub trait Stderr {
     fn write(&self, text: &str);
 }
 
-/// The process's standard error, as `Stdio` hands it out.
+/// The process's standard error, as `Stdio` hands it out: written at once, after what
+/// standard output holds (`os.stdio.2`). It is copied, not moved.
+#[derive(Clone, Copy)]
 pub struct StdErr {
     handle: int,
 }
@@ -18,8 +85,156 @@ impl Stderr for StdErr {
     }
 }
 
-/// Writes `text` and a line break to standard error.
+/// Writes `text` and a line break to standard error, as one write.
 pub fn eprintln(text: String) with err: Stderr {
-    err.write(&text);
-    err.write("\n");
+    let mut line = text;
+    line.push_str("\n");
+    err.write(&line);
+}
+
+/// Reading standard input, as an effect.
+pub trait Stdin {
+    /// The next bytes of standard input, one at least, waiting until some arrive; `None` once
+    /// it has ended. A task cancelled while it waits has read nothing: the bytes are the next
+    /// read's (`os.stdio.3`).
+    fn read(&self) -> Option<Vec<u8>> with suspend;
+}
+
+/// The process's standard input, as `Stdio::input` hands it out. Dropping it gives standard
+/// input up.
+pub struct StdIn {
+    id: int,
+    /// How many bytes have arrived, each time some do; no sender once input ends. None where
+    /// there is no standard input to read.
+    arrivals: Option<Receiver<int>>,
+}
+
+impl StdIn {
+    /// Standard input, opened (`os.stdio.3`): for `Stdio::input`.
+    pub(mod) fn open() -> StdIn {
+        let id = os::stdin_open();
+        if id < 0 { StdIn { id, arrivals: None } } else { StdIn { id, arrivals: Some(os::arrivals(id)) } }
+    }
+}
+
+impl Stdin for StdIn {
+    /// Standard output's text is written first, so a prompt is there to read.
+    fn read(&self) -> Option<Vec<u8>> with suspend {
+        let arrivals = match &self.arrivals {
+            Some(a) => a,
+            None    => return None,
+        };
+        os::flush_stdout();
+        loop {
+            let n = match arrivals.recv() {
+                Some(n) => n,
+                None    => return None,
+            };
+            let mut buf: Vec<u8> = Vec::filled(0, n);
+            let got = os::take(self.id, buf.as_mut_slice());
+            if got > 0 {
+                buf.truncate(got);
+                return Some(buf);
+            }
+        }
+    }
+}
+
+impl Drop for StdIn {
+    fn drop(self) {
+        if self.id >= 0 {
+            os::close(self.id);
+        }
+    }
+}
+
+/// A line of standard input that is not UTF-8: its bytes, without the line break.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotText {
+    pub bytes: Vec<u8>,
+}
+
+impl Display for NotText {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(fmt"a line of {self.bytes.len()} bytes that is not UTF-8".as_str());
+    }
+}
+
+/// The lines of standard input (`lines`). `next` waits for a whole line, or the end of the
+/// input, and fails with `NotText` at a line that is not UTF-8, which it has then passed: the
+/// next call gives the line after.
+///
+/// What was read and not yet given is kept here, not in a read under way: a task cancelled
+/// while `next` waits (a `timeout`, a `race`, a scope that stops) has taken nothing from it,
+/// and the next call goes on where that one was, as long as the `Lines` itself is kept.
+pub view Lines {
+    /// Standard input, as `lines` was given it (`eff.capture.1`).
+    input: &dyn Stdin,
+    /// The bytes read and not yet lent: a line's are lent from here.
+    held: Vec<u8>,
+    /// Where the next line starts in them, and how far they have been searched.
+    at: int,
+    seen: int,
+    /// Whether the input has no more bytes.
+    ended: bool,
+}
+
+/// The lines of standard input from where it is read next, each lent in turn from one buffer:
+/// a lender (`Lender`), so `for line in lines() { … }` holds one line at a time. A line is the
+/// text before a line feed, less a carriage return before that; the text after the last line
+/// feed is a line too, unless there is none.
+pub fn lines() -> Lines with input: Stdin {
+    Lines { input, held: Vec::new(), at: 0, seen: 0, ended: false }
+}
+
+impl Lines {
+    /// Where the next line is in `held`, reading as much more of the input as it takes, and
+    /// stepping past it; `None` after the last.
+    fn step(&mut self) -> Option<(int, int)> with suspend {
+        loop {
+            while self.seen < self.held.len() {
+                self.seen += 1;
+                if self.held[self.seen - 1] == 10 {
+                    let start = self.at;
+                    self.at = self.seen;
+                    let cr = self.seen - 2 >= start && self.held[self.seen - 2] == 13;
+                    return Some((start, self.seen - if cr { 2 } else { 1 }));
+                }
+            }
+            if self.ended {
+                let start = self.at;
+                self.at = self.held.len();
+                return if start < self.at { Some((start, self.at)) } else { None };
+            }
+            // Waits here: nothing of `held` has changed yet, so a task cancelled now leaves
+            // it whole.
+            let more = self.input.read();
+            // What was lent is done with: the rest moves to the front, and more follows.
+            let mut rest: Vec<u8> = Vec::new();
+            for i in self.at..self.held.len() {
+                rest.push(self.held[i]);
+            }
+            self.seen -= self.at;
+            self.at = 0;
+            match more {
+                Some(bytes) => rest.extend_from_slice(bytes.as_slice()),
+                None        => self.ended = true,
+            }
+            self.held = rest;
+        }
+    }
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    type Fails = NotText;
+    fn next(&mut self) -> Option<&str> with suspend, fail(NotText) {
+        let (start, to) = match self.step() {
+            Some(line) => line,
+            None       => return None,
+        };
+        try { Some(str::from_utf8(&self.held[start..to])?) } catch {
+            _ => fail(NotText { bytes: Vec::from_slice(&self.held[start..to]) }),
+        }
+    }
 }

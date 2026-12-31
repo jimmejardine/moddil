@@ -30,7 +30,11 @@
 // (`moddil_wasm_record`); if the engine stopped the run, the answer is {"crash": why}.
 // An observation, while a run goes on, is {"o": site, "a": address, "v": bytes} for a site
 // `load` listed, and the run goes on; for any other it is {"o": site, "a": address}, and the
-// host answers reads until `go`. It starts with {"ready": 1, "jspi": 0 or 1}, or {"fatal": why}.
+// host answers reads until `go`. What a run writes to standard output and standard error is
+// {"p": bytes} and {"e": bytes}, which the Rust side writes to its own, in their order
+// (`os.stdio.1`): standard output's at each line if `MODDIL_STDOUT_LINES` is set (the Rust
+// side's is a terminal), a block at a time otherwise. It starts with {"ready": 1, "jspi": 0 or
+// 1}, or {"fatal": why}.
 //
 // Usage: node host.cjs runtime.wasm shim.wasm
 'use strict';
@@ -63,7 +67,17 @@ if (isMainThread) {
   w.on('exit', (code) => process.exit(code));
   w.on('message', (m) => process.exit(m.exit ?? 0));
 } else {
-  const say = (o) => fs.writeSync(1, JSON.stringify(o) + '\n');
+  // An answer nobody reads (the Rust side has ended) ends the host, quietly: the main thread
+  // ends the process while this one waits.
+  const say = (o) => {
+    try {
+      fs.writeSync(1, JSON.stringify(o) + '\n');
+    } catch (e) {
+      if (e.code !== 'EPIPE' && e.code !== 'EOF') throw e;
+      parentPort.postMessage({ exit: 0 });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    }
+  };
   // The main thread ends the process: a read of standard input this thread has pending would
   // keep it from ending.
   const quit = () => parentPort.postMessage({ exit: 0 });
@@ -178,7 +192,9 @@ if (isMainThread) {
         while (!answer(await nextLine()));
       })();
     };
-    const log = (level, text) => fs.writeSync(2, `[${level}] ${text}\n`);
+    // Through the Rust side, as what the run writes to standard error is, so that it comes
+    // after what the run wrote to standard output before it.
+    const log = (level, text) => say({ e: Buffer.from(`[${level}] ${text}\n`, 'utf8').toString('hex') });
     // Loads the program of module `module` (its bytes in hex), laid out as `layout` says:
     // instantiated afresh, with a memory and a table of its own, its runs' hash seed `seed`
     // and its observations `sites` shown from their own bytes.
@@ -209,6 +225,9 @@ if (isMainThread) {
         },
         observe,
         log,
+        stdout: (text) => say({ p: Buffer.from(text, 'utf8').toString('hex') }),
+        stderr: (text) => say({ e: Buffer.from(text, 'utf8').toString('hex') }),
+        lines: !!process.env.MODDIL_STDOUT_LINES,
         // Every entry a promising call, so an observation may wait for its host (`observe`).
         promisingAlways: true,
       });

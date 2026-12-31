@@ -49,6 +49,11 @@ mod native {
             self.0.terminal().map_or(-1, |h| h as i64)
         }
 
+        /// Standard input (`os.stdio.3`): its connection.
+        pub(crate) fn stdin(&mut self) -> i64 {
+            self.0.stdin().map_or(-1, |h| h as i64)
+        }
+
         #[allow(clippy::unused_self)]
         pub(crate) fn term_size(&self) -> i64 {
             moddil_os::term::size()
@@ -294,6 +299,14 @@ mod native {
     pub(crate) fn write_stderr(text: &str) {
         moddil_os::write_stderr(text);
     }
+
+    pub(crate) fn write_stdout(text: &str) {
+        moddil_os::write_stdout(text);
+    }
+
+    pub(crate) fn flush_stdout() {
+        moddil_os::flush_stdout();
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -309,6 +322,11 @@ mod host {
         fn moddil_host_os_env_len(p: *const u8, n: u32) -> i32;
         fn moddil_host_os_env_copy(p: *const u8, n: u32, out: *mut u8);
         fn moddil_host_os_write_stderr(p: *const u8, n: u32);
+        /// Standard output (`os.stdio.1`), which the host holds and writes, and standard
+        /// input's connection (`os.stdio.3`; -1 for none).
+        fn moddil_host_os_write_stdout(p: *const u8, n: u32);
+        fn moddil_host_os_flush_stdout();
+        fn moddil_host_os_stdin_open() -> i32;
         fn moddil_host_os_random() -> f64;
         fn moddil_host_os_now() -> f64;
         fn moddil_host_os_wall_clock() -> f64;
@@ -460,6 +478,11 @@ mod host {
         pub(crate) fn terminal(&mut self) -> i64 {
             // SAFETY: as above.
             i64::from(unsafe { moddil_host_os_term_open() })
+        }
+
+        pub(crate) fn stdin(&mut self) -> i64 {
+            // SAFETY: as above.
+            i64::from(unsafe { moddil_host_os_stdin_open() })
         }
 
         pub(crate) fn term_size(&self) -> i64 {
@@ -770,6 +793,18 @@ mod host {
     }
 
     #[allow(unsafe_code)]
+    pub(crate) fn write_stdout(text: &str) {
+        // SAFETY: the text lives across the call.
+        unsafe { moddil_host_os_write_stdout(text.as_ptr(), text.len() as u32) }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn flush_stdout() {
+        // SAFETY: the host's function takes nothing of the program's.
+        unsafe { moddil_host_os_flush_stdout() }
+    }
+
+    #[allow(unsafe_code)]
     pub(crate) fn gpu_start(
         source: &str,
         params: &[u8],
@@ -857,11 +892,11 @@ mod host {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::{
-    Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, gpu_trap_tile, random,
-    wall_clock, web_crypto, write_stderr,
+    Os, Start, flush_stdout, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start,
+    gpu_trap_tile, random, wall_clock, web_crypto, write_stderr, write_stdout,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    Net, Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, gpu_trap_tile,
-    random, wall_clock, web_crypto, write_stderr,
+    Net, Os, Start, flush_stdout, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start,
+    gpu_trap_tile, random, wall_clock, web_crypto, write_stderr, write_stdout,
 };

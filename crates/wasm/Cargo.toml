@@ -14,6 +14,7 @@ build = "build.rs"
 moddil-mir.workspace = true
 moddil-layout.workspace = true
 moddil-native.workspace = true
+moddil-os.workspace = true
 moddil-rt.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true

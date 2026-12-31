@@ -1,11 +1,12 @@
 // `moddil run examples/fmsynth -- --out demo.wav`: benchmarks the synthesizer a voice at a
 // time against `N` voices at a time, for buffers of 64 and 128 samples and 4 to 32 voices, on
-// standard error; then renders a short demo with the vectors, writes it as a WAV file, and
-// returns its samples' sum, the same on every target.
+// standard output; then renders a short demo with the vectors, writes it as a WAV file, says
+// so there, and returns its samples' sum, the same on every target, which `moddil run` prints
+// last. What goes wrong is said on standard error.
 
 use moddil::fs;
 use moddil::fs::{Fs, FsError};
-use moddil::io::{Stderr, eprintln};
+use moddil::io::{Stderr, Stdout, eprintln, println};
 use moddil::root::{Args, Clock, FsRoot, Stdio};
 
 use mod::{Note, Reverb, Voices, SAMPLE_RATE, write_wav};
@@ -55,7 +56,7 @@ fn stats(times: &mut Vec<int>) -> (int, int) {
 
 /// Times `buffers` buffers of `len` samples from `voices` voices and the reverb, both ways,
 /// after 50 untimed, and writes a line of what it found.
-fn measure<const N: int>(clock: &Clock, voices: int, len: int, buffers: int) with err: Stderr {
+fn measure<const N: int>(clock: &Clock, voices: int, len: int, buffers: int) with Stdout {
     let notes = chord(voices);
     let gain: f32 = 0.6 / (voices.to::<f32>() ?! "exact");
     let mut scalar = Voices::new(notes.as_slice(), gain);
@@ -107,7 +108,7 @@ fn measure<const N: int>(clock: &Clock, voices: int, len: int, buffers: int) wit
     let (sa, sp) = stats(&mut ts);
     let (la, lp) = stats(&mut tl);
     let tenths = if la > 0 { sa * 10 / la } else { 0 };
-    eprintln(fmt"{voices} voices, {len} samples: scalar {us(sa)} (p99 {us(sp)}, {cpu(sa, len)})  Simd<f32, {N}> {us(la)} (p99 {us(lp)}, {cpu(la, len)})  {tenths / 10}.{tenths % 10}x  max error {worst}");
+    println(fmt"{voices} voices, {len} samples: scalar {us(sa)} (p99 {us(sp)}, {cpu(sa, len)})  Simd<f32, {N}> {us(la)} (p99 {us(lp)}, {cpu(la, len)})  {tenths / 10}.{tenths % 10}x  max error {worst}");
 }
 
 /// Four chords of eight voices each, a second and a half apart, held for 1.2 seconds, with the
@@ -170,7 +171,7 @@ fn dir_of(path: &str) -> String {
 }
 
 fn main(args: Args, stdio: Stdio, clock: Clock, files: FsRoot) -> int {
-    with Stderr = stdio.err {
+    with Stdout = stdio.out, Stderr = stdio.err {
         let out = args
             .text("out")
             .unwrap_or("fmsynth-demo.wav".to_string());
@@ -180,7 +181,7 @@ fn main(args: Args, stdio: Stdio, clock: Clock, files: FsRoot) -> int {
                 return -1;
             }
         };
-        eprintln("FM synthesizer, 48 kHz: a voice at a time against N at a time (avg, p99, CPU)".to_string());
+        println("FM synthesizer, 48 kHz: a voice at a time against N at a time (avg, p99, CPU)".to_string());
         let sizes: [int; 2] = [64, 128];
         let counts: [int; 4] = [4, 8, 16, 32];
         let mut s = 0;
@@ -211,7 +212,7 @@ fn main(args: Args, stdio: Stdio, clock: Clock, files: FsRoot) -> int {
         let written: Result<(int, int), FsError> = try { with Fs = files.only(dir_of(&out).as_str()) { write_wav(&out, samples.as_slice())? } };
         match written {
             Ok((clamped, sum)) => {
-                eprintln(fmt"wrote {out}: {samples.len()} samples, peak {peak}, {clamped} clamped");
+                println(fmt"wrote {out}: {samples.len()} samples, peak {peak}, {clamped} clamped");
                 sum
             }
             Err(e) => {

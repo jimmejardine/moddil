@@ -1,0 +1,130 @@
+// covers: os.stdio.1, os.stdio.2, os.stdio.3
+
+// What a program does with standard output, standard error and standard input, a case an
+// argument: `crates/moddil/tests/stdio.rs` runs each on every runner, built, and built as
+// WASM, and reads what comes out.
+
+use moddil::io::{Lines, Stderr, Stdin, Stdout, eprintln, lines, print, println};
+use moddil::root::{Args, Stdio};
+use moddil::runtime::Duration;
+
+/// Both streams in turn, the last of standard output with no line break.
+fn order() with Stdout, Stderr {
+    print("a".to_string());
+    println("b".to_string());
+    eprintln("E1".to_string());
+    println("c".to_string());
+    eprintln("E2".to_string());
+    print("no line break".to_string());
+}
+
+/// Writes, then traps.
+fn trap() with Stdout {
+    println("before the trap".to_string());
+    print("and half a line".to_string());
+    let none: Vec<int> = Vec::new();
+    let i = none.len() + 1;
+    println(fmt"{none[i]}");
+}
+
+/// `n` lines, more than standard output holds at once.
+fn big(n: int) with Stdout {
+    for i in 0..n {
+        println(fmt"line {i} of the output, which is longer than one block");
+    }
+}
+
+/// Eight tasks, each writing 400 lines.
+fn tasks() with Stdout, spawn, suspend {
+    scope(|s| {
+        for t in 0..8 {
+            s.spawn(|| {
+                // Copied in: named by value (`expr.closure.capture.2`).
+                let me = t;
+                for i in 0..400 {
+                    println(fmt"task {me} writes its line {i}, whole, whatever the others write meanwhile");
+                    if i % 50 == 0 {
+                        yield_now();
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Standard input's lines, each in brackets; one that is not text as its length.
+fn cat() with Stdin, Stdout, Stderr, suspend {
+    let mut input = lines();
+    let mut n = 0;
+    loop {
+        let line = try { input.next()? } catch {
+            e => {
+                println(fmt"!{e.bytes.len()}");
+                continue;
+            }
+        };
+        match line {
+            Some(l) => println(fmt"[{l}]"),
+            None    => break,
+        }
+        n += 1;
+    }
+    eprintln(fmt"{n} lines");
+}
+
+/// The next line, if it comes within `ms` milliseconds: the task that reads is cancelled
+/// otherwise.
+fn line_within(input: &mut Lines, ms: int) -> Option<String> with spawn, suspend {
+    try {
+        timeout(Duration::millis(ms), || match input.next() ?! "what is typed is text" {
+            Some(l) => Some(fmt"[{l}]"),
+            None    => Some("<end>".to_string()),
+        })?
+    } catch {
+        TimedOut => None,
+    }
+}
+
+/// A read that is cancelled, then the lines to the end: nothing typed before or after the
+/// cancellation is lost.
+fn cancelled() with Stdin, Stdout, spawn, suspend {
+    let mut input = lines();
+    print("ready\n? ".to_string());
+    match line_within(&mut input, 400) {
+        Some(l) => println(fmt"too soon: {l}"),
+        None    => println("timed out".to_string()),
+    }
+    loop {
+        // Not written until the read waits: that writes it.
+        print("? ".to_string());
+        match input.next() ?! "what is typed is text" {
+            Some(l) => println(fmt"[{l}]"),
+            None    => break,
+        }
+    }
+    println("<end>".to_string());
+}
+
+fn main(args: Args, stdio: Stdio) -> ExitCode {
+    let all = args.all();
+    let case = if all.is_empty() { "" } else { all[0].as_str() };
+    with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() {
+        match case {
+            "order"     => order(),
+            "trap"      => trap(),
+            "big"       => big(200_000),
+            "tasks"     => tasks(),
+            "cat"       => cat(),
+            "cancelled" => cancelled(),
+            "exit"      => {
+                print("written before it exits with 3".to_string());
+                return ExitCode::new(3);
+            }
+            _ => {
+                eprintln(fmt"no case `{case}`");
+                return ExitCode::Usage;
+            }
+        }
+    }
+    ExitCode::Ok
+}

@@ -344,6 +344,11 @@ impl Batch<'_> {
         let _ = reader.join();
         let _ = child.wait();
         let crash = crash.join().unwrap_or_default();
+        // What the tests of a process that finished wrote to standard error themselves
+        // (`Stdio`'s `err`, the log) is theirs to say, as on the other runners.
+        if finished {
+            let _ = std::io::stderr().write_all(&crash);
+        }
         Ok((!finished).then_some(Ended {
             started,
             crash,

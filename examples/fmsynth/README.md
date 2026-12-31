@@ -20,9 +20,10 @@ moddil test examples/fmsynth                           # the sine's accuracy, th
 | `--out PATH` | `fmsynth-demo.wav` | Where the demo is written; `main` reaches the file system only through `FsRoot` narrowed to that file's directory |
 | `--buffers N` | 750 | How many 128-sample buffers' worth each row times (twice as many at 64 samples), after 50 untimed |
 
-On standard error it prints a row for each buffer size and voice count, then the demo's length,
-peak and how many samples were clamped. On standard output it prints the sum of the demo's 16-bit
-samples, which is the same on every target (43254).
+On standard output it prints a row for each buffer size and voice count, then the demo's length,
+peak and how many samples were clamped, and last the sum of the demo's 16-bit samples, which is
+the same on every target (43254). What goes wrong (an option that is not one, a file that
+cannot be written) is said on standard error.
 
 **Listening.** The demo is 7.5 seconds of 16-bit mono at 48 kHz: four chords of eight voices, a
 second and a half apart, each held 1.2 seconds, half warm (ratio 1) and half bell-like (ratio

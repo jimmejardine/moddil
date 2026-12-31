@@ -28,9 +28,26 @@ pub fn env_len(name: &str) -> int;
 #[intrinsic]
 pub fn env_copy(name: &str, out: &mut [u8]);
 
-// Writes `text` to standard error.
+// Writes `text` to standard error, now, after what standard output holds (`os.stdio.2`).
 #[intrinsic]
 pub fn write_stderr(text: &str);
+
+// Writes `text` to standard output (`os.stdio.1`): held, and written when there is a block of
+// it, at each line if standard output is a terminal, when it is flushed, before anything is
+// written to standard error, and when the run ends, however it ends.
+#[intrinsic]
+pub fn write_stdout(text: &str);
+
+// Writes what standard output holds (`os.stdio.1`).
+#[intrinsic]
+pub fn flush_stdout();
+
+// Standard input, as a connection (`os.stdio.3`): its handle, or -1 if the run has none (under
+// `moddil test`, in a page), or has opened it already, or its terminal. What standard input
+// brings arrives on it as a connection's bytes do (`arrivals`, `take`), and its arrivals have
+// no sender once standard input ends.
+#[intrinsic]
+pub fn stdin_open() -> int;
 
 // The length in bytes of the run's tasks not ended (`observability.md`), which the running task
 // keeps until `task_tree_copy`: `TASK_WORDS` little-endian 64-bit words a task, in the order they

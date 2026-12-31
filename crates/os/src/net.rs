@@ -592,6 +592,8 @@ pub struct Net {
     signals: Mutex<Option<Receiver<i64>>>,
     /// The terminal's connection (`os.term.1`), once opened.
     terminal: Mutex<Option<usize>>,
+    /// Whether standard input alone was opened (`os.stdio.3`): it is given once a run.
+    stdin: AtomicBool,
     /// How many handles may still bring an event: the listeners watched, and the connections
     /// watched and not ended, or waiting for room.
     expecting: AtomicUsize,
@@ -628,6 +630,7 @@ impl Net {
             next: AtomicUsize::new(0),
             signals: Mutex::new(None),
             terminal: Mutex::new(None),
+            stdin: AtomicBool::new(false),
             expecting: AtomicUsize::new(0),
             began: Instant::now(),
         }
@@ -787,6 +790,22 @@ impl Net {
         let id = self.add_conn(TcpStream::from_std(stream), None)?;
         *lock(&self.terminal) = Some(id);
         Ok(id)
+    }
+
+    /// Standard input alone (`os.stdio.3`), as a connection: what it brings arrives on it, and
+    /// it ends when standard input does; its id.
+    ///
+    /// # Errors
+    ///
+    /// That the run has it already, or its terminal, which reads standard input too; or the
+    /// OS's message, if the loopback gives no connection.
+    pub fn stdin(&self) -> Result<usize, String> {
+        if lock(&self.terminal).is_some() || self.stdin.swap(true, Ordering::AcqRel) {
+            return Err("standard input has a reader".to_string());
+        }
+        let stream = crate::term::open_input().map_err(|e| e.to_string())?;
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+        self.add_conn(TcpStream::from_std(stream), None)
     }
 
     /// Ends the terminal, if it was opened: what the program sent it is on standard output,

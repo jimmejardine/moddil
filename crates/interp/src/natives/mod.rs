@@ -227,7 +227,8 @@ impl<'a> Natives<'a> {
             Intrinsic::Log(op) => {
                 let msg = crate::value::string_text(self.items, &args[1])
                     .unwrap_or_else(|| format!("{:?}", args[1]));
-                eprintln!("[{}] {msg}", op.level());
+                // After what standard output holds (`os.stdio.2`).
+                moddil_os::write_stderr(&format!("[{}] {msg}\n", op.level()));
                 Value::Unit
             }
         })

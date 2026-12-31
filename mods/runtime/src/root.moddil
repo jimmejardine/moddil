@@ -3,7 +3,7 @@
 //! mod and those like it may name (`os.cap.1`).
 
 use core::os;
-use mod::io::{StdErr, Stderr, eprintln};
+use mod::io::{StdErr, StdIn, StdOut, Stderr, Stdout, eprintln, println};
 use cli::Cli;
 use fs::{Beneath, Fs, FsError, Kind, Metadata, Mode, Narrowed, SeekFrom};
 use net::{Conn, Listener, Net, NetError};
@@ -94,20 +94,17 @@ impl Args {
 
     /// The command line as a `T`, which derives `Cli` (`moddil/cli`). Where it is not one, the
     /// error and the usage line are written to standard error and this fails with
-    /// `ExitCode::Usage`; where it asks for help, the help is written there and this fails with
-    /// `ExitCode::Ok`: the code `main` gives back.
-    pub fn parsed<T: Cli>(&self) -> T with err: Stderr, fail(ExitCode) {
+    /// `ExitCode::Usage`; where it asks for help, the help is written to standard output and
+    /// this fails with `ExitCode::Ok`: the code `main` gives back.
+    pub fn parsed<T: Cli>(&self) -> T with Stdout, Stderr, fail(ExitCode) {
         try { T::parse_or_stop(self.all().as_slice())? } catch {
-            stop => {
-                eprintln(stop.text);
-                fail(stop.code)
-            }
+            stop => stopped(stop.text, stop.code)?,
         }
     }
 
     /// [`Args::parsed`], an argument not given being what `env` has for the variable it reads
     /// (`#[arg(env = "…")]`), if that is set.
-    pub fn parsed_env<T: Cli>(&self, env: &Env) -> T with err: Stderr, fail(ExitCode) {
+    pub fn parsed_env<T: Cli>(&self, env: &Env) -> T with Stdout, Stderr, fail(ExitCode) {
         let mut vars: Vec<(String, String)> = Vec::new();
         for name in T::env_names() {
             if let Some(value) = env.var(&name) {
@@ -115,12 +112,20 @@ impl Args {
             }
         }
         try { T::parse_env_or_stop(self.all().as_slice(), vars.as_slice())? } catch {
-            stop => {
-                eprintln(stop.text);
-                fail(stop.code)
-            }
+            stop => stopped(stop.text, stop.code)?,
         }
     }
+}
+
+/// Says why a command line was not parsed, and fails with the code to exit with: help, which
+/// was asked for, on standard output, and an error on standard error.
+fn stopped(text: String, code: ExitCode) -> ! with Stdout, Stderr, fail(ExitCode) {
+    if code == ExitCode::Ok {
+        println(text);
+    } else {
+        eprintln(text);
+    }
+    fail(code)
 }
 
 /// The environment's variables.
@@ -149,10 +154,21 @@ impl Env {
     }
 }
 
-/// Standard input, output and error.
+/// Standard input, output and error: `out` handles `Stdout`, `err` handles `Stderr`, and
+/// `input()` gives what handles `Stdin`.
 #[root_capability]
 pub struct Stdio {
     pub err: StdErr,
+    pub out: StdOut,
+}
+
+impl Stdio {
+    /// Standard input, which has one reader in a run: the first call's. A later call's has
+    /// nothing to read, nor has any where there is no standard input (under `moddil test`,
+    /// in a page), or once the program has opened the terminal (`moddil/term`).
+    pub fn input(&self) -> StdIn {
+        StdIn::open()
+    }
 }
 
 /// The file system: the OS's, which handles `Fs` (`moddil/fs`). Narrowed, its paths are resolved

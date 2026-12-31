@@ -450,6 +450,25 @@ impl Machine<'_> {
                 }
                 Value::Unit
             }
+            OsOp::WriteStdout => {
+                if let Value::Str(s) = self.stack.deref(&values[0]) {
+                    moddil_os::write_stdout(&s);
+                }
+                Value::Unit
+            }
+            OsOp::FlushStdout => {
+                moddil_os::flush_stdout();
+                Value::Unit
+            }
+            // Standard input (`os.stdio.3`): none under a test.
+            OsOp::StdinOpen => {
+                let h = self
+                    .sched
+                    .os()
+                    .and_then(|os| os.stdin().ok())
+                    .map_or(-1, |h| h as i64);
+                Value::Int(h)
+            }
             // Under a test, a number from a fixed sequence, so a run replays.
             OsOp::Random => match self.sched.os() {
                 Some(_) => Value::Int(moddil_os::random().max(1)),

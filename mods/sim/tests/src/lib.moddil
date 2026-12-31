@@ -2,6 +2,7 @@ use fs::{File, Fs, FsError, FsErrorKind, Writer};
 use net::{Net, Stream};
 use time::Time;
 use net::http::{self, Handler, Request, Response, Router, Status};
+use runtime::io::{Lines, Stderr, Stdin, Stdout, eprintln, flush, lines, print, println};
 use sim::{Sim, SimDisk, drop_messages};
 
 fn echo(req: &Request) -> Response with suspend {
@@ -422,4 +423,124 @@ test "a client's requests carry its headers, and the ones a request is given" {
         }
     })?;
     (first, second)  // => ("mine - -", "mine 7 given")
+}
+
+/// The lines left of the input, each in brackets, and a `!` for one that is not text.
+fn bracketed() -> String with Stdin, suspend {
+    let mut out = String::new();
+    let mut input = lines();
+    loop {
+        let line = try { input.next()? } catch {
+            e => {
+                out.push_str(fmt"!{e.bytes.len()}".as_str());
+                continue;
+            }
+        };
+        match line {
+            Some(l) => out.push_str(fmt"[{l}]".as_str()),
+            None    => break,
+        }
+    }
+    out
+}
+
+test "standard input's lines are what was typed, whatever pieces it came in" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    keys.text("one\r\ntw");
+    keys.text("o\n\nthr");
+    keys.send(&[0xff, 0x0a]);
+    keys.text("last, with no line break");
+    keys.end();
+    with Stdin = &input {
+        let all = bracketed();
+        // Ended, it stays ended.
+        let mut again = lines();
+        let ended = again.next() ?! "nothing is left to be no text" == None;
+        (all, ended)  // => ("[one][two][]!4[last, with no line break]", true)
+    }
+}
+
+test "an input that ends with a line break has no line after it, and an empty one none" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    keys.line("only");
+    keys.end();
+    let (none, nothing) = sim.stdin();
+    none.end();
+    (with Stdin = &input { bracketed() }, with Stdin = &nothing { bracketed() })  // => ("[only]", "")
+}
+
+/// The next line, if it comes within `ms` milliseconds of the run's time.
+fn line_within(input: &mut Lines, ms: int) -> Option<String> with spawn, suspend {
+    try {
+        timeout(Duration::millis(ms), || match input.next() ?! "what is typed is text" {
+            Some(l) => Some(l.to_string()),
+            None    => Some("<end>".to_string()),
+        })?
+    } catch {
+        TimedOut => None,
+    }
+}
+
+test "a read a cancelled task leaves loses nothing, and the next read goes on from it" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    with Stdin = &input {
+        let mut typed = lines();
+        // Nothing typed: the task that waits is cancelled.
+        let first = line_within(&mut typed, 10);
+        // Half a line arrives, and the task that has read it is cancelled before the rest.
+        keys.text("hel");
+        let second = line_within(&mut typed, 10);
+        keys.text("lo\nand ");
+        let third = line_within(&mut typed, 10);
+        let fourth = line_within(&mut typed, 10);
+        keys.line("more");
+        keys.end();
+        let fifth = line_within(&mut typed, 10);
+        (first, second, third, fourth, fifth, line_within(&mut typed, 10))  // => (None, None, Some("hello"), None, Some("and more"), Some("<end>"))
+    }
+}
+
+test "a reader that waits gives way to the tasks that are ready, and reads what they type" {
+    let sim = Sim::new(seed: 1);
+    let (keys, input) = sim.stdin();
+    let out = sim.output();
+    scope(|s| {
+        s.spawn(|| {
+            with Stdin = &input, Stdout = &out {
+                let mut typed = lines();
+                print("name? ".to_string());
+                while let Some(name) = typed.next() ?! "what is typed is text" {
+                    println(fmt"hello, {name}");
+                    print("name? ".to_string());
+                }
+            }
+        });
+        s.spawn(|| {
+            sleep(Duration::seconds(1));
+            keys.line("ada");
+            sleep(Duration::seconds(1));
+            keys.line("grace");
+            keys.end();
+        });
+    });
+    out.text()  // => "name? hello, ada\nname? hello, grace\nname? "
+}
+
+test "what is printed is kept in order, each line whole, and standard error apart" {
+    let sim = Sim::new(seed: 1);
+    let (out, err) = (sim.output(), sim.output());
+    with Stdout = &out, Stderr = &err {
+        print("a".to_string());
+        println("b".to_string());
+        eprintln("oops".to_string());
+        println("c".to_string());
+    }
+    with Stdout = &out {
+        // `flush` is the handler's: this one counts them.
+        flush();
+    }
+    (out.take(), out.text(), err.text(), out.flushes())  // => ("ab\nc\n", "", "oops\n", 1)
 }

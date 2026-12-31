@@ -20,8 +20,8 @@ moddil run --topology local examples/orders   # a process each for the api and t
 moddil test examples/orders                   # the receipts, in process and simulated
 ```
 
-On standard error it writes a receipt line for each order (two priced, two refused: an empty
-item name and one too long); on standard output, what the priced ones come to in cents, 3336.
+On standard output it writes a receipt line for each order (two priced, two refused: an empty
+item name and one too long), and then what the priced ones come to in cents, 3336.
 
 ## What it shows
 

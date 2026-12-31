@@ -1406,6 +1406,7 @@ dependencies = [
  "moddil-layout",
  "moddil-mir",
  "moddil-native",
+ "moddil-os",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",

@@ -532,20 +532,7 @@ impl<'a> Lowerer<'a> {
     /// `let local = Cap { 0, … };`: a root capability of type `adt`, its handle zero
     /// (`test.cap.1`).
     fn root_capability(&mut self, local: LocalId, adt: u32, range: TextRange) -> Stmt {
-        let n = self.items.adts[adt as usize].variants[0].fields.len() as u32;
-        let fields = (0..n)
-            .map(|k| (k, self.alloc(ExprKind::Int(ast::IntValue::from(0)), range)))
-            .collect();
-        let init = self.alloc(
-            ExprKind::Adt {
-                adt,
-                variant: 0,
-                fields,
-                args: Vec::new(),
-            },
-            range,
-        );
-        self.out.body.made_roots.insert(init);
+        let init = self.zeroed(adt, range);
         let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
         Stmt::Let {
             pat,
@@ -557,6 +544,40 @@ impl<'a> Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
+    /// `Cap { 0, … }`: struct `adt` with each field zero, one that is a struct itself (the
+    /// handles `Stdio` hands out) made so too.
+    fn zeroed(&mut self, adt: u32, range: TextRange) -> ExprId {
+        let types: Vec<Ty> = self.items.adts[adt as usize].variants[0]
+            .fields
+            .iter()
+            .map(|f| f.ty.clone())
+            .collect();
+        let fields = types
+            .iter()
+            .enumerate()
+            .map(|(k, ty)| {
+                let value = match ty {
+                    Ty::Adt(inner, ..) if !self.items.adts[*inner as usize].is_enum => {
+                        self.zeroed(*inner, range)
+                    }
+                    _ => self.alloc(ExprKind::Int(ast::IntValue::from(0)), range),
+                };
+                (k as u32, value)
+            })
+            .collect();
+        let made = self.alloc(
+            ExprKind::Adt {
+                adt,
+                variant: 0,
+                fields,
+                args: Vec::new(),
+            },
+            range,
+        );
+        self.out.body.made_roots.insert(made);
+        made
+    }
+
     /// What the item name `name` means in the body's module.
     fn item(&self, name: &str) -> Option<Def> {
         self.items.lookup(self.types.module, name)

@@ -1,0 +1,12 @@
+//! A test that takes `Stdio` (`test.cap.1`): `tests/stdio.rs` reads what `moddil test` then
+//! writes.
+
+use moddil::io::{Stderr, Stdout, eprintln, println};
+use moddil::root::Stdio;
+
+test "a test that takes `Stdio` writes to the run's standard output" with stdio: Stdio {
+    with Stdout = stdio.out, Stderr = stdio.err {
+        println("printed by a test".to_string());
+        eprintln("and said by it".to_string());
+    }
+}

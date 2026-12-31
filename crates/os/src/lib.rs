@@ -27,6 +27,11 @@
 //! [`READ_BOUND`], until the program has taken half of that. A connection closed with bytes
 //! still to write is closed once they are, and the OS dropped at the run's end writes what is
 //! left, for [`FLUSH_AT_END`] at most.
+//!
+//! **Standard output** is held, a buffer a process, and written a block at a time, at each line
+//! to a terminal, and before anything goes to standard error ([`write_stdout`],
+//! [`flush_stdout`], [`write_stderr`]: `os.stdio.1`, `os.stdio.2`); **standard input** is a
+//! connection ([`Os::stdin`], `os.stdio.3`), as the terminal is ([`term`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,9 +39,12 @@ use std::time::Duration;
 pub mod aio;
 pub mod files;
 pub mod net;
+mod out;
 pub mod term;
 #[cfg(windows)]
 mod win;
+
+pub use out::{BLOCK, GONE, flush_stdout, write_stderr, write_stdout};
 
 /// A signal: an interrupt (Ctrl-C, or a `stop` line on standard input) or a request to end.
 pub const INTERRUPT: i64 = 1;
@@ -135,6 +143,15 @@ impl Os {
         self.net.terminal()
     }
 
+    /// Standard input as a connection ([`net::Net::stdin`]); its id.
+    ///
+    /// # Errors
+    ///
+    /// That the run has it already, or the OS's message, if the loopback gives no connection.
+    pub fn stdin(&self) -> Result<usize, String> {
+        self.net.stdin()
+    }
+
     /// A connection to `port` at `host`; its id.
     ///
     /// # Errors
@@ -199,8 +216,9 @@ impl Os {
 
 impl Drop for Os {
     /// Writes what waits in the connections, for [`FLUSH_AT_END`] at most: a program that sent
-    /// bytes and ended has them sent.
+    /// bytes and ended has them sent. What standard output holds is written (`os.stdio.1`).
     fn drop(&mut self) {
+        flush_stdout();
         let end = std::time::Instant::now() + FLUSH_AT_END;
         while self.net.flush() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(1));
@@ -236,14 +254,6 @@ pub fn random() -> i64 {
 /// If the OS gives no randomness.
 pub fn random_bytes(out: &mut [u8]) {
     getrandom::fill(out).expect("the OS gives randomness");
-}
-
-/// Writes `text` to standard error.
-pub fn write_stderr(text: &str) {
-    use std::io::Write;
-    let mut e = std::io::stderr();
-    let _ = e.write_all(text.as_bytes());
-    let _ = e.flush();
 }
 
 #[cfg(test)]

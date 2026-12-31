@@ -360,6 +360,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             | OsOp::WallClock
             | OsOp::TaskTreeLen
             | OsOp::TermOpen
+            | OsOp::StdinOpen
             | OsOp::TermSize => {
                 let r = self.rt_call(f, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
@@ -386,9 +387,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.rt_call(f, &[p, n, q, m]);
                 Ok(())
             }
-            OsOp::WriteStderr | OsOp::TaskTreeCopy => {
+            OsOp::WriteStderr | OsOp::WriteStdout | OsOp::TaskTreeCopy => {
                 let (p, n) = self.text(&args[0])?;
                 self.rt_call(f, &[p, n]);
+                Ok(())
+            }
+            OsOp::FlushStdout => {
+                self.rt_call(f, &[]);
                 Ok(())
             }
             OsOp::Connect => {
@@ -561,6 +566,9 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::EnvLen => RtFn::OsEnvLen,
         OsOp::EnvCopy => RtFn::OsEnvCopy,
         OsOp::WriteStderr => RtFn::OsWriteStderr,
+        OsOp::WriteStdout => RtFn::OsWriteStdout,
+        OsOp::FlushStdout => RtFn::OsFlushStdout,
+        OsOp::StdinOpen => RtFn::OsStdinOpen,
         OsOp::TaskTreeLen => RtFn::OsTaskTreeLen,
         OsOp::TaskTreeCopy => RtFn::OsTaskTreeCopy,
         OsOp::Random => RtFn::OsRandom,

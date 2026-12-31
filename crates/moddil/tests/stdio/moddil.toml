@@ -1,0 +1,6 @@
+[mod]
+name = "stdio_tests"
+edition = "2027"
+
+[dependencies]
+moddil = { path = "../../../../mods/moddil" }

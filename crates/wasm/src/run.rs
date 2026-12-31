@@ -18,7 +18,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -248,6 +248,12 @@ impl Host {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
+            .envs(
+                // What a run writes to standard output comes at each line, for a terminal.
+                std::io::stdout()
+                    .is_terminal()
+                    .then_some(("MODDIL_STDOUT_LINES", "1")),
+            )
             .spawn()
             .map_err(|e| Wasm::NoHost(format!("running {}: {e}", node())))?;
         let stdin = child
@@ -356,6 +362,18 @@ impl Host {
                 if let Some(why) = l.get("fatal").or_else(|| l.get("crash")) {
                     return Err(Wasm::Crash(why.str().to_string()));
                 }
+                // What the run wrote to standard output or standard error (`os.stdio.1`):
+                // written to this process's, in the order it comes.
+                if let Some(text) = l.get("p") {
+                    moddil_os::write_stdout(&String::from_utf8_lossy(&unhex(text.str())));
+                    continue;
+                }
+                if let Some(text) = l.get("e") {
+                    moddil_os::write_stderr(&String::from_utf8_lossy(&unhex(text.str())));
+                    continue;
+                }
+                // An answer: the run it is of has written what it will.
+                moddil_os::flush_stdout();
                 return Ok(l);
             }
         }

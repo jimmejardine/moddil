@@ -3,7 +3,8 @@
 //! - `name.mjs`, the glue: the shared core ([`core.mjs`](core.mjs)), the program's layout, the
 //!   shim, and `run()`, which loads the two modules beside it and runs `main`;
 //! - `name.wasm`, the program's module, and `moddil-rt.wasm`, the runtime's;
-//! - `name.html`, a page that runs it and shows what it writes and its exit code.
+//! - `name.html`, a page that runs it and shows what it writes (to standard output, and the
+//!   log and a trap) and its exit code.
 
 use moddil_sema::{Db, Program};
 
@@ -95,11 +96,13 @@ async function load(file) {{
 
 /**
  * Runs the program's `main`: the log, and a trap, go to `error` (by default the console's);
- * its exit code (`main.exit.1`; 70 after a trap). `opfs` gives an origin-private file system in
+ * its exit code (`main.exit.1`; 70 after a trap). What it writes to standard output goes to
+ * `out`, if given, as text, at each line (by default to the descriptor in Node, and to the
+ * console in a page: `os.stdio.1`). `opfs` gives an origin-private file system in
  * place of Node's `fs` or the browser's own (`instantiate`'s). `args` are the program's
  * arguments: the command line's in Node unless given, and none in a page unless given.
  */
-export async function run({{ error = (s) => console.error(s), opfs, args }} = {{}}) {{
+export async function run({{ error = (s) => console.error(s), out, opfs, args }} = {{}}) {{
   if (inNode) {{
     if (!jspi) throw new Error('Moddil as WASM needs JSPI: Node 26 or later');
     // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host).
@@ -119,6 +122,8 @@ export async function run({{ error = (s) => console.error(s), opfs, args }} = {{
     promisingAlways: true,
     opfs,
     terminal: true,
+    stdout: out,
+    lines: out ? true : undefined,
   }});
   let status;
   try {{
@@ -159,7 +164,7 @@ if (inNode && import.meta.main) {{
   import {{ run }} from './{name}.mjs';
   const out = document.getElementById('out');
   const write = (s) => {{ out.textContent += s + '\n'; }};
-  const code = await run({{ error: write }});
+  const code = await run({{ error: write, out: (s) => {{ out.textContent += s; }} }});
   document.body.dataset.exit = String(code);
   write(`exit ${{code}}`);
 </script>

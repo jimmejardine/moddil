@@ -428,7 +428,6 @@ Left:
   parameter's: `crates/sema`);
 - a refinement marked `#[default]`: its type's default may break it, and a template cannot
   tell a refinement's own `impl Default` from its base's (P125);
-- help on standard output, which `Stdio` does not have (P145);
 - `#[derive(Config)]`: the layer of a configuration file between the defaults and the
   environment, `Secret<T>` fields read from neither the command line nor help, the
   variables' names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.
@@ -641,18 +640,23 @@ return and on unwinding; `Mono::method` giving it for `call_once` of such a clos
 vtable's `FnOnce` slot holding it, and a task's shim running it (`Does::Run`); tests on
 every runner with an `Rc`'s count and a type with `Drop`, and of no second drop.
 
-**P145. Standard output and input** (`mods/runtime`, `crates/os`, `crates/rt`, `crates/mir`,
-`crates/interp`, `crates/wasm`; each M; [`lifecycle.md`](lifecycle.md)). `Stdio` hands out
-standard error alone (`Stdio::err`, `Stderr`, `eprintln`), so a program writes even its output
-there. Left:
-- standard output: a `Stdout` trait and the handle `Stdio::out` gives, `print` and `println`
-  performing it, and the runtime's write on every runner (a `write_stdout` beside
-  `write_stderr`; as WASM the host's), buffered and flushed at exit and at a trap;
-- standard input: a `Stdin` trait and `Stdio::input`, its lines as a lender read with
-  `suspend`, and a read a cancelled task leaves (`lifecycle.md`'s `repl`), as `mods/term`'s
-  `read` does; the simulation runtime feeding it;
-- the CLI test program (`crates/moddil/tests/cli-args`), the tour and the examples writing
-  their output to standard output.
+**P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
+`crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
+hands out standard output, standard error and standard input, on every runner. Left:
+- `lifecycle.md`'s `repl` as it is written: the lines as a method of the effect
+  (`stdin.lines()`; they are `moddil::io`'s `lines()`), and `input.next()` as an arm of a
+  `select` beside `stop_requested()`: a selectable function receives first (`task.select.4`),
+  and `next` reads until it has a line, so today a read is left by cancelling its task;
+- standard input read as it is asked for: the runtime reads it ahead on a thread of the
+  process, so another process that shares it does not see what was read and not used. The
+  waits `lifecycle.md` lists (readiness on Unix, the console's handle with a cancel event on
+  Windows) would read only what a program takes;
+- a program's standard input under `moddil run --wasm`, where it is the runner's and the
+  program's has ended (a built program under Node has its own); and a page's, which has none;
+- `moddil test` showing what each test wrote to standard output and standard error with that
+  test's result: they pass through as they are written, among the other tests';
+- a program ended because standard output takes no more (`os.stdio.1`) runs nothing on its way
+  out: no `defer`, and under `moddil run --wasm` the runner's temporary files stay.
 
 ## Potential roadmap
 

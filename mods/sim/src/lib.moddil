@@ -1,6 +1,7 @@
 //! Deterministic simulation (`determinism.md`: The `Sim` API): nodes, seeded randomness for
 //! each, a simulated network between them, which can lose messages and be partitioned, a disk
-//! for each with a disk's faults (`SimDisk`), and a clock for each, which can be wrong. Time is
+//! for each with a disk's faults (`SimDisk`), a clock for each, which can be wrong, and
+//! standard input a test types and standard output it reads (`stdio`). Time is
 //! the runtime's, which is virtual (`task.timer.1`), so a run that loses messages and waits out
 //! timeouts takes no real time, and the same seed replays it exactly.
 //!
@@ -13,6 +14,7 @@ use rand::{Rand, Seeded, seeded};
 use time::{Timestamp, Virtual};
 
 pub use mod::disk::SimDisk;
+pub use mod::stdio::{SimKeys, SimOutput, SimStdin};
 
 /// What every node's clock said when the simulation began, unless it is wrong: the start of
 /// 2030, in UTC.
@@ -64,6 +66,17 @@ impl Sim {
     /// seeded by the simulation's seed.
     pub fn disk(&self, node: &Node) -> SimDisk {
         SimDisk::new(self.seed * 1000 + node.id)
+    }
+
+    /// Simulated standard input, a handler for `Stdin`, and what types it.
+    pub fn stdin(&self) -> (SimKeys, SimStdin) {
+        mod::stdio::stdin()
+    }
+
+    /// A simulated standard output or standard error, a handler for `Stdout` and for
+    /// `Stderr`, which keeps what is written to it.
+    pub fn output(&self) -> SimOutput {
+        mod::stdio::output()
     }
 
     /// `node`'s clock, a handler for `Time`: the run's time, from the start of 2030. Every

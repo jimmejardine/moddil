@@ -2091,9 +2091,9 @@ fn cli_refuses_fields_it_cannot_take() {
 }
 
 /// A program whose arguments are a struct (`mods/cli`, `Args::parsed_env`), on every runner: it
-/// runs with them; `--help` writes the help made from the doc comments and exits with 0; and
-/// arguments that are not the struct's write the error and the usage line and exit with
-/// `ExitCode::Usage`, 64.
+/// runs with them, its greetings on standard output; `--help` writes the help made from the
+/// doc comments there too and exits with 0; and arguments that are not the struct's write the
+/// error and the usage line to standard error and exit with `ExitCode::Usage`, 64.
 #[test]
 fn a_programs_arguments_are_a_struct_everywhere() {
     let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-args"));
@@ -2126,50 +2126,49 @@ fn a_programs_arguments_are_a_struct_everywhere() {
                 cmd.env("GREET_COUNT", n);
             }
             let out = cmd.output().expect("moddil runs");
-            let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
-            (out.status.code(), stderr)
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+            (out.status.code(), text(&out.stdout), text(&out.stderr))
         };
         let run = |args: &[&str]| run_in(args, None);
-        let (code, said) = run(&["ada", "-c", "2", "--loud"]);
-        if said.contains("no Node") {
-            eprintln!("skipped {how:?}: {said}");
+        // What it wrote to standard output, and to standard error.
+        let wrote = |text: &str| (Some(0), text.to_string(), String::new());
+        let refused = |text: &str| (Some(64), String::new(), text.to_string());
+        let (code, out, err) = run(&["ada", "-c", "2", "--loud"]);
+        if err.contains("no Node") {
+            eprintln!("skipped {how:?}: {err}");
             continue;
         }
         assert_eq!(
-            (code, said.as_str()),
-            (Some(0), "HELLO, ADA!\nHELLO, ADA!\n"),
+            (code, out, err),
+            wrote("HELLO, ADA!\nHELLO, ADA!\n"),
             "{how:?}"
         );
-        assert_eq!(run(&["--help"]), (Some(0), HELP.to_string()), "{how:?}");
+        assert_eq!(run(&["--help"]), wrote(HELP), "{how:?}");
         // An argument not given is what the environment says (`os.env.1`): over the default,
         // under the command line, and checked as the argument is.
         assert_eq!(
             run_in(&["ada"], Some("3")),
-            (Some(0), "hello, ada\n".repeat(3)),
+            wrote(&"hello, ada\n".repeat(3)),
             "{how:?}"
         );
         assert_eq!(
             run_in(&["ada", "-c", "1"], Some("3")),
-            (Some(0), "hello, ada\n".to_string()),
+            wrote("hello, ada\n"),
             "{how:?}"
         );
         assert_eq!(
             run_in(&["ada"], Some("many")),
-            (
-                Some(64),
+            refused(
                 "error: `--count`: `many` is no `int`\n\n\
                  Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
-                    .to_string()
             ),
             "{how:?}"
         );
         assert_eq!(
             run(&["ada", "--cuont", "2"]),
-            (
-                Some(64),
+            refused(
                 "error: unknown flag `--cuont`: did you mean `--count`?\n\n\
                  Usage: greet [OPTIONS] <NAME>\n\nFor more, try `--help`.\n"
-                    .to_string()
             ),
             "{how:?}"
         );

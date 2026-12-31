@@ -5,8 +5,8 @@ The standard runtime mod builds the root capabilities over it
 ([`specs/lifecycle.md`](../../specs/lifecycle.md)), so an application reaches the OS only through
 what `main` is given. Added in M2 slice M2d.
 
-**os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), its environment's variables (`env_len`, `env_copy`, **os.env.1**), standard error
-(`write_stderr`), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,
+**os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), its environment's variables (`env_len`, `env_copy`, **os.env.1**), standard output, standard error and standard input
+(`write_stdout`, `flush_stdout`, `write_stderr`, `stdin_open`, **os.stdio.1** to **os.stdio.3**), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,
 nanoseconds since 1970-01-01T00:00:00 UTC, **os.clock.1**), TCP connections on the local machine
 (`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `unsent`, `room`, `close`), signals (`signals`: 1 for
 an interrupt, Ctrl-C or a `stop` line on standard input; 2 for a request to end) and the run's
@@ -36,6 +36,55 @@ and written through `io_uring`, where the kernel has it (5.11 or later, and does
 as a container's seccomp filter may): what a worker's tasks write goes to the kernel in one call
 when the worker has no task left to run, and after 61 tasks, or 10 ms, at the latest.
 `MODDIL_NET_IO=epoll` in the environment has no `io_uring` used for them.
+
+**os.stdio.1** `write_stdout(text)` writes to standard output, which is **held**: one buffer a
+process, written when it holds a block (64 KiB) and, if standard output is a terminal, at each
+write that has a line break; at `flush_stdout()`; before anything is written to standard error
+(**os.stdio.2**) or to the terminal (**os.term.1**); and when the run ends, however it ends: when
+`main` returns (before its result is printed), at a trap (before it is reported), and when a
+test ends. A write is whole: texts written by tasks running at the same time are in some order,
+none inside another. Standard output that takes no more **ends the process**, with exit code 74
+(`EX_IOERR`, `ExitCode::IoErr`) and nothing run on the way out, as a signal ends one: saying
+nothing if its reader is gone (a closed pipe, `program | head`), and why on standard error
+otherwise (a full disk). On Unix the process ignores `SIGPIPE` from its first write on, so the
+failed write is what ends it, with the same code everywhere. The root capability `Stdio`'s `out`
+handles `moddil::io`'s `Stdout` effect with these (`print`, `println`, each one write, and
+`flush`). As WASM the host holds and writes it: Node to the descriptor, before the call returns,
+and a page to its console, at each line, or to the `out` function its `run` was given; under
+`moddil run --wasm` and `moddil test --wasm` the runner writes it, to its own.
+
+**os.stdio.2** `write_stderr(text)` writes to standard error **now**, after what standard output
+holds, so that the two are in the order they were written wherever they go (one terminal, one
+file). What cannot be written is left out. `Stdio`'s `err` handles `Stderr` with it
+(`eprintln`, one write).
+
+**os.stdio.3** Standard input is a connection: `stdin_open()` gives its handle, once a run, or
+-1 if the host has none (**os.test.1**, a page, a program under `moddil run --wasm`, whose
+standard input is the runner's), if the run has opened it already, or if it has its terminal open
+(**os.term.1**, which reads standard input itself). What standard input brings arrives on it as
+a connection's bytes do (`arrivals`, `take`, bounded as **os.net.2** says), and its arrivals have
+no sender once standard input ends. While it is open a `stop` line is the program's to read,
+and no signal (**os.1**). `Stdio`'s `input()` gives what handles `Stdin` with it: `read()` gives
+the next bytes, waiting for some, or `None` at the end, and writes what standard output holds
+before it waits, so a prompt is there to answer; `moddil::io`'s `lines()` lends each line in
+turn (`Lender`), the text before a line feed less a carriage return before that, the text after
+the last line feed too unless there is none, failing with `NotText`, which has the line's bytes,
+at a line that is not UTF-8 (**text.utf8.1**) and going on after it.
+
+A read is a wait on a channel, never a call into the OS by the task: the runtime reads
+standard input itself (natively a thread of the process, started when standard input is opened;
+Node's stream as WASM), and keeps what it has read for `take`. So a task cancelled while it
+waits (a `timeout`, a `race`, a scope that stops, **task.cancel.1**) has taken nothing: on every
+OS, for a console, a pipe and a file alike, the bytes that had arrived and those that arrive
+after are the next read's, each once, and no key need be pressed for the task to end. `lines()`
+keeps what it has read and not yet lent in its own value, and changes it only once a read has
+returned, so a `next` that is cancelled leaves half a line that had arrived for the next `next`
+of the same `Lines`; what a `Lines` holds is lost with it if it is dropped. What the runtime
+has read ahead of the program (as much as its connection holds, a megabyte and what the OS
+keeps for it) is this process's: another process that shares standard input does not see it,
+and it is lost when the program ends.
+`moddil/sim` gives a test a `SimStdin` whose bytes it types (`SimKeys`), read the same way, and
+a `SimOutput` that keeps what is written.
 
 **os.env.1** `env_len(name)` is the length in bytes of the value of the environment's variable
 `name`, or -1 if it is not set or its value is not text; `env_copy(name, out)` copies the value
@@ -233,7 +282,9 @@ capabilities (**main.root.1**).
 
 **os.term.1** The terminal is a connection. `term_open()` gives its handle, or -1 if the host has
 none: what standard input brings arrives on it as a connection's bytes do (`arrivals`, `take`),
-and what is sent to it (`send`) is written to standard output, in order. Its arrivals have no
+and what is sent to it (`send`) is written to standard output, in order, as it comes, after
+what standard output holds (**os.stdio.1**). Opened while standard input is open
+(**os.stdio.3**), it has standard input from then on, and that connection ends. Its arrivals have no
 sender once standard input ends, and `close` gives the terminal up. While it is open, a `stop`
 line on standard input is the program's to read, and is no signal. `term_size()` is the
 terminal's columns times 65536 plus its rows, or 0 if standard output is not a terminal.
@@ -243,8 +294,8 @@ as it was found; it gives 0, or -1 if standard input is not a terminal. The term
 when it is closed. As WASM a built program has Node's terminal; a page has none, nor has a
 program under `moddil run --wasm`, whose standard input is the runner's.
 
-**os.test.1** Under `moddil test` there is no OS: there are no arguments, no variable of the environment is set, `listen`, `connect` and
-`term_open` give -1, `term_size` gives 0, `term_raw` gives -1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
+**os.test.1** Under `moddil test` there is no OS: there are no arguments, no variable of the environment is set, `listen`, `connect`,
+`term_open` and `stdin_open` give -1, `term_size` gives 0, `term_raw` gives -1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
 `arrivals` have no sender, no signal comes, and the file functions, `file_root` among them, give
 `NO_FS` (**os.file.2**). A test's time is virtual (**task.timer.1**).
 

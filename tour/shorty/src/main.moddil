@@ -8,9 +8,10 @@
 //!   (`determinism.md`: Handlers are scoped, not global).
 //! - `Port` is a validated port number (`correctness.md`: Validated newtypes); a bad value is a
 //!   typed error, turned into exit code 64 (`lifecycle.md`: Conventional exits). Nothing is
-//!   printed except through `Stdio`.
+//!   printed except through `Stdio`: what the program has to say on standard output, which is
+//!   held until it is flushed, and what goes wrong on standard error.
 
-use moddil::io::{Stderr, eprintln};
+use moddil::io::{Stderr, Stdout, eprintln, flush, println};
 use moddil::net::Net;
 use moddil::rand::Rand;
 use moddil::root::{Args, Entropy, NetRoot, Port, Stdio};
@@ -21,7 +22,7 @@ use mod::{Links, MemoryLinks};
 use mod::serve::serve;
 
 fn main(args: Args, stdio: Stdio, net: NetRoot, entropy: Entropy) -> ExitCode {
-    with Stderr = stdio.err {
+    with Stdout = stdio.out, Stderr = stdio.err {
         let port = try { args.value::<Port>("port", fallback: 8080)? } catch {
             e => {
                 eprintln(fmt"bad --port: {e}");
@@ -36,6 +37,8 @@ fn main(args: Args, stdio: Stdio, net: NetRoot, entropy: Entropy) -> ExitCode {
                     return ExitCode::Unavailable
                 }
             };
+            println(fmt"serving on port {port}");
+            flush();
             runtime::serve_until_stopped(|| serve(&listener), signals: [Signal::Int, Signal::Term], grace: Duration::seconds(10));
         }
     }

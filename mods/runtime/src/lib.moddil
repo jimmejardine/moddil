@@ -1,6 +1,6 @@
 //! The runtime (`stdlib.md`: `moddil/runtime`): the root capabilities `main` takes (`root`), the
-//! terminal (`io`), and running a server until it is asked to stop (`lifecycle.md`: Two levels:
-//! stop, then cancel).
+//! terminal's streams (`io`: standard output, standard error and standard input), and running a
+//! server until it is asked to stop (`lifecycle.md`: Two levels: stop, then cancel).
 
 use core::os;
 

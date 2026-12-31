@@ -33,8 +33,14 @@ const suspending = (f) => new WebAssembly.Suspending(f);
  * - `opfs`: an origin-private file system to use in place of Node's `fs` or the browser's own:
  *   `{ root, sync }`, `root()` giving its root directory's handle, and `sync` whether files are
  *   written through synchronous access handles (a dedicated worker's).
+ * - `terminal`: whether Node's standard input and output are the program's own (`os.term.1`,
+ *   `os.stdio.3`).
+ * - `stdout(text)`, `stderr(text)`: where what the program writes to standard output and
+ *   standard error goes, in place of Node's own and a page's console (`os.stdio.1`).
+ *   Standard output's is given what is held, at each line if `lines` (or, with no `stdout`
+ *   given, if it is a terminal or a console), a block at a time otherwise.
  */
-export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs, terminal }) {
+export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs, terminal, stdout, stderr, lines }) {
   if (!jspi) throw new Error('Moddil as WASM needs JSPI, which this engine lacks (Node has it from 26)');
   const memory = new WebAssembly.Memory({ initial: layout.pages });
   const table = new WebAssembly.Table({ element: 'anyfunc', initial: layout.table });
@@ -52,12 +58,16 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     // Whether standard input and output are the program's own (`os.term.1`): not under the
     // test host, whose pipes they are.
     terminal: node && !!terminal,
+    out: null,
     promising: !!(layout.tasks || promisingAlways),
-    os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null },
+    os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null, stdin: false },
     tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
     rt: null,
     prog: null,
   };
+  // Whether Node's standard output is a terminal: asked without making `process.stdout`.
+  const console_ = node && !stdout ? (await import('node:tty')).isatty(1) : !node;
+  ctx.out = standardOutput(ctx, stdout, stderr, lines ?? (stdout ? false : console_));
   const host = {
     ...reportImports(ctx, observe, log),
     ...taskImports(ctx),
@@ -118,7 +128,11 @@ function entries(ctx) {
     /** Runs entry `k` afresh (the stacks, the data, a new run): its status. */
     run: async (k) => {
       begin();
-      return call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err]);
+      try {
+        return await call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err]);
+      } finally {
+        ctx.out.flush();
+      }
     },
     /**
      * Runs entry `k`, `main`, with the OS (`os.1`): `args` are the program's arguments; its
@@ -127,9 +141,16 @@ function entries(ctx) {
     runMain: async (k, args) => {
       begin();
       os.args = args;
+      os.stdin = false;
       rt.moddil_wasm_os();
       // A promising call, so the runtime can wait for the OS (`moddil_host_os_poll`).
-      const s = await call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err], true);
+      let s;
+      try {
+        s = await call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err], true);
+      } finally {
+        // What the run wrote to standard output is written, however it ended (`os.stdio.1`).
+        ctx.out.flush();
+      }
       for (const h of os.handles) {
         if (h.kind === 'conn') h.socket.destroy();
         else if (h.kind === 'listener') h.server.close();
@@ -184,7 +205,11 @@ function reportImports(ctx, observe, log) {
   const seen = (site, addr) => observe(site, Number(addr));
   return {
     moddil_rt_observe: suspending(seen),
-    moddil_rt_log: (level, p, n) => log(LEVELS[level], ctx.text(Number(p), Number(n))),
+    moddil_rt_log: (level, p, n) => {
+      // After what standard output holds (`os.stdio.2`).
+      ctx.out.flush();
+      log(LEVELS[level], ctx.text(Number(p), Number(n)));
+    },
   };
 }
 
@@ -342,10 +367,123 @@ async function sent(sockets) {
 // body's as received (the host has decoded it), then ends; with nothing if the request failed.
 // A redirect is not followed: it is the answer (a browser gives a page none of it but that it
 // was one, so there it reads as a failure). Ending it gives the request up.
+// Standard output and standard error (`os.stdio.1`, `os.stdio.2`). What the program writes to
+// standard output is held, and written when there is a block of it, at each line if it goes to
+// a terminal (or a console, or the host asked), when it is flushed, at the end of the run,
+// and before anything is written to standard error, so the two keep their order. In Node it
+// is written to the descriptor, before the call returns; in a page, to the console, a line a
+// call. Standard output that takes no more ends a Node process with 74 (`EX_IOERR`), quietly
+// if its reader is gone.
+const OUT_BLOCK = 1 << 16;
+const OUT_GONE = 74;
+
+function standardOutput(ctx, stdout, stderr, byLine) {
+  const { node } = ctx;
+  // All of `text` to descriptor `fd`, which may take a part at a time, or none just now.
+  const toFd = (fd, text) => {
+    const b = Buffer.from(text, 'utf8');
+    let at = 0;
+    while (at < b.length) {
+      try {
+        at += ctx.fs.writeSync(fd, b, at, b.length - at);
+      } catch (e) {
+        if (e.code !== 'EAGAIN') throw e;
+      }
+    }
+  };
+  // A console's call ends the line itself.
+  const unended = (text) => (text.endsWith('\n') ? text.slice(0, -1) : text);
+  const out =
+    stdout ??
+    (node
+      ? (text) => {
+          try {
+            toFd(1, text);
+          } catch (e) {
+            if (e.code !== 'EPIPE' && e.code !== 'EOF') {
+              try {
+                ctx.fs.writeSync(2, `moddil: standard output: ${e.message}\n`);
+              } catch {}
+            }
+            process.exit(OUT_GONE);
+          }
+        }
+      : (text) => console.log(unended(text)));
+  const err =
+    stderr ??
+    (node
+      ? (text) => {
+          // Written before this returns: a worker's `process.stderr` is written by the main
+          // thread, later, and what it has not written when the process ends is lost.
+          try {
+            toFd(2, text);
+          } catch {
+            process.stderr.write(text);
+          }
+        }
+      : (text) => console.error(unended(text)));
+  let held = [];
+  let size = 0;
+  const flush = () => {
+    if (held.length === 0) return;
+    const text = held.join('');
+    held = [];
+    size = 0;
+    out(text);
+  };
+  return {
+    write: (text) => {
+      held.push(text);
+      size += text.length;
+      if (size >= OUT_BLOCK || (byLine && text.includes('\n'))) flush();
+    },
+    flush,
+    error: (text) => {
+      flush();
+      err(text);
+    },
+  };
+}
+
+// Standard input as what a connection's socket is (`os.stdio.3`): its bytes are the
+// connection's data, and nothing is written to it. Ended, it leaves standard input as it found
+// it, so the process can end.
+function stdinSocket() {
+  const { stdin } = process;
+  const heard = {};
+  const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
+  const listen = (name, f) => {
+    (heard[name] ??= []).push(f);
+  };
+  const data = (d) => emit('data', d);
+  const over = () => emit('end');
+  stdin.on('data', data);
+  stdin.on('end', over);
+  stdin.resume();
+  return {
+    writableLength: 0,
+    writableFinished: true,
+    destroyed: false,
+    on: listen,
+    once: listen,
+    pause: () => stdin.pause(),
+    resume: () => stdin.resume(),
+    write() {},
+    end() {
+      this.destroy();
+    },
+    destroy() {
+      stdin.off('data', data);
+      stdin.off('end', over);
+      stdin.pause();
+    },
+  };
+}
+
 // The terminal as what a connection's socket is: standard input's bytes are its data, and what
 // is written to it goes to standard output. Ended, it leaves standard input as it found it, so
 // the process can end.
-function termSocket() {
+function termSocket(ctx) {
   const { stdin, stdout } = process;
   const heard = {};
   const emit = (name, d) => (heard[name] ?? []).forEach((f) => f(d));
@@ -368,6 +506,8 @@ function termSocket() {
     pause: () => stdin.pause(),
     resume: () => stdin.resume(),
     write(b) {
+      // After what the program wrote to standard output before it (`os.stdio.1`).
+      ctx.out.flush();
       if (!stdout.write(b)) stdout.once('drain', () => emit('drain'));
     },
     end() {
@@ -495,15 +635,14 @@ function osImports(ctx) {
     moddil_host_os_env_len: (p, n) => envBytes(p, n)?.length ?? -1,
     moddil_host_os_env_copy: (p, n, out) =>
       new Uint8Array(memory.buffer).set(envBytes(p, n) ?? new Uint8Array(0), out),
-    moddil_host_os_write_stderr: (p, n) => {
-      if (!node) return console.error(text(p, n));
-      // Written before this returns: a worker's `process.stderr` is written by the main
-      // thread, later, and what it has not written when the process ends is lost.
-      try {
-        ctx.fs.writeSync(2, text(p, n));
-      } catch {
-        process.stderr.write(text(p, n));
-      }
+    moddil_host_os_write_stderr: (p, n) => ctx.out.error(text(p, n)),
+    moddil_host_os_write_stdout: (p, n) => ctx.out.write(text(p, n)),
+    moddil_host_os_flush_stdout: () => ctx.out.flush(),
+    // Standard input (`os.stdio.3`), once a run: Node's, as a connection's socket.
+    moddil_host_os_stdin_open: () => {
+      if (!ctx.terminal || os.stdin) return -1;
+      os.stdin = true;
+      return addConn(stdinSocket());
     },
     // 52 random bits from the host's CSPRNG (Web Crypto, in browsers and Node alike).
     moddil_host_os_random: () => {
@@ -527,7 +666,7 @@ function osImports(ctx) {
       return id;
     },
     // The terminal (`os.term.1`): Node's standard input and output, as a connection's socket.
-    moddil_host_os_term_open: () => (ctx.terminal ? addConn(termSocket()) : -1),
+    moddil_host_os_term_open: () => (ctx.terminal ? addConn(termSocket(ctx)) : -1),
     moddil_host_os_term_size: () =>
       ctx.terminal && process.stdout.isTTY ? process.stdout.columns * 65536 + process.stdout.rows : 0,
     moddil_host_os_term_raw: (on) => {

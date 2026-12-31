@@ -105,7 +105,8 @@ pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_log")]
 pub extern "C" fn log(level: u32, p: *const u8, n: u64) {
-    eprintln!("[{}] {}", LEVELS[level as usize], text_at(p, n));
+    // After what standard output holds (`os.stdio.2`).
+    crate::os::write_stderr(&format!("[{}] {}\n", LEVELS[level as usize], text_at(p, n)));
 }
 
 /// What gives the text of a `Trapped`, for the trap: its class (`which` 0) or where it was, as
