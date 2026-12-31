@@ -581,14 +581,16 @@ needs one yet: build it when one does.
 
 **P147. What the borrow checker refuses that is sound, and the walks over a type left**
 (`crates/mir` `ownership.rs`, `ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`;
-each M; [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.8`). A call
+each M; [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.9`). A call
 is taken to do all its signature permits and a body is held to it, by one function from
 signatures to what they permit (`Permits`). What that refuses, though the program is sound:
 - a trait's method keeps an argument only where the argument's type is a type parameter of
   the trait (`trait Visitor<N> { fn visit(&mut self, n: N); }`): `fn visit(&mut self, n:
-  &Node)` lends `n`, and an impl that pushes it into `self.out` is E0308. Whether a trait says
-  so another way (a `from` naming where the argument goes, as a result's names where it
-  comes from) is not decided;
+  &Node)` lends `n`, and an impl that pushes it into `self.out` is E0308. A closure bound
+  is the same: `F: FnMut(Tok)` lends the `Tok`, so a callback cannot collect the tokens of a
+  text its caller holds (`each_tok(src, |t| ts.push(t))`), since the function could as well
+  give it one of its own local. Whether a signature says so another way (a `from` naming
+  where the argument goes, as a result's names where it comes from) is not decided;
 - a closure written for no bound (a `let`) is held to the strictest reading, since it may
   be given for any bound later: `let mut g = |n: &Node| { out.push(n); };` is E0308. Reading
   it as a function of what it captured (`out: &mut Vec<&Node>` keeps a `&Node`) needs a
@@ -608,13 +610,25 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
   before the local it borrowed ends, or a `Vec` of borrows cleared in the loop that made
   them, is E0308; a task spawned in a loop with a borrow of the loop's item
   (`for j in jobs.iter() { s.spawn(|| *j) }`) is refused where the item is a local of the
-  loop's body;
-- a struct's field cannot be a `Box<dyn Fn(&str) -> bool>` (E0309: a stored closure is a
-  view's); a borrow of a borrow is not looked through (`rr[0]` on a `&&Vec<int>` is E0205,
+  loop's body (`let tx2 = tx.clone(); s.spawn(|| { tx2.send(i) … })`: `let tx2 = tx2;` in the
+  closure moves it in, and there is no `move` closure to say so);
+- a `dyn` value may hold a borrow unless its trait says `Owned` (`view.2`), so a struct's
+  field cannot be a `Box<dyn Fn(int) -> int>` (E0309: a table of handlers is a `view`) and
+  a channel carries none (`channel::<Box<dyn Fn() -> int>>`, E0402): a stored closure may
+  borrow a handler, or the parameters of the function that returns it, and no type says
+  one that does not (`dyn Fn() -> int + Owned`, or the bound read off the closure boxed);
+- a result declared `impl Iterator<Item = T>` says nothing of `Fails`, so a `for` over it is
+  E0501 until the type says `Fails = !`: the message does not name that;
+- a destructor written for a type is taken to read every borrow its value holds
+  (`view.borrow.9`): an `Rc<&T>` or a `Wrap<&T>` whose `Drop` impl reads none is still held
+  until it is dropped. A closure that owns a value with a destructor gives no reborrow
+  through it at all (`view.borrow.7`), though one whose closure outlives the borrow is sound;
+- a borrow of a borrow is not looked through (`rr[0]` on a `&&Vec<int>` is E0205,
   `u.age` through a `&&User` E0107), and a call's result is not a place
   (`entry(&mut us, "a").age += 1` is E0206);
 - one place can be given two E0308 or E0402 for one fault (the store and the drop, the bound
-  and the trait's supertrait).
+  and the trait's supertrait), and a `let` refused for the size of its type (`type.size.2`)
+  leaves the next that names it with an E0405.
 The walks over a type that answer for what it holds look into each struct and enum once
 (`type_has`, `borrowed_types`, `holds_as`, `Solver::owned`), and a type that holds itself
 with arguments that grow is refused (`item.struct.recursive.2`). Audited and not changed:
@@ -625,7 +639,24 @@ refinement to its base; `has_interior` does not look behind a shared borrow
 an associated type; and `selfs_reached`, `shares_state_in`, `no_length_in`,
 `clones_as_it_is`, `holds_rc` and `shares_end` keep the types they are in, not those they
 have answered for, so a type that many others hold twice is asked once for each way there.
-`may_borrow_of` has no tests of its own, only the conformance cases.
+`may_borrow_of` has no tests of its own, only the conformance cases. The solver remembers
+what it found of a type with no inference variable in it (`Solver::known`, `assoc`), for the
+life of one solver: an answer that hung on more than the type and the bounds in scope would
+be remembered wrongly, and only the tests say none does.
+
+**P149. `core::ptr` and `core::atomic` are called with no `unsafe`** (`reference/2027/core`
+`ptr.moddil`, `atomic.moddil`, `crates/sema` `check`; M once decided;
+[`unsafe.md`](../reference/2027/unsafe.md), [`modules.md`](../reference/2027/modules.md)
+`mod.vis.3`). The prelude's fields, and the functions its `unsafe` blocks rely on, are its
+own (`mod.vis.3`): no program forges a `Scope` or calls `split_at_mut_unchecked`. What is
+left is `core`'s functions that take a raw pointer and read or write through it
+(`core::ptr::read`, `write`, `drop_in_place`, `write_volatile`, `core::atomic::load`,
+`store`, …): a call of one needs no `unsafe` block and no capability, so a pointer a safe
+function gives (`UnsafeCell::get`, returned from the function that made the cell) is read
+after its value is gone, in a program with no `unsafe` in it. They cannot be the prelude's
+own, as `mods/sync`, `alloc`, `trace`, `aws-lc` and `rand` call them. To decide: a call of
+a function that takes a raw pointer is `unsafe` (the mods' calls are in `unsafe` blocks
+already, or get one), or those functions are marked so one by one.
 
 **P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
 `crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`

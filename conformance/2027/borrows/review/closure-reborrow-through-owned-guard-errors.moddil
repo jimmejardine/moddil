@@ -1,0 +1,57 @@
+// covers: view.borrow.7
+//
+// A closure that owns a value with a destructor gives no reborrow through a `&mut` the value
+// holds: the destructor runs when the closure is dropped, by the call itself where the
+// closure is called by value, and could change what the borrow points to.
+
+view Guard {
+    r: &mut Vec<int>,
+}
+
+impl Drop for Guard {
+    fn drop(self) {
+        self.r[0] = 99;
+    }
+}
+
+view Plain {
+    r: &mut Vec<int>,
+}
+
+fn put<T>(s: &mut Option<T>, x: T) {
+    *s = Some(x);
+}
+
+fn once(g: Guard) -> impl FnOnce() -> &int {
+    || &g.r[0]  //~ E0308
+}
+
+fn again(g: Guard) -> impl Fn() -> &int {
+    || &g.r[0]  //~ E0308
+}
+
+fn through_a_method(g: Guard) -> impl Fn() -> Option<&int> {
+    || g.r.first()  //~ E0308
+}
+
+fn kept(g: Guard) -> impl Fn(&mut Option<&int>) {
+    |slot| {
+        *slot = Some(&g.r[0]);  //~ E0308
+    }
+}
+
+fn kept_by_a_call(g: Guard) -> impl Fn(&mut Option<&int>) {
+    |slot| {
+        put(slot, &g.r[0]);  //~ E0308
+    }
+}
+
+// With no destructor nothing runs when the closure is dropped, and a guard that is borrowed
+// outlives the closure.
+fn plain(p: Plain) -> impl FnOnce() -> &int {
+    || &p.r[0]
+}
+
+fn borrowed(g: &Guard) -> impl Fn() -> &int {
+    || &g.r[0]
+}

@@ -215,8 +215,12 @@ reborrowed through a borrow of that value only for as long as that borrow lasts:
 a borrow of the value, as a signature sees it. So `fn next(&mut self) -> Option<&mut T>` of a
 view holding `&mut T` gives it only where the trait says `from self`, a closure called through
 `FnMut` does not return its captured `&mut`, and `fn dup(&mut self) -> Self` does not give a
-`&mut` `*self` is (E0308). A `&mut` borrow made again while one made earlier at the same
-place in the source is still used (in a loop) conflicts with it (E0305).
+`&mut` `*self` is (E0308). A closure that owns a value with a destructor gives no reborrow
+through a `&mut` the value holds, as its result or in a place it is given: the destructor runs
+when the closure is dropped, by the call itself where the closure is called by value
+(**expr.closure.capture.1**), and could change what the borrow points to (E0308). A `&mut`
+borrow made again while one made earlier at the same place in the source is still used (in a
+loop) conflicts with it (E0305).
 
 **view.borrow.8** *`escape`.* The value of an `escape` in a closure reaches the function the
 closure is written in. It holds only what the closure captured: not what the closure was given

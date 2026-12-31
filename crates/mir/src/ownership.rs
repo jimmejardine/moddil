@@ -1407,6 +1407,30 @@ impl<'a> Checker<'a> {
         self.slot_takes(span, &given, check);
     }
 
+    /// Whether loan `l` is a reborrow through a `&mut` held by a value the closure owns,
+    /// which has a destructor (`view.borrow.7`): that runs when the closure is dropped (by
+    /// the call itself, where the closure is called by value), and could change what the
+    /// borrow points to. A closure that drops what it captured in its body is refused
+    /// where it does.
+    fn through_guard(&self, l: usize) -> bool {
+        let loan = &self.loans[l];
+        self.closure
+            && loan.param.is_none()
+            && loan.place.is_indirect()
+            && loan.place.local == Local(1)
+            && !self.drops_captures()
+            && self.capture_drops(&loan.place)
+            && !self.through_borrow(&loan.place, true)
+    }
+
+    /// Whether the closure's body drops what it captured: it owns its captures, having
+    /// moved one out.
+    fn drops_captures(&self) -> bool {
+        self.body.blocks.iter().any(
+            |b| matches!(&b.terminator, Terminator::Drop { place, .. } if place.local == Local(1)),
+        )
+    }
+
     /// Whether the capture the place `p` is in, a part of what a closure captured, runs
     /// code when it is dropped.
     fn capture_drops(&self, p: &Place) -> bool {
@@ -1608,12 +1632,25 @@ impl<'a> Checker<'a> {
                         && self.slot(g) != into
                         && self.part(g) > self.permits.keeps(self.slot(g), into)
                 });
+                let guard = given.iter().copied().find(|&g| self.through_guard(g));
                 if own {
                     self.report(Diagnostic::error(
                         Code::E0308,
                         span,
                         "this stores a borrow of a local where it outlives the function: in a \
                          view the caller lent",
+                    ));
+                } else if let Some(g) = guard {
+                    let through = self.name(&direct(&self.loans[g].place));
+                    self.report(Diagnostic::error(
+                        Code::E0308,
+                        span,
+                        format!(
+                            "this stores a borrow made through {through}, which has a \
+                             destructor, where it outlives the call: the destructor runs when \
+                             the closure is dropped, and could change what the borrow points \
+                             to while it is still used"
+                        ),
                     ));
                 } else if itself {
                     let what = self.name(&Place::local(Local(param + 1)));
@@ -2521,6 +2558,20 @@ impl<'a> Checker<'a> {
             // A borrow through a borrow borrows what that one points to, whose own loans are
             // checked with it.
             if loan.place.is_indirect() {
+                // A reborrow through what a value the closure owns with a destructor holds.
+                if self.through_guard(li) {
+                    found.push(Diagnostic::error(
+                        Code::E0308,
+                        loan.span,
+                        format!(
+                            "this borrows through {}, which has a destructor, and the borrow \
+                             is {what}: the destructor runs when the closure is dropped, and \
+                             could change what the borrow points to while it is still used",
+                            self.name(&direct(&loan.place)),
+                        ),
+                    ));
+                    continue;
+                }
                 // A borrow of the value a parameter borrows, not of what it holds:
                 // `&self.spare` where the result holds no borrow of `self`
                 // (`view.borrow.5`).
