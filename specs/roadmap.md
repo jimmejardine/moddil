@@ -297,14 +297,6 @@ target the program is built for); `target.family`, `profile` and `Os::Wasi` besi
 - Each setting's check parses once but collects and checks whole: sharing what the settings
   agree on (the mods no condition reaches) would make a program with many settings cheaper.
 
-**P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
-decision first). A process parses the prelude and collects its items once (`Base`), which a
-process that checks one program still pays whole: each `moddil` command and each of the CLI's
-tests. Sharing it across processes needs a form of the base that can be stored and loaded
-(and a place to keep it), or a collector fast enough not to need one. A program's tree is a
-clone of the base (about 3 ms): sharing its parts instead means the tree's fields are read
-through accessors.
-
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a
 comparison flipped, a branch taken the other way, as `cargo-mutants` does) and run the
@@ -436,7 +428,7 @@ Left:
   variables' names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
-P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
+P151; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). The queries are a function
 each and live in one process: every `moddil check` starts from nothing and `moddil test` runs
 every test. A cache on disk of what a function's checking and a test's run depended on (the
@@ -579,6 +571,24 @@ needs one yet: build it when one does.
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
 
+**P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
+`crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
+hands out standard output, standard error and standard input, on every runner. Left:
+- `lifecycle.md`'s `repl` as it is written: the lines as a method of the effect
+  (`stdin.lines()`; they are `moddil::io`'s `lines()`), and `input.next()` as an arm of a
+  `select` beside `stop_requested()`: a selectable function receives first (`task.select.4`),
+  and `next` reads until it has a line, so today a read is left by cancelling its task;
+- standard input read as it is asked for: the runtime reads it ahead on a thread of the
+  process, so another process that shares it does not see what was read and not used. The
+  waits `lifecycle.md` lists (readiness on Unix, the console's handle with a cancel event on
+  Windows) would read only what a program takes;
+- a program's standard input under `moddil run --wasm`, where it is the runner's and the
+  program's has ended (a built program under Node has its own); and a page's, which has none;
+- `moddil test` showing what each test wrote to standard output and standard error with that
+  test's result: they pass through as they are written, among the other tests';
+- a program ended because standard output takes no more (`os.stdio.1`) runs nothing on its way
+  out: no `defer`, and under `moddil run --wasm` the runner's temporary files stay.
+
 **P147. What the borrow checker refuses that is sound, and the walks over a type left**
 (`crates/mir` `ownership.rs`, `ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`;
 each M; [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.9`). A call
@@ -664,23 +674,32 @@ a borrow of each pushed to another, ends with `thread 'main' has overflowed its 
 native runner and the interpreter run it. Left: find what recurses once for each local's
 scope and make it a loop, with a test of a body of a thousand locals on every runner.
 
-**P145. Standard output and input, what is left** (`mods/runtime`, `crates/os`, `crates/wasm`,
-`crates/moddil`; each M; [`lifecycle.md`](lifecycle.md), `os.stdio.1` to `os.stdio.3`). `Stdio`
-hands out standard output, standard error and standard input, on every runner. Left:
-- `lifecycle.md`'s `repl` as it is written: the lines as a method of the effect
-  (`stdin.lines()`; they are `moddil::io`'s `lines()`), and `input.next()` as an arm of a
-  `select` beside `stop_requested()`: a selectable function receives first (`task.select.4`),
-  and `next` reads until it has a line, so today a read is left by cancelling its task;
-- standard input read as it is asked for: the runtime reads it ahead on a thread of the
-  process, so another process that shares it does not see what was read and not used. The
-  waits `lifecycle.md` lists (readiness on Unix, the console's handle with a cancel event on
-  Windows) would read only what a program takes;
-- a program's standard input under `moddil run --wasm`, where it is the runner's and the
-  program's has ended (a built program under Node has its own); and a page's, which has none;
-- `moddil test` showing what each test wrote to standard output and standard error with that
-  test's result: they pass through as they are written, among the other tests';
-- a program ended because standard output takes no more (`os.stdio.1`) runs nothing on its way
-  out: no `defer`, and under `moddil run --wasm` the runner's temporary files stay.
+**P151. A warm compiler and a local cache of checked mods** (`crates/sema`, `crates/syntax`,
+`crates/moddil`; L, decisions first; layers 1 and 2 of
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). Each `moddil` command parses,
+collects and checks the prelude and every mod the program depends on, all over again: a program
+that depends on the umbrella `mods/moddil` takes about 20 s to check (0.3 s with no
+dependencies), and the CLI's tests pay that check hundreds of times
+([`build-times.md`: Budgets](build-times.md#budgets)).
+- The local cache: a mod's checked state (its items, the signatures it exports, its bodies'
+  diagnostics) is stored on disk, keyed by a hash of its sources, the keys of the mods it
+  depends on, the prelude and the compiler's version; a later command loads it in place of
+  checking the mod. It is shared by branches and worktrees, and old entries are removed by size
+  and age. The prelude is the first entry: its base (`Base`, parsed and collected once a
+  process) gets a form that can be stored and loaded, and a program's tree, a clone of the base
+  today (about 3 ms), reads the base's parts through accessors in place of copying them.
+- The daemon: a process keeps the query database warm between commands (`check`, `run`,
+  `build`, `test`, the language server); a command finds a running one and hands it the work,
+  and with none running works alone, as today
+  ([`compiler.md`: Compiler architecture](compiler.md#compiler-architecture)).
+- Checking by mod needs queries the size of a mod whose results do not depend on the program
+  that uses it: effects are settled by one query of the whole program (`settled`,
+  `check/needs.rs`). A dependency's diagnostics are replayed from the cache, so a hit reports
+  what a check would.
+- To decide: where the cache lives; the daemon's transport (a named pipe on Windows, a Unix
+  socket elsewhere), when it stops, and how it learns of an edit.
+- Done when a second `moddil check` of a program on the umbrella takes well under a second, and
+  `moddil build --timings` shows the hits and misses of each layer.
 
 ## Potential roadmap
 
