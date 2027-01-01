@@ -412,30 +412,56 @@ const KERNEL_PAGES: [KernelPage; 9] = [
     ),
 ];
 
-/// The kernel tests' pages on the machine's own GPU, where Chrome gives a page one: each
+/// The kernel test's page `name` on the machine's own GPU, where Chrome gives a page one: it
 /// says what it says on the software adapter, which is what the CPU simulator draws. Skipped,
 /// saying so, on a machine without one.
-#[test]
-fn kernels_run_on_a_hardware_gpu_as_on_the_simulator() {
+fn on_a_hardware_gpu(name: &str) {
     let Some(chrome) = chrome() else {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    for (project, name, holds) in KERNEL_PAGES {
-        let dom = on_webgpu(chrome, project, name, Adapter::Hardware);
-        let Some((_, adapter)) = dom.split_once("data-gpu-adapter=\"") else {
-            eprintln!("skipped: Chrome gives a page no WebGPU adapter here");
-            return;
-        };
-        let adapter = adapter.split('"').next().unwrap_or_default();
-        if !adapter.starts_with("hardware") {
-            eprintln!("skipped: no hardware GPU, the adapter is `{adapter}`");
-            return;
-        }
-        eprintln!("{project} on `{adapter}`");
-        holds(&dom);
+    let page = KERNEL_PAGES.iter().find(|(_, page, _)| *page == name);
+    let (project, name, holds) = page.expect("a kernel test's page");
+    let dom = on_webgpu(chrome, project, name, Adapter::Hardware);
+    let Some((_, adapter)) = dom.split_once("data-gpu-adapter=\"") else {
+        eprintln!("skipped: Chrome gives a page no WebGPU adapter here");
+        return;
+    };
+    let adapter = adapter.split('"').next().unwrap_or_default();
+    if !adapter.starts_with("hardware") {
+        eprintln!("skipped: no hardware GPU, the adapter is `{adapter}`");
+        return;
     }
+    eprintln!("{project} on `{adapter}`");
+    holds(&dom);
 }
+
+/// A test for each of the kernel tests' pages on the machine's own GPU, named for the page:
+/// one test for them all took a minute and a half, each page built and run after the last,
+/// and was what the whole run waited for. `.config/nextest.toml` runs three at a time.
+macro_rules! on_a_hardware_gpu {
+    ($($page:ident),* $(,)?) => {
+        mod kernels_run_on_a_hardware_gpu_as_on_the_simulator {
+            $(
+                #[test]
+                fn $page() {
+                    super::on_a_hardware_gpu(stringify!($page));
+                }
+            )*
+
+            /// No page is left out of the list above.
+            #[test]
+            fn every_page_has_a_test() {
+                let pages: Vec<&str> = super::KERNEL_PAGES.iter().map(|p| p.1).collect();
+                assert_eq!(pages, [$(stringify!($page)),*]);
+            }
+        }
+    };
+}
+
+on_a_hardware_gpu!(
+    enums, borrows, checks, launch, memory, text, values, traps, convert
+);
 
 /// The page of `tests/<project>`, built for a browser as `<name>.mjs`, once it has run in
 /// `chrome`, headless, with `adapter`'s WebGPU (SwiftShader's, or the machine's GPU's): its

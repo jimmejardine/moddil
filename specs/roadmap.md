@@ -860,8 +860,6 @@ standard input and output 380 (`moddil::stdio`), the browser's 300 (`moddil::web
   `main`), and `--wasm` generates the whole module again each run (2 s; native code is
   kept as an object, a module is not). A module kept as the object is
   (`moddil_interp::checked::made`).
-- `kernels_run_on_a_hardware_gpu_as_on_the_simulator` (`tests/web.rs`) takes 82 s, one test
-  for every kernel: the step is no shorter than it. A test a kernel, or a few.
 - `cargo build -p moddil` and the workspace's tests build two `moddil` programs (their
   crates' features differ), each with a cache of its own: the `tour` and `examples` steps
   check the standard mods again (14 s) after the `test` step did. One build for both.

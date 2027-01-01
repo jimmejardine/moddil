@@ -18,3 +18,23 @@ filter = 'binary(stress)'
 slow-timeout = { period = "60s", terminate-after = 3 }
 threads-required = "num-cpus"
 priority = 100
+
+# The longest tests start first: the browser's and the interpreter's runs of the projects.
+# In the order of their names they started a minute into the run, and the run ended when
+# the last of them did. The pages on the machine's own GPU run three at a time: each is a
+# Chrome with the GPU.
+[test-groups]
+hardware-gpu = { max-threads = 3 }
+
+[[profile.default.overrides]]
+filter = 'package(moddil) & binary(web) & test(/^kernels_run_on_a_hardware_gpu_as_on_the_simulator::/)'
+test-group = 'hardware-gpu'
+priority = 90
+
+[[profile.default.overrides]]
+filter = 'package(moddil) & binary(web)'
+priority = 90
+
+[[profile.default.overrides]]
+filter = 'package(moddil) & binary(projects) & test(/::interp$/)'
+priority = 80
