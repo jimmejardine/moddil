@@ -869,6 +869,45 @@ interface, not into files of the same `impl`.
 - The two compilers' `Compiler` (38 and 34 fields) and `Lower` (23 and 21) are the same
   shapes twice (P163).
 
+**P166. Conventions kept by hand in many places** (`crates/native`, `crates/llvm`,
+`crates/wasm`, `crates/gpu`, `crates/rt`, `crates/moddil`; each M, the first L). Found by the
+codebase review of January 2027.
+- Errors are `String`s: about 760 signatures return `Result<_, String>` (`crates/native` 228,
+  `crates/llvm` 191, `crates/gpu` 89, `crates/wasm` 80, `crates/moddil` 52, `crates/sema` 49).
+  A message cannot say whether it is the program's fault, a limit or a bug of the compiler,
+  and carries no place in the source. One error type for the backends, with a kind and a
+  range, which the CLI prints as a diagnostic (L).
+- 27 environment variables (`MODDIL_…`) are read in 18 files, each by its name as text, and
+  ten are in no document (`MODDIL_LLVM_IR`, `MODDIL_LLVM_OBJECTS`, `MODDIL_STDOUT_LINES`,
+  `MODDIL_TEST_TRUST`, …). One module that names each with its doc comment and reads it, and
+  a page of the reference generated from it.
+- Numbers the compiler and the runtime agree on by hand. `file_what` (`moddil_native::shared`)
+  gives 0 to 6, which `os_file_ctl`, `os_file_at`, `os_file_path` and `os_file_paths`
+  (`crates/rt` `run.rs`) match as literals, the last arm taking any other number. The exit
+  code of a trap, 70, is a literal in `crates/interp` `machine/ffi.rs`, `crates/rt` `run.rs`
+  and `crates/wasm` `package.rs` beside `crates/rt-main`'s `TRAPPED`. Each becomes an enum or a
+  constant in the crate both sides use.
+- A poisoned lock is handled in 91 places of `crates/rt`, `crates/os` and `crates/sched`, and
+  `crates/rt` still has 35 `lock().unwrap()`: one helper that every lock goes through.
+- Eight dependencies are built in two or three versions (`hashbrown` and `windows-sys` three
+  times; `syn`, `bitflags`, `rustc-hash`, `foldhash`, `hashlink`, `io-lifetimes` twice): the
+  ones our own crates ask for are brought to one version, and `ci.py deny` holds the rest.
+
+**P167. What the mods write for themselves that the prelude should give** (the prelude,
+`mods/`; each S or M). Found by the codebase review of January 2027: the same private helper
+is written in several mods.
+- A copy of a slice as a `Vec` (`fn copy(bytes: &[u8]) -> Vec<u8>`) four times: `mods/aws-lc`
+  `pkey.moddil`, and `mods/crypto`'s `asn1.moddil`, `curve25519.moddil` and `ecdsa.moddil`.
+- A text's or a slice's byte at an index as an `int` (`fn byte`) four times: `mods/text`,
+  `mods/time` `zone.moddil`, `mods/term` `key.moddil`, `mods/crypto` `asn1.moddil`.
+- A number read from bytes, little or big endian (`two`, `number`): `mods/compress`'s
+  `zip.moddil` and `zstd.moddil`, and `mods/serde` `toml.moddil`.
+- Decimal digits read from a position in a text (`number`, `digits`, `is_digit`): `mods/time`
+  `zone.moddil`, `mods/text` `diff.moddil`, `mods/compress` `tar.moddil`, `mods/serde`
+  `toml.moddil` and `mods/runtime` `root.moddil`.
+- Hexadecimal written and read: `mods/crypto` (`hex`, `digit`), `mods/crypto/vectors` (`hex`,
+  `unhex`), `mods/text` (`hex`) and `mods/trace` `otlp.moddil` (`hex16`).
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
