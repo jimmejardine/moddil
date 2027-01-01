@@ -48,12 +48,6 @@ impl Turns {
         self.running.contains(&t)
     }
 
-    /// The task with the first turn given, if any: with one slot, the one that runs.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn first(&self) -> Option<usize> {
-        self.running.first().copied()
-    }
-
     /// Whether no task runs, nor is in a blocking call.
     pub(crate) fn idle(&self) -> bool {
         self.running.is_empty() && self.calls == 0
@@ -65,14 +59,12 @@ impl Turns {
     }
 
     /// Task `t` begins a blocking call: it gives up its turn for its length.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn call(&mut self, t: usize) {
         self.give_up(t);
         self.calls += 1;
     }
 
     /// A blocking call has returned: its task is to wait for a turn.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn called(&mut self) {
         self.calls -= 1;
     }

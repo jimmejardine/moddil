@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::baton::{self, DropFn};
+use crate::sys::baton::{self, DropFn};
 
 /// A value to drop, with its glue.
 type Value = (DropFn, Vec<u8>);
@@ -49,7 +49,6 @@ impl Deferred {
     }
 
     /// Whether any value waits in a queue.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn waiting(&self) -> bool {
         self.waiting.load(Ordering::Acquire) != 0
     }
@@ -57,7 +56,7 @@ impl Deferred {
     /// Drops the values queued to task `t`, which runs now (on this thread), until none is left:
     /// 0, or the status of a trap in one's destructor (the rest are left).
     pub(crate) fn drain(&self, t: usize) -> u8 {
-        while self.waiting.load(Ordering::Acquire) != 0 {
+        while self.waiting() {
             let values = match self.queues().get_mut(&t) {
                 Some(values) if !values.is_empty() => std::mem::take(values),
                 _ => return 0,

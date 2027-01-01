@@ -8,12 +8,12 @@
 //! A worker sleeps by parking its thread, or, if it has a reactor ([`Wait`]), in the reactor's
 //! wait for its sockets, which a wake ends as well: then it may wake for what the OS brought,
 //! with no wake given it, and takes itself off the sleepers once it has; and what the OS brought
-//! may have queued it a task that woke no worker ([`crate::executors::taking_next`]), so a wake
+//! may have queued it a task that woke no worker ([`crate::sys::executors::taking_next`]), so a wake
 //! that took it off meanwhile, for another task, is passed on.
 //!
 //! A task that waited and is given a turn by a worker's running task wakes none at once: the
 //! wake is put off until the running task is seen to run on, since one that waits next
-//! leaves the woken task to its own worker ([`crate::executors::Queues::push_woken`]).
+//! leaves the woken task to its own worker ([`crate::sys::executors::Queues::push_woken`]).
 //!
 //! Its locks and its threads' parking are [`crate::sync`]'s, which `ci.py loom` checks.
 

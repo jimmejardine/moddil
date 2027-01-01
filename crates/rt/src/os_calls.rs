@@ -6,12 +6,9 @@
 #![allow(unsafe_code)]
 
 use crate::asked::{Channel, FileAt, FileCtl, FilePath, FilePaths, FileSet};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::run::{Ctx, ctx};
-use crate::run::{me, report, with, with_net, with_os};
+use crate::run::{me, report, with, with_os};
+use crate::sys::{net, os};
 use moddil_cast::{Fit, Low};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
 
 /// `core::os::arg_count`.
 #[unsafe(export_name = "moddil_rt_os_arg_count")]
@@ -102,7 +99,7 @@ pub unsafe extern "C" fn os_write_stderr(p: *const u8, n: u64) {
     // SAFETY: the caller gives `n` bytes of text at `p`.
     let text =
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n.low::<usize>())) };
-    crate::os::write_stderr(text);
+    os::write_stderr(text);
 }
 
 /// `core::os::write_stdout` (`os.stdio.1`): the `n` bytes of text at `p`.
@@ -115,13 +112,13 @@ pub unsafe extern "C" fn os_write_stdout(p: *const u8, n: u64) {
     // SAFETY: the caller gives `n` bytes of text at `p`.
     let text =
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n.low::<usize>())) };
-    crate::os::write_stdout(text);
+    os::write_stdout(text);
 }
 
 /// `core::os::flush_stdout` (`os.stdio.1`).
 #[unsafe(export_name = "moddil_rt_os_flush_stdout")]
 pub extern "C" fn os_flush_stdout() {
-    crate::os::flush_stdout();
+    os::flush_stdout();
 }
 
 /// `core::os::stdin_open`: standard input's handle, a connection's, or -1 (`os.stdio.3`).
@@ -135,7 +132,7 @@ pub extern "C" fn os_stdin_open() -> u64 {
 pub extern "C" fn os_wall_clock() -> u64 {
     let real = with_os(|os| os.is_some());
     if real {
-        crate::os::wall_clock().cast_unsigned()
+        os::wall_clock().cast_unsigned()
     } else {
         0
     }
@@ -146,7 +143,7 @@ pub extern "C" fn os_wall_clock() -> u64 {
 pub extern "C" fn os_random() -> u64 {
     let real = with_os(|os| os.is_some());
     if real {
-        crate::os::random().max(1).cast_unsigned()
+        os::random().max(1).cast_unsigned()
     } else {
         4
     }
@@ -190,13 +187,7 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n.low::<usize>())) }
             .to_string();
     let port = u16::try_from(port).unwrap_or(0);
-    #[cfg(not(target_arch = "wasm32"))]
-    let id = with_net(-1, |n| {
-        n.connect(&host, port, crate::executors::reactor_here())
-    });
-    #[cfg(target_arch = "wasm32")]
-    let id = with_net(-1, |n| n.connect(&host, port));
-    id.cast_unsigned()
+    net::connect(&host, port).cast_unsigned()
 }
 
 /// `core::os::fetch` (`os.web.2`): request `method` (the `mn` bytes at `mp`) of the `bn` bytes
@@ -218,25 +209,16 @@ pub unsafe extern "C" fn os_fetch(
     bp: *const u8,
     bn: u64,
 ) -> u64 {
-    #[cfg(not(target_arch = "wasm32"))]
-    let id: i64 = {
-        let _ = (mp, mn, up, un, hp, hn, bp, bn);
-        -1
+    // SAFETY: the caller gives the bytes at each pointer, the first three text.
+    let (method, url, headers, body) = unsafe {
+        (
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(mp, mn.low::<usize>())),
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(up, un.low::<usize>())),
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(hp, hn.low::<usize>())),
+            std::slice::from_raw_parts(bp, bn.low::<usize>()),
+        )
     };
-    #[cfg(target_arch = "wasm32")]
-    let id = {
-        // SAFETY: the caller gives the bytes at each pointer, the first three text.
-        let (method, url, headers, body) = unsafe {
-            (
-                std::str::from_utf8_unchecked(std::slice::from_raw_parts(mp, mn.low::<usize>())),
-                std::str::from_utf8_unchecked(std::slice::from_raw_parts(up, un.low::<usize>())),
-                std::str::from_utf8_unchecked(std::slice::from_raw_parts(hp, hn.low::<usize>())),
-                std::slice::from_raw_parts(bp, bn.low::<usize>()),
-            )
-        };
-        with_net(-1, |n| n.fetch(method, url, headers, body))
-    };
-    id.cast_unsigned()
+    net::fetch(method, url, headers, body).cast_unsigned()
 }
 
 /// The channel the OS feeds for `id`, of the kind [`Channel`] numbers.
@@ -251,29 +233,10 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
         Channel::Launch => OsSource::Launch,
     };
     // A connection is served from the reactor of the worker whose task asks for its bytes.
-    #[cfg(not(target_arch = "wasm32"))]
     if matches!(kind, OsSource::Arrivals) {
-        follow(id.low::<usize>());
+        net::follow(id.low::<usize>());
     }
     with(|s| s.sched.os_channel(kind, id.low::<usize>()) as u64)
-}
-
-/// Has connection `conn` follow the running task to its worker's reactor
-/// ([`crate::os::Net::follow`]), without the run's lock.
-#[cfg(not(target_arch = "wasm32"))]
-fn follow(conn: usize) {
-    let c = ctx();
-    if let Some(n) = c.net.get() {
-        n.follow(conn, |events| brought(&c, events));
-    }
-}
-
-/// What a turn of a reactor taken by a task's thread brought.
-#[cfg(not(target_arch = "wasm32"))]
-fn brought(c: &Arc<Ctx>, events: Vec<crate::os::Event>) {
-    if !events.is_empty() {
-        crate::reactor::deliver(c, events);
-    }
 }
 
 /// `core::os::take`: connection `conn`'s bytes into the `n` at `out`; how many.
@@ -285,16 +248,7 @@ fn brought(c: &Arc<Ctx>, events: Vec<crate::os::Event>) {
 pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n.low::<usize>()) };
-    #[cfg(not(target_arch = "wasm32"))]
-    let n = {
-        let c = ctx();
-        c.net.get().map_or(0, |n| {
-            n.take(conn.low::<usize>(), buf, |events| brought(&c, events))
-        })
-    };
-    #[cfg(target_arch = "wasm32")]
-    let n = with_net(0, |n| n.take(conn.low::<usize>(), buf));
-    n as u64
+    net::take(conn.low::<usize>(), buf) as u64
 }
 
 /// `core::os::take_line`: what standard input, handle `id`, has, as far as its first line
@@ -307,14 +261,7 @@ pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_take_line(id: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n.low::<usize>()) };
-    #[cfg(not(target_arch = "wasm32"))]
-    let n = ctx()
-        .net
-        .get()
-        .map_or(0, |n| n.take_line(id.low::<usize>(), buf));
-    #[cfg(target_arch = "wasm32")]
-    let n = with_net(0, |n| n.take_line(id.low::<usize>(), buf));
-    n as u64
+    net::take_line(id.low::<usize>(), buf) as u64
 }
 
 /// `core::os::send`: the `n` bytes at `p` on connection `conn`; 1 if they went.
@@ -326,13 +273,13 @@ pub unsafe extern "C" fn os_take_line(id: u64, out: *mut u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     // SAFETY: the caller gives `n` bytes at `p`.
     let bytes = unsafe { std::slice::from_raw_parts(p, n.low::<usize>()) };
-    u8::from(with_net(false, |n| n.write(conn.low::<usize>(), bytes)))
+    u8::from(net::write(conn.low::<usize>(), bytes))
 }
 
 /// `core::os::unsent`: how many bytes written to connection `conn` its socket has not taken.
 #[unsafe(export_name = "moddil_rt_os_unsent")]
 pub extern "C" fn os_unsent(conn: u64) -> u64 {
-    with_net(0, |n| n.unsent(conn.low::<usize>())) as u64
+    net::unsent(conn.low::<usize>()) as u64
 }
 
 /// `core::os::web_crypto` (`os.web.1`): Web Crypto's operation `op` on the `an`, `bn` and `cn`
@@ -365,7 +312,7 @@ pub unsafe extern "C" fn os_web_crypto(
             std::slice::from_raw_parts_mut(out, on.low::<usize>()),
         )
     };
-    crate::os::web_crypto(op.cast_signed(), a, b, c, out).cast_unsigned()
+    os::web_crypto(op.cast_signed(), a, b, c, out).cast_unsigned()
 }
 
 /// The `n` bytes of text at `p`.
@@ -558,5 +505,5 @@ pub unsafe extern "C" fn os_file_set(
 /// `core::os::close`.
 #[unsafe(export_name = "moddil_rt_os_close")]
 pub extern "C" fn os_close(id: u64) {
-    with_net((), |n| n.close(id.low::<usize>()));
+    net::close(id.low::<usize>());
 }

@@ -6,14 +6,14 @@
 //! one of its cores (`core_affinity`), never lend, and may poll for work rather than sleep; each
 //! executor's workers have the OS's priority for its own (`thread-priority`), or, running a task
 //! that holds a sync cell a more urgent one is parked at, that task's ([`run_at`], `task.park.2`).
-//! An executor that names a NUMA node and no cores has that node's ([`crate::numa`]). An executor
+//! An executor that names a NUMA node and no cores has that node's ([`super::numa`]). An executor
 //! for blocking calls, the run's own or one the program makes ([`start_growing`]), starts its
 //! workers as its tasks need them.
 //!
 //! What its workers share (the queues, the run's end, the lenders and the workers asleep) is
 //! [`crate::sync`]'s, so the `model` tests below check how tasks are queued, taken, stolen and
 //! lent, and how workers are woken, under `loom` and `shuttle` (`ci.py loom`), with
-//! `crossbeam-deque`'s deques swapped for locked ones ([`crate::sync::deque`]).
+//! `crossbeam-deque`'s deques swapped for locked ones ([`crate::sys::deque`]).
 
 use moddil_sched::Held as _;
 use std::cell::{Cell, RefCell};
@@ -23,9 +23,9 @@ use std::thread::JoinHandle;
 
 use moddil_sched::Executor;
 
-use crate::sleepers::Sleepers;
-use crate::sync::deque::{Injector, Steal, Stealer, Worker};
 use crate::sync::{AtomicBool, RwLock};
+use crate::sys::deque::{Injector, Steal, Stealer, Worker};
+use crate::sys::sleepers::Sleepers;
 
 /// What an executor is: 0 a pool, 1 pinned, 2 for blocking calls, 3 affine (`moddil/runtime`).
 const POOL: i64 = 0;
@@ -166,7 +166,7 @@ pub(crate) struct Idle {
     /// Which of the run's reactors is this worker's.
     pub(crate) reactor: usize,
     /// Ends the wait, under way or the next.
-    pub(crate) wake: crate::sleepers::Wake,
+    pub(crate) wake: crate::sys::sleepers::Wake,
     /// Waits in the reactor for its sockets, and brings what came: whether that queued this
     /// worker a task that woke no other.
     pub(crate) wait: Box<dyn Fn() -> bool>,
@@ -503,7 +503,7 @@ pub(crate) fn grows(e: &Executor) -> bool {
 }
 
 /// The cores executor `e` names: its range, or, with none, those of its NUMA node, if it names
-/// one (`crate::numa`).
+/// one (`super::numa`).
 fn cores(e: &Executor) -> Option<Vec<usize>> {
     if e.cores.1 > e.cores.0 {
         let (a, b) = (
@@ -513,7 +513,7 @@ fn cores(e: &Executor) -> Option<Vec<usize>> {
         return Some((a..b).collect());
     }
     let node = usize::try_from(e.node).ok()?;
-    crate::numa::cores_of(node).map(<[usize]>::to_vec)
+    crate::sys::numa::cores_of(node).map(<[usize]>::to_vec)
 }
 
 /// Starts executor `id` (`e`): its workers, `n` of them, each running `work` with the queues;
@@ -698,8 +698,8 @@ mod model {
     use std::sync::atomic::Ordering;
 
     use super::Queues;
-    use crate::sync::deque::Worker;
     use crate::sync::{AtomicBool, AtomicUsize, RwLock, thread};
+    use crate::sys::deque::Worker;
 
     /// What task `t` does once a worker has taken it.
     type Task = fn(&Run, usize);

@@ -84,7 +84,7 @@ enum Found {
 
 /// What a return address is to a trap, which lists the calls its task is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Called {
+pub enum Called {
     /// A counted call's: its site.
     Site(u32),
     /// Compiled code's, of a call that is not counted (a thunk's, a shim's).
@@ -118,8 +118,7 @@ impl Code {
 
 /// What return address `pc` is: a counted call's, with its site, or another of compiled code's,
 /// or not compiled code's.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn called(pc: usize) -> Called {
+pub fn called(pc: usize) -> Called {
     let code = CODE.read().held();
     for c in code.iter() {
         match c.called(pc) {
@@ -413,10 +412,7 @@ pub unsafe extern "C" fn throw(status: u8, fp: *const u8) {
             std::process::abort();
         }
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let pinned = crate::frames::pinned();
-    #[cfg(target_arch = "wasm32")]
-    let pinned = 0;
     // SAFETY: the landing is a handler of a frame above, of code Cranelift made for it, and
     // nothing of this frame needs dropping.
     unsafe { resume(&landing, usize::from(status), pinned) }

@@ -7,7 +7,6 @@ use crate::allocs::{
     meter_top, range_add, range_own, range_owner, range_remove, span_pop, span_push,
     span_top_of_task, trace_fresh, trace_part, trace_set, tracer_pop, tracer_push, tracer_top,
 };
-use crate::baton::DropFn;
 use crate::channels::{
     chan_held, channel, clone_sender, drop_receiver, drop_sender, recv, recv_now, select, send,
     send_now, timer,
@@ -28,12 +27,13 @@ use crate::os_calls::{
     os_write_stderr, os_write_stdout,
 };
 use crate::run::{
-    TaskSpec, call_begin, call_end, callback_trapped, detach, drop_in, elapsed, executor_new,
+    call_begin, call_end, callback_trapped, detach, drop_in, elapsed, executor_new,
     executor_of_task, executor_workers, export_begin, export_trapped, install_runtime, join,
     join_now, parallel, park, safe_point, scope_open, scope_run, spawn, stop, stop_requested,
     task_id, unpark, yield_now,
 };
 use crate::settings::test_setting;
+use crate::sys::baton::{DropFn, TaskSpec};
 use crate::unwind::{register_table, throw};
 use crate::{
     alloc, at_limit, catch_begin, catch_end, char_at_byte, char_is, escape_lock, escape_unlock,
@@ -473,8 +473,14 @@ mod tests {
     fn exported() -> BTreeSet<String> {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut names = BTreeSet::new();
-        for file in std::fs::read_dir(src).expect("the crate's sources") {
-            let text = std::fs::read_to_string(file.expect("a file").path()).expect("its text");
+        let mut left = vec![src];
+        while let Some(at) = left.pop() {
+            if at.is_dir() {
+                let inside = std::fs::read_dir(at).expect("the crate's sources");
+                left.extend(inside.map(|file| file.expect("a file").path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(at).expect("its text");
             for after in text.split("export_name = \"").skip(1) {
                 let end = after.find('"').expect("the name's end");
                 names.insert(after[..end].to_string());

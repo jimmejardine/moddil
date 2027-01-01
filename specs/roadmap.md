@@ -758,108 +758,12 @@ not into files of the same `impl`.
   thing that names it (texts, vtables, consts' slots, tasks' and drops' shims, C's functions
   and callbacks) and the parts of a program's code.
 
-**P168. Small things written twice in the front end and the runtime** (`crates/sema`,
-`crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
-January 2027. Little is repeated: 380 runs of six lines or
-more in 110,000. The largest:
-- A mod's permissions are seven `bool`s of `moddil_project::Mod` (`stub`, `unsafe_ok`, `os_ok`,
-  `ffi_ok`, `runtime_ok`, `alloc_checked`, …), each read by name where it is asked: one set
-  of capabilities, which a diagnostic can list.
-- The primitive types' names (`"int"`, `"bool"`, `"char"`, …) are matched in four places of
-  `crates/sema` (`resolve.rs`, `collect/mod.rs`, `items.rs`, `lower/paths.rs`): one table of
-  them.
-- A walk over a type's shape (its fields, then its variants) is written twice in each of
-  `crates/mir`'s `elaborate.rs` (18 lines), `glue.rs` (17) and `instance.rs` (13), and once
-  more between `elaborate.rs` and `validate/drops.rs`: one walk that is given what to do at a
-  part.
-- `crates/sema`'s `check/exprs.rs` (14 lines), `lower/exprs.rs` (18), `held.rs` (12) and
-  `lower/templates.rs` (12) each hold a block twice in the one file.
-- Tests that build the same fixture by hand: `crates/mir` `tests.rs` (27 lines twice) and
-  `validate/tests.rs` (15), and `crates/os`'s `aio/cancel_tests.rs` and `interrupt_tests.rs`
-  (15).
-
-**P170. Files that hold several subjects, and names passed as text** (`crates/rt`,
-`crates/conformance`, `crates/sema`, `mods/cli`; each M). Found by the codebase review of
-January 2027.
-- `crates/rt` `run.rs` (2,430 lines) is three things: the tasks' scheduling (its first 1,440
-  lines), the 41 `os_…` and `gpu_…` functions compiled code calls (750 lines) and the
-  channels' (250). The OS functions become a module that asks the scheduler only to park
-  and wake a task; so do the channels'.
-- `crates/conformance` `lib.rs` (1,210 lines) holds the six runners (430 lines: the
-  interpreter, the three native ones, LLVM and WASM, each an `impl Implementation`), beside
-  the suite that runs them: the runners become a module that gives the suite a list.
-- `crates/sema` `items.rs` (2,500 lines) defines the item tree's data (`FnSig`, `AdtDef`,
-  `TraitDef`, …) and, in one `impl ItemTree` of 920 lines, every question asked of it.
-  `mods/cli` is one file of 1,330 lines: the description of a command (`Arg`, `Command`), the
-  scan of the arguments and the `Cli` trait.
-- A float function is named by text inside the runtime: the compiler passes its number, which
-  `crates/rt` turns back into a name (`FLOAT_FNS` in `lib.rs`) and matches in `num.rs`, 19 names
-  twice, for `f64` and `f32`, where `crates/mir` has `FloatOp`. One enum both use, and one table
-  of its `libm` functions for the two widths. A template's predicates (`is_unit`, `is_positional`,
-  `has_attr`, …) are likewise matched as text where they are evaluated (`crates/sema`
-  `lower/templates.rs`), with no list a diagnostic could offer from.
-- Tests that wait a fixed time for another thread to get somewhere: `crates/os`'s
-  `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant). Each waits
-  for the state it needs, so a loaded machine neither fails them nor is waited for.
-
-**P172. What the checks do not reach, and what is kept by hand for them** (`tools/ci.py`,
-`crates/gpu`, `crates/py`, `crates/sema`, `mods/`; each M). Found by the codebase review of
-January 2027.
-- `ci.py quick` knows what a changed file reaches from a table written by hand (`REACH`): it
-  has 47 lines for the compiler's 267 files, so a change to any of the other 211 runs every
-  area (220 s, against a few seconds for a file with a line). The table is made by a command:
-  each area's tests run with coverage, and a file reaches the areas whose tests run its
-  lines. A file the table does not name still reaches every area.
-- `crates/gpu` (5,600 lines) and `crates/py` (1,850) have no test of their own: they are
-  tested only through the CLI's `tests/gpu.rs` and `tests/python.rs`, which `quick` leaves
-  out. Each gets tests of its parts (the shader it writes for a function; the stubs and the
-  wheel's layout it makes).
-- 68 functions are more visible than their use: `pub(crate)` or `pub(super)` and called only
-  in their own file (40 in `crates/sema`, 10 in `crates/mir`), 14 of them plainly `pub`. Rust's
-  `unreachable_pub` does not see these; a script in `ci.py clippy` does, and they become
-  private.
-- Fifteen functions are allowed more than seven arguments (`clippy::too_many_arguments`):
-  `simd_vector`, `vector_int` and `vector_mul` (`crates/native`), `quantity_binary` and
-  `quantity_method` (`crates/sema` `check/units.rs`), `fn_sig`, `template_methods`,
-  `closure_bound`, `called` (`crates/mir` `proven/certain.rs`), and `run_tests_within`,
-  `run_tests_kept` and `run_compiled` (`crates/wasm` `run.rs`). The arguments that travel
-  together become a struct.
-- Of the 29 mods only `mods/moddil` and `mods/aws-lc` have a README: a mod gets one in the shape
-  of a crate's (what it is for, what it does not do, where to start reading, what must stay true,
-  how to check a change), which `python tools/ci.py links` checks as it does the crates'
-  (`tools/check_crate_readmes.py`).
-
 **P194. `moddil-llvm` still builds Cranelift** (`crates/ffi`, `crates/interp`; M). Nothing of
 LLVM's crate names it, but `moddil-ffi` makes the interpreter's calls into C with Cranelift's
 JIT, and the crates above it (`moddil-interp`, `moddil-check`, `moddil-backend`) bring it. The
 calls move to a crate only the interpreter's runs with the OS need, or are handed to it, and
 what is left of `moddil-ffi` (a mod's C code built, the classes of its types) has no code
 generator.
-
-**P174. Numbers and platforms the types do not tell apart** (`crates/sema`, `crates/mir`,
-`crates/rt`, `crates/interp`, `crates/os`; each L, the last M). Found by the codebase review
-of January 2027.
-- A function, a type, a trait, a file and a type parameter are each a bare `u32`: about 190
-  parameters in `crates/sema`, `crates/mir`, `crates/interp` and `crates/native` are
-  `func: u32`, `adt: u32`, `k: u32` and the like, and a call's target is
-  `Option<(u32, Vec<Ty>)>`. Only MIR's `Local`, `BlockId` and `ScopeId` are types. One type
-  for each kind of id, so passing a function where a type is meant does not compile.
-- About 1,290 conversions written `as` can drop bits or a sign unseen (`crates/rt` 243,
-  `crates/sema` 217, `crates/interp` 207, `crates/native` 170, `crates/mir` 149), in the
-  compiler of a language whose own conversions are checked. Most are an id or a count between
-  `u32`, `u64` and `usize`: the ids' types above give one checked conversion, and
-  `clippy::cast_possible_truncation`, `cast_sign_loss` and `cast_possible_wrap` are turned on
-  for a crate once it has none.
-- A platform is chosen function by function: `crates/os` `files.rs` has 47 conditions
-  (`#[cfg(windows)]` 21 times, `not(windows)` 9, `unix` 9), `aio.rs` 30, and `crates/rt`
-  `run.rs` 34 for `wasm32`, with `allow(dead_code)` where a platform leaves a function
-  unused (17 places). `crates/os` has `unix.rs` (41 lines) and `win.rs` (150) already: each
-  platform becomes a module with the same functions, chosen once, and what is common calls
-  it.
-- `crates/os` compiles for Windows and for Unix only (its dependencies `errno` and `ctrlc`
-  refuse the rest), yet `stdin.rs` and others keep a third branch, `not(any(windows, unix))`,
-  that no build reaches: it is removed, or the crate is made to build for `wasm32-wasip1` and a
-  check builds it (M).
 
 **P177. Crate names that no longer say what the crate is** (`crates/`, `Cargo.toml`, every
 document that names a crate; L as one change, by a script; the choice of each name is the
@@ -892,7 +796,8 @@ January 2027.
 - `miri` is not run on `crates/rt`'s 248 `unsafe` blocks (`loom`, `shuttle` and TSan cover
   their ordering, not their memory): a step that runs the runtime's own tests under it, on the
   nightly toolchain it needs, for what it can run (no JIT, no threads of the OS's).
-- The tests' coverage is not measured, which P172's table needs anyway.
+- The tests' coverage is not measured as a whole (`tools/reach.py` measures the conformance
+  suite's, an area at a time, for `ci.py quick`).
 - A panic of `moddil`'s own says it is a bug, with the version and the command, and exits with
   101; it does not yet say which file or function was being compiled. The analysis keeps what
   it is at (a query's name and item), and the message gives it.

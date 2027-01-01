@@ -2,11 +2,8 @@
 
 mod allocs;
 pub mod asked;
-mod baton;
 mod channels;
 mod deferred;
-#[cfg(not(target_arch = "wasm32"))]
-mod executors;
 mod files;
 pub mod frames;
 mod gpu_calls;
@@ -14,32 +11,25 @@ mod hash;
 pub mod host;
 #[cfg(target_arch = "x86_64")]
 pub mod landing;
-#[cfg(not(target_arch = "wasm32"))]
-mod numa;
-mod os;
 mod os_calls;
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
 mod rc_model;
-#[cfg(not(target_arch = "wasm32"))]
-mod reactor;
 mod run;
 mod sched;
 mod settings;
 pub mod sites;
-#[cfg(not(target_arch = "wasm32"))]
-mod sleepers;
 mod symbols;
 mod sync;
+/// What differs by platform, the same functions in each: a run's workers, coroutines and
+/// reactors natively, and the one thread and the host's functions in WebAssembly.
+#[cfg_attr(target_arch = "wasm32", path = "sys/wasm/mod.rs")]
+#[cfg_attr(not(target_arch = "wasm32"), path = "sys/native/mod.rs")]
+mod sys;
 mod turns;
 pub mod unwind;
-#[cfg(not(target_arch = "wasm32"))]
-mod whereabouts;
 
 use moddil_cast::Low;
 
-#[cfg(target_arch = "wasm32")]
-pub use baton::task;
-pub use baton::{DropFn, TaskFn};
 pub use channels::{
     chan_held, channel, clone_sender, drop_receiver, drop_sender, recv, recv_now, select, send,
     send_now, timer,
@@ -58,13 +48,16 @@ pub use os_calls::{
     os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, os_write_stdout,
 };
 pub use run::{
-    NO_TASK, TaskSpec, begin_run, detach, drop_in, elapsed, end_run, host, join, join_now,
-    keep_text, last_trapped, park, scope_open, scope_run, set_cores, set_host, set_os, set_seed,
+    NO_TASK, begin_run, detach, drop_in, elapsed, end_run, host, join, join_now, keep_text,
+    last_trapped, park, scope_open, scope_run, set_cores, set_host, set_os, set_seed,
     set_trap_text, set_workers, spawn, stop, stop_requested, task_id, unpark, yield_now,
 };
 pub use run::{callback_trapped, export_begin, export_trapped, trapped};
 pub use settings::{add_test_setting, set_test_settings};
 pub use symbols::{Abi, RtData, RtFn, symbols};
+#[cfg(target_arch = "wasm32")]
+pub use sys::baton::task;
+pub use sys::baton::{DropFn, TaskFn, TaskSpec};
 
 /// How many calls deep a run may go, the frame it starts in included: as the MIR interpreter's
 /// limit (`moddil_interp::MAX_DEPTH`).

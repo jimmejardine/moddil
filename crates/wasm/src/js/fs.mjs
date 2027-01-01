@@ -267,10 +267,6 @@ export function fsImports(ctx, opfs) {
       yield* writeAll(f, bytes(p >>> 0, n >>> 0), offset);
       return 0;
     }),
-    moddil_host_fs_size: fsOp(function* (at, p, n) {
-      const s = yield D.stat(yield* locate(at, text(p, n), true));
-      return s.isDirectory() ? FS.IS_DIR : Number(s.size);
-    }),
     moddil_host_fs_stat: fsOp(function* (at, p, n, follow, out) {
       const path = yield* locate(at, text(p, n), follow !== 0);
       writeStat(yield follow ? D.stat(path) : D.lstat(path), out);

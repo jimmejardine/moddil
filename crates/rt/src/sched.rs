@@ -5,7 +5,7 @@ use moddil_sched::Held as _;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::Trapped;
-use crate::baton::DropFn;
+use crate::sys::baton::DropFn;
 
 pub(crate) use moddil_sched::{Op, OsSource, Wait};
 
@@ -20,20 +20,20 @@ pub(crate) type Failure = moddil_sched::Failure<Bytes, Trapped>;
 pub(crate) type Bytes = Vec<u8>;
 
 /// The OS of a run, under a lock of its own (`crate::run::Ctx::os`).
-pub(crate) type SharedOs = Arc<Mutex<crate::os::Os>>;
+pub(crate) type SharedOs = Arc<Mutex<crate::sys::os::Os>>;
 
 /// The OS of a run of `main`, natively or the host's in WebAssembly, and when the run began: the
 /// scheduler's, to poll, and the run's, for its tasks' calls.
 pub(crate) struct RunOs {
     os: SharedOs,
-    start: crate::os::Start,
+    start: crate::sys::os::Start,
 }
 
 impl RunOs {
     pub(crate) fn new(args: Vec<String>) -> RunOs {
         RunOs {
-            os: Arc::new(Mutex::new(crate::os::Os::new(args))),
-            start: crate::os::Start::now(),
+            os: Arc::new(Mutex::new(crate::sys::os::Os::new(args))),
+            start: crate::sys::os::Start::now(),
         }
     }
 
@@ -42,13 +42,7 @@ impl RunOs {
         self.os.clone()
     }
 
-    /// The run's sockets, for its threads to use without the OS's lock.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn net(&self) -> crate::os::Net {
-        self.os().net()
-    }
-
-    fn os(&self) -> MutexGuard<'_, crate::os::Os> {
+    fn os(&self) -> MutexGuard<'_, crate::sys::os::Os> {
         self.os.lock().held()
     }
 }

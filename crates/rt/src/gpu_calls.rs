@@ -8,6 +8,14 @@ use std::cell::Cell;
 
 use crate::run::with_os;
 
+/// A `&[u8]` as Moddil lays one out, which compiled code gives slices of (`gpu.memory.2`): its
+/// address, then its length, a word each.
+#[repr(C)]
+pub(crate) struct Bytes {
+    pub(crate) address: *const u8,
+    pub(crate) length: usize,
+}
+
 /// `core::gpu::start` (`gpu.launch.1`): starts kernel `source` (`sn` bytes at `sp`) with the
 /// `pn` bytes of parameters at `pp` and the memory they hold (`gpu.memory.2`: the `mn` slices
 /// at `mp`, each a `&[u8]` as Moddil lays one out), over a `width` by `height` image, as `mode`
@@ -42,10 +50,10 @@ pub unsafe extern "C" fn gpu_start(
         (
             std::str::from_utf8_unchecked(std::slice::from_raw_parts(sp, sn.low::<usize>())),
             std::slice::from_raw_parts(pp, pn.low::<usize>()),
-            std::slice::from_raw_parts(mp.cast::<crate::os::Bytes>(), mn.low::<usize>()),
+            std::slice::from_raw_parts(mp.cast::<Bytes>(), mn.low::<usize>()),
         )
     };
-    u64::from(crate::os::gpu_start(
+    u64::from(crate::sys::os::gpu_start(
         source,
         params,
         memory,
@@ -70,7 +78,7 @@ pub unsafe extern "C" fn gpu_collect(launch: u64, op: *mut u32, on: u64) -> u64 
     }
     // SAFETY: as the caller promises.
     let out = unsafe { std::slice::from_raw_parts_mut(op, on.low::<usize>()) };
-    u64::from(crate::os::gpu_collect(launch.low::<u32>(), out))
+    u64::from(crate::sys::os::gpu_collect(launch.low::<u32>(), out))
 }
 
 /// `core::gpu::trap_tile` (`gpu.trap.2`): which tile's instance launch `launch` trapped in,
@@ -80,7 +88,7 @@ pub extern "C" fn gpu_trap_tile(launch: u64) -> u64 {
     if !with_os(|os| os.is_some()) {
         return (-1i64).cast_unsigned();
     }
-    i64::from(crate::os::gpu_trap_tile(launch.low::<u32>())).cast_unsigned()
+    i64::from(crate::sys::os::gpu_trap_tile(launch.low::<u32>())).cast_unsigned()
 }
 
 /// What a trap in the kernel instance for the tile at (`x`, `y`) says of it (`gpu.trap.2`), as
@@ -118,7 +126,7 @@ pub extern "C" fn gpu_instance_end() {
 #[unsafe(export_name = "moddil_rt_gpu_release")]
 pub extern "C" fn gpu_release(launch: u64) {
     if with_os(|os| os.is_some()) {
-        crate::os::gpu_release(launch.low::<u32>());
+        crate::sys::os::gpu_release(launch.low::<u32>());
     }
 }
 
@@ -135,7 +143,7 @@ pub unsafe extern "C" fn gpu_show(p: *const u32, n: u64, width: u64, height: u64
     }
     // SAFETY: as the caller promises.
     let pixels = unsafe { std::slice::from_raw_parts(p, n.low::<usize>()) };
-    crate::os::gpu_show(pixels, width.cast_signed(), height.cast_signed());
+    crate::sys::os::gpu_show(pixels, width.cast_signed(), height.cast_signed());
 }
 
 /// `core::gpu::frame` (`gpu.1`): the next frame's 8 words into `out`. Outside a run of `main`
@@ -148,7 +156,7 @@ pub unsafe extern "C" fn gpu_show(p: *const u32, n: u64, width: u64, height: u64
 pub unsafe extern "C" fn gpu_frame(out: *mut i64) {
     let mut words = [0, 0, 0, 0, 0, 0, 0, 1];
     if with_os(|os| os.is_some()) {
-        crate::os::gpu_frame(&mut words);
+        crate::sys::os::gpu_frame(&mut words);
     }
     // SAFETY: as the caller promises.
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, 8) };

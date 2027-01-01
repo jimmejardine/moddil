@@ -22,7 +22,9 @@ JIT-compiled code is given these functions' addresses; a built program links the
   `src/channels.rs`, `src/os_calls.rs` and `src/gpu_calls.rs`, which ask the scheduler only through
   `run`.
 - `src/unwind.rs` and `src/landing.rs`: how a trap unwinds compiled frames.
-- `src/baton.rs`, `src/executors.rs`: how tasks take turns, on one thread or several.
+- `src/sys/native/` and `src/sys/wasm/`: what differs by platform, the same functions in each.
+  Their `baton` is how tasks take turns: on worker threads (`src/sys/native/executors.rs`), or as
+  calls the host resumes.
 
 ## What must stay true
 
@@ -32,6 +34,9 @@ JIT-compiled code is given these functions' addresses; a built program links the
   `moddil-sched`'s (`src/tests.rs`).
 - The workers' sleeping and waking has no lost wake-up: `python tools/ci.py loom` and `tsan` check
   it.
+- A platform is chosen once, where its module is named (`sys` in `src/lib.rs`, `kept` in
+  `src/frames.rs`): what is common calls the module's functions and asks for no platform. `ci.py
+  clippy` checks the crate for `wasm32` too.
 - Recursion without end is a trap, not a native stack overflow (`src/frames.rs`).
 
 ## How to check a change
@@ -76,7 +81,7 @@ the host takes it once a run ends.
   runtime, so one task runs at a time; one a core under the parallel runtime (`set_workers`,
   `with Runtime = runtime::cpus::parallel(&cpus)`), so tasks run at once. A trap then stops the
   running ones at their next safe point. A run of `main` under it has reactors
-  ([`src/reactor.rs`](src/reactor.rs)), which wait in the OS's waits for readiness without the
+  ([`src/sys/native/reactor.rs`](src/sys/native/reactor.rs)), which wait in the OS's waits for readiness without the
   run's lock and bring the OS's events while tasks run: the run's, on a thread of its own, with
   the listeners and the signals, which also fires the timers; and one for each worker of the
   default executor, with the connections (and of each executor of its own but one for
@@ -105,14 +110,14 @@ the host takes it once a run ends.
   with no slices has not. A task
   that has run its 10 ms slice gives its turn
   to a ready one there: a thread sets the safe-point word for the last 200 µs of each slice. What differs between targets is the baton
-  ([`src/baton.rs`](src/baton.rs)):
+  ([`src/sys/native/baton.rs`](src/sys/native/baton.rs), [`src/sys/wasm/baton.rs`](src/sys/wasm/baton.rs)):
   - natively, a coroutine per task (`corosensei`), each with a 256 MiB stack reserved and
-    committed as it is used, resumed by a worker thread (one a turn) once it has a turn: each executor has its workers and queues ([`src/executors.rs`](src/executors.rs)): a worker takes from its own queue, then its executor's shared one, then steals, then, in a pool, from the other pools, and sleeps when there is nothing; a task queued wakes a worker asleep, but for the first a worker queues as its own task suspends or ends, which it takes itself; a pinned executor's workers are pinned to its cores; an executor for blocking calls (the run's own, for `#[blocking]` functions, or one the program makes) starts its workers as its tasks need them, each taking one task at a time, and a task moves to the run's for the call, holding no turn, and back after; a worker running a task that holds a sync cell a more urgent task is parked at runs at that task's OS priority (`task.park.2`); under the deterministic runtime there is the default executor's one worker; the
+    committed as it is used, resumed by a worker thread (one a turn) once it has a turn: each executor has its workers and queues ([`src/sys/native/executors.rs`](src/sys/native/executors.rs)): a worker takes from its own queue, then its executor's shared one, then steals, then, in a pool, from the other pools, and sleeps when there is nothing; a task queued wakes a worker asleep, but for the first a worker queues as its own task suspends or ends, which it takes itself; a pinned executor's workers are pinned to its cores; an executor for blocking calls (the run's own, for `#[blocking]` functions, or one the program makes) starts its workers as its tasks need them, each taking one task at a time, and a task moves to the run's for the call, holding no turn, and back after; a worker running a task that holds a sync cell a more urgent task is parked at runs at that task's OS priority (`task.park.2`); under the deterministic runtime there is the default executor's one worker; the
     run's own task runs on the thread that began the run, waiting on a condition variable. What
     a task keeps of its thread's locals (its frames' block, its `const` depth) goes with it, and the
     runtime reads its thread's locals afresh after a switch. Each task has a slot, whose state
     (waiting, queued, running, or given a turn again while it runs,
-    [`src/whereabouts.rs`](src/whereabouts.rs)) changes atomically, so a
+    [`src/sys/native/whereabouts.rs`](src/sys/native/whereabouts.rs)) changes atomically, so a
     worker files and resumes a task without the run's lock; the queues hold the slots themselves.
     A task that waits takes the run's lock where it begins to wait and where it resumes, which
     it does with the lock held, to try its operation again. A task that waited, given a turn

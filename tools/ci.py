@@ -156,7 +156,10 @@ def step_fmt():
 def step_clippy():
     # And no function is more visible than its use, which Rust has no lint for.
     visible = run(sys.executable, "-X", "utf8", "tools/check_visibility.py")
+    # The runtime's platform module for WebAssembly is compiled for it alone.
     return (run("cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+            and run("cargo", "clippy", "-p", "moddil-rt-wasm", "--target",
+                    "wasm32-unknown-unknown", "--", "-D", "warnings")
             and visible)
 
 

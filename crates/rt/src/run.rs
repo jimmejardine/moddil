@@ -19,10 +19,11 @@ use moddil_cast::{Fit, Low};
 use moddil_sched::Held as _;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::baton::{self, Baton, DropFn, TaskFn};
 use crate::sched::{Failure, Outcome, Scheduler, Wait};
+use crate::sys;
+use crate::sys::baton::{self, Baton, DropFn, TaskFn, TaskSpec};
 use crate::turns::Turns;
 use crate::{Observer, Trapped};
 
@@ -44,13 +45,34 @@ pub(crate) struct State {
     /// The traces of the tasks that ended with an error, by their numbers, until the error is
     /// joined or its scope ends (`err.trace.1`).
     pub(crate) ended_traces: std::collections::HashMap<usize, Trace>,
-    /// The parallel runtime's reactor, for a run of `main`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) reactor: Option<crate::reactor::Reactor>,
-    /// What ends the file function each task is in on its own thread, by its number
-    /// (`crate::files`): asked of the OS when a trap ends the run.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) calls: std::collections::HashMap<usize, moddil_os::interrupt::Interrupter>,
+    /// What the platform keeps.
+    pub(crate) sys: sys::run::Locked,
+}
+
+impl State {
+    /// Whether task `t` is on an affine executor, whose thread it never leaves.
+    pub(crate) fn affine(&self, t: usize) -> bool {
+        self.sched
+            .executor_spec(self.sched.executor(t))
+            .is_some_and(|e| e.kind == 3)
+    }
+
+    /// Task `t`, running, begins a call it holds no turn for: its turn goes to a ready task.
+    pub(crate) fn call(&mut self, c: &Ctx, t: usize) {
+        self.turns.call(t);
+        self.turns.hand_out(&mut self.sched);
+        baton::pass_on(c, self);
+    }
+
+    /// Task `t`'s call has returned: in a run that goes on, it is among the ready, which are
+    /// given the turns free (for the baton to pass on).
+    pub(crate) fn called(&mut self, t: usize) {
+        self.turns.called();
+        if !self.aborted {
+            self.sched.requeue(t);
+            self.turns.hand_out(&mut self.sched);
+        }
+    }
 }
 
 // SAFETY: what the baton keeps of a task is used only by the thread running that task.
@@ -83,17 +105,13 @@ pub(crate) struct Ctx {
     /// hold up the scheduling of the run's other tasks. The scheduler holds it too, to poll it;
     /// it may be taken while the run's lock is held, but not the other way round.
     pub(crate) os: std::sync::OnceLock<crate::sched::SharedOs>,
-    /// The sockets of a run of `main`, which need no lock of the OS's: each connection has its
-    /// own.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) net: std::sync::OnceLock<crate::os::Net>,
+    /// What the platform keeps.
+    pub(crate) sys: sys::run::Shared,
     /// How many allocations are not yet freed, not counting those of `const` items' values:
     /// counted without the state's lock, by whichever thread allocates.
     pub(crate) live: AtomicI64,
     /// The address ranges its allocators own (`alloc.claim.1`).
     pub(crate) ranges: crate::allocs::Ranges,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) turn: Condvar,
     /// The values each task is to drop when it next resumes (`__drop_in`).
     pub(crate) deferred: crate::deferred::Deferred,
     /// Whether the run's tasks run in parallel.
@@ -133,8 +151,7 @@ impl Ctx {
 
     /// The state, locked.
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::executors::entered();
+        sys::run::locking();
         self.state.lock().held()
     }
 }
@@ -404,10 +421,7 @@ fn new_ctx() -> Arc<Ctx> {
             ended_traces: std::collections::HashMap::new(),
             err_tables: std::collections::HashMap::new(),
             baton: Baton::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            reactor: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            calls: std::collections::HashMap::new(),
+            sys: sys::run::Locked::default(),
         }),
         report: Mutex::new(Report {
             failed: None,
@@ -419,9 +433,7 @@ fn new_ctx() -> Arc<Ctx> {
             trees: std::collections::HashMap::new(),
         }),
         os: std::sync::OnceLock::new(),
-        #[cfg(not(target_arch = "wasm32"))]
-        net: std::sync::OnceLock::new(),
-        turn: Condvar::new(),
+        sys: sys::run::Shared::default(),
         live: AtomicI64::new(0),
         ranges: crate::allocs::Ranges::default(),
         deferred: crate::deferred::Deferred::default(),
@@ -459,7 +471,7 @@ pub(crate) fn report<R>(f: impl FnOnce(&mut Report) -> R) -> R {
 }
 
 /// The run's OS, if it has one (a run of `main`), locked: `f` is given it, or `None`.
-pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
+pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut sys::os::Os>) -> R) -> R {
     let c = ctx();
     match c.os.get() {
         Some(os) => f(Some(&mut os.lock().held())),
@@ -467,31 +479,10 @@ pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
     }
 }
 
-/// The run's sockets, if it has the OS: `f` is given them, or the result is `none`. Natively
-/// they are apart from the rest of the OS, and take no lock of its.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn with_net<R>(none: R, f: impl FnOnce(&crate::os::Net) -> R) -> R {
-    let c = ctx();
-    c.net.get().map_or(none, f)
-}
-
-/// The run's sockets, if it has the OS: the host's.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn with_net<R>(none: R, f: impl FnOnce(&mut crate::os::Os) -> R) -> R {
-    with_os(|os| os.map_or(none, f))
-}
-
 /// The running task's number: read afresh after a task's coroutine may have moved threads.
 #[inline(never)]
 pub(crate) fn me() -> usize {
     TASK.with(Cell::get)
-}
-
-/// Makes run `c` this thread's, for a thread of the runtime's own (the reactor's) that runs no
-/// task.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn adopt(c: &Arc<Ctx>) {
-    CTX.with(|x| *x.borrow_mut() = Some(c.clone()));
 }
 
 /// Makes this thread run task `t` of run `c`.
@@ -519,8 +510,12 @@ pub(crate) static RUNNING: AtomicI64 = AtomicI64::new(0);
 #[unsafe(export_name = "moddil_rt_limit")]
 pub(crate) static LIMIT: AtomicU32 = AtomicU32::new(crate::MAX_DEPTH);
 
-/// Asks each running task to give way at its next safe point (`on`), or stops asking.
-fn ask(on: bool) {
+/// Asks each running task to look, at its next safe point, at whether it is to give way or at
+/// what has changed for it (`on`); or stops asking, unless a run is ending after a trap.
+pub(crate) fn ask(on: bool) {
+    if !on && ABORTING.load(Ordering::Relaxed) > 0 {
+        return;
+    }
     LIMIT.store(if on { 0 } else { crate::MAX_DEPTH }, Ordering::Relaxed);
 }
 
@@ -530,13 +525,8 @@ pub(crate) extern "C" fn safe_point() {
     // Most calls, while the word is set: a task within its slice, in no run that is ending.
     // `slice_over` looks once a window, so it is asked once here: asked again, it would say
     // no, and a task whose slice is over would not give way.
-    let over = baton::slice_over();
     baton::relend();
-    // A task that runs on leaves its worker's reactor unlooked at: once a slice, it is.
-    #[cfg(not(target_arch = "wasm32"))]
-    if over {
-        crate::executors::look();
-    }
+    let over = baton::slice_over();
     if ABORTING.load(Ordering::Relaxed) == 0 && !over {
         return;
     }
@@ -573,8 +563,17 @@ pub(crate) extern "C" fn call_begin() -> u8 {
         return 0;
     }
     let c = ctx();
-    let s = c.lock();
-    baton::begin_call(&c, s, me())
+    let me = me();
+    let mut s = c.lock();
+    if s.aborted {
+        return 1;
+    }
+    // One on an affine executor stays where it is, with its turn.
+    if s.affine(me) {
+        return 0;
+    }
+    s.call(&c, me);
+    baton::begin_call(&c, s)
 }
 
 /// After the call: the task waits for a turn again, on its own executor. 0, or 1 if the run is
@@ -585,66 +584,19 @@ pub(crate) extern "C" fn call_end() -> u8 {
         return 0;
     }
     let c = ctx();
-    let s = c.lock();
-    baton::end_call(&c, s, me())
-}
-
-/// Sets the preemption word, so that each running task looks at its next safe point at what
-/// has changed for it (the priority it is lent): the preempting thread clears it at the end of
-/// its next window.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn nudge() {
-    ask(true);
+    let me = me();
+    let mut s = c.lock();
+    if s.turns.has(me) {
+        // On an affine executor: it kept its turn.
+        return 0;
+    }
+    s.called(me);
+    baton::end_call(&c, s)
 }
 
 /// How many runs are ending after a trap: while any is, the preemption word stays set, so that
 /// each of their running tasks stops at its next safe point.
 static ABORTING: AtomicUsize = AtomicUsize::new(0);
-
-/// How long a task runs before it gives way to a ready one at a safe point, under the parallel
-/// runtime. The preemption word is set for the last [`WINDOW`] of each slice: long enough for a
-/// running loop to reach a back-edge, short enough that the checks it then makes cost little.
-const SLICE: std::time::Duration = std::time::Duration::from_millis(10);
-const WINDOW: std::time::Duration = std::time::Duration::from_micros(200);
-
-/// Which window the word is set for: a task that has looked at its slice in this one does not
-/// look again.
-static WINDOWS: AtomicUsize = AtomicUsize::new(0);
-
-/// The window the preemption word is set for now.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn window() -> usize {
-    WINDOWS.load(Ordering::Relaxed)
-}
-
-/// [`SLICE`], for the baton.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn slice() -> std::time::Duration {
-    SLICE
-}
-
-/// Starts, once a process, the thread that sets the preemption word at the end of each slice:
-/// the parallel runtime's preemption (`runtime.md`: a long CPU loop never yields). No signal is
-/// sent; a task finds the word at its next loop back-edge or call.
-fn start_preempting() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        std::thread::Builder::new()
-            .name("moddil-preempt".to_string())
-            .spawn(|| {
-                loop {
-                    std::thread::sleep(SLICE - WINDOW);
-                    WINDOWS.fetch_add(1, Ordering::Relaxed);
-                    ask(true);
-                    std::thread::sleep(WINDOW);
-                    if ABORTING.load(Ordering::Relaxed) == 0 {
-                        ask(false);
-                    }
-                }
-            })
-            .expect("the preempting thread");
-    });
-}
 
 /// What `RUNNING` holds once it can hold no one task's number.
 pub const NO_TASK: i64 = -2;
@@ -678,11 +630,7 @@ fn abort(c: &Ctx, s: &mut State) {
         ask(true);
     }
     s.aborted = true;
-    // A task in a file function on its own thread is not woken: the OS is asked to end it.
-    #[cfg(not(target_arch = "wasm32"))]
-    for call in s.calls.values() {
-        call.interrupt();
-    }
+    sys::run::aborted(&s.sys);
     baton::pass_on(c, s);
 }
 
@@ -707,17 +655,10 @@ pub fn end_run() {
     // The run's own task ends with it: what was queued to it is dropped. (A trap in a
     // destructor there has nothing left to end.)
     ctx().deferred.close(me());
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(r) = with(|s| s.reactor.take()) {
-        r.stop();
-    }
-    let (threads, aborting) = with(|s| (baton::end_run(s), s.aborted && s.turns.slots() > 1));
-    ctx().turn.notify_all();
-    for t in threads {
-        let _ = t.join();
-    }
+    sys::run::end();
+    let aborting = with(|s| s.aborted && s.turns.slots() > 1);
     // What the run wrote to standard output is written, however it ended (`os.stdio.1`).
-    crate::os::flush_stdout();
+    sys::os::flush_stdout();
     if aborting && ABORTING.fetch_sub(1, Ordering::Relaxed) == 1 {
         ask(false);
     }
@@ -875,62 +816,6 @@ pub(crate) fn bytes(p: *const u8, n: u64) -> Vec<u8> {
     }
     // SAFETY: the code passes a value of `n` bytes.
     unsafe { std::slice::from_raw_parts(p, n.low::<usize>()).to_vec() }
-}
-
-/// A task to start, as native code writes it: its code, captures (freed once it ends, `size`
-/// bytes aligned to `align`), argument, and room for its result and its error.
-#[cfg(not(target_arch = "wasm32"))]
-#[repr(C)]
-pub struct TaskSpec {
-    /// Its code.
-    pub code: TaskFn,
-    /// Its closure's captures, which it owns.
-    pub captures: *mut u8,
-    /// The captures' size.
-    pub size: u64,
-    /// The captures' alignment.
-    pub align: u64,
-    /// Its argument: the scope's borrow, for a scope's body.
-    pub arg: u64,
-    /// How many bytes its result has.
-    pub out: u64,
-    /// How many bytes its error may have.
-    pub err: u64,
-    /// What drops its result, if nobody takes it (null if it needs no dropping).
-    pub drop: Option<DropFn>,
-    /// What drops its error, if it is suppressed (`err.suppressed.1`; null if it needs none).
-    pub err_drop: Option<DropFn>,
-    /// Its error set's members' `Error` vtables, by id (`err.suppressed.1`; null if it cannot
-    /// fail): the count, then each member's id and its vtable's address, a word each.
-    pub err_vtables: *const usize,
-}
-
-/// A task to start, as a WASM module writes it: as native code's, but the code and the drop
-/// glue slots in the program's table (0 for none), each a 32-bit word as the captures' address
-/// is.
-#[cfg(target_arch = "wasm32")]
-#[repr(C)]
-pub struct TaskSpec {
-    /// Its code's slot.
-    pub code: TaskFn,
-    /// Its closure's captures, which it owns.
-    pub captures: *mut u8,
-    /// The captures' size.
-    pub size: u64,
-    /// The captures' alignment.
-    pub align: u64,
-    /// Its argument: the scope's borrow, for a scope's body.
-    pub arg: u64,
-    /// How many bytes its result has.
-    pub out: u64,
-    /// How many bytes its error may have.
-    pub err: u64,
-    /// Its result's drop glue's slot, or 0.
-    pub drop: u32,
-    /// Its error's drop glue's slot, or 0.
-    pub err_drop: u32,
-    /// Its error set's members' `Error` vtables, as native code's, or 0.
-    pub err_vtables: u32,
 }
 
 /// A task as the baton starts it.
@@ -1293,8 +1178,7 @@ pub fn set_workers(workers: Option<usize>) {
     RUNNING.store(NO_TASK, Ordering::Relaxed);
     ctx().parallel.store(true, Ordering::Relaxed);
     with(|s| s.turns.set_slots(n.max(2)));
-    start_preempting();
-    start_reactor();
+    sys::run::in_parallel(&ctx());
 }
 
 /// Whether the run's tasks run in parallel (`__parallel`).
@@ -1338,13 +1222,22 @@ pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) 
 
 /// Drops what other tasks queued to the running task, which has just resumed: 0, or 1 once a
 /// trap in a destructor has ended the run.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn drain(c: &Ctx) -> u8 {
+fn drain(c: &Ctx) -> u8 {
     if c.deferred.drain(me()) == 0 {
         return 0;
     }
     abort(c, &mut c.lock());
     1
+}
+
+/// The running task has its turn again: what other tasks queued to it is dropped, and the run's
+/// state is locked again; or 1 if the run is aborted.
+pub(crate) fn resumed(c: &Ctx) -> Result<MutexGuard<'_, State>, u8> {
+    if drain(c) != 0 {
+        return Err(1);
+    }
+    let s = c.lock();
+    if s.aborted { Err(1) } else { Ok(s) }
 }
 
 /// `__park`: waits for an `unpark` of `p` if `p` holds `expected` (`task.park.1`), lending its
@@ -1434,21 +1327,10 @@ pub fn set_os(args: Vec<String>) {
     let c = ctx();
     // A run has one OS: its first.
     if c.os.set(os.shared()).is_ok() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = c.net.set(os.net());
+        sys::run::has_os(&c.sys, &os.shared());
         with(|s| s.sched.set_os(os));
     }
-    start_reactor();
-}
-
-/// Starts the run's reactor, if it has the OS and its tasks run in parallel.
-fn start_reactor() {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let c = ctx();
-        let mut s = c.lock();
-        crate::reactor::Reactor::start(&c, &mut s);
-    }
+    sys::run::start_reactor(&c);
 }
 
 thread_local! {
@@ -1488,7 +1370,7 @@ pub extern "C" fn trapped() -> i32 {
 /// value to give C, so the process ends, as a built program's does (`EX_SOFTWARE`).
 #[unsafe(export_name = "moddil_rt_callback_trapped")]
 pub extern "C" fn callback_trapped() {
-    crate::os::flush_stdout();
+    sys::os::flush_stdout();
     eprintln!("moddil: a trap in a Moddil function called from C; the process ends");
     std::process::exit(crate::TRAPPED.into());
 }

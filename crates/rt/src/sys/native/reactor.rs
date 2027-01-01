@@ -13,7 +13,7 @@
 //!   calls), which a connection comes to with a task that reads it; a pinned one that polls
 //!   for work looks at its reactor as it does, and never waits in it. A worker with no
 //!   task waits in its reactor, where a task queued wakes it as it would wake a thread parked
-//!   ([`crate::sleepers`]); what its sockets bring, it delivers itself, and the task that makes
+//!   ([`super::sleepers`]); what its sockets bring, it delivers itself, and the task that makes
 //!   ready is queued on its own queue and wakes no other worker: bytes arriving for a task
 //!   asleep cost no switch between threads. A worker that has tasks looks at its reactor every
 //!   so many of them, and a task that runs on without suspending once a slice. Where the
@@ -22,7 +22,7 @@
 //!   reactor hands over what it wrote at once.
 //! - **A connection follows its task**: a task that asks for a connection's bytes, or takes
 //!   them, on a worker whose reactor the connection is not with (it was accepted for another,
-//!   or the task was stolen) has it moved to that worker's ([`crate::os::Net::follow`]), so
+//!   or the task was stolen) has it moved to that worker's ([`super::net::Net::follow`]), so
 //!   what comes next wakes the worker that last ran the task.
 //! - **The run's reactor watches the workers'**, every [`STALE`] while they have connections:
 //!   one with no thread waiting in it and no turn for that long (its worker is in a call that
@@ -35,9 +35,11 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::os::{Event, Net};
-use crate::run::{Ctx, State};
+use moddil_sched::Event;
 use std::sync::Arc;
+
+use super::net::Net;
+use crate::run::{Ctx, State};
 
 use crate::sync::AtomicBool;
 
@@ -86,12 +88,12 @@ pub(crate) fn deliver(c: &Arc<Ctx>, events: Vec<Event>) {
     st.sched.bring(events);
     st.sched.tick();
     if st.turns.hand_out(&mut st.sched) {
-        crate::baton::pass_on(c, st);
+        crate::sys::baton::pass_on(c, st);
     }
 }
 
 /// What the worker whose reactor is `k` does when it has no task, and between tasks.
-pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle {
+pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::sys::executors::Idle {
     let wake = {
         let net = net.clone();
         Arc::new(move || net.wake(k))
@@ -107,9 +109,9 @@ pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle 
                     return;
                 }
                 // The first task this makes ready is this worker's next: it wakes no other.
-                crate::executors::taking_next(true);
+                crate::sys::executors::taking_next(true);
                 deliver(&c, events);
-                own = crate::executors::took_next();
+                own = crate::sys::executors::took_next();
             });
             own
         })
@@ -129,7 +131,7 @@ pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle 
             }
         })
     };
-    crate::executors::Idle {
+    crate::sys::executors::Idle {
         reactor: k,
         wake,
         wait,
@@ -140,10 +142,10 @@ pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle 
 impl Reactor {
     /// Starts run `c`'s reactor, if its tasks run in parallel and it has the OS, and it has none.
     pub(crate) fn start(c: &Arc<Ctx>, s: &mut State) {
-        if s.reactor.is_some() || s.turns.slots() < 2 {
+        if s.sys.reactor.is_some() || s.turns.slots() < 2 {
             return;
         }
-        let Some(net) = c.net.get().cloned() else {
+        let Some(net) = c.sys.net().cloned() else {
             return;
         };
         s.sched.set_reactor();
@@ -154,7 +156,8 @@ impl Reactor {
         let thread = std::thread::Builder::new()
             .name("moddil-reactor".to_string())
             .spawn(move || {
-                crate::run::adopt(&c);
+                // It runs no task: the run's number for none is its own's, 0.
+                crate::run::enter_task(&c, 0);
                 // While the workers' reactors have connections they are looked at every so
                 // often: for one whose worker has stopped looking (a call that does not return),
                 // and for what a worker left to be handed to the kernel.
@@ -190,7 +193,7 @@ impl Reactor {
                 );
             })
             .expect("the reactor's thread");
-        s.reactor = Some(Reactor {
+        s.sys.reactor = Some(Reactor {
             thread,
             net,
             over,

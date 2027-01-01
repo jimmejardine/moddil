@@ -4,10 +4,10 @@
 
 #![allow(unsafe_code)]
 
-use crate::baton::DropFn;
 use crate::run::{bytes, drop_all, me, put, waiting, with};
 use crate::sched::Op;
 use crate::sched::Wait;
+use crate::sys::baton::DropFn;
 use moddil_cast::{Fit, Low};
 
 /// `channel`: a channel holding up to `capacity` values.
@@ -43,11 +43,7 @@ pub extern "C" fn chan_held(c: u64, sends: u8, lent: u8) {
 pub extern "C" fn timer(nanos: i64) -> u64 {
     with(|s| {
         let t = s.sched.timer(nanos) as u64;
-        // The reactor waits for the earliest timer it knew of: this one may be sooner.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(r) = &s.reactor {
-            r.sooner(nanos);
-        }
+        crate::sys::run::timer_set(&s.sys, nanos);
         t
     })
 }

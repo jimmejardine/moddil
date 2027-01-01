@@ -23,7 +23,7 @@ pub(crate) extern "C" fn hash_seed() -> i64 {
     if s != UNSET {
         return s.cast_signed();
     }
-    let drawn = crate::os::random().cast_unsigned() & !(1 << 63);
+    let drawn = crate::sys::os::random().cast_unsigned() & !(1 << 63);
     match SEED.compare_exchange(UNSET, drawn, Ordering::Relaxed, Ordering::Relaxed) {
         Ok(_) => drawn.cast_signed(),
         Err(other) => other.cast_signed(),

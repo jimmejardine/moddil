@@ -46,7 +46,7 @@ module calls into.
   - `moddil_wasm_sites`, where the program's site tables are (the text of a `Trapped`);
   - for the code: `moddil_wasm_i128`, the `i128` arithmetic WASM has no instructions for;
     `moddil_wasm_no_room`, the stack overflow of a frame its shadow stack has no room for.
-- **Tasks:** its baton (`moddil-rt`'s `baton.rs`) hands the turn over through the host's
+- **Tasks:** its baton (`moddil-rt`'s `src/sys/wasm/baton.rs`) hands the turn over through the host's
   suspending `moddil_host_switch`. It calls the program's task code and drop glue through the
   shim module (`moddil_call_task`, `moddil_call_drop`), so no JS frame is in between.
 - **Its stack pointer** is exported too (`__stack_pointer`): the host gives each task its own.
