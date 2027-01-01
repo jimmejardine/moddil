@@ -958,12 +958,12 @@ January 2027.
   `TraitDef`, …) and, in one `impl ItemTree` of 920 lines, every question asked of it.
   `mods/cli` is one file of 1,330 lines: the description of a command (`Arg`, `Command`), the
   scan of the arguments and the `Cli` trait.
-- A float function's name is text from the compiler to the runtime: `crates/rt` `num.rs`
-  matches 34 names (`"sqrt"`, `"sin"`, …) twice, for `f64` and `f32`, with a list of them in
-  `lib.rs`, where `crates/mir` has `FloatOp`. The runtime takes the operation's number, from
-  an enum both use. A template's predicates (`is_unit`, `is_positional`, `has_attr`, …) are
-  likewise matched as text where they are evaluated (`crates/sema` `lower/templates.rs`), with
-  no list a diagnostic could offer from.
+- A float function is named by text inside the runtime: the compiler passes its number, which
+  `crates/rt` turns back into a name (`FLOAT_FNS` in `lib.rs`) and matches in `num.rs`, 19 names
+  twice, for `f64` and `f32`, where `crates/mir` has `FloatOp`. One enum both use, and one table
+  of its `libm` functions for the two widths. A template's predicates (`is_unit`, `is_positional`,
+  `has_attr`, …) are likewise matched as text where they are evaluated (`crates/sema`
+  `lower/templates.rs`), with no list a diagnostic could offer from.
 - Tests that wait a fixed time for another thread to get somewhere: `crates/os`'s
   `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant) and
   `crates/moddil` `tests/cli.rs` (8). Each waits for the state it needs, so a loaded machine
