@@ -8,8 +8,9 @@
 //! validation: a refined value read from the text is made with its refinement's `new`, a field
 //! or an element, a map's value or the whole text, and one that breaks the refinement is a
 //! `DecodeError`, like any other bad input. A refined field the text leaves out (`#[default]`,
-//! `#[serde(skip)]`) is its type's default, which is not read: one that breaks the refinement
-//! traps, as `Default::default()` of the type does anywhere (`refine.base.2`).
+//! `#[serde(skip)]`) is its type's default: its own, if the refinement has an `impl Default`
+//! (`refine.own.1`), and else its base's, made with the refinement's `new`, so one that breaks
+//! the refinement is a `DecodeError` too.
 //!
 //! Beside what derives them, `String`, `int`, `f64`, `f32`, `bool`, an `Option`, a `Vec`, a
 //! `Box`, a tuple of two to twelve elements and a map with text keys are written and read, and
@@ -293,7 +294,19 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                             } else {
                                 d.object()?;
                                 Some(v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
-                                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
+                                    if const f.has_attr("default") {
+                                        f.attr("default")()
+                                    } else if const f.has_default() {
+                                        f.default()
+                                    } else {
+                                        if const f.inherits(Default) {
+                                            try { f.new(Default::default())? } catch {
+                                                e => fail(DecodeError::refused(f.name, e)),
+                                            }
+                                        } else {
+                                            Default::default()
+                                        }
+                                    }
                                 } else {
                                     let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
                                     if d.has(key) {
@@ -312,7 +325,13 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                     } else if const f.has_default() {
                                         f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
-                                        Default::default()
+                                        if const f.inherits(Default) {
+                                            try { f.new(Default::default())? } catch {
+                                                e => fail(DecodeError::refused(key, e)),
+                                            }
+                                        } else {
+                                            Default::default()
+                                        }
                                     } else {
                                         fail(DecodeError::missing(key))
                                     }
@@ -351,7 +370,19 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                 let c = if const t.has_attr("content") { d.member(t.attr("content"))? } else if const t.has_attr("tag") { d.clone() } else { d.member(name)? };
                                 c.object()?;
                                 return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
-                                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
+                                    if const f.has_attr("default") {
+                                        f.attr("default")()
+                                    } else if const f.has_default() {
+                                        f.default()
+                                    } else {
+                                        if const f.inherits(Default) {
+                                            try { f.new(Default::default())? } catch {
+                                                e => fail(DecodeError::refused(f.name, e)),
+                                            }
+                                        } else {
+                                            Default::default()
+                                        }
+                                    }
                                 } else {
                                     let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
                                     if c.has(key) {
@@ -370,7 +401,13 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                     } else if const f.has_default() {
                                         f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
-                                        Default::default()
+                                        if const f.inherits(Default) {
+                                            try { f.new(Default::default())? } catch {
+                                                e => fail(DecodeError::refused(key, e)),
+                                            }
+                                        } else {
+                                            Default::default()
+                                        }
                                     } else {
                                         fail(DecodeError::missing(key))
                                     }
@@ -383,7 +420,19 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
             } else {
                 d.object()?;
                 t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
-                    if const f.has_attr("default") { f.attr("default")() } else if const f.has_default() { f.default() } else { Default::default() }
+                    if const f.has_attr("default") {
+                        f.attr("default")()
+                    } else if const f.has_default() {
+                        f.default()
+                    } else {
+                        if const f.inherits(Default) {
+                            try { f.new(Default::default())? } catch {
+                                e => fail(DecodeError::refused(f.name, e)),
+                            }
+                        } else {
+                            Default::default()
+                        }
+                    }
                 } else {
                     let key: &str = f.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), f.name) }).as_str() } else { f.name });
                     if d.has(key) {
@@ -402,7 +451,13 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                     } else if const f.has_default() {
                         f.default()
                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
-                        Default::default()
+                        if const f.inherits(Default) {
+                            try { f.new(Default::default())? } catch {
+                                e => fail(DecodeError::refused(key, e)),
+                            }
+                        } else {
+                            Default::default()
+                        }
                     } else {
                         fail(DecodeError::missing(key))
                     }

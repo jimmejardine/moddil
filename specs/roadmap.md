@@ -299,11 +299,8 @@ that is not the host's. A cross build needs:
     refinement);
   - `W { … }` makes no value of it;
   - a function named by its trait (`default = Default::default`) is no key's value.
-- Reflection says whether a refinement has an `impl Default` of its own (`refine.own.1`) or
-  only its base's: `f.implements(Tr)` holds for both today. Then `serde` gives a refined field
-  the text leaves out (`#[default]`, `#[serde(skip)]`) a default that keeps the refinement, or
-  a `DecodeError`, where it traps today; and `cli` takes a refinement marked `#[default]`
-  (P129).
+- `cli` takes a refinement marked `#[default]` (P129), by `f.inherits(Default)`, as `serde`
+  does.
 - A derive function outside the prelude has no `#[derive_for]` (I0001): `serde` writes its
   impls for the tuples of two to twelve elements out one by one, where
   `#[derive_for(tuples(2..=12))]` would make them from one template.

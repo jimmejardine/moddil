@@ -365,6 +365,60 @@ test "tuples are lists and a box is what it holds" {
     assert(r.is_err());
 }
 
+/// A refinement the base's default breaks, and one with a default of its own.
+type Positive = int where self > 0;
+type Port = int where self > 0;
+
+impl Default for Port {
+    fn default() -> Port {
+        8080
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Listener {
+    name: String,
+    #[default]
+    port: Port,
+    #[default]
+    share: Percent,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Counted {
+    name: String,
+    #[default]
+    count: Positive,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Hidden {
+    name: String,
+    #[serde(skip)]
+    count: Positive,
+}
+
+test "a refined field left out is its own default, or its base's if that keeps the refinement" {
+    let l: Listener = json::decode(r#"{"name":"a"}"#)?;
+    let port: int = l.port;
+    let share: int = l.share;
+    assert(port == 8080 && share == 0);
+    // The base's default, 0, is no `Positive`: bad input, not a trap.
+    let r = try {
+        let c: Counted = json::decode(r#"{"name":"a"}"#)?;
+        c.name
+    };
+    assert(r.is_err());
+    let r = try {
+        let h: Hidden = json::decode(r#"{"name":"a"}"#)?;
+        h.name
+    };
+    assert(r.is_err());
+    let c: Counted = json::decode(r#"{"name":"a","count":3}"#)?;
+    let count: int = c.count;
+    assert(count == 3);
+}
+
 test "tuples of five to twelve elements are lists too" {
     let five = (1, "a".to_string(), true, 2.5, 5);
     let text = json::encode(&five);
