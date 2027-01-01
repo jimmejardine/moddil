@@ -9,6 +9,8 @@
 //! and the update of one no one else holds (`insert_owned`, `remove_owned`) allocates only the
 //! entry it adds.
 
+use mod::tree::before;
+
 /// A node: `pub` only because `PersistentTreeMap` holds them (`mod.expose.1`).
 pub struct TreeNode<K, V> {
     key: K,
@@ -399,14 +401,9 @@ impl<K: Ord, V> Iterator for PersistentTreeIter<K, V> {
     type Item = (&K, &V);
     fn next(&mut self) -> Option<(&K, &V)> {
         let n = self.stack.pop()?;
-        if let Some(until) = self.until {
-            match n.key.cmp(until) {
-                Ordering::Less => {}
-                _              => {
-                    self.stack.clear();
-                    return None;
-                }
-            }
+        if !before(&n.key, self.until) {
+            self.stack.clear();
+            return None;
         }
         self.descend(&n.right);
         Some((&n.key, &n.value))

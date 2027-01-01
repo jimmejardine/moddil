@@ -59,6 +59,24 @@ test "a set's members are written as `{x}`" {
     fmt"{none:?}"  // => "{}"
 }
 
+struct Queue {
+    items: Vec<char>,
+}
+
+impl Debug for Queue {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        debug_list(self.items.iter(), out);
+    }
+}
+
+test "a list's values are written as `[x]`" {
+    let q = Queue { items: ['b', 'a'] };
+    fmt"{q:?}"  // => "['b', 'a']"
+    ;
+    let none = Queue { items: Vec::new() };
+    fmt"{none:?}"  // => "[]"
+}
+
 test "the core mod's maps and sets are written so" {
     let m: HashMap<int, &str> = [(1, "one")];
     fmt"{m:?}"  // => "{1: \"one\"}"

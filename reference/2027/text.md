@@ -195,10 +195,11 @@ is written across lines this way: `Point {
 }`.
 
 **expr.fmt.debug.3** The prelude's `debug_map(entries, out)` writes `{k: v, …}` for an iterator
-of a map's entries, `(&K, &V)` pairs, and `debug_set(values, out)` writes `{x, …}` for an iterator
-of a set's members, `&T`: each key, value and member by its `Debug`, in the iterator's order, and
-`{}` for none; what the iterator fails with (**iter.fails.1**), each fails with. The core mod's
-maps and sets write their `Debug` with them, as a map or a set a program writes does.
+of a map's entries, `(&K, &V)` pairs, `debug_set(values, out)` writes `{x, …}` for an iterator
+of a set's members, `&T`, and `debug_list(values, out)` writes `[x, …]` for one of a list's: each
+key, value and member by its `Debug`, in the iterator's order, and `{}` or `[]` for none; what
+the iterator fails with (**iter.fails.1**), each fails with. The core mod's maps and sets write
+their `Debug` with them, as a map, a set or a list a program writes does.
 
 **expr.fmt.2** The type of each hole, or what a borrow in it points to, implements `Display`
 (E0402); for `{e:?}`, `Debug`. A hole holds one expression (E0902).

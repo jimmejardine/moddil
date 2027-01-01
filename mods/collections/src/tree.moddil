@@ -345,6 +345,15 @@ impl<K: Ord, V> TreeMap<K, V> {
     }
 }
 
+/// Whether `key` is before `until`, where a walk over a sorted map ends, if it ends before its
+/// last.
+pub(mod) fn before<K: Ord>(key: &K, until: Option<&K>) -> bool {
+    match until {
+        Some(end) => *key < *end,
+        None      => true,
+    }
+}
+
 /// A tree map's entries, borrowed, in key order, up to `until` if there is one. `stack` holds
 /// the nodes still to visit whose left subtrees are done, the next on top.
 pub view TreeIter<K, V> {
@@ -367,18 +376,10 @@ impl<K: Ord, V> TreeIter<K, V> {
 impl<K: Ord, V> Iterator for TreeIter<K, V> {
     type Item = (&K, &V);
     fn next(&mut self) -> Option<(&K, &V)> {
-        let t = match self.stack.pop() {
-            Some(t) => t,
-            None    => return None,
-        };
-        if let Some(until) = self.until {
-            match self.map.nodes[t].key.cmp(until) {
-                Ordering::Less => {}
-                _              => {
-                    self.stack.clear();
-                    return None;
-                }
-            }
+        let t = self.stack.pop()?;
+        if !before(&self.map.nodes[t].key, self.until) {
+            self.stack.clear();
+            return None;
         }
         let right = self.map.nodes[t].right;
         self.descend(right);

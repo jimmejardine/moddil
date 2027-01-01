@@ -53,16 +53,7 @@ impl Debug for () {
 
 impl<T: Debug> Debug for [T] {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('[');
-        let mut first = true;
-        for x in self {
-            if !first {
-                out.write_str(", ");
-            }
-            first = false;
-            Debug::fmt(x, out);
-        }
-        out.write_char(']');
+        debug_list(self.iter(), out);
     }
 }
 
@@ -123,6 +114,21 @@ fn debug_map<K: Debug, V: Debug, I: Iterator<Item = (&K, &V)>>(entries: I, out: 
         Debug::fmt(v, out);
     }
     out.write_char('}');
+}
+
+// `[x, …]` for a list's `values`, in their order: what a list's `Debug` writes
+// (`expr.fmt.debug.3`).
+fn debug_list<T: Debug, I: Iterator<Item = &T>>(values: I, out: &mut dyn TextWrite) with fail(I::Fails) {
+    out.write_char('[');
+    let mut first = true;
+    for x in values {
+        if !first {
+            out.write_str(", ");
+        }
+        first = false;
+        Debug::fmt(x, out);
+    }
+    out.write_char(']');
 }
 
 // `{x, …}` for a set's `values`, in their order: what a set's `Debug` writes
