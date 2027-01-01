@@ -913,8 +913,9 @@ more in 110,000. The largest:
 - A mod's permissions are seven `bool`s of `moddil_project::Mod` (`stub`, `unsafe_ok`, `os_ok`,
   `ffi_ok`, `runtime_ok`, `alloc_checked`, …), each read by name where it is asked: one set
   of capabilities, which a diagnostic can list.
-- The primitive types are looked up by name in `crates/sema` `resolve.rs` and again in
-  `collect/mod.rs` (17 lines): one table of their names.
+- The primitive types' names (`"int"`, `"bool"`, `"char"`, …) are matched in four places of
+  `crates/sema` (`resolve.rs`, `collect/mod.rs`, `items.rs`, `lower/paths.rs`): one table of
+  them.
 - A walk over a type's shape (its fields, then its variants) is written twice in each of
   `crates/mir`'s `elaborate.rs` (18 lines), `glue.rs` (17) and `instance.rs` (13), and once
   more between `elaborate.rs` and `validate/drops.rs`: one walk that is given what to do at a
@@ -1065,6 +1066,24 @@ of January 2027.
   refuse the rest), yet `stdin.rs` and others keep a third branch, `not(any(windows, unix))`,
   that no build reaches: it is removed, or the crate is made to build for `wasm32-wasip1` and a
   check builds it (M).
+
+**P175. One word for several things, and several for one** (`crates/moddil`,
+`crates/conformance`, `crates/syntax`, `tools/ci.py`; each S or M). Found by the codebase
+review of January 2027.
+- How a program is run has a type in each place that asks: `moddil_syntax::Runner` (two flags),
+  the CLI's own `Runner` (`run.rs`: native with its options, the interpreter, WASM) and `Backend`
+  (`build.rs`: LLVM or Cranelift), `moddil_native::Threads`, the conformance suite's six
+  `Implementation`s known by their names as text (`"native, one thread"`, which `skips.toml`
+  repeats), and the CLI's tests' own words (`native`, `interp`, `parallel`, `built`). One type of
+  the ways to run, with each way's name, that all of them use.
+- Seven types are named `Target`: the platform (`moddil_syntax::target::Target`), and six
+  private ones that mean something else (`crates/layout` `c_abi.rs`, `crates/mir`
+  `build/errors.rs` and `ownership.rs`, `crates/native` `dwarf.rs`, `crates/os` `aio.rs`,
+  `crates/sema` `collect/attrs.rs`). Each of the six takes the name of what it is.
+- Comments are not held to the width the code is: 63 comment lines of Rust and 21 of Moddil
+  are over 100 columns (`rustfmt` and `moddil fmt` leave a comment as written), and the specs
+  have some thirty such lines each in `packages-and-supply-chain.md`, `ui.md`, `types.md` and
+  `correctness.md`. `ci.py fmt` checks the width, of the comments and of the specs' prose.
 
 ## Showcases
 
