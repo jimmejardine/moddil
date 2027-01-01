@@ -226,7 +226,7 @@ Models write well only in languages they have seen. Moddil's plan is in
 
 ## Flagship software
 
-- The **Hashiverse client** (P42 and P48, [`roadmap.md`: Roadmap](roadmap.md#roadmap)) is the
+- The **Hashiverse client** (P42 and P48, [`roadmap.md`: Showcases](roadmap.md#showcases)) is the
   first real application, and it is used by a real network.
 - The [reference examples](examples/README.md) are published as complete, idiomatic programs.
 - **Flagship showcases** are built to market Moddil:

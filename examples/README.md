@@ -5,8 +5,8 @@ against ([`specs/examples/README.md`](../specs/examples/README.md)).
 
 **Status:** six are built, and CI runs each on every change: the Mandelbulb, the FM synthesizer, the
 three interop examples (zlib, cabi, python), and the distributed orders. The others are empty until
-their items in the roadmap ([`specs/roadmap.md`: On the
-horizon](../specs/roadmap.md#on-the-horizon)). Their design documents are in
+their items in the roadmap ([`specs/roadmap.md`:
+Showcases](../specs/roadmap.md#showcases)). Their design documents are in
 [`specs/examples/`](../specs/examples/README.md).
 
 ## Built

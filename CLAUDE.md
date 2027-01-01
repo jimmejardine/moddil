@@ -42,7 +42,9 @@
 ## The roadmap
 
 `specs/roadmap.md` is one numbered list of the work on the horizon (the numbers are names, not
-an order). It is not a history: git keeps that.
+an order), in two sections: "Roadmap" for the language, its compiler, runtime, tools and mods,
+and "Showcases" for the applications built with it. It is not a history: git keeps that. An
+item says only what is left to do, not what was built.
 - When you build something the roadmap lists, remove it from the roadmap: a whole item (`P4`,
   `P42`, …) once it is done, or the parts of one you finished.
 - When something you build leaves a part for later, add it to the section "Roadmap": to the

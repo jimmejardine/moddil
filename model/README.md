@@ -4,7 +4,7 @@ The **mechanised model of Moddil's core in Lean**: the source of truth for the c
 ([`specs/definition.md`: Two artefacts, one meaning](../specs/definition.md#two-artefacts-one-meaning)).
 
 **Status:** starts after slice S5, once ownership, traits, errors and effects have settled
-([roadmap](../specs/roadmap.md#milestones)).
+([roadmap](../specs/roadmap.md#roadmap)).
 
 ## Covers
 
