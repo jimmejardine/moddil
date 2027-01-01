@@ -2754,7 +2754,7 @@ fn a_program_kept_whole_tests_as_it_did() {
             .arg(&app)
             .env("MODDIL_CACHE", root.join("cache"));
         if off {
-            cmd.env("MODDIL_CHECKED_CACHE", "off");
+            cmd.env("MODDIL_CACHE_CHECKED", "off");
         }
         let out = cmd.output().expect("moddil runs");
         let stderr = String::from_utf8_lossy(&out.stderr).to_string();
@@ -2820,7 +2820,7 @@ fn a_second_build_links_the_code_the_first_generated() {
             .arg(&exe)
             .env("MODDIL_CACHE", dir.join("cache"));
         if off {
-            cmd.env("MODDIL_CHECKED_CACHE", "off");
+            cmd.env("MODDIL_CACHE_CHECKED", "off");
         }
         let out = cmd.output().expect("moddil runs");
         let stderr = String::from_utf8_lossy(&out.stderr).to_string();
@@ -2861,7 +2861,7 @@ fn a_second_run_loads_the_code_the_first_generated() {
             .arg(&dir)
             .env("MODDIL_CACHE", dir.join("cache"));
         if off {
-            cmd.env("MODDIL_CHECKED_CACHE", "off");
+            cmd.env("MODDIL_CACHE_CHECKED", "off");
         }
         let out = cmd.output().expect("moddil runs");
         let stderr = String::from_utf8_lossy(&out.stderr).to_string();
@@ -2937,7 +2937,7 @@ fn a_mod_checked_before_is_not_checked_again() {
             .arg(app)
             .env("MODDIL_CACHE", &cache);
         if off {
-            cmd.env("MODDIL_CHECKED_CACHE", "off");
+            cmd.env("MODDIL_CACHE_CHECKED", "off");
         }
         let out = cmd.output().expect("moddil runs");
         let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
@@ -3042,12 +3042,12 @@ fn a_mod_checked_before_is_not_checked_again() {
     }
 }
 
-/// `moddil check` asks a daemon that runs, and shows what it would have shown by itself: of a
-/// program the daemon knows, of one whose file changed since, and of one with an error. The
-/// daemon runs from `cache start` until `cache stop`, or until it was idle too long.
+/// `moddil check` asks a cache process that runs, and shows what it would have shown by itself: of a
+/// program the cache process knows, of one whose file changed since, and of one with an error. The
+/// cache process runs from `cache start` until `cache stop`, or until it was idle too long.
 #[test]
 fn a_daemon_checks_as_the_command_does() {
-    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-daemon"));
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-cache-process"));
     let (app, lib) = (root.join("app"), root.join("lib"));
     for d in [&app, &lib] {
         std::fs::create_dir_all(d.join("src")).expect("a directory");
@@ -3066,34 +3066,37 @@ fn a_daemon_checks_as_the_command_does() {
     );
     let good = "pub fn one(b: bool) -> int {\n    match b {\n        _ => 1,\n        true => 2,\n    }\n}\n";
     write(lib.join("src/lib.moddil"), good);
-    // A cache of its own, so a daemon of its own; one that a failure here leaves behind
+    // A cache of its own, so a cache process of its own; one that a failure here leaves behind
     // ends by itself.
-    let moddil = |args: &[&str], idle: &str, daemon: bool| {
+    let moddil = |args: &[&str], idle: &str, cache_process: bool| {
         let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
             .args(args)
             .current_dir(&root)
             .env("MODDIL_CACHE", root.join("cache"))
-            .env("MODDIL_DAEMON_IDLE", idle)
-            .env("MODDIL_DAEMON", if daemon { "on" } else { "off" })
+            .env("MODDIL_CACHE_DAEMON_IDLE", idle)
+            .env(
+                "MODDIL_CACHE_DAEMON",
+                if cache_process { "on" } else { "off" },
+            )
             .output()
             .expect("moddil runs");
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    // A check's diagnostics, and whether `--timings` says the daemon made it, knowing the
+    // A check's diagnostics, and whether `--timings` says the cache process made it, knowing the
     // program or not.
-    let check = |daemon: bool| {
-        let (code, _, stderr) = moddil(&["--timings", "check", "app"], "60", daemon);
+    let check = |cache_process: bool| {
+        let (code, _, stderr) = moddil(&["--timings", "check", "app"], "60", cache_process);
         let (timings, shown): (Vec<&str>, Vec<&str>) =
             stderr.lines().partition(|l| l.starts_with("timings: "));
         let by = timings
             .iter()
-            .find_map(|l| l.strip_prefix("timings: by the daemon, which "))
+            .find_map(|l| l.strip_prefix("timings: by the cache process, which "))
             .map(str::to_string);
         (code, shown.join("\n"), by)
     };
     let (_, said, _) = moddil(&["cache", "status"], "60", true);
-    assert_eq!(said.trim(), "moddil: no daemon runs");
+    assert_eq!(said.trim(), "moddil: no cache process runs");
     let (code, alone, by) = check(true);
     assert!(
         code == Some(0) && alone.contains("W0201") && by.is_none(),
@@ -3102,7 +3105,7 @@ fn a_daemon_checks_as_the_command_does() {
 
     let (code, said, stderr) = moddil(&["cache", "start"], "60", true);
     assert!(
-        code == Some(0) && said.contains("the daemon runs"),
+        code == Some(0) && said.contains("the cache process runs"),
         "{said}{stderr}"
     );
     let (code, first, by) = check(true);
@@ -3131,16 +3134,16 @@ fn a_daemon_checks_as_the_command_does() {
     assert!(said.contains("keeping 1 program"), "{said}");
 
     let (_, said, _) = moddil(&["cache", "stop"], "60", true);
-    assert_eq!(said.trim(), "moddil: the daemon is stopped");
+    assert_eq!(said.trim(), "moddil: the cache process is stopped");
     let (_, said, _) = moddil(&["cache", "status"], "60", true);
-    assert_eq!(said.trim(), "moddil: no daemon runs");
+    assert_eq!(said.trim(), "moddil: no cache process runs");
 
     // One nothing asks anything of ends.
     let (code, _, stderr) = moddil(&["cache", "start"], "1", true);
     assert_eq!(code, Some(0), "{stderr}");
     let ended = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
-        moddil(&["cache", "status"], "1", false).1.trim() == "moddil: no daemon runs"
+        moddil(&["cache", "status"], "1", false).1.trim() == "moddil: no cache process runs"
     });
-    assert!(ended, "the daemon still runs");
+    assert!(ended, "the cache process still runs");
 }

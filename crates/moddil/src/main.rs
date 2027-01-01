@@ -3,8 +3,8 @@
 
 mod build;
 mod cache;
+mod cache_process;
 mod contracts;
-mod daemon;
 mod doc;
 mod explain;
 mod link;
@@ -214,13 +214,13 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// What is kept between commands. `start` starts the compiler's daemon, a process that
+    /// What is kept between commands. `start` starts the compiler's cache process, a process that
     /// keeps the programs it checked, which `moddil check` asks while it runs; `stop` ends
     /// it, and it ends by itself after 30 minutes without a command. None runs unless
     /// started here.
     Cache {
         #[command(subcommand)]
-        what: daemon::What,
+        what: cache_process::What,
     },
     /// Runs the language server on standard input and output (LSP): diagnostics, hover, go to
     /// definition, inlay hints and completion, for an editor.
@@ -356,8 +356,8 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Lock { dir } => lock::run(&program::load(&dir)?, &dir, false),
         Command::Audit { dir } => lock::run(&program::load(&dir)?, &dir, true),
         Command::Fetch { dir } => build::fetch(&program::load(&dir)?),
-        Command::Cache { what } => daemon::command(&what),
-        Command::Check { file } => match daemon::check(&file) {
+        Command::Cache { what } => cache_process::command(&what),
+        Command::Check { file } => match cache_process::check(&file) {
             Some(done) => done,
             None => Checked::new(&file).map(|_| ExitCode::SUCCESS),
         },

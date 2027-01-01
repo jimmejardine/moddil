@@ -687,7 +687,7 @@ checked again; a program checked before as it is now is not collected again (its
 effects and diagnostics are kept whole: `moddil_sema::Kept`); a program is collected on top
 of the mods its own depends on (`Program::under`, `collect::layer`), which are collected and
 settled once and kept, so a change to the mod being built reads that mod's files alone; and
-`moddil check` asks a daemon that was started. With a release compiler on a program of the
+`moddil check` asks a cache process that was started. With a release compiler on a program of the
 umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program unchanged
 0.06 s, one after a change to its own mod 0.75 s (1.5 s before the layer). Left:
 - What a check of the program whole finds in generic code, for a program that changed:
@@ -705,14 +705,14 @@ umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program un
   change to a mod that others of the project depend on collects all of them. A layer a
   mod, in the order they depend on each other.
 - A body checked in the program beneath is checked again in the one on top when it is
-  reached (`infer`, `body`, `mir` are queries of an owner in its program): the daemon and
+  reached (`infer`, `body`, `mir` are queries of an owner in its program): the cache process and
   the language server check them once if an owner of a mod beneath is the one beneath's.
 - A program kept whole holds its prelude's items too (1 MiB a program on the umbrella): the
   items after the base's alone, once the collector says which of the base's it changed.
-- The daemon for the other commands: `run`, `build` and `test` run or write from the database
-  in their own process, and ask the daemon nothing. A daemon that is the `moddil` in a build
+- The cache process for the other commands: `run`, `build` and `test` run or write from the database
+  in their own process, and ask the cache process nothing. A cache process that is the `moddil` in a build
   directory keeps that file from being written again on Windows until it is stopped, and
-  nothing lists the daemons of other compilers or cache directories that run.
+  nothing lists the cache processes of other compilers or cache directories that run.
 - The cache for the conformance suite, which checks in its own process and reads no entry.
 - `--timings`, further: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).

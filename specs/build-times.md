@@ -10,7 +10,7 @@ what it forbids; Rust and C++ are slow largely because of what they allow.
 | **Language rules for speed** | No cycles between mods, explicit interfaces at mod boundaries, generics checked once, pure comptime, local inference, canonical-AST cache keys ([Language rules that decide build speed](#language-rules-that-decide-build-speed)). |
 | **Debug generics** | Witness tables for your own generics, with the same semantics as release; generics from optimised dependencies are specialised and cached even in debug builds. |
 | **Live update** | Debug programs are updated while running; additive layout changes migrate automatically; production hot upgrades are a non-goal ([Live update (debug builds)](#live-update-debug-builds)). |
-| **Four cache layers** | A warm daemon, a local content-addressed store, a team cache and trusted shared artefacts; a hit can never be stale ([Cached builds](#cached-builds)). |
+| **Four cache layers** | A warm cache process, a local content-addressed store, a team cache and trusted shared artefacts; a hit can never be stale ([Cached builds](#cached-builds)). |
 | **Prebuilt dependencies, verified** | Only from sources you configure, signed, with a sample of hits rebuilt and compared ([Prebuilt dependencies](#prebuilt-dependencies)). |
 | **Optimised dependencies in dev** | The default dev profile optimises dependencies and builds your workspace fast ([Profiles](#profiles)). |
 | **Budgets** | < 100 ms keystroke to diagnostics; < 1 s from a body edit to a runnable test; regressions are bugs ([Budgets](#budgets)). |
@@ -138,7 +138,7 @@ deploys with compiler-checked compatibility between versions
 
 | Layer | What it holds | Prior art |
 |---|---|---|
-| 1. Compiler daemon | The warm query graph, shared by builds, the language server, tests and live update | rust-analyzer, Bazel server, Gradle daemon |
+| 1. Compiler cache process | The warm query graph, shared by builds, the language server, tests and live update | rust-analyzer, Bazel server, Gradle daemon |
 | 2. Local content-addressed store | Results on disk; survives restarts; shared across branches and worktrees, so switching branches does not rebuild; garbage-collected by size and age | ccache, sccache, Nix store |
 | 3. Team / CI remote cache | Results uploaded by CI, downloaded by developers | Bazel remote cache, Turborepo, Nx |
 | 4. Trusted shared artefacts | Signed, prebuilt dependency artefacts per mod version, target and profile, only from sources the user configures (there is no central registry, [`packages-and-supply-chain.md`: The source is the release](packages-and-supply-chain.md#the-source-is-the-release)); off by default ([Prebuilt dependencies](#prebuilt-dependencies)) | Nix binary cache |
@@ -152,7 +152,7 @@ deploys with compiler-checked compatibility between versions
   build scripts and no environment access. Bazel achieves this only when every rule is written
   carefully; in Moddil it is not optional.
 
-**Where the local layers are, and when the daemon runs**
+**Where the local layers are, and when the cache process runs**
 - The checked mods are rows of one SQLite database a compiler, not a file each: commands
   that run at once read and write it together, and a compiler that is gone takes one file
   with it.
@@ -176,7 +176,7 @@ deploys with compiler-checked compatibility between versions
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.
-- The daemon runs only when asked for (`moddil cache start`): no command starts a process
+- The cache process runs only when asked for (`moddil cache start`): no command starts a process
   that outlives it. It ends after 30 minutes without a command, when it is stopped, or when
   the compiler it was started from is replaced.
 - A command reaches it over a named pipe on Windows and a Unix socket elsewhere, named for the
@@ -229,7 +229,7 @@ PGO from recorded runs and the debug-build speed target are in [`performance.md`
 Tracked in CI as benchmarks. A regression is a bug.
 
 A program on the umbrella mod `moddil` (27 mods, about 64k lines) is checked in 12 s or more
-the first time, in about 1.5 s when its mods are in the local store, and in 0.1 s by a daemon
+the first time, in about 1.5 s when its mods are in the local store, and in 0.1 s by a cache process
 that knows it (a debug build of the compiler, late 2026).
 
 | Operation | Target |

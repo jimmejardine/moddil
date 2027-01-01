@@ -28,9 +28,9 @@
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for [`KEPT_FOR`] is removed,
 //! and so is the database of a compiler that no command ran for as long.
-//! `MODDIL_CHECKED_CACHE=off` reads and writes none.
+//! `MODDIL_CACHE_CHECKED=off` reads and writes none.
 //!
-//! [`diagnostics`] is a project's check through it: what `moddil`'s commands, its daemon and
+//! [`diagnostics`] is a project's check through it: what `moddil`'s commands, its cache process and
 //! the language server show.
 
 use std::fmt::Write as _;
@@ -54,7 +54,7 @@ const PROGRAMS: u32 = 4;
 
 /// Where the databases are, or `None` with the cache off.
 fn dir() -> Option<PathBuf> {
-    if std::env::var_os("MODDIL_CHECKED_CACHE").is_some_and(|v| v == "off") {
+    if std::env::var_os("MODDIL_CACHE_CHECKED").is_some_and(|v| v == "off") {
         return None;
     }
     Some(moddil_project::cache_dir().join("checked"))
@@ -743,7 +743,7 @@ fn made_key(db: &Database, program: Program, how: &str) -> (String, String) {
     (hex(key), hex(named))
 }
 
-/// Whether what a compiler made is kept: unless `MODDIL_CHECKED_CACHE` is `off`.
+/// Whether what a compiler made is kept: unless `MODDIL_CACHE_CHECKED` is `off`.
 pub fn keeps() -> bool {
     dir().is_some()
 }

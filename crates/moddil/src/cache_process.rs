@@ -1,17 +1,17 @@
-//! The compiler's daemon (layer 1 of `specs/build-times.md`: Cached builds): a process that
+//! The compiler's cache process (layer 1 of `specs/build-times.md`: Cached builds): a process that
 //! keeps the programs it checked, so `moddil check` of one of them again finds what did not
 //! change already known.
 //!
 //! It runs only when asked for: `moddil cache start` starts one, `moddil cache stop` ends
 //! it, and it ends by itself after [`IDLE`] without a command, or when the `moddil` it was
 //! started from is another file than it was. `moddil check` asks a running one, and checks
-//! by itself where none runs (or with `MODDIL_DAEMON=off`). It learns of an edit by reading
+//! by itself where none runs (or with `MODDIL_CACHE_DAEMON=off`). It learns of an edit by reading
 //! the program's files again for each command: the files that differ get their new text in
 //! the database it kept, and the queries that depend on them run again.
 //!
 //! A command reaches it over a named pipe (Windows) or a Unix socket (in the user's runtime
 //! directory, or the temporary one), named for the user, this compiler and the cache
-//! directory: another `moddil` has another daemon.
+//! directory: another `moddil` has another cache process.
 //! A request is one line of JSON and so is its answer.
 
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
@@ -28,19 +28,19 @@ use sha2::{Digest, Sha256};
 
 use crate::{cache, program, report};
 
-/// How long a daemon no command asks anything of keeps running.
+/// How long a cache process no command asks anything of keeps running.
 const IDLE: Duration = Duration::from_secs(30 * 60);
-/// How many programs a daemon keeps: the ones asked for last.
+/// How many programs a cache process keeps: the ones asked for last.
 const KEPT: usize = 4;
 
-/// `moddil cache`'s commands: the daemon's.
+/// `moddil cache`'s commands: the cache process's.
 #[derive(Subcommand)]
 pub(crate) enum What {
-    /// Starts the daemon, if none runs: `moddil check` asks it from then on.
+    /// Starts the cache process, if none runs: `moddil check` asks it from then on.
     Start,
-    /// Ends the daemon.
+    /// Ends the cache process.
     Stop,
-    /// Says whether a daemon runs, and how many programs it keeps.
+    /// Says whether a cache process runs, and how many programs it keeps.
     Status,
     /// Shows what the per-user cache holds: its directory, and for each part (the checked
     /// mods, the fetched sources, the built C code) how many entries, how large and how old.
@@ -57,21 +57,21 @@ pub(crate) enum What {
         #[arg(long, value_name = "DAYS")]
         older_than: Option<u64>,
     },
-    /// The daemon itself, as `start` runs it.
+    /// The cache process itself, as `start` runs it.
     #[command(hide = true)]
     Run,
 }
 
-/// What a command and the daemon talk over.
+/// What a command and the cache process talk over.
 trait Stream: Read + Write {}
 impl<T: Read + Write> Stream for T {}
 
-/// What names this user's daemon of this compiler, over this cache.
+/// What names this user's cache process of this compiler, over this cache.
 fn id() -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();
-    // And for the cache it reads and fills: a command with another asks another daemon.
+    // And for the cache it reads and fills: a command with another asks another cache process.
     let cache = moddil_project::cache_dir();
     let hash = Sha256::digest(format!(
         "{user}\n{}\n{}",
@@ -101,10 +101,10 @@ mod os {
     use super::Stream;
 
     fn address() -> String {
-        format!(r"\\.\pipe\moddil-{}", super::id())
+        format!(r"\\.\pipe\moddil-cache-{}", super::id())
     }
 
-    /// A connection to the daemon, if one runs.
+    /// A connection to the cache process, if one runs.
     pub(super) fn connect() -> Option<Box<dyn Stream>> {
         // The pipe is busy between two commands, for a moment.
         const BUSY: i32 = 231;
@@ -128,7 +128,7 @@ mod os {
     ///
     /// # Errors
     ///
-    /// That the pipe could not be made: another daemon has it.
+    /// That the pipe could not be made: another cache process has it.
     pub(super) fn serve(mut each: impl FnMut(&mut dyn Stream)) -> std::io::Result<()> {
         let name: Vec<u16> = address().encode_utf16().chain([0]).collect();
         let mut first = FILE_FLAG_FIRST_PIPE_INSTANCE;
@@ -170,7 +170,7 @@ mod os {
         }
     }
 
-    /// Nothing is left behind by a daemon that ends.
+    /// Nothing is left behind by a cache process that ends.
     pub(super) fn leave() {}
 
     /// Has `command` run apart from the console that started it.
@@ -179,8 +179,8 @@ mod os {
         const DETACHED_PROCESS: u32 = 0x8;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-        // What this command reads and writes is not the daemon's to keep open: whoever
-        // waits for this command's output to end would wait for the daemon's.
+        // What this command reads and writes is not the cache process's to keep open: whoever
+        // waits for this command's output to end would wait for the cache process's.
         for stream in [
             std::io::stdin().as_raw_handle(),
             std::io::stdout().as_raw_handle(),
@@ -205,10 +205,10 @@ mod os {
         let dir = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|d| !d.is_empty())
             .map_or_else(std::env::temp_dir, PathBuf::from);
-        dir.join(format!("moddil-{}.sock", super::id()))
+        dir.join(format!("moddil-cache-{}.sock", super::id()))
     }
 
-    /// A connection to the daemon, if one runs.
+    /// A connection to the cache process, if one runs.
     pub(super) fn connect() -> Option<Box<dyn Stream>> {
         Some(Box::new(UnixStream::connect(address()).ok()?))
     }
@@ -217,14 +217,14 @@ mod os {
     ///
     /// # Errors
     ///
-    /// That the socket could not be made, or that another daemon has it.
+    /// That the socket could not be made, or that another cache process has it.
     pub(super) fn serve(mut each: impl FnMut(&mut dyn Stream)) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let address = address();
         if UnixStream::connect(&address).is_ok() {
-            return Err(std::io::Error::other("a daemon runs already"));
+            return Err(std::io::Error::other("a cache process runs already"));
         }
-        // A socket nothing answers at is one a daemon that was killed left.
+        // A socket nothing answers at is one a cache process that was killed left.
         let _ = std::fs::remove_file(&address);
         if let Some(dir) = address.parent() {
             std::fs::create_dir_all(dir)?;
@@ -239,7 +239,7 @@ mod os {
         Ok(())
     }
 
-    /// Removes the socket of a daemon that ends.
+    /// Removes the socket of a cache process that ends.
     pub(super) fn leave() {
         let _ = std::fs::remove_file(address());
     }
@@ -251,7 +251,7 @@ mod os {
     }
 }
 
-/// The daemon's answer to `request`, or `None` if none runs (or answers).
+/// The cache process's answer to `request`, or `None` if none runs (or answers).
 fn ask(request: &Value) -> Option<Value> {
     let mut stream = os::connect()?;
     stream.write_all(format!("{request}\n").as_bytes()).ok()?;
@@ -261,14 +261,14 @@ fn ask(request: &Value) -> Option<Value> {
     serde_json::from_str(&line).ok()
 }
 
-/// `moddil check file`, by the daemon: `None` if none runs, or if it leaves the check to
+/// `moddil check file`, by the cache process: `None` if none runs, or if it leaves the check to
 /// the command (a program it cannot read, which the command reports).
 ///
 /// # Errors
 ///
 /// How many diagnostics the program has, each shown, if any is an error.
 pub(crate) fn check(file: &Path) -> Option<Result<ExitCode, String>> {
-    if std::env::var_os("MODDIL_DAEMON").is_some_and(|v| v == "off") {
+    if std::env::var_os("MODDIL_CACHE_DAEMON").is_some_and(|v| v == "off") {
         return None;
     }
     let dir = std::env::current_dir().ok()?;
@@ -293,12 +293,12 @@ pub(crate) fn check(file: &Path) -> Option<Result<ExitCode, String>> {
 ///
 /// # Errors
 ///
-/// That the daemon did not start, or that another has its place.
+/// That the cache process did not start, or that another has its place.
 pub(crate) fn command(what: &What) -> Result<ExitCode, String> {
     let status = || ask(&json!({"do": "status"}));
     let says = |s: &Value| {
         format!(
-            "the daemon runs (process {}), keeping {} program(s)",
+            "the cache process runs (process {}), keeping {} program(s)",
             s["process"], s["programs"]
         )
     };
@@ -306,36 +306,36 @@ pub(crate) fn command(what: &What) -> Result<ExitCode, String> {
         What::Show => cache::show(),
         What::Clean { parts, older_than } => cache::clean(parts, *older_than),
         What::Run => {
-            serve().map_err(|e| format!("the daemon: {e}"))?;
+            serve().map_err(|e| format!("the cache process: {e}"))?;
         }
         What::Status => match status() {
             Some(s) => println!("moddil: {}", says(&s)),
-            None => println!("moddil: no daemon runs"),
+            None => println!("moddil: no cache process runs"),
         },
         What::Stop => match ask(&json!({"do": "stop"})) {
-            Some(_) => println!("moddil: the daemon is stopped"),
-            None => println!("moddil: no daemon runs"),
+            Some(_) => println!("moddil: the cache process is stopped"),
+            None => println!("moddil: no cache process runs"),
         },
         What::Start => {
             if let Some(s) = status() {
                 println!("moddil: {}", says(&s));
                 return Ok(ExitCode::SUCCESS);
             }
-            let exe = std::env::current_exe().map_err(|e| format!("the daemon: {e}"))?;
+            let exe = std::env::current_exe().map_err(|e| format!("the cache process: {e}"))?;
             let mut run = std::process::Command::new(exe);
             run.args(["cache", "run"])
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             os::detach(&mut run);
-            run.spawn().map_err(|e| format!("the daemon: {e}"))?;
+            run.spawn().map_err(|e| format!("the cache process: {e}"))?;
             let started = Instant::now();
             let s = loop {
                 if let Some(s) = status() {
                     break s;
                 }
                 if started.elapsed() > Duration::from_secs(10) {
-                    return Err("the daemon did not start".to_string());
+                    return Err("the cache process did not start".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(20));
             };
@@ -350,15 +350,15 @@ pub(crate) fn command(what: &What) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// [`IDLE`], or the seconds `MODDIL_DAEMON_IDLE` gives.
+/// [`IDLE`], or the seconds `MODDIL_CACHE_DAEMON_IDLE` gives.
 fn idle() -> Duration {
-    std::env::var("MODDIL_DAEMON_IDLE")
+    std::env::var("MODDIL_CACHE_DAEMON_IDLE")
         .ok()
         .and_then(|s| s.parse().ok())
         .map_or(IDLE, Duration::from_secs)
 }
 
-/// A program the daemon keeps.
+/// A program the cache process keeps.
 struct Warm {
     /// What was asked for: where, which file or directory, in which configuration.
     asked: (PathBuf, PathBuf, Option<String>),
@@ -380,7 +380,7 @@ fn shape(mut project: Project) -> (Project, Vec<String>) {
     (project, texts)
 }
 
-/// The daemon: answers each command until it is stopped or idle.
+/// The cache process: answers each command until it is stopped or idle.
 fn serve() -> std::io::Result<()> {
     static ASKED: AtomicU64 = AtomicU64::new(0);
     let began = Instant::now();
@@ -529,7 +529,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         }
         let _ = writeln!(
             shown,
-            "timings: by the daemon, which {} the program",
+            "timings: by the cache process, which {} the program",
             if known { "knew" } else { "did not know" }
         );
     }

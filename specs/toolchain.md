@@ -9,9 +9,9 @@ Docs and tests are detailed in [`docs.md`](docs.md); the agent-facing API in
 **One binary (`moddil`), one manifest, one front end.**
 
 Every tool (build, test, formatter, linter, docs, language server, debugger, profiler, agent API) is
-a client of the same query engine running in the compiler daemon
+a client of the same query engine running in the compiler cache process
 ([`build-times.md`: Cached builds](build-times.md#cached-builds)). Tools therefore never disagree about what the code means,
-and all of them are fast because the daemon is warm.
+and all of them are fast because the cache process is warm.
 
 **Lessons:**
 - *Fragmentation:* JavaScript (webpack, vite, esbuild; eslint, prettier; jest, vitest) and Python
@@ -91,7 +91,7 @@ or `no checks left`.
   undeclared effects and capabilities, unit mismatches, data races.
 - **Custom lints are mods:** pure, sandboxed comptime functions over the semantic model
   ([`comptime.md`](comptime.md)). They give Clippy-style power without plugin trust problems, and run
-  in the same daemon.
+  in the same cache process.
 - **Limits:** lint mods follow comptime's fuel, memory and caching rules, and
   `moddil build --timings` attributes their cost per lint. A lint runs only if the consuming project
   enables it, never just because a dependency ships it. Being pure, they need no security review.
@@ -103,7 +103,7 @@ or `no checks left`.
 
 ## Editor support
 
-- The daemon speaks **LSP**, so any LSP editor works.
+- The cache process speaks **LSP**, so any LSP editor works.
 - Moddil-specific features:
   - hovers showing effects, error sets, units, capabilities and contracts;
   - inlay hints at suspension points ([`closures.md`: Seeing suspension points](closures.md#seeing-suspension-points));
@@ -174,7 +174,7 @@ or `no checks left`.
 ## Budgets
 
 Tool latencies follow [`build-times.md`: Budgets](build-times.md#budgets): keystroke to diagnostics under 100 ms;
-`fmt` and `lint` effectively instant on a warm daemon.
+`fmt` and `lint` effectively instant on a warm cache process.
 
 ### Playground: learning without a REPL
 

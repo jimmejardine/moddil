@@ -74,7 +74,7 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   object the next run of the program as it is loads in place of generating it (on x86-64
   Windows and Linux; `--timings` says which it was, and how long it took). A method a derive function's template
   makes for another mod's type is checked every time, and a mod with a warning in a method
-  made from a template has no entry. `MODDIL_CHECKED_CACHE=off` reads and writes none, and a program of one
+  made from a template has no entry. `MODDIL_CACHE_CHECKED=off` reads and writes none, and a program of one
   file has none. `--timings` (before the command) shows on standard error how long reading
   and checking took, how many mods the cache gave, and which were checked with why each was
   (a module of it changed, a mod it depends on did, this compiler never checked it).
@@ -83,12 +83,12 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   compilers), how large, how old the oldest. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
   parts named (all, by default), or of those the ones at least that old; nothing else in the
   directory is touched ([`src/cache.rs`](src/cache.rs)).
-- **The daemon** ([`src/daemon.rs`](src/daemon.rs)) keeps the programs it checked, in the
+- **The cache process** ([`src/cache_process.rs`](src/cache_process.rs)) keeps the programs it checked, in the
   database each was checked in: `moddil cache start` starts one, `moddil cache stop` ends
   it, `moddil cache status` says whether one runs, and it ends by itself after 30 minutes
   without a command, or when the `moddil` it was started from is written again. None runs
   unless started. `moddil check` asks one that runs (and checks by itself with
-  `MODDIL_DAEMON=off`, or a program the daemon cannot read): the daemon reads the program's
+  `MODDIL_CACHE_DAEMON=off`, or a program the cache process cannot read): the cache process reads the program's
   files again, gives those that differ their new text, and answers with what the command
   would have shown. A command reaches it over a named pipe (Windows) or a Unix socket, named
   for the user, the compiler and the cache directory. `run`, `build` and `test` check by

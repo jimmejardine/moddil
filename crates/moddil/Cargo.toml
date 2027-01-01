@@ -36,7 +36,7 @@ cc.workspace = true
 serde_json.workspace = true
 
 
-# The daemon's named pipe.
+# The cache process's named pipe.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 
