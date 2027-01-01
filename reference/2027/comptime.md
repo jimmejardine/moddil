@@ -154,7 +154,8 @@ is E1006.
 **comptime.type.2** In a template, `const W: type = e;` among a block's statements names a
 type: `W` is the type `e` is, from there to the end of the block, and is written wherever a
 type is, as the template's parameter is: a `let`'s type, a type argument (`Vec<W>`,
-`decode::<W>(d)`), a closure's parameter, the start of a path (`W::new()`, a function of an
+`decode::<W>(d)`), a closure's parameter, a struct's value (`W { name: e, … }`, of a struct with
+named fields, E1007 of another type), the start of a path (`W::new()`, a function of an
 impl of the type or of a trait it implements) and `W::Name`, the associated type so called of
 the one trait without type parameters that the type implements and that has one (E0413 if
 there is none, or more than one). `e` is a type as a value, one of (E1007):

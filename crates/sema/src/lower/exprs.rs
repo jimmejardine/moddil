@@ -437,7 +437,13 @@ impl Lowerer<'_> {
         });
         // A reflected variant names its own value, of any shape (`v { [f]: e, … }`).
         let variant_lit = self.variant_literal(node);
-        let resolved = if names_template || variant_lit.is_some() {
+        // A type a block named, `const W: type = …;`, names the struct it is (`W { … }`,
+        // `comptime.type.2`).
+        let named = match (self.template, node.child(K::PATH)) {
+            (Some(_), Some(p)) if !names_template => self.named_type(&p),
+            _ => None,
+        };
+        let resolved = if names_template || variant_lit.is_some() || named.is_some() {
             None
         } else {
             self.resolve(node)
@@ -488,6 +494,24 @@ impl Lowerer<'_> {
                         range,
                         "a template for a built-in type other than a tuple has no fields to \
                          write (`comptime.derive.for.1`)",
+                    );
+                    None
+                }
+            },
+            _ if named.is_some() => match named {
+                Some(Ty::Adt(adt, _, args))
+                    if !self.items.adts[adt as usize].is_enum
+                        && self.items.variant(adt, 0).shape == Shape::Named =>
+                {
+                    ty_args = args.to_vec();
+                    Some((adt, 0))
+                }
+                _ => {
+                    self.report(
+                        Code::E1007,
+                        range,
+                        "a type a block named is written with `{ … }` where it is a struct \
+                         with named fields",
                     );
                     None
                 }

@@ -1,0 +1,30 @@
+// covers: comptime.type.2
+
+#[derive_by(made)]
+trait Made {
+    fn made() -> int;
+}
+
+const fn made(t: type) -> Impl<Made> {
+    impl Made for t {
+        fn made() -> int {
+            inline for f in fields(t) {
+                const W: type = f.ty;
+                // An `int` and an enum are no struct with named fields.
+                let w = W { low: 1 };  //~ E1007
+            }
+            0
+        }
+    }
+}
+
+enum Level {
+    Low,
+    High,
+}
+
+#[derive(Made)]
+struct Held {
+    count: int,
+    level: Level,
+}

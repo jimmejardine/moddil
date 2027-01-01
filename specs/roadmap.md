@@ -298,11 +298,6 @@ that is not the host's. A cross build needs:
   on Windows, past its ceiling: the process's heap is as the benchmarks before it left it.
   Decided: each benchmark runs in a process of its own (S).
 
-**P125. Attributes a derive reads** (`crates/sema`, `mods/serde`; each M;
-[`comptime.md`: Static reflection](comptime.md#static-reflection); `comptime.derive.reads.1`,
-`comptime.type.2`)
-- A type as a value in a template: `W { … }` makes no value of a type a block named.
-
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
 first, with nothing of the compiler's: a state, its actions and what must hold in every state;

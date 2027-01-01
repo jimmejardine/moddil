@@ -1,0 +1,48 @@
+// covers: comptime.type.2
+
+/// A value made of the type each field's `via` key names, a struct written with its fields.
+#[derive_by(made)]
+trait Made {
+    fn made() -> int;
+}
+
+#[reads(shape(via: type on field))]
+const fn made(t: type) -> Impl<Made> {
+    impl Made for t {
+        fn made() -> int {
+            let mut sum = 0;
+            inline for f in fields(t) {
+                if const f.has_attr("via") {
+                    const W: type = f.attr("via");
+                    let w = W { low: 1, high: 2 };
+                    sum += w.low + w.high;
+                }
+            }
+            sum
+        }
+    }
+}
+
+struct Span {
+    low: int,
+    high: int,
+}
+
+struct Wide<T> {
+    low: T,
+    high: T,
+    scale: int = 10,
+}
+
+#[derive(Made)]
+struct Held {
+    #[shape(via = Span)]
+    a: int,
+    #[shape(via = Wide<int>)]
+    b: int,
+    c: int,
+}
+
+test "a block's type makes a value of a struct" {
+    Held::made()  // => 6
+}

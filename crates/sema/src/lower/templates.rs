@@ -1176,7 +1176,7 @@ impl Lowerer<'_> {
 
     /// The type `node`, an expression, names if it is the name a block gave one with `const W:
     /// type = …;` (`comptime.type.2`): the innermost so called.
-    fn named_type(&self, node: &SyntaxNode) -> Option<Ty> {
+    pub(super) fn named_type(&self, node: &SyntaxNode) -> Option<Ty> {
         let text = node.text().to_string();
         let name = text.trim();
         self.types
