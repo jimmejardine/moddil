@@ -10,7 +10,7 @@ that differs is a backend's.
 
 - It emits nothing of its own and depends on no code generator: `moddil-native` and `moddil-llvm`
   give it their instructions.
-- It does not declare functions, make vtables or calls into C, or lay a frame out: those are each
+- It does not declare functions in a module, make vtables or calls into C, or lay a frame out: those are each
   backend's, and it asks for them (`Emit`).
 - It does not use vector instructions: `Lanes` goes lane by lane where `Emit::on_vectors` declines.
 
@@ -20,6 +20,7 @@ that differs is a backend's.
 - `src/emit.rs`: `Emit`, what a backend knows of the program and does in its own way, and `Ctx`, the
   body being lowered.
 - `src/step.rs`: `Steps`, the statements and terminators, from which all the rest is called.
+- `src/declared.rs`: `Declared`, the functions a backend has declared and those still to compile.
 
 ## What must stay true
 

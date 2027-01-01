@@ -8,11 +8,13 @@ use std::sync::Arc;
 
 use cranelift_module::{DataId, FuncId, Linkage};
 use moddil_layout::Data;
+use moddil_lower::{is_closure, types_of};
 use moddil_mir::{Code, FnKind, Instance, Rebias};
 use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
 use super::data;
+use super::units;
 use crate::backend::Target;
 
 impl<'db, M: Target> Compiler<'db, M> {
@@ -65,19 +67,14 @@ impl<'db, M: Target> Compiler<'db, M> {
         &mut self,
         code: &Code,
     ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
-        if let Some(i) = self.instances.index_of(code) {
-            return Ok(self.fns[i].clone());
+        if let Some(f) = self.declared.own(code) {
+            return Ok(f.clone());
         }
-        let closure = closure_convention(code);
         // Its own body, which is kept for when it is compiled.
         let body = self.mono.code(code).ok_or("a program with errors")?;
-        let params: Vec<Ty> = body.locals[1..=body.arg_count]
-            .iter()
-            .map(|l| l.ty.clone())
-            .collect();
-        let ret = body.locals[0].ty.clone();
+        let (params, ret) = types_of(&body);
         let status = self.mono.returns_status(code);
-        let id = self.declare_code(code, &params, &ret, closure, status)?;
+        let id = self.declare_code(code, &params, &ret, status)?;
         if !self.mono.effects(code).unwinds {
             self.quiet.insert(id);
         }
@@ -106,16 +103,11 @@ impl<'db, M: Target> Compiler<'db, M> {
                 body.name
             )));
         }
-        if let Some(&f) = self.in_slots.get(code) {
-            return Ok(f);
+        if let Some((id, ..)) = self.declared.in_slot(code) {
+            return Ok(*id);
         }
-        let closure = closure_convention(code);
-        let params: Vec<Ty> = body.locals[1..=body.arg_count]
-            .iter()
-            .map(|l| l.ty.clone())
-            .collect();
-        let ret = body.locals[0].ty.clone();
-        let sig = self.signature(&params, &ret, closure, true)?;
+        let (params, ret) = types_of(&body);
+        let sig = self.signature(&params, &ret, is_closure(code), true)?;
         // In a part of the program's code, it is of the part its function is in, under
         // the name every part calls it by.
         let (name, linkage, mine) = match &self.part {
@@ -124,7 +116,7 @@ impl<'db, M: Target> Compiler<'db, M> {
                 (part.in_slot(self.items, code), part.linkage(code), mine)
             }
             None => (
-                self.instances.in_slot(self.items, code),
+                self.declared.name_in_slot(self.items, code),
                 Linkage::Local,
                 true,
             ),
@@ -134,10 +126,7 @@ impl<'db, M: Target> Compiler<'db, M> {
             .declare_function(&name, linkage, &sig)
             .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
         self.fallible.insert(id);
-        self.in_slots.insert(code.clone(), id);
-        if mine {
-            self.slot_queue.push((code.clone(), id, params, ret));
-        }
+        (self.declared).declare_in_slot(code, (id, params, ret), mine);
         Ok(id)
     }
 
@@ -173,16 +162,10 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// The function of `code`, a type's glue, `fn(*mut T)`: declared (and queued to be
     /// compiled) the first time it is needed.
     pub(in crate::lower) fn glue_fn(&mut self, code: &Code) -> Result<FuncId, CompileError> {
-        if let Some(i) = self.instances.index_of(code) {
-            return Ok(self.fns[i].0);
+        if let Some((id, ..)) = self.declared.own(code) {
+            return Ok(*id);
         }
-        self.declare_code(
-            code,
-            &[Ty::reference(true, Ty::Unit)],
-            &Ty::Unit,
-            false,
-            false,
-        )
+        self.declare_code(code, &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)
     }
 
     /// The rebias glue of `ty`, whose values can own an `Rc`, `fn(*mut T) -> i8`: declared (and
@@ -201,35 +184,28 @@ impl<'db, M: Target> Compiler<'db, M> {
         code: &Code,
         params: &[Ty],
         ret: &Ty,
-        closure: bool,
         status: bool,
     ) -> Result<FuncId, CompileError> {
-        let sig = self.signature(params, ret, closure, status)?;
+        let sig = self.signature(params, ret, is_closure(code), status)?;
         // Under its own name, which a profile, a debugger and a linker's map show: it is this
         // module's alone. In a part of the program's code it is the part's if the part has
         // it, and another's to define if not, under the name every part calls it by.
-        let (i, linkage, mine) = match &self.part {
-            Some(part) => {
-                let i = (self.instances).reach_as(self.items, code, part.names());
-                let mine = part.has(code);
-                (i, part.linkage(code), mine)
-            }
-            None => (
-                self.instances.reach(self.items, code).0,
-                Linkage::Local,
-                true,
-            ),
+        let names = self.part.as_ref().map(units::Part::names);
+        let name = self.declared.name(self.items, code, names);
+        let (linkage, mine) = match &self.part {
+            Some(part) => (part.linkage(code), part.has(code)),
+            None => (Linkage::Local, true),
         };
         let id = self
             .module
-            .declare_function(self.instances.symbol(i), linkage, &sig)
-            .map_err(|e| CompileError::internal(format!("{}: {e}", self.instances.symbol(i))))?;
+            .declare_function(&name, linkage, &sig)
+            .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
         if status {
             self.fallible.insert(id);
         }
-        self.fns.push((id, params.to_vec(), ret.clone()));
+        let i = self.declared.declare((id, params.to_vec(), ret.clone()));
         if mine {
-            self.queue.push(i);
+            self.declared.compile(i);
         }
         Ok(id)
     }
@@ -290,15 +266,5 @@ impl<'db, M: Target> Compiler<'db, M> {
             .lang(key)
             .ok_or_else(|| CompileError::unsupported(format!("the prelude's `{name}`")))?;
         Ok(Ty::Adt(a, name.into(), Arc::from([])))
-    }
-}
-
-/// Whether `code`'s function takes its first parameter as a closure's body takes its captures:
-/// by pointer, whatever its size. A closure's body, and what calls it by value.
-pub(super) fn closure_convention(code: &Code) -> bool {
-    match code {
-        Code::Item(inst) => matches!(inst.item, Item::Closure(..)),
-        Code::CallOnce(_) => true,
-        _ => false,
     }
 }

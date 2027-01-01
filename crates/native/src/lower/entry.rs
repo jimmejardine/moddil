@@ -46,7 +46,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(
-                &shim.symbol(self.items, &self.instances),
+                &shim.symbol(self.items, self.declared.names()),
                 Linkage::Export,
                 &sig,
             )
@@ -93,7 +93,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(
-                &shim.symbol(self.items, &self.instances),
+                &shim.symbol(self.items, self.declared.names()),
                 Linkage::Export,
                 &sig,
             )
@@ -118,7 +118,7 @@ impl<M: Target> Compiler<'_, M> {
         let sig = self.status_sig(&[ptr, types::I64, ptr, ptr]);
         // Named after its closure's body, which is declared first.
         let (body, params, ret) = self.declare_once(c)?;
-        let name = Shim::Task(key.clone()).symbol(self.items, &self.instances);
+        let name = Shim::Task(key.clone()).symbol(self.items, self.declared.names());
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
@@ -196,7 +196,7 @@ impl<M: Target> Compiler<'_, M> {
         let sig = self.status_sig(&[ptr]);
         // Named after the type's glue, which is declared first.
         let glue = self.glue(ty)?;
-        let name = Shim::Drop(ty.clone()).symbol(self.items, &self.instances);
+        let name = Shim::Drop(ty.clone()).symbol(self.items, self.declared.names());
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)

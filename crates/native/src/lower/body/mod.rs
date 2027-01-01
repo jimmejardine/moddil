@@ -19,7 +19,6 @@ use moddil_syntax::TextRange;
 
 use super::Compiler;
 use super::abi::{Pass, entry_block, pass_of, store_pass, zero};
-use super::declare::closure_convention;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
 use moddil_layout::Shape;
@@ -94,7 +93,7 @@ impl<M: Target> Compiler<'_, M> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
         let mut ctx = self.module.make_context();
         let status = self.returns_status(id);
-        ctx.func.signature = self.signature(params, ret, closure_convention(code), status)?;
+        ctx.func.signature = self.signature(params, ret, moddil_lower::is_closure(code), status)?;
         let mut fctx = FunctionBuilderContext::new();
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         // Where the function's name is, for its code that is of no one statement.

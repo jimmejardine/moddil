@@ -152,7 +152,7 @@ impl Compiler<'_> {
         }
         // Named after its closure's body, which is declared first.
         let body = self.declare_once(c)?;
-        let name = Shim::Task(key.clone()).symbol(self.items, &self.instances);
+        let name = Shim::Task(key.clone()).symbol(self.items, self.declared.names());
         let name = self.fresh(&name);
         let ir = &self.ir;
         let ty = ir.fn_type(ir.i8, &[ir.ptr, ir.i64, ir.ptr, ir.ptr]);
@@ -269,7 +269,7 @@ impl Compiler<'_> {
     /// `target`, storing its result's bytes at `out`, or its error at `err`.
     fn trampoline(&mut self, target: &Func, k: usize) -> Result<String, CompileError> {
         let shim = Shim::Entry(self.roots[k].clone(), k);
-        let name = shim.symbol(self.items, &self.instances);
+        let name = shim.symbol(self.items, self.declared.names());
         let f = self.c_fn(&name, self.status_fn(2), true);
         self.ir.at(self.ir.block(f));
         self.register_frames();
@@ -303,7 +303,7 @@ impl Compiler<'_> {
     /// of type `ret`, at `out`.
     fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<String, CompileError> {
         let shim = Shim::EntryDrop(ret.clone(), k);
-        let name = shim.symbol(self.items, &self.instances);
+        let name = shim.symbol(self.items, self.declared.names());
         let glue = match self.mono.shim(&shim) {
             Does::Drop(Some(_)) => Some(self.glue(ret)?),
             _ => None,
@@ -320,7 +320,7 @@ impl Compiler<'_> {
         }
         // Named after the type's glue, which is declared first.
         let glue = self.glue(ty)?;
-        let name = Shim::Drop(ty.clone()).symbol(self.items, &self.instances);
+        let name = Shim::Drop(ty.clone()).symbol(self.items, self.declared.names());
         let name = self.fresh(&name);
         let back = self.ir.current();
         let f = self.c_fn(&name, self.status_fn(1), false);

@@ -217,7 +217,7 @@ impl Compiler<'_> {
         });
         let made = if theirs {
             let cs = self.c_sig(&target.params, &target.ret, false)?;
-            let name = Shim::Callback(f).symbol(self.items, &self.instances);
+            let name = Shim::Callback(f).symbol(self.items, self.declared.names());
             let made = self.ir.function(&name, cs.ty);
             self.ir.set_hidden(made);
             self.c_attributes(made, &cs, false);
@@ -258,7 +258,7 @@ impl Compiler<'_> {
         };
         let on = self.c_target()?;
         let cs = self.c_sig(&target.params, &target.ret, false)?;
-        let name = shim.symbol(self.items, &self.instances);
+        let name = shim.symbol(self.items, self.declared.names());
         let back = self.ir.current();
         let f = self.c_fn(&name, cs.ty, shim.exported());
         self.c_attributes(f, &cs, false);

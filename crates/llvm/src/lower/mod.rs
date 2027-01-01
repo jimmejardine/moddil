@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
-use moddil_lower::Threads;
+use moddil_lower::{Declared, Form, Threads, is_closure, types_of};
 use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Site, Slot};
 use moddil_rt::{Abi, RtData, RtFn};
 use moddil_sema::{ClosureTy, Db, Item, ItemTree, Lang, Program, TraitRef, Ty};
@@ -142,15 +142,8 @@ pub(crate) struct Compiler<'db> {
     pub(crate) ir: Ir,
     link: Link,
     pub(crate) threads: Threads,
-    /// The functions with a MIR body declared, in the order first named, each with its
-    /// symbol's name.
-    instances: Instances,
-    fns: Vec<Func>,
-    /// Those declared and not yet compiled.
-    queue: Vec<usize>,
-    /// The functions compiled a second time as a vtable's slot calls them.
-    in_slots: HashMap<Code, Func>,
-    slot_queue: Vec<(Code, Func)>,
+    /// The functions with a MIR body declared.
+    declared: Declared<Func>,
     pub(crate) roots: Vec<Instance>,
     pub(crate) sites: Vec<Site>,
     strs: HashMap<String, Value>,
@@ -227,11 +220,7 @@ impl<'db> Compiler<'db> {
             ir,
             link,
             threads,
-            instances: Instances::default(),
-            fns: Vec::new(),
-            queue: Vec::new(),
-            in_slots: HashMap::new(),
-            slot_queue: Vec::new(),
+            declared: Declared::default(),
             roots: Vec::new(),
             sites: Vec::new(),
             strs: HashMap::new(),
@@ -528,25 +517,13 @@ impl<'db> Compiler<'db> {
     /// `code`'s function, with the parameters' and the result's types its body has: declared
     /// (and queued to be compiled) the first time it is named.
     pub(crate) fn declare_body(&mut self, code: &Code) -> Result<Func, CompileError> {
-        if let Some(i) = self.instances.index_of(code) {
-            return Ok(self.fns[i].clone());
+        if let Some(f) = self.declared.own(code) {
+            return Ok(f.clone());
         }
         let body = self.mono.code(code).ok_or("a program with errors")?;
-        let params: Vec<Ty> = body.locals[1..=body.arg_count]
-            .iter()
-            .map(|l| l.ty.clone())
-            .collect();
-        let ret = body.locals[0].ty.clone();
+        let (params, ret) = types_of(&body);
         let status = self.mono.returns_status(code);
         self.declare_code(code, params, ret, status)
-    }
-
-    fn is_closure(code: &Code) -> bool {
-        match code {
-            Code::Item(inst) => matches!(inst.item, Item::Closure(..)),
-            Code::CallOnce(_) => true,
-            _ => false,
-        }
     }
 
     fn declare_code(
@@ -556,19 +533,15 @@ impl<'db> Compiler<'db> {
         ret: Ty,
         status: bool,
     ) -> Result<Func, CompileError> {
-        let ty = self.signature(&params, &ret, Self::is_closure(code), status)?;
+        let ty = self.signature(&params, &ret, is_closure(code), status)?;
         // In a part of the program's code it is the part's if the part has it, and
         // another's to define if not, under the name every part calls it by.
-        let (i, whose) = match &self.part {
-            Some(part) => (
-                (self.instances).reach_as(self.items, code, &part.names),
-                part.whose(code),
-            ),
-            None => (self.instances.reach(self.items, code).0, Whose::Mine),
-        };
+        let names = self.part.as_ref().map(|part| &*part.names);
+        let name = self.declared.name(self.items, code, names);
+        let whose = (self.part.as_ref()).map_or(Whose::Mine, |part| part.whose(code));
         let name = match whose {
-            Whose::Local => self.alone(self.instances.symbol(i)),
-            _ => self.instances.symbol(i).to_string(),
+            Whose::Local => self.alone(&name),
+            _ => name,
         };
         let f = self.moddil_fn(&name, ty);
         let func = Func {
@@ -579,15 +552,15 @@ impl<'db> Compiler<'db> {
             status,
             quiet: !self.mono.effects(code).unwinds,
         };
-        self.fns.push(func.clone());
+        let i = self.declared.declare(func.clone());
         match whose {
-            Whose::Mine | Whose::Local => self.queue.push(i),
+            Whose::Mine | Whose::Local => self.declared.compile(i),
             // A small one's body is here too, for LLVM to inline and not to emit: what
             // the part's object is made from has it, so its key does.
             Whose::Theirs if self.copied(code) => {
                 self.ir.set_linkage(f, ffi::AVAILABLE_EXTERNALLY);
                 self.copies.insert(i, self.copy_depth + 1);
-                self.queue.push(i);
+                self.declared.compile(i);
             }
             Whose::Theirs => self.ir.no_personality(f),
         }
@@ -622,21 +595,17 @@ impl<'db> Compiler<'db> {
                 body.name
             )));
         }
-        if let Some(f) = self.in_slots.get(code) {
+        if let Some(f) = self.declared.in_slot(code) {
             return Ok(f.clone());
         }
-        let params: Vec<Ty> = body.locals[1..=body.arg_count]
-            .iter()
-            .map(|l| l.ty.clone())
-            .collect();
-        let ret = body.locals[0].ty.clone();
-        let ty = self.signature(&params, &ret, Self::is_closure(code), true)?;
+        let (params, ret) = types_of(&body);
+        let ty = self.signature(&params, &ret, is_closure(code), true)?;
         let (name, whose) = match &self.part {
             Some(part) => (
                 format!("{}$status", part.symbol(self.items, code)),
                 part.whose(code),
             ),
-            None => (self.instances.in_slot(self.items, code), Whose::Mine),
+            None => (self.declared.name_in_slot(self.items, code), Whose::Mine),
         };
         let name = match whose {
             Whose::Local => self.alone(&name),
@@ -651,10 +620,10 @@ impl<'db> Compiler<'db> {
             status: true,
             quiet: !self.mono.effects(code).unwinds,
         };
-        self.in_slots.insert(code.clone(), func.clone());
-        match whose {
-            Whose::Mine | Whose::Local => self.slot_queue.push((code.clone(), func.clone())),
-            Whose::Theirs => self.ir.no_personality(f),
+        let mine = !matches!(whose, Whose::Theirs);
+        self.declared.declare_in_slot(code, func.clone(), mine);
+        if !mine {
+            self.ir.no_personality(f);
         }
         Ok(func)
     }
@@ -671,8 +640,8 @@ impl<'db> Compiler<'db> {
 
     /// The function of `code`, a type's glue, `fn(*mut T)`.
     pub(crate) fn glue_fn(&mut self, code: &Code) -> Result<Func, CompileError> {
-        if let Some(i) = self.instances.index_of(code) {
-            return Ok(self.fns[i].clone());
+        if let Some(f) = self.declared.own(code) {
+            return Ok(f.clone());
         }
         self.declare_code(code, vec![Ty::reference(true, Ty::Unit)], Ty::Unit, false)
     }
@@ -680,19 +649,15 @@ impl<'db> Compiler<'db> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
     /// nothing is left.
     pub(crate) fn compile_queued(&mut self) -> Result<(), CompileError> {
-        loop {
-            if let Some(i) = self.queue.pop() {
-                let code = self.instances.code(i).clone();
-                let func = self.fns[i].clone();
-                self.copy_depth = self.copies.get(&i).copied().unwrap_or(0);
-                self.body_of(&code, &func)?;
-                self.copy_depth = 0;
-            } else if let Some((code, func)) = self.slot_queue.pop() {
-                self.body_of(&code, &func)?;
-            } else {
-                return Ok(());
-            }
+        while let Some((code, func, form)) = self.declared.take_next() {
+            self.copy_depth = match form {
+                Form::Own(i) => self.copies.get(&i).copied().unwrap_or(0),
+                Form::InSlot => 0,
+            };
+            self.body_of(&code, &func)?;
         }
+        self.copy_depth = 0;
+        Ok(())
     }
 
     // ----- data ------------------------------------------------------------------------------
@@ -909,10 +874,10 @@ impl<'db> Compiler<'db> {
     /// The names of the functions compiled, each with its code, and of those compiled a
     /// second time for a vtable's slot, and the functions C calls through a wrapper.
     pub(crate) fn listed(self) -> (Instances, Vec<Code>, Vec<u32>) {
-        let mut in_slots: Vec<Code> = self.in_slots.into_keys().collect();
+        let (names, mut in_slots) = self.declared.into_parts();
         in_slots.sort_by_cached_key(|c| moddil_mir::symbol(self.items, c));
         let mut callbacks: Vec<u32> = self.callbacks.into_keys().collect();
         callbacks.sort_unstable();
-        (self.instances, in_slots, callbacks)
+        (names, in_slots, callbacks)
     }
 }

@@ -88,12 +88,8 @@ impl<'db, M: Target> Compiler<'db, M> {
             layouts: Layouts::new(items, spec.word()),
             module,
             rt,
-            instances: moddil_mir::Instances::default(),
-            fns: Vec::new(),
+            declared: moddil_lower::Declared::default(),
             roots: Vec::new(),
-            queue: Vec::new(),
-            in_slots: HashMap::new(),
-            slot_queue: Vec::new(),
             sites: Vec::new(),
             strs: HashMap::new(),
             vtables: HashMap::new(),
@@ -178,17 +174,10 @@ impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
     /// nothing is left: the instances and the glue, each a MIR body.
     pub(super) fn compile_queued(&mut self) -> Result<(), CompileError> {
-        loop {
-            if let Some(i) = self.queue.pop() {
-                let code = self.instances.code(i).clone();
-                let (id, params, ret) = self.fns[i].clone();
-                self.body_of(&code, id, &params, &ret)?;
-            } else if let Some((code, id, params, ret)) = self.slot_queue.pop() {
-                self.body_of(&code, id, &params, &ret)?;
-            } else {
-                return Ok(());
-            }
+        while let Some((code, (id, params, ret), _)) = self.declared.take_next() {
+            self.body_of(&code, id, &params, &ret)?;
         }
+        Ok(())
     }
 
     /// Declares what the program compiles to, in the order [`moddil_mir::collect_for`] lists
@@ -253,10 +242,10 @@ impl<M: Target> Compiler<'_, M> {
         };
         let mut wrong = Vec::new();
         for (i, (code, name)) in reached.instances.iter().enumerate() {
-            if flag(&reached.own, i) != self.instances.index_of(code).is_some() {
+            if flag(&reached.own, i) != self.declared.own(code).is_some() {
                 wrong.push(format!("{name}, as itself"));
             }
-            if flag(&reached.in_slot, i) != self.in_slots.contains_key(code) {
+            if flag(&reached.in_slot, i) != self.declared.in_slot(code).is_some() {
                 wrong.push(format!("{name}, in a slot's form"));
             }
         }
@@ -264,11 +253,11 @@ impl<M: Target> Compiler<'_, M> {
             wrong.is_empty(),
             "`moddil_mir::collect_for` and the lowering differ on what is compiled: {wrong:?}"
         );
-        let outside: Vec<&str> = (self.instances.iter())
+        let outside: Vec<&str> = (self.declared.names().iter())
             .filter(|(code, _)| !listed(code, &reached.own))
             .map(|(_, name)| name)
             .chain(
-                (self.in_slots.keys())
+                (self.declared.slots())
                     .filter(|code| !listed(code, &reached.in_slot))
                     .map(|_| "a slot's form"),
             )
@@ -284,7 +273,7 @@ impl<M: Target> Compiler<'_, M> {
             .chain(self.c_drops.keys().cloned().map(Shim::Drop))
             .chain(self.callbacks.keys().copied().map(Shim::Callback))
             .collect();
-        let name = |s: &Shim| s.symbol(self.items, &self.instances);
+        let name = |s: &Shim| s.symbol(self.items, self.declared.names());
         let unused: Vec<String> = (listed.iter().filter(|s| !made.contains(s)))
             .map(|s| name(s))
             .collect();

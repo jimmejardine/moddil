@@ -44,7 +44,7 @@ use std::collections::HashMap;
 
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
-use moddil_mir::{Instances, Mono};
+use moddil_mir::Mono;
 use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
 
 use crate::backend::Target;
@@ -104,6 +104,7 @@ pub(crate) struct Ready {
 }
 
 pub use moddil_layout::ERROR_VALUE;
+use moddil_lower::Declared;
 pub use moddil_lower::Threads;
 pub use moddil_mir::Site;
 
@@ -119,22 +120,12 @@ pub(crate) struct Compiler<'db, M: Target> {
     layouts: Layouts<'db>,
     pub(crate) module: M,
     rt: Rt,
-    /// The functions with a MIR body declared (instances, and types' drop glue), in the order
-    /// first named, each with its symbol's name.
-    instances: Instances,
-    /// Each of them, by its index in `instances`: its id, and its parameters' and result's
-    /// types.
-    fns: Vec<(FuncId, Vec<Ty>, Ty)>,
+    /// The functions with a MIR body declared (instances, and types' drop glue): each one's id,
+    /// and its parameters' and result's types.
+    declared: Declared<(FuncId, Vec<Ty>, Ty)>,
     /// The entry points it compiles for, which [`moddil_mir::collect`] finds what the program
     /// reaches from.
     roots: Vec<moddil_mir::Instance>,
-    /// Those declared and not yet compiled.
-    queue: Vec<usize>,
-    /// The functions compiled a second time as a vtable's slot calls them
-    /// ([`Compiler::declare_for_slot`]): each one's function, and those still to compile,
-    /// with their parameters' and result's types.
-    in_slots: HashMap<moddil_mir::Code, FuncId>,
-    slot_queue: Vec<(moddil_mir::Code, FuncId, Vec<Ty>, Ty)>,
     pub(crate) sites: Vec<Site>,
     /// Each text constant's data.
     strs: HashMap<String, DataId>,

@@ -147,7 +147,7 @@ impl<M: Target> Compiler<'_, M> {
             Vec::new(),
         ));
         let id = if self.part.as_ref().is_some_and(|part| !part.has(&code)) {
-            let name = Shim::Callback(f).symbol(self.items, &self.instances);
+            let name = Shim::Callback(f).symbol(self.items, self.declared.names());
             let sig = self.c_sig(&params, &ret)?;
             self.module
                 .declare_function(&name, Linkage::Import, &sig)
@@ -187,7 +187,7 @@ impl<M: Target> Compiler<'_, M> {
                 "a shim that is no wrapper of C's",
             ));
         };
-        let name = &shim.symbol(self.items, &self.instances);
+        let name = &shim.symbol(self.items, self.declared.names());
         let shared = self.part.is_some() && matches!(shim, Shim::Callback(_));
         let linkage = if shim.exported() || shared {
             Linkage::Export

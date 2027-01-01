@@ -3,6 +3,7 @@
 mod buf;
 mod builtin;
 mod call;
+mod declared;
 mod drop;
 mod emit;
 mod error;
@@ -20,6 +21,7 @@ mod text;
 pub use buf::Bufs;
 pub use builtin::{Builtins, atomic_scalar};
 pub use call::{Calls, Resolved};
+pub use declared::{Declared, Form, is_closure, types_of};
 pub use drop::{Drops, Heap};
 pub use emit::{Ctx, Emit, Given, Run, Threads};
 pub use error::Errors;
