@@ -10,7 +10,7 @@
 //!   call: a call that waits (a read of a pipe, the opening of a FIFO) fails with `EINTR`.
 //! - On Windows, `CancelSynchronousIo` of the thread, which fails what it waits in with
 //!   `ERROR_OPERATION_ABORTED`; and the call's event is set, which a read or a write of a file
-//!   opened for overlapped I/O waits on beside its own ([`crate::win`]), to cancel it
+//!   opened for overlapped I/O waits on beside its own (`crate::win`), to cancel it
 //!   (`CancelIoEx`).
 //!
 //! Either reaches only a thread that is waiting in the OS at that moment, so the asking is

@@ -1,5 +1,5 @@
 //! A [`cranelift_module::Module`] whose functions become WASM: the native lowering builds into
-//! it, each function is translated ([`crate::clif`]) as it is defined, and [`WasmModule::finish`]
+//! it, each function is translated (`crate::clif`) as it is defined, and [`WasmModule::finish`]
 //! lays out memory and writes the module.
 //!
 //! **Memory** is the runtime's (imported, shared with it): its static data below `__heap_base`;

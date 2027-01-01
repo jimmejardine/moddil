@@ -1351,7 +1351,7 @@ pub struct ImplDef {
 }
 
 /// The impls of a tree, in the order they were collected (a slice of them, as it is read), and
-/// which of them are of each trait. An impl is added with [`Impls::push`], and is of the same
+/// which of them are of each trait. An impl is added with `Impls::push`, and is of the same
 /// trait ever after.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Impls {

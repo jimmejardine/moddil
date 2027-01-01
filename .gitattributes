@@ -1,0 +1,12 @@
+# Text is LF in the repository and in every checkout, whatever a machine's `core.autocrlf` says:
+# a conformance test's markers are on the lines they name, and a file does not get both endings.
+* text=auto eol=lf
+
+# Git does not know these are text.
+*.moddil text eol=lf
+*.ebnf text eol=lf
+*.snap text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+
+*.png binary

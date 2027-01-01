@@ -3850,3 +3850,25 @@ fn a_daemon_checks_as_the_command_does() {
     });
     assert!(ended, "the cache process still runs");
 }
+
+/// A panic of `moddil`'s own says it is a bug of ours, with what a report needs, and exits with
+/// a code no command gives otherwise.
+#[test]
+fn a_panic_of_moddils_own_says_it_is_a_bug() {
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["check", "nothing.moddil"])
+        .env("MODDIL_TEST_PANIC", "1")
+        .output()
+        .expect("moddil runs");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(101), "{err}");
+    assert!(
+        err.contains("asked to panic, by MODDIL_TEST_PANIC"),
+        "{err}"
+    );
+    assert!(
+        err.contains("this is a bug in moddil, not in your program"),
+        "{err}"
+    );
+    assert!(err.contains("moddil check nothing.moddil"), "{err}");
+}

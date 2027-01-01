@@ -14,7 +14,7 @@
 //!
 //! A program checked whole with no errors is kept whole as well ([`moddil_sema::Kept`]: its
 //! items, its effects, its diagnostics), under a key of all its mods: a later command on
-//! the program as it is collects and checks nothing of it. The [`PROGRAMS`] states of the
+//! the program as it is collects and checks nothing of it. The `PROGRAMS` states of the
 //! same mods read last are kept.
 //!
 //! The mods a program's own depends on are kept as a program too
@@ -26,7 +26,7 @@
 //!
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
-//! that run at once read and write together. An entry not read for [`KEPT_FOR`] is removed,
+//! that run at once read and write together. An entry not read for `KEPT_FOR` is removed,
 //! and so is the database of a compiler that no command ran for as long.
 //! `MODDIL_CACHE_CHECKED=off` reads and writes none.
 //!

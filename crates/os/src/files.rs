@@ -1014,7 +1014,7 @@ impl Paths {
     /// The target of the symbolic link at `path`, as much as fits in `out`: how many bytes it is
     /// (more than `out` holds, if it did not fit), or an error code. Beneath a root, a link to
     /// an absolute path is `OUTSIDE`. On Windows a relative target is given with `/` for each
-    /// `\`: as it was written, of a link made here ([`windows_target`]).
+    /// `\`: as it was written, of a link made here (`windows_target`).
     pub fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
         let target = match self.locate(at, path) {
             Ok((Base::Ambient, p)) => std::fs::read_link(p),

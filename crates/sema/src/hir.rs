@@ -202,7 +202,7 @@ pub enum ExprKind {
     Fmt(Vec<FmtPiece>),
     /// An array literal, `[a, b, c]`.
     Array(Vec<ExprId>),
-    /// `[x; n]`: `n` copies of `x`, with `n` a length known at compile time ([`Ty::Len`] or a
+    /// `[x; n]`: `n` copies of `x`, with `n` a length known at compile time (`Ty::Len` or a
     /// const parameter).
     Repeat(ExprId, crate::Ty),
     /// `[x; n]` where `n` is not known when compiling: only for a type made by

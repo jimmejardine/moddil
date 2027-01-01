@@ -1303,7 +1303,6 @@ version = "0.0.0"
 dependencies = [
  "corosensei",
  "libloading",
- "moddil-ffi",
  "moddil-gpu",
  "moddil-interp",
  "moddil-layout",
@@ -1314,7 +1313,6 @@ dependencies = [
  "moddil-syntax",
  "object",
  "postcard",
- "region",
  "serde",
  "sha2",
 ]

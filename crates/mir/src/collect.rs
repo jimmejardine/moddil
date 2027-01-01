@@ -730,7 +730,7 @@ fn heavy(targs: &[Ty]) -> bool {
 }
 
 /// The first instance `mono`'s program reaches from `roots` whose type arguments nest deeper
-/// or hold more than any written type does, or that a row of more than [`CHAIN`] instances
+/// or hold more than any written type does, or that a row of more than `CHAIN` instances
 /// of its own function led to: the program's instances have no end (`generic.grow.1`). It is the function of the
 /// program's own that reached it, where the instance itself is the prelude's (the destructor
 /// of a `Vec<Vec<…>>` is reached before the function that makes it is).

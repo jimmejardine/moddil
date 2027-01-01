@@ -8,7 +8,7 @@
 //! reader in a process: the same thread that listens for a `stop` line while no terminal is
 //! open ([`crate::net::Net::watch_signals`]).
 //!
-//! Standard input's reader is [`crate::stdin`]'s, which the program's own handle on standard
+//! Standard input's reader is `crate::stdin`'s, which the program's own handle on standard
 //! input shares (`os.stdio.3`).
 
 #![allow(unsafe_code)]

@@ -28,7 +28,7 @@
 //!   its code generator inlines calls and lays frames out as it likes, so no return address
 //!   names a call's site, and a call stores it at its depth as WASM's does. A shim of that
 //!   code says so in the block for as long as it runs, and a trap reads the sites from there.
-//! - **A task's block goes with it** ([`save`], [`restore`]) as the other things a task keeps
+//! - **A task's block goes with it** (`save`, `restore`) as the other things a task keeps
 //!   of its thread's do. Natively it is the task's own memory, so the register a suspended
 //!   coroutine kept still points at it on whichever worker resumes it; WASM's one block is
 //!   copied out and in.

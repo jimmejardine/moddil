@@ -23,7 +23,7 @@
 //!   looked at **again** when what stopped the reading is lifted: it begins to be watched, or
 //!   the program has taken enough of what it held ([`READ_BOUND`]). The run's reactor waits so,
 //!   everywhere.
-//! - **For completions** (Linux's `io_uring`, where the kernel has what [`ring`] needs): the
+//! - **For completions** (Linux's `io_uring`, where the kernel has what `ring` needs): the
 //!   kernel is handed each connection's receive and send, and says when each is done. What is
 //!   handed over is queued, and goes to the kernel in one call with the reactor's wait, or at a
 //!   [`Net::submit`]: so a worker that serves many connections between two waits makes one call

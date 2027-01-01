@@ -1,4 +1,5 @@
-# fmt, clippy, cargo-deny and the spec link checker. Every step calls tools/ci.py,
+# fmt, clippy, cargo-deny, the crates' documentation, unused dependencies, spelling and the
+# spec link checker. Every step calls tools/ci.py,
 # which is also how CI runs locally (Windows and WSL). Tests are in test-*.yml.
 name: checks
 
@@ -19,17 +20,19 @@ env:
 
 jobs:
   check:
-    name: fmt, clippy, deny, links
+    name: fmt, clippy, deny, doc, machete, typos, links
     runs-on: ubuntu-latest
+    # A hung step ends the job, not GitHub's six hours.
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
         with:
-          tool: cargo-deny
-      - run: python tools/ci.py fmt clippy deny links
+          tool: cargo-deny,cargo-machete,typos-cli
+      - run: python tools/ci.py fmt clippy deny doc machete typos links

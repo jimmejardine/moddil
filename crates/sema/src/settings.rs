@@ -18,7 +18,7 @@ use moddil_syntax::target::{Arch, Os, Pred, Target};
 /// What a program is checked for: a target, and a configuration of the mod being built.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
-    /// The target: `debug` is true, as a program is checked ([`crate::db::checked_for`]).
+    /// The target: `debug` is true, as a program is checked (`crate::db::checked_for`).
     pub target: Target,
     /// The configuration of the mod being built, if not its defaults.
     pub configuration: Option<String>,

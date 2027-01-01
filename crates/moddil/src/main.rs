@@ -350,12 +350,33 @@ fn main() -> ExitCode {
         .expect("a thread to run on");
     match run.join() {
         Ok(code) => code,
-        // Its message is printed; the process ends as one that panicked does.
-        Err(panic) => std::panic::resume_unwind(panic),
+        // Rust has printed the panic's message and where it was. It is never the program's
+        // fault: say so, with what a report of it needs.
+        Err(_) => {
+            let command: Vec<String> = std::env::args().skip(1).collect();
+            eprintln!(
+                "moddil: this is a bug in moddil, not in your program. Please report it, with \
+                 the message above and:\n  moddil {} ({} {})\n  moddil {}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                command.join(" "),
+            );
+            ExitCode::from(BUG)
+        }
     }
 }
 
+/// The exit code after a panic of `moddil`'s own: Rust's, which no command gives otherwise (a
+/// refused program is 1, a trap of the program's 70).
+const BUG: u8 = 101;
+
 fn run() -> ExitCode {
+    // For the test of what a panic of our own looks like.
+    assert!(
+        std::env::var_os("MODDIL_TEST_PANIC").is_none(),
+        "asked to panic, by MODDIL_TEST_PANIC"
+    );
     let cli = Cli::parse();
     let _ = program::CONFIGURATION.set(cli.configuration);
     let _ = program::TIMINGS.set(cli.timings);

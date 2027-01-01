@@ -11,7 +11,7 @@
 //! - Elsewhere (macOS, FreeBSD), whose kqueue has no file I/O worth having, nothing is: the
 //!   blocking executor does each operation.
 //!
-//! On Linux the ring opens files too, and says what is at a path ([`Walk`]): a path's steps are
+//! On Linux the ring opens files too, and says what is at a path (`Walk`): a path's steps are
 //! `openat2`s, those beneath a root's directory kept there by the kernel (`RESOLVE_BENEATH`).
 //!
 //! `MODDIL_FILE_IO=threads` in the environment makes nothing able to, everywhere: so the
@@ -23,7 +23,7 @@
 //!
 //! # Cancelling
 //!
-//! A [`Pending`], or a [`Walked`], can be cancelled ([`Pending::cancel`], or through its
+//! A [`Pending`], or a `Walked`, can be cancelled ([`Pending::cancel`], or through its
 //! [`Canceller`], from any thread): the OS is asked to end the operation soon
 //! (`IORING_OP_ASYNC_CANCEL`, `CancelIoEx`), and what the caller is woken with is still the
 //! operation's own completion, whichever way it went:
@@ -223,7 +223,7 @@ fn cancel(s: &Arc<Shared>, id: u64) {
     iocp::cancel(s);
 }
 
-/// What cancels an operation or a walk under way, as [`Pending::cancel`] and [`Walked::cancel`]
+/// What cancels an operation or a walk under way, as [`Pending::cancel`] and `Walked::cancel`
 /// do: kept by whoever may have to end it while its caller waits. Cancelling one that has
 /// completed does nothing.
 #[derive(Clone)]

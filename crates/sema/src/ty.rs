@@ -216,7 +216,7 @@ pub struct ClosureTy {
 
 /// A length that is a sum: a constant and terms, each a const parameter or a length being
 /// inferred (a [`Ty::Param`] or [`Ty::Infer`]) times a coefficient that is not zero, in the
-/// order of [`len_atom_key`], each once.
+/// order of `len_atom_key`, each once.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LenSum {
     /// The constant.

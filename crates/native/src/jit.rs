@@ -138,7 +138,7 @@ pub struct Loaded<'a> {
 }
 
 impl Loaded<'_> {
-    /// Runs the entry point, as [`Compiled::run`] says.
+    /// Runs the entry point, as `Compiled::run` says.
     ///
     /// # Panics
     ///

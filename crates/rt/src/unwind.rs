@@ -20,7 +20,7 @@
 //! - **The tables** are each function's call sites with handlers and its counted calls,
 //!   registered as a module's code is ready: by the JIT when it finishes a module, and by a
 //!   built program as it starts, from the table its object holds ([`register_table`]). A
-//!   trap's call sites are read from the second ([`called`]): the frames are walked, and each
+//!   trap's call sites are read from the second (`called`): the frames are walked, and each
 //!   return address that is a counted call's names its site.
 //!
 //! The table's layout, as the code generator writes it: a count of functions (`u64`), then
@@ -263,7 +263,7 @@ fn add(table: usize, (fns, sites, calls): Read) -> u64 {
 ///
 /// # Safety
 ///
-/// As [`read`]'s; and the module's code stays where the table says until the registration is
+/// As `read`'s; and the module's code stays where the table says until the registration is
 /// dropped.
 pub unsafe fn register(table: *const u8) -> Registration {
     // SAFETY: as the caller promises.

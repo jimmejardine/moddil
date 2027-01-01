@@ -91,7 +91,7 @@ moddil-gpu           layout, mir, sema, syntax
 moddil-interp        ffi, gpu, layout, mir, os, project, sched, sema, syntax
 moddil-lsp           fmt, interp, project, sema, sources, syntax
 moddil-native        ffi, gpu, interp, layout, mir, os, project, rt, sema, show, syntax
-moddil-llvm          ffi, gpu, interp, layout, mir, native, rt, sema, syntax
+moddil-llvm          gpu, interp, layout, mir, native, rt, sema, syntax
 moddil-wasm          interp, layout, mir, native, os, rt, sema, syntax
 moddil               ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
 moddil-conformance   ffi, interp, llvm, mir, native, project, sema, syntax, wasm

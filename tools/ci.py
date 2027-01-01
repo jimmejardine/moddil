@@ -160,6 +160,25 @@ def step_deny():
     return run("cargo", "deny", "check")
 
 
+def step_doc():
+    # The crates' documentation builds, with no link in it that leads nowhere.
+    return run("cargo", "doc", "--workspace", "--no-deps", env={"RUSTDOCFLAGS": "-D warnings"})
+
+
+def step_machete():
+    # No crate names a dependency it does not use.
+    if not has_cargo_tool("machete"):
+        raise Skip("cargo-machete is not installed: cargo install --locked cargo-machete")
+    return run("cargo", "machete")
+
+
+def step_typos():
+    # Spelling, of the sources and the documents: `_typos.toml` lists the words that are right.
+    if shutil.which("typos") is None:
+        raise Skip("typos is not installed: cargo install --locked typos-cli")
+    return run("typos")
+
+
 # The mods the CLI's tests' programs depend on, each checked once before the tests start:
 # the umbrella of the standard mods, and the mods it does not have.
 PRIMED = ["mods/moddil", "mods/remote", "mods/prop"]
@@ -758,6 +777,9 @@ STEPS = {
     "fmt": step_fmt,
     "clippy": step_clippy,
     "deny": step_deny,
+    "doc": step_doc,
+    "machete": step_machete,
+    "typos": step_typos,
     "test": step_test,
     "verify": step_verify,
     "tour": step_tour,

@@ -502,7 +502,7 @@ impl Diagnostic {
     }
 
     /// Whether it is one found in an impl made from a derive function's template
-    /// ([`Diagnostic::made_for`], as [`settle`] leaves it): it is of the type the impl was
+    /// (`Diagnostic::made_for`, as [`settle`] leaves it): it is of the type the impl was
     /// made for as much as of the template.
     pub fn of_template(&self) -> bool {
         self.labels

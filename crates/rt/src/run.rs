@@ -633,7 +633,7 @@ fn start_preempting() {
 /// run's own ([`Ctx`]'s `parallel`).
 static ANY_PARALLEL: AtomicBool = AtomicBool::new(false);
 
-/// What [`RUNNING`] holds under the parallel runtime: no task's number.
+/// What `RUNNING` holds under the parallel runtime: no task's number.
 pub const NO_TASK: i64 = -2;
 
 /// Records that task `t` is running now: under the deterministic runtime, the one task that is.
@@ -2001,7 +2001,7 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
 }
 
 /// `core::os::file_open` (`os.file.1`): the file at the `n` bytes of text at `p`, resolved at
-/// root `at`, in `mode`. Each file function gives way while it is done ([`crate::files`]).
+/// root `at`, in `mode`. Each file function gives way while it is done (`crate::files`).
 ///
 /// # Safety
 ///

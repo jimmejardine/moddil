@@ -308,7 +308,7 @@ impl<'db> Mono<'db> {
     }
 
     /// The body of `code` for the target, as a back end lowers it, built the first time it
-    /// is asked for and kept: an instance's ([`Mono::instance`]), or a type's drop or rebias
+    /// is asked for and kept: an instance's (`Mono::instance`), or a type's drop or rebias
     /// glue (`crate::glue`). Its types are its own: none holds a type parameter or an
     /// associated type, which a debug build checks ([`crate::Phase::Instance`]). `None` if
     /// the program has errors.

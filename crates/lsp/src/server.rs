@@ -141,25 +141,49 @@ impl Server {
                     Message::Request(req) => {
                         // A request sees the problems of what changed before it.
                         for path in std::mem::take(&mut changed) {
-                            self.publish(&path)?;
+                            self.publish_guarded(&path)?;
                         }
-                        self.request(req)?;
-                    }
-                    Message::Notification(n) => {
-                        if let Some(path) = self.notification(n)?
-                            && !changed.contains(&path)
-                        {
-                            changed.push(path);
+                        let id = req.id.clone();
+                        match guarded(|| self.request(req)) {
+                            Ok(sent) => sent?,
+                            // The editor gets an answer, and the server goes on.
+                            Err(why) => self.send(Response::new_err(
+                                id,
+                                lsp_server::ErrorCode::InternalError as i32,
+                                format!("a bug in moddil: {why}"),
+                            ))?,
                         }
                     }
+                    Message::Notification(n) => match guarded(|| self.notification(n)) {
+                        Ok(path) => {
+                            if let Some(path) = path?
+                                && !changed.contains(&path)
+                            {
+                                changed.push(path);
+                            }
+                        }
+                        Err(why) => eprintln!("moddil lsp: a bug in moddil: {why}"),
+                    },
                     Message::Response(_) => {}
                 }
             }
             for path in changed {
-                self.publish(&path)?;
+                self.publish_guarded(&path)?;
             }
         }
         Ok(())
+    }
+
+    /// [`Server::publish`], which a panic in the analysis does not end the server by: the
+    /// file's problems are then not sent this time.
+    fn publish_guarded(&mut self, path: &Path) -> Result<(), String> {
+        match guarded(|| self.publish(path)) {
+            Ok(sent) => sent,
+            Err(why) => {
+                eprintln!("moddil lsp: a bug in moddil: {why}");
+                Ok(())
+            }
+        }
     }
 
     /// Handles a notification; the file whose text it changed, if it did.
@@ -387,5 +411,36 @@ fn kind(k: CompletionKind) -> CompletionItemKind {
         CompletionKind::Trait => CompletionItemKind::INTERFACE,
         CompletionKind::Module => CompletionItemKind::MODULE,
         CompletionKind::Local => CompletionItemKind::VARIABLE,
+    }
+}
+
+/// What `f` gives, or the message of the panic it ended by: a panic in the analysis is a bug of
+/// ours, and ends one request, not the server and the editor's session with it. (Rust has
+/// printed it, on standard error, which the editor keeps.)
+fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|panic| {
+        panic
+            .downcast_ref::<&str>()
+            .map(ToString::to_string)
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic".to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guarded;
+
+    #[test]
+    fn a_panic_is_a_message_and_not_the_end() {
+        assert_eq!(guarded(|| 3), Ok(3));
+        assert_eq!(
+            guarded(|| -> u8 { panic!("no such item") }),
+            Err("no such item".to_string())
+        );
+        assert_eq!(
+            guarded(|| -> u8 { panic!("item {}", 4) }),
+            Err("item 4".to_string())
+        );
     }
 }

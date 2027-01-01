@@ -136,7 +136,7 @@ impl Os {
         self.net.waits(id);
     }
 
-    /// The run has the event that connection `id` has something for it ([`net::Net::brought`]).
+    /// The run has the event that connection `id` has something for it (`net::Net::brought`).
     pub fn brought(&self, id: usize) {
         self.net.brought(id);
     }

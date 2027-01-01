@@ -47,7 +47,7 @@ const VECTORS: usize = 10;
 /// The callee-saved registers of a frame, and where it is: `rbx`, `rbp`, `rdi`, `rsi`, `r12`
 /// to `r15` (numbers 0 to 7; `rdi` and `rsi` are callee-saved under Windows only), the stack
 /// pointer, the address execution is at, and `xmm6` to `xmm15` (numbers 8 to 17; callee-saved
-/// under Windows only). [`raise`] and [`land`] know its layout.
+/// under Windows only). [`raise`] and `land` know its layout.
 #[repr(C, align(16))]
 #[derive(Clone, Debug)]
 pub struct Regs {

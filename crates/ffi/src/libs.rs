@@ -66,7 +66,7 @@ fn system() -> Vec<Library> {
 }
 
 /// The address of C function `name`: in the libraries loaded (the newest first), then in the C
-/// runtime's, in [`system`]'s order (the C runtime's `sprintf` before `ntdll.dll`'s, which
+/// runtime's, in `system`'s order (the C runtime's `sprintf` before `ntdll.dll`'s, which
 /// formats no floats).
 pub fn lookup(name: &str) -> Option<*const u8> {
     let get = |l: &Library| {

@@ -1,0 +1,43 @@
+# Spelling, checked by `python tools/ci.py typos` (the `typos` tool). A word it takes for a
+# mistake and is not one is listed here, with what it is.
+
+[files]
+extend-exclude = [
+    "Cargo.lock",
+    "*.snap",
+    # Data: test vectors, time zones' abbreviations, Unicode tables.
+    "mods/crypto/api-tests/src/wycheproof.moddil",
+    "mods/time/src/tzdata.moddil",
+    "mods/text/src/data.moddil",
+]
+
+[default.extend-words]
+# Names.
+effekt = "effekt"   # the language
+wirth = "wirth"     # Niklaus Wirth
+paeth = "paeth"     # PNG's filter
+flate = "flate"     # the compression, and its module
+seh = "seh"         # Windows' structured exception handling
+sme = "sme"         # Arm's Scalable Matrix Extension
+ist = "ist"         # a time zone's abbreviation
+olt = "olt"         # LLVM's ordered less-than
+# Words of our own.
+selfs = "selfs"
+lits = "lits"
+implicits = "implicits"
+configurably = "configurably"
+failer = "failer"
+numer = "numer"
+# Short identifiers and bytes of test data.
+ba = "ba"
+caf = "caf"
+alo = "alo"
+abd = "abd"
+pn = "pn"
+fo = "fo"
+nd = "nd"
+cpy = "cpy"
+mone = "mone"
+lable = "lable"
+nam = "nam"
+hel = "hel"
