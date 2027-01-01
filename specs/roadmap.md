@@ -268,19 +268,14 @@ keys once mods come from git (`packages-and-supply-chain.md`: Lockfile and vendo
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,
 padding).
 
-**P79. A file operation cancelled, what is left** (`crates/os`, `crates/rt`, `mods/sim`; M)
-- A call on the blocking executor is not interrupted (`os.file.cancel.3`): every file call on
-  macOS and FreeBSD (a read of a pipe there ends only with its data), sync and open on Windows,
-  the path functions everywhere, the run's own task and a task on an affine executor.
-- `MemFs` is not a cancellation point; `SimDisk` does not model a cancelled write partly written.
-- Untested: the position after a write cancelled partway on a file with a cursor; a write
-  cancelled partway on Windows; a walk blocked in the kernel (its steps are fed and raced instead).
-- Not run: macOS (CI's alone; `moddil-os`, `moddil-sched` and `moddil-rt` are checked for it),
-  FreeBSD, OPFS and a browser.
-- `a_task_writing_faster_than_its_peer_reads_waits_everywhere` hangs in WSL under plain `run`
-  (`main/unsent`); not confirmed whether main does too.
-- `cargo clippy --target aarch64-apple-darwin -p moddil-os` fails on dead code (`len`, `ptr`,
-  `open`).
+**P79. A file operation cancelled, what is left** (`crates/os`, `crates/rt`; M)
+- Not run: macOS (CI's alone; `moddil-os`, `moddil-sched` and `moddil-rt` are checked for it)
+  and FreeBSD, where every file call is a thread's, ended by a signal (`moddil_os::interrupt`):
+  its tests are Linux's and Windows's, and the ones of a FIFO and of a write cut part of the
+  way are marked for Linux only.
+- Untested: a sync and an opening ended on Windows (nothing there makes one wait); a walk
+  blocked in the kernel under `io_uring` (its steps are fed and raced instead).
+- A program whose C code handles `SIGURG` loses its handler to the runtime's.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per

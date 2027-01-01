@@ -251,7 +251,10 @@ and let the work in hand finish.
 to holds `expected`, and gives back at once if not: the word is read and the task parked as one
 step. A parked task waits until `__unpark(p, n)` makes ready up to `n` of the tasks parked on the
 same place, in the order they parked (it gives how many), or until it is cancelled, when it
-unwinds (**task.cancel.1**). Tasks parked with nothing else ready are a deadlock
+unwinds (**task.cancel.1**). A cancelled task unwinds at one that would not wait too, so a
+park on a word that never holds `expected` is a suspension point that never waits, and gives
+no other task a turn: `moddil/sync`'s `checkpoint()`, for code that stands in for what would
+wait. Tasks parked with nothing else ready are a deadlock
 (**task.sched.1**). They are what sync cells wait with ([`mods/sync`](../../mods/sync)): a task
 that finds a `Mutex` held parks on it, and the task that lets it go unparks one.
 

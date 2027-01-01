@@ -138,6 +138,30 @@ fn the_opening_of_a_fifo_asked_to_end_opened_nothing() {
     assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
 }
 
+/// And one resolved beneath a root, a directory at a time: its last step, the opening, is
+/// ended, and it is `CANCELLED`.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_opening_of_a_fifo_beneath_a_root_asked_to_end_opened_nothing() {
+    let path = crate::aio::cancel_tests::fifo("interrupt-open-beneath");
+    let dir = std::path::Path::new(&path)
+        .parent()
+        .expect("its directory")
+        .to_string_lossy()
+        .into_owned();
+    let (end, r) = called(move || {
+        let mut files = Files::default();
+        let root = files.root(AMBIENT, &dir);
+        assert!(root >= 0, "a root: {root}");
+        files.open(root, &path, READ)
+    });
+    std::thread::sleep(SETTLE);
+    let got = r.try_recv();
+    assert!(got.is_err(), "under way: no other end: {got:?}");
+    end.interrupt();
+    assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
+}
+
 /// A write the kernel took some of, and was then asked to end, is `CANCELLED`: the first of
 /// its bytes are in the pipe, in order, and none of the rest.
 #[cfg(target_os = "linux")]

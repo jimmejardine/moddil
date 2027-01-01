@@ -144,10 +144,14 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
   function's, as if nothing had cancelled it) or ended it undone (`CANCELLED`, at which the
   task unwinds); the operation's buffer and its file belong to the runtime until that
   completion, whatever the task or the run does meanwhile. A file operation the blocking
-  executor does (every one on macOS and FreeBSD, whose kqueue has none for files) is a blocking
-  call, which nothing interrupts: its task is cancelled when the call returns. Its result is
-  not detached to let the task go sooner, since a read that completed unseen would lose its
-  bytes.
+  executor does (every one on macOS and FreeBSD, whose kqueue has none for files), or a task
+  does where it is, is a call its thread waits in: the OS is asked to end that thread's call
+  (a signal that interrupts it, `SIGURG`, on Unix; `CancelSynchronousIo` and `CancelIoEx` on
+  Windows), again until it has ended, and the call's own result says whether it did: so a
+  read of a pipe or the opening of a FIFO ends, and a call on a disk, which the OS seldom
+  ends, returns first. Its result is not detached to let the task go sooner, since a read
+  that completed unseen would lose its bytes. A program whose C code handles `SIGURG` itself
+  has its handler replaced when the first file function runs on such a thread.
 
 ### Tasks, threads and executors
 

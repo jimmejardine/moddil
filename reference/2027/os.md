@@ -238,13 +238,27 @@ point with it: one given `CANCELLED` unwinds its task there, as at any other, so
 task writes, reads and opens no more through it. A task that is unwinding is not cancelled
 again (**task.cancel.2**): what its `defer`s and drops ask of the file system is done, and
 `moddil/fs` closes its files (**os.file.7**). A handler that asks no OS is no such point of
-itself: `MemFs` does each call at once, for a cancelled task too.
+itself, and makes itself one: `MemFs` does each call at once, and a cancelled task unwinds at
+each that `FsRoot`'s would at, the call not made (`moddil/sync`'s `checkpoint`,
+**task.park.1**).
 
 **os.file.cancel.2** A task cancelled while it waits for a file function has the operation ended
-at the OS, where the OS can end one: under the parallel runtime, a read, a write or a sync that
-`io_uring` does (its `IORING_OP_ASYNC_CANCEL`), opening a file and looking at a path there too,
-and a read or a write on Windows's completion port (`CancelIoEx`). The task is woken by the
-operation's own completion, which says what became of it:
+at the OS, where the OS can end one, under the parallel runtime:
+
+- One the OS's own asynchronous I/O does is cancelled there: a read, a write or a sync that
+  `io_uring` does (its `IORING_OP_ASYNC_CANCEL`), opening a file and looking at a path there
+  too, and a read or a write on Windows's completion port (`CancelIoEx`).
+- One a thread waits in (each the blocking executor does, **os.file.5**, and one a task does
+  where it is: the run's own task, and a task on an affine executor) has that thread's call
+  ended: on Unix by a signal that interrupts it (`SIGURG`, which the runtime handles by doing
+  nothing, so the call fails with `EINTR` and is not asked again), on Windows by
+  `CancelSynchronousIo`, and a read or a write there by `CancelIoEx`. The OS is asked again,
+  a few milliseconds apart, until the call has ended. Closing a file is not ended.
+
+The OS ends what waits for something to come (a read or a write of a pipe, the opening of a
+FIFO, a file on a network), and seldom a call on a file on a disk, which ends first, with its
+result. The task is woken by the operation's own completion, or goes on when its thread's call
+returns, and either says what became of it:
 
 - The OS had done it, or does it all the same (an operation on a file on a disk is seldom one
   it can stop): it has happened, and the function gives the result it would have given. A read's
@@ -260,16 +274,18 @@ operation's own completion, which says what became of it:
 
 So no result is dropped: whichever of the completion and the cancellation comes first, what
 the OS did is what the function says, and only an operation the OS did not do is `CANCELLED`.
-Where the OS cannot end a call, the call ends first, with its result, and the task unwinds at
-its next suspension point: each function the blocking executor does (**os.file.5**: every one
-where there is no asynchronous I/O, as on macOS and FreeBSD, and everywhere each not named
-here), and one a task does where it is (the run's own task, and a task on an affine executor).
+A function of several steps (a path resolved beneath a root, a directory at a time) ended
+between two of them is `CANCELLED` with its last step, the one that makes or opens, not
+made. Where the OS does not end a call, the call ends first, with its result, and the task
+unwinds at its next suspension point. A run a trap ends has each operation under way ended
+the same way.
 Under the deterministic runtime, in the MIR interpreter and as WASM no file function is ever
 waited for by a task another could cancel: each is done at once, or with the whole run
 suspended, so a task there finds out at its next file function only. `moddil/sim`'s `SimDisk`
 has a call that asks the disk wait as the parallel runtime's does: its task gives way first,
 the ready tasks run, and, cancelled by then, it unwinds with the call not made; one made is
-made in full.
+made in full. Told to (`cut_cancelled_writes`), it has a write cancelled so written in part:
+a seeded count of its first bytes, as the third case above.
 
 **os.file.cancel.3** Nothing the OS may still use is freed, reused or closed before the
 operation's own completion has come, cancelled or not. The bytes it reads into or writes from,

@@ -63,11 +63,51 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     ok
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Stop;
+
+fn stop() -> int with fail(Stop) {
+    fail(Stop)
+}
+
+/// Writes `text` to the file at `path`: whether it did.
+fn written(path: &str, text: &str) -> bool with fs: Fs, suspend {
+    try {
+        fs::write(path, text.as_bytes())?;
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+/// A task cancelled before it has run unwinds at its first file function, which does nothing
+/// (`os.file.cancel.1`), in this file system as in any; what its cleanup writes is written.
+fn cancelled() -> bool with fs: Fs, spawn, suspend, fail(FsError) {
+    let mut reached = false;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                defer {
+                    written("out/cleanup.txt", "cleanup");
+                }
+                written("out/never.txt", "never");
+                reached = true;
+            });
+            stop()?
+        })?
+    };
+    let mut ok = r == Err(Stop) && !reached && !fs::exists("out/never.txt")?;
+    ok = ok && fs::read_to_string("out/cleanup.txt")?.as_str() == "cleanup";
+    fs::remove("out/cleanup.txt")?;
+    ok
+}
+
 fn main(files: FsRoot) -> ExitCode {
     let ok = try {
         let mut ok = false;
         with Fs = files.only("out") {
             ok = exercise()?;
+            ok = ok && cancelled()?;
             ok = ok && failed_with(try {
                 fs::read("elsewhere")?;
             }, FsErrorKind::Outside);

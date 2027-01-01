@@ -472,3 +472,47 @@ test "a file's lines are lent one at a time, from one buffer" {
         b.close()?;
     }
 }
+
+#[derive(Debug, Clone, PartialEq)]
+struct Halt;
+
+fn halt() -> int with fail(Halt) {
+    fail(Halt)
+}
+
+/// Writes `text` to the file at `path`: whether it did.
+fn wrote(path: &str, text: &str) -> bool with fs: Fs, suspend {
+    try {
+        fs::write(path, text.as_bytes())?;
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+// A file system in memory does each call at once, and a cancelled task unwinds at the first
+// that asks it, the call not made (`os.file.cancel.1`): here one cancelled before it ran. Its
+// cleanup's calls are made, and the file it had open can be closed.
+test "a cancelled task unwinds at a call of a file system in memory" {
+    let mem = MemFs::new();
+    let mut reached = false;
+    with Fs = &mem {
+        let open = mem.open("open.txt", Mode::Write)?;
+        let r = try {
+            scope(|s| {
+                s.spawn(|| {
+                    defer {
+                        mem.close(open) ?! "closed";
+                        wrote("cleanup.txt", "cleanup");
+                    }
+                    wrote("never.txt", "never");
+                    reached = true;
+                });
+                halt()?
+            })?
+        };
+        assert(r.is_err() && !reached);
+        assert(!fs::exists("never.txt")?);
+        assert(fs::read_to_string("cleanup.txt")?.as_str() == "cleanup");
+    }
+}

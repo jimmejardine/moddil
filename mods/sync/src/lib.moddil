@@ -9,6 +9,15 @@ use core::cell::UnsafeCell;
 /// As many tasks as are parked: what `__unpark` wakes when every waiting task must look again.
 const EVERY: int = 1000000000000;
 
+/// A suspension point that never waits: a task that is cancelled unwinds here
+/// (`task.cancel.1`), and any other goes on at once, its turn kept. For code that stands in for
+/// what would wait (a file system in memory), so that a cancelled task ends there as it would.
+pub fn checkpoint() with suspend {
+    // A park on a word that does not hold what it is to wait for (`task.park.1`).
+    let word: UnsafeCell<int> = UnsafeCell::new(0);
+    __park(word.get(), 1, -1);
+}
+
 /// A value behind a lock.
 pub struct Mutex<T: Owned> {
     /// 0 when free; when held, the holder's task number and one, times 4, plus 1, or plus 2 if a

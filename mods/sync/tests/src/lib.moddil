@@ -1,4 +1,4 @@
-use sync::{AtomicRc, Condvar, Mutex, Once, RwLock};
+use sync::{AtomicRc, Condvar, Mutex, Once, RwLock, checkpoint};
 
 test "a mutex changes behind a shared borrow" {
     let m = Mutex::new(Vec::new());
@@ -112,4 +112,46 @@ test "an atomic rc is loaded and replaced through a shared borrow" {
         s.spawn(|| a.store(5.to_rc()));
     });
     *a.into_inner()  // => 5
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Halt;
+
+fn halt() -> int with fail(Halt) {
+    fail(Halt)
+}
+
+// A checkpoint never waits: the task keeps its turn, so the other task, spawned first, has not
+// run by the time it has passed several.
+test "a checkpoint lets no other task run" {
+    let order: Mutex<Vec<int>> = Mutex::new(Vec::new());
+    scope(|s| {
+        s.spawn(|| order.lock().push(2));
+        checkpoint();
+        checkpoint();
+        order.lock().push(1);
+    });
+    let order = order.into_inner();
+    (order[0], order[1])  // => (1, 2)
+}
+
+// A cancelled task unwinds at one, its cleanup run; in its cleanup, it is passed
+// (`task.cancel.2`).
+test "a cancelled task unwinds at a checkpoint" {
+    let mut reached = false;
+    let mut cleaned = false;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                defer {
+                    checkpoint();
+                    cleaned = true;
+                }
+                checkpoint();
+                reached = true;
+            });
+            halt()?
+        })?
+    };
+    (r.is_err(), reached, cleaned)  // => (true, false, true)
 }

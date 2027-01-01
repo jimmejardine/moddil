@@ -79,7 +79,10 @@ the host takes it once a run ends.
   task's scope, or at once if it is cancelled already, so neither misses the other); the task is
   then woken as ever, by the operation's completion, with the result the OS gives it: the
   operation's own if the OS had done it, `CANCELLED` if it ended it. A call on the blocking
-  executor is not interrupted.
+  executor, or one a task makes where it is, is one of its thread's that the OS is asked to
+  end (`moddil_os::interrupt`: a signal on Unix, `CancelSynchronousIo` on Windows), by the
+  same `on_cancel`, and by a trap that ends the run (the run keeps what ends each call under
+  way); closing is not ended.
 - **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an
   `Rc` hands the task its counts are biased to. Under the parallel runtime each task has a queue
   from its start to its end, drained when the task resumes and when it ends. Otherwise the value

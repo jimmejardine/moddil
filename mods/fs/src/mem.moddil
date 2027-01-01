@@ -5,9 +5,13 @@
 //! read-only; it keeps no Unix mode, and nothing of a directory's (`Unsupported`). A symbolic
 //! link is text, read relative to the link's directory when a path goes through it; narrowed to
 //! a directory (`Beneath`), it follows none that leads out of it (`Outside`).
+//!
+//! Each call is done at once: none waits. One that asks the file system (all but closing a
+//! file and moving its position, as the OS's) is where a cancelled task unwinds, the call not
+//! made (`os.file.cancel.1`).
 
 use collections::TreeMap;
-use sync::Mutex;
+use sync::{Mutex, checkpoint};
 use time::Timestamp;
 
 use mod::path::{climbs, parts, within};
@@ -322,6 +326,7 @@ impl Beneath for MemFs {
 
 impl Fs for MemFs {
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, true)?;
         let found = match st.entries.get(&k) {
@@ -376,6 +381,7 @@ impl Fs for MemFs {
     }
 
     fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let pos = opened(&st, file)?.pos;
         let n = read_from(&st, file, pos, out)?;
@@ -386,6 +392,7 @@ impl Fs for MemFs {
     }
 
     fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let o = opened(&st, file)?;
         let pos = if o.appends { size_of(&st, o.node) } else { o.pos };
@@ -414,11 +421,13 @@ impl Fs for MemFs {
 
     // Its data is where it stays: in memory.
     fn sync(&self, file: int, _data_only: bool) with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         opened(&st, file)?;
     }
 
     fn read_at(&self, file: int, offset: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         if offset < 0 {
             fail(FsError::new(FsErrorKind::Other, &opened(&st, file)?.path));
@@ -427,6 +436,7 @@ impl Fs for MemFs {
     }
 
     fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let o = opened(&st, file)?;
         if o.appends || offset < 0 {
@@ -443,6 +453,7 @@ impl Fs for MemFs {
     }
 
     fn size(&self, path: &str) -> int with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         let k = self.at(&st, path, true)?;
         if is_dir(&st, &k) {
@@ -455,6 +466,7 @@ impl Fs for MemFs {
     }
 
     fn remove(&self, path: &str) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, false)?;
         if k.len() == 0 || k.as_str() == "/" {
@@ -478,6 +490,7 @@ impl Fs for MemFs {
     }
 
     fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let (k, t) = (self.at(&st, path, false)?, self.at(&st, to, false)?);
         if !st.entries.contains_key(&k) {
@@ -515,6 +528,7 @@ impl Fs for MemFs {
     }
 
     fn create_dir(&self, path: &str) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, false)?;
         if is_dir(&st, &k) || st.entries.contains_key(&k) {
@@ -525,6 +539,7 @@ impl Fs for MemFs {
     }
 
     fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         let k = self.at(&st, path, true)?;
         if !is_dir(&st, &k) {
@@ -547,6 +562,7 @@ impl Fs for MemFs {
 
     // A link not followed is itself, as long as its target's text.
     fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         let k = self.at(&st, path, follow)?;
         let (kind, size) = if is_dir(&st, &k) {
@@ -562,11 +578,13 @@ impl Fs for MemFs {
     }
 
     fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         described(&st, opened(&st, file)?.node)
     }
 
     fn hard_link(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let (k, t) = (self.at(&st, path, false)?, self.at(&st, to, false)?);
         let n = match self.named(&st, &k, path) {
@@ -582,6 +600,7 @@ impl Fs for MemFs {
     }
 
     fn set_times(&self, path: &str, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, true)?;
         let n = match self.named(&st, &k, path) {
@@ -592,6 +611,7 @@ impl Fs for MemFs {
     }
 
     fn set_read_only(&self, path: &str, read_only: bool) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, true)?;
         let n = match self.named(&st, &k, path) {
@@ -602,18 +622,21 @@ impl Fs for MemFs {
     }
 
     fn set_times_open(&self, file: int, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let n = opened(&st, file)?.node;
         set_node_times(&mut st, n, modified, accessed);
     }
 
     fn set_read_only_open(&self, file: int, read_only: bool) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let n = opened(&st, file)?.node;
         set_node_read_only(&mut st, n, read_only);
     }
 
     fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {
+        checkpoint();
         let mut st = self.state.lock();
         let k = self.at(&st, path, false)?;
         if is_dir(&st, &k) || st.entries.contains_key(&k) {
@@ -624,6 +647,7 @@ impl Fs for MemFs {
     }
 
     fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
+        checkpoint();
         let st = self.state.lock();
         let k = self.at(&st, path, false)?;
         match st.entries.get(&k) {

@@ -18,7 +18,8 @@
 //! the OS does it, under the parallel runtime: other tasks run meanwhile (`os.file.5`). Each is
 //! where a cancelled task unwinds (`os.file.cancel.1`): one it waits in is ended at the OS where
 //! the OS can, and one the OS had done all the same is done (`os.file.cancel.2`). `MemFs` does
-//! each at once, and is no such point. In a browser the files are the origin's private file
+//! each at once, a cancelled task unwinding there all the same, the call not made; `moddil/sim`'s
+//! `SimDisk` has each wait a turn first. In a browser the files are the origin's private file
 //! system.
 //!
 //! A narrowed handler checks a path's text, and `FsRoot`'s is confined by the OS too: it opens a
