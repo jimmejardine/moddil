@@ -23,6 +23,14 @@ document ([index](README.md)); what was built is in the git history, the referen
 
 ## BUGS
 
+**P193. The Linux tests stop with no test named** (`tools/ci.py`, `--wsl`; S). Seen in 2 of 4 runs
+of `python tools/ci.py --wsl quick moddil-sched moddil-os concurrency`, January 2027: the `nextest`
+run ends unsuccessfully after none or 19 of its 52 tests, with no failure, signal or summary
+printed. The same `nextest` command run in WSL by itself passed 12 of 12. Each time it was the
+first run after a while with none, and WSL said afterwards that it had been up for minutes: that
+WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
+to say.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -740,34 +748,29 @@ L, the others M; `alloc.view.1`)
   - a message names a field by its number (`p.0` for `p.a`).
 
 **P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
-`crates/wasm`, `crates/os`, `crates/sched`; each L). Found by the codebase review of January
-2027. Eleven source files are over 2,000 lines, and each is long because one type does
-everything: its methods all read and write the same large set of fields, so no part can be
-read or tested alone. Each is divided into components with private state and a narrow
-interface, not into files of the same `impl`.
-- The type checker's `Checker` (`crates/sema` `check/mod.rs`) has 57 fields and `Inference` 42,
-  and its `impl` is spread over ten files. Groups of fields are components in waiting: the
-  hints (`boxed_hint`, `set_hint`, `seen_hint`, `opaque_hint`, `sig_hint`, `hint`), a closure's
-  state (`closures`, `closure_control`, `closure_calls`, `checking_closures`,
-  `result_closures`, `stored`, `stored_anons`), effects and control (`fx`, `fx_read`,
-  `control_uses`, `own_control`, `bound_control`), and the requirements left for the end
-  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`).
-- The ownership checker's `Checker` (`crates/mir` `ownership.rs`, 3,900 lines) is one `impl`
-  of 2,850 lines over 36 fields. Its parts: what each place holds, the loans and when they
-  end, moves and drops, a call's permits (`permits.rs` is the one part already apart), and
-  the diagnostics.
-- `impl Builder` (`crates/mir` `build/exprs.rs`, 2,780 lines in one `impl`, 33 fields),
-  `impl Pass` (`proven.rs`, 1,490 lines), `impl Translator` (`crates/wasm` `clif.rs`, 1,730),
-  `impl Collector` (`crates/sema` `collect/mod.rs`, 910), `impl ItemTree` (`items.rs`, 920),
-  `impl Net` (`crates/os` `net.rs`, 1,040) and `impl Scheduler` (`crates/sched`, a crate of
-  one file, 1,070).
-- `FnSig` (`crates/sema` `items.rs`) has 51 fields, 20 of them `bool`s that say what kind of
-  function it is (`kernel`, `foreign`, `export`, `py_export`, `intrinsic`, `selectable`,
-  `const_item`, …). Flags that exclude each other become one enum, and those read together a
-  struct of their own (the exports, the FFI's).
-- The two backends' `Compiler` (38 and 34 fields, `crates/native` and `crates/llvm`
-  `lower/mod.rs`) are the same shape twice: what is declared, the queue of bodies, the vtables,
-  the consts' slots and the parts of a program's code.
+`crates/wasm`, `crates/native`, `crates/llvm`; each M or L). Found by the codebase review of
+January 2027. A type whose methods all read and write one large set of fields has no part that can
+be read or tested alone. Each is divided into components with private state and a narrow interface,
+not into files of the same `impl`.
+- The type checker's `Checker` (`crates/sema` `check/mod.rs`) has 39 fields. Left in it: a
+  closure's state (`closures`, `closure_control`, `closure_calls`, `checking_closures`,
+  `result_closures`, `stored`, `stored_anons`), and the requirements left for the end
+  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`). Its
+  result, `Inference`, has 40: what it says of quantities (`unit_convs`, `unit_passthrough`,
+  `unit_rescales`, `unit_parses`, `pat_values`, `fmt_units`) and of values reached through
+  `Deref` (`method_derefs`, `deref_coercions`, `field_through`) are a component each.
+- The ownership checker's `Checker` (`crates/mir` `ownership.rs`, 22 fields) has its loans, its
+  liveness and its states apart, and its rules are still one `impl` of 2,500 lines: what a
+  call lends and keeps, and what leaves the body, each ask only some of it.
+- `impl Builder` (`crates/mir` `build/`, 29 fields): what a refined value was lent as its base
+  (`lent_on`, `lent_asked`, `asking`, `placing`). `impl Pass` (`proven.rs`), `impl Translator`
+  (`crates/wasm` `clif.rs`), `impl Collector` (`crates/sema` `collect/mod.rs`, what its derive
+  functions are) and `impl ItemTree` (`items.rs`, the values of its consts) have fewer fields
+  (13 to 20) and long `impl`s.
+- The two backends' `Compiler` (34 and 33 fields, `lower/mod.rs`) share what is declared and
+  the queue of bodies (`moddil_lower::Declared`). Still twice: the data made once for each
+  thing that names it (texts, vtables, consts' slots, tasks' and drops' shims, C's functions
+  and callbacks) and the parts of a program's code.
 
 **P167. What the mods write for themselves that the prelude should give** (the prelude,
 `mods/`; each S or M). Found by the codebase review of January 2027: the same private helper
@@ -1050,7 +1053,7 @@ are P183 to P186. Those marked "to confirm" were read, not run.
   variant whose payload changes type is no break (to confirm). And `E0709`'s text has thirty
   spaces in it, a string continued without its `\`.
 - An error type that is itself an error is delivered to a closure's `Fails` and to a `try`'s
-  set (`deliver` in `errors.rs`, whose `Closure` and `Try` arms are the same thirteen lines),
+  set (`Raised::raise` in `raised.rs`),
   where a function's set filters it, so one mistake gives `E0502` or `E0501` after it; and
   `fmt_in_unit` (`check/units.rs`) drops the result of unifying two units, where its siblings
   report `E0224`.
