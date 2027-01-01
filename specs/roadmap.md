@@ -23,12 +23,6 @@ document ([index](README.md)); what was built is in the git history, the referen
 
 ## BUGS
 
-**P192. A test of blocking calls that fails on a busy machine** (`crates/conformance`
-`tests/stress.rs`; S). `blocking_calls_leave_the_workers_free_in_parallel` times four 300 ms naps
-on two workers and fails above a fixed bound. It failed once (744 ms) while another `ci.py` step
-ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
-count how many calls are inside C at one time, rather than the time they take.
-
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
