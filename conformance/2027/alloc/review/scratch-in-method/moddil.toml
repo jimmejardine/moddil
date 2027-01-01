@@ -1,0 +1,6 @@
+[mod]
+name = "scratch_in_method"
+edition = "2027"
+
+[dependencies]
+alloc = { path = "../../../../../mods/alloc" }

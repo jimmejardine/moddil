@@ -27,4 +27,4 @@ test "t" {
         Some(s) => assert(chk(&s)),
         None    => assert(false),
     }
-}  //~ E0317
+}

@@ -51,13 +51,21 @@ the check asks of a type (is it a view, may it hold a `dyn` value, does its drop
 borrow) is answered by `ItemTree::held` (`moddil-sema`, `held.rs`): the parts a value of the
 type may hold or reach, each with how (`Via`), and "anything" where that is not known. A
 struct that holds a `dyn` value is asked as the value is (`view.2`).
-What a `with Alloc` block allocates borrows its allocator (`alloc.view.1`): the builder marks
-what the block's calls and destructors are given and give (`Statement::AllocTaint`), the
+Memory an allocator gave borrows the allocator (`alloc.view.1`): the builder marks what a
+`with Alloc` block's calls and destructors are given and give (`Statement::AllocTaint`), the
 check makes each a loan of the allocator that flows as any borrow does, and a second
 liveness (`frees_out`) counts the drop of a local that owns memory as a use, so the allocator
-is not reset, moved or dropped while a value it gave lives. What the block cannot follow (a
-place its caller lent, state shared with a value made outside) is refused there (E0317), and
-a result or an error that holds such memory at the function's end (E0310).
+is not reset, moved or dropped while a value it gave lives. In every body, a loan of a place
+whose type may be an allocator (`ItemTree::may_allocate`: an impl of `Alloc`, a `dyn` of it,
+a bound) is an allocator's (`Loan::gives`): it stays with a value that may own memory taken
+out of a view (`flows`), and a call gives the loans of the memory its arguments hold
+(`memory_in`, which leaves out the borrow the callee declares as one) to its result, its
+error and the places its arguments give a way to write (`writable`, `alloc_into`). A loan a
+value holds as its memory's allocator is told from a borrow it points through by its type
+(`points`, `ItemTree::may_write_of`). What cannot be followed (a place the caller lent, state
+shared with a value made outside) is refused (E0317), and a result or an error that holds
+memory of an allocator the function was given as a borrow (E0310); memory of what a
+parameter's value holds is the caller's to follow.
 A parameter's borrows arrive as loans of what the caller passed and of what that holds, so a
 body keeps or gives back what it is lent only where its callers see it. A closure that moves a
 capture out owns its captures (they are dropped where its body ends), so a reborrow through

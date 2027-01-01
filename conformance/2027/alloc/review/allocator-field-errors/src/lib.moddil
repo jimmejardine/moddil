@@ -1,0 +1,69 @@
+// covers: alloc.view.1
+//
+// An allocator that is a field: what another field of the same value is given of its memory
+// borrows the allocator, as a value apart would.
+
+use alloc::Arena;
+
+fn mk(n: int) -> String {
+    let mut s = "hello hello hello hello ".to_string();
+    s.push_str(n.text());
+    s
+}
+
+fn chk(s: &String) -> bool {
+    s.as_str() == "hello hello hello hello 1"
+}
+
+struct Pool {
+    a: Arena,
+    items: Vec<String>,
+}
+
+test "a field beside the allocator" {
+    let mut p = Pool { a: Arena::new(4096), items: [] };
+    with Alloc = &p.a {
+        p.items.push(mk(1));
+    }
+    p.a.reset();  //~ E0305
+    assert(chk(&p.items[0]));
+}
+
+test "assigned" {
+    let mut p = Pool { a: Arena::new(4096), items: [] };
+    with Alloc = &p.a {
+        p.items = [mk(1)];
+    }
+    p.a.reset();  //~ E0305
+    assert(chk(&p.items[0]));
+}
+
+fn fill(a: &Arena, items: &mut Vec<String>) {
+    with Alloc = a {
+        items.push(mk(1));  //~ E0317
+    }
+}
+
+fn first() -> String {
+    let mut p = Pool { a: Arena::new(4096), items: [] };
+    with Alloc = &p.a {  //~ E0308
+        p.items.push(mk(1));
+    }
+    match p.items.pop() {
+        Some(s) => s,
+        None    => String::new(),
+    }
+}
+
+test "moved out, the value dropped" {
+    let s = first();
+    assert(chk(&s));
+}
+
+impl Pool {
+    fn add(&mut self) {
+        with Alloc = &self.a {
+            self.items.push(mk(1));  //~ E0317
+        }
+    }
+}

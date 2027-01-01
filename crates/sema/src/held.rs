@@ -113,6 +113,7 @@ enum Q {
     OwnsDyn,
     MayBeView,
     DropReads,
+    Allocates,
 }
 
 impl Held {
@@ -629,6 +630,53 @@ impl ItemTree {
         })
     }
 
+    /// Whether a value of type `ty` may be an allocator, or give a way to one
+    /// (`alloc.view.1`): it is, holds or reaches a type with an impl of `Alloc`, a `dyn`
+    /// type of a trait that has `Alloc`, or one of `bounded`, the types the bounds in scope
+    /// say have it ([`ItemTree::allocators`]). Memory allocated with no `unsafe` code comes
+    /// from a value of such a type.
+    pub fn may_allocate(&self, ty: &Ty, bounded: &[Ty]) -> bool {
+        let Some(alloc) = self.lang(Lang::Alloc) else {
+            return false;
+        };
+        let held = self.held(ty);
+        held.asks(Q::Allocates, &|p| {
+            p.via != Via::Named
+                && match &p.ty {
+                    Ty::Dyn(tr, _) => self.supertraits_of(tr.trait_).contains(&alloc),
+                    Ty::Adt(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Refined(..) => {
+                        self.impls.iter().any(|i| {
+                            i.trait_ref.as_ref().is_some_and(|t| t.trait_ == alloc)
+                                && match (&i.self_ty, &p.ty) {
+                                    (Ty::Adt(a, ..), Ty::Adt(b, ..)) => a == b,
+                                    // An impl for every type of some kind: for this one too.
+                                    (Ty::Adt(..), _) => false,
+                                    _ => true,
+                                }
+                        })
+                    }
+                    _ => false,
+                }
+        }) || (!bounded.is_empty()
+            && (held.open
+                || held
+                    .find(|p| p.via != Via::Named && bounded.contains(&p.ty))
+                    .is_some()))
+    }
+
+    /// The types the bounds `preds` say are allocators: those bounded by `Alloc`, or by a
+    /// trait that has it.
+    pub fn allocators(&self, preds: &[crate::Pred]) -> Vec<Ty> {
+        let Some(alloc) = self.lang(Lang::Alloc) else {
+            return Vec::new();
+        };
+        crate::traits::elaborate(self, preds)
+            .into_iter()
+            .filter(|p| p.trait_ref.trait_ == alloc)
+            .map(|p| p.ty)
+            .collect()
+    }
+
     /// Whether `t` is state that is changed with no `&mut` borrow of it: a cell, a scope's
     /// handle, or a type not known here, which may be either.
     fn is_shared_state(&self, t: &Ty) -> bool {
@@ -776,6 +824,46 @@ impl ItemTree {
                 t if unknown(t) => return true,
                 // A view that shows no borrow holds them where its type does not say: a
                 // scope's handle, which holds what its tasks borrow.
+                t if self.is_view_adt(t) => {
+                    let shows = self
+                        .held(t)
+                        .any(|q| q.via != Via::Named && matches!(q.ty, Ty::Ref(..)));
+                    if !shows {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.holds_as(of, &borrowed, false)
+    }
+
+    /// Whether a value of type `holder` gives a way to change a place of type `of`, or a
+    /// part of it (`alloc.view.1`): as [`ItemTree::may_borrow_of`], of the borrows that can
+    /// be written through, a `&mut` one no shared borrow is on the way to, or a shared one
+    /// of state changed without a `&mut` borrow.
+    pub fn may_write_of(&self, holder: &Ty, of: &Ty) -> bool {
+        let held = self.held(holder);
+        if held.open {
+            return true;
+        }
+        let mut borrowed = Vec::new();
+        for p in held.parts().into_iter().filter(|p| p.via != Via::Named) {
+            match &p.ty {
+                Ty::Ref(m, to) => {
+                    let writes = match m {
+                        true => p.via != Via::Shared,
+                        false => self.shared_writes(to),
+                    };
+                    if !writes {
+                        continue;
+                    }
+                    if matches!(**to, Ty::Dyn(..)) {
+                        return true;
+                    }
+                    borrowed.push(self.bare(to));
+                }
+                t if unknown(t) => return true,
                 t if self.is_view_adt(t) => {
                     let shows = self
                         .held(t)

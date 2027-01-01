@@ -1,0 +1,6 @@
+[mod]
+name = "allocator_field_errors"
+edition = "2027"
+
+[dependencies]
+alloc = { path = "../../../../../mods/alloc" }

@@ -1,0 +1,77 @@
+// covers: alloc.view.1
+//
+// Memory an allocator gave holds its loan whatever the type of the value that owns it: moved
+// or borrowed out of the view a function returned it in, it is still the allocator's.
+
+use alloc::Arena;
+
+fn mk(n: int) -> String {
+    let mut s = "hello hello hello hello ".to_string();
+    s.push_str(n.text());
+    s
+}
+
+fn chk(s: &String) -> bool {
+    s.as_str() == "hello hello hello hello 1"
+}
+
+view Out {
+    s: String,
+}
+
+fn make(a: &Arena) -> Out {
+    with Alloc = a { Out { s: mk(1) } }
+}
+
+fn name(o: Out) -> String {
+    o.s
+}
+
+test "a field moved out of the view" {
+    let mut a = Arena::new(4096);
+    let o = make(&a);
+    let s = o.s;
+    a.reset();  //~ E0305
+    assert(chk(&s));
+}
+
+test "a field borrowed" {
+    let mut a = Arena::new(4096);
+    let o = make(&a);
+    let s = &o.s;
+    a.reset();  //~ E0305
+    assert(chk(s));
+}
+
+test "a pattern" {
+    let mut a = Arena::new(4096);
+    let Out { s } = make(&a);
+    a.reset();  //~ E0305
+    assert(chk(&s));
+}
+
+test "a function given the view" {
+    let mut a = Arena::new(4096);
+    let s = name(make(&a));
+    a.reset();  //~ E0305
+    assert(chk(&s));
+}
+
+fn get() -> String {
+    let a = Arena::new(4096);
+    let o = make(&a);  //~ E0308
+    o.s
+}
+
+test "the allocator dropped" {
+    let s = get();
+    assert(chk(&s));
+}
+
+test "a copy made after the view, which is dropped after the reset" {
+    let mut a = Arena::new(4096);
+    let o = make(&a);
+    let s = o.s.clone();
+    a.reset();  //~ E0305
+    assert(chk(&s));
+}

@@ -1,0 +1,97 @@
+// covers: alloc.view.1
+//
+// Memory that does not outlive the allocator: a value made and dropped in the block, in a
+// function with lent parameters, which are read there; a copy made with the allocator around
+// the block; memory used while the allocator lives.
+
+use alloc::Arena;
+
+fn mk(n: int) -> String {
+    let mut s = "hello hello hello hello ".to_string();
+    s.push_str(n.text());
+    s
+}
+
+fn chk(s: &String) -> bool {
+    s.as_str() == "hello hello hello hello 1"
+}
+
+struct Parser {
+    a: Arena,
+    n: int,
+}
+
+impl Parser {
+    fn run(&mut self, src: &str) -> int {
+        let k = with Alloc = &self.a {
+            let mut parts: Vec<&str> = [];
+            parts.push(src);
+            parts.len()
+        };
+        self.a.reset();
+        self.n += k;
+        k
+    }
+
+    fn count(&self, xs: &Vec<int>) -> int {
+        with Alloc = &self.a {
+            let mut out: Vec<int> = [];
+            for x in xs.iter() {
+                out.push(*x * 2);
+            }
+            out.len()
+        }
+    }
+}
+
+test "a method of a value that owns its allocator" {
+    let mut p = Parser { a: Arena::new(4096), n: 0 };
+    let xs: Vec<int> = [1, 2, 3];
+    p.run("x") + p.count(&xs)  // => 4
+}
+
+view Out {
+    s: String,
+}
+
+fn make(a: &Arena) -> Out {
+    with Alloc = a { Out { s: mk(1) } }
+}
+
+view Named {
+    a: &Arena,
+}
+
+fn name(w: &Named) -> String {
+    with Alloc = w.a { mk(1) }
+}
+
+test "a copy outlives the allocator's reset" {
+    let mut a = Arena::new(4096);
+    let s = {
+        let o = make(&a);
+        o.s.clone()
+    };
+    a.reset();
+    chk(&s)  // => true
+}
+
+test "owned data from a view of the allocator, used while it lives" {
+    let a = Arena::new(4096);
+    let w = Named { a: &a };
+    let s = name(&w);
+    chk(&s)  // => true
+}
+
+struct Pool {
+    a: Arena,
+    items: Vec<String>,
+}
+
+test "a field beside the allocator, used while it is not reset" {
+    let mut p = Pool { a: Arena::new(4096), items: [] };
+    with Alloc = &p.a {
+        p.items.push(mk(1));
+    }
+    chk(&p.items[0])  // => true
+}
