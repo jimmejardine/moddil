@@ -843,9 +843,10 @@ its impls' are then too), or only the prelude and an allocator's own mod call th
 
 **P157. What the checks' time is spent on, what is left** (`tools/ci.py`, `crates/conformance`,
 `crates/moddil` `tests/`, `crates/wasm`; each M but where it says to decide). The `test` step
-is some 3,700 test-seconds on 32 cores: the projects on each runner 1,270
-(`moddil::projects`), the conformance suite 800, the CLI's commands 500 (`moddil::cli`),
-standard input and output 380 (`moddil::stdio`), the browser's 300 (`moddil::web`). Left:
+is some 4,000 test-seconds on 32 cores (each test's time, added up; 4,500 before): the
+projects on each runner 1,100 (`moddil::projects`), the browser's 700 (`moddil::web`), the
+conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input and output 470
+(`moddil::stdio`). Left:
 - A conformance test that depends on `mods/moddil` (eight in `main`, two in `items`) checks
   all 28 standard mods in its own process, ten seconds each alone: they are the longest
   tests of the suite. The CLI reads them from the cache of checked mods
