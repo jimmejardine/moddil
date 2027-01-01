@@ -1,0 +1,33 @@
+[package]
+name = "moddil-backend"
+description = "What the backends share: how compiled code is run, loaded and reported, whichever code generator made it"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+moddil-env.workspace = true
+moddil-ffi.workspace = true
+moddil-layout.workspace = true
+moddil-lower.workspace = true
+moddil-mir.workspace = true
+moddil-os.workspace = true
+# The mods' C code a program reaches (`c_code`).
+moddil-project.workspace = true
+moddil-rt.workspace = true
+moddil-sema.workspace = true
+moddil-show.workspace = true
+moddil-syntax.workspace = true
+# The stack probe of a loaded object's code, on Windows (`image`).
+libloading.workspace = true
+object.workspace = true
+region.workspace = true
+# A part's name, as a symbol has it (`parts`).
+sha2.workspace = true
+
+[lints]
+workspace = true

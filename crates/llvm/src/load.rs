@@ -2,7 +2,7 @@
 //! suite, which run a program's code beside the interpreter's. (A built program is linked by
 //! the platform's linker.)
 //!
-//! [`moddil_native::Image`] loads it. Its functions' frames ([`crate::eh`]) are registered
+//! [`moddil_backend::Image`] loads it. Its functions' frames ([`crate::eh`]) are registered
 //! with the runtime's unwinder for as long as the image lives.
 
 #![allow(unsafe_code)]
@@ -13,7 +13,7 @@ pub(crate) struct Image {
     /// The table of its functions' frames, registered with the runtime.
     table: Box<[u8]>,
     /// The code: freed after the table is forgotten.
-    image: moddil_native::Image,
+    image: moddil_backend::Image,
 }
 
 impl Drop for Image {
@@ -30,7 +30,7 @@ impl Image {
     ///
     /// An object that is not read, a symbol found nowhere, or a relocation not applied.
     pub(crate) fn load(object: &[u8]) -> Result<Image, CompileError> {
-        let image = moddil_native::Image::load(object)?;
+        let image = moddil_backend::Image::load(object)?;
         let table = frames_table(object, &image)?;
         // SAFETY: the table is in the runtime's layout, of the code just loaded, whose
         // functions keep their frames as `eh::frames` read them; it is forgotten before
@@ -47,7 +47,7 @@ impl Image {
 
 /// The table of `object`'s frames (`moddil_rt::landing`'s layout), its functions where
 /// `image` has them.
-fn frames_table(object: &[u8], image: &moddil_native::Image) -> Result<Box<[u8]>, CompileError> {
+fn frames_table(object: &[u8], image: &moddil_backend::Image) -> Result<Box<[u8]>, CompileError> {
     let frames = crate::eh::frames(object).map_err(CompileError::internal)?;
     let mut data = Vec::new();
     data.extend((frames.len() as u64).to_le_bytes());

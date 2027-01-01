@@ -24,7 +24,8 @@ mod harness;
 use std::time::Instant;
 
 use harness::{Args, Suite};
-use moddil_native::{Options, run_test_runs};
+use moddil_backend::Options;
+use moddil_native::run_test_runs;
 
 /// How many runs each is timed over.
 const RUNS: usize = 3;

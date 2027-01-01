@@ -3,7 +3,7 @@
 use std::io::{IsTerminal, Write};
 
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
-use moddil_native::TraceStep;
+use moddil_backend::TraceStep;
 use moddil_sema::{Diagnostic, ItemTree, Severity};
 use moddil_syntax::TextRange;
 
@@ -168,9 +168,9 @@ impl Stopped {
     pub(crate) fn native(
         db: &dyn moddil_sema::Db,
         program: moddil_sema::Program,
-        stop: moddil_native::Native,
+        stop: moddil_backend::Native,
     ) -> Stopped {
-        use moddil_native::Native;
+        use moddil_backend::Native;
         match stop {
             Native::Trap(class, file, range, parts, waits) => Stopped::Trap {
                 file,

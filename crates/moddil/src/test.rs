@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use moddil_native::Observed;
+use moddil_backend::Observed;
 use moddil_sema::{Db, Program, TestSig};
 use moddil_syntax::TextRange;
 
@@ -96,7 +96,7 @@ pub(crate) fn test(
             },
         ),
         Runner::Native(options) => {
-            let options = moddil_native::Options {
+            let options = moddil_backend::Options {
                 hash_seed: Some(hash_seed),
                 ..options
             };

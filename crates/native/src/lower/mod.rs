@@ -56,10 +56,8 @@ pub(crate) use build::build;
 pub(crate) use compile::compile_in;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
-pub(crate) use kept::whole as code_whole;
 pub(crate) use kept::{build_parts, compile_kept};
 use rt::Rt;
-pub(crate) use units::{OWN, PRELUDE, name_of, tag, unit};
 
 /// A program compiled for its entry points, ready to run. Its code is freed when it is dropped,
 /// with the module's memory ([`crate::arena::Arena`]): a run borrows it until all its tasks
@@ -81,7 +79,7 @@ pub(crate) struct Compiled<'db> {
     pub(crate) kept: bool,
     /// The parts its code was compiled in, where it was a mod at a time ([`units`]): which
     /// were generated, and which read from the cache.
-    pub(crate) parts: Vec<crate::CodePart>,
+    pub(crate) parts: Vec<moddil_backend::CodePart>,
 }
 
 /// A compiled program's code, which lives as long as it is held.
@@ -91,7 +89,7 @@ pub(crate) enum Code {
     Made(Box<JITModule>),
     /// An object's, loaded.
     #[allow(dead_code)] // Held, not read.
-    Loaded(crate::Image),
+    Loaded(moddil_backend::Image),
 }
 
 /// An entry point ready to run: its trampoline's address and that of what drops its result
@@ -105,7 +103,7 @@ pub(crate) struct Ready {
 
 pub use moddil_layout::ERROR_VALUE;
 use moddil_lower::Declared;
-pub use moddil_lower::Threads;
+pub(crate) use moddil_lower::Threads;
 pub use moddil_mir::Site;
 
 pub(crate) struct Compiler<'db, M: Target> {

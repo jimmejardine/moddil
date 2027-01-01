@@ -11,6 +11,7 @@ publish.workspace = true
 
 [dependencies]
 moddil-env.workspace = true
+moddil-backend.workspace = true
 moddil-check.workspace = true
 moddil-mir.workspace = true
 moddil-layout.workspace = true
@@ -18,8 +19,6 @@ moddil-lower.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true
 moddil-rt.workspace = true
-moddil-os.workspace = true
-moddil-show.workspace = true
 moddil-ffi.workspace = true
 # The mods' C code a program reaches (`c_code`).
 moddil-project.workspace = true
@@ -30,8 +29,6 @@ cranelift-jit.workspace = true
 cranelift-native.workspace = true
 cranelift-object.workspace = true
 region.workspace = true
-# The stack probe of a loaded object's code, on Windows (`image`).
-libloading.workspace = true
 # What is kept with a run's code (`kept`).
 serde.workspace = true
 postcard.workspace = true

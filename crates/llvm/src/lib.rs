@@ -10,10 +10,10 @@ mod parts;
 
 pub use parts::build_parts;
 
+use moddil_backend::{Loaded, Native, Observed, Options, Threads};
 use moddil_layout::TargetSpec;
 use moddil_mir::CompileError;
 use moddil_mir::Site;
-use moddil_native::{Loaded, Native, Observed, Options, Threads};
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
 
 pub use emit::Opt;
@@ -148,7 +148,7 @@ pub fn build_object(
     db: &dyn Db,
     program: Program,
     index: u32,
-    how: moddil_native::Build,
+    how: moddil_backend::Build,
 ) -> Result<Vec<Vec<u8>>, Native> {
     let built = || -> Result<Vec<Vec<u8>>, CompileError> {
         let api = ffi::api().map_err(CompileError::host)?;
@@ -367,9 +367,9 @@ fn main() -> (bool, bool, int) {
         let db = moddil_sema::Database::default();
         let file = moddil_mir::checked(&db, "fn main() -> int { 6 * 7 }");
         let main = moddil_sema::item_tree(&db, file).main_fn().expect("a main");
-        let how = moddil_native::Build {
+        let how = moddil_backend::Build {
             release: true,
-            ..moddil_native::Build::default()
+            ..moddil_backend::Build::default()
         };
         let objects = match build_object(&db, file, main, how) {
             Ok(objects) => objects,

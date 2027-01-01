@@ -11,11 +11,11 @@ publish.workspace = true
 
 [dependencies]
 moddil-env.workspace = true
+moddil-backend.workspace = true
 moddil-check.workspace = true
 moddil-layout.workspace = true
 moddil-lower.workspace = true
 moddil-mir.workspace = true
-moddil-native.workspace = true
 # The key of a mod's code, and what is kept of a program built from parts (`parts`).
 sha2.workspace = true
 postcard.workspace = true
@@ -31,6 +31,8 @@ moddil-env.workspace = true
 object.workspace = true
 
 [dev-dependencies]
+# Cranelift's code, which its tests hold LLVM's to.
+moddil-native.workspace = true
 moddil-rt.workspace = true
 corosensei.workspace = true
 

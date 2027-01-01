@@ -3,7 +3,7 @@
 //!
 //! - The program is lowered once as it is for one object, and nothing of that is compiled:
 //!   it gives the list of the functions the program compiles to, each with the name its
-//!   symbol has. Each is of a unit as `moddil_native::parts::unit_of` says.
+//!   symbol has. Each is of a unit as `moddil_backend::parts::unit_of` says.
 //! - A module is then made for each unit, of the unit's functions in the order of their
 //!   names. A function of another unit is a declaration, and where it is small its body is
 //!   there too, for LLVM to inline and not to emit (`available_externally`): without, no
@@ -25,9 +25,9 @@
 use moddil_mir::CompileError;
 use std::rc::Rc;
 
+use moddil_backend::parts::{OWN, PRELUDE, name_of, tag, unit_of};
+use moddil_backend::{Build, BuiltParts, CodePart, Native};
 use moddil_mir::Site;
-use moddil_native::parts::{OWN, PRELUDE, name_of, tag, unit_of};
-use moddil_native::{Build, BuiltParts, CodePart, Native};
 use moddil_sema::{Database, Item, Lang, Program, Ty};
 use moddil_syntax::TextRange;
 use sha2::{Digest, Sha256};
@@ -88,7 +88,7 @@ pub fn build_parts(
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, Native> {
-    if moddil_native::parts::whole() || !moddil_check::cache::keeps() {
+    if moddil_backend::parts::whole() || !moddil_check::cache::keeps() {
         return Ok(None);
     }
     built(db, program, index, how, made_as).map_err(Native::Unsupported)
@@ -239,7 +239,7 @@ fn built(
     c.begin();
     let exit = c.prelude_ty(Lang::ExitCode)?;
     if ret != Ty::Unit && ret.adt() != exit.adt() && !dyn_types.is_empty() {
-        let show = moddil_native::show::Show::new(items, &dyn_types, c.layouts.word());
+        let show = moddil_backend::show::Show::new(items, &dyn_types, c.layouts.word());
         if !show.table(&ret).0.dyns.is_empty() {
             return Ok(None);
         }

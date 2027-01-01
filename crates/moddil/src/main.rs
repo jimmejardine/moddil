@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use moddil_native::{Options, TargetSpec, Threads};
+use moddil_backend::{Options, TargetSpec, Threads};
 
 use program::Checked;
 use run::Runner;

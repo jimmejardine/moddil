@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 moddil-env.workspace = true
+moddil-backend.workspace = true
 moddil-check.workspace = true
 moddil-interp.workspace = true
 moddil-mir.workspace = true

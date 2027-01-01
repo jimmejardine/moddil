@@ -39,6 +39,7 @@ todo = "warn"
 # when a slice first needs it; entries no crate uses are never resolved or built.
 [workspace.dependencies]
 # Internal crates.
+moddil-backend = { path = "crates/backend", version = "0.0.0" }
 moddil-check = { path = "crates/check", version = "0.0.0" }
 moddil-env = { path = "crates/env", version = "0.0.0" }
 moddil-grammar = { path = "crates/grammar", version = "0.0.0" }

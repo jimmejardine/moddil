@@ -267,7 +267,7 @@ fn native(
     db: &Database,
     program: Program,
     index: u32,
-    runs: &[moddil_native::Options],
+    runs: &[moddil_backend::Options],
     want: i64,
 ) -> Vec<(usize, String)> {
     moddil_native::run_test_runs(db, program, index, runs)
@@ -285,9 +285,9 @@ fn native(
 }
 
 /// Options for the deterministic runtime under each of `seeds`.
-fn seeded(seeds: impl Iterator<Item = u64>) -> Vec<moddil_native::Options> {
+fn seeded(seeds: impl Iterator<Item = u64>) -> Vec<moddil_backend::Options> {
     seeds
-        .map(|seed| moddil_native::Options {
+        .map(|seed| moddil_backend::Options {
             seed,
             ..Default::default()
         })
@@ -335,7 +335,7 @@ fn a_task_tree_gives_its_value_in_parallel() {
     let runs = count("MODDIL_STRESS_SEEDS", 300).div_ceil(15);
     let (file, texts, values) = trees(count("MODDIL_STRESS_TREES", 12));
     let (db, program) = checked(&file);
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         ..Default::default()
     };
@@ -371,7 +371,7 @@ fn spinning_tasks_give_way_in_parallel() {
     let program = Program::of_project(&db, &p);
     let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         ..Default::default()
     };
@@ -414,7 +414,7 @@ fn recursing_tasks_give_way_in_parallel() {
     let program = Program::of_project(&db, &p);
     let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         ..Default::default()
     };
@@ -444,7 +444,7 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
     let program = Program::of_project(&db, &project(text));
     let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         ..Default::default()
     };
@@ -454,7 +454,7 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
         .enumerate()
     {
         assert!(
-            matches!(r, Err(moddil_native::Native::Trap(..))),
+            matches!(r, Err(moddil_backend::Native::Trap(..))),
             "run {k}: {r:?}"
         );
     }
@@ -537,7 +537,7 @@ test "naps at once" {
     let program = Program::of_project(&db, &p);
     let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         workers: Some(2),
         ..Default::default()
@@ -585,7 +585,7 @@ fn a_race_in_compiled_code_is_reported_in_parallel() {
     let program = Program::of_project(&db, &p);
     let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
-    let options = moddil_native::Options {
+    let options = moddil_backend::Options {
         parallel: true,
         workers: Some(2),
         ..Default::default()

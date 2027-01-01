@@ -198,7 +198,7 @@ pub(crate) fn compile_object(
     db: &dyn Db,
     program: Program,
     item: Item,
-    how: crate::Build,
+    how: moddil_backend::Build,
 ) -> Result<Vec<u8>, CompileError> {
     // Lines are kept only for an object that gets line tables: the code is not the same.
     let lines = how.release && crate::dwarf::written_for(how.target.object_format());
@@ -319,7 +319,8 @@ impl<M: Target> Compiler<'_, M> {
         if !self.shows(ret)? || self.dyn_types.is_empty() {
             return Ok(false);
         }
-        let show = crate::show::Show::new(self.items, &self.dyn_types, self.layouts.word());
+        let show =
+            moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word());
         Ok(!show.table(ret).0.dyns.is_empty())
     }
 
@@ -330,7 +331,8 @@ impl<M: Target> Compiler<'_, M> {
         let mut types = Vec::new();
         if shown {
             let (table, root) =
-                crate::show::Show::new(self.items, &self.dyn_types, self.layouts.word()).table(ret);
+                moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word())
+                    .table(ret);
             let bytes = table.encode();
             types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             types.extend_from_slice(&u64::from(root).to_le_bytes());

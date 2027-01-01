@@ -162,7 +162,7 @@ impl<'a> Show<'a> {
             },
             // An error set: the member its id says.
             Ty::Errors(ms) => Node::Errors {
-                value: crate::lower::ERROR_VALUE,
+                value: moddil_layout::ERROR_VALUE,
                 members: ms
                     .iter()
                     .filter_map(|t| Some((t.adt()?, self.describe(t))))
@@ -251,7 +251,7 @@ impl<'a> Show<'a> {
     pub fn error(&mut self, mem: &dyn Memory, errors: &[Ty], p: u64) -> String {
         let id = mem.bits(p, 8) as u32;
         match errors.iter().find(|t| t.adt() == Some(id)).cloned() {
-            Some(t) => self.render(mem, &t, p + u64::from(crate::lower::ERROR_VALUE)),
+            Some(t) => self.render(mem, &t, p + u64::from(moddil_layout::ERROR_VALUE)),
             None => "<an error>".to_string(),
         }
     }

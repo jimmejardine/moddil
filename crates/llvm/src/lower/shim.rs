@@ -402,7 +402,7 @@ impl Compiler<'_> {
         let mut types = Vec::new();
         if shown {
             let (table, root) =
-                moddil_native::show::Show::new(self.items, &self.dyn_types, self.layouts.word())
+                moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word())
                     .table(ret);
             let bytes = table.encode();
             types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());

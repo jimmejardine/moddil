@@ -9,7 +9,7 @@
 
 use moddil_layout::Layouts;
 use moddil_mir::CompileError;
-use moddil_native::backend::Site;
+use moddil_mir::Site;
 use moddil_sema::{Database, Db, Item, ItemTree, Program, Ty};
 
 use crate::module::{Layout, WasmModule};
@@ -177,7 +177,7 @@ fn finish(
     }
     let (bytes, layout) = lowered
         .module
-        .finish(out, moddil_native::backend::ERROR_VALUE + err)?;
+        .finish(out, moddil_layout::ERROR_VALUE + err)?;
     Ok(Compiled {
         bytes,
         layout,

@@ -57,7 +57,7 @@ pub(crate) fn timings(
 /// What `--timings` says of code compiled and kept a mod at a time (`parts`): the mods whose
 /// code was generated, and those whose code was read from the cache, each with how many
 /// functions it has. `None` for code that is not in parts.
-pub(crate) fn code_parts(parts: &[moddil_native::CodePart]) -> Option<String> {
+pub(crate) fn code_parts(parts: &[moddil_backend::CodePart]) -> Option<String> {
     if parts.is_empty() {
         return None;
     }

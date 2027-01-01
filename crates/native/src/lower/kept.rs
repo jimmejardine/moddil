@@ -1,5 +1,5 @@
 //! A run's code, kept: what the entries of a program reach compiled into an object file,
-//! which is loaded ([`crate::Image`]) in place of code made in memory and kept in the cache
+//! which is loaded ([`moddil_backend::Image`]) in place of code made in memory and kept in the cache
 //! of what a compiler made (`moddil_check::cache::made`), under the key of the program
 //! whole, so the next run of the program as it is generates nothing.
 //!
@@ -16,7 +16,8 @@ use moddil_sema::{Database, Item, Program, Ty};
 
 use super::build::build;
 use super::{Code, Compiled, Ready, Site, Threads, compile, files_of, isa};
-use crate::Image;
+use moddil_backend::Image;
+use moddil_backend::parts::whole;
 
 /// What a run reads beside the code of [`compile_kept`]'s object.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -95,23 +96,15 @@ pub(crate) fn compile_kept<'db>(
     Ok(compiled)
 }
 
-/// Whether a run's code is kept as one object of the program whole, as it is for a program
-/// too large to list: `MODDIL_CODE_PARTS=off` says so, for measuring one against the other.
-pub(crate) fn whole() -> bool {
-    static OFF: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| moddil_env::CODE_PARTS.is("off"));
-    *OFF
-}
-
 /// A debug build's objects, a mod's code each ([`super::units::build`]): `None` where the
 /// build is one object (a release build, the cache off, `MODDIL_CODE_PARTS=off`).
 pub(crate) fn build_parts(
     db: &Database,
     program: Program,
     main: Item,
-    how: crate::Build,
+    how: moddil_backend::Build,
     made_as: &str,
-) -> Result<Option<crate::BuiltParts>, CompileError> {
+) -> Result<Option<moddil_backend::BuiltParts>, CompileError> {
     if whole() || how.release || !moddil_check::cache::keeps() {
         return Ok(None);
     }

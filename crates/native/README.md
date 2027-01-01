@@ -3,8 +3,7 @@
 ## What it is for
 
 The Cranelift backend: instance MIR lowered to Cranelift IR, then run in process by Cranelift's JIT
-or written as an object for `moddil build`. It also holds what the other backends share with it: a
-loaded image, the host's functions, and the choices of lowering that are no backend's own.
+or written as an object for `moddil build`.
 
 ## What it does not do
 
@@ -19,7 +18,8 @@ loaded image, the host's functions, and the choices of lowering that are no back
 - `run_test`, `run_main`, `Tests` and `build_object` in `src/lib.rs`.
 - `src/lower/`: MIR to Cranelift IR. `src/lower/body/` is a function's body: `src/lower/body/emit.rs`
   has the instructions, for the lowering `moddil-lower` writes once for every backend.
-- `src/jit.rs` and `src/image.rs`: code made in process, and an object loaded.
+- `src/jit.rs`: code made in process, and run. What runs it, or an object loaded, is
+  `moddil-backend`'s.
 - `src/backend.rs`: the `Target` trait that the JIT, an object and the WASM module each are.
 
 ## What must stay true
@@ -130,7 +130,7 @@ so both are the same code.
 - **A run's code, kept** ([`lower/kept.rs`](src/lower/kept.rs)): `Tests::compile_kept` and
   `run_main_kept`, which `moddil test` and `moddil run` use, compile what the entries reach
   into an object file (Cranelift's, for this machine's own processor, not position
-  independent) and load it in place of the JIT's code ([`image.rs`](src/image.rs): its
+  independent) and load it in place of the JIT's code ([`moddil_backend::Image`](../backend/src/image.rs): its
   sections copied into one block of memory that can run, its COFF or ELF relocations for
   x86-64 applied, what it names outside itself found among the runtime's functions and words
   and the C libraries loaded, its `moddil_unwind_table` registered). The object is kept in
@@ -187,7 +187,7 @@ so both are the same code.
   the unwinding table and what else a built program exports by the lowering; [`src/lower/data.rs`](src/lower/data.rs) is the one place that becomes a
   Cranelift `DataDescription`. They become Cranelift's types at the edge (`clif`,
   [`src/lower/abi.rs`](src/lower/abi.rs)), so the lowering decides none of them.
-  [`src/show.rs`](src/show.rs) describes types from the same layouts for
+  [`moddil_backend::show`](../backend/src/show.rs) describes types from the same layouts for
   [`moddil-show`](../show/README.md).
 - The conformance suite runs every file it can natively, and its results must equal the
   interpreter's.

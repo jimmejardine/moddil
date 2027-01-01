@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use moddil_native::TargetSpec;
-use moddil_native::target::{Arch, ObjectFormat};
+use moddil_backend::TargetSpec;
+use moddil_backend::target::{Arch, ObjectFormat};
 use sha2::{Digest, Sha256};
 
 /// The Python the module is built for.

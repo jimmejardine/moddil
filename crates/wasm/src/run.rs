@@ -25,9 +25,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use moddil_backend::show::{Memory, Show};
+use moddil_mir::Site;
 use moddil_mir::TrapClass;
-use moddil_native::backend::Site;
-use moddil_native::show::{Memory, Show};
 use moddil_sema::{Database, Db, Item, Program};
 use moddil_syntax::TextRange;
 
@@ -57,7 +57,7 @@ pub enum Wasm {
         u32,
         TextRange,
         String,
-        Vec<moddil_native::TraceStep>,
+        Vec<moddil_backend::TraceStep>,
         Vec<String>,
     ),
     /// There is no host to run it in (Node): why.
@@ -697,7 +697,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                 .suppressed
                 .iter()
                 .map(|&(adt, at)| {
-                    moddil_native::backend::show_error(c.items, &mut show, &mem, adt, at as usize)
+                    moddil_backend::show_error(c.items, &mut show, &mem, adt, at as usize)
                 })
                 .collect()
         };
@@ -735,7 +735,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                 *file,
                 *range,
                 error,
-                moddil_native::backend::trace_steps(&c.sites, &trace),
+                moddil_backend::trace_steps(&c.sites, &trace),
                 end.suppressed,
             )),
             _ => Err(Wasm::Unsupported(CompileError::internal(
@@ -857,13 +857,13 @@ fn trap_of(
     parts: Vec<(TextRange, Option<String>)>,
     waits: Option<String>,
 ) -> Wasm {
-    match moddil_native::backend::reported(sites, t) {
-        moddil_native::Native::Trap(class, file, range, ..) => {
+    match moddil_backend::reported(sites, t) {
+        moddil_backend::Native::Trap(class, file, range, ..) => {
             let here = t.reported_at(|_| false) == t.site && !t.tracked;
             let parts = if here { parts } else { Vec::new() };
             Wasm::Trap(class, file, range, parts, waits)
         }
-        moddil_native::Native::Unsupported(why) => Wasm::Unsupported(why),
+        moddil_backend::Native::Unsupported(why) => Wasm::Unsupported(why),
         other => Wasm::Crash(format!("{other:?}")),
     }
 }

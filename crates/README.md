@@ -41,6 +41,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`check/`](check/README.md) | `moddil-check` | Checks a program whole: every diagnostic, those of evaluating its consts too, and the cache of what this compiler checked and made |
 | [`conformance/`](conformance/README.md) | `moddil-conformance` | The conformance runner |
 | [`lower/`](lower/README.md) | `moddil-lower` | MIR's lowering, written once over what a backend emits: what the Cranelift and LLVM backends share |
+| [`backend/`](backend/README.md) | `moddil-backend` | What the backends share: how compiled code is run, loaded and reported, whichever code generator made it |
 | [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT or written as objects |
 | [`llvm/`](llvm/README.md) | `moddil-llvm` | The LLVM backend, for release builds: MIR to LLVM IR, through bindings of our own to its C API |
 | [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node and in browsers |
@@ -96,12 +97,13 @@ moddil-gpu           layout, mir, sema, syntax
 moddil-interp        ffi, layout, mir, os, sched, sema, syntax
 moddil-check         env, ffi, gpu, interp, layout, mir, project, sema, syntax
 moddil-lower         gpu, layout, mir, num, rt, sema, syntax
+moddil-backend       env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
 moddil-lsp           check, fmt, project, sema, sources, syntax
-moddil-native        check, env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
-moddil-llvm          check, env, layout, lower, mir, native, rt, sema, syntax
-moddil-wasm          check, env, layout, mir, native, os, rt, sema, syntax
-moddil               check, env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
-moddil-conformance   check, ffi, interp, llvm, mir, native, project, sema, syntax, wasm
+moddil-llvm          backend, check, env, layout, lower, mir, rt, sema, syntax
+moddil-native        backend, check, env, ffi, layout, lower, mir, project, rt, sema, syntax
+moddil-wasm          backend, check, env, layout, mir, native, os, rt, sema, syntax
+moddil               backend, check, env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
+moddil-conformance   backend, check, ffi, interp, llvm, mir, native, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->
 

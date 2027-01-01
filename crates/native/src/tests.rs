@@ -873,7 +873,7 @@ fn a_trap_is_recorded_from_its_statements_line() {
     let main = items.main_fn().expect("a main");
     let mut target = TargetSpec::host();
     target.target.os = moddil_syntax::target::Os::Linux;
-    target.env = target::Env::Gnu;
+    target.env = moddil_layout::target::Env::Gnu;
     let build = |release: bool| {
         build_object(
             &db,
@@ -1053,7 +1053,7 @@ fn another_targets_code_is_refused_by_name() {
     } else {
         Os::Linux
     };
-    other.env = target::Env::Gnu;
+    other.env = moddil_layout::target::Env::Gnu;
     let why = lower::isa(&other.native(), true)
         .err()
         .expect("another machine's processor");
@@ -1120,7 +1120,7 @@ mod arena {
             Arena::reserve(part).expect("address space"),
         )
         .map_err(|why| why.to_string())?;
-        let (_, result, _) = compiled.run(0, Some(Vec::new()), crate::Options::default());
+        let (_, result, _) = compiled.run(0, Some(Vec::new()), moddil_backend::Options::default());
         result.map_err(|e| format!("{e:?}"))
     }
 

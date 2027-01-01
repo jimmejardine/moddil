@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use moddil_native::Observed;
+use moddil_backend::Observed;
 use moddil_project::Project;
 use moddil_sema::{Database, Program};
 

@@ -70,10 +70,10 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   - `Simd` and `Mask` are lowered lane by lane, in memory: the vectors are LLVM's to make;
   - a `const` and a `const { }` block are data frozen when compiling, as Cranelift's are.
 - **Run in this process** ([`src/load.rs`](src/load.rs)): `Compiled` and `Tests` compile
-  entry points into one object, which `moddil_native::Image` loads (its sections copied into
+  entry points into one object, which `moddil_backend::Image` loads (its sections copied into
   memory that can run, its COFF or ELF relocations applied, what it names outside itself
   found among the runtime's functions and the C libraries loaded), its frames registered, and run as
-  `moddil-native` runs Cranelift's code (`moddil_native::Loaded`): the same observed values,
+  `moddil-native` runs Cranelift's code (`moddil_backend::Loaded`): the same observed values,
   results and traps. The conformance suite's `llvm` runner and the benchmarks' `llvm` column
   are this.
 - **Built ahead of time** (`build_object`): two objects, the program's, which exports what
@@ -81,7 +81,7 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   `moddil_exit_code` and the tables a trap is reported from), and the table its code is
   unwound by, which its entry registers (`moddil_rt_register_frames`).
 - **Built ahead of time, a mod an object** ([`src/parts.rs`](src/parts.rs), `build_parts`):
-  the units `moddil_native`'s debug build has (`moddil_native::parts`). The program is
+  the units `moddil-native`'s debug build has (`moddil_backend::parts`). The program is
   lowered once as one module for the list of what it compiles to; then a module is made
   for each unit, of its functions in the order of their names. A function of another unit
   is a declaration, and a small one's body is there too, `available_externally`, for LLVM

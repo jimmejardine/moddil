@@ -5,7 +5,7 @@
 
 /// What the compiler gives a run: its sites, and its files' paths and text.
 pub(crate) struct HostData<'a> {
-    pub(crate) sites: &'a [crate::lower::Site],
+    pub(crate) sites: &'a [moddil_mir::Site],
     pub(crate) files: &'a [(String, String)],
 }
 
@@ -17,7 +17,7 @@ pub(crate) fn trap_text(t: &moddil_rt::Trapped, which: u32) -> String {
     let Some(h) = (unsafe { host.as_ref() }) else {
         return String::new();
     };
-    match crate::backend::reported(h.sites, t) {
+    match crate::reported(h.sites, t) {
         crate::Native::Trap(class, file, range, ..) => {
             if which == 0 {
                 class.to_string()

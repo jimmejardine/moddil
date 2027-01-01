@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use moddil_native::TargetSpec;
-use moddil_native::target::ObjectFormat;
+use moddil_backend::TargetSpec;
+use moddil_backend::target::ObjectFormat;
 use moddil_project::Project;
 use moddil_sema::{ItemTree, ModInfo, Program, ProgramFile, SourceFile};
 
@@ -54,7 +54,7 @@ pub(crate) fn c_code(
 ) -> Result<Vec<moddil_ffi::Built>, String> {
     let reached = checked.reached_c(checked.program, target.target);
     let (db, project) = (&checked.db, &checked.project);
-    moddil_native::c_code::built_reached(db, checked.program, project, target, &reached)
+    moddil_backend::c_code::built_reached(db, checked.program, project, target, &reached)
         .map_err(|why| format!("building the C code: {why}"))
 }
 
@@ -65,11 +65,11 @@ pub(crate) fn c_code(
 fn native_object<T>(
     name: &str,
     files: &[(String, String)],
-    built: Result<T, moddil_native::Native>,
+    built: Result<T, moddil_backend::Native>,
 ) -> Result<T, String> {
     match built {
         Ok(o) => Ok(o),
-        Err(moddil_native::Native::Unsupported(what)) => {
+        Err(moddil_backend::Native::Unsupported(what)) => {
             if let Some(d) = what.diagnostic()
                 && let Some((file, text)) = files.get(d.file as usize)
             {
@@ -159,7 +159,7 @@ pub(crate) struct How<'a> {
     pub(crate) release: bool,
     /// The backend asked for, if one was.
     pub(crate) backend: Option<Backend>,
-    pub(crate) options: &'a moddil_native::Options,
+    pub(crate) options: &'a moddil_backend::Options,
     pub(crate) target: &'a TargetSpec,
 }
 
@@ -169,7 +169,7 @@ pub(crate) struct How<'a> {
 /// it without (unless LLVM was asked for by name).
 fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
     let (db, program) = (&checked.db, checked.program);
-    let build = moddil_native::Build {
+    let build = moddil_backend::Build {
         target: *how.target,
         release: how.release,
         threads: how.options.threads,
@@ -231,7 +231,7 @@ fn generated(
     checked: &Checked,
     main: u32,
     how: &How<'_>,
-    build: moddil_native::Build,
+    build: moddil_backend::Build,
     llvm: bool,
 ) -> Result<Vec<Vec<u8>>, String> {
     let (db, program, name) = (&checked.db, checked.program, &checked.name);

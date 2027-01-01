@@ -127,7 +127,7 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - Before each entry, the data is restored as it was, so one entry's `const` items aren't
     another's.
   - The exchange (a command a line, a JSON object a line) is described at the top of
-    [`host.cjs`](src/host.cjs). The renderer ([`moddil_native::show`](../native/src/show.rs))
+    [`host.cjs`](src/host.cjs). The renderer ([`moddil_backend::show`](../backend/src/show.rs))
     shows a value here, from its bytes. `run.rs` says, with the program, which observations are
     shown from their own bytes alone (`Show::in_place`: numbers, and structs, enums, tuples and
     arrays of them), and with a run whether its result is: the host sends those bytes with the

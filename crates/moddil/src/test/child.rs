@@ -20,7 +20,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use moddil_native::{Options, Threads};
+use moddil_backend::{Options, Threads};
 
 use super::{TestRun, in_parallel, judged, timed_out, under_seeds, workers};
 use crate::program::Checked;

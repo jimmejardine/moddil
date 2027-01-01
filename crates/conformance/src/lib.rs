@@ -360,7 +360,7 @@ impl Implementation for Native {
     }
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        run_native(loaded, checked, moddil_native::Options::default())
+        run_native(loaded, checked, moddil_backend::Options::default())
     }
 
     fn checks(&self) -> bool {
@@ -378,9 +378,9 @@ impl Implementation for NativeParallel {
     }
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        let options = moddil_native::Options {
+        let options = moddil_backend::Options {
             parallel: true,
-            ..moddil_native::Options::default()
+            ..moddil_backend::Options::default()
         };
         run_native(loaded, checked, options)
     }
@@ -404,9 +404,9 @@ impl Implementation for NativeOneThread {
     }
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        let options = moddil_native::Options {
-            threads: moddil_native::Threads::One,
-            ..moddil_native::Options::default()
+        let options = moddil_backend::Options {
+            threads: moddil_backend::Threads::One,
+            ..moddil_backend::Options::default()
         };
         run_native(loaded, checked, options)
     }
@@ -435,7 +435,7 @@ impl Implementation for Llvm {
         if let Err(why) = moddil_llvm::available() {
             return Attempt::NoHost(why.to_string());
         }
-        run_compiled(loaded, checked, moddil_native::Options::default(), true)
+        run_compiled(loaded, checked, moddil_backend::Options::default(), true)
     }
 
     fn checks(&self) -> bool {
@@ -447,7 +447,7 @@ impl Implementation for Llvm {
 fn run_native(
     loaded: &Loaded,
     checked: Option<Checked>,
-    options: moddil_native::Options,
+    options: moddil_backend::Options,
 ) -> Attempt {
     run_compiled(loaded, checked, options, false)
 }
@@ -463,7 +463,7 @@ enum Compiled<'db> {
 fn run_compiled(
     loaded: &Loaded,
     checked: Option<Checked>,
-    options: moddil_native::Options,
+    options: moddil_backend::Options,
     llvm: bool,
 ) -> Attempt {
     let (Ok(project), Some(checked)) = (loaded, checked) else {
@@ -477,7 +477,7 @@ fn run_compiled(
     let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
     // The mods' C code the tests reach, loaded for the compiled code to call, as `moddil test`
     // loads it (`ffi.native.1`): `net`'s TLS, through `http`.
-    let built = match moddil_native::c_code::built(&db, program, project) {
+    let built = match moddil_backend::c_code::built(&db, program, project) {
         Ok(built) => built,
         Err(why) => panic!("building the C code: {why}"),
     };
@@ -496,7 +496,7 @@ fn run_compiled(
     };
     let tests = match compiled {
         Ok(tests) => tests,
-        Err(moddil_native::Native::Unsupported(why)) => return Attempt::Refused(why.to_string()),
+        Err(moddil_backend::Native::Unsupported(why)) => return Attempt::Refused(why.to_string()),
         // Compiling gives no other error.
         Err(other) => return Attempt::Refused(format!("{other:?}")),
     };
@@ -513,10 +513,10 @@ fn run_compiled(
         );
         match result {
             Ok(()) => {}
-            Err(moddil_native::Native::Trap(_, file, range, ..)) => {
+            Err(moddil_backend::Native::Trap(_, file, range, ..)) => {
                 outcome.traps.insert(line_of(project, file, range.start));
             }
-            Err(moddil_native::Native::Failed(file, range, _, trace, suppressed)) => {
+            Err(moddil_backend::Native::Failed(file, range, _, trace, suppressed)) => {
                 let at = line_of(project, file, range.start);
                 outcome.errors.insert(at.clone());
                 for (f, r, note) in trace {
@@ -527,14 +527,14 @@ fn run_compiled(
                 }
             }
             // A leak is a disagreement: no interpreter observes one.
-            Err(moddil_native::Native::Leak(n)) => {
+            Err(moddil_backend::Native::Leak(n)) => {
                 outcome.observed.push((
                     line_of(project, 0, 0),
                     format!("native code leaked {n} allocations"),
                 ));
             }
             // Not a file it cannot compile: a run that ended as none should.
-            Err(moddil_native::Native::Unsupported(why)) => {
+            Err(moddil_backend::Native::Unsupported(why)) => {
                 outcome.observed.push((
                     line_of(project, 0, 0),
                     format!("the native run stopped: {why}"),

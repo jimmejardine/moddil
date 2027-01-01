@@ -1,6 +1,6 @@
 //! A run's code, kept a mod at a time: what the entries of a program reach is compiled into
 //! an object for each mod that has some of it, and the objects are loaded together
-//! ([`crate::Image::load_all`]). A mod's object is kept in the cache of what the compiler
+//! ([`moddil_backend::Image::load_all`]). A mod's object is kept in the cache of what the compiler
 //! made (`moddil_check::cache::made_units`) under a key of all its bytes are made from,
 //! so a program that changed generates the code of the mods whose code changed and reads
 //! the others'.
@@ -54,14 +54,15 @@ use cranelift_module::{
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use moddil_layout::TargetSpec;
 use moddil_mir::{Code, Instance, Instances, Shim};
-use moddil_sema::{Database, Item, ItemTree, Program, ProgramFile, Src, Ty};
+use moddil_sema::{Database, Item, ItemTree, Program, Ty};
 use sha2::{Digest, Sha256};
 
 use super::build::LISTED;
 use super::frozen::{Does, Values};
 use super::{Code as Held, Compiled, Compiler, Ready, Site, Threads, files_of};
 use crate::backend::Target;
-use crate::{CodePart, Image};
+use moddil_backend::parts::{OWN, name_of, tag, unit_of};
+use moddil_backend::{CodePart, Image};
 
 /// The symbol whose value is where an object's sites begin among the program's.
 const SITE_BASE: &str = "moddil_site_base";
@@ -69,13 +70,6 @@ const SITE_BASE: &str = "moddil_site_base";
 /// The symbol whose value is where the types of an object's vtables begin among the
 /// program's.
 const DYN_BASE: &str = "moddil_dyn_base";
-
-/// The unit of the program's own mod: the program's first.
-pub(crate) const OWN: u32 = 0;
-
-/// The unit of what names no mod: the prelude's functions, and the glue of types no mod
-/// declares.
-pub(crate) const PRELUDE: u32 = u32::MAX;
 
 /// Which part of a program's code a module is.
 pub(super) struct Part {
@@ -182,90 +176,6 @@ impl<M: Target> Compiler<'_, M> {
         let base = self.part.as_ref().map(Part::site_base);
         site_value(&mut self.module, b, base, n)
     }
-}
-
-/// The mod a thing from `src` is written in, which a derived one has from where its
-/// `derive` is: `None` for the prelude's.
-fn mod_of(files: &[ProgramFile], src: Src, origin: Option<u32>) -> Option<u32> {
-    let file = match src {
-        Src::File(f) => Some(f),
-        Src::Derived => origin,
-        Src::Prelude => None,
-    };
-    files.get(file? as usize).map(|f| f.mod_)
-}
-
-/// The mod a function, a test or a closure is written in.
-fn mod_of_item(items: &ItemTree, files: &[ProgramFile], item: Item) -> Option<u32> {
-    match item.owner() {
-        Item::Fn(f) => {
-            let sig = items.fns.get(f as usize)?;
-            mod_of(files, sig.src, sig.origin.map(|o| o.file))
-        }
-        Item::Test(t) => mod_of(files, Src::File(items.tests.get(t as usize)?.file), None),
-        Item::Closure(..) => None,
-    }
-}
-
-/// The mods `ty` names, added to `mods`: those its structs, enums, refinements, traits and
-/// closures are written in.
-fn mods_of(items: &ItemTree, files: &[ProgramFile], ty: &Ty, mods: &mut Vec<u32>) {
-    let found = std::cell::RefCell::new(Vec::new());
-    ty.any(&|t| {
-        let of = match t {
-            Ty::Adt(a, ..) => {
-                (items.adts.get(*a as usize)).and_then(|d| mod_of(files, d.src, None))
-            }
-            Ty::Refined(r, ..) => {
-                (items.types.get(*r as usize)).and_then(|d| mod_of(files, d.src, None))
-            }
-            Ty::Dyn(tr, _) => {
-                (items.traits.get(tr.trait_ as usize)).and_then(|d| mod_of(files, d.src, None))
-            }
-            Ty::Closure(c) => mod_of_item(items, files, c.owner),
-            Ty::Anon(a) => mod_of_item(items, files, a.owner),
-            Ty::Opaque(o) => mod_of_item(items, files, Item::Fn(o.func)),
-            _ => None,
-        };
-        found.borrow_mut().extend(of);
-        false
-    });
-    mods.append(&mut found.into_inner());
-}
-
-/// The unit `code`'s function is compiled in: the program's own mod's if it names anything
-/// of that mod; or else the mod its item is written in, or the last its type names; the
-/// prelude's if it names none.
-pub(crate) fn unit(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
-    let mut named = Vec::new();
-    let mut tys = |tys: &[Ty]| {
-        for ty in tys {
-            mods_of(items, files, ty, &mut named);
-        }
-    };
-    let home = match code {
-        Code::Item(Instance { item, targs }) => {
-            tys(targs);
-            mod_of_item(items, files, *item)
-        }
-        Code::Drop(ty)
-        | Code::Rebias(ty)
-        | Code::Shared(ty)
-        | Code::AnonThunk(ty, _)
-        | Code::CallOnce(ty) => {
-            tys(std::slice::from_ref(ty));
-            None
-        }
-        Code::KeptThunk(ty, _, args) => {
-            tys(std::slice::from_ref(ty));
-            tys(args);
-            None
-        }
-    };
-    if home == Some(OWN) || named.contains(&OWN) {
-        return OWN;
-    }
-    home.or_else(|| named.into_iter().max()).unwrap_or(PRELUDE)
 }
 
 /// A hasher that is a key's: what is hashed into it is hashed into the key.
@@ -564,26 +474,6 @@ struct Lowered<'db> {
     values: Rc<Values>,
 }
 
-/// The name of unit `unit`'s part: its mod's, or the prelude's.
-pub(crate) fn name_of(items: &ItemTree, unit: u32) -> String {
-    match unit {
-        PRELUDE => "the prelude".to_string(),
-        m => (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone()),
-    }
-}
-
-/// A part's name among those linked together: the mod's, as a symbol has it.
-pub(crate) fn tag(name: &str) -> String {
-    let plain: String = (name.chars())
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let sum = Sha256::digest(name.as_bytes());
-    format!(
-        "{plain}_{:02x}{:02x}{:02x}{:02x}",
-        sum[0], sum[1], sum[2], sum[3]
-    )
-}
-
 /// The code `entries` reach, an object for each mod that has some of it: read from the
 /// cache where this compiler made the same object before, compiled and kept where not.
 /// `linked` if the objects are to link together, not to load. `None` for a program too
@@ -618,7 +508,7 @@ fn lower<'db>(
     let items = moddil_sema::item_tree(db, program);
     let files = program.files(db);
     let units: Vec<u32> = (reached.instances.iter())
-        .map(|(code, _)| unit(items, files, code))
+        .map(|(code, _)| unit_of(items, files, code))
         .collect();
     let units = Rc::new(units);
     let names = Rc::new(reached.instances);
@@ -705,7 +595,7 @@ fn lower<'db>(
         for shim in &reached.shims {
             if let Shim::Callback(f) = shim {
                 let code = Code::Item(Instance::new(Item::Fn(*f), Vec::new()));
-                if unit(items, files, &code) == me {
+                if unit_of(items, files, &code) == me {
                     c.callback_fn(*f)?;
                 }
             }
@@ -833,9 +723,9 @@ pub(crate) fn build(
     db: &Database,
     program: Program,
     main: Item,
-    how: crate::Build,
+    how: moddil_backend::Build,
     made_as: &str,
-) -> Result<Option<crate::BuiltParts>, CompileError> {
+) -> Result<Option<moddil_backend::BuiltParts>, CompileError> {
     let made_as = format!("parts {made_as}");
     let keys = |whole: &[u8]| {
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
@@ -846,7 +736,7 @@ pub(crate) fn build(
         && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
     {
         objects.push(whole.tables);
-        return Ok(Some(crate::BuiltParts {
+        return Ok(Some(moddil_backend::BuiltParts {
             objects,
             kept: true,
             parts: Vec::new(),
@@ -916,7 +806,7 @@ pub(crate) fn build(
     moddil_check::cache::keep_made(db, program, &made_as, &[written]);
     let mut objects = l.objects;
     objects.push(linked.tables);
-    Ok(Some(crate::BuiltParts {
+    Ok(Some(moddil_backend::BuiltParts {
         kept: l.kept.iter().all(|k| *k),
         objects,
         parts,

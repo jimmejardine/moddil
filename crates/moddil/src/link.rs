@@ -20,8 +20,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use moddil_native::TargetSpec;
-use moddil_native::target::{Linker, ObjectFormat};
+use moddil_backend::TargetSpec;
+use moddil_backend::target::{Linker, ObjectFormat};
 
 /// The runtime library's file name for target `t`.
 fn library_name(t: &TargetSpec) -> String {

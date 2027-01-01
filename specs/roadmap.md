@@ -579,7 +579,7 @@ again. Left, in the order of what each gives:
   the program's number; that program also lowers its parts before that is known, and then its
   one object).
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
-  veneers for calls out of reach) and macOS on x86-64 (Mach-O). `moddil_native::Image` reads
+  veneers for calls out of reach) and macOS on x86-64 (Mach-O). `moddil_backend::Image` reads
   COFF and ELF for x86-64.
 - **A test's code whatever the workers.** A worker's objects are of its share of the tests, so
   a run of other tests (one run again alone, another number of cores) generates its own. One
@@ -844,10 +844,6 @@ January 2027.
 `crates/mir`, `crates/rt`, `crates/native`, `crates/llvm`, `crates/wasm`; each M or L). Found
 by the codebase review of January 2027: four edges of the crates' graph are there for
 something that belongs to neither end.
-- `crates/llvm` and `crates/wasm` depend on `crates/native`, the Cranelift backend, for what
-  is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
-  functions. That is a crate of what the backends share, beside `crates/lower`,
-  and LLVM's builds without Cranelift.
 - `crates/native` takes `crates/llvm` as a development dependency, for the benchmarks' LLVM
   column, and `crates/llvm` depends on `crates/native`: the benchmarks move to a crate of
   their own, above both.
@@ -882,7 +878,7 @@ of January 2027.
 review of January 2027.
 - How a program is run has a type in each place that asks: `moddil_syntax::Runner` (two flags),
   the CLI's own `Runner` (`run.rs`: native with its options, the interpreter, WASM) and `Backend`
-  (`build.rs`: LLVM or Cranelift), `moddil_native::Threads`, the conformance suite's six
+  (`build.rs`: LLVM or Cranelift), `moddil_lower::Threads`, the conformance suite's six
   `Implementation`s known by their names as text (`"native, one thread"`, which `skips.toml`
   repeats), and the CLI's tests' own words (`native`, `interp`, `parallel`, `built`). One type of
   the ways to run, with each way's name, that all of them use.

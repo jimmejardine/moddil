@@ -12,7 +12,7 @@ use crate::report::Stopped;
 #[derive(Clone, Copy)]
 pub(crate) enum Runner {
     /// Native code, compiled by Cranelift and run in process.
-    Native(moddil_native::Options),
+    Native(moddil_backend::Options),
     /// The MIR interpreter.
     Interp,
     /// WebAssembly, in Node.
@@ -50,7 +50,7 @@ pub(crate) fn run(
         }
     };
     // And of which mods, where it is kept a mod at a time.
-    let ready_parts = |kept: bool, parts: &[moddil_native::CodePart]| {
+    let ready_parts = |kept: bool, parts: &[moddil_backend::CodePart]| {
         ready(kept);
         if crate::program::TIMINGS.get() == Some(&true)
             && let Some(line) = crate::program::code_parts(parts)

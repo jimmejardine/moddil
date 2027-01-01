@@ -1165,6 +1165,7 @@ dependencies = [
  "ariadne",
  "cc",
  "clap",
+ "moddil-backend",
  "moddil-check",
  "moddil-env",
  "moddil-ffi",
@@ -1186,6 +1187,27 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moddil-backend"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+ "moddil-env",
+ "moddil-ffi",
+ "moddil-layout",
+ "moddil-lower",
+ "moddil-mir",
+ "moddil-os",
+ "moddil-project",
+ "moddil-rt",
+ "moddil-sema",
+ "moddil-show",
+ "moddil-syntax",
+ "object",
+ "region",
+ "sha2",
 ]
 
 [[package]]
@@ -1211,6 +1233,7 @@ dependencies = [
 name = "moddil-conformance"
 version = "0.0.0"
 dependencies = [
+ "moddil-backend",
  "moddil-check",
  "moddil-ffi",
  "moddil-interp",
@@ -1304,6 +1327,7 @@ version = "0.0.0"
 dependencies = [
  "corosensei",
  "libloading",
+ "moddil-backend",
  "moddil-check",
  "moddil-env",
  "moddil-layout",
@@ -1376,7 +1400,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "gimli",
- "libloading",
+ "moddil-backend",
  "moddil-check",
  "moddil-env",
  "moddil-ffi",
@@ -1385,11 +1409,9 @@ dependencies = [
  "moddil-llvm",
  "moddil-lower",
  "moddil-mir",
- "moddil-os",
  "moddil-project",
  "moddil-rt",
  "moddil-sema",
- "moddil-show",
  "moddil-syntax",
  "object",
  "postcard",
@@ -1530,6 +1552,7 @@ version = "0.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-module",
+ "moddil-backend",
  "moddil-check",
  "moddil-env",
  "moddil-layout",
