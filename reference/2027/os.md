@@ -81,7 +81,10 @@ with `take` a byte at a time, leaves two; `lines()` takes what one read gives, a
 follows its line for its next), and a program that gives standard input up reads no more of it.
 Three hosts read ahead of the program, one read at most, while the handle is open and the
 program has taken all it was given: a Windows console, whose line is echoed and edited only
-by a read of it, which is ended when the handle is closed; Node, for a program built as WASM,
+by a read of it: the runtime waits on the console until a key of a line is typed (what is none,
+a window's focus or a modifier alone, is taken off it, as a read would) and then reads the
+line, and a handle closed while a line is being typed leaves that read to end with the line,
+which the handle opened next has; Node, for a program built as WASM,
 whose stream it is; and `moddil run --wasm`, whose runner reads its own standard input for the
 program when it first waits for it and each time it has taken what was read. What was read
 ahead and not taken is the handle's that the run opens next.

@@ -59,7 +59,12 @@ fn main(args: Args, env: Env, stdio: Stdio, files: FsRoot, net: NetRoot, clock: 
   held, and written a block at a time, at each line to a terminal, at `flush()`, before
   anything goes to standard error, before a task waits for standard input that has nothing for
   it, and when the program ends, by a trap too; standard error is written at once. A program whose standard output takes
-  no more (`program | head`) ends with 74, quietly.
+  no more (`program | head`) ends with 74, quietly. **Ruled:** it ends as a trap outside an
+  isolated scope does, with no task unwound, so no `defer` and no destructor runs. A write is
+  no suspension point, so a task could be cancelled only where it next suspends, and a program
+  that only writes (`loop { println(…) }`) nowhere: the process would have to be ended anyway,
+  and cleanup that runs in some programs and not others is none to rely on. It is also what a
+  signal nobody asked for does.
 - Root capabilities are handlers, or build them
   ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
 - **Startup sandboxing.** The executable's root set is known at compile time, so the runtime
@@ -82,6 +87,7 @@ fn main(args: Args, env: Env, stdio: Stdio, files: FsRoot, net: NetRoot, clock: 
 | `main` returns `()` or `ExitCode::Ok` | 0 |
 | `main` returns another `ExitCode` | That code. Every `sysexits.h` code is named: `Usage` 64, `DataErr` 65, `NoInput` 66, `NoUser` 67, `NoHost` 68, `Unavailable` 69, `Software` 70, `OsErr` 71, `OsFile` 72, `CantCreate` 73, `IoErr` 74, `TempFail` 75, `Protocol` 76, `NoPerm` 77, `Config` 78; `ExitCode::new(n)` for anything else |
 | A trap | 70 (`EX_SOFTWARE`), after printing the trace |
+| Standard output takes no more | 74 (`EX_IOERR`), saying nothing if its reader is gone |
 | A second stop signal | 128 + n |
 
 - R3 makes every error at the entry point a compile-time error to leave unhandled
@@ -330,10 +336,12 @@ process waits until a read would not wait (readiness on Unix, with the descripto
 was found; what a pipe holds on Windows) and says so on a channel, and the read is made when
 the program takes the bytes: so a task waits on a channel, a read is cancelled by cancelling
 its task or by losing a `select`, with no byte lost and no key pressed, and what the program
-does not take is left for a process that shares standard input. A Windows console is read by
-that thread while the program has its standard input open, since a line is echoed and edited
-only by a read of it, and the read is ended with `CancelSynchronousIo` when the program gives
-standard input up (not the wait on the console's handle of the table above). The lines are
+does not take is left for a process that shares standard input. A Windows console is waited
+for as the table above says, on its handle and an event that ends the wait, until a key of a
+line is typed; the thread then reads the line, since a line is echoed and edited only by a
+read of it. A program that gives standard input up while a line is being typed leaves that
+read to end with the line, which its next reader has: ended with `CancelSynchronousIo`, a
+line typed whole that the read was just taking was lost. The lines are
 the effect's `lines()`, a lender whose `next` is `#[selectable]`: the arm is chosen once
 standard input has something, and `next` then waits for the rest of a line that came in
 pieces. `moddil::sim`'s `SimStdin` feeds a test's.

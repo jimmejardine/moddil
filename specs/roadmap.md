@@ -571,19 +571,6 @@ needs one yet: build it when one does.
   success in the answer); a span says not its task, and a span of no trace is sent in one
   trace for the whole run.
 
-**P145. Standard output and input, what is left** (`crates/os`, `crates/rt`, `crates/moddil`;
-[`lifecycle.md`](lifecycle.md), `os.stdio.1`, `os.stdio.3`). `Stdio` hands out standard
-output, standard error and standard input, read as it is taken, on every runner. Left:
-- a decision first: whether a program ended because standard output takes no more unwinds
-  its tasks, so that their `defer`s and destructors run. It ends as a trap outside an
-  isolated scope does (`os.stdio.1`), with nothing run; to run them is a new way for a
-  program to end (every task cancelled from a write, which is no suspension point), to be
-  ruled in [`lifecycle.md`](lifecycle.md) and the reference before it is built (M after);
-- a Windows console waited for as [`lifecycle.md`](lifecycle.md) lists (its handle and a
-  cancel event, reading once a key is down), in place of the read that is under way while
-  the program has standard input open, and a test that types into a console of its own
-  (`WriteConsoleInput`): the console's path is exercised by hand only (S).
-
 **P147. What the borrow checker refuses that is sound, and the walks over a type left**
 (`crates/mir` `ownership.rs`, `ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`;
 each M; [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.9`). A call

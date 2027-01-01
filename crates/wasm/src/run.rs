@@ -453,7 +453,9 @@ struct Wants {
 /// Reads this process's standard input for a run of `main` in the host whose standard input
 /// is `host`, as `wants` says: nothing while the run wants nothing of it. A read the run asked
 /// for is sent as `stdin` and the bytes in hex, or `stdin end`, one read each time it asks;
-/// while it asks for none and watches for signals, a `stop` line is an interrupt for it.
+/// while it asks for none and watches for signals, a `stop` line is an interrupt for it. What
+/// a read brings once the run has stopped asking (a console's line, whose read began when it
+/// asked) is kept, and is what it is sent when it asks next.
 fn forward_stdin(host: &Mutex<Option<ChildStdin>>, wants: &(Mutex<Wants>, std::sync::Condvar)) {
     let say = |text: &str| {
         let mut s = host.lock().unwrap_or_else(PoisonError::into_inner);
@@ -465,39 +467,68 @@ fn forward_stdin(host: &Mutex<Option<ChildStdin>>, wants: &(Mutex<Wants>, std::s
         w.more || w.signals
     };
     let mut buf = vec![0u8; 1 << 14];
-    // The bytes of a line not yet ended, read while lines were watched for `stop`.
+    // What was read and the program has not been sent: the bytes of a line not yet ended,
+    // read while lines were watched for `stop`, and what a read brought after the program
+    // stopped asking.
     let mut line: Vec<u8> = Vec::new();
+    // Standard input has ended, which the program has not been told.
+    let mut ended = false;
+    // Sends the program what is kept, or that standard input has ended: whether to go on.
+    let send = |line: &mut Vec<u8>| {
+        let sent = if line.is_empty() {
+            say("stdin end")
+        } else {
+            let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
+            say(&format!("stdin {hex}"))
+        };
+        let on = sent && !line.is_empty();
+        line.clear();
+        on
+    };
     loop {
-        {
+        let kept = {
             let mut w = wants.0.lock().unwrap_or_else(PoisonError::into_inner);
-            while !(w.more || w.signals) {
+            while !(w.more || (w.signals && !ended)) {
                 w = wants.1.wait(w).unwrap_or_else(PoisonError::into_inner);
             }
+            // It asks, and there is something read already: that, with no read.
+            (ended || !line.is_empty()) && std::mem::take(&mut w.more)
+        };
+        if kept {
+            if !send(&mut line) {
+                return;
+            }
+            continue;
+        }
+        if ended {
+            return;
         }
         let Some(n) = moddil_os::read_stdin_when_ready(&mut buf, wanted) else {
             continue;
         };
-        let more = {
+        let (more, signals) = {
             let mut w = wants.0.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut w.more)
+            (std::mem::take(&mut w.more), w.signals)
         };
         if more {
             // The program's, with what was read of a line before it asked.
             line.extend_from_slice(&buf[..n]);
-            let sent = if line.is_empty() {
-                say("stdin end")
-            } else {
-                let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
-                say(&format!("stdin {hex}"))
-            };
-            if !sent || line.is_empty() {
+            if !send(&mut line) {
                 return;
             }
-            line.clear();
             continue;
         }
         if n == 0 {
-            return;
+            if signals {
+                return;
+            }
+            ended = true;
+            continue;
+        }
+        if !signals {
+            // Read for a program that asked and no longer does: its, when it asks again.
+            line.extend_from_slice(&buf[..n]);
+            continue;
         }
         for &b in &buf[..n] {
             if b != b'\n' {

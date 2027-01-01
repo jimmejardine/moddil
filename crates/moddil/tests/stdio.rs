@@ -645,6 +645,229 @@ fn what_a_program_does_not_take_of_standard_input_is_left_everywhere(runs: &Runs
 
 everywhere!(what_a_program_does_not_take_of_standard_input_is_left_everywhere);
 
+/// A Windows console as standard input (`os.stdio.3`): each test runs again in a process with
+/// a console of its own, which nobody sees, and types into it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod console {
+    use std::fs::File;
+    use std::io::{BufReader, Read};
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    use windows_sys::Win32::System::Console::{
+        FOCUS_EVENT, FOCUS_EVENT_RECORD, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD,
+        KEY_EVENT_RECORD_0, WriteConsoleInputW,
+    };
+
+    use super::{Kid, Runs, all, line, on, text};
+
+    /// Set for the process that has the console.
+    const HOST: &str = "MODDIL_TEST_CONSOLE";
+
+    /// A console with no window (`CREATE_NO_WINDOW`).
+    const NO_WINDOW: u32 = 0x0800_0000;
+
+    /// `check` run the way named `way` by the test named `test`, in a process whose console
+    /// is its own: this test again, alone, in one.
+    pub(super) fn with_a_console(test: &str, way: &str, check: fn(&Runs, &Path)) {
+        if std::env::var_os(HOST).is_some() {
+            on(way, &test.replace("::", "-"), check);
+            return;
+        }
+        let mut again = Command::new(std::env::current_exe().expect("this test"));
+        again
+            .args(["--exact", &format!("{test}::{way}"), "--nocapture"])
+            .env(HOST, "1")
+            .creation_flags(NO_WINDOW);
+        // Not ended from here: each program it starts is ended at its own limit, and ending
+        // this one first would leave them behind.
+        let ran = again.stdin(Stdio::null()).output().expect("it runs");
+        let (out, err) = (text(&ran.stdout), text(&ran.stderr));
+        assert!(ran.status.success(), "{out}{err}");
+        assert!(out.contains("1 passed"), "{out}{err}");
+    }
+
+    /// The input of this process's console.
+    fn input() -> File {
+        File::options()
+            .read(true)
+            .write(true)
+            .open("CONIN$")
+            .expect("a console")
+    }
+
+    fn write(console: &File, records: &[INPUT_RECORD]) {
+        let mut n = 0u32;
+        // SAFETY: the records are ours, as many as said, and the count written is ours.
+        let ok = unsafe {
+            WriteConsoleInputW(
+                console.as_raw_handle(),
+                records.as_ptr(),
+                records.len() as u32,
+                &raw mut n,
+            )
+        };
+        assert!(
+            ok != 0 && n as usize == records.len(),
+            "the console takes it"
+        );
+    }
+
+    /// A key, down or up: its virtual key code, and the character it types, if any.
+    fn key(down: bool, code: u16, character: u16) -> INPUT_RECORD {
+        INPUT_RECORD {
+            EventType: KEY_EVENT as u16,
+            Event: INPUT_RECORD_0 {
+                KeyEvent: KEY_EVENT_RECORD {
+                    bKeyDown: i32::from(down),
+                    wRepeatCount: 1,
+                    wVirtualKeyCode: code,
+                    wVirtualScanCode: 0,
+                    uChar: KEY_EVENT_RECORD_0 {
+                        UnicodeChar: character,
+                    },
+                    dwControlKeyState: 0,
+                },
+            },
+        }
+    }
+
+    /// Types `text`, a carriage return for Enter.
+    fn types(console: &File, text: &str) {
+        let keys: Vec<INPUT_RECORD> = text
+            .encode_utf16()
+            .flat_map(|c| {
+                let code = if c == 13 { 0x0D } else { 0 };
+                [key(true, code, c), key(false, code, c)]
+            })
+            .collect();
+        write(console, &keys);
+    }
+
+    /// What a console brings that is no key of a line: the window's focus, and Shift alone.
+    fn stirs(console: &File) {
+        let focus = INPUT_RECORD {
+            EventType: FOCUS_EVENT as u16,
+            Event: INPUT_RECORD_0 {
+                FocusEvent: FOCUS_EVENT_RECORD { bSetFocus: 1 },
+            },
+        };
+        write(console, &[focus, key(true, 0x10, 0), key(false, 0x10, 0)]);
+    }
+
+    /// Case `case` with the console as its standard input.
+    fn started(runs: &Runs, case: &str, console: &File) -> Kid {
+        let mut command = runs.command(case);
+        command
+            .stdin(console.try_clone().expect("a second handle"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Kid::start(command, &runs.name())
+    }
+
+    /// A task cancelled while it waits for a line of a console ends with no key pressed,
+    /// what is no key of a line is no line, and half a line typed before the cancellation is
+    /// the next read's with its other half; Ctrl-Z at a line's start is the end.
+    fn a_cancelled_read_of_a_console_loses_nothing(runs: &Runs, _: &Path) {
+        let name = runs.name();
+        let console = input();
+        let kid = started(runs, "cancelled", &console);
+        let (_, stdout, stderr) = kid.pipes();
+        let mut out = BufReader::new(stdout.expect("a pipe"));
+        let err = all(stderr);
+        assert_eq!(line(&mut out), "ready", "{name}");
+        stirs(&console);
+        types(&console, "par");
+        assert_eq!(line(&mut out), "? timed out", "{name}");
+        stirs(&console);
+        types(&console, "tial\rnext\r\u{1a}\r");
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).expect("text");
+        assert_eq!(
+            text(rest.as_bytes()),
+            "? [partial]\n? [next]\n? <end>\n",
+            "{name}"
+        );
+        let code = kid.end();
+        assert_eq!(
+            (code, err.join().expect("read").as_str()),
+            (Some(0), ""),
+            "{name}"
+        );
+    }
+
+    /// A console given up and opened again reads on with the line after the last taken, and
+    /// a program that ends with a console open and nothing typed ends.
+    fn a_console_given_up_is_opened_again(runs: &Runs, _: &Path) {
+        let name = runs.name();
+        let console = input();
+        let kid = started(runs, "again", &console);
+        let (_, stdout, stderr) = kid.pipes();
+        let (out, err) = (all(stdout), all(stderr));
+        types(&console, "one\rtwo\r");
+        let code = kid.end();
+        assert_eq!(
+            (
+                code,
+                out.join().expect("read").as_str(),
+                err.join().expect("read").as_str()
+            ),
+            (Some(0), "a second reader: <end>\n[one]\n[two]\n", ""),
+            "{name}"
+        );
+        let kid = started(runs, "idle", &console);
+        let (_, stdout, stderr) = kid.pipes();
+        let (out, err) = (all(stdout), all(stderr));
+        stirs(&console);
+        let code = kid.end();
+        assert_eq!(
+            (
+                code,
+                out.join().expect("read").as_str(),
+                err.join().expect("read").as_str()
+            ),
+            (Some(0), "idle\n", ""),
+            "{name}"
+        );
+    }
+
+    /// A test of `check` for each way the program reads a console itself: not built as WASM,
+    /// where Node reads it.
+    macro_rules! with_a_console {
+        ($check:ident) => {
+            mod $check {
+                const TEST: &str = concat!("console::", stringify!($check));
+                #[test]
+                fn native() {
+                    super::with_a_console(TEST, "native", super::$check);
+                }
+                #[test]
+                fn interp() {
+                    super::with_a_console(TEST, "interp", super::$check);
+                }
+                #[test]
+                fn wasm() {
+                    super::with_a_console(TEST, "wasm", super::$check);
+                }
+                #[test]
+                fn parallel() {
+                    super::with_a_console(TEST, "parallel", super::$check);
+                }
+                #[test]
+                fn built() {
+                    super::with_a_console(TEST, "built", super::$check);
+                }
+            }
+        };
+    }
+
+    with_a_console!(a_cancelled_read_of_a_console_loses_nothing);
+    with_a_console!(a_console_given_up_is_opened_again);
+}
+
 /// What a test that takes `Stdio` writes to standard output and to standard error is shown
 /// under that test's result, on every runner (`test.out.1`), and nowhere else.
 fn what_a_test_writes_is_shown_with_its_result_everywhere(how: &[&str]) {
