@@ -600,3 +600,22 @@ test "a number past an `int` is refused, and the least one read" {
     let least: int = json::decode("-9223372036854775808")?;
     (r.is_err(), least == -9223372036854775807 - 1)  // => (true, true)
 }
+
+test "a tuple of up to twelve elements is an array of as many" {
+    let five = (1, true, 2.5, "four".to_string(), 5);
+    let written = json::encode(&five);
+    written  // => "[1,true,2.5,\"four\",5]"
+    ;
+    let back: (int, bool, f64, String, int) = json::decode(written.as_str())?;
+    back  // => (1, true, 2.5, "four", 5)
+    ;
+    let twelve = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    let back: (int, int, int, int, int, int, int, int, int, int, int, int) = json::decode(json::encode(&twelve).as_str())?;
+    back  // => (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+    ;
+    let short = try {
+        let t: (int, int, int, int, int) = json::decode("[1,2,3,4]")?;
+        t
+    };
+    assert(short.is_err());
+}

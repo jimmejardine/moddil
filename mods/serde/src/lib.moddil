@@ -55,16 +55,7 @@ pub trait Serialize {
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
-            if const t.has_attr("rename_all") && t.attr("rename_all") != "camelCase" && t.attr("rename_all") != "PascalCase" && t.attr("rename_all") != "snake_case" && t.attr("rename_all") != "SCREAMING_SNAKE_CASE" && t.attr("rename_all") != "kebab-case" && t.attr("rename_all") != "lowercase" && t.attr("rename_all") != "UPPERCASE" {
-                t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
-            }
-            if const t.is_enum() {
-                inline for v in variants(t) {
-                    if const v.has_attr("rename_all") && v.attr("rename_all") != "camelCase" && v.attr("rename_all") != "PascalCase" && v.attr("rename_all") != "snake_case" && v.attr("rename_all") != "SCREAMING_SNAKE_CASE" && v.attr("rename_all") != "kebab-case" && v.attr("rename_all") != "lowercase" && v.attr("rename_all") != "UPPERCASE" {
-                        v.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
-                    }
-                }
-            }
+            styles(t);
             if const t.is_enum() {
                 if const t.has_attr("untagged") {
                     if const t.has_attr("tag") || t.has_attr("content") {
@@ -266,16 +257,7 @@ pub trait Deserialize {
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
-            if const t.has_attr("rename_all") && t.attr("rename_all") != "camelCase" && t.attr("rename_all") != "PascalCase" && t.attr("rename_all") != "snake_case" && t.attr("rename_all") != "SCREAMING_SNAKE_CASE" && t.attr("rename_all") != "kebab-case" && t.attr("rename_all") != "lowercase" && t.attr("rename_all") != "UPPERCASE" {
-                t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
-            }
-            if const t.is_enum() {
-                inline for v in variants(t) {
-                    if const v.has_attr("rename_all") && v.attr("rename_all") != "camelCase" && v.attr("rename_all") != "PascalCase" && v.attr("rename_all") != "snake_case" && v.attr("rename_all") != "SCREAMING_SNAKE_CASE" && v.attr("rename_all") != "kebab-case" && v.attr("rename_all") != "lowercase" && v.attr("rename_all") != "UPPERCASE" {
-                        v.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
-                    }
-                }
-            }
+            styles(t);
             if const t.is_enum() {
                 if const t.has_attr("untagged") {
                     if const t.has_attr("tag") || t.has_attr("content") {
@@ -467,6 +449,20 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
     }
 }
 
+/// Refuses a `rename_all` of `t` or of a variant of it that is no style (`is_case`).
+const fn styles(t: type) {
+    if const t.has_attr("rename_all") && t.attr("rename_all") != "camelCase" && t.attr("rename_all") != "PascalCase" && t.attr("rename_all") != "snake_case" && t.attr("rename_all") != "SCREAMING_SNAKE_CASE" && t.attr("rename_all") != "kebab-case" && t.attr("rename_all") != "lowercase" && t.attr("rename_all") != "UPPERCASE" {
+        t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+    }
+    if const t.is_enum() {
+        inline for v in variants(t) {
+            if const v.has_attr("rename_all") && v.attr("rename_all") != "camelCase" && v.attr("rename_all") != "PascalCase" && v.attr("rename_all") != "snake_case" && v.attr("rename_all") != "SCREAMING_SNAKE_CASE" && v.attr("rename_all") != "kebab-case" && v.attr("rename_all") != "lowercase" && v.attr("rename_all") != "UPPERCASE" {
+                v.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+            }
+        }
+    }
+}
+
 /// Whether `style` is one [`cased`] writes a name in.
 pub const fn is_case(style: &str) -> bool {
     style == "camelCase" || style == "PascalCase" || style == "snake_case" || style == "SCREAMING_SNAKE_CASE" || style == "kebab-case" || style == "lowercase" || style == "UPPERCASE"
@@ -628,315 +624,33 @@ impl<T: Deserialize> Deserialize for Box<T> {
 }
 
 /// A tuple as a list of its elements, in order: one of two to twelve elements.
-impl<A: Serialize, B: Serialize> Serialize for (A, B) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.end_list();
+#[derive_for(tuples(2..=12))]
+const fn serialize_tuple(t: type) -> Impl<Serialize> {
+    impl Serialize for t {
+        fn serialize(&self, out: &mut Encoder) {
+            out.begin_list();
+            inline for f in fields(t) {
+                out.item();
+                self.[f].serialize(out);
+            }
+            out.end_list();
+        }
     }
 }
 
 /// A list of as many elements as the tuple has, each decoded: one of another length is
 /// refused.
-impl<A: Deserialize, B: Deserialize> Deserialize for (A, B) {
-    fn deserialize(d: Decoder) -> (A, B) with fail(DecodeError) {
-        d.list_of(2)?;
-        (d.item("0")?, d.item("1")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize> Serialize for (A, B, C) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize> Deserialize for (A, B, C) {
-    fn deserialize(d: Decoder) -> (A, B, C) with fail(DecodeError) {
-        d.list_of(3)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize> Serialize for (A, B, C, D) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize> Deserialize for (A, B, C, D) {
-    fn deserialize(d: Decoder) -> (A, B, C, D) with fail(DecodeError) {
-        d.list_of(4)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?)
-    }
-}
-
-// The tuples of five to twelve elements, written out: a derive function outside the prelude has
-// no `#[derive_for(tuples(…))]` yet (`comptime.derive.for.1`).
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize> Serialize for (A, B, C, D, E) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize> Deserialize for (A, B, C, D, E) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E) with fail(DecodeError) {
-        d.list_of(5)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize> Serialize for (A, B, C, D, E, F) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize> Deserialize for (A, B, C, D, E, F) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F) with fail(DecodeError) {
-        d.list_of(6)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize> Serialize for (A, B, C, D, E, F, G) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize> Deserialize for (A, B, C, D, E, F, G) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G) with fail(DecodeError) {
-        d.list_of(7)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize, H: Serialize> Serialize for (A, B, C, D, E, F, G, H) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.item();
-        self.7.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize, H: Deserialize> Deserialize for (A, B, C, D, E, F, G, H) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G, H) with fail(DecodeError) {
-        d.list_of(8)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?, d.item("7")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize, H: Serialize, I: Serialize> Serialize for (A, B, C, D, E, F, G, H, I) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.item();
-        self.7.serialize(out);
-        out.item();
-        self.8.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize, H: Deserialize, I: Deserialize> Deserialize for (A, B, C, D, E, F, G, H, I) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G, H, I) with fail(DecodeError) {
-        d.list_of(9)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?, d.item("7")?, d.item("8")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize, H: Serialize, I: Serialize, J: Serialize> Serialize for (A, B, C, D, E, F, G, H, I, J) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.item();
-        self.7.serialize(out);
-        out.item();
-        self.8.serialize(out);
-        out.item();
-        self.9.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize, H: Deserialize, I: Deserialize, J: Deserialize> Deserialize for (A, B, C, D, E, F, G, H, I, J) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G, H, I, J) with fail(DecodeError) {
-        d.list_of(10)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?, d.item("7")?, d.item("8")?, d.item("9")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize, H: Serialize, I: Serialize, J: Serialize, K: Serialize> Serialize for (A, B, C, D, E, F, G, H, I, J, K) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.item();
-        self.7.serialize(out);
-        out.item();
-        self.8.serialize(out);
-        out.item();
-        self.9.serialize(out);
-        out.item();
-        self.10.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize, H: Deserialize, I: Deserialize, J: Deserialize, K: Deserialize> Deserialize for (A, B, C, D, E, F, G, H, I, J, K) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G, H, I, J, K) with fail(DecodeError) {
-        d.list_of(11)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?, d.item("7")?, d.item("8")?, d.item("9")?, d.item("10")?)
-    }
-}
-
-impl<A: Serialize, B: Serialize, C: Serialize, D: Serialize, E: Serialize, F: Serialize, G: Serialize, H: Serialize, I: Serialize, J: Serialize, K: Serialize, L: Serialize> Serialize for (A, B, C, D, E, F, G, H, I, J, K, L) {
-    fn serialize(&self, out: &mut Encoder) {
-        out.begin_list();
-        out.item();
-        self.0.serialize(out);
-        out.item();
-        self.1.serialize(out);
-        out.item();
-        self.2.serialize(out);
-        out.item();
-        self.3.serialize(out);
-        out.item();
-        self.4.serialize(out);
-        out.item();
-        self.5.serialize(out);
-        out.item();
-        self.6.serialize(out);
-        out.item();
-        self.7.serialize(out);
-        out.item();
-        self.8.serialize(out);
-        out.item();
-        self.9.serialize(out);
-        out.item();
-        self.10.serialize(out);
-        out.item();
-        self.11.serialize(out);
-        out.end_list();
-    }
-}
-
-impl<A: Deserialize, B: Deserialize, C: Deserialize, D: Deserialize, E: Deserialize, F: Deserialize, G: Deserialize, H: Deserialize, I: Deserialize, J: Deserialize, K: Deserialize, L: Deserialize> Deserialize for (A, B, C, D, E, F, G, H, I, J, K, L) {
-    fn deserialize(d: Decoder) -> (A, B, C, D, E, F, G, H, I, J, K, L) with fail(DecodeError) {
-        d.list_of(12)?;
-        (d.item("0")?, d.item("1")?, d.item("2")?, d.item("3")?, d.item("4")?, d.item("5")?, d.item("6")?, d.item("7")?, d.item("8")?, d.item("9")?, d.item("10")?, d.item("11")?)
+#[derive_for(tuples(2..=12))]
+const fn deserialize_tuple(t: type) -> Impl<Deserialize> {
+    impl Deserialize for t {
+        fn deserialize(d: Decoder) -> t with fail(DecodeError) {
+            let mut elements = 0;
+            inline for f in fields(t) {
+                elements += 1;
+            }
+            d.list_of(elements)?;
+            t { inline for f in fields(t) { [f]: d.item(f.name)?, } }
+        }
     }
 }
 

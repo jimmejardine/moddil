@@ -681,9 +681,33 @@ pub struct FnSig {
     /// of its parameter, the type it is instantiated for. It is a template, never called, and
     /// its body is not lowered: each `#[derive(Tr)]` instantiates it.
     pub deriver: Option<String>,
+    /// For a part of a template (`comptime.template.part.1`): what it takes and gives. Its
+    /// body is not lowered on its own: a template that calls it has it in the call's place.
+    pub part: Option<Part>,
     /// For a method instantiated from a derive function's template (`comptime.template.1`):
     /// what the template's parameter is here.
     pub template: Option<Template>,
+}
+
+/// What a part of a template takes and gives (`comptime.template.part.1`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Part {
+    /// Each parameter's name, and what it stands for. The types of its values, and of its own,
+    /// may name the template's type, so they are read where it is called.
+    pub params: Vec<(String, PartParam)>,
+}
+
+/// What a parameter of a part of a template stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum PartParam {
+    /// The template's type (`t: type`).
+    Type,
+    /// A reflected field (`f: field`).
+    Field,
+    /// A reflected variant (`v: variant`).
+    Variant,
+    /// A value, of the type it is written with.
+    Value,
 }
 
 /// A derive function's template, instantiated for one struct: its parameter's name, and the
@@ -781,6 +805,7 @@ impl FnSig {
             vis,
             module,
             deriver: None,
+            part: None,
             template: None,
         }
     }

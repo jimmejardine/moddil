@@ -306,9 +306,6 @@ that is not the host's. A cross build needs:
   - a type a block named is not asked about in `if const` (`W.implements(Tr)`, whether it is a
     refinement);
   - `W { … }` makes no value of it.
-- A derive function outside the prelude has no `#[derive_for]` (I0001): `serde` writes its
-  impls for the tuples of two to twelve elements out one by one, where
-  `#[derive_for(tuples(2..=12))]` would make them from one template.
 
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
@@ -819,11 +816,6 @@ January 2027.
 **P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
 `mods/`, `crates/sema`; each S or M). Found by
 the codebase review of January 2027.
-- A derive's template repeats its checks of the attributes in each `impl` it makes:
-  `mods/serde` `lib.moddil` has 52 lines twice (`serialize` and `deserialize`, the `rename_all`
-  checks), and `mods/cli` 57 lines twice (an argument made from a field, for a command and
-  for a subcommand). Each becomes a `const fn` the two call; if a `const fn` cannot yet
-  report an error on a field it is given (`f.error`), that is what is built.
 - `mods/compress` has the writer of bits twice (`flate.moddil` and `zstd.moddil`, a `Writer`
   of 20 lines and its methods), and `mods/crypto` `chacha.moddil` and `mods/rand` each write
   ChaCha's quarter round and block: `rand` uses `crypto`'s, or both use one in the prelude's

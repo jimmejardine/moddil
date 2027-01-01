@@ -1031,6 +1031,113 @@ pub fn optional_command_of<S, T: Cli, F: Fn(&S) -> &Option<T>>(pick: F) -> Comma
     cmd
 }
 
+/// Adds what field `f` of a command's type `t` brings it: an argument, or those of the type of
+/// the field.
+const fn field_args(t: type, f: field, cmd: &mut Command) {
+    if const f.has_attr("command") {
+        if const !f.is_option() || f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+            f.error("`#[arg(command)]` is written alone, on an `Option` of a type that derives `Cli`");
+        } else {
+            cmd.merge(optional_command_of(|s: &t| &s.[f]));
+        }
+    } else if const f.implements(Cli) {
+        if const f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
+            f.error("a field of a type that derives `Cli` brings that type's arguments, and has none of its own");
+        }
+        cmd.merge(command_of(|s: &t| &s.[f]));
+    } else {
+        cmd.args.push(argument(f));
+    }
+}
+
+/// The argument field `f` is, as its type and its `#[arg(…)]` say.
+const fn argument(f: field) -> Arg {
+    let mut a = Arg::new(f.name, f.type_name, f.doc);
+    if const f.has_attr("count") {
+        if const f.type_name != "int" || f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+            f.error("`#[arg(count)]` is on an `int`, a switch counted: it has no position, no value and no default");
+        }
+        a.switch = true;
+        a.many = true;
+        a.count = true;
+        a.required = false;
+    } else if const f.type_name == "bool" {
+        if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
+            f.error("a `bool` is a switch: it has no position, no value and no default");
+        }
+        a.switch = true;
+        a.required = false;
+    } else if const f.is_option() {
+        if const f.has_attr("default") {
+            f.error("an `Option` has no default: left out, it is `None`");
+        }
+        a.required = false;
+    } else if const f.is_refined() {
+        if const f.is_default() {
+            if const f.implements(Default) && !f.inherits(Default) {
+                a.required = false;
+            } else {
+                f.error("a refinement has no default of its own: `impl Default` for it or `default = …` gives one");
+            }
+        }
+    } else if const f.implements(FromStr) {
+        if const f.is_default() {
+            a.required = false;
+        }
+    } else if const f.implements(Many) {
+        if const f.has_attr("default") {
+            f.error("a `Vec` has no default: left out, it is empty");
+        }
+        a.many = true;
+        a.required = false;
+    } else {
+        f.error("its type is no argument's: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type that derives `Cli`");
+    }
+    if const f.has_attr("positional") {
+        if const f.has_attr("short") || f.has_attr("name") {
+            f.error("a position has no name: `value` is what help calls it");
+        }
+        a.positional = true;
+    }
+    if const f.has_attr("short") {
+        a.short = Some(f.attr("short"));
+    }
+    if const f.has_attr("name") {
+        a.name = f.attr("name").to_string();
+    }
+    if const f.has_attr("value") {
+        a.value = f.attr("value").to_string();
+    }
+    if const f.has_attr("default") {
+        a.default = Some(fmt"{f.attr("default")}");
+    }
+    if const f.has_default() {
+        if const f.has_attr("default") {
+            f.error("its own default is its default: `default = …` is not written too");
+        }
+        if const f.type_name == "bool" || f.has_attr("count") {
+            f.error("a switch has no default: it is `false`, or 0, where it is not written");
+        }
+        a.required = false;
+        if const f.implements(Display) {
+            a.fallback = Some(fmt"{f.default()}");
+        }
+    }
+    if const f.has_attr("env") {
+        if const f.has_attr("count") {
+            f.error("a switch counted is not read from the environment");
+        }
+        a.env = Some(f.attr("env").to_string());
+    }
+    if const f.has_attr("global") {
+        if const f.has_attr("positional") {
+            f.error("a position is its own command's: a flag is what its subcommands take too");
+        }
+        a.global = true;
+    }
+    a
+}
+
 /// `Cli`'s derive. A struct's command has an argument for each field, as the mod's own
 /// comment says, and a field of a type that derives `Cli` brings that type's. An enum's has a
 /// subcommand for each variant, named as the variant in small letters with `-` between its
@@ -1049,103 +1156,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                         if const v.is_positional() && !f.implements(Cli) {
                             f.error("a variant's positional field is of a type that derives `Cli`: an argument is a named field");
                         }
-                        if const f.has_attr("command") {
-                            if const !f.is_option() || f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
-                                f.error("`#[arg(command)]` is written alone, on an `Option` of a type that derives `Cli`");
-                            } else {
-                                sub.merge(optional_command_of(|s: &t| &s.[f]));
-                            }
-                        } else if const f.implements(Cli) {
-                            if const f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
-                                f.error("a field of a type that derives `Cli` brings that type's arguments, and has none of its own");
-                            }
-                            sub.merge(command_of(|s: &t| &s.[f]));
-                        } else {
-                            let mut a = Arg::new(f.name, f.type_name, f.doc);
-                            if const f.has_attr("count") {
-                                if const f.type_name != "int" || f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
-                                    f.error("`#[arg(count)]` is on an `int`, a switch counted: it has no position, no value and no default");
-                                }
-                                a.switch = true;
-                                a.many = true;
-                                a.count = true;
-                                a.required = false;
-                            } else if const f.type_name == "bool" {
-                                if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
-                                    f.error("a `bool` is a switch: it has no position, no value and no default");
-                                }
-                                a.switch = true;
-                                a.required = false;
-                            } else if const f.is_option() {
-                                if const f.has_attr("default") {
-                                    f.error("an `Option` has no default: left out, it is `None`");
-                                }
-                                a.required = false;
-                            } else if const f.is_refined() {
-                                if const f.is_default() {
-                                    if const f.implements(Default) && !f.inherits(Default) {
-                                        a.required = false;
-                                    } else {
-                                        f.error("a refinement has no default of its own: `impl Default` for it or `default = …` gives one");
-                                    }
-                                }
-                            } else if const f.implements(FromStr) {
-                                if const f.is_default() {
-                                    a.required = false;
-                                }
-                            } else if const f.implements(Many) {
-                                if const f.has_attr("default") {
-                                    f.error("a `Vec` has no default: left out, it is empty");
-                                }
-                                a.many = true;
-                                a.required = false;
-                            } else {
-                                f.error("its type is no argument's: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type that derives `Cli`");
-                            }
-                            if const f.has_attr("positional") {
-                                if const f.has_attr("short") || f.has_attr("name") {
-                                    f.error("a position has no name: `value` is what help calls it");
-                                }
-                                a.positional = true;
-                            }
-                            if const f.has_attr("short") {
-                                a.short = Some(f.attr("short"));
-                            }
-                            if const f.has_attr("name") {
-                                a.name = f.attr("name").to_string();
-                            }
-                            if const f.has_attr("value") {
-                                a.value = f.attr("value").to_string();
-                            }
-                            if const f.has_attr("default") {
-                                a.default = Some(fmt"{f.attr("default")}");
-                            }
-                            if const f.has_default() {
-                                if const f.has_attr("default") {
-                                    f.error("its own default is its default: `default = …` is not written too");
-                                }
-                                if const f.type_name == "bool" || f.has_attr("count") {
-                                    f.error("a switch has no default: it is `false`, or 0, where it is not written");
-                                }
-                                a.required = false;
-                                if const f.implements(Display) {
-                                    a.fallback = Some(fmt"{f.default()}");
-                                }
-                            }
-                            if const f.has_attr("env") {
-                                if const f.has_attr("count") {
-                                    f.error("a switch counted is not read from the environment");
-                                }
-                                a.env = Some(f.attr("env").to_string());
-                            }
-                            if const f.has_attr("global") {
-                                if const f.has_attr("positional") {
-                                    f.error("a position is its own command's: a flag is what its subcommands take too");
-                                }
-                                a.global = true;
-                            }
-                            sub.args.push(a);
-                        }
+                        field_args(t, f, &mut sub);
                     }
                     cmd.commands.push(sub);
                 }
@@ -1154,103 +1165,7 @@ pub const fn cli(t: type) -> Impl<Cli> {
                     t.error("a struct with positional fields has no names for its arguments");
                 }
                 inline for f in fields(t) {
-                    if const f.has_attr("command") {
-                        if const !f.is_option() || f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
-                            f.error("`#[arg(command)]` is written alone, on an `Option` of a type that derives `Cli`");
-                        } else {
-                            cmd.merge(optional_command_of(|s: &t| &s.[f]));
-                        }
-                    } else if const f.implements(Cli) {
-                        if const f.has_attr("positional") || f.has_attr("short") || f.has_attr("value") || f.has_attr("default") || f.has_attr("name") {
-                            f.error("a field of a type that derives `Cli` brings that type's arguments, and has none of its own");
-                        }
-                        cmd.merge(command_of(|s: &t| &s.[f]));
-                    } else {
-                        let mut a = Arg::new(f.name, f.type_name, f.doc);
-                        if const f.has_attr("count") {
-                            if const f.type_name != "int" || f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
-                                f.error("`#[arg(count)]` is on an `int`, a switch counted: it has no position, no value and no default");
-                            }
-                            a.switch = true;
-                            a.many = true;
-                            a.count = true;
-                            a.required = false;
-                        } else if const f.type_name == "bool" {
-                            if const f.has_attr("positional") || f.has_attr("value") || f.has_attr("default") {
-                                f.error("a `bool` is a switch: it has no position, no value and no default");
-                            }
-                            a.switch = true;
-                            a.required = false;
-                        } else if const f.is_option() {
-                            if const f.has_attr("default") {
-                                f.error("an `Option` has no default: left out, it is `None`");
-                            }
-                            a.required = false;
-                        } else if const f.is_refined() {
-                            if const f.is_default() {
-                                if const f.implements(Default) && !f.inherits(Default) {
-                                    a.required = false;
-                                } else {
-                                    f.error("a refinement has no default of its own: `impl Default` for it or `default = …` gives one");
-                                }
-                            }
-                        } else if const f.implements(FromStr) {
-                            if const f.is_default() {
-                                a.required = false;
-                            }
-                        } else if const f.implements(Many) {
-                            if const f.has_attr("default") {
-                                f.error("a `Vec` has no default: left out, it is empty");
-                            }
-                            a.many = true;
-                            a.required = false;
-                        } else {
-                            f.error("its type is no argument's: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, or a type that derives `Cli`");
-                        }
-                        if const f.has_attr("positional") {
-                            if const f.has_attr("short") || f.has_attr("name") {
-                                f.error("a position has no name: `value` is what help calls it");
-                            }
-                            a.positional = true;
-                        }
-                        if const f.has_attr("short") {
-                            a.short = Some(f.attr("short"));
-                        }
-                        if const f.has_attr("name") {
-                            a.name = f.attr("name").to_string();
-                        }
-                        if const f.has_attr("value") {
-                            a.value = f.attr("value").to_string();
-                        }
-                        if const f.has_attr("default") {
-                            a.default = Some(fmt"{f.attr("default")}");
-                        }
-                        if const f.has_default() {
-                            if const f.has_attr("default") {
-                                f.error("its own default is its default: `default = …` is not written too");
-                            }
-                            if const f.type_name == "bool" || f.has_attr("count") {
-                                f.error("a switch has no default: it is `false`, or 0, where it is not written");
-                            }
-                            a.required = false;
-                            if const f.implements(Display) {
-                                a.fallback = Some(fmt"{f.default()}");
-                            }
-                        }
-                        if const f.has_attr("env") {
-                            if const f.has_attr("count") {
-                                f.error("a switch counted is not read from the environment");
-                            }
-                            a.env = Some(f.attr("env").to_string());
-                        }
-                        if const f.has_attr("global") {
-                            if const f.has_attr("positional") {
-                                f.error("a position is its own command's: a flag is what its subcommands take too");
-                            }
-                            a.global = true;
-                        }
-                        cmd.args.push(a);
-                    }
+                    field_args(t, f, &mut cmd);
                 }
             }
             cmd

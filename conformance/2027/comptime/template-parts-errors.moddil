@@ -1,0 +1,67 @@
+// covers: comptime.template.part.1
+
+#[derive_by(count)]
+trait Count {
+    fn count(&self) -> int;
+}
+
+const fn one(f: field) -> int {
+    if const f.type_name == "bool" {
+        f.error("a `bool` is not counted");  //~ E1013
+    }
+    1
+}
+
+const fn leaves(t: type) -> int {
+    if true {
+        return 1;  //~ E1007
+    }
+    1
+}
+
+const fn itself(t: type) -> int {
+    itself(t)  //~ E1007
+}
+
+const fn sees(n: int, t: type) -> int {
+    n + outer  //~ E0101
+}
+
+const fn wrong(t: type) -> bool {  //~ E0201
+    1
+}
+
+const fn generic<T>(t: type, x: T) {}  //~ E1006 E0102
+
+const fn failing(t: type) -> int with fail(RangeError) {  //~ E1006
+    1
+}
+
+const fn count(t: type) -> Impl<Count> {
+    impl Count for t {
+        fn count(&self) -> int {
+            let outer = 1;
+            let mut n = leaves(t) + itself(t) + sees(outer, t);
+            if wrong(t) {
+                n += one(t);  //~ E1007
+            }
+            n += sees(1, n);  //~ E1007
+            n += leaves();    //~ E0202
+            inline for f in fields(t) {
+                n += one(f);
+            }
+            n
+        }
+    }
+}
+
+#[derive(Count)]
+struct Flags {
+    a: int,
+    b: bool,
+}
+
+fn main() {
+    let n = leaves(1);  //~ E1007
+    let f = one;        //~ E1006
+}

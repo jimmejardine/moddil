@@ -118,10 +118,17 @@ impl Lowerer<'_> {
         )
     }
 
+    /// The name that stands for the template's type here: the template's parameter, or in a
+    /// part of it, the part's (`comptime.template.part.1`); empty if the part has none.
+    pub(super) fn template_var(&self) -> &str {
+        self.types.template.map_or("", |(var, _)| var)
+    }
+
     /// Whether `node` is the template's parameter, `t`.
-    fn names_template(&self, node: &SyntaxNode) -> bool {
-        self.template
-            .is_some_and(|t| node.kind() == K::PATH_EXPR && node.text().trim() == t.var)
+    pub(super) fn names_template(&self, node: &SyntaxNode) -> bool {
+        self.template.is_some_and(|_| {
+            node.kind() == K::PATH_EXPR && node.text().trim() == self.template_var()
+        })
     }
 
     /// The enum the template is instantiated for, if it is one.
@@ -180,14 +187,15 @@ impl Lowerer<'_> {
     /// otherwise.
     fn inline_head(&mut self, node: &SyntaxNode) -> Option<(String, Vec<Reflect>)> {
         let range = node.text_range();
-        let Some(t) = self.template else {
+        let var = self.template_var();
+        if self.template.is_none() {
             self.report(
                 Code::E1007,
                 range,
                 "`inline for` unrolls only in a derive's template (`comptime.template.1`)",
             );
             return None;
-        };
+        }
         let name = node
             .children()
             .find_map(ast::Pat::cast)
@@ -205,8 +213,8 @@ impl Lowerer<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let fields_of_t = head == format!("fields({})", t.var);
-        let variants_of_t = head == format!("variants({})", t.var);
+        let fields_of_t = head == format!("fields({var})");
+        let variants_of_t = head == format!("variants({var})");
         // `fields(v)`, for a reflected variant `v`: that variant's fields.
         let of_variant = head
             .strip_prefix("fields(")
@@ -234,8 +242,7 @@ impl Lowerer<'_> {
                     let why = if self.template_enum().is_some() {
                         format!(
                             "an enum has no fields to unroll over: its variants are \
-                             `variants({})` (`comptime.template.variant.1`)",
-                            t.var
+                             `variants({var})` (`comptime.template.variant.1`)"
                         )
                     } else {
                         "a template for a built-in type other than a tuple has no fields to \
@@ -267,9 +274,8 @@ impl Lowerer<'_> {
                     Code::E1007,
                     range,
                     format!(
-                        "`inline for` is written `inline for f in fields({})`: once for each \
-                         field, `f` naming it",
-                        t.var
+                        "`inline for` is written `inline for f in fields({var})`: once for \
+                         each field, `f` naming it"
                     ),
                 );
                 None
@@ -1380,7 +1386,7 @@ impl Lowerer<'_> {
         if let Some(t) = self.template {
             let reflected = crate::reflect::Reflected {
                 tree: self.items,
-                var: &t.var,
+                var: self.template_var(),
                 ty: &t.ty,
             };
             match reflected.count_compare(e) {

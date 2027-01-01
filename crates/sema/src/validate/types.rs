@@ -394,6 +394,11 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
         {
             continue;
         }
+        // Nor does one a mod's `#[derive_for]` makes, whatever the trait
+        // (`comptime.derive.for.1`): its methods are written in a file.
+        if (imp.methods.first()).is_some_and(|&m| tree.fns[m as usize].src.is_file()) {
+            continue;
+        }
         let mut solver = Solver::new(tree, &imp.generics.preds);
         let bad = (0..def.variants.len() as u32)
             .flat_map(|v| tree.field_types(&imp.self_ty, v))

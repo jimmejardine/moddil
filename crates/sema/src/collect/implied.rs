@@ -121,6 +121,7 @@ fn plain(sig: &FnSig, tree: &ItemTree) -> bool {
         && sig.contract().is_none()
         && sig.select_part().is_none()
         && sig.deriver.is_none()
+        && sig.part.is_none()
         && !(sig.is_const_item() || sig.is_default() || sig.is_intrinsic() || sig.is_c())
         && !(sig.unsafe_call || sig.is_kernel() || sig.tag)
 }

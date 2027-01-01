@@ -265,6 +265,7 @@ impl Collector<'_> {
             },
             module: self.module,
             deriver: None,
+            part: None,
             template: self.template.clone(),
         }
     }

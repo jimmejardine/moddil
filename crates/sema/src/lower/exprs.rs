@@ -67,6 +67,14 @@ impl Lowerer<'_> {
                     );
                     self.missing(range)
                 }
+                Some(Resolved::Fn(func, _)) if self.items.fns[func as usize].part.is_some() => {
+                    self.report(
+                        Code::E1006,
+                        range,
+                        "a part of a template is called by a template: it is no value",
+                    );
+                    self.missing(range)
+                }
                 Some(Resolved::Fn(func, args))
                     if !self.items.fns[func as usize].is_const_item() =>
                 {
@@ -157,6 +165,9 @@ impl Lowerer<'_> {
             ast::Expr::Break(_) | ast::Expr::Continue(_) => self.jump(&node, e),
             ast::Expr::Return(_) => {
                 let value = e.sub_exprs().first().map(|v| self.expr(v));
+                if self.in_part() {
+                    return self.leaves_part(range);
+                }
                 if self.names.in_defer() {
                     self.report(
                         Code::E0313,
@@ -172,6 +183,9 @@ impl Lowerer<'_> {
             ast::Expr::Escape(_) => {
                 let value = e.sub_exprs().first().map(|v| self.expr(v));
                 let value = value.unwrap_or_else(|| self.alloc(ExprKind::Unit, range));
+                if !self.parts.is_empty() {
+                    return self.leaves_part(range);
+                }
                 if self.names.in_defer() || self.anon_depth > 0 {
                     self.report(
                         Code::E0803,
@@ -416,10 +430,10 @@ impl Lowerer<'_> {
         let range = node.text_range();
         let mut ty_args = Vec::new();
         // In a template, its parameter names the struct (`t { … }`).
-        let names_template = self.template.is_some_and(|t| {
+        let names_template = self.template.is_some_and(|_| {
             node.child(K::PATH)
                 .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == [t.var.clone()])
+                .is_some_and(|p| p.segments() == [self.template_var()])
         });
         // A reflected variant names its own value, of any shape (`v { [f]: e, … }`).
         let variant_lit = self.variant_literal(node);
@@ -1482,6 +1496,11 @@ impl Lowerer<'_> {
                     "a derive function is not called: `#[derive]` instantiates its template",
                 );
                 return self.missing(range);
+            }
+            if let Some(Resolved::Fn(func, _)) = &resolved
+                && let Some(part) = &self.items.fns[*func as usize].part
+            {
+                return self.part_call(*func, part, node);
             }
             let args = self.args(node);
             let callee = match resolved {

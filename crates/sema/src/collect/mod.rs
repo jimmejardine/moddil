@@ -30,6 +30,7 @@ mod adts;
 mod attrs;
 pub(crate) mod implied;
 mod lengths;
+pub(crate) mod parts;
 mod report;
 mod selectable;
 mod sigs;
@@ -1264,6 +1265,8 @@ impl Collector<'_> {
             } else if self.derivers.contains_key(&((first_free + k) as u32)) {
                 let sig = self.deriver_sig(node, *src);
                 self.tree.fns[first_free + k] = sig;
+            } else if parts::is_part(node) {
+                self.tree.fns[first_free + k] = self.part_sig(node, *src);
             } else if let Some(f) = ast::FnItem::cast(node.clone()) {
                 let sig = self.fn_sig(
                     &f,

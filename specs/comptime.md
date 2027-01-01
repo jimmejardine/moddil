@@ -227,6 +227,11 @@ struct Order {
   - `#[derive_for(tuples(2..=12))]` makes a template's impl for each size of tuple, with every
     element type bounded. A tuple's elements reflect as fields named `0`, `1`, …, so the prelude's
     `Clone`, `Debug` and `Hash` for tuples are one template each.
+- **Parts of templates.** A `const fn` that takes a `type`, a `field` or a `variant` is code
+  templates share: its body stands where it is called, so it reads attributes, refuses a field and
+  unrolls as the template itself would. *Why not reflection as values a `const fn` is given when it
+  is evaluated:* a template's reflection is settled while it is lowered, before anything is
+  evaluated, and a field's type has no value to pass.
 - **The built-in derives are prelude templates.** `Clone`, `PartialEq`, `PartialOrd`, `Ord`,
   `Hash`, `Debug` and `Default` are derived by templates in `prelude/derives.moddil`, named by
   `#[derive_by]` on each trait. `Copy`, `Eq` and a `Copy` type's `*self` clone stay built in. The

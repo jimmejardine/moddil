@@ -19,6 +19,7 @@ use crate::{Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
 mod exprs;
 mod fold;
 mod names;
+mod parts;
 mod paths;
 mod patterns;
 mod property;
@@ -136,6 +137,11 @@ struct Lowerer<'a> {
     /// The arms of the matches `inline for v in variants(t) { if v.is(x) { … } }` lowers to,
     /// innermost last: in each, which variant `x` is, and the locals its fields are bound to.
     known: Vec<templates::Known>,
+    /// The source the body is in.
+    src: Src,
+    /// The parts of the template being lowered, innermost last (`comptime.template.part.1`):
+    /// each one's function, and the closure its call is in.
+    parts: Vec<(u32, Option<ExprId>)>,
     /// How many `unsafe` blocks the expression being lowered is in (`expr.unsafe.1`).
     unsafe_depth: u32,
     /// While a selectable function's rest is lowered: where its receive is, and the local that
@@ -169,6 +175,8 @@ impl<'a> Lowerer<'a> {
             template: None,
             reflected: Vec::new(),
             known: Vec::new(),
+            src,
+            parts: Vec::new(),
             unsafe_depth: 0,
             received: None,
             anon_depth: 0,

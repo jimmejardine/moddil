@@ -1,0 +1,82 @@
+// covers: comptime.template.part.1
+// Parts of templates: what two derive functions, or two places of one, have in common.
+
+trait Shown {
+    fn shown(&self) -> Vec<String>;
+    fn names() -> Vec<String>;
+}
+
+// A name of the caller's is not the part's: this `sep` is its own.
+const fn label(f: field, n: int) -> String {
+    let sep = "=";
+    if const f.type_name == "bool" { flag(f, n) } else { fmt"{f.name}{sep}{n}" }
+}
+
+const fn flag(f: field, n: int) -> String {
+    fmt"{f.name}?{n}"
+}
+
+const fn add(t: type, x: &t, out: &mut Vec<String>) {
+    inline for f in fields(t) {
+        out.push(label(f, out.len()));
+    }
+}
+
+const fn variant_name(v: variant, out: &mut Vec<String>) {
+    out.push(v.name.to_string());
+    inline for f in fields(v) {
+        out.push(label(f, 0));
+    }
+}
+
+#[derive_for(Point, Shape)]
+const fn shown(t: type) -> Impl<Shown> {
+    impl Shown for t {
+        fn shown(&self) -> Vec<String> {
+            let mut all = Vec::new();
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    variant_name(v, &mut all);
+                }
+            } else {
+                add(t, self, &mut all);
+            }
+            all
+        }
+
+        fn names() -> Vec<String> {
+            let mut all = Vec::new();
+            if const !t.is_enum() {
+                inline for g in fields(t) {
+                    let twice = |n: int| label(g, n * 2);
+                    all.push(twice(4));
+                }
+            }
+            all
+        }
+    }
+}
+
+struct Point {
+    x: int,
+    on: bool,
+}
+
+enum Shape {
+    Dot,
+    Circle { r: int },
+}
+
+test "a part is its body in the call's place" {
+    let p = Point { x: 1, on: true };
+    p.shown()  // => ["x=0", "on?1"]
+    ;
+    Shape::Dot.shown()  // => ["Dot", "Circle", "r=0"]
+    ;
+}
+
+test "a part called in a closure" {
+    let names = Point::names();
+    names  // => ["x=8", "on?8"]
+    ;
+}

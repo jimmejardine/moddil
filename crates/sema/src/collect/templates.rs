@@ -20,7 +20,8 @@ pub(super) fn is_deriver(node: &SyntaxNode) -> bool {
         return false;
     };
     let params: Vec<ast::Param> = f.params().map(|l| l.params().collect()).unwrap_or_default();
-    matches!(params.as_slice(), [p] if p.ty().is_some_and(|t| t.syntax().kind() == K::TYPE_TYPE))
+    !super::parts::is_part(node)
+        && matches!(params.as_slice(), [p] if p.ty().is_some_and(|t| t.syntax().kind() == K::TYPE_TYPE))
 }
 
 /// The name `#[derive_by(f)]` on trait `node` gives, and where it is.

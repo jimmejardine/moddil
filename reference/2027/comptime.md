@@ -322,6 +322,36 @@ variant `v`, `v.is_default()` (whether `v` is marked
 and `||` (E1007). The right side of `&&` or `||` is asked only if the left does not decide, so
 `f.has_attr("k") && f.attr("k") == "…"` asks for no value of a key that is not written. Outside a template, `if const` decides by the target (**comptime.target.1**).
 
+**comptime.template.part.1** A `const fn` with a parameter written `type`, `field` or `variant`,
+and a result other than an `Impl`, is a *part* of a template: code that several templates, or
+several places of one, have in common. A template, or another part, calls it, with its own type
+parameter for a `type`, a field an `inline for` names for a `field`, a variant for a `variant`,
+and values for its other parameters, whose types may name its `type` parameter (E1007). The call
+is the part's body, in the call's place, each value bound first, in order:
+
+- in the body the parameters are reflected as in a template (**comptime.template.field.1**,
+  **comptime.template.variant.1**, **comptime.template.attrs.1**), so `f.error("why")` refuses
+  the type from there, and `if const` and `inline for` are decided for each call;
+- the attributes it reads are those the calling template's derive function declares;
+- its other names mean what they mean where it is written: it sees no local of its caller, and no
+  `Self`;
+- the code is the calling method's: `?` passes an error on from the method, whose effects allow
+  it, and a `return` or an `escape` is an error (E1007).
+
+A part is in the file of the templates that call it and does not call itself (E1007). It has no
+type parameters, effects or contracts of its own (E1006), and is no value (E1006). What is wrong
+in it is reported in it, as in a template (**comptime.template.2**); one never called is not
+checked but for its parameters' types.
+
+```rust
+/// Refuses a field that has both keys.
+const fn checked(f: field) {
+    if const f.has_attr("skip") && f.has_attr("rename") {
+        f.error("a field left out has no name");
+    }
+}
+```
+
 **comptime.template.type.1** In a template, `if const c { A } else { B }` is a type, wherever
 a type is written: `A` if `c` holds and `B` if not, `else if const` continuing the chain. `c`
 asks only about the template's type: `t.variant_count()` or `t.field_count()` compared with an
