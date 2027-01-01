@@ -96,6 +96,8 @@ pub(crate) struct Ctx {
     pub(crate) deferred: crate::deferred::Deferred,
     /// Whether the run's tasks run in parallel.
     pub(crate) parallel: AtomicBool,
+    /// Whether the run is counted in [`UNDER_WAY`].
+    under_way: AtomicBool,
     /// How many workers the parallel runtime has, if the run says (`[[exe]] cores`).
     cores: AtomicUsize,
     /// How many spans the run has begun (`obs.span.1`): the last one's number.
@@ -104,7 +106,29 @@ pub(crate) struct Ctx {
     pub(crate) traces: std::sync::atomic::AtomicU64,
 }
 
+impl Drop for Ctx {
+    /// A run never ended (a library's, of a thread of its host) ends with its thread.
+    fn drop(&mut self) {
+        self.over();
+    }
+}
+
 impl Ctx {
+    /// Counts the run as under way: if another is, `RUNNING` is no one task's any more.
+    fn begun(&self) {
+        self.under_way.store(true, Ordering::Relaxed);
+        if UNDER_WAY.fetch_add(1, Ordering::AcqRel) > 0 {
+            RUNNING.store(NO_TASK, Ordering::Relaxed);
+        }
+    }
+
+    /// Counts the run as ended, if it was under way.
+    fn over(&self) {
+        if self.under_way.swap(false, Ordering::Relaxed) {
+            UNDER_WAY.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
     /// The state, locked.
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -402,6 +426,7 @@ fn new_ctx() -> Arc<Ctx> {
         ranges: crate::allocs::Ranges::default(),
         deferred: crate::deferred::Deferred::default(),
         parallel: AtomicBool::new(false),
+        under_way: AtomicBool::new(false),
         cores: AtomicUsize::new(0),
         spans: std::sync::atomic::AtomicU64::new(0),
         traces: std::sync::atomic::AtomicU64::new(0),
@@ -484,10 +509,11 @@ pub(crate) fn enter_task(c: &Arc<Ctx>, t: usize) {
 }
 
 /// The task running now, which compiled code reads with one load where a call of `task_id`
-/// would cost a call: what an `Rc`'s counts are biased to. One task of a run runs at a time, and
-/// a task always counts an `Rc` correctly whichever count it takes, so runs on other threads of
-/// the process writing it too cost only speed. A runtime that runs tasks in parallel keeps one a
-/// worker.
+/// would cost a call: what an `Rc`'s counts are biased to, what a lock says its holder is, and
+/// the task a span says it ran in. It is the process's, so it holds a number only while one run
+/// has run in it at a time, a task at a time. Once two runs are under way at once (`moddil
+/// test`'s), or one runs its tasks in parallel, it holds [`NO_TASK`] for good, and compiled code
+/// makes the call, which gives its thread's.
 #[unsafe(export_name = "moddil_rt_task")]
 pub(crate) static RUNNING: AtomicI64 = AtomicI64::new(0);
 
@@ -628,18 +654,22 @@ fn start_preempting() {
     });
 }
 
-/// Whether the parallel runtime has run tasks of this process: from then on [`RUNNING`], the
-/// process's one word, holds no task's number. Whether a run's tasks run in parallel is the
-/// run's own ([`Ctx`]'s `parallel`).
-static ANY_PARALLEL: AtomicBool = AtomicBool::new(false);
-
-/// What `RUNNING` holds under the parallel runtime: no task's number.
+/// What `RUNNING` holds once it can hold no one task's number.
 pub const NO_TASK: i64 = -2;
 
-/// Records that task `t` is running now: under the deterministic runtime, the one task that is.
+/// How many runs of this process are under way: begun, and not ended.
+static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// Records that task `t` is running now: the one task that is, unless `RUNNING` holds no task's
+/// number, which it then goes on to hold (so it is exchanged, not stored: another run may begin
+/// at any moment).
 pub(crate) fn running(t: usize) {
-    if !ANY_PARALLEL.load(Ordering::Relaxed) {
-        RUNNING.store(t as i64, Ordering::Relaxed);
+    let mut now = RUNNING.load(Ordering::Relaxed);
+    while now != NO_TASK {
+        match RUNNING.compare_exchange_weak(now, t as i64, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(other) => now = other,
+        }
     }
 }
 
@@ -661,7 +691,12 @@ fn abort(c: &Ctx, s: &mut State) {
 
 /// Starts a new run on this thread, as its first task; what earlier runs left is forgotten.
 pub fn begin_run() {
+    // The run before it on this thread, if it was not ended, is over.
+    if let Some(before) = CTX.with(|x| x.borrow_mut().take()) {
+        before.over();
+    }
     let c = new_ctx();
+    c.begun();
     c.deferred.open(0);
     CTX.with(|x| *x.borrow_mut() = Some(c));
     restore_locals(TaskLocals::default());
@@ -689,6 +724,7 @@ pub fn end_run() {
     if aborting && ABORTING.fetch_sub(1, Ordering::Relaxed) == 1 {
         ask(false);
     }
+    ctx().over();
 }
 
 /// Gives the host's functions `host`, for the run.
@@ -1259,7 +1295,6 @@ pub fn set_workers(workers: Option<usize>) {
     let n = workers
         .or_else(|| Some(ctx().cores.load(Ordering::Relaxed)).filter(|&n| n > 0))
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
-    ANY_PARALLEL.store(true, Ordering::Relaxed);
     RUNNING.store(NO_TASK, Ordering::Relaxed);
     ctx().parallel.store(true, Ordering::Relaxed);
     with(|s| s.turns.set_slots(n.max(2)));

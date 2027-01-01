@@ -149,6 +149,10 @@ the host takes it once a run ends.
   `Rc` hands the task its counts are biased to. Under the parallel runtime each task has a queue
   from its start to its end, drained when the task resumes and when it ends. Otherwise the value
   is dropped at once.
+- **The running task's number** (`src/run.rs`, `RUNNING`; `__task_id`): a word of the process, which
+  compiled code reads with one load. It holds a number only while the process has run one run at a
+  time, a task at a time; once two runs are under way at once, or one is parallel, it holds
+  `NO_TASK` for good and the code calls `task_id`, which gives the thread's.
 - **Models of the protocols between threads** (`ci.py loom`): the runtime's locks, atomics and
   threads are [`src/sync.rs`](src/sync.rs)'s, `std`'s or, built with `--cfg moddil_loom` or
   `--cfg moddil_shuttle`, `loom`'s or `shuttle`'s, which run each module's `model` tests in

@@ -86,6 +86,26 @@ fn a_run_after_a_parallel_one_is_not_parallel() {
     end_run();
 }
 
+/// The word compiled code reads the running task's number from is the process's: once two runs
+/// are under way at once, as `moddil test`'s are, it holds no task's, or a task of one would be
+/// given the number of the other's.
+#[test]
+fn two_runs_at_once_do_not_share_the_word_of_the_running_task() {
+    use std::sync::atomic::Ordering::Relaxed;
+    begin_run();
+    std::thread::spawn(|| {
+        begin_run();
+        assert_eq!(run::RUNNING.load(Relaxed), NO_TASK);
+        end_run();
+    })
+    .join()
+    .expect("the other run");
+    // And it stays so, whatever task runs next.
+    run::running(5);
+    assert_eq!(run::RUNNING.load(Relaxed), NO_TASK);
+    end_run();
+}
+
 #[test]
 fn a_run_may_give_its_cores() {
     begin_run();
