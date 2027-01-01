@@ -14,11 +14,12 @@
   packages the change reaches. Not the steps below: they take minutes, and a piece of work is
   many commits.
 - **Once, before the work is merged to main**, on its last commit: `python tools/ci.py fmt
-  clippy links test tour examples`, the steps CI runs. `quick` leaves out clippy, the CLI's
-  tests (its commands, the mods, the tour and the examples on each runtime, the browser and
-  Python tests), `tour` and `examples`. If only `fmt` or `clippy` fails, fix it and run that
-  step again, not the others. If a test fails, run the whole `test` step again once it is
-  fixed: it stops at the first failure, so the tests after it did not run.
+  clippy links test tour examples`. CI runs these, and `deny`, `verify` and `grammars`.
+  `quick` leaves out clippy, the CLI's tests (its commands, the mods, the tour and the
+  examples on each runtime, the browser and Python tests), `tour` and `examples`. If only
+  `fmt` or `clippy` fails, fix it and run that step again, not the others. If a test fails,
+  run the whole `test` step again once it is fixed: it stops at the first failure, so the
+  tests after it did not run.
 - If the change touches `mods/`, `tour/` or `examples/`, `quick` runs the CLI's tests of the
   changed project (`compress::native` and so on) and the conformance areas whose tests depend
   on the mod, not what else depends on it. If it touches the CLI (`crates/moddil`), `quick`
