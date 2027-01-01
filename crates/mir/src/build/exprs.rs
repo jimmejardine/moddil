@@ -162,6 +162,11 @@ impl Builder<'_> {
                 return;
             }
             debug_assert!(matches!(target, Ty::Ref(..) | Ty::Adt(..)));
+            // A `dyn Trait + Owned` as a `dyn Trait`: the same value (`type.box.dyn.owned.1`).
+            if self.types.expr(e).is_but_for_owned(&target) {
+                self.cfg.assign(dest, Rvalue::Use(op));
+                return;
+            }
             self.cfg.assign(dest, Rvalue::Unsize(op, from));
             return;
         }

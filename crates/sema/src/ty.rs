@@ -188,6 +188,10 @@ impl fmt::Display for ConstValue {
 /// fixed associated types: past `FnOnce`'s own (`Output`, `Fails`).
 pub(crate) const DYN_CONTROL: u32 = 101;
 
+/// Where a `dyn` type written with `+ Owned` says so, among its fixed associated types
+/// (`type.box.dyn.owned.1`).
+pub(crate) const DYN_OWNED: u32 = 102;
+
 /// A closure's type: where it is written, and what checking it found.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClosureTy {
@@ -972,6 +976,38 @@ impl Ty {
         }
     }
 
+    /// Whether it is a `dyn` type that says its values hold no borrow, itself (`dyn Tr +
+    /// Owned`), and not by its trait.
+    pub fn dyn_says_owned(&self) -> bool {
+        matches!(self, Ty::Dyn(_, fixed) if fixed.iter().any(|(i, _)| *i == DYN_OWNED))
+    }
+
+    /// The type without its `+ Owned`, for a `dyn` type that says so itself: a value of the
+    /// one is a value of the other.
+    pub fn dyn_unsaid_owned(&self) -> Option<Ty> {
+        match self {
+            Ty::Dyn(tr, fixed) if self.dyn_says_owned() => {
+                let kept = fixed.iter().filter(|(i, _)| *i != DYN_OWNED).cloned();
+                Some(Ty::Dyn(tr.clone(), kept.collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a value of the type is one of `to` but for a `+ Owned` that `to` does not say
+    /// (`type.box.dyn.owned.1`): of the `dyn` type it holds in the same `Box`, `Rc` or `Weak`,
+    /// or that it borrows.
+    pub fn is_but_for_owned(&self, to: &Ty) -> bool {
+        let (held, wanted) = match (self, to) {
+            (Ty::Adt(a, _, xs), Ty::Adt(b, _, ys)) if a == b && xs.len() == 1 && ys.len() == 1 => {
+                (&xs[0], &ys[0])
+            }
+            (Ty::Ref(m, x), Ty::Ref(n, y)) if *m || !*n => (&**x, &**y),
+            _ => return false,
+        };
+        held.dyn_unsaid_owned().as_ref() == Some(wanted)
+    }
+
     /// `dyn tr`, fixing no associated types.
     pub fn dyn_of(tr: TraitRef) -> Ty {
         Ty::Dyn(tr, Arc::new([]))
@@ -1129,6 +1165,7 @@ impl fmt::Debug for Ty {
                 }
                 Ok(())
             }
+            Ty::Dyn(tr, _) if self.dyn_says_owned() => write!(f, "dyn {tr:?} + Owned"),
             Ty::Dyn(tr, _) => write!(f, "dyn {tr:?}"),
             Ty::Anon(a) => write!(f, "{{impl {:?}}}", a.trait_ref),
             Ty::Opaque(o) => f.write_str(&o.name),

@@ -192,8 +192,8 @@ show: an `Rc<&int>` holds its `&int` behind a raw pointer and a `Sender<&int>` i
 so neither is `Owned`. A closure is `Owned` only if it borrows nothing: each local it uses is
 moved in (a closure kept in a `Box<dyn …>`, **expr.closure.stored.1**, or one that moves the
 local out), and what is moved in is `Owned` itself; `|| n + 1`, which borrows `n`, is not. A
-`dyn Trait` is `Owned` only if `Owned` is among its trait's supertraits, and then every type
-made a `dyn` of it is asked (an anonymous impl that captures a borrow is refused, E0402); an
+`dyn Trait` is `Owned` only if it says so (`dyn Trait + Owned`, **type.box.dyn.owned.1**) or
+`Owned` is among its trait's supertraits, and then every type made a `dyn` of it is asked (an anonymous impl that captures a borrow is refused, E0402); an
 `impl Trait + Owned` result is asked of what the function returns. A raw pointer holds none
 (nothing checks what it points to). A type that holds itself is asked once for each set of
 arguments, and one nested past a depth is not `Owned`. No impl of it is written; a type

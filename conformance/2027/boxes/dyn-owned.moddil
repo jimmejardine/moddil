@@ -1,0 +1,84 @@
+// covers: type.box.dyn.owned.1, task.channel.4
+//
+// A `dyn` type that says `+ Owned` holds no borrow: a struct that holds one is `Owned`, and a
+// channel carries it. It is used as the `dyn` type without it.
+
+struct Job {
+    run: Box<dyn Fn(int) -> int + Owned>,
+    name: String,
+}
+trait Shape {
+    fn area(&self) -> int;
+}
+struct Sq {
+    s: int,
+}
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+fn needs<T: Owned>(t: T) -> T {
+    t
+}
+fn total(v: &Vec<Box<dyn Shape + Owned>>) -> int {
+    let mut n = 0;
+    for s in v.iter() {
+        n += s.area();
+    }
+    n
+}
+fn lay(x: &dyn Shape) -> int {
+    x.area()
+}
+fn make(s: String) -> Box<dyn Fn() -> int + Owned> {
+    Box::new(|| s.len())
+}
+fn plain(f: Box<dyn Fn() -> int>) -> int {
+    f()
+}
+fn bump(f: &mut dyn FnMut(int) -> int) -> int {
+    f(1)
+}
+
+test "what holds one is Owned" {
+    let j = needs(Job { run: Box::new(|x: int| x + 1), name: "a".to_string() });
+    assert((j.run)(2) == 3);
+    let f = needs(make("abc".to_string()));
+    assert(f() == 3);
+}
+test "its trait's methods" {
+    let mut v: Vec<Box<dyn Shape + Owned>> = [];
+    v.push(Box::new(Sq { s: 3 }));
+    assert(total(&v) == 9);
+    assert(lay(&*v[0]) == 9);
+}
+test "used as the type without it" {
+    assert(plain(make("abcd".to_string())) == 4);
+    let mut t = 0;
+    let mut m: Box<dyn FnMut(int) -> int + Owned> = Box::new(|x: int| {
+        t += x;
+        t
+    });
+    bump(&mut *m);
+    assert(bump(&mut *m) == 2);
+    let s: Box<dyn Shape + Owned> = Box::new(Sq { s: 2 });
+    assert(lay(&*s) == 4);
+    let b: Box<dyn Shape> = s;
+    assert(b.area() == 4);
+}
+test "sent through a channel" {
+    let (tx, rx) = channel::<Box<dyn Fn() -> int + Owned>>(2);
+    scope(|s| {
+        s.spawn(|| {
+            let tx = tx;
+            tx.send(make("ab".to_string())) ?! "the receiver is alive";
+            tx.send(Box::new(|| 5)) ?! "the receiver is alive";
+        });
+        let mut n = 0;
+        while let Some(f) = rx.recv() {
+            n += f();
+        }
+        assert(n == 7);
+    });
+}

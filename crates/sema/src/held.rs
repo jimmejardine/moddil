@@ -497,12 +497,15 @@ impl ItemTree {
         matches!(t, Ty::Adt(a, ..) if self.adts.get(*a as usize).is_some_and(|d| d.is_view))
     }
 
-    /// Whether `ty` is a `dyn Trait` whose trait has `Owned` as a supertrait: a value of it
-    /// holds no borrow.
-    fn owned_dyn(&self, ty: &Ty) -> bool {
+    /// Whether `ty` is a `dyn Trait + Owned`, or a `dyn Trait` whose trait has `Owned` as a
+    /// supertrait: a value of it holds no borrow.
+    pub(crate) fn owned_dyn(&self, ty: &Ty) -> bool {
         let Ty::Dyn(d, _) = ty else {
             return false;
         };
+        if ty.dyn_says_owned() {
+            return true;
+        }
         self.lang(Lang::Owned).is_some_and(|o| {
             crate::traits::with_supertraits(self, ty, d)
                 .iter()

@@ -87,6 +87,14 @@ through it: a `Box<T>` can be used where a `Box<dyn Trait>` is expected if `T` i
 its own type. `dyn` is written without a borrow only as an argument of `Box`, `Rc` or `Weak`
 ([Rc](rc.md), **rc.dyn.1**; E0605).
 
+**type.box.dyn.owned.1** A `dyn` value may hold a borrow, unless its trait has `Owned` as a
+supertrait (**alloc.owned.1**) or its type says `+ Owned` after the trait: `Box<dyn Fn() -> int +
+Owned>`, `Rc<dyn Shape + Owned>`. Such a type is `Owned`, so a struct that
+holds one may be and a channel carries it (**task.channel.4**), and what is made one must be (E0402):
+a closure that borrows nothing and uses no handler from around it. It is another type than `dyn Shape`,
+but is used as one where that is expected, in the same `Box`, `Rc` or `Weak` or behind a borrow
+(`&*b` as a `&dyn Shape`); not the other way (E0201). No other bound follows the trait (E0605).
+
 **type.impl.ret.1** `-> impl Trait` (or `impl A + B`, with associated types fixed as in a bound:
 `impl Get<Out = T>`) as a function's result type is an **opaque** type: the function's body gives
 a value of one type of its choice, its **hidden** type, which must meet the bounds (E0402), and a

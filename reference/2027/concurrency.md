@@ -119,8 +119,8 @@ prelude's `Owned` (**alloc.owned.1**, E0402), and so does generic code that make
 parameter (`fn pipe<T: Owned>() -> (Sender<T>, Receiver<T>)`). A channel keeps a value past the
 call that sent it, for whoever holds the other end, which may be another task or a longer-lived
 function: a borrow sent through one (`tx.send(&mut x)`) could be received and used once `x` is
-gone, or while `x` is used. So a struct sent between tasks holds a closure as a `dyn` value of a
-trait with `Owned` as a supertrait, not as a `Box<dyn Fn()>`, which may borrow a handler
+gone, or while `x` is used. So a struct sent between tasks holds a closure as a `Box<dyn Fn() + Owned>`
+(**type.box.dyn.owned.1**), not as a `Box<dyn Fn()>`, which may borrow a handler
 (**expr.closure.stored.1**).
 
 **task.timer.1** A run's time is **virtual**: it starts at zero and moves only when every task

@@ -685,6 +685,11 @@ impl Checker<'_> {
             && let Ty::Dyn(tr, fixed) = self.norm(&ys[0])
         {
             let inner = self.norm(&xs[0]);
+            let to = self.norm(&ys[0]);
+            if self.forgets_owned(&inner, &to) {
+                self.out.dyn_coercions.insert(e, x.clone());
+                return true;
+            }
             if matches!(inner, Ty::Infer(_) | Ty::Error | Ty::Never | Ty::Dyn(..)) {
                 return false;
             }
@@ -699,6 +704,7 @@ impl Checker<'_> {
                 return true;
             }
             self.require(inner.clone(), tr.clone(), range);
+            self.dyn_owned(&ys[0], &inner, range);
             // A boxed `dyn` is dropped without its type being known, so a linear value cannot be
             // one (`lin.forbid.1`).
             if self.solver.is_linear(&inner) {
@@ -775,10 +781,15 @@ impl Checker<'_> {
             self.out.dyn_coercions.insert(e, x.clone());
             return true;
         }
-        let Ty::Dyn(tr, _) = self.norm(b) else {
+        let to = self.norm(b);
+        let Ty::Dyn(tr, _) = &to else {
             return self.deref_coerce(e, a, b, *m1, *m2);
         };
         let a = self.norm(a);
+        if (*m1 || !*m2) && self.forgets_owned(&a, &to) {
+            self.out.dyn_coercions.insert(e, x.clone());
+            return true;
+        }
         match &a {
             Ty::Infer(_) | Ty::Error | Ty::Never => return false,
             Ty::Dyn(d, _) if d.trait_ == tr.trait_ => return false,
@@ -796,9 +807,28 @@ impl Checker<'_> {
             );
             return true;
         }
+        self.dyn_owned(&to, &a, range);
         self.require(a, tr.clone(), range);
         self.out.dyn_coercions.insert(e, x.clone());
         true
+    }
+
+    /// Whether `from` is the `dyn` type `to` but for its `+ Owned`: the same value, used where
+    /// less is said of it (`type.box.dyn.owned.1`).
+    fn forgets_owned(&mut self, from: &Ty, to: &Ty) -> bool {
+        matches!(to, Ty::Dyn(..))
+            && !to.dyn_says_owned()
+            && (from.dyn_unsaid_owned()).is_some_and(|less| self.solver.unify(&less, to))
+    }
+
+    /// A value of type `of` made the `dyn` type `to`: it holds no borrow, if that says so
+    /// (`type.box.dyn.owned.1`).
+    fn dyn_owned(&mut self, to: &Ty, of: &Ty, range: TextRange) {
+        if self.norm(to).dyn_says_owned()
+            && let Some(owned) = self.items.lang_ref(Lang::Owned)
+        {
+            self.require(of.clone(), owned, range);
+        }
     }
 
     /// `&A` (or `&mut A`) where `&B` is expected, `A` implementing `Deref` with `Output = B`;

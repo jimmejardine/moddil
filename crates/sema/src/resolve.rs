@@ -563,16 +563,28 @@ pub(crate) fn effect_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnost
     resolve_type(t, scope, diags)
 }
 
-/// `dyn Trait`, the `DYN_TYPE` node `node`: one trait, with no associated types fixed.
+/// `dyn Trait`, the `DYN_TYPE` node `node`: one trait, with no associated types fixed, and
+/// `+ Owned` after it if its values hold no borrow (`type.box.dyn.owned.1`).
 pub(crate) fn dyn_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
     let bounds: Vec<SyntaxNode> = node.children().filter(|c| c.kind() == K::BOUND).collect();
-    let [bound] = bounds.as_slice() else {
-        diags.push(Diagnostic::error(
-            Code::E0605,
-            node.text_range(),
-            "`dyn` takes exactly one trait",
-        ));
-        return Ty::Error;
+    let owned = |b: &SyntaxNode| {
+        b.child(K::FN_SUGAR).is_none()
+            && b.child(K::PATH)
+                .and_then(|p| trait_path(&p, scope, &mut Vec::new()))
+                .is_some_and(|(t, _)| scope.tree.lang(Lang::Owned) == Some(t.trait_))
+    };
+    let (bound, says) = match bounds.as_slice() {
+        [b] => (b, None),
+        [b, o] if owned(o) && !owned(b) => (b, Some((crate::ty::DYN_OWNED, Ty::Unit))),
+        _ => {
+            diags.push(Diagnostic::error(
+                Code::E0605,
+                node.text_range(),
+                "`dyn` takes exactly one trait, and `+ Owned` after it if its values hold no \
+                 borrow",
+            ));
+            return Ty::Error;
+        }
     };
     let Some(path) = bound.child(K::PATH) else {
         diags.push(Diagnostic::unsupported(bound.text_range(), "this bound"));
@@ -608,10 +620,13 @@ pub(crate) fn dyn_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnos
                 fixed.push((crate::ty::DYN_CONTROL, Ty::Len(i64::from(fx.control))));
             }
         }
+        fixed.extend(says);
         return Ty::Dyn(p.trait_ref.clone(), fixed.into());
     }
     match trait_path(&path, scope, diags) {
-        Some((trait_ref, fixed)) if fixed.is_empty() => Ty::dyn_of(trait_ref),
+        Some((trait_ref, fixed)) if fixed.is_empty() => {
+            Ty::Dyn(trait_ref, says.into_iter().collect())
+        }
         Some(_) => {
             diags.push(Diagnostic::unsupported(
                 bound.text_range(),

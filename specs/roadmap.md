@@ -488,40 +488,16 @@ needs one yet: build it when one does.
   one trace for the whole run.
 
 **P147. Sound programs the borrow checker refuses** (`crates/mir` `ownership.rs`,
-`ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`, `held.rs`; each M, the first L;
+`ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`, `held.rs`; each M;
 [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.9`). A call is taken
 to do all its signature permits, and a body is held to that.
-- **An argument that is kept** (L). A trait's method keeps an argument only where its type is a
-  type parameter of the trait: `fn visit(&mut self, n: &Node)` lends `n`, so an impl that
-  pushes it into `self.out` is E0308. A closure bound is the same: `F: FnMut(Tok)` lends the
-  `Tok`, so `each_tok(src, |t| ts.push(t))` cannot collect tokens of a text its caller holds.
-  Decided: `from` says it, closure bounds first.
-  - In a bound it says what the function lends the closure borrows from (`f: impl FnMut(Tok
-    from src)`): the closure may keep it as long as `src`'s borrow, and the function's body is
-    held to it.
-  - On a parameter it says what that one may keep (`fn visit(&mut self from n, n: &Node)`).
-  - The syntax is provisional.
-- **Observers.** A place that owns a `dyn` value is taken to keep what every other argument
-  holds, so `fn fire(obs: &mut Vec<Box<dyn Obs>>, ev: &str)` called in a loop with a `String`
-  made in it is E0306, as are `o.notify(ev)` through a `&mut Box<dyn Obs>` and a `&mut
-  Vec<Box<dyn FnMut(&str)>>`. Decided: the place keeps no argument that is only lent (a borrow
-  of a type the signature knows, that holds no borrow) unless the trait's declaration lets a
-  method keep one. The body is held to it: `fn add(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>)`
-  that pushes a value made of `x` becomes E0308, and is written taking a `Box<dyn Get>` or a
-  `T: Get`. About ten lines in `Reach::keeps` (`permits.rs`).
-- **A stored closure that borrows nothing.** A `dyn` value may hold a borrow unless its trait
-  says `Owned` (`view.2`), so a struct that holds a `Box<dyn Fn() -> int>` is not `Owned` and a
-  channel carries none (E0402, `task.channel.4`). Decided: a `dyn` type may add the bound
-  (`Box<dyn Fn() -> int + Owned>`), and a closure is made one only if it captures no borrow and
-  no handler. A channel's two ends are not tied together by the borrow checker.
-- A closure written for no bound (a `let`) is held to the strictest reading: `let mut g = |n:
-  &Node| { out.push(n); };` is E0308. To build: read it as a function of what it captured, and
-  check it where its value meets a bound.
 - A stored closure gives back no borrow of what it owns: `Box<dyn Fn() -> &Vec<int>>` of
   `|| &v` is E0308, though the borrow is used only while the closure lives.
-- A closure that calls a `FnOnce` it captured borrows it, and cannot (`scope(|s| f(s))`,
-  E0304; `let f = f;` in it moves it in). A task spawned in a loop has the same need
-  (`let tx2 = tx.clone(); s.spawn(|| { tx2.send(i) … })`). There is no `move` closure to say so.
+- A task spawned in a loop that borrows what the loop's body made is refused
+  (`let tx2 = tx.clone(); s.spawn(|| { tx2.send(i) … })`): `let tx2 = tx2;` in the closure moves
+  it in, and there is no `move` closure to say so.
+- A closure that captures a `&mut` reached through a borrow (`let m = &mut ms[0]; let mut f = ||
+  m(1);`) is E0308 where it is called, as if `ms` came to hold a borrow of itself.
 - A function that lends its own local to a closure and gives the closure's result must say
   `R: Owned` (`Mutex::with`). Only `scope`, whose handle's type says it is lent for the call
   alone, gives a result that borrows what the closure captured. A second such type (a
@@ -532,18 +508,10 @@ to do all its signature permits, and a body is held to that.
 - A place given a borrow that ends keeps it until the place does: a slot written again before
   the local it borrowed ends, or a `Vec` of borrows cleared in the loop that made them, is
   E0308.
-- A `dyn` type that names a borrow is a view (`Box<dyn Fn(&str) -> int>`), so a function that
-  returns one with no `from` is taken to give a borrow of each borrow it was lent, though a
-  closure holds nothing of what its calls lend it. To build: the walk (`held.rs`) leaves out
-  the parameters of a closure trait.
 - Smaller:
-  - a stored closure is called through a borrow of its box only by hand (`for h in hs.iter()
-    { h("x") }` is E0203; it is `(*h)("x")`);
   - a `for` over what a temporary lends (`for c in name.to_uppercase().chars()`) is E0308, the
     temporary ending with its statement;
   - a function given an iterator of borrows gives none back without `from it` (E0310);
-  - a result declared `impl Iterator<Item = T>` says nothing of `Fails`, so a `for` over it is
-    E0501 until the type says `Fails = !`, which the message does not name;
   - a destructor written for a type is taken to read every borrow its value holds
     (`view.borrow.9`), so an `Rc<&T>` whose `Drop` reads none is held until it is dropped; and
     a closure that owns a value with a destructor gives no reborrow through it

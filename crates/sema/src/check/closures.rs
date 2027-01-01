@@ -933,7 +933,7 @@ impl Checker<'_> {
                 let shown = self.show(&t);
                 let why = if self.items.lang(Lang::Owned) == Some(tr) {
                     "a closure is `Owned` only if it borrows nothing: each local it uses is \
-                     moved in, and holds no borrow itself"
+                     moved in, and holds no borrow itself, and it uses no handler from around it"
                 } else if [Lang::Copy, Lang::Clone]
                     .into_iter()
                     .any(|l| self.items.lang(l) == Some(tr))

@@ -782,7 +782,8 @@ impl Validator<'_> {
         }
         // A refined value is its base's (`refine.base.1`).
         let (got, want) = (plain(self.items, got), plain(self.items, want));
-        if got == want {
+        // A `dyn Trait + Owned` where a `dyn Trait` is wanted (`type.box.dyn.owned.1`).
+        if got == want || got.is_but_for_owned(&want) {
             return true;
         }
         match (&got, &want) {

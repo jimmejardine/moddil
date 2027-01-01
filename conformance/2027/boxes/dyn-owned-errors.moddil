@@ -1,0 +1,43 @@
+// covers: type.box.dyn.owned.1
+//
+// What is made a `dyn … + Owned` holds no borrow and uses no handler from around it.
+
+trait Shape {
+    fn area(&self) -> int;
+}
+struct Of<T> {
+    s: T,
+}
+impl Shape for Of<&Vec<int>> {
+    fn area(&self) -> int {
+        self.s.len()
+    }
+}
+trait Clock {
+    fn now(&self) -> int;
+}
+fn now() -> int with clock: Clock {
+    clock.now()
+}
+fn boxed(v: &Vec<int>) -> int {
+    let f: Box<dyn Shape + Owned> = Box::new(Of { s: v });  //~ E0402
+    f.area()
+}
+fn handler() -> int with Clock {
+    let f: Box<dyn Fn() -> int + Owned> = Box::new(|| now());  //~ E0402
+    f()
+}
+fn nested(g: Box<dyn Fn() -> int>) -> Box<dyn Fn() -> int + Owned> {  //~ E0402
+    Box::new(|| g())
+}
+fn unknown<T: Shape>(t: T) -> Box<dyn Shape + Owned> {  //~ E0402
+    Box::new(t)
+}
+fn known<T: Shape + Owned>(t: T) -> Box<dyn Shape + Owned> {
+    Box::new(t)
+}
+fn back(g: Box<dyn Fn() -> int>) -> Box<dyn Fn() -> int + Owned> {
+    g  //~ E0201
+}
+fn two(f: Box<dyn Shape + Clock>) {}    //~ E0605
+fn alone(f: Box<dyn Owned + Owned>) {}  //~ E0605

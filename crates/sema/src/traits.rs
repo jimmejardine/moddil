@@ -1268,16 +1268,7 @@ impl<'a> Solver<'a> {
             let a = match &p.ty {
                 Ty::Ref(..) => Answer::No,
                 Ty::Adt(a, ..) if self.tree.adts[*a as usize].is_view => Answer::No,
-                Ty::Dyn(d, _) => {
-                    if with_supertraits(self.tree, &p.ty, d)
-                        .iter()
-                        .any(|t| t.trait_ == owned.trait_)
-                    {
-                        Answer::Yes(Source::Builtin)
-                    } else {
-                        Answer::No
-                    }
-                }
+                Ty::Dyn(..) if !self.tree.owned_dyn(&p.ty) => Answer::No,
                 Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Infer(_) => {
                     // With the bounds in scope it may be a type that is known.
                     let t = self.norm(&p.ty);
