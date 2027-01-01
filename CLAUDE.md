@@ -7,15 +7,26 @@
   of each crate you changed, and the conformance areas whose files you changed, on every
   implementation. It cannot see which areas a change to the compiler or the prelude reaches:
   name them (`python tools/ci.py quick borrows comparison`), or a package (`moddil-mir`).
-- **Before committing**: `python tools/ci.py fmt clippy links test tour examples`, the steps CI
-  runs. `quick` leaves out clippy, the CLI's tests (its commands, the mods, the tour and the
-  examples on each runtime, the browser and Python tests), `tour` and `examples`.
-- If the change touches the CLI (`crates/moddil`), `mods/`, `tour/` or `examples/`, run the
-  `test` step while working too: `quick` does not exercise them.
+- **Before each commit**: `python tools/ci.py fmt clippy`, and `quick` with the areas or
+  packages the change reaches. Not the steps below: they take minutes, and a piece of work is
+  many commits.
+- **Once, before the work is merged to main**, on its last commit: `python tools/ci.py fmt
+  clippy links test tour examples`, the steps CI runs. `quick` leaves out clippy, the CLI's
+  tests (its commands, the mods, the tour and the examples on each runtime, the browser and
+  Python tests), `tour` and `examples`. If only `fmt` or `clippy` fails, fix it and run that
+  step again, not the others. If a test fails, run the whole `test` step again once it is
+  fixed: it stops at the first failure, so the tests after it did not run.
+- If the change touches the CLI (`crates/moddil`), `mods/`, `tour/` or `examples/`, `quick` does
+  not exercise them: while working, run the CLI's tests the change reaches
+  (`cargo nextest run -p moddil -E 'test(<name>)'`), not the whole `test` step.
 - If the change touches what removes checks from compiled code (`crates/mir/src/proven.rs` and
-  the files under `proven/`, `marks.rs`, `inline.rs`), run `python tools/ci.py verify` too: the
-  tests that run compiled code, with each check the pass proved kept, so a run traps where the
-  pass was wrong.
+  the files under `proven/`, `marks.rs`, `inline.rs`), run `python tools/ci.py verify` too,
+  before the merge: the tests that run compiled code, with each check the pass proved kept, so
+  a run traps where the pass was wrong.
+- Wider checks are not part of a change, and are run when they are asked for: `moddil check`
+  or `moddil test` over every mod, tour and example directory by hand (the `test` step runs
+  them), a corpus of programs kept outside the repository, a whole workspace in another mode,
+  the benchmarks.
 - Run the steps inside WSL (`--wsl`) only when the change has Linux-specific parts.
 - The `fmt` step also checks the Moddil sources (the prelude, `core`, `mods/`, `tour/`, `examples/`,
   `conformance/`) are in `moddil fmt`'s layout: format a `.moddil` file you write or change with
