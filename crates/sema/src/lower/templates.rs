@@ -1174,6 +1174,19 @@ impl Lowerer<'_> {
         self.types.named.push((name, ty));
     }
 
+    /// The type `node`, an expression, names if it is the name a block gave one with `const W:
+    /// type = …;` (`comptime.type.2`): the innermost so called.
+    fn named_type(&self, node: &SyntaxNode) -> Option<Ty> {
+        let text = node.text().to_string();
+        let name = text.trim();
+        self.types
+            .named
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, ty)| ty.clone())
+    }
+
     /// The type the expression `e` is, a value of type `type` (`comptime.type.2`): `f.ty`, an
     /// attribute's key declared `type` (`x.attr("k")`, `x.attr_or("k", e)`), or a type's
     /// name. E1007 otherwise, and `None`.
@@ -1490,6 +1503,18 @@ impl Lowerer<'_> {
                         Some(self.attr_value(&attrs, &key).is_some())
                     } else {
                         shape(self, adt, v)
+                    }
+                } else if let Some(ty) = self.named_type(receiver.syntax()) {
+                    // A type a block named, `const W: type = …;` (`comptime.type.2`): what
+                    // is asked of a field's type is asked of it.
+                    match method.as_str() {
+                        "is_refined" => Some(matches!(ty, Ty::Refined(..))),
+                        "is_option" => Some(
+                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
+                        ),
+                        "implements" => self.implements(node, &ty, false),
+                        "inherits" => self.implements(node, &ty, true),
+                        _ => None,
                     }
                 } else {
                     let k = self.reflected(receiver.syntax())?;

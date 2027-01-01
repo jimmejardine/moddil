@@ -303,6 +303,8 @@ struct Greet {
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
 is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`,
 `f.has_default()`,
+`W.is_refined()`, `W.is_option()`, `W.implements(Trait)` and `W.inherits(Trait)` of a type `W` a
+block named (**comptime.type.2**), as of a field's type,
 `f.has_attr("k")`, `v.has_attr("k")` or `t.has_attr("k")` (**comptime.template.field.4**,
 **comptime.template.attrs.1**), the text of an attribute's key compared with a string literal by
 `==` or `!=` (`t.attr("k") == "…"`, or `attr_or("k", "…")` with the text it is where the key is

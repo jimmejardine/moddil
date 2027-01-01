@@ -1,0 +1,56 @@
+// covers: comptime.type.2, comptime.template.if.1
+
+/// For each field, what its type is, asked of the type a block named: the field's own, or the
+/// one its `via` key gives.
+#[derive_by(kinds)]
+trait Kinds {
+    fn kinds() -> String;
+}
+
+#[reads(shape(via: type on field))]
+const fn kinds(t: type) -> Impl<Kinds> {
+    impl Kinds for t {
+        fn kinds() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                const W: type = f.attr_or("via", f.ty);
+                out.push_str(f.name);
+                if const W.is_refined() {
+                    out.push_str(" refined");
+                }
+                if const W.is_option() {
+                    out.push_str(" optional");
+                }
+                if const W.inherits(Default) {
+                    out.push_str(" base-default");
+                } else if const W.implements(Default) {
+                    out.push_str(" default");
+                }
+                if const !W.implements(Clone) && !W.is_refined() {
+                    out.push_str(" unclonable");
+                }
+                out.push_str("; ");
+            }
+            out
+        }
+    }
+}
+
+type Small = int where self < 10;
+
+struct Opaque {}
+
+#[derive(Kinds)]
+struct Mixed {
+    count: int,
+    small: Small,
+    maybe: Option<int>,
+    handle: Opaque,
+    // Asked of the type the key names, not of the field's.
+    #[shape(via = Small)]
+    wire: int,
+}
+
+test "`if const` asks about a type a block named" {
+    Mixed::kinds()  // => "count default; small refined base-default; maybe optional default; handle unclonable; wire refined base-default; "
+}

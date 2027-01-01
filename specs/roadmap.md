@@ -303,8 +303,6 @@ that is not the host's. A cross build needs:
 `comptime.type.2`)
 - A type as a value in a template:
   - the arguments of a field's type are not named (the `T` of an `Option<T>` field);
-  - a type a block named is not asked about in `if const` (`W.implements(Tr)`, whether it is a
-    refinement);
   - `W { … }` makes no value of it.
 
 **P127. A model's states explored** (a mod `verify`; M;
