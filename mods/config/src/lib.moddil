@@ -1,0 +1,704 @@
+//! A program's configuration as a value of a type: `#[derive(Config)]` makes a struct's fields
+//! the keys of a TOML file, the environment's variables and the command line's flags, by a
+//! derive function here, a template (`lifecycle.md`: Typed, layered configuration). The type's
+//! and its fields' doc comments are the text of `--help`.
+//!
+//! ```moddil
+//! /// Serves a directory.
+//! #[derive(Config)]
+//! #[config(file = "server.toml")]
+//! struct ServerConfig {
+//!     /// Port to listen on.
+//!     port: Port = 8080,
+//!     /// What to serve.
+//!     data_dir: String,
+//!     /// Database password.
+//!     db_password: Secret<String>,
+//! }
+//!
+//! fn main(args: Args, env: Env, files: FsRoot, stdio: Stdio) -> ExitCode {
+//!     with Stdout = stdio.out, Stderr = stdio.err {
+//!         let cfg: ServerConfig = try { args.configured(&env, &files)? } catch {
+//!             code => return code,
+//!         };
+//!         …
+//!     }
+//! }
+//! ```
+//!
+//! **Layers.** A field is what the last of these says that says anything of it: its default,
+//! the configuration file, the environment, the command line. A `Vec` is one layer's whole, no
+//! layer adding to another's. What no layer says, of a field with no default, is an error. The
+//! field `port` of `ServerConfig` is `port` in the file, `SERVER_PORT` in the environment and
+//! `--port` on the command line, which `moddil/cli` reads, as it does a `Cli`'s.
+//!
+//! **Fields.** As `moddil/cli`'s, a field is of a type read from text (`FromStr`), a refinement
+//! of one, made with its `new`, an `Option` or a `Vec` of either, or a `bool`; it has a default
+//! if it is written with one (`port: Port = 8080`) or marked `#[default]`, and an `Option`, a
+//! `Vec` and a `bool` are `None`, empty and `false` without. A `bool` is a switch that may be
+//! written off, `--verbose=false`, for a layer under it may say `true`; a variable's `1` and `0`
+//! are `true` and `false`. A `Vec` is a list in the file, a flag given many times, or the one
+//! value of a variable. A value in the file is read as its text is: `port = "8080"` is a port too.
+//! A field whose type derives `Config` is a table of the file, its fields' names after its own:
+//! `host` in `db` is `host` under `[db]`, `SERVER_DB_HOST` and `--db-host`.
+//!
+//! **Secrets.** A field that is a `Secret<T>`, or an `Option` of one, is read from the file and
+//! the environment only, for another process can see a program's arguments: its flag is refused.
+//! It has no default. Help names its variable, and an error about its value does not show it.
+//! The text it is read from, the variable's and the file's, is not wiped (`secret.zero.1`).
+//!
+//! **The file** is the one `--config <FILE>` names, which must be there; or the one the type's
+//! attribute names, if it is there; or there is none. A key in it that is no field's is an error.
+//!
+//! `#[config(…)]` on the type says `file = "…"`, `prefix = "…"` (what its variables' names start
+//! with: the type's own name without `Config`, in capitals, if it does not say, and nothing for
+//! `""`) and `name = "…"` (the program's, in its usage line); of a type that is another's field
+//! only the field's name counts. On a field it says `env = "NAME"` (its variable, whole), `short =
+//! 'p'` (`-p` too) and `value = "…"` (what its value is called in help).
+//!
+//! Nothing here reads the process, writes or exits: [`Config::load`] is given the arguments,
+//! the environment and the files, and gives a value or a [`ConfigError`], which names the layer
+//! and the key, the variable or the flag, and says the code to exit with. `Args::configured`, of
+//! `moddil::root`, is a `main`'s part.
+
+use cli::{Arg, CliError, Command, Found, Given, Many, OfRefined, Stop};
+use fs::{Fs, FsError, FsErrorKind};
+use serde::toml::{self, Toml, TomlError};
+
+/// What gives a program's arguments, after its name: `moddil::root::Args`, or a list of them.
+pub trait Arguments {
+    fn arguments(&self) -> Vec<String>;
+}
+
+impl Arguments for Vec<String> {
+    fn arguments(&self) -> Vec<String> {
+        self.clone()
+    }
+}
+
+/// What gives the environment's variables: `moddil::root::Env`, or a list of names and values.
+pub trait Variables {
+    /// The value of the variable `name`, if it is set.
+    fn variable(&self, name: &str) -> Option<String>;
+}
+
+impl Variables for Vec<(String, String)> {
+    fn variable(&self, name: &str) -> Option<String> {
+        for (own, value) in self.iter() {
+            if own.as_str() == name {
+                return Some(value.clone());
+            }
+        }
+        None
+    }
+}
+
+/// What a configuration is called, and where it is read from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct About {
+    /// The program's name, in its usage line.
+    pub name: String,
+    /// The type's doc comment.
+    pub doc: String,
+    /// What its variables' names start with, before a `_`; empty for nothing.
+    pub prefix: String,
+    /// The configuration file read where `--config` names none, if it is there.
+    pub file: Option<String>,
+}
+
+impl About {
+    /// The configuration of the type called `ty`, its name without `Config`.
+    pub fn new(ty: &str, doc: &str) -> About {
+        let own = if ty.ends_with("Config") { ty.bytes_between(0, ty.len() - 6) } else { ty };
+        let words = cli::command_name(own);
+        let mut prefix = String::new();
+        for c in words.chars() {
+            prefix.push(if c == '-' { '_' } else { c });
+        }
+        About { name: if words.is_empty() { "config".to_string() } else { words }, doc: doc.to_string(), prefix: prefix.to_uppercase(), file: None }
+    }
+}
+
+/// Where a struct's fields are in a configuration: at its top, or under a field's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scope {
+    // What the names in the file, of the variables and of the flags start with.
+    key: String,
+    variable: String,
+    flag: String,
+}
+
+impl Scope {
+    /// The top of a configuration whose variables' names start with `prefix`.
+    pub fn top(prefix: &str) -> Scope {
+        Scope { key: String::new(), variable: if prefix.is_empty() { String::new() } else { fmt"{prefix}_" }, flag: String::new() }
+    }
+
+    /// The fields of the field `name`'s type.
+    pub fn within(&self, name: &str) -> Scope {
+        Scope { key: fmt"{self.key}{name}.", variable: fmt"{self.variable}{name.to_uppercase()}_", flag: fmt"{self.flag}{cli::dashed(name)}-" }
+    }
+
+    /// The key of the field `name`: its path in the file, `db.host`.
+    pub fn key(&self, name: &str) -> String {
+        fmt"{self.key}{name}"
+    }
+}
+
+/// A field of a configuration, or of a struct in one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// Its flag, which it has unless it is a secret, and its variable. The argument's field is
+    /// the field's key.
+    pub arg: Arg,
+    /// Whether it is a `Secret`, which has no flag and is not shown.
+    pub secret: bool,
+}
+
+impl Field {
+    /// The field `name` of type `ty`, which must be given.
+    pub fn new(at: &Scope, name: &str, ty: &str, doc: &str) -> Field {
+        let mut arg = Arg::new(name, ty, doc);
+        arg.field = at.key(name);
+        arg.name = fmt"{at.flag}{arg.name}";
+        arg.env = Some(fmt"{at.variable}{name.to_uppercase()}");
+        arg.layered = true;
+        Field { arg, secret: false }
+    }
+
+    /// Makes it a secret, of type `ty`: a `Secret<T>`, or an `Option` of one.
+    pub fn hide(&mut self, ty: &str) {
+        self.secret = true;
+        let start = match ty.split_once("Secret<") {
+            Some((before, _)) => before.len() + 7,
+            None              => return,
+        };
+        let ends = if ty.starts_with("Option<") { 2 } else { 1 };
+        if start + ends <= ty.len() {
+            self.arg.wanted = ty.bytes_between(start, ty.len() - ends).to_string();
+        }
+    }
+
+    fn variable(&self) -> &str {
+        match &self.arg.env {
+            Some(name) => name.as_str(),
+            None       => "",
+        }
+    }
+}
+
+/// A `Secret` read from text, or an `Option` of one.
+pub trait Hidden {
+    /// The value of the field `field`.
+    fn hidden(found: &Found, field: &str) -> Self with fail(CliError);
+}
+
+impl<T: FromStr + Zeroize> Hidden for Secret<T> {
+    fn hidden(found: &Found, field: &str) -> Secret<T> with fail(CliError) {
+        Secret::new(found.one(field)?)
+    }
+}
+
+impl<T: FromStr + Zeroize> Hidden for Option<Secret<T>> {
+    fn hidden(found: &Found, field: &str) -> Option<Secret<T>> with fail(CliError) {
+        let value: Option<T> = found.optional(field)?;
+        match value {
+            Some(value) => Some(Secret::new(value)),
+            None        => None,
+        }
+    }
+}
+
+/// Which layer a value is from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Layer {
+    /// The command line.
+    Args,
+    /// The environment.
+    Env,
+    /// The configuration file at this path.
+    File(String),
+}
+
+/// Why a program has no configuration. None holds a secret's value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfigError {
+    /// The command line asks for help, which this is.
+    Help(String),
+    /// The command line is not one of the type's, and the usage line.
+    Args { error: CliError, usage: String },
+    /// A secret given on the command line, and the variable it is read from.
+    SecretFlag { flag: String, variable: String, usage: String },
+    /// The configuration file cannot be read.
+    File { path: String, why: String },
+    /// It is not TOML.
+    Syntax { path: String, error: TomlError },
+    /// It has a key that is no field's, and the nearest that is, if one is near.
+    UnknownKey { path: String, key: String, nearest: Option<String> },
+    /// It gives a key a value of another shape: a table, a list or one value.
+    Shape { path: String, key: String, wanted: String, found: String },
+    /// A value that is not one of its field's type, or breaks its refinement, and the layer
+    /// it is from.
+    Value { layer: Layer, error: CliError, usage: String },
+    /// No layer gives a field that has no default: its key, its flag if it has one, and its
+    /// variable.
+    Missing { key: String, flag: Option<String>, variable: String },
+}
+
+impl ConfigError {
+    /// What a `main` exits with for it: `Usage` for a bad command line, `Config` for a bad
+    /// configuration, and `Ok` after the help asked for.
+    pub fn code(&self) -> ExitCode {
+        match self {
+            ConfigError::Help(_)                          => ExitCode::Ok,
+            ConfigError::Args { .. }                      => ExitCode::Usage,
+            ConfigError::SecretFlag { .. }                => ExitCode::Usage,
+            ConfigError::Value { layer: Layer::Args, .. } => ExitCode::Usage,
+            _                                             => ExitCode::Config,
+        }
+    }
+
+    /// What a program says of it, and exits with.
+    pub fn stop(&self) -> Stop {
+        let usage = match self {
+            ConfigError::Help(text)                              => return Stop { text: text.clone(), code: ExitCode::Ok },
+            ConfigError::Args { usage, .. }                      => usage.as_str(),
+            ConfigError::SecretFlag { usage, .. }                => usage.as_str(),
+            ConfigError::Value { layer: Layer::Args, usage, .. } => usage.as_str(),
+            _                                                    => "",
+        };
+        let text = if usage.is_empty() { fmt"error: {self}" } else { fmt"error: {self}\n\n{usage}\n\nFor more, try `--help`." };
+        Stop { text, code: self.code() }
+    }
+}
+
+impl Display for ConfigError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let text = match self {
+            ConfigError::Help(text)                                    => text.clone(),
+            ConfigError::Args { error, .. }                            => fmt"{error}",
+            ConfigError::SecretFlag { flag, variable, .. }             => fmt"`{flag}` is a secret, which other processes would see in the arguments: give it as `{variable}`, or in the configuration file",
+            ConfigError::File { path, why }                            => fmt"the configuration file `{path}` cannot be read: {why}",
+            ConfigError::Syntax { path, error }                        => fmt"{path}: {error}",
+            ConfigError::UnknownKey { path, key, nearest: Some(n) }    => fmt"{path}: unknown key `{key}`: did you mean `{n}`?",
+            ConfigError::UnknownKey { path, key, nearest: None }       => fmt"{path}: unknown key `{key}`",
+            ConfigError::Shape { path, key, wanted, found }            => fmt"{path}: `{key}` is {wanted}, and is given {found}",
+            ConfigError::Value { layer: Layer::Args, error, .. }       => fmt"{error}",
+            ConfigError::Value { layer: Layer::Env, error, .. }        => fmt"the environment: {error}",
+            ConfigError::Value { layer: Layer::File(path), error, .. } => fmt"{path}: {error}",
+            ConfigError::Missing { key, flag: Some(flag), variable }   => fmt"`{key}` is required: give it as `{flag}`, as `{variable}`, or in the configuration file",
+            ConfigError::Missing { key, flag: None, variable }         => fmt"`{key}` is required: give it as `{variable}`, or in the configuration file",
+        };
+        out.write_str(&text);
+    }
+}
+
+// The field of the command's own argument `--config`: no struct's field has a `-`.
+const FILE: &str = "--config";
+
+// The command line of a configuration: `--config`, then a flag for each field but the secrets.
+fn command(about: &About, fields: &Vec<Field>) -> Command {
+    let mut cmd = Command::new(about.name.clone(), &about.doc);
+    let mut file = Arg::new("config", "String", "The configuration file.");
+    file.field = FILE.to_string();
+    file.value = "FILE".to_string();
+    file.fallback = about.file.clone();
+    file.required = false;
+    file.layered = true;
+    cmd.args.push(file);
+    for f in fields.iter() {
+        if !f.secret {
+            cmd.args.push(f.arg.clone());
+        }
+    }
+    cmd
+}
+
+// What `--help` shows: the command's help, then the secrets' variables.
+fn help_of(about: &About, fields: &Vec<Field>) -> String {
+    let cmd = command(about, fields);
+    let mut out = cmd.help(&cmd.name);
+    let mut secrets: Vec<(String, String)> = Vec::new();
+    for f in fields.iter() {
+        if f.secret {
+            let mut said = cli::summary(&f.arg.doc);
+            if f.arg.required {
+                said.push_str(if said.is_empty() { "[required]" } else { " [required]" });
+            }
+            secrets.push((f.variable().to_string(), said));
+        }
+    }
+    cli::section(&mut out, "Environment", &secrets);
+    out
+}
+
+/// Whether no two of `fields` have one flag or one variable: two would if `db_host` stood beside
+/// a `db` with a `host`, or an `env` named another's.
+pub fn are_distinct(fields: &Vec<Field>) -> bool {
+    for (i, a) in fields.iter().enumerate() {
+        for (k, b) in fields.iter().enumerate() {
+            if k < i && (a.arg.name == b.arg.name || a.arg.env == b.arg.env) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// What the layers give a configuration's fields, and which each is from: what an error calls
+// the value, and the layer.
+struct Layers {
+    found: Found,
+    from: Vec<(String, Layer)>,
+    usage: String,
+}
+
+impl Layers {
+    fn give(&mut self, f: &Field, shown: &str, layer: Layer, values: Vec<String>) {
+        if !self.found.given(&f.arg.field) {
+            self.from.push((shown.to_string(), layer));
+            self.found.give(Given::new(&f.arg.field, shown, &f.arg.wanted, values, f.secret));
+        }
+    }
+
+    // The error for a value the type refuses with `error`.
+    fn refused(self, error: CliError) -> ConfigError {
+        let shown = match &error {
+            CliError::Invalid { arg, .. } => arg.clone(),
+            CliError::Refused { arg, .. } => arg.clone(),
+            _                             => String::new(),
+        };
+        let mut layer = Layer::Args;
+        for (name, l) in self.from.iter() {
+            if *name == shown {
+                layer = l.clone();
+            }
+        }
+        ConfigError::Value { layer, error, usage: self.usage }
+    }
+}
+
+// Reads the layers, each under the one before it: the command line, the environment, the file.
+fn layers<E: Variables, F: Fs>(about: &About, fields: &Vec<Field>, args: &[String], env: &E, files: &F) -> Layers with suspend, fail(ConfigError)
+    requires are_distinct(fields)
+{
+    let cmd = command(about, fields);
+    let usage = cmd.usage(&cmd.name);
+    let read = try { cmd.read(args)? } catch {
+        error => {
+            if let CliError::UnknownFlag { flag, .. } = &error {
+                for f in fields.iter() {
+                    if f.secret && f.arg.shown() == *flag {
+                        fail(ConfigError::SecretFlag { flag: flag.clone(), variable: f.variable().to_string(), usage });
+                    }
+                }
+            }
+            fail(ConfigError::Args { error, usage })
+        }
+    };
+    let Some(found) = read else {
+        fail(ConfigError::Help(help_of(about, fields)));
+    };
+    let mut out = Layers { found, from: Vec::new(), usage };
+    for f in fields.iter() {
+        if let Some(text) = env.variable(f.variable()) {
+            let text = if f.arg.switch && text.as_str() == "1" { "true".to_string() } else if f.arg.switch && text.as_str() == "0" { "false".to_string() } else { text };
+            let mut values = Vec::new();
+            values.push(text);
+            out.give(f, f.variable(), Layer::Env, values);
+        }
+    }
+    let named: Option<String> = try { out.found.optional(FILE)? } catch {
+        _ => None,
+    };
+    if let Some((path, table)) = file_of(about, named, files)? {
+        let mut given: Vec<(Field, Vec<String>)> = Vec::new();
+        keys(&table, "", &path, fields, &mut given)?;
+        for (f, values) in given {
+            out.give(&f, &f.arg.field, Layer::File(path.clone()), values);
+        }
+    }
+    for f in fields.iter() {
+        if f.arg.required && !out.found.given(&f.arg.field) {
+            fail(ConfigError::Missing { key: f.arg.field.clone(), flag: if f.secret { None } else { Some(f.arg.shown()) }, variable: f.variable().to_string() });
+        }
+    }
+    out
+}
+
+// The configuration file's path and its document: the one `named`, which must be there, or the
+// type's own, if it is there.
+fn file_of<F: Fs>(about: &About, named: Option<String>, files: &F) -> Option<(String, Toml)> with suspend, fail(ConfigError) {
+    let must = named.is_some();
+    let path = match named {
+        Some(path) => path,
+        None       => match &about.file {
+            Some(path) => path.clone(),
+            None       => return None,
+        },
+    };
+    let read: Result<String, FsError> = with Fs = files { try { fs::read_to_string(&path)? } };
+    let text = match read {
+        Ok(text) => text,
+        Err(e)   => {
+            if e.kind == FsErrorKind::NotFound && !must {
+                return None;
+            }
+            fail(ConfigError::File { path, why: why(e.kind) })
+        }
+    };
+    let table = try { toml::parse(&text)? } catch {
+        error => fail(ConfigError::Syntax { path, error }),
+    };
+    Some((path, table))
+}
+
+// What an error of the file system says, without the path.
+fn why(kind: FsErrorKind) -> String {
+    let all = fmt"{FsError::new(kind, "")}";
+    all.as_str().bytes_between(2, all.len()).to_string()
+}
+
+// The fields `table` gives, the table of the file at `path` under the key `under` (`db.`), each
+// with its value's texts, into `out`.
+fn keys(table: &Toml, under: &str, path: &str, fields: &Vec<Field>, out: &mut Vec<(Field, Vec<String>)>) with fail(ConfigError) {
+    let Toml::Table(entries) = table else {
+        return;
+    };
+    for entry in entries.iter() {
+        let key = fmt"{under}{entry.key}";
+        let inside = fmt"{key}.";
+        // A key with a `.` in it, `"db.host"`, is no path to a field.
+        let plain = entry.key.split_once(".").is_none();
+        let mut own: Option<&Field> = None;
+        let mut parent = false;
+        for f in fields.iter() {
+            if plain && f.arg.field == key {
+                own = Some(f);
+            }
+            parent = parent || (plain && f.arg.field.starts_with(&inside));
+        }
+        if let Some(f) = own {
+            out.push((f.clone(), values_of(f, &entry.value, path)?));
+        } else if !parent {
+            let mut names: Vec<&str> = Vec::new();
+            for f in fields.iter() {
+                names.push(&f.arg.field);
+            }
+            let nearest = match cli::nearest(&key, &names) {
+                Some(n) if plain => Some(n.to_string()),
+                _                => None,
+            };
+            fail(ConfigError::UnknownKey { path: path.to_string(), key, nearest });
+        } else if entry.value.is_table() {
+            keys(&entry.value, &inside, path, fields, out)?;
+        } else {
+            fail(ConfigError::Shape { path: path.to_string(), key, wanted: "a table".to_string(), found: shape(&entry.value) });
+        }
+    }
+}
+
+// The texts of `value`, which the file at `path` gives field `f`: a list's, or the one.
+fn values_of(f: &Field, value: &Toml, path: &str) -> Vec<String> with fail(ConfigError) {
+    let mut out = Vec::new();
+    match value {
+        Toml::List(items) if f.arg.many => {
+            for item in items.iter() {
+                match text_of(item) {
+                    Some(text) => out.push(text),
+                    None       => fail(ConfigError::Shape { path: path.to_string(), key: f.arg.field.clone(), wanted: "a list of values".to_string(), found: fmt"{shape(item)} in it" }),
+                }
+            }
+        }
+        _ => match text_of(value) {
+            Some(text) if !f.arg.many => out.push(text),
+            _                         => fail(ConfigError::Shape { path: path.to_string(), key: f.arg.field.clone(), wanted: (if f.arg.many { "a list" } else { "one value" }).to_string(), found: shape(value) }),
+        },
+    }
+    out
+}
+
+// What a value of the file is, as an error says it: never the value.
+fn shape(value: &Toml) -> String {
+    let what = match value {
+        Toml::List(_)  => "a list",
+        Toml::Table(_) => "a table",
+        _              => "one value",
+    };
+    what.to_string()
+}
+
+// A value's text, as an argument's would be; `None` of a list and a table.
+fn text_of(value: &Toml) -> Option<String> {
+    match value {
+        Toml::Text(s)     => Some(s.clone()),
+        Toml::Number(n)   => Some(fmt"{n}"),
+        Toml::Bool(b)     => Some(fmt"{b}"),
+        Toml::DateTime(d) => Some(fmt"{d}"),
+        Toml::Float(x)    => Some(fmt"{x}"),
+        Toml::List(_)     => None,
+        Toml::Table(_)    => None,
+    }
+}
+
+/// A type made from a configuration's layers; derived.
+#[derive_by(config)]
+pub trait Config {
+    /// What the configuration is called, and where it is read from.
+    fn about() -> About;
+
+    /// Adds the type's fields to `out`, at `at` in the configuration.
+    fn fields(at: &Scope, out: &mut Vec<Field>);
+
+    /// The value the layers gave, from what was found for the type's fields at `at`.
+    fn from_found(at: &Scope, found: &Found) -> Self with fail(CliError);
+
+    /// The configuration that `args`, a program's arguments, `env`, its environment, and the
+    /// file in `files` give, over the fields' defaults; or why there is none.
+    fn load<A: Arguments, E: Variables, F: Fs>(args: &A, env: &E, files: &F) -> Self with suspend, fail(ConfigError) {
+        let about = Self::about();
+        let at = Scope::top(&about.prefix);
+        let mut fields = Vec::new();
+        Self::fields(&at, &mut fields);
+        let given = args.arguments();
+        let layers = layers(&about, &fields, given.as_slice(), env, files)?;
+        match try { Self::from_found(&at, &layers.found)? } {
+            Ok(value) => value,
+            Err(e)    => fail(layers.refused(e)),
+        }
+    }
+
+    /// What `--help` shows.
+    fn help() -> String {
+        let about = Self::about();
+        let mut fields = Vec::new();
+        Self::fields(&Scope::top(&about.prefix), &mut fields);
+        help_of(&about, &fields)
+    }
+}
+
+/// `Config`'s derive, for a struct with named fields, as the mod's own comment says.
+#[reads(config(file: str on struct, prefix: str on struct, name: str on struct, env: str on field, short: char on field, value: str on field))]
+pub const fn config(t: type) -> Impl<Config> {
+    impl Config for t {
+        fn about() -> About {
+            if const t.is_enum() {
+                t.error("a configuration is a struct, its fields the keys");
+            }
+            let mut about = About::new(t.name, t.doc);
+            if const t.has_attr("name") {
+                about.name = t.attr("name").to_string();
+            }
+            if const t.has_attr("prefix") {
+                about.prefix = t.attr("prefix").to_string();
+            }
+            if const t.has_attr("file") {
+                about.file = Some(t.attr("file").to_string());
+            }
+            about
+        }
+
+        fn fields(at: &Scope, out: &mut Vec<Field>) {
+            if const t.is_enum() {} else {
+                if const t.is_positional() {
+                    t.error("a struct with positional fields has no names for its keys");
+                }
+                inline for f in fields(t) {
+                    if const f.name == "config" {
+                        f.error("`--config` names the configuration file: a field has another name");
+                    }
+                    if const f.implements(Config) {
+                        if const f.has_attr("env") || f.has_attr("short") || f.has_attr("value") || f.has_default() || f.is_default() {
+                            f.error("a field of a type that derives `Config` is that type's fields, and has no attribute and no default of its own");
+                        }
+                        const F: type = f.ty;
+                        F::fields(&at.within(f.name), out);
+                    } else {
+                        let mut x = Field::new(at, f.name, f.type_name, f.doc);
+                        if const f.implements(Hidden) {
+                            if const f.has_attr("short") || f.has_attr("value") {
+                                f.error("a `Secret` is no flag: it has neither `short` nor `value`");
+                            }
+                            if const f.has_default() || f.is_default() {
+                                f.error("a `Secret` has no default, which the program's source would show");
+                            }
+                            x.hide(f.type_name);
+                            x.arg.required = if const f.is_option() { false } else { true };
+                        } else if const f.type_name == "bool" {
+                            if const f.has_attr("value") {
+                                f.error("a `bool` is a switch: its value has no name");
+                            }
+                            x.arg.switch = true;
+                            x.arg.required = false;
+                        } else if const f.is_option() {
+                            x.arg.required = false;
+                        } else if const f.is_refined() {
+                            if const f.is_default() {
+                                if const f.implements(Default) && !f.inherits(Default) {
+                                    x.arg.required = false;
+                                } else {
+                                    f.error("its refinement has no `impl Default` of its own, and its base's may break it: a default of the field's own gives one");
+                                }
+                            }
+                        } else if const f.implements(FromStr) {
+                            if const f.is_default() {
+                                x.arg.required = false;
+                            }
+                        } else if const f.implements(Many) {
+                            x.arg.many = true;
+                            x.arg.required = false;
+                        } else {
+                            f.error("its type is no value of a configuration: one is a `bool`, a type read from text (`FromStr`), an `Option` or a `Vec` of one, a `Secret`, or a type that derives `Config`");
+                        }
+                        if const f.has_default() {
+                            x.arg.required = false;
+                            if const f.implements(Display) {
+                                x.arg.fallback = Some(fmt"{f.default()}");
+                            }
+                        }
+                        if const f.has_attr("env") {
+                            x.arg.env = Some(f.attr("env").to_string());
+                        }
+                        if const f.has_attr("short") {
+                            x.arg.short = Some(f.attr("short"));
+                        }
+                        if const f.has_attr("value") {
+                            x.arg.value = f.attr("value").to_string();
+                        }
+                        out.push(x);
+                    }
+                }
+            }
+        }
+
+        fn from_found(at: &Scope, found: &Found) -> Self with fail(CliError) {
+            if const t.is_enum() {
+                unreachable("the derive refuses an enum")
+            } else {
+                t { inline for f in fields(t) { [f]: if const f.implements(Config) {
+                    Config::from_found(&at.within(f.name), found)?
+                } else {
+                    let key = at.key(f.name);
+                    if (if const f.has_default() || f.is_default() || f.type_name == "bool" { !found.given(&key) } else { false }) {
+                        if const f.has_default() { f.default() } else if const f.is_default() || f.type_name == "bool" { Default::default() } else { unreachable("it is given") }
+                    } else if const f.implements(Hidden) {
+                        Hidden::hidden(found, &key)?
+                    } else if const f.is_option() {
+                        if const f.implements(OfRefined) { OfRefined::of_refined(found, &key)? } else { found.optional(&key)? }
+                    } else if const f.is_refined() {
+                        let value = found.one(&key)?;
+                        try { f.new(value)? } catch {
+                            e => fail(found.refused(&key, e)),
+                        }
+                    } else if const f.implements(FromStr) {
+                        found.one(&key)?
+                    } else if const f.implements(Many) {
+                        if const f.implements(OfRefined) { OfRefined::of_refined(found, &key)? } else { Many::many(found, &key)? }
+                    } else {
+                        unreachable("the derive refuses a field of this type")
+                    }
+                }, } }
+            }
+        }
+    }
+}

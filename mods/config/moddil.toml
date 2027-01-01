@@ -1,0 +1,8 @@
+[mod]
+name = "moddil.com/config"
+edition = "2027"
+
+[dependencies]
+cli = { path = "../cli" }
+fs = { path = "../fs" }
+serde = { path = "../serde" }

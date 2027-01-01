@@ -1,0 +1,38 @@
+use config::Config;
+
+struct Colour {
+    red: int,
+}
+
+type Port = int where 1 <= self && self <= 65535;
+
+#[derive(Config)]
+struct Inner {
+    host: String,
+}
+
+#[derive(Config)]
+struct Fields {
+    colour: Colour,
+    config: String,
+    #[default]
+    port: Port,
+    #[config(short = 's')]
+    secret: Secret<String>,
+    token: Option<Secret<String>> = None,
+    secrets: Vec<Secret<String>>,
+    #[config(env = "INNER")]
+    inner: Inner,
+    #[config(value = "ON")]
+    verbose: bool,
+    #[config(file = "x.toml")]
+    name: String,
+}
+
+#[derive(Config)]
+enum Action {
+    List,
+}
+
+#[derive(Config)]
+struct Placed(int);

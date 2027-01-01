@@ -5,6 +5,7 @@ capabilities = ["os", "runtime"]
 
 [dependencies]
 cli = { path = "../cli" }
+config = { path = "../config" }
 fs = { path = "../fs" }
 net = { path = "../net" }
 rand = { path = "../rand" }

@@ -119,6 +119,7 @@ projects! {
     cli => "mods/cli/tests",
     collections => "mods/collections/tests",
     compress => "mods/compress/tests",
+    config => "mods/config/tests",
     image => "mods/image/tests",
     term => "mods/term/tests",
     crypto => "mods/crypto/tests",

@@ -324,6 +324,118 @@ fn a_programs_arguments_are_a_struct_everywhere(how: &[&str], way: &str) {
 
 each_way!(a_programs_arguments_are_a_struct_everywhere, run);
 
+/// What `config`'s derive refuses (`mods/config`), each where the field is written.
+#[test]
+fn config_refuses_fields_it_cannot_take() {
+    let dir = fresh("config-refusals");
+    let mods = mods();
+    write(
+        dir.join("moddil.toml"),
+        &format!(
+            "[mod]\nname = \"refusals\"\nedition = \"2027\"\n\n[dependencies]\n\
+             config = {{ path = \"{mods}/config\" }}\n"
+        ),
+    );
+    write(
+        dir.join("src/lib.moddil"),
+        include_str!("../config/refusals.moddil"),
+    );
+    let out = moddil().arg("check").arg(&dir).ran();
+    let stderr = &out.stderr;
+    assert!(!out.ok(), "{stderr}");
+    for said in [
+        "[E1013] Error: the field `colour` of `Fields`: its type is no value of a configuration",
+        "[E1013] Error: the field `config` of `Fields`: `--config` names the configuration file",
+        "[E1013] Error: the field `port` of `Fields`: its refinement has no `impl Default` of its own",
+        "[E1013] Error: the field `secret` of `Fields`: a `Secret` is no flag",
+        "[E1013] Error: the field `token` of `Fields`: a `Secret` has no default",
+        "[E1013] Error: the field `secrets` of `Fields`: its type is no value of a configuration",
+        "[E1013] Error: the field `inner` of `Fields`: a field of a type that derives `Config`",
+        "[E1013] Error: the field `verbose` of `Fields`: a `bool` is a switch",
+        "[E1013] Error: `file` is a key of `#[config(…)]` on a struct, and this is a field",
+        "[E1013] Error: `Action`: a configuration is a struct",
+        "[E1013] Error: `Placed`: a struct with positional fields has no names for its keys",
+    ] {
+        assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
+    }
+    assert!(stderr.contains("moddil: 11 errors"), "{stderr}");
+}
+
+/// A program whose configuration is a struct (`mods/config`, `Args::configured`), on every
+/// runner: its command line over its environment, over its file, over its defaults, with the
+/// secret redacted; a bad argument exits with `ExitCode::Usage`, 64, and a bad configuration
+/// with `ExitCode::Config`, 78. Three runs, for each compiles the program again.
+fn a_programs_configuration_is_a_struct_everywhere(how: &[&str], way: &str) {
+    if !can_run(how) {
+        return;
+    }
+    let dir = fresh(format!("config-{way}"));
+    let mods = mods();
+    write(
+        dir.join("moddil.toml"),
+        &format!(
+            "[mod]\nname = \"serve\"\nedition = \"2027\"\n\n[[exe]]\nname = \"serve\"\n\
+             main = \"src/main.moddil\"\n\n[dependencies]\n\
+             moddil = {{ path = \"{mods}/moddil\" }}\n"
+        ),
+    );
+    write(
+        dir.join("src/main.moddil"),
+        include_str!("../config/main.moddil"),
+    );
+    write(
+        dir.join("good.toml"),
+        "port = 1\ndata_dir = \"/srv\"\nmax_conns = 7\ndb_password = \"from the file\"\n\n\
+         [log]\nverbose = true\n",
+    );
+    write(dir.join("bad.toml"), "data_dir = \"/srv\"\nprot = 1\n");
+    let run = |file: &str, args: &[&str]| {
+        let out = moddil()
+            .args(how)
+            .arg(&dir)
+            .args(["--", "--config"])
+            .arg(dir.join(file))
+            .args(args)
+            .env("SERVER_PORT", "2")
+            .env("SERVER_DB_PASSWORD", "hunter2")
+            .env_remove("SERVER_DATA_DIR")
+            .env_remove("SERVER_MAX_CONNS")
+            .env_remove("SERVER_LOG_VERBOSE")
+            .ran();
+        (out.code, out.stdout, out.stderr)
+    };
+    let (code, out, err) = run("good.toml", &["--max-conns", "9"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            Some(0),
+            "ServerConfig { port: 2, data_dir: \"/srv\", db_password: Secret(<redacted>), \
+             max_conns: 9, log: LogConfig { verbose: true } }\n7 true\n",
+            ""
+        ),
+        "{how:?}"
+    );
+    assert_eq!(
+        run("good.toml", &["--port", "0"]),
+        (
+            Some(64),
+            String::new(),
+            "error: `--port`: `0` breaks `1 <= self && self <= 65535`\n\n\
+             Usage: server [OPTIONS]\n\nFor more, try `--help`.\n"
+                .to_string()
+        ),
+        "{how:?}"
+    );
+    let (code, out, err) = run("bad.toml", &[]);
+    assert_eq!((code, out.as_str()), (Some(78), ""), "{how:?}: {err}");
+    assert!(
+        err.ends_with("bad.toml: unknown key `prot`: did you mean `port`?\n"),
+        "{how:?}: {err}"
+    );
+}
+
+each_way!(a_programs_configuration_is_a_struct_everywhere, run);
+
 /// `moddil lock` records each mod's capabilities and C code, and `moddil audit` flags a
 /// dependency that now uses `ffi` and has C code, until the lock records it (`mod.caps.2`).
 #[test]

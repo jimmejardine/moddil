@@ -8,6 +8,7 @@ edition = "2027"
 alloc = { path = "../alloc" }
 cli = { path = "../cli" }
 collections = { path = "../collections" }
+config = { path = "../config" }
 compress = { path = "../compress" }
 image = { path = "../image" }
 term = { path = "../term" }

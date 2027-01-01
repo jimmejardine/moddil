@@ -5,6 +5,7 @@
 use core::os;
 use mod::io::{StdErr, StdIn, StdOut, Stderr, Stdout, eprintln, println};
 use cli::Cli;
+use config::{Arguments, Config, Variables};
 use fs::{Beneath, Fs, FsError, Kind, Metadata, Mode, Narrowed, SeekFrom};
 use net::{Conn, Listener, Net, NetError};
 use rand::Rand;
@@ -115,6 +116,26 @@ impl Args {
             stop => stopped(stop.text, stop.code)?,
         }
     }
+
+    /// The configuration, a `T` that derives `Config` (`moddil/config`): these arguments over
+    /// `env`'s variables, over the configuration file in `files`, over the fields' defaults.
+    /// Where there is none, this says why as [`Args::parsed`] does, and fails with
+    /// `ExitCode::Usage` for a bad command line and `ExitCode::Config` for a bad configuration.
+    pub fn configured<T: Config, F: Fs>(&self, env: &Env, files: &F) -> T with Stdout, Stderr, suspend, fail(ExitCode) {
+        try { T::load(self, env, files)? } catch {
+            e => {
+                let stop = e.stop();
+                stopped(stop.text, stop.code)?
+            }
+        }
+    }
+}
+
+/// The arguments, as a configuration is loaded from them (`moddil/config`).
+impl Arguments for Args {
+    fn arguments(&self) -> Vec<String> {
+        self.all()
+    }
 }
 
 /// Says why a command line was not parsed, and fails with the code to exit with: help, which
@@ -151,6 +172,12 @@ impl Env {
         try { Some(String::from_utf8(buf)?) } catch {
             _ => None,
         }
+    }
+}
+
+impl Variables for Env {
+    fn variable(&self, name: &str) -> Option<String> {
+        self.var(name)
     }
 }
 

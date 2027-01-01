@@ -144,10 +144,23 @@ struct ServerConfig {
   value or the help asked for, and `args.parsed()?` in `main` writes what there is to say (help
   to standard output, an error to standard error) and gives the `ExitCode`. A default is the field's
   own, or `#[arg(default = 8080)]`.
+- **As built:** [`mods/config`](../mods/config/src/lib.moddil) has `#[derive(Config)]`, a template
+  over `mods/cli`'s command line and `mods/serde`'s TOML. `ServerConfig::load(&args, &env, &files)?`
+  gives the value or a `ConfigError`, whose `code()` is `Usage`, `Config`, or `Ok` after the help
+  asked for; `args.configured(&env, &files)?` in `main` also writes what there is to say.
+  - The file is the one `--config <FILE>` names, which must be there; or the one
+    `#[config(file = "server.toml")]` on the type names, if it is there; or none.
+  - An error names its layer: the flag, `the environment` and the variable, or the file and the
+    key. A field no layer gives is a bad configuration, not a bad argument.
+  - Variables start with the type's name without `Config`; `#[config(prefix = "…")]` on the type
+    and `#[config(env = "…")]` on a field say otherwise. A field whose type derives `Config` is a
+    table of the file, `[db]`, and its fields are `SERVER_DB_HOST` and `--db-host`.
+  - A `Secret<T>` field's flag is refused, its error shows `<redacted>` for the value, and it has
+    no default.
 - **A snapshot by default; live on request.** The configuration is an immutable value. A
   program that wants reloading holds `Live<Config>`, refreshed by a task that `select`s on SIGHUP
   from `Signals` and re-validates; readers take a consistent snapshot per request, and a failed
-  reload keeps the old value and logs.
+  reload keeps the old value and logs. (Not built: the roadmap's P195.)
 - The configuration is passed down as a value, or provided as context data
   (`with ServerConfig = cfg { … }`, [`effects-and-capabilities.md`: Context
   data](effects-and-capabilities.md#context-data)).

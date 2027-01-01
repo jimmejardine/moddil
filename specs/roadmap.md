@@ -31,6 +31,11 @@ first run after a while with none, and WSL said afterwards that it had been up f
 WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
 to say.
 
+**P196. A left-out `#[default]` field traps in `serde`** (`mods/serde`; S). Where its refinement is
+of another refinement that has its `Default` from its base (`type A = int where self >= 1; type B
+= A where self >= 2;`), reading a text that leaves the field out traps: making the `A` breaks it,
+before the `B` is tried. It should be a `DecodeError`, as for a refinement of a plain type.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -313,12 +318,6 @@ blocks, task interleavings) come after it.
   connections gone.
 - Fault points in a program's own code (`BUGGIFY`, an effect that does nothing in production).
 - A `SimDisk`'s directory renamed once a file in it is written, and its links.
-
-**P129. A CLI's arguments from a struct** (`mods/cli`, `mods/runtime`, `crates/sema`; each M;
-[`lifecycle.md`](lifecycle.md))
-- `#[derive(Config)]`: the layer of a configuration file between the defaults and the
-  environment, `Secret<T>` fields read from neither the command line nor help, the variables'
-  names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P151; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching))
@@ -1010,6 +1009,11 @@ each S). Read line by line, January 2027.
   twice at the link; and a part's code holds numbers of items counted over the whole program
   (`moddil_callback_{f}`, an error's tag), so a change to the program's own mod may change
   the key of every dependency's part and compile them again, against what the parts are for.
+
+**P195. A configuration read again while the program runs** (`mods/config`, `mods/runtime`; M;
+[`lifecycle.md`](lifecycle.md))
+- `Live<C>`, of a `C` that derives `Config`: a task reads it again on SIGHUP, which `Signals`
+  gives, readers take a snapshot, and a reload that fails keeps the old value and logs.
 
 ## Showcases
 

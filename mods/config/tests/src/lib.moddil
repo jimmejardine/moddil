@@ -1,0 +1,411 @@
+// config's own tests: `Config` derived with its template, each layer and each over the one
+// under it, each error and the code it exits with, secrets, and the text of help.
+
+use config::{Config, ConfigError, Field, Scope, are_distinct};
+use fs::{Fs, MemFs};
+
+type Port = int where 1 <= self && self <= 65535;
+
+type Conns = u32 where self >= 1;
+
+// A refinement with a default of its own, which its base's would break.
+type Workers = int where self >= 2;
+
+impl Default for Workers {
+    fn default() -> Workers {
+        4
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Level {
+    Low,
+    High,
+}
+
+impl FromStr for Level {
+    fn from_str(s: &str) -> Option<Level> {
+        if s == "low" { Some(Level::Low) } else if s == "high" { Some(Level::High) } else { None }
+    }
+}
+
+/// Serves a directory.
+///
+/// Until it is stopped.
+#[derive(Config, Debug)]
+#[config(file = "server.toml")]
+struct ServerConfig {
+    /// Port to listen on.
+    #[config(short = 'p')]
+    port: Port = 8080,
+    /// What to serve.
+    data_dir: String,
+    /// Database password.
+    db_password: Secret<String>,
+    /// How many at once.
+    max_conns: Conns = 1000,
+}
+
+/// Each kind of field.
+#[derive(Config, Debug, PartialEq)]
+#[config(prefix = "APP", name = "kinds", file = "kinds.toml")]
+struct Kinds {
+    verbose: bool,
+    colour: bool = true,
+    rate: f64 = 1.5,
+    label: Option<String>,
+    tags: Vec<String> = ["a".to_string(), "b".to_string()],
+    ports: Vec<Port>,
+    spare: Option<Port>,
+    level: Level = Level::Low,
+    #[default]
+    workers: Workers,
+    #[default]
+    retries: u16,
+    #[config(env = "HOME_DIR", value = "DIR")]
+    home: String = "/".to_string(),
+}
+
+/// Where the database is.
+#[derive(Config, Debug)]
+#[config(prefix = "UNUSED")]
+struct Db {
+    /// Its host.
+    host: String = "localhost".to_string(),
+    port: Port = 5432,
+    /// Its password.
+    #[config(env = "PGPASSWORD")]
+    password: Option<Secret<String>>,
+    pool: Pool,
+}
+
+#[derive(Config, Debug)]
+struct Pool {
+    size: Conns = 8,
+}
+
+#[derive(Config, Debug)]
+struct Settings {
+    db: Db,
+    name: String,
+}
+
+/// No file unless one is named, and no prefix.
+#[derive(Config, Debug)]
+#[config(prefix = "")]
+struct PlainConfig {
+    pin: Secret<int>,
+    n: int = 1,
+}
+
+fn some_port(n: int) -> Option<Port> {
+    Some(Port::new(n) ?! "a port")
+}
+
+// The words of `text`.
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (word, after) = match rest.split_once(" ") {
+            Some((w, a)) => (w, a),
+            None         => (rest, ""),
+        };
+        out.push(word.to_string());
+        rest = after;
+    }
+    out
+}
+
+// The variables `text` sets, `A=1 B=2`.
+fn vars(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for w in words(text) {
+        if let Some((name, value)) = w.split_once("=") {
+            out.push((name.to_string(), value.to_string()));
+        }
+    }
+    out
+}
+
+// The configuration with the file `path` holding `file`.
+fn loaded<T: Config>(args: &str, env: &str, path: &str, file: &str) -> T with suspend, fail(ConfigError) {
+    let files = MemFs::new();
+    with Fs = &files {
+        match try { fs::write(path, file.as_bytes())? } {
+            Ok(_)  => {}
+            Err(_) => unreachable("a file in memory is written"),
+        }
+    }
+    T::load(&words(args), &vars(env), &files)?
+}
+
+// With no file at all.
+fn bare<T: Config>(args: &str, env: &str) -> T with suspend, fail(ConfigError) {
+    T::load(&words(args), &vars(env), &MemFs::new())?
+}
+
+// What a program says and exits with, where there is no configuration.
+fn said<T: Config>(args: &str, env: &str, path: &str, file: &str) -> (String, int) with suspend {
+    match try { loaded::<T>(args, env, path, file)? } {
+        Ok(_)  => ("loaded".to_string(), 0),
+        Err(e) => {
+            let stop = e.stop();
+            let code = if stop.code == ExitCode::Ok { 0 } else if stop.code == ExitCode::Usage { 64 } else if stop.code == ExitCode::Config { 78 } else { -1 };
+            let first = match stop.text.split_once("\n\n") {
+                Some((line, _)) => line.to_string(),
+                None            => stop.text.clone(),
+            };
+            (first, code)
+        }
+    }
+}
+
+const NEEDED: &str = "data_dir = \"/srv\"\ndb_password = \"hunter2\"\n";
+
+fn port(args: &str, env: &str, file: &str) -> int with suspend, fail(ConfigError) {
+    let c: ServerConfig = loaded(args, env, "server.toml", &fmt"{NEEDED}{file}")?;
+    c.port
+}
+
+test "each layer over the one under it" {
+    port("", "", "")?  // => 8080
+    ;
+    port("", "", "port = 1")?  // => 1
+    ;
+    port("", "SERVER_PORT=2", "")?  // => 2
+    ;
+    port("--port 3", "", "")?  // => 3
+    ;
+    port("", "SERVER_PORT=2", "port = 1")?  // => 2
+    ;
+    port("-p 3", "", "port = 1")?  // => 3
+    ;
+    port("--port=3", "SERVER_PORT=2", "")?  // => 3
+    ;
+    port("--port 3", "SERVER_PORT=2", "port = 1")?  // => 3
+}
+
+test "fields from different layers at once" {
+    let c: ServerConfig = loaded("--max-conns 5", "SERVER_DB_PASSWORD=pw", "server.toml", "data_dir = \"/srv\"\nport = 80\n")?;
+    assert(c.db_password.expose().as_str() == "pw");
+    fmt"{c.port} {c.data_dir} {c.max_conns}"  // => "80 /srv 5"
+}
+
+test "no file, where the type's own is not there" {
+    let c: ServerConfig = bare("--data-dir d", "SERVER_DB_PASSWORD=x")?;
+    fmt"{c.port} {c.data_dir} {c.max_conns}"  // => "8080 d 1000"
+}
+
+test "each kind of field, with no layer but the defaults" {
+    let k: Kinds = bare("", "")?;
+    assert(k == Kinds { verbose: false, label: None, ports: [], spare: None, workers: 4, retries: 0 });
+}
+
+const ALL: &str = "
+verbose = true
+colour = false
+rate = 2
+label = \"x\"
+tags = []
+ports = [1, 2]
+spare = 3
+level = \"high\"
+workers = 5
+retries = 6
+home = \"/root\"
+";
+
+test "each kind of field, from the file" {
+    let k: Kinds = loaded("", "", "kinds.toml", ALL)?;
+    assert(k == Kinds { verbose: true, colour: false, rate: 2.0, label: Some("x".to_string()), tags: [], ports: [1, 2], spare: some_port(3), level: Level::High, workers: 5, retries: 6, home: "/root".to_string() });
+}
+
+test "each kind of field, from the environment over the file" {
+    let k: Kinds = loaded("", "APP_VERBOSE=0 APP_COLOUR=1 APP_RATE=0.5 APP_LABEL=y APP_TAGS=t APP_PORTS=9 APP_SPARE=8 APP_LEVEL=low APP_WORKERS=7 APP_RETRIES=1 HOME_DIR=h", "kinds.toml", ALL)?;
+    assert(k == Kinds { verbose: false, colour: true, rate: 0.5, label: Some("y".to_string()), tags: ["t".to_string()], ports: [9], spare: some_port(8), level: Level::Low, workers: 7, retries: 1, home: "h".to_string() });
+}
+
+test "each kind of field, from the command line over the environment" {
+    let k: Kinds = loaded("--verbose=false --colour --rate 4 --label z --tags u --tags v --ports 6 --ports 7 --spare 5 --level high --workers 2 --retries 3 --home k", "APP_VERBOSE=true APP_COLOUR=false APP_RATE=0.5 APP_LABEL=y APP_TAGS=t APP_PORTS=9 APP_SPARE=8 APP_LEVEL=low APP_WORKERS=7 APP_RETRIES=1 HOME_DIR=h", "kinds.toml", ALL)?;
+    assert(k == Kinds { verbose: false, colour: true, rate: 4.0, label: Some("z".to_string()), tags: ["u".to_string(), "v".to_string()], ports: [6, 7], spare: some_port(5), level: Level::High, workers: 2, retries: 3, home: "k".to_string() });
+}
+
+test "a struct in a struct is a table, its names under its field's" {
+    let c: Settings = bare("--name n", "")?;
+    fmt"{c.db.host} {c.db.port} {c.db.password.is_none()} {c.db.pool.size}"  // => "localhost 5432 true 8"
+    ;
+    let file = "name = \"f\"\ndb.pool.size = 2\n[db]\nhost = \"file\"\nport = 1\npassword = \"p\"\n";
+    // A dotted key and a header do not both define `db`.
+    said::<Settings>("--config c.toml", "", "c.toml", file).1  // => 78
+    ;
+    let file = "name = \"f\"\n[db]\nhost = \"file\"\nport = 1\npassword = \"p\"\n[db.pool]\nsize = 2\n";
+    let c: Settings = loaded("--config c.toml", "", "c.toml", file)?;
+    fmt"{c.name} {c.db.host} {c.db.port} {c.db.password.is_some()} {c.db.pool.size}"  // => "f file 1 true 2"
+    ;
+    let c: Settings = loaded("--config c.toml --db-pool-size 9", "SETTINGS_DB_HOST=env SETTINGS_DB_POOL_SIZE=3 PGPASSWORD=q", "c.toml", file)?;
+    assert(c.db.password == Some(Secret::new("q".to_string())));
+    fmt"{c.name} {c.db.host} {c.db.port} {c.db.pool.size}"  // => "f env 1 9"
+    ;
+    said::<Settings>("--config c.toml", "", "c.toml", "name = \"f\"\n[db.pool]\nsize = 0\n")  // => ("error: c.toml: `db.pool.size`: `0` breaks `self >= 1`", 78)
+    ;
+    said::<Settings>("--config c.toml", "", "c.toml", "name = \"f\"\ndb = 3\n")  // => ("error: c.toml: `db` is a table, and is given one value", 78)
+}
+
+test "`--config` names the file, which must be there" {
+    // Over the type's own, which is not read.
+    let c: ServerConfig = loaded("--config other.toml", "", "other.toml", &fmt"{NEEDED}port = 7")?;
+    c.port  // => 7
+    ;
+    said::<ServerConfig>("--config gone.toml", "", "server.toml", NEEDED)  // => ("error: the configuration file `gone.toml` cannot be read: not found", 78)
+    ;
+    said::<ServerConfig>("--config", "", "server.toml", NEEDED)  // => ("error: `--config` needs a value", 64)
+}
+
+test "a file that cannot be read, or is no TOML" {
+    let files = MemFs::new();
+    with Fs = &files {
+        fs::create_dir("server.toml")?;
+    }
+    let e = match try { ServerConfig::load(&words(""), &vars(""), &files)? } {
+        Err(e) => fmt"{e}",
+        Ok(_)  => String::new(),
+    };
+    e  // => "the configuration file `server.toml` cannot be read: is a directory"
+    ;
+    said::<ServerConfig>("", "", "server.toml", "port = ")  // => ("error: server.toml: line 1, column 8: expected a value", 78)
+}
+
+test "an unknown key is an error, with the nearest" {
+    said::<ServerConfig>("", "", "server.toml", "prot = 1")  // => ("error: server.toml: unknown key `prot`: did you mean `port`?", 78)
+    ;
+    said::<ServerConfig>("", "", "server.toml", "[extra]\nx = 1")  // => ("error: server.toml: unknown key `extra`", 78)
+    ;
+    // Even where every field is given over it.
+    said::<ServerConfig>("--data-dir d --port 1", "SERVER_DB_PASSWORD=x", "server.toml", "colour = 1")  // => ("error: server.toml: unknown key `colour`", 78)
+    ;
+    said::<Settings>("--config c.toml", "", "c.toml", "[db]\nhots = \"x\"")  // => ("error: c.toml: unknown key `db.hots`: did you mean `db.host`?", 78)
+    ;
+    said::<Settings>("--config c.toml", "", "c.toml", "\"db.host\" = \"x\"")  // => ("error: c.toml: unknown key `db.host`", 78)
+}
+
+test "a value of no such type, or that breaks its refinement, names its layer" {
+    said::<ServerConfig>("", "", "server.toml", "data_dir = \"d\"\ndb_password = \"p\"\nport = 99999")  // => ("error: server.toml: `port`: `99999` breaks `1 <= self && self <= 65535`", 78)
+    ;
+    said::<ServerConfig>("", "SERVER_PORT=http", "server.toml", NEEDED)  // => ("error: the environment: `SERVER_PORT`: `http` is no `Port`", 78)
+    ;
+    said::<ServerConfig>("", "SERVER_MAX_CONNS=0", "server.toml", NEEDED)  // => ("error: the environment: `SERVER_MAX_CONNS`: `0` breaks `self >= 1`", 78)
+    ;
+    said::<ServerConfig>("--port 0", "", "server.toml", NEEDED)  // => ("error: `--port`: `0` breaks `1 <= self && self <= 65535`", 64)
+    ;
+    // A bad value that a layer over it replaces is not read.
+    port("--port 3", "SERVER_PORT=http", "port = 0")?  // => 3
+    ;
+    // An element of a list, and an `Option`'s value.
+    said::<Kinds>("", "", "kinds.toml", "ports = [1, 0]")  // => ("error: kinds.toml: `ports`: `0` breaks `1 <= self && self <= 65535`", 78)
+    ;
+    said::<Kinds>("", "APP_SPARE=0", "kinds.toml", "")  // => ("error: the environment: `APP_SPARE`: `0` breaks `1 <= self && self <= 65535`", 78)
+    ;
+    said::<Kinds>("", "HOME_DIR=x APP_VERBOSE=yes", "kinds.toml", "")  // => ("error: the environment: `APP_VERBOSE`: `yes` is no `bool`", 78)
+}
+
+test "a value of another shape" {
+    said::<Kinds>("", "", "kinds.toml", "tags = \"a\"")  // => ("error: kinds.toml: `tags` is a list, and is given one value", 78)
+    ;
+    said::<Kinds>("", "", "kinds.toml", "label = [\"a\"]")  // => ("error: kinds.toml: `label` is one value, and is given a list", 78)
+    ;
+    said::<Kinds>("", "", "kinds.toml", "[label]")  // => ("error: kinds.toml: `label` is one value, and is given a table", 78)
+    ;
+    said::<Kinds>("", "", "kinds.toml", "tags = [[\"a\"]]")  // => ("error: kinds.toml: `tags` is a list of values, and is given a list in it", 78)
+}
+
+test "a field no layer gives" {
+    said::<ServerConfig>("", "", "server.toml", "db_password = \"x\"")  // => ("error: `data_dir` is required: give it as `--data-dir`, as `SERVER_DATA_DIR`, or in the configuration file", 78)
+    ;
+    said::<ServerConfig>("", "", "server.toml", "data_dir = \"x\"")  // => ("error: `db_password` is required: give it as `SERVER_DB_PASSWORD`, or in the configuration file", 78)
+}
+
+test "what the command line gets wrong is its usage" {
+    said::<ServerConfig>("--prot 1", "", "server.toml", NEEDED)  // => ("error: unknown flag `--prot`: did you mean `--port`?", 64)
+    ;
+    said::<ServerConfig>("extra", "", "server.toml", NEEDED)  // => ("error: unexpected argument `extra`", 64)
+    ;
+    said::<Kinds>("--verbose=maybe", "", "kinds.toml", "")  // => ("error: `--verbose`: `maybe` is no `bool`", 64)
+}
+
+test "help is asked for before anything else is read" {
+    let (text, code) = match try { loaded::<ServerConfig>("--help", "SERVER_PORT=http", "server.toml", "no toml")? } {
+        Ok(_)  => (String::new(), -1),
+        Err(e) => (e.stop().text, if e.code() == ExitCode::Ok { 0 } else { 1 }),
+    };
+    assert(text == ServerConfig::help());
+    code  // => 0
+}
+
+const HELP: &str = "Usage: server [OPTIONS]
+
+Serves a directory.
+
+Until it is stopped.
+
+Options:
+      --config <FILE>          The configuration file. [default: server.toml]
+  -p, --port <PORT>            Port to listen on. [default: 8080] [env: SERVER_PORT]
+      --data-dir <DATA_DIR>    What to serve. [required] [env: SERVER_DATA_DIR]
+      --max-conns <MAX_CONNS>  How many at once. [default: 1000] [env: SERVER_MAX_CONNS]
+  -h, --help                   Print this help.
+
+Environment:
+  SERVER_DB_PASSWORD  Database password. [required]";
+
+test "help names each flag, each variable and the file" {
+    assert(ServerConfig::help().as_str() == HELP);
+}
+
+test "a nested struct's flags and variables in help" {
+    let help = Settings::help();
+    assert(has(&help, "--db-host <HOST>"));
+    assert(has(&help, "[env: SETTINGS_DB_HOST]"));
+    assert(has(&help, "--db-pool-size <SIZE>"));
+    assert(has(&help, "  PGPASSWORD  Its password."));
+    assert(!has(&help, "--db-password"));
+    has(&help, "UNUSED")  // => false
+}
+
+fn has(text: &str, part: &str) -> bool {
+    text.split_once(part).is_some()
+}
+
+test "a secret is no flag, and its value is not said" {
+    said::<ServerConfig>("--db-password hunter2", "", "server.toml", NEEDED)  // => ("error: `--db-password` is a secret, which other processes would see in the arguments: give it as `SERVER_DB_PASSWORD`, or in the configuration file", 64)
+    ;
+    said::<ServerConfig>("--db-password=hunter2", "", "server.toml", NEEDED).1  // => 64
+    ;
+    has(&PlainConfig::help(), "  PIN")  // => true
+    ;
+    said::<PlainConfig>("", "PIN=12x4", "x", "")  // => ("error: the environment: `PIN`: `<redacted>` is no `int`", 78)
+    ;
+    said::<PlainConfig>("--config c", "", "c", "pin = \"12x4\"")  // => ("error: c: `pin`: `<redacted>` is no `int`", 78)
+    ;
+    said::<PlainConfig>("--config c", "", "c", "pin = [77, 78]")  // => ("error: c: `pin` is one value, and is given a list", 78)
+    ;
+    let c: PlainConfig = loaded("--config c", "", "c", "pin = 77")?;
+    assert(*c.pin.expose() == 77);
+    fmt"{c:?}"  // => "PlainConfig { pin: Secret(<redacted>), n: 1 }"
+    ;
+    let e = match try { loaded::<PlainConfig>("", "PIN=12x4", "x", "")? } {
+        Err(e) => fmt"{e:?}",
+        Ok(_)  => "12x4".to_string(),
+    };
+    has(&e, "12x4")  // => false
+}
+
+test "two fields of one flag or variable are not distinct" {
+    let top = Scope::top("A");
+    let mut fields: Vec<Field> = Vec::new();
+    fields.push(Field::new(&top, "db_host", "String", ""));
+    fields.push(Field::new(&top, "host", "String", ""));
+    assert(are_distinct(&fields));
+    fields.push(Field::new(&top.within("db"), "host", "String", ""));
+    are_distinct(&fields)  // => false
+}

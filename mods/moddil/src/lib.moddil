@@ -6,6 +6,7 @@ pub use alloc;
 pub use cli;
 pub use collections;
 pub use compress;
+pub use config;
 pub use image;
 pub use term;
 pub use sync;

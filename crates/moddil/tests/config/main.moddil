@@ -1,0 +1,47 @@
+// A program whose configuration is a struct (`moddil/config`): `Args::configured` gives it from
+// the command line over the environment, over a file, over the fields' defaults, or says why
+// not on standard error and gives the code to exit with.
+
+use moddil::config::Config;
+use moddil::io::{Stderr, Stdout, eprintln, println};
+use moddil::root::{Args, Env, FsRoot, Stdio};
+
+type Port = int where 1 <= self && self <= 65535;
+
+/// Serves a directory.
+#[derive(Config, Debug, PartialEq)]
+#[config(file = "no-such-file.toml")]
+struct ServerConfig {
+    /// Port to listen on.
+    port: Port = 8080,
+    /// What to serve.
+    data_dir: String,
+    /// Database password.
+    db_password: Secret<String>,
+    max_conns: (u32 where self >= 1) = 1000,
+    log: LogConfig,
+}
+
+#[derive(Config, Debug, PartialEq)]
+struct LogConfig {
+    /// Say more.
+    verbose: bool,
+}
+
+fn main(args: Args, env: Env, files: FsRoot, stdio: Stdio) -> ExitCode {
+    with Stdout = stdio.out, Stderr = stdio.err {
+        let cfg: ServerConfig = try { args.configured(&env, &files)? } catch {
+            code => return code,
+        };
+        // The same, by the step under it.
+        let again = try { ServerConfig::load(&args, &env, &files)? } catch {
+            e => {
+                eprintln(fmt"{e}");
+                return e.code();
+            }
+        };
+        println(fmt"{cfg:?}");
+        println(fmt"{cfg.db_password.expose().len()} {cfg == again}");
+        ExitCode::Ok
+    }
+}

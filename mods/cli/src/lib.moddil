@@ -88,6 +88,10 @@ pub struct Arg {
     pub count: bool,
     /// Whether the command's subcommands take it too.
     pub global: bool,
+    /// Whether it is one layer of several (`moddil/config`), and may be given in another: it
+    /// is not asked for where it is not given, its usage line does not say that it must be,
+    /// and a switch may be written off, `--verbose=false`.
+    pub layered: bool = false,
     /// What its value is called in help.
     pub value: String,
     /// The type of its value, as an error names it.
@@ -149,7 +153,7 @@ impl Command {
     pub fn usage(&self, path: &str) -> String {
         let mut out = fmt"Usage: {path} [OPTIONS]";
         for a in self.args.iter() {
-            if !a.positional && a.required && a.default.is_none() {
+            if !a.positional && a.required && !a.layered && a.default.is_none() {
                 out.push_str(&fmt" --{a.name} <{a.value}>");
             }
         }
@@ -217,14 +221,15 @@ impl Command {
         out
     }
 
-    fn flag(&self, name: &str) -> Option<&Arg> {
-        for a in self.args.iter() {
-            let own: &str = &a.name;
-            if !a.positional && own == name {
-                return Some(a);
-            }
+    /// What `args` gives the command, as its arguments' texts, or `None` if they ask for its
+    /// help: the part of [`Cli::parse`] before a value is made of them, for a derive of another
+    /// trait (`moddil/config`).
+    pub fn read(&self, args: &[String]) -> Option<Found> with fail(CliError) {
+        let mut at = String::new();
+        match scan(self, &self.name, args, 0, &Vec::new(), &[], &mut at)? {
+            Scan::Help(_)  => None,
+            Scan::Found(f) => Some(f),
         }
-        None
     }
 
     fn short(&self, c: char) -> Option<&Arg> {
@@ -285,8 +290,8 @@ fn described(a: &Arg) -> String {
     out
 }
 
-// The first paragraph of a doc comment, on one line.
-fn summary(doc: &str) -> String {
+/// The first paragraph of a doc comment, on one line.
+pub fn summary(doc: &str) -> String {
     let mut out = String::new();
     let mut line = String::new();
     for c in doc.chars() {
@@ -314,8 +319,9 @@ fn add_line(out: &mut String, line: &mut String) -> bool {
     false
 }
 
-// A section of help: its heading, then a row for each of `rows`, the right sides in a column.
-fn section(out: &mut String, heading: &str, rows: &Vec<(String, String)>) {
+/// Adds a section of help to `out`: its heading, then a row for each of `rows`, the right
+/// sides in a column.
+pub fn section(out: &mut String, heading: &str, rows: &Vec<(String, String)>) {
     if rows.is_empty() {
         return;
     }
@@ -417,13 +423,39 @@ impl Display for CliError {
     }
 }
 
-/// The values an argument was given, in order: a switch's are empty.
-#[derive(Clone, Debug, PartialEq)]
+/// The values an argument was given, in order: a switch's are empty. A secret's are not shown,
+/// by `Debug` or in an error.
+#[derive(Clone, PartialEq)]
 pub struct Given {
     field: String,
     shown: String,
     wanted: String,
     values: Vec<String>,
+    secret: bool,
+}
+
+impl Given {
+    /// `values`, given for the field `field` by what an error calls `shown`, each of a type it
+    /// calls `wanted`, and none where it is an empty list; of a `secret`, an error and `Debug`
+    /// say `<redacted>` in their place.
+    pub fn new(field: &str, shown: &str, wanted: &str, values: Vec<String>, secret: bool) -> Given {
+        Given { field: field.to_string(), shown: shown.to_string(), wanted: wanted.to_string(), values, secret }
+    }
+
+    // `text`, one of its values, as an error shows it.
+    fn said(&self, text: &str) -> String {
+        if self.secret { "<redacted>".to_string() } else { text.to_string() }
+    }
+}
+
+impl Debug for Given {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        if self.secret {
+            out.write_str(&fmt"Given {{ field: {self.field:?}, shown: {self.shown:?}, values: <redacted> }}");
+        } else {
+            out.write_str(&fmt"Given {{ field: {self.field:?}, shown: {self.shown:?}, values: {self.values:?} }}");
+        }
+    }
 }
 
 /// What a command line gives a command: each argument's values as text, and the subcommand
@@ -449,7 +481,14 @@ impl Found {
         }
         let mut values = Vec::new();
         values.push(value.to_string());
-        self.given.push(Given { field: arg.field.clone(), shown: arg.shown(), wanted: arg.wanted.clone(), values });
+        self.given.push(Given { field: arg.field.clone(), shown: arg.shown(), wanted: arg.wanted.clone(), values, secret: false });
+    }
+
+    /// Adds what a layer under the command line gives for a field the command line does not.
+    pub fn give(&mut self, given: Given)
+        requires !self.given(&given.field)
+    {
+        self.given.push(given);
     }
 
     fn of(&self, field: &str) -> Option<&Given> {
@@ -525,7 +564,7 @@ impl Found {
         requires self.given(field)
     {
         let g = self.of(field) ?! "it is given";
-        CliError::Refused { arg: g.shown.clone(), value: g.values[0].clone(), clause: e.clause.to_string() }
+        CliError::Refused { arg: g.shown.clone(), value: g.said(&g.values[0]), clause: e.clause.to_string() }
     }
 
     /// Whether a subcommand is written.
@@ -572,7 +611,7 @@ impl Found {
 fn read<T: FromStr>(g: &Given, text: &str) -> T with fail(CliError) {
     match T::from_str(text) {
         Some(v) => v,
-        None    => fail(CliError::Invalid { arg: g.shown.clone(), value: text.to_string(), wanted: g.wanted.clone() }),
+        None    => fail(CliError::Invalid { arg: g.shown.clone(), value: g.said(text), wanted: g.wanted.clone() }),
     }
 }
 
@@ -601,7 +640,7 @@ fn read_refined<T: Refined>(g: &Given, text: &str) -> T with fail(CliError)
 {
     let base: T::Base = read(g, text)?;
     try { T::refine(base)? } catch {
-        e => fail(CliError::Refused { arg: g.shown.clone(), value: text.to_string(), clause: e.clause.to_string() }),
+        e => fail(CliError::Refused { arg: g.shown.clone(), value: g.said(text), clause: e.clause.to_string() }),
     }
 }
 
@@ -674,7 +713,9 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<
                 }
                 fail(CliError::UnknownFlag { flag: fmt"--{name}", nearest: nearest_flag(cmd, name) });
             };
-            if arg.switch {
+            if arg.switch && arg.layered {
+                found.add(arg, value.unwrap_or("true"))?;
+            } else if arg.switch {
                 if let Some(v) = value {
                     fail(CliError::UnexpectedValue { arg: arg.shown(), value: v.to_string() });
                 }
@@ -701,7 +742,7 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<
                     fail(CliError::UnknownFlag { flag: fmt"-{c}", nearest: None });
                 };
                 if arg.switch {
-                    found.add(arg, "")?;
+                    found.add(arg, if arg.layered { "true" } else { "" })?;
                 } else if at < a.len() {
                     let rest = a.bytes_between(at, a.len());
                     found.add(arg, if rest.starts_with("=") { rest.bytes_between(1, rest.len()) } else { rest })?;
@@ -747,6 +788,9 @@ fn scan(cmd: &Command, path: &str, args: &[String], start: int, inherited: &Vec<
         }
     }
     for arg in cmd.args.iter() {
+        if arg.layered {
+            continue;
+        }
         // Not given, it is what the environment says, if it reads it and that says anything:
         // a switch is on for `1` or `true`.
         if found.of(&arg.field).is_none() {
@@ -880,8 +924,8 @@ fn nearest_command(cmd: &Command, name: &str) -> Option<String> {
     }
 }
 
-// The first of `names` nearest `name`, if it is one or two edits away and not all of it.
-fn nearest(name: &str, names: &Vec<&str>) -> Option<&str> {
+/// The first of `names` nearest `name`, if it is one or two edits away and not all of it.
+pub fn nearest(name: &str, names: &Vec<&str>) -> Option<&str> {
     let mut best: Option<&str> = None;
     let mut least = 3;
     for n in names.iter() {
