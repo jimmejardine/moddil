@@ -44,7 +44,7 @@
 //!
 //! Nothing of an operation is freed, and its file is not closed, before its own completion has
 //! come: the ring and the port each hold every operation under way (its bytes, its `OVERLAPPED`
-//! and its file's [`Handle`]) until then, whatever its caller does meanwhile: cancels it, drops
+//! and its file's `Handle`) until then, whatever its caller does meanwhile: cancels it, drops
 //! its [`Pending`], closes the file's number, or ends.
 
 #[cfg_attr(target_os = "linux", path = "aio/walk.rs")]

@@ -1,8 +1,8 @@
 //! What native code needs that is easier written in Rust and shared with the interpreter: the
-//! number conversions ([`crate::num`]), the text of a value, the log, and the text of a
+//! number conversions ([`moddil_num`]), the text of a value, the log, and the text of a
 //! `Trapped`.
 //!
-//! A number crosses as a type code ([`crate::num`]) and its bits, in two words.
+//! A number crosses as a type code ([`moddil_num`]) and its bits, in two words.
 
 #![allow(unsafe_code)]
 

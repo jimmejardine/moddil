@@ -160,7 +160,7 @@ pub struct CodePart {
     pub kept: bool,
 }
 
-/// The objects of a build whose code is a mod's an object ([`build_parts`]).
+/// The objects of a build whose code is a mod's an object (`build_parts`).
 pub struct BuiltParts {
     /// The objects to link: a part's each, and last the program's tables.
     pub objects: Vec<Vec<u8>>,
