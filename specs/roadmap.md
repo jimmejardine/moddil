@@ -716,7 +716,8 @@ umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program un
   in their own process, and ask the cache process nothing. Nothing lists the cache
   processes of other compilers or cache directories that run. (The file a cache process
   runs from is P159.)
-- The cache for the conformance suite, which checks in its own process and reads no entry.
+- The cache for the conformance suite, which checks in its own process and reads no entry:
+  it is to read the mods a test depends on from it (P157).
 - `--timings`, further: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
@@ -872,9 +873,9 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
 - A conformance test that depends on `mods/moddil` (eight in `main`, two in `items`) checks
   all 28 standard mods in its own process, ten seconds each alone: they are the longest
   tests of the suite. The CLI reads them from the cache of checked mods
-  (`moddil_interp::checked::diagnostics`); the suite checks everything itself. To decide:
-  whether the suite may trust that cache for the mods a test depends on, or collects them
-  once a process for its tests to share (`Program::under`).
+  (`moddil_interp::checked::diagnostics`); the suite checks everything itself. Decided: the
+  suite trusts that cache for the mods a test depends on, as the CLI does. The test's own
+  files are still checked by the suite each time.
 - `trace::native` fails in a `test` step now and then: P162.
 - A project's `native` and `parallel` tests (`crates/moddil/tests/projects.rs`) are two
   `moddil test` processes that generate the same code at the same time (the code kept is one:
