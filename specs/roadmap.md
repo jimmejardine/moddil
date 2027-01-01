@@ -29,14 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P181. A `bf16` converts to an `f16` without being asked** (`crates/sema` `check/mod.rs`, `widens`;
-S). Found by reading the checker line by line, January 2027. `fn half(x: f16)` takes a `bf16` with
-no conversion written. The function compares the significands' widths (8 bits for `bf16`, 11 for
-`f16`), and its own comment says neither widens to the other: a `bf16` has `f32`'s range of
-exponents, and `f16`'s largest value is 65504, so the conversion can give infinity. Float to float
-widens only where the exponent's range is no narrower too, and a conformance test in `numbers`
-refuses `bf16` to `f16` and `f16` to `bf16`.
-
 **P183. A comparison in a closure moves what it compares** (`crates/sema` `check/closures.rs`; S).
 Found by reading the checker line by line, January 2027. With `name` and `other` two `String`s, `let
 same = || name == other;` captures both by move: calling `same` twice is `E0303` ("`same` was moved

@@ -2017,9 +2017,10 @@ pub(crate) fn widens(from: &Ty, to: &Ty) -> bool {
     let holds = |ptr: u32| {
         let ((sa, wa, fa), (sb, wb, fb)) = (shape(a, ptr), shape(b, ptr));
         match (fa, fb) {
-            // Float to float: `f32` to `f64`, and `f16` and `bf16` to both; a wider
-            // significand has a wider exponent too.
-            (true, true) => wa < wb,
+            // Float to float: `f32` to `f64`, and `f16` and `bf16` to both. A wider
+            // significand has a wider exponent too, but for `bf16` to `f16`: a `bf16` has
+            // `f32`'s exponent, and `f16`'s largest value is 65504.
+            (true, true) => wa < wb && !(a == Some(Num::Bf16) && b == Some(Num::F16)),
             (true, false) => false,
             // Integer to float: exact if the significand holds every value (8 bits for `f16`
             // and `bf16`, 16 for `f32`, 32 for `f64`).

@@ -54,3 +54,19 @@ impl FromDecimalLiteral for Cents {
 fn too_many_digits() -> Cents {
     99999999999999999999.5  //~ E0204
 }
+
+// Neither 16-bit float holds every value of the other: a `bf16` has `f32`'s exponent and 8
+// bits of significand, an `f16` 11 bits and a largest value of 65504.
+fn half_of_brain(x: bf16) -> f16 {
+    x  //~ E0201
+}
+
+fn brain_of_half(x: f16) -> bf16 {
+    x  //~ E0201
+}
+
+fn both_widen(x: bf16, y: f16) -> f32 {
+    let a: f32 = x;
+    let b: f32 = y;
+    a + b
+}
