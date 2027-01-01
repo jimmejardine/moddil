@@ -23,6 +23,12 @@ document ([index](README.md)); what was built is in the git history, the referen
 
 ## BUGS
 
+**P192. A test of blocking calls that fails on a busy machine** (`crates/conformance`
+`tests/stress.rs`; S). `blocking_calls_leave_the_workers_free_in_parallel` times four 300 ms naps
+on two workers and fails above a fixed bound. It failed once (744 ms) while another `ci.py` step
+ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
+count how many calls are inside C at one time, rather than the time they take.
+
 **P180. A named argument before a `#[rest]` parameter's own name is dropped unseen** (`crates/sema`
 `check/calls.rs`; S). Found by reading the checker line by line, January 2027. With `#[rest(more)]
 fn sum(base: int, more: Vec<(&str, int)>) -> int`, the call `sum(1, k: 1 + true, more: v)` is
@@ -73,15 +79,6 @@ i32[cm]) -> i32[m] { x }` gives `E0225`, which says to convert with `.to_unit::<
 doing so gives `E0226`, "a rounding mode converts an `int` quantity; a float converts without one".
 `E0225` is given for every integer type and `E0226` accepts only `int`: a rounding mode converts a
 quantity of any integer type.
-
-**P188. A vector's `%` traps in native code where the interpreter gives 0** (`crates/native`
-`lower/body/simd.rs`, and `crates/llvm`'s copy of it; S). Found by reading the native lowering line
-by line, January 2027. With `a: Simd<i64, 4>` holding the least `i64` and `b = Simd::splat(-1)`, `a
-% b` traps with an overflow under `moddil test` and is `[0, 0, 0, 0]` under `moddil test --interp`;
-a scalar `%` of the same values is 0 on both. The cause: the lowering checks a vector's `Rem` for
-overflow as if it were `Div`, where MIR asks for that check of `Add`, `Sub`, `Mul`, `Div` and the
-shifts only. `Rem` has no overflow check, and a conformance test in `simd` has this case on every
-runner.
 
 ## Roadmap
 
@@ -1160,34 +1157,17 @@ are P183 to P186. Those marked "to confirm" were read, not run.
   `called_as`, `ask_copies_again` and `ask_type_bounds_again` search lists for each item
   (quadratic); and `settle_keeping`'s list of impls to ask grows with no bound on its rounds.
 
-**P189. What a line-by-line reading of a function body's native lowering found** (`crates/native`
-`lower/body/`: `call.rs`, `rvalue.rs`, `simd.rs`, `simd/vector.rs`, `task.rs`, `place.rs`, `num.rs`,
-`mod.rs`; each S or M). Read line by line, January 2027; the fault it found that a program shows is
-P188. Each is to be looked for in `crates/llvm`'s lowering too (P163).
+**P189. What a line-by-line reading of a function body's native lowering found** (`crates/lower`
+`call.rs`, `buf.rs`, `num.rs`, `crates/native` `lower/body/mod.rs`; each S or M). Read line by line,
+January 2027.
 - To confirm with a test that counts allocations: the memory of a `Box<dyn FnOnce>` given up
   to its call is freed only where the call returns (`call.rs`, `free_after`). Where the
   closure fails, or its task is cancelled inside it, the code goes to the error edge or the
   landing pad first, and nothing frees the box, which MIR has moved.
-- An offset is cut to 32 bits signed where an enum's tag or niche is read and written
-  (`rvalue.rs`, `niche.offset as i32`, four places), and `moddil-layout` allows a type of up
-  to 4 GiB: for a niche more than 2 GiB into a value behind a pointer the offset is negative.
-  `place.rs`'s `offset` does it rightly, with a 64-bit add. Either every offset goes through
-  it, or a type over 2 GiB is an error where its layout is made.
-- A helper's result that is not a scalar has its first eight bytes loaded as an `int`, and
-  says nothing (`call.rs`, under "A pointer is a word; anything else, an int", which is not
-  what the code does either): it is an error. `CONVERSIONS.iter().position(…).unwrap_or(0)`
-  (`num.rs`) takes an unknown conversion for the first in the list.
-- Code that cannot run or does nothing: the closure's test in two arms of the locals' `match`
-  (`mod.rs`), which an earlier arm has taken; the mask operations' arm in `simd.rs`, returned
-  from a hundred lines before; `number_words`' parameter `ty` and the `I128` fallback of a
-  number's storage (`num.rs`); and `band(below, below)` in the check of a vector's negation.
-- Written more than once: the amount a rotation turns by (12 lines, `simd.rs` and
-  `simd/vector.rs`); the buffer an error is written into (four times, `task.rs` and
-  `call.rs`); the `Rc` and the `Box` arms of `Unsize` (12 lines, with a vtable's offset
-  `3 * w` as a bare number here and in `call.rs`); a float's unary operations, for the chunks
-  and for the tail; a value staged for the runtime (`DropIn` and `Send`, 8 lines); and a
-  `PlaceRef` written out field by field six times where `PlaceRef::at` and one more
-  constructor would do.
+- Code that cannot run: the closure's test in two arms of the locals' `match` (`mod.rs`), which
+  an earlier arm has taken.
+- A vtable's offset in an unsized `Buf` is `3 * w`, a bare number (`buf.rs`, `call.rs`,
+  `rvalue.rs`): it is named in `moddil-layout`, as a wide pointer's words are.
 
 **P190. What a mod exports to C, as a line-by-line reading found it** (`crates/native`
 `lower/header.rs`, `lower/c_abi.rs`, `crates/sema` `collect/sigs.rs`; each S). Read line by line,
@@ -1213,18 +1193,14 @@ compiles the header with a C compiler.
   never true (an export cannot fail), is removed.
 
 **P191. What a line-by-line reading of the rest of the native lowering found** (`crates/native`
-`lower/`: `units.rs`, `kept.rs`, `compile.rs`, `mod.rs`, `body/buf.rs`, `body/rebias.rs`,
-`body/ffi.rs`, `body/operand.rs`; each S). Read line by line, January 2027.
+`lower/`: `units.rs`, `kept.rs`, `compile.rs`, `mod.rs`, `body/ffi.rs`;
+each S). Read line by line, January 2027.
 - Doc comments on the wrong function or of an earlier crate: `moddil_exit_code`'s sits on
-  `shows` (`compile.rs`) and `static_ref`'s on `const_of` (`body/operand.rs`), each leaving
-  its own function with none; the rebias glue is said to give an `i8` and gives nothing
-  (`body/rebias.rs`); and `lower/mod.rs` opens with "slices C0 and C1" and a link to
-  `crate::layout`, which is `moddil_layout`.
-- Written twice: `SetCapacity` and `TrySetCapacity` (15 lines, `body/buf.rs`, with the clamp
-  to `i64::MAX / stride` a third time); the `Claim` and the `Glue` arms in `shared` and in
-  `rebias` (9 lines); a cached entry made `Ready`, its linkage name and the entries' tuple
-  type in `units.rs` and in `kept.rs`; the widening of a small C integer in `foreign` and
-  `fn_ptr_call` (`body/ffi.rs`); and the check of "more sites than a number holds", run
+  `shows` (`compile.rs`), leaving its own function with none; and `lower/mod.rs` opens with
+  "slices C0 and C1" and a link to `crate::layout`, which is `moddil_layout`.
+- Written twice: a cached entry made `Ready`, its linkage name and the entries' tuple type in
+  `units.rs` and in `kept.rs`; the widening of a small C integer in `call_c` and
+  `call_c_pointer` (`body/ffi.rs`); and the check of "more sites than a number holds", run
   twice on one path (`units.rs`).
 - To confirm: a mod's part takes its symbols' tag from the mod's name alone (`tag` in
   `units.rs`), so two mods of one name in a program would give one `moddil_site_base$…`

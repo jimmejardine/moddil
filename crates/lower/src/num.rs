@@ -464,7 +464,10 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         let name = op.name();
         let (lo, hi) = self.number_words(x, from)?;
         let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
-        let how = self.int32(how.unwrap_or(0) as u32);
+        let Some(how) = how else {
+            return unsupported(name);
+        };
+        let how = self.int32(how as u32);
         let (fc, tc) = (self.int32(fc), self.int32(tc));
         let out = self.scratch(16);
         let ok = self

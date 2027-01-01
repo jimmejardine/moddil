@@ -162,9 +162,15 @@ impl Ir for Lower<'_, '_> {
         }
     }
 
+    /// (The least value's by -1 is 0, where `srem` has no value as the quotient overflows: by 1
+    /// it is the same 0.)
     fn rem(&mut self, l: Value, r: Value, signed: bool) -> Value {
         if signed {
-            self.c.ir.srem(l, r)
+            let minus = self.constant_like(r, u128::MAX);
+            let ir = &self.c.ir;
+            let one = ir.const_int(ir.type_of(r), 1);
+            let r = ir.select(ir.icmp(ffi::int::EQ, r, minus), one, r);
+            ir.srem(l, r)
         } else {
             self.c.ir.urem(l, r)
         }

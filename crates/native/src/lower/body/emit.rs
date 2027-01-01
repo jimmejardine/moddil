@@ -37,6 +37,15 @@ fn int_cc(by: Cmp) -> IntCC {
 }
 
 impl<M: Target> Lower<'_, '_, '_, M> {
+    /// Address `at` and offset `off` as an instruction takes them, whose offset is signed: one
+    /// past 2 GiB is added to the address first.
+    fn reach(&mut self, at: ir::Value, off: u32) -> (ir::Value, i32) {
+        match i32::try_from(off) {
+            Ok(off) => (at, off),
+            Err(_) => (self.offset(at, off), 0),
+        }
+    }
+
     /// The type of value `v`.
     pub(super) fn type_of(&self, v: ir::Value) -> ir::Type {
         self.b.func.dfg.value_type(v)
@@ -382,13 +391,15 @@ impl<M: Target> Ir for Lower<'_, '_, '_, M> {
     }
 
     fn load(&mut self, s: Scalar, at: ir::Value, off: u32) -> ir::Value {
+        let (at, off) = self.reach(at, off);
         let flags = ir::MemFlagsData::trusted();
-        self.b.ins().load(clif(s), flags, at, off as i32)
+        self.b.ins().load(clif(s), flags, at, off)
     }
 
     fn store(&mut self, v: ir::Value, at: ir::Value, off: u32) {
+        let (at, off) = self.reach(at, off);
         let flags = ir::MemFlagsData::trusted();
-        self.b.ins().store(flags, v, at, off as i32);
+        self.b.ins().store(flags, v, at, off);
     }
 
     fn load_value(&mut self, _ty: &Ty, s: Scalar, at: ir::Value) -> ir::Value {
@@ -402,9 +413,10 @@ impl<M: Target> Ir for Lower<'_, '_, '_, M> {
     }
 
     fn load_word(&mut self, at: ir::Value, off: u32) -> ir::Value {
+        let (at, off) = self.reach(at, off);
         let flags = ir::MemFlagsData::trusted();
         let w = self.ptr();
-        self.b.ins().load(w, flags, at, off as i32)
+        self.b.ins().load(w, flags, at, off)
     }
 
     fn load_len(&mut self, at: ir::Value, off: u32) -> ir::Value {

@@ -95,3 +95,16 @@ test "shuffles" {
     let (ev, od) = lo.deinterleave(hi);
     (ev.to_array(), od.to_array())  // => ([1, 2, 3, 4], [5, 6, 7, 8])
 }
+
+test "the least lane's remainder by -1 is 0, as its scalar's is" {
+    let least: int = -9223372036854775808;
+    let (ones, lanes) = ([-1, -1], [least, 7]);
+    let (a, b): (Simd<int, 2>, Simd<int, 2>) = (Simd::from_slice(&lanes), Simd::from_slice(&ones));
+    (a % b).to_array()  // => [0, 0]
+    ;
+    lanes[0] % ones[0]  // => 0
+    ;
+    let small: [i32; 4] = [-2147483648, 9, -9, 2147483647];
+    let c: Simd<i32, 4> = Simd::from_slice(&small);
+    (c % Simd::splat(-1)).to_array()  // => [0, 0, 0, 0]
+}

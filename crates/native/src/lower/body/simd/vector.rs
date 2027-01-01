@@ -520,18 +520,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         .store(flags(), *x, twice, ((chunks + j) * 16) as i32);
                 }
                 let k = self.value(&args[1])?;
-                let len = self.b.ins().iconst(types::I64, n as i64);
-                // `k` modulo `N`, as a non-negative number of lanes to the left.
-                let r = self.b.ins().srem(k, len);
-                let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, r, 0);
-                let up = self.b.ins().iadd(r, len);
-                let r = self.b.ins().select(neg, up, r);
-                let r = if op == SimdOp::RotateLeft {
-                    r
-                } else {
-                    let back = self.b.ins().isub(len, r);
-                    self.b.ins().urem(back, len)
-                };
+                let r = self.lanes_turned(op, k, n);
                 let off = self.b.ins().imul_imm_s(r, i64::from(vt.lane_bits() / 8));
                 let off = self.word_of(off);
                 let from = self.b.ins().iadd(twice, off);

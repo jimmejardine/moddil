@@ -88,8 +88,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
                         let ok = self.cmp_int(Cmp::Ne, y, 0);
                         self.check(ok, TrapClass::DivisionByZero, range);
                     }
-                    let over =
-                        self.overflows(if op == BinOp::Rem { BinOp::Div } else { op }, t, x, y)?;
+                    let over = self.overflows(op, t, x, y)?;
                     let ok = self.negated(over);
                     self.check(ok, TrapClass::Overflow, range);
                 }
@@ -97,6 +96,21 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
             }
         };
         self.binary(op, t, x, y)
+    }
+
+    /// How many lanes to the left `op`, a rotation by `k`, turns a `Simd` of `n`: from 0 to
+    /// `n - 1`.
+    fn lanes_turned(&mut self, op: SimdOp, k: Self::V, n: usize) -> Self::V {
+        let len = self.int(n as i64);
+        let r = self.rem(k, len, true);
+        let neg = self.cmp_int(Cmp::Slt, r, 0);
+        let up = self.add(r, len);
+        let r = self.pick(neg, up, r);
+        if op == SimdOp::RotateLeft {
+            return r;
+        }
+        let back = self.sub(len, r);
+        self.rem(back, len, false)
     }
 
     /// The lesser (`op` is `Min`) or the greater (`Max`) of lanes `x` and `y`: a float's by its
@@ -333,15 +347,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
                 let a = self.simd_addr(&args[0])?;
                 let k = self.value(&args[1])?;
                 let len = self.int(n as i64);
-                // `k` modulo `N`, as a non-negative number of lanes to the left.
-                let r = self.rem(k, len, true);
-                let neg = self.cmp_int(Cmp::Slt, r, 0);
-                let up = self.add(r, len);
-                let mut r = self.pick(neg, up, r);
-                if op == SimdOp::RotateRight {
-                    let back = self.sub(len, r);
-                    r = self.rem(back, len, false);
-                }
+                let r = self.lanes_turned(op, k, n);
                 (0..n)
                     .map(|i| {
                         let j = self.add_int(r, i as i64);
