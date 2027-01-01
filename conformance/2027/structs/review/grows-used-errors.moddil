@@ -1,0 +1,14 @@
+// covers: item.struct.recursive.2
+//
+// A struct that holds itself with type arguments that double is refused where it is declared,
+// also where a function is given one: what is asked of the type for the function ends.
+
+struct S<T> {  //~ E0211
+    v: Vec<S<(T, T)>>,
+}
+
+fn f(s: &S<int>) -> int {
+    s.v.len()
+}
+
+fn g(s: S<int>) {}

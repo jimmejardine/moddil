@@ -127,6 +127,17 @@ impl Walk<'_> {
         if self.open {
             return;
         }
+        // A type that holds itself with arguments that double (`S<T>` holding an
+        // `S<(T, T)>`, refused where it is declared) is never met twice, and is soon too
+        // large to tell from another.
+        let size = std::cell::Cell::new(0usize);
+        if ty.any(&|_| {
+            size.set(size.get() + 1);
+            size.get() > ItemTree::WALKED
+        }) {
+            self.open = true;
+            return;
+        }
         let part = Part {
             ty: ty.clone(),
             via,
