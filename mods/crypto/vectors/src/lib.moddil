@@ -2,29 +2,12 @@
 
 /// `bytes` in lowercase hex, two digits a byte.
 pub fn hex(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for b in bytes {
-        out.push_str(fmt"{*b:02x}".as_str());
-    }
-    out
+    core::bytes::hex(bytes)
 }
 
 /// The bytes lowercase hex `s` spells.
-pub fn unhex(s: &str) -> Vec<u8>
-    requires s.len() % 2 == 0
-{
-    let mut out: Vec<u8> = Vec::with_capacity(s.len() / 2);
-    let mut i = 0;
-    while i < s.len() {
-        out.push((nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))).truncate::<u8>());
-        i += 2;
-    }
-    out
-}
-
-fn nibble(c: u8) -> int {
-    let c: int = c;
-    if c <= 57 { c - 48 } else { c - 87 }
+pub fn unhex(s: &str) -> Vec<u8> {
+    core::bytes::from_hex(s) ?! "a vector is written in hex"
 }
 
 /// The bytes of `s`.

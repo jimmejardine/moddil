@@ -239,23 +239,6 @@ pub(mod) fn luma(r: int, g: int, b: int) -> int {
     (19595 * r + 38470 * g + 7471 * b + 32768) >> 16
 }
 
-/// The two bytes at `at` as a number, the first highest.
-pub(mod) fn be16(bytes: &[u8], at: int) -> int {
-    (byte(bytes[at]) << 8) | byte(bytes[at + 1])
-}
-
-/// The four bytes at `at` as a number, the first highest.
-pub(mod) fn be32(bytes: &[u8], at: int) -> int {
-    (be16(bytes, at) << 16) | be16(bytes, at + 2)
-}
-
-/// Adds `v`'s low `n` bytes to `out`, the highest first.
-pub(mod) fn push_be(out: &mut Vec<u8>, v: int, n: int) {
-    for k in 0..n {
-        out.push(((v >> (8 * (n - 1 - k))) & 255).truncate::<u8>());
-    }
-}
-
 /// What zlib's failure is as an image's.
 pub(mod) fn of_compress(e: CompressError) -> ImageError {
     match e {

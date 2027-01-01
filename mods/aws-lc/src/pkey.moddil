@@ -839,7 +839,7 @@ pub fn ecdsa_der(curve: Curve, fixed: &[u8]) -> Vec<u8>
         ECDSA_SIG_to_bytes(&mut p, &mut len, sig)
     };
     assert(ok == 1);
-    let der = copy(unsafe("p is the len bytes just written") {
+    let der = Vec::from_slice(unsafe("p is the len bytes just written") {
         core::ffi::slice(p, count(len))
     });
     unsafe("nothing uses p or sig after") {
@@ -1037,7 +1037,7 @@ fn contents(bio: *mut Bio) -> Vec<u8> {
         BIO_mem_contents(bio, &mut p, &mut n)
     };
     assert(ok == 1 && n > 0);
-    let out = copy(unsafe("p is the n bytes bio holds") {
+    let out = Vec::from_slice(unsafe("p is the n bytes bio holds") {
         core::ffi::slice(p, count(n))
     });
     free_bio(bio);
@@ -1048,14 +1048,6 @@ fn free_bio(bio: *mut Bio) {
     unsafe("BIO_free frees the BIO and its memory; nothing uses the pointer after") {
         BIO_free(bio);
     }
-}
-
-fn copy(bytes: &[u8]) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
-    for b in bytes {
-        v.push(*b);
-    }
-    v
 }
 
 /// Empties aws-lc's queue of errors, after an operation it refused.

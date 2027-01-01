@@ -106,7 +106,7 @@ impl X25519PublicKey {
         if bytes.len() != 32 {
             fail(CryptoError::KeyLength);
         }
-        X25519PublicKey { bytes: copy(bytes) }
+        X25519PublicKey { bytes: Vec::from_slice(bytes) }
     }
 
     /// The public value in SPKI DER `der` (RFC 8410); refused if it is not one (`InvalidKey`), or
@@ -166,7 +166,7 @@ impl Ed25519SigningKey {
         }
         let private = if const target.arch == Arch::Wasm32 {
             let public = web::call(web::ED25519_PUBLIC, s, Vec::new().as_slice(), Vec::new().as_slice(), 32) ?! "a seed of 32 bytes has a public key";
-            let mut both = copy(s);
+            let mut both = Vec::from_slice(s);
             for b in public {
                 both.push(b);
             }
@@ -253,7 +253,7 @@ impl Ed25519VerifyingKey {
         if bytes.len() != 32 {
             fail(CryptoError::KeyLength);
         }
-        Ed25519VerifyingKey { bytes: copy(bytes) }
+        Ed25519VerifyingKey { bytes: Vec::from_slice(bytes) }
     }
 
     /// The public key in SPKI DER `der` (RFC 8410); refused if it is not one (`InvalidKey`), or is
@@ -296,13 +296,4 @@ impl Ed25519VerifyingKey {
             aws_lc::ed25519_verify(self.bytes.as_slice(), message, sig)
         }
     }
-}
-
-/// A copy of `bytes`.
-fn copy(bytes: &[u8]) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
-    for b in bytes {
-        v.push(*b);
-    }
-    v
 }

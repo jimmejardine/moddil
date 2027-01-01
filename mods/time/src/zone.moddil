@@ -5,6 +5,7 @@
 //! instants it changed from one to another, and a POSIX TZ rule (RFC 8536 3.3) for the instants
 //! after the last of them.
 
+use core::text::number_at;
 use mod::date::{Date, days_in_month, padded};
 use mod::instant::{DateTime, Timestamp};
 use mod::tzdata::{NAMES, VERSION, zone};
@@ -398,7 +399,7 @@ fn index_of(name: &str) -> Option<int> {
         }
         let found = NAMES.bytes_between(at, end) == name;
         end += 1;
-        let index = number(NAMES, &mut end)?;
+        let index = number_at(NAMES, &mut end)?;
         if found {
             return Some(index);
         }
@@ -420,7 +421,7 @@ fn decode(name: &str, data: &str) -> Option<Zone> {
         at += 1;
         let offset = Offset::from_seconds(signed(data, &mut at)?)?;
         at += 1;
-        let dst = number(data, &mut at)? == 1;
+        let dst = number_at(data, &mut at)? == 1;
         observances.push(Observance { offset, dst, abbreviation });
         let sep = byte(data, at);
         at += 1;
@@ -452,32 +453,15 @@ fn byte(s: &str, i: int) -> int {
     b
 }
 
-fn is_digit(b: int) -> bool {
-    b >= 48 && b <= 57
-}
-
-/// The decimal number at `at`, which it moves past.
-fn number(s: &str, at: &mut int) -> Option<int> {
-    if !is_digit(byte(s, *at)) {
-        return None;
-    }
-    let mut v = 0;
-    while is_digit(byte(s, *at)) {
-        v = v * 10 + byte(s, *at) - 48;
-        *at += 1;
-    }
-    Some(v)
-}
-
 /// A number with an optional `-` or `+`.
 fn signed(s: &str, at: &mut int) -> Option<int> {
     let b = byte(s, *at);
     if b == MINUS || b == PLUS {
         *at += 1;
-        let v = number(s, at)?;
+        let v = number_at(s, at)?;
         return Some(if b == MINUS { -v } else { v });
     }
-    number(s, at)
+    number_at(s, at)
 }
 
 /// A POSIX TZ rule from `at`: `std offset [dst [offset] ,start[/time],end[/time]]`. The offsets
@@ -547,13 +531,13 @@ fn clock(s: &str, at: &mut int) -> Option<int> {
     if b == MINUS || b == PLUS {
         *at += 1;
     }
-    let mut t = number(s, at)? * 3600;
+    let mut t = number_at(s, at)? * 3600;
     if byte(s, *at) == COLON {
         *at += 1;
-        t += number(s, at)? * 60;
+        t += number_at(s, at)? * 60;
         if byte(s, *at) == COLON {
             *at += 1;
-            t += number(s, at)?;
+            t += number_at(s, at)?;
         }
     }
     Some(sign * t)
@@ -563,30 +547,30 @@ fn clock(s: &str, at: &mut int) -> Option<int> {
 fn change(s: &str, at: &mut int) -> Option<Change> {
     let day = if byte(s, *at) == M {
         *at += 1;
-        let m = number(s, at)?;
+        let m = number_at(s, at)?;
         if byte(s, *at) != DOT {
             return None;
         }
         *at += 1;
-        let w = number(s, at)?;
+        let w = number_at(s, at)?;
         if byte(s, *at) != DOT {
             return None;
         }
         *at += 1;
-        let d = number(s, at)?;
+        let d = number_at(s, at)?;
         if m < 1 || m > 12 || w < 1 || w > 5 || d > 6 {
             return None;
         }
         Day::Month(m, w, d)
     } else if byte(s, *at) == J {
         *at += 1;
-        let n = number(s, at)?;
+        let n = number_at(s, at)?;
         if n < 1 || n > 365 {
             return None;
         }
         Day::Julian(n)
     } else {
-        let n = number(s, at)?;
+        let n = number_at(s, at)?;
         if n > 365 {
             return None;
         }

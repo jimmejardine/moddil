@@ -1,6 +1,7 @@
 //! gzip (RFC 1952): a DEFLATE stream after a header, and before the CRC-32 and the length of
 //! what it holds. A file may be several such members, one after another: their bytes together.
 
+use core::bytes::{le32, push_le};
 use mod::flate::{Reader, inflate_from};
 use mod::{CompressError, Level, byte, crc32, deflate};
 
@@ -8,8 +9,8 @@ use mod::{CompressError, Level, byte, crc32, deflate};
 pub fn compress(bytes: &[u8], level: Level) -> Vec<u8> {
     let mut out = start();
     out.extend_from_slice(deflate(bytes, level).as_slice());
-    four(&mut out, crc32(bytes));
-    four(&mut out, bytes.len() % 4294967296);
+    push_le(&mut out, crc32(bytes), 4);
+    push_le(&mut out, bytes.len() % 4294967296, 4);
     out
 }
 
@@ -46,7 +47,7 @@ fn members(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) 
         if r.at + 8 > bytes.len() {
             fail(CompressError::Truncated);
         }
-        if read_four(bytes, r.at) != crc32(member.as_slice()) || read_four(bytes, r.at + 4) != member.len() % 4294967296 {
+        if le32(bytes, r.at) != crc32(member.as_slice()) || le32(bytes, r.at + 4) != member.len() % 4294967296 {
             fail(CompressError::Checksum);
         }
         out.extend_from_slice(member.as_slice());
@@ -98,18 +99,4 @@ pub(mod) fn header(bytes: &[u8], at: int) -> int with fail(CompressError) {
         fail(CompressError::Truncated);
     }
     next
-}
-
-/// Appends the 32 bits of `v`, lowest byte first.
-pub(mod) fn four(out: &mut Vec<u8>, v: int) {
-    for k in 0..4 {
-        out.push(((v >> (8 * k)) & 255).truncate::<u8>());
-    }
-}
-
-/// The 32 bits at `at`, lowest byte first.
-pub(mod) fn read_four(bytes: &[u8], at: int) -> int
-    requires at + 4 <= bytes.len()
-{
-    byte(bytes[at]) | (byte(bytes[at + 1]) << 8) | (byte(bytes[at + 2]) << 16) | (byte(bytes[at + 3]) << 24)
 }

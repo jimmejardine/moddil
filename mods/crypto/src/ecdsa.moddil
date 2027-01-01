@@ -153,7 +153,7 @@ impl EcdsaVerifyingKey {
                 e => fail(error(e)),
             };
         }
-        EcdsaVerifyingKey { curve: curve, point: copy(bytes) }
+        EcdsaVerifyingKey { curve: curve, point: Vec::from_slice(bytes) }
     }
 
     /// The public key over `curve` in SPKI DER `der`; refused if it is not one, or is over another
@@ -271,12 +271,4 @@ fn split(curve: Curve, both: Vec<u8>) -> EcdsaSigningKey {
     }
     both.zeroize();
     EcdsaSigningKey { curve: curve, scalar: Secret::new(scalar), point: point }
-}
-
-fn copy(bytes: &[u8]) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
-    for b in bytes {
-        v.push(*b);
-    }
-    v
 }

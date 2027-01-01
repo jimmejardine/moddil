@@ -772,22 +772,6 @@ not into files of the same `impl`.
   thing that names it (texts, vtables, consts' slots, tasks' and drops' shims, C's functions
   and callbacks) and the parts of a program's code.
 
-**P167. What the mods write for themselves that the prelude should give** (the prelude,
-`mods/`; each S or M). Found by the codebase review of January 2027: the same private helper
-is written in several mods.
-- A copy of a slice as a `Vec` (`fn copy(bytes: &[u8]) -> Vec<u8>`) four times: `mods/aws-lc`
-  `pkey.moddil`, and `mods/crypto`'s `asn1.moddil`, `curve25519.moddil` and `ecdsa.moddil`.
-- A text's or a slice's byte at an index as an `int` (`fn byte`) four times: `mods/text`,
-  `mods/time` `zone.moddil`, `mods/term` `key.moddil`, `mods/crypto` `asn1.moddil`.
-- A number read from bytes, little or big endian (`two`, `number`): `mods/compress`'s
-  `zip.moddil` and `zstd.moddil`, and `mods/serde` `toml.moddil`.
-- Decimal digits read from a position in a text (`number`, `digits`, `is_digit`): `mods/time`
-  `zone.moddil`, `mods/text` `diff.moddil`, `mods/compress` `tar.moddil`, `mods/serde`
-  `toml.moddil` and `mods/runtime` `root.moddil`.
-- Hexadecimal written and read: `mods/crypto` (`hex`, `digit`), `mods/crypto/vectors` (`hex`,
-  `unhex`), `mods/text` (`hex`) and `mods/trace` `otlp.moddil` (`hex16`); and once more in the
-  tests of `mods/compress`, `mods/serde` and `mods/image` (`bytes_of`, 16 lines each).
-
 **P168. Small things written twice in the front end and the runtime** (`crates/sema`,
 `crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
 January 2027. Little is repeated: 380 runs of six lines or

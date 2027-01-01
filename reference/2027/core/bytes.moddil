@@ -1,0 +1,107 @@
+// The `core` mod's `bytes` module (`core.bytes.1`): numbers kept in bytes, lowest or highest
+// first, and bytes written as hexadecimal digits.
+
+// The two bytes at `at` as a number, the lowest first.
+pub fn le16(bytes: &[u8], at: int) -> int
+    requires 0 <= at && at + 2 <= bytes.len()
+{
+    let a: int = bytes[at];
+    let b: int = bytes[at + 1];
+    a | (b << 8)
+}
+
+// The four bytes at `at` as a number, the lowest first.
+pub fn le32(bytes: &[u8], at: int) -> int
+    requires 0 <= at && at + 4 <= bytes.len()
+{
+    le16(bytes, at) | (le16(bytes, at + 2) << 16)
+}
+
+// The eight bytes at `at` as an `int`'s 64 bits, the lowest first: negative where the highest
+// bit is set.
+pub fn le64(bytes: &[u8], at: int) -> int
+    requires 0 <= at && at + 8 <= bytes.len()
+{
+    (le32(bytes, at).wrap::<u64>() | (le32(bytes, at + 4).wrap::<u64>() << 32)).wrap::<int>()
+}
+
+// The `n` bytes at `at` as a number, the lowest first: as `le64` for eight.
+pub fn le(bytes: &[u8], at: int, n: int) -> int
+    requires 0 <= at && 0 <= n && n <= 8 && at + n <= bytes.len()
+{
+    let mut v: u64 = 0;
+    for k in 0..n {
+        let b: u64 = bytes[at + n - 1 - k];
+        v = (v << 8) | b;
+    }
+    v.wrap::<int>()
+}
+
+// The two bytes at `at` as a number, the highest first.
+pub fn be16(bytes: &[u8], at: int) -> int
+    requires 0 <= at && at + 2 <= bytes.len()
+{
+    let a: int = bytes[at];
+    let b: int = bytes[at + 1];
+    (a << 8) | b
+}
+
+// The four bytes at `at` as a number, the highest first.
+pub fn be32(bytes: &[u8], at: int) -> int
+    requires 0 <= at && at + 4 <= bytes.len()
+{
+    (be16(bytes, at) << 16) | be16(bytes, at + 2)
+}
+
+// Adds the lowest `n` bytes of `v` to `out`, the lowest first.
+pub fn push_le(out: &mut Vec<u8>, v: int, n: int)
+    requires 0 <= n && n <= 8
+{
+    for k in 0..n {
+        out.push((v >> (8 * k)).truncate::<u8>());
+    }
+}
+
+// Adds the lowest `n` bytes of `v` to `out`, the highest first.
+pub fn push_be(out: &mut Vec<u8>, v: int, n: int)
+    requires 0 <= n && n <= 8
+{
+    for k in 0..n {
+        out.push((v >> (8 * (n - 1 - k))).truncate::<u8>());
+    }
+}
+
+const DIGITS: &str = "0123456789abcdef";
+
+// `bytes` as hexadecimal digits, two a byte, in lower case.
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = DIGITS.as_bytes();
+    let mut out = String::with_capacity(2 * bytes.len());
+    for b in bytes {
+        out.push_byte(digits[*b >> 4]);
+        out.push_byte(digits[*b & 15]);
+    }
+    out
+}
+
+// The bytes that hexadecimal digits spell, in either case, two a byte: `None` if `text` has
+// anything else in it, or half a byte.
+pub fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(text.len() / 2);
+    let mut i = 0;
+    while i < text.len() {
+        let (high, low) = (hex_digit(text.byte_at(i))?, hex_digit(text.byte_at(i + 1))?);
+        out.push((high * 16 + low).truncate::<u8>());
+        i += 2;
+    }
+    Some(out)
+}
+
+// The value of the hexadecimal digit whose byte is `b`, in either case, if it is one.
+pub fn hex_digit(b: u8) -> Option<int> {
+    let b: int = b;
+    if b >= 48 && b <= 57 { Some(b - 48) } else if b >= 97 && b <= 102 { Some(b - 87) } else if b >= 65 && b <= 70 { Some(b - 55) } else { None }
+}

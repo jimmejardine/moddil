@@ -39,31 +39,13 @@ fn table(data: &str) -> Vec<Vec<Vec<Span>>> {
 /// The bytes field `f` of `data` spells in hex.
 fn hex(data: &str, f: Span) -> Vec<u8> {
     let (a, b) = f;
-    let mut out: Vec<u8> = Vec::with_capacity((b - a) / 2);
-    let mut i = a;
-    while i < b {
-        out.push((nibble(data.byte_at(i)) * 16 + nibble(data.byte_at(i + 1))).truncate::<u8>());
-        i += 2;
-    }
-    out
-}
-
-fn nibble(c: u8) -> int {
-    let c: int = c;
-    if c <= 57 { c - 48 } else { c - 87 }
+    core::bytes::from_hex(data.bytes_between(a, b)) ?! "a vector is written in hex"
 }
 
 /// The number field `f` of `data` spells in decimal: a case's tcId.
 fn number(data: &str, f: Span) -> int {
-    let (a, b) = f;
-    let mut n = 0;
-    let mut i = a;
-    while i < b {
-        let d: int = data.byte_at(i);
-        n = n * 10 + d - 48;
-        i += 1;
-    }
-    n
+    let (mut at, _) = f;
+    core::text::number_at(data, &mut at) ?! "a case has a number"
 }
 
 /// Whether a case whose result is field `f` of `data` (`v`, `i` or `a`) allows `got`, whether it

@@ -4,6 +4,7 @@
 //! writes one frame, with its content's size and checksum: repeats found in a window of up to
 //! 4 MiB, the literals in a Huffman code and the sequences in FSE codes where those pay.
 
+use core::bytes::{le, le32, le64};
 use mod::{CompressError, Level, byte};
 
 /// A frame's first four bytes, as a number written lowest byte first; and a skippable frame's,
@@ -59,17 +60,6 @@ fn high_bit(v: int) -> int
     n
 }
 
-/// The `n` bytes at `at` as a number, lowest first: 7 at most.
-fn number(bytes: &[u8], at: int, n: int) -> int
-    requires at + n <= bytes.len()
-{
-    let mut v = 0;
-    for k in 0..n {
-        v = v | (byte(bytes[at + k]) << (8 * k));
-    }
-    v
-}
-
 /// Fails if the message has not `n` bytes at `at`.
 fn need(bytes: &[u8], at: int, n: int) with fail(CompressError) {
     if at + n > bytes.len() {
@@ -93,18 +83,6 @@ fn round(acc: u64, input: u64) -> u64 {
     rotate(acc +% (input *% P2), 31) *% P1
 }
 
-/// The four bytes at `at` as a number, lowest first.
-fn four(bytes: &[u8], at: int) -> int
-    requires at + 4 <= bytes.len()
-{
-    bytes[at].saturate::<int>() | (bytes[at + 1].saturate::<int>() << 8) | (bytes[at + 2].saturate::<int>() << 16) | (bytes[at + 3].saturate::<int>() << 24)
-}
-
-/// The eight bytes at `at` as a number, lowest first.
-fn eight(bytes: &[u8], at: int) -> u64 {
-    four(bytes, at).wrap::<u64>() | (four(bytes, at + 4).wrap::<u64>() << 32)
-}
-
 /// The XXH64 of `bytes`, with a seed of zero: the hash whose low 32 bits a frame's checksum is.
 pub fn xxh64(bytes: &[u8]) -> u64 {
     let n = bytes.len();
@@ -116,10 +94,10 @@ pub fn xxh64(bytes: &[u8]) -> u64 {
         let mut c: u64 = 0;
         let mut d: u64 = c -% P1;
         while at + 32 <= n {
-            a = round(a, eight(bytes, at));
-            b = round(b, eight(bytes, at + 8));
-            c = round(c, eight(bytes, at + 16));
-            d = round(d, eight(bytes, at + 24));
+            a = round(a, le64(bytes, at).wrap::<u64>());
+            b = round(b, le64(bytes, at + 8).wrap::<u64>());
+            c = round(c, le64(bytes, at + 16).wrap::<u64>());
+            d = round(d, le64(bytes, at + 24).wrap::<u64>());
             at += 32;
         }
         h = rotate(a, 1) +% rotate(b, 7) +% rotate(c, 12) +% rotate(d, 18);
@@ -130,11 +108,11 @@ pub fn xxh64(bytes: &[u8]) -> u64 {
     }
     h = h +% n.wrap::<u64>();
     while at + 8 <= n {
-        h = (rotate(h ^ round(0, eight(bytes, at)), 27) *% P1) +% P4;
+        h = (rotate(h ^ round(0, le64(bytes, at).wrap::<u64>()), 27) *% P1) +% P4;
         at += 8;
     }
     if at + 4 <= n {
-        h = (rotate(h ^ (four(bytes, at).wrap::<u64>() *% P1), 23) *% P2) +% P3;
+        h = (rotate(h ^ (le32(bytes, at).wrap::<u64>() *% P1), 23) *% P2) +% P3;
         at += 4;
     }
     while at < n {
@@ -480,7 +458,7 @@ fn literals(bytes: &[u8], at: int, end: int, code: &mut Huffman, out: &mut Vec<u
         // As they are, or one byte repeated.
         let head = if format == 1 { 2 } else if format == 3 { 3 } else { 1 };
         inside(at, head, end)?;
-        let size = number(bytes, at, head) >> (if head == 1 { 3 } else { 4 });
+        let size = le(bytes, at, head) >> (if head == 1 { 3 } else { 4 });
         if size > BLOCK {
             fail(invalid("more literals than a block may hold"));
         }
@@ -498,7 +476,7 @@ fn literals(bytes: &[u8], at: int, end: int, code: &mut Huffman, out: &mut Vec<u
     let head = if format < 2 { 3 } else { format + 2 };
     let width = if format < 2 { 10 } else if format == 2 { 14 } else { 18 };
     inside(at, head, end)?;
-    let sizes = number(bytes, at, head) >> 4;
+    let sizes = le(bytes, at, head) >> 4;
     let size = sizes & ((1 << width) - 1);
     let packed = sizes >> width;
     if size > BLOCK {
@@ -525,9 +503,9 @@ fn literals(bytes: &[u8], at: int, end: int, code: &mut Huffman, out: &mut Vec<u
         fail(invalid("four streams of fewer literals than four"));
     }
     let a = begin + 6;
-    let b = a + number(bytes, begin, 2);
-    let c = b + number(bytes, begin + 2, 2);
-    let d = c + number(bytes, begin + 4, 2);
+    let b = a + le(bytes, begin, 2);
+    let c = b + le(bytes, begin + 2, 2);
+    let d = c + le(bytes, begin + 4, 2);
     inside(d, 0, stop)?;
     huffman_stream(bytes, a, b, code, out, each)?;
     huffman_stream(bytes, b, c, code, out, each)?;
@@ -607,7 +585,7 @@ fn sequences(bytes: &[u8], at: int, end: int, kept: &mut Kept, lits: &[u8], out:
     let mut count = b0;
     if b0 == 255 {
         inside(next, 2, end)?;
-        count = number(bytes, next, 2) + 32512;
+        count = le(bytes, next, 2) + 32512;
         next += 2;
     } else if b0 >= 128 {
         inside(next, 1, end)?;
@@ -728,7 +706,7 @@ fn frame(bytes: &[u8], at: int, out: &mut Vec<u8>, most: Option<int>) -> int wit
     }
     let dictionary = [0, 1, 2, 4][described & 3];
     need(bytes, next, dictionary)?;
-    if number(bytes, next, dictionary) != 0 {
+    if le(bytes, next, dictionary) != 0 {
         fail(invalid("a frame that needs a dictionary"));
     }
     next += dictionary;
@@ -739,9 +717,9 @@ fn frame(bytes: &[u8], at: int, out: &mut Vec<u8>, most: Option<int>) -> int wit
         if bytes[next + 7] > 127 {
             fail(CompressError::TooLarge);
         }
-        size = number(bytes, next, 4) | (number(bytes, next + 4, 4) << 32);
+        size = le64(bytes, next);
     } else if sized > 0 {
-        size = number(bytes, next, sized) + (if sized == 2 { 256 } else { 0 });
+        size = le(bytes, next, sized) + (if sized == 2 { 256 } else { 0 });
     }
     next += sized;
     if single {
@@ -757,7 +735,7 @@ fn frame(bytes: &[u8], at: int, out: &mut Vec<u8>, most: Option<int>) -> int wit
     let mut kept = Kept { huffman: Huffman::none(), ll: Table::none(), of: Table::none(), ml: Table::none(), recent: Recent::new() };
     loop {
         need(bytes, next, 3)?;
-        let head = number(bytes, next, 3);
+        let head = le(bytes, next, 3);
         let n = head >> 3;
         next += 3;
         if n > block_most {
@@ -799,7 +777,7 @@ fn frame(bytes: &[u8], at: int, out: &mut Vec<u8>, most: Option<int>) -> int wit
     }
     if described & 4 != 0 {
         need(bytes, next, 4)?;
-        if number(bytes, next, 4) != checksum(&out.as_slice()[first..]) {
+        if le(bytes, next, 4) != checksum(&out.as_slice()[first..]) {
             fail(CompressError::Checksum);
         }
         next += 4;
@@ -815,10 +793,10 @@ fn frames(bytes: &[u8], most: Option<int>) -> Vec<u8> with fail(CompressError) {
     need(bytes, 0, 4)?;
     while at < bytes.len() {
         need(bytes, at, 4)?;
-        let magic = number(bytes, at, 4);
+        let magic = le(bytes, at, 4);
         if magic & 4294967280 == SKIPPABLE {
             need(bytes, at, 8)?;
-            let n = number(bytes, at + 4, 4);
+            let n = le(bytes, at + 4, 4);
             need(bytes, at + 8, n)?;
             at += 8 + n;
         } else if magic == MAGIC {
@@ -1310,7 +1288,7 @@ struct Finder {
 fn hash(bytes: &[u8], i: int) -> int
     requires i + 4 <= bytes.len()
 {
-    ((four(bytes, i) *% 2654435761) >> 16) & 65535
+    ((le32(bytes, i) *% 2654435761) >> 16) & 65535
 }
 
 /// How many bytes at `a` and at `b` are the same, `most` at most.

@@ -6,6 +6,8 @@
 //! The search takes time O((N + M) D) and memory O(D²), for sequences of N and M items that
 //! differ by D edits: fast for texts that are much alike, and slow for ones that share little.
 
+use core::text::{is_digit, number_at};
+
 /// A step of an edit script.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit<T> {
@@ -560,18 +562,9 @@ fn header(text: &str, line: int) -> (int, int, int) with fail(PatchError) {
 
 /// The digits at `at`, as a number, moving `at` past them.
 fn number(text: &str, at: &mut int, line: int) -> int with fail(PatchError) {
-    let mut n = 0;
-    let mut digits = 0;
-    while *at < text.len() && text.byte_at(*at) >= 48 && text.byte_at(*at) <= 57 {
-        if digits >= 15 {
-            fail(PatchError { line, reason: "a number too long".to_string() });
-        }
-        n = n * 10 + (text.byte_at(*at).saturate::<int>() - 48);
-        digits += 1;
-        *at += 1;
+    match number_at(text, at) {
+        Some(n) if n < 1_000_000_000_000_000                      => n,
+        None if *at >= text.len() || !is_digit(text.byte_at(*at)) => fail(PatchError { line, reason: "expected a number in a hunk's header".to_string() }),
+        _                                                         => fail(PatchError { line, reason: "a number too long".to_string() }),
     }
-    if digits == 0 {
-        fail(PatchError { line, reason: "expected a number in a hunk's header".to_string() });
-    }
-    n
 }

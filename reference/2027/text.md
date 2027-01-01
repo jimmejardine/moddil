@@ -136,6 +136,22 @@ something is in a text: its `start` and `end` bytes, given to `Match::new(start,
 `Copy`, `Eq` and `Debug` (`Match { start: 2, end: 5 }`). The `moddil/regex` mod's matches are
 these.
 
+**core.text.2** It also has `number_at(text, &mut at)`, which reads the decimal digits at byte
+`at` of `text` as an `int` and moves `at` past them, for code that reads a format piece by piece:
+`None`, with `at` where it was, if there is no digit there or the number is past an `int`.
+`is_digit(b)` says whether `b` is a decimal digit's byte.
+
+**core.bytes.1** The `core` mod's `bytes` module ([source](core/bytes.moddil)) reads and writes
+numbers kept in bytes. `le16`, `le32` and `le64` give the two, four or eight bytes at an index of a
+`&[u8]` as an `int`, the lowest first, and `le(bytes, at, n)` any count to eight; `be16` and `be32`
+take the highest first. Eight bytes whose highest bit is set are a negative `int`. `push_le(&mut
+out, v, n)` and `push_be` add the lowest `n` bytes of `v` to a `Vec<u8>`. An index or a count that
+is not within the bytes breaks a `requires`.
+
+**core.bytes.2** `bytes::hex(b)` is `b` as hexadecimal digits in lower case, two a byte, and
+`from_hex(text)` the bytes such digits spell, in either case: `None` for a text with anything else
+in it, or half a byte. `hex_digit(b)` is one digit's value, from its byte.
+
 **text.write.1** The prelude's trait `TextWrite` is where text is written:
 `fn write_str(&mut self, s: &str)` writes `s`, and `fn write_char(&mut self, c: char)` writes one
 character, through `write_str` unless the type gives its own. Writing to it cannot fail. `String`

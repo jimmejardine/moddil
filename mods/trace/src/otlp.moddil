@@ -13,6 +13,7 @@
 //! one of the run's own trace, since OTLP has no span without one: the id whose first 16 hex
 //! digits are the run's beginning and whose last are `0000000000000001`.
 
+use core::bytes::{hex, push_be};
 use mod::Finished;
 use mod::metrics::{Kind, Registry, Series};
 use net::Net;
@@ -298,12 +299,9 @@ fn quote(text: &str, out: &mut String) {
 
 /// The 64 bits of `v` as 16 hex digits.
 fn hex16(v: int) -> String {
-    let digits = "0123456789abcdef".as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(16);
-    for i in 0..16 {
-        out.push(digits[(v >> (60 - 4 * i)) & 15]);
-    }
-    String::from_utf8(out) ?! "hex digits are text"
+    let mut bytes: Vec<u8> = Vec::with_capacity(8);
+    push_be(&mut bytes, v, 8);
+    hex(bytes.as_slice())
 }
 
 /// Why an export failed.

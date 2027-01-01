@@ -1,4 +1,5 @@
-// The `core` mod's `text` module (`core.text.1`): `Match`, where something is in a text. A
+// The `core` mod's `text` module: a number in a text (`core.text.2`), and `Match` (`core.text.1`),
+// where something is in a text. A
 // tagged literal's field of that type is where its value was found (`comptime.tag.fields.3`), and
 // the `moddil/regex` mod's matches are these.
 
@@ -35,4 +36,30 @@ impl Match {
     pub fn text(&self, text: &str) -> String {
         text.bytes_between(self.start, self.end).to_string()
     }
+}
+
+// Whether `b` is the byte of a decimal digit.
+pub fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+// The number the decimal digits at byte `at` of `text` spell, moving `at` past them. `None`,
+// with `at` where it was, if there is no digit there, or the number is past an `int`.
+pub fn number_at(text: &str, at: &mut int) -> Option<int>
+    requires 0 <= *at
+{
+    let mut n = 0;
+    let mut end = *at;
+    while end < text.len() && is_digit(text.byte_at(end)) {
+        let digit: int = text.byte_at(end);
+        n = n
+            .checked_mul(10)?
+            .checked_add(digit - 48)?;
+        end += 1;
+    }
+    if end == *at {
+        return None;
+    }
+    *at = end;
+    Some(n)
 }

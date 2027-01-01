@@ -1,0 +1,75 @@
+// covers: core.bytes.1, core.bytes.2, core.text.2
+
+use core::bytes::{be16, be32, from_hex, hex, hex_digit, le, le16, le32, le64, push_be, push_le};
+use core::text::{is_digit, number_at};
+
+fn sample() -> Vec<u8> {
+    from_hex("0102030405060788") ?! "hex"
+}
+
+test "a number is read from bytes, lowest or highest first" {
+    let v = sample();
+    let b = v.as_slice();
+    le16(b, 1)  // => 770
+    ;
+    be16(b, 1)  // => 515
+    ;
+    le32(b, 0)  // => 67305985
+    ;
+    be32(b, 0)  // => 16909060
+    ;
+    le(b, 0, 3)  // => 197121
+    ;
+    le(b, 8, 0)  // => 0
+    ;
+    le64(b, 0) == le(b, 0, 8) && le64(b, 0) < 0  // => true
+}
+
+test "a number is written as bytes, lowest or highest first" {
+    let mut out: Vec<u8> = Vec::new();
+    push_le(&mut out, 258, 2);
+    push_be(&mut out, 258, 4);
+    push_be(&mut out, -2, 8);
+    hex(out.as_slice())  // => "020100000102fffffffffffffffe"
+}
+
+test "hexadecimal is read in either case, and nothing else is" {
+    from_hex("00fFaB")  // => Some([0, 255, 171])
+    ;
+    from_hex("")  // => Some([])
+    ;
+    from_hex("abc")  // => None
+    ;
+    from_hex("0g")  // => None
+    ;
+    from_hex("é")  // => None
+    ;
+    hex_digit(70)  // => Some(15)
+    ;
+    hex_digit(71)  // => None
+}
+
+test "a number is read from a place in a text" {
+    let mut at = 1;
+    let n = number_at("x042,7", &mut at);
+    (n, at)  // => (Some(42), 4)
+    ;
+    number_at("x042,7", &mut at)  // => None
+    ;
+    at  // => 4
+    ;
+    number_at("x042,7", &mut 99)  // => None
+    ;
+    at = 0;
+    number_at("9223372036854775807", &mut at)  // => Some(9223372036854775807)
+    ;
+    at = 0;
+    number_at("9223372036854775808", &mut at)  // => None
+    ;
+    (at, is_digit(57), is_digit(58))  // => (0, true, false)
+}
+
+test "an index past the bytes breaks a contract" {
+    let v = sample();
+    le32(v.as_slice(), 5);  //~ trap
+}

@@ -3,6 +3,7 @@
 //! the mod (`tools/grapheme_data.py`, Unicode 16.0). `use text::Graphemes;` gives `str` its
 //! methods: `"e\u{301}".grapheme_count()` is 1, where its `chars()` are 2.
 
+use core::bytes::hex_digit;
 use mod::data::{KINDS, RANGES};
 
 /// The version of Unicode whose data the mod segments with.
@@ -66,20 +67,10 @@ const INCB_EXTEND: int = 101;
 // and Extended_Pictographic.
 const PICTOGRAPHIC: int = 121;
 
-/// Byte `i` of `s`, as an `int`.
-fn byte(s: &str, i: int) -> int {
-    s.byte_at(i).checked_to::<int>() ?! "a byte is an int"
-}
-
-/// The value of a hex digit's byte.
-fn hex(b: int) -> int {
-    if b <= 57 { b - 48 } else { b - 87 }
-}
-
 /// The class of the range at entry `i` of `RANGES`: its index in `KINDS`, from its letter
 /// (`0`-`9`, `A`-`Z`, `a`-`z`).
 fn kind_at(i: int) -> int {
-    let b = byte(RANGES, i * 7 + 6);
+    let b: int = RANGES.byte_at(i * 7 + 6);
     if b <= 57 { b - 48 } else if b <= 90 { b - 55 } else { b - 61 }
 }
 
@@ -88,7 +79,7 @@ fn start_at(i: int) -> int {
     let mut v = 0;
     let mut k = 0;
     while k < 6 {
-        v = v * 16 + hex(byte(RANGES, i * 7 + k));
+        v = v * 16 + (hex_digit(RANGES.byte_at(i * 7 + k)) ?! "the table is of hex digits");
         k += 1;
     }
     v
@@ -125,9 +116,10 @@ fn bounds(s: &str) -> Vec<int> {
     let mut conjunct = 0;
     for (at, c) in s.char_indices() {
         let k = kind_of(c);
-        let g = byte(KINDS, k);
-        let ic = byte(KINDS, k + 1);
-        let pictographic = byte(KINDS, k + 2) == PICTOGRAPHIC;
+        let g: int = KINDS.byte_at(k);
+        let ic: int = KINDS.byte_at(k + 1);
+        let kind: int = KINDS.byte_at(k + 2);
+        let pictographic = kind == PICTOGRAPHIC;
         if prev < 0 || breaks(prev, g, ic, pictographic, ri, zwj, conjunct) {
             out.push(at.offset());
         }

@@ -12,6 +12,7 @@
 //! d.finish(&mut packed);
 //! ```
 
+use core::bytes::{le32, push_le};
 use fs::{File, Fs, FsError};
 
 use mod::flate::{NO_LIMIT, Packer, Reader as Bits, Unpacker};
@@ -71,8 +72,8 @@ impl Deflater {
             Format::Raw  => {}
             Format::Zlib => zlib::end(out, d.sum),
             Format::Gzip => {
-                gzip::four(out, d.sum);
-                gzip::four(out, d.size % 4294967296);
+                push_le(out, d.sum, 4);
+                push_le(out, d.size % 4294967296, 4);
             }
         }
     }
@@ -255,7 +256,7 @@ impl Inflater {
                     let same = match self.format {
                         Format::Raw  => true,
                         Format::Zlib => zlib::read_end(input, at) == self.sum,
-                        Format::Gzip => gzip::read_four(input, at) == self.sum && gzip::read_four(input, at + 4) == self.size % 4294967296,
+                        Format::Gzip => le32(input, at) == self.sum && le32(input, at + 4) == self.size % 4294967296,
                     };
                     if !same {
                         fail(CompressError::Checksum);

@@ -78,7 +78,7 @@ pub(mod) fn from_spki(alg: Rfc8410, der: &[u8]) -> Vec<u8> with fail(CryptoError
     if params || end - k != 33 || der[k] != 0 {
         fail(CryptoError::InvalidKey);
     }
-    copy(&der[k + 1..end])
+    Vec::from_slice(&der[k + 1..end])
 }
 
 /// The 32-byte private key of `alg` in PKCS #8 DER `der` (RFC 5958's `OneAsymmetricKey`, version 1
@@ -110,11 +110,11 @@ pub(mod) fn from_pkcs8(alg: Rfc8410, der: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) w
             if pe - p != 33 || der[p] != 0 {
                 fail(CryptoError::InvalidKey);
             }
-            Some(copy(&der[p + 1..pe]))
+            Some(Vec::from_slice(&der[p + 1..pe]))
         }
         None => None,
     };
-    (copy(&der[at..at + 32]), public)
+    (Vec::from_slice(&der[at..at + 32]), public)
 }
 
 /// ECDSA signature `der` as r‖s, each `n` bytes big-endian (IEEE P1363's form, Web Crypto's);
@@ -297,12 +297,6 @@ fn append(out: &mut Vec<u8>, bytes: &[u8]) {
     for b in bytes {
         out.push(*b);
     }
-}
-
-fn copy(bytes: &[u8]) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
-    append(&mut v, bytes);
-    v
 }
 
 fn byte(n: int) -> u8 {

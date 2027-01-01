@@ -49,31 +49,12 @@ const SKIP: &str = "532a4d180700000069676e6f726564";
 
 /// The bytes `hex` writes, two digits each.
 fn bytes_of(hex: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut high = -1;
-    for b in hex.as_bytes() {
-        let c = b.saturate::<int>();
-        let digit = if c >= 97 { c - 87 } else { c - 48 };
-        if high < 0 {
-            high = digit;
-        } else {
-            out.push((high * 16 + digit).truncate::<u8>());
-            high = -1;
-        }
-    }
-    out
+    core::bytes::from_hex(hex) ?! "a test's bytes are written in hex"
 }
 
 /// `bytes` as hex.
 fn hex_of(bytes: &[u8]) -> String {
-    let digits = "0123456789abcdef".as_bytes();
-    let mut out: Vec<u8> = Vec::new();
-    for b in bytes {
-        let v = b.saturate::<int>();
-        out.push(digits[v / 16]);
-        out.push(digits[v % 16]);
-    }
-    String::from_utf8(out) ?! "hex digits are text"
+    core::bytes::hex(bytes)
 }
 
 /// The numbers of a generator, `n` of them, each of 15 bits.

@@ -419,16 +419,5 @@ impl ChaCha20Poly1305 {
 
 /// `bytes` in lowercase hex, two digits a byte.
 pub fn hex(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for b in bytes {
-        out.push(digit(*b >> 4));
-        out.push(digit(*b & 15));
-    }
-    out
-}
-
-fn digit(n: u8) -> char {
-    let n: int = n;
-    let code = if n < 10 { 48 + n } else { 87 + n };
-    char::from_code(code) ?! "a hex digit is a character"
+    core::bytes::hex(bytes)
 }

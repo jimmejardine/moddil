@@ -12,6 +12,7 @@
 //! Bytes that are not trusted are read within [`Limits`]: nothing is allocated for a length
 //! the input only claims, and nesting and the number of items are bounded.
 
+use core::bytes::hex;
 use mod::json::{Json, Member};
 use mod::{DecodeError, Deserialize, Serialize};
 
@@ -130,12 +131,7 @@ impl Cbor {
             }
             Cbor::Bytes(bytes) => {
                 out.push_str("h'");
-                let digits = "0123456789abcdef".as_bytes();
-                for b in bytes {
-                    let v = b.saturate::<int>();
-                    out.push_byte(digits[v / 16]);
-                    out.push_byte(digits[v % 16]);
-                }
+                out.push_str(hex(bytes.as_slice()).as_str());
                 out.push('\'');
             }
             Cbor::Text(s) => {

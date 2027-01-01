@@ -7,8 +7,9 @@
 //! channel or a `tRNS` chunk. Chunks other than `IHDR`, `PLTE`, `tRNS`, `IDAT` and `IEND` are
 //! skipped (gamma and colour profiles are not applied), unless they say they must be understood.
 
+use core::bytes::{be16, be32, push_be};
 use compress::{Level, crc32, zlib};
-use mod::{Format, ImageError, MOST_PIXELS, Pixels, be16, be32, byte, of_compress, push_be};
+use mod::{Format, ImageError, MOST_PIXELS, Pixels, byte, of_compress};
 
 /// How a PNG file begins.
 const SIGNATURE: [int; 8] = [137, 80, 78, 71, 13, 10, 26, 10];

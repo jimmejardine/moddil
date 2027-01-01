@@ -49,7 +49,7 @@ use report::Reporter;
 pub(crate) const PRELUDE: &str = moddil_sources::PRELUDE_AND_CORE;
 
 /// The `core` mod's modules, in [`PRELUDE`]'s order: each one's name and source.
-pub(crate) const CORE_MODULES: [(&str, &str); 8] = moddil_sources::CORE_MODULES;
+pub(crate) const CORE_MODULES: [(&str, &str); 9] = moddil_sources::CORE_MODULES;
 
 /// Where the `core` mod's items start in [`PRELUDE`].
 pub(crate) const CORE_START: usize = moddil_sources::PRELUDE.len();
