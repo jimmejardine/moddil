@@ -12,7 +12,7 @@ mod package;
 mod run;
 mod runtime;
 
-pub use compile::{Compiled, compile, compile_main};
+pub use compile::{Compiled, compile, compile_kept, compile_main};
 pub use package::{Package, RUNTIME_FILE, package};
 pub use run::{Hosts, Observed, TestRuns, Wasm, host_available};
 

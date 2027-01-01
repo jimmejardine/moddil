@@ -1,9 +1,15 @@
 //! Compiling a program's entry points into one WASM module: the native lowering, built into a
 //! [`WasmModule`], each function translated from its Cranelift IR.
+//!
+//! A run's module is kept ([`compile_kept`]) in the cache of what a compiler made
+//! (`moddil_interp::checked::made`), under the key of the program whole, as a native run's
+//! object is: the next run of the program as it is lowers and generates nothing. With the
+//! module's bytes is kept what a run reads beside them: where its scratch is, each entry's
+//! types, the sites by their numbers, and the types its vtables are of.
 
 use moddil_layout::Layouts;
-use moddil_native::backend::{Entry, Site};
-use moddil_sema::{Db, Item, ItemTree, Program, Ty};
+use moddil_native::backend::Site;
+use moddil_sema::{Database, Db, Item, ItemTree, Program, Ty};
 
 use crate::module::{Layout, WasmModule};
 
@@ -13,16 +19,81 @@ pub struct Compiled<'db> {
     pub bytes: Vec<u8>,
     /// Where its scratch is, and how much memory it starts with.
     pub layout: Layout,
-    /// Each entry: its trampoline (exported as `moddil_entry`, or `moddil_entry_k` for the
-    /// `k`th past the first), its result's drop (`moddil_drop_result`, likewise), its result type
-    /// and its errors.
-    pub entries: Vec<Entry>,
+    /// Each entry (its trampoline is exported as `moddil_entry`, or `moddil_entry_k` for the
+    /// `k`th past the first, and its result's drop as `moddil_drop_result`, likewise): its
+    /// result type and the errors it can fail with.
+    pub entries: Vec<(Ty, Vec<Ty>)>,
     /// Every site, by number.
     pub sites: Vec<Site>,
     /// The program's items.
     pub items: &'db ItemTree,
     /// The types `dyn` borrows point to, by the number their vtables start with.
     pub dyn_types: Vec<Ty>,
+    /// Whether the module was read from the cache ([`compile_kept`]).
+    pub kept: bool,
+}
+
+/// What a run reads beside the bytes of [`compile_kept`]'s module.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Beside {
+    layout: Layout,
+    entries: Vec<(Ty, Vec<Ty>)>,
+    sites: Vec<Site>,
+    dyn_types: Vec<Ty>,
+}
+
+/// As [`compile`], the module kept: read from the cache if this compiler made it before for
+/// these entries of the program as it is, and kept there if not. Where nothing is kept
+/// (`MODDIL_CACHE_CHECKED=off`), [`compile`].
+///
+/// # Errors
+///
+/// As [`compile`]'s.
+pub fn compile_kept<'db>(
+    db: &'db Database,
+    program: Program,
+    entries: &[Item],
+) -> Result<Compiled<'db>, String> {
+    if !moddil_interp::checked::keeps() {
+        return compile(db, program, entries);
+    }
+    // All the code depends on beside the program and this compiler.
+    let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
+    let how = format!("a WebAssembly module {entries:?} verifying {verifying}");
+    if let Some(parts) = moddil_interp::checked::made(db, program, &how)
+        && let Ok([beside, bytes]) = <[Vec<u8>; 2]>::try_from(parts)
+        && let Ok(beside) = postcard::from_bytes::<Beside>(&beside)
+    {
+        return Ok(Compiled {
+            bytes,
+            layout: beside.layout,
+            entries: beside.entries,
+            sites: beside.sites,
+            items: moddil_sema::item_tree(db, program),
+            dyn_types: beside.dyn_types,
+            kept: true,
+        });
+    }
+    let c = compile(db, program, entries)?;
+    let beside = Beside {
+        layout: c.layout,
+        entries: c.entries,
+        sites: c.sites,
+        dyn_types: c.dyn_types,
+    };
+    let written = postcard::to_stdvec(&beside).map_err(|e| e.to_string())?;
+    let parts = [written, c.bytes];
+    moddil_interp::checked::keep_made(db, program, &how, &parts);
+    let [_, bytes] = parts;
+    Ok(Compiled {
+        bytes,
+        layout: beside.layout,
+        entries: beside.entries,
+        sites: beside.sites,
+        items: c.items,
+        dyn_types: beside.dyn_types,
+        kept: false,
+    })
 }
 
 /// Compiles `entries` (tests, or `main`) of `program` into one module.
@@ -77,9 +148,14 @@ fn finish(
     Ok(Compiled {
         bytes,
         layout,
-        entries: lowered.entries,
+        entries: lowered
+            .entries
+            .into_iter()
+            .map(|e| (e.ret, e.errors))
+            .collect(),
         sites: lowered.sites,
         items: lowered.items,
         dyn_types: lowered.dyn_types,
+        kept: false,
     })
 }

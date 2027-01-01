@@ -735,14 +735,17 @@ umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program un
 objects it generated under the key of the program whole and the build's options, and a
 second build of the program as it is links them (`moddil_interp::checked::made`); `moddil
 run` and each worker of `moddil test` keep theirs the same way and load them
-(`moddil_native::Image`), so a second run of a program generates nothing. A program that
-changed makes all it reaches again. The layers left, in the order of what each gives:
+(`moddil_native::Image`), so a second run of a program generates nothing. A `--wasm` run
+and test keep their module, with what a run reads beside it (`moddil_wasm::compile_kept`):
+a second is Node's start and the read. A program that changed makes all it reaches again. The layers left, in the order of what each gives:
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
   veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
   which reads COFF and ELF for x86-64.
 - **A test's code whatever the workers**: a worker's object is of its share of the tests, so
   a run of other tests (a filter, another number of cores) generates its own. One object
-  of every test of the program, which each worker loads and runs its share of.
+  of every test of the program, which each worker loads and runs its share of. A `--wasm`
+  test's module is of the tests chosen, so a filter makes another: one module of every
+  test, the same way.
 - **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
   that read other functions (inlining, the checks proven), the target and the options: a
   release build after a change generates the changed mods' code and links.
@@ -758,7 +761,9 @@ changed makes all it reaches again. The layers left, in the order of what each g
   form that can be written, and source offsets that are the function's own.
 - **The executable**, a link saved (0.2 s): under the objects' key, the C code's, the
   runtime library's and the linker's.
-- **WASM's function bodies**, as Cranelift's code.
+- **WASM's function bodies**, as Cranelift's code, for a program that changed; and what a
+  `moddil build --wasm` writes (its module and the JavaScript that binds it), which is made
+  again each build.
 - `moddil cache show` says what of the database is checked mods, programs and built code.
 
 **P153. The built C code that is kept, removed** (`crates/ffi`, `crates/native`,
@@ -870,7 +875,7 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   test but one. The tests of a project share nothing: a thread each.
 - A process that runs a program on the standard mods lowers what `main` reaches before its
   first step: 1.1 s of `moddil run --interp` of a program that greets (`mir`'s `body` of
-  `main`). The module of a `--wasm` run is P158.
+  `main`).
 - `cargo build -p moddil` and the workspace's tests build two `moddil` programs (their
   crates' features differ), each with a cache of its own: the `tour` and `examples` steps
   check the standard mods again (14 s) after the `test` step did. One build for both.
@@ -878,30 +883,6 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s; to
   decide, as a dependency of the compiler), and `opt-level = 3` for the tests' build,
   which gains nothing (8.9 s and 21 s; the first build 3 min).
-
-**P158. A WASM run's module, kept** (`crates/wasm`, `crates/moddil`, `crates/interp`
-`checked`; M). `moddil run --wasm` and `moddil test --wasm` make the whole module again each
-run: a second run of a program that did not change lowers all `main` reaches and generates
-every function, where a native run loads the object it kept (P152,
-`moddil_interp::checked::made`). Measured on a program that greets, on the standard mods
-already checked: 2.1 s a `--wasm` run, every run, of it 1.1 s the lowering and 0.15 s Node's
-start; a native run of the same is 0.3 s after its first. The same with `mods/cli` and
-`mods/runtime` alone as dependencies (1.6 to 2.0 s), so it is not the number of mods. What
-it costs today: `a_programs_arguments_are_a_struct_everywhere::wasm` (`crates/moddil`
-`tests/cli.rs`) runs one program six times with other arguments, 13 s alone and two or
-three times that beside the other tests, and every CLI test that runs `--wasm` pays the
-same a run.
-- The module and what is loaded beside it (the JavaScript that binds it, a test's share of
-  the tests) are kept under the key the native object has: the program whole, the target
-  and the options that change the code. A run of a program that did not change reads them
-  and lowers nothing.
-- A program that changed, a compiler that changed or an option that changes the code makes
-  the module again; `MODDIL_CACHE_CHECKED=off` keeps nothing, as for native code.
-- A test that a second `--wasm` run of a program generates nothing, and that a change to
-  the program does; the time of a second run, measured before and after (a second run near
-  Node's start and the read, 0.3 to 0.5 s).
-- Not this item: a changed program's functions kept one by one (P152, "WASM's function
-  bodies"), and a page's module in the browser.
 
 ## Potential roadmap
 

@@ -84,6 +84,10 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - A host (`Hosts`) is kept from one program's tests to the next's: its files are written and
     the runtime compiled once, and each program is loaded over the pipe into instances, a memory
     and a table of its own.
+  - A run's module is kept (`compile_kept`) with what a run reads beside it (its layout, its
+    entries' types, its sites) in the cache of what a compiler made, under the key of the
+    program whole, as a native run's object is: the next run of the program as it is lowers
+    and generates nothing. `MODDIL_CACHE_CHECKED=off` keeps none.
   - A program with the OS (`main`, or a test that takes root capabilities) has a host of its
     own, and a host the engine stopped a run in runs nothing more: what those leave in the
     process is no other program's to find.

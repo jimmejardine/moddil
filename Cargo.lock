@@ -1496,6 +1496,7 @@ version = "0.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-module",
+ "moddil-interp",
  "moddil-layout",
  "moddil-mir",
  "moddil-native",
@@ -1503,6 +1504,8 @@ dependencies = [
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",
+ "postcard",
+ "serde",
  "target-lexicon",
  "wasm-encoder",
  "wasmparser",

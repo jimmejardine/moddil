@@ -173,6 +173,8 @@ deploys with compiler-checked compatibility between versions
   and loaded into the compiler's process in place of code made in memory: one format for
   what is linked and what is run, and a loader small enough to own (the relocations of one
   code generator's objects). A test's worker keeps the object of its share of the tests.
+  A `--wasm` run's and test's module is kept the same way, with what a run reads beside
+  it.
 - The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
   one fetched sources are kept in), so branches and worktrees share it: a key is made from a
   mod's contents, not from where it is.

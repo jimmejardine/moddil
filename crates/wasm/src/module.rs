@@ -82,7 +82,7 @@ fn names(fns: &[RtFn], name: &str) -> bool {
 }
 
 /// Where the program's scratch memory is: what the host passes entries and reads back.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
     /// Each entry's result goes here.
     pub out: u32,

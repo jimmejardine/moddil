@@ -106,14 +106,28 @@ pub(crate) fn test(
             // Each test's run under the first seed it fails with, or the last (`under_seeds`).
             let mut runs: Vec<Option<TestRun>> = tests.iter().map(|_| None).collect();
             let hosts = moddil_wasm::Hosts::new();
+            let began = std::time::Instant::now();
+            // `--timings`: where the code came from, as a native run says it.
+            let ready = |kept: bool| {
+                if crate::program::TIMINGS.get() == Some(&true) {
+                    let how = if kept {
+                        "from the cache, read"
+                    } else {
+                        "generated"
+                    };
+                    let took = crate::program::took(began.elapsed());
+                    eprintln!("timings: the code of {} tests {how} in {took}", tests.len());
+                }
+            };
             moddil_os::capture(|| {
-                hosts.run_tests_within(
+                hosts.run_tests_kept(
                     &checked.db,
                     program,
                     &tests,
                     seeds,
                     hash_seed,
                     timeout,
+                    &ready,
                     |k, seed, observed, result| {
                         // What the test wrote, which the host sent as it ran.
                         let (out, said) = moddil_os::captured();

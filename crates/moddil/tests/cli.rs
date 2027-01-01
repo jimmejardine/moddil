@@ -2940,10 +2940,11 @@ fn a_second_run_loads_the_code_the_first_generated() {
         "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n",
     );
     // Whether the command's code was the cache's, whether it passed, and what it printed.
-    let moddil = |command: &str, main: &str, off: bool| {
+    let moddil = |command: &[&str], main: &str, off: bool| {
         write(dir.join("src/main.moddil"), main);
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
-        cmd.args(["--timings", command])
+        cmd.arg("--timings")
+            .args(command)
             .arg(&dir)
             .env("MODDIL_CACHE", dir.join("cache"));
         if off {
@@ -2951,6 +2952,9 @@ fn a_second_run_loads_the_code_the_first_generated() {
         }
         let out = cmd.output().expect("moddil runs");
         let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        if stderr.contains("no Node") {
+            return None;
+        }
         let kept = stderr.contains(" from the cache, read in ");
         assert!(kept || stderr.contains(" generated in "), "{stderr}");
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -2958,7 +2962,7 @@ fn a_second_run_loads_the_code_the_first_generated() {
             .lines()
             .filter(|l| !l.starts_with("hash seed"))
             .collect();
-        (kept, out.status.success(), said.join("\n"), stderr)
+        Some((kept, out.status.success(), said.join("\n"), stderr))
     };
     let main = |n: u32| {
         format!(
@@ -2970,20 +2974,32 @@ fn a_second_run_loads_the_code_the_first_generated() {
         target_arch = "x86_64",
         any(windows, target_os = "linux")
     ));
-    for command in ["run", "test"] {
-        let first = moddil(command, &main(3), false);
+    // A WebAssembly module is kept wherever it runs; native code where objects load.
+    let ways: [(&[&str], bool); 4] = [
+        (&["run"], loads),
+        (&["test"], loads),
+        (&["run", "--wasm"], true),
+        (&["test", "--wasm"], true),
+    ];
+    for (command, loads) in ways {
+        let moddil = |main: &str, off: bool| moddil(command, main, off);
+        let Some(first) = moddil(&main(3), false) else {
+            eprintln!("skipped: no Node");
+            continue;
+        };
+        let moddil = |main: &str, off: bool| moddil(main, off).expect("Node, as before");
         assert!(!first.0 && first.1, "{first:?}");
-        let again = moddil(command, &main(3), false);
+        let again = moddil(&main(3), false);
         assert_eq!((again.0, again.1, &again.2), (loads, true, &first.2));
         // A program that traps does so from the code kept, at the place it says.
-        let traps = moddil(command, &main(4), false);
+        let traps = moddil(&main(4), false);
         assert!(!traps.0 && !traps.1, "{traps:?}");
-        let again = moddil(command, &main(4), false);
+        let again = moddil(&main(4), false);
         assert_eq!((again.0, again.1, &again.2), (loads, false, &traps.2));
         assert!(again.3.contains("src/main.moddil:1:"), "{}", again.3);
         // The first again: one of the states kept. With the cache off, none is read.
-        assert_eq!(moddil(command, &main(3), false).0, loads);
-        assert!(!moddil(command, &main(3), true).0);
+        assert_eq!(moddil(&main(3), false).0, loads);
+        assert!(!moddil(&main(3), true).0);
     }
 }
 

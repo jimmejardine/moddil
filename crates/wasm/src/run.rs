@@ -27,10 +27,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use moddil_mir::TrapClass;
 use moddil_native::backend::Site;
 use moddil_native::show::{Memory, Show};
-use moddil_sema::{Db, Item, Program};
+use moddil_sema::{Database, Db, Item, Program};
 use moddil_syntax::TextRange;
 
-use crate::compile::{Compiled, compile};
+use crate::compile::{Compiled, compile, compile_kept};
 use crate::module::RECORD_WORDS;
 
 /// Why a run gave no result.
@@ -602,7 +602,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
     // A result shown from its own bytes comes with the status, dropped; any other is read,
     // and then dropped.
     let result = show
-        .in_place(&entry.ret)
+        .in_place(&entry.0)
         .map_or_else(|| "-".to_string(), |n| n.to_string());
     let cmd = match main {
         None => format!("run {k} {result}"),
@@ -641,8 +641,8 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
         if end.contains_key("v") || status(&end) == 0 {
             // It returned: its result is shown, and dropped once it is.
             let mem = Remote::of(&end, out, host);
-            let text = show.render(&mem, &entry.ret, out);
-            let exit = show.exit_code(&mem, &entry.ret, out);
+            let text = show.render(&mem, &entry.0, out);
+            let exit = show.exit_code(&mem, &entry.0, out);
             let waited = mem.waited_for();
             drop(mem);
             if waited {
@@ -652,7 +652,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
         }
         let error = (status(&end) == 2).then(|| {
             let mem = Remote::read_by(host);
-            show.error(&mem, &entry.errors, u64::from(c.layout.err))
+            show.error(&mem, &entry.1, u64::from(c.layout.err))
         });
         let record = record(end.get("w").map_or("", Value::str));
         // The errors suppressed with an error that left the run, shown from the module's
@@ -952,10 +952,52 @@ impl Hosts {
         seeds: &[u64],
         hash_seed: u64,
         timeout: Option<std::time::Duration>,
-        mut ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
+        ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
     ) -> Result<(), Wasm> {
         let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
         let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
+        self.run_compiled(db, program, &c, tests, seeds, hash_seed, timeout, ran)
+    }
+
+    /// As [`Hosts::run_tests_within`], the module kept ([`compile_kept`]): the next run of
+    /// these tests of the program as it is generates nothing. `ready` is told, once the module
+    /// is there to run, whether it was read from the cache.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosts::run_tests`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_tests_kept(
+        &self,
+        db: &Database,
+        program: Program,
+        tests: &[u32],
+        seeds: &[u64],
+        hash_seed: u64,
+        timeout: Option<std::time::Duration>,
+        ready: &dyn Fn(bool),
+        ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
+    ) -> Result<(), Wasm> {
+        let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
+        let c = compile_kept(db, program, &items).map_err(Wasm::Unsupported)?;
+        ready(c.kept);
+        self.run_compiled(db, program, &c, tests, seeds, hash_seed, timeout, ran)
+    }
+
+    /// The tests `tests` of `program`, compiled into `c`, run as [`Hosts::run_tests_within`]
+    /// says.
+    #[allow(clippy::too_many_arguments)]
+    fn run_compiled(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        c: &Compiled<'_>,
+        tests: &[u32],
+        seeds: &[u64],
+        hash_seed: u64,
+        timeout: Option<std::time::Duration>,
+        mut ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
+    ) -> Result<(), Wasm> {
         // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`),
         // and a program with one in a host of its own.
         let all = &moddil_sema::item_tree(db, program).tests;
@@ -966,15 +1008,15 @@ impl Hosts {
         let own = os.contains(&true);
         let seed = Some(hash_seed);
         let mut host = Some(if own {
-            self.start(&c, seed)?
+            self.start(c, seed)?
         } else {
-            self.take(&c, seed)?
+            self.take(c, seed)?
         });
         for (k, &os) in os.iter().enumerate() {
             for &order in seeds {
                 let h = match &mut host {
                     Some(h) => h,
-                    None => host.insert(self.start(&c, seed)?),
+                    None => host.insert(self.start(c, seed)?),
                 };
                 // A test with the OS has this process's standard input, if it asks for it.
                 if os && !std::mem::replace(&mut h.forwards, true) {
@@ -984,7 +1026,7 @@ impl Hosts {
                 // A host that has ended says so when the test is run.
                 let _ = h.send(&format!("seed {order}"));
                 let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
-                let (observed, mut result) = run_entry(&c, h, k, os.then_some("[]"));
+                let (observed, mut result) = run_entry(c, h, k, os.then_some("[]"));
                 if watch.is_some_and(Watchdog::fired) {
                     result = Err(Wasm::TimedOut);
                 }
@@ -1019,7 +1061,35 @@ impl Hosts {
         args: &[String],
     ) -> Result<(String, Option<u8>), Wasm> {
         let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
-        let mut host = self.start(&c, None)?;
+        self.run_main_compiled(&c, args)
+    }
+
+    /// As [`Hosts::run_main`], the module kept ([`compile_kept`]). `ready` is told, once the
+    /// module is there to run, whether it was read from the cache.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosts::run_main`]'s.
+    pub fn run_main_kept(
+        &self,
+        db: &Database,
+        program: Program,
+        index: u32,
+        args: &[String],
+        ready: &dyn Fn(bool),
+    ) -> Result<(String, Option<u8>), Wasm> {
+        let c = compile_kept(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
+        ready(c.kept);
+        self.run_main_compiled(&c, args)
+    }
+
+    /// `main`, the one entry of `c`, run with `args` in a host of its own.
+    fn run_main_compiled(
+        &self,
+        c: &Compiled<'_>,
+        args: &[String],
+    ) -> Result<(String, Option<u8>), Wasm> {
+        let mut host = self.start(c, None)?;
         host.forwards = true;
         let (stdin, wants) = (Arc::clone(&host.stdin), Arc::clone(&host.wants));
         std::thread::spawn(move || forward_stdin(&stdin, &wants));
@@ -1027,6 +1097,6 @@ impl Hosts {
             .iter()
             .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
             .collect();
-        run_entry(&c, &mut host, 0, Some(&format!("[{}]", json.join(",")))).1
+        run_entry(c, &mut host, 0, Some(&format!("[{}]", json.join(",")))).1
     }
 }
