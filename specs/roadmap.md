@@ -301,9 +301,7 @@ that is not the host's. A cross build needs:
 **P125. Attributes a derive reads** (`crates/sema`, `mods/serde`; each M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection); `comptime.derive.reads.1`,
 `comptime.type.2`)
-- A type as a value in a template:
-  - the arguments of a field's type are not named (the `T` of an `Option<T>` field);
-  - `W { … }` makes no value of it.
+- A type as a value in a template: `W { … }` makes no value of a type a block named.
 
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library

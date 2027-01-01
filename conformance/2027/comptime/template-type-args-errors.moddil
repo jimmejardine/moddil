@@ -1,0 +1,26 @@
+// covers: comptime.type.2
+
+#[derive_by(inner)]
+trait Inner {
+    fn inner() -> int;
+}
+
+const fn inner(t: type) -> Impl<Inner> {
+    impl Inner for t {
+        fn inner() -> int {
+            inline for f in fields(t) {
+                // An `int` has no type argument, and an `Option` one.
+                const T: type = f.ty.arg(0);  //~ E1007
+                const U: type = f.ty.arg(1);  //~ E1007 E1007
+                const V: type = f.ty.arg(f);  //~ E1007 E1007
+            }
+            0
+        }
+    }
+}
+
+#[derive(Inner)]
+struct Held {
+    count: int,
+    maybe: Option<int>,
+}

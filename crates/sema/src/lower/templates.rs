@@ -1215,6 +1215,30 @@ impl Lowerer<'_> {
                     .and_then(ast::ArgList::cast)
                     .map(|l| l.args().filter_map(|a| a.expr()).collect())
                     .unwrap_or_default();
+                // `W.arg(k)`: the `k`th type argument of a type, `T` of an `Option<T>`.
+                if method.as_deref() == Some("arg")
+                    && let [k] = args.as_slice()
+                {
+                    let ty = self.type_value(&receiver)?;
+                    let k = k.syntax().text().to_string();
+                    let given = match &ty {
+                        Ty::Adt(_, _, xs) | Ty::Refined(_, _, xs) | Ty::Tuple(xs) => xs.to_vec(),
+                        _ => Vec::new(),
+                    };
+                    let found = k.trim().parse::<usize>().ok().and_then(|k| given.get(k));
+                    if found.is_none() {
+                        self.report(
+                            Code::E1007,
+                            range,
+                            format!(
+                                "`arg` takes the number of a type argument, from 0, and this \
+                                 type has {}",
+                                given.len()
+                            ),
+                        );
+                    }
+                    return found.cloned();
+                }
                 let or = match (method.as_deref(), args.as_slice()) {
                     (Some("attr"), [_]) => Some(None),
                     (Some("attr_or"), [_, or]) => Some(Some(or.clone())),
@@ -1270,7 +1294,8 @@ impl Lowerer<'_> {
             Code::E1007,
             range,
             "a type as a value is a reflected field's `f.ty`, the value of a key declared \
-             `type` (`f.attr(\"k\")`, `f.attr_or(\"k\", f.ty)`), or a type's name",
+             `type` (`f.attr(\"k\")`, `f.attr_or(\"k\", f.ty)`), a type's name, or a type \
+             argument of one of these (`f.ty.arg(0)`)",
         );
         None
     }

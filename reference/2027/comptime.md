@@ -164,7 +164,10 @@ there is none, or more than one). `e` is a type as a value, one of (E1007):
   parameter, a reflected field or a reflected variant, and `x.attr_or("k", e)`, which is the
   type `e` is where the key is not written: `f.attr_or("via", f.ty)`;
 - a type's name: the template's parameter, `Self`, a name another such const gave, or a type
-  its module names without type arguments.
+  its module names without type arguments;
+- `e.arg(k)`, for `e` one of these and `k` an integer literal: the type's `k`th type argument,
+  counted from 0, so `f.ty.arg(0)` is the `T` of a field of type `Option<T>` or `Vec<T>`, and
+  of a tuple its `k`th element's type (E1007 if the type has no such argument).
 
 A type is a value nowhere else: `f.ty` or such a key's `attr("k")` in any other expression is
 E1007. The name is its block's, and one in an inner block hides it there. The impl is checked

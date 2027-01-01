@@ -1,0 +1,49 @@
+// covers: comptime.type.2
+
+/// For each field, the default of what its type holds: of an `Option<T>` or a `Vec<T>` field
+/// the `T`, named by `f.ty.arg(0)`.
+#[derive_by(inner)]
+trait Inner {
+    fn inner() -> String;
+}
+
+const fn inner(t: type) -> Impl<Inner> {
+    impl Inner for t {
+        fn inner() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                const W: type = f.ty;
+                out.push_str(f.name);
+                if const f.type_name == "(int, String)" {
+                    const Second: type = W.arg(1);
+                    let s: Second = Default::default();
+                    out.push_str(&fmt" second {s.len()}");
+                } else {
+                    const T: type = f.ty.arg(0);
+                    let x: T = Default::default();
+                    let held: Vec<T> = Vec::new();
+                    out.push_str(&fmt" {x} {held.len()}");
+                    if const T.is_refined() {
+                        out.push_str(" refined");
+                    }
+                }
+                out.push_str("; ");
+            }
+            out
+        }
+    }
+}
+
+type Small = int where self < 10;
+
+#[derive(Inner)]
+struct Held {
+    maybe: Option<int>,
+    many: Vec<bool>,
+    small: Option<Small>,
+    pair: (int, String),
+}
+
+test "a block names a type argument of a field's type" {
+    Held::inner()  // => "maybe 0 0; many false 0; small 0 0 refined; pair second 0; "
+}
