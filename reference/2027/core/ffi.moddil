@@ -4,14 +4,17 @@
 // live memory of the right type.
 
 // The `n` values at `p`, borrowed.
+#[unsafe]
 #[intrinsic]
 pub fn slice<T>(p: *const T, n: int) -> &[T];
 
 // The `n` values at `p`, borrowed to change.
+#[unsafe]
 #[intrinsic]
 pub fn slice_mut<T>(p: *mut T, n: int) -> &mut [T];
 
 // The `n` bytes of UTF-8 at `p`, as text.
+#[unsafe]
 #[intrinsic]
 pub fn text(p: *const u8, n: int) -> &str;
 
@@ -28,22 +31,29 @@ pub fn text_ptr(s: &str) -> *const u8;
 pub fn into_raw<T>(b: Box<T>) -> *mut T;
 
 // The box `into_raw` gave the pointer for, owning its value again.
+#[unsafe]
 #[intrinsic]
 pub fn from_raw<T>(p: *mut T) -> Box<T>;
 
 // Frees the memory `into_raw` gave the pointer for, without dropping the value there, which is
 // dropped or moved out already (`core::ptr::drop_in_place`, `core::ptr::read`). For a pointer to
 // a struct whose last field is a `dyn` (an `RcBox`'s, `rc.dyn.1`), its size is the vtable's.
+#[unsafe]
 #[intrinsic]
 pub fn free_raw<T>(p: *mut T);
 
 // The length of the NUL-terminated string at `p` (`ffi.core.2`): its bytes before the NUL.
+#[unsafe]
 #[intrinsic]
 pub fn c_len(p: *const u8) -> int;
 
 // The NUL-terminated string at `p`, as text: it must be UTF-8.
+#[unsafe]
 pub fn c_text(p: *const u8) -> &str {
-    str::from_utf8(slice(p, c_len(p))) ?! "a C string given as text is UTF-8"
+    let bytes = unsafe("the caller's pointer is to a NUL-terminated string") {
+        slice(p, c_len(p))
+    };
+    str::from_utf8(bytes) ?! "a C string given as text is UTF-8"
 }
 
 // The bytes of `s` and a NUL, to give C as a string: `s` must not hold a NUL.

@@ -1,9 +1,33 @@
-// covers: type.ptr.1, expr.unsafe.1, mod.caps.1
+// covers: type.ptr.1, expr.unsafe.1, mod.caps.1, attr.unsafe.1
 
 use core::cell::UnsafeCell;
 
 fn outside(p: *mut int) -> int {
     *p  //~ E0218
+}
+
+fn read_outside(p: *const int) -> int {
+    core::ptr::read(p)  //~ E0218
+}
+
+#[unsafe]
+fn first(p: *const int) -> int {
+    *p  //~ E0218
+}
+
+fn marked_outside(x: &int) -> int {
+    first(x)  //~ E0218
+}
+
+struct Held {
+    p: *const int,
+}
+
+impl Held {
+    #[unsafe]  //~ E0218
+    fn value(&self) -> int {
+        0
+    }
 }
 
 fn without_the_capability(p: *mut int) -> int {

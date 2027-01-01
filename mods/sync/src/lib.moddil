@@ -28,18 +28,26 @@ impl<T: Owned> Mutex<T> {
     pub fn lock(&self) -> Guard<T> with suspend {
         let p = self.state.get();
         let mine = (__task_id() + 1) * 4;
-        if atomic::compare_exchange(p, 0, mine + 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(p, 0, mine + 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {
             // Held: marked as waited for, and parked on until it is free.
             loop {
-                let v = atomic::load(p, Ordering::Relaxed);
+                let v = unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                    atomic::load(p, Ordering::Relaxed)
+                };
                 if v == 0 {
                     // Free: taken, still marked as waited for, as others may be parked.
-                    if atomic::compare_exchange(p, 0, mine + 2, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                    if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                        atomic::compare_exchange(p, 0, mine + 2, Ordering::Acquire, Ordering::Relaxed)
+                    }.is_ok() {
                         break;
                     }
                 } else if v % 4 == 1 {
                     // Marked as waited for, unless it has changed meanwhile: looked at again.
-                    if atomic::compare_exchange(p, v, v + 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+                    if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                        atomic::compare_exchange(p, v, v + 1, Ordering::Relaxed, Ordering::Relaxed)
+                    }.is_err() {
                         continue;
                     }
                 } else {
@@ -91,7 +99,9 @@ impl<T: Owned> DerefMut for Guard<T> {
 impl<T: Owned> Drop for Guard<T> {
     fn drop(self) {
         let p = self.mutex.state.get();
-        if atomic::swap(p, 0, Ordering::Release) % 4 == 2 {
+        if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::swap(p, 0, Ordering::Release)
+        } % 4 == 2 {
             __unpark(p, 1);
         }
     }
@@ -114,16 +124,23 @@ impl<T: Owned> RwLock<T> {
 
     /// The task that writes the value, as a task parking reads it: -1 for none.
     fn holder(&self) -> int {
-        atomic::load(self.writer.get(), Ordering::Relaxed) - 1
+        let writer = unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::load(self.writer.get(), Ordering::Relaxed)
+        };
+        writer - 1
     }
 
     /// The value to read, shared with other readers until the guard is dropped.
     pub fn read(&self) -> ReadGuard<T> with suspend {
         let p = self.state.get();
         loop {
-            let n = atomic::load(p, Ordering::Relaxed);
+            let n = unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                atomic::load(p, Ordering::Relaxed)
+            };
             if n >= 0 {
-                if atomic::compare_exchange(p, n, n + 1, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                    atomic::compare_exchange(p, n, n + 1, Ordering::Acquire, Ordering::Relaxed)
+                }.is_ok() {
                     break;
                 }
             } else {
@@ -137,12 +154,16 @@ impl<T: Owned> RwLock<T> {
     pub fn write(&self) -> WriteGuard<T> with suspend {
         let p = self.state.get();
         loop {
-            match atomic::compare_exchange(p, 0, -1, Ordering::Acquire, Ordering::Relaxed) {
+            match unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                atomic::compare_exchange(p, 0, -1, Ordering::Acquire, Ordering::Relaxed)
+            } {
                 Ok(_)  => break,
                 Err(n) => __park(p, n, if n < 0 { self.holder() } else { -1 }),
             }
         }
-        atomic::store(self.writer.get(), __task_id() + 1, Ordering::Relaxed);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.writer.get(), __task_id() + 1, Ordering::Relaxed)
+        };
         WriteGuard { lock: self }
     }
 
@@ -169,7 +190,9 @@ impl<T: Owned> Drop for ReadGuard<T> {
     fn drop(self) {
         let p = self.lock.state.get();
         // The last reader wakes the writers waiting for it.
-        if atomic::fetch_add(p, -1, Ordering::Release) == 1 {
+        if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::fetch_add(p, -1, Ordering::Release)
+        } == 1 {
             __unpark(p, EVERY);
         }
     }
@@ -200,8 +223,12 @@ impl<T: Owned> DerefMut for WriteGuard<T> {
 impl<T: Owned> Drop for WriteGuard<T> {
     fn drop(self) {
         let p = self.lock.state.get();
-        atomic::store(self.lock.writer.get(), 0, Ordering::Relaxed);
-        atomic::store(p, 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.lock.writer.get(), 0, Ordering::Relaxed)
+        };
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(p, 0, Ordering::Release)
+        };
         __unpark(p, EVERY);
     }
 }
@@ -221,7 +248,9 @@ impl Condvar {
     /// wake without one, so it checks what it waits for in a loop.
     pub fn wait<T: Owned>(&self, guard: Guard<T>) -> Guard<T> with suspend {
         let p = self.seq.get();
-        let seen = atomic::load(p, Ordering::Relaxed);
+        let seen = unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::load(p, Ordering::Relaxed)
+        };
         let mutex = guard.mutex;
         drop(guard);
         __park(p, seen, -1);
@@ -231,14 +260,18 @@ impl Condvar {
     /// Wakes one waiting task.
     pub fn notify_one(&self) {
         let p = self.seq.get();
-        atomic::fetch_add(p, 1, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::fetch_add(p, 1, Ordering::Release)
+        };
         __unpark(p, 1);
     }
 
     /// Wakes every waiting task.
     pub fn notify_all(&self) {
         let p = self.seq.get();
-        atomic::fetch_add(p, 1, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::fetch_add(p, 1, Ordering::Release)
+        };
         __unpark(p, EVERY);
     }
 }
@@ -257,12 +290,18 @@ impl Once {
     /// Runs `f` if no task has, or waits for the task running it.
     pub fn call_once<F: FnOnce()>(&self, f: F) with suspend {
         let p = self.state.get();
-        if atomic::compare_exchange(p, 0, 1, Ordering::Acquire, Ordering::Acquire).is_ok() {
+        if unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(p, 0, 1, Ordering::Acquire, Ordering::Acquire)
+        }.is_ok() {
             f();
-            atomic::store(p, 2, Ordering::Release);
+            unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                atomic::store(p, 2, Ordering::Release)
+            };
             __unpark(p, EVERY);
         } else {
-            while atomic::load(p, Ordering::Acquire) != 2 {
+            while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+                atomic::load(p, Ordering::Acquire)
+            } != 2 {
                 __park(p, 1, -1);
             }
         }
@@ -270,7 +309,9 @@ impl Once {
 
     /// Whether the code has run.
     pub fn is_completed(&self) -> bool {
-        atomic::load(self.state.get(), Ordering::Acquire) == 2
+        (unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::load(self.state.get(), Ordering::Acquire)
+        }) == 2
     }
 }
 
@@ -329,10 +370,14 @@ impl<T: Owned> AtomicRc<T> {
     }
 
     fn hold(&self) {
-        while atomic::compare_exchange(self.busy.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(self.busy.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {}
     }
 
     fn release(&self) {
-        atomic::store(self.busy.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.busy.get(), 0, Ordering::Release)
+        };
     }
 }

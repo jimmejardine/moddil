@@ -1541,7 +1541,7 @@ impl Checker<'_> {
         }
         // A C function named as a value was checked as a closure that calls it, which needs
         // `unsafe` (E0218); as a pointer it is its address, and nothing is called here.
-        if self.items.fns[func as usize].foreign {
+        if self.items.fns[func as usize].foreign || self.items.fns[func as usize].unsafe_call {
             let at = self.range(e);
             self.out
                 .diagnostics

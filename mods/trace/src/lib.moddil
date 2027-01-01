@@ -116,11 +116,15 @@ impl Collector {
 
     fn lock(&self) {
         // A step's work: a task that finds it held looks again at once.
-        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {}
     }
 
     fn unlock(&self) {
-        atomic::store(self.held.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.held.get(), 0, Ordering::Release)
+        };
     }
 }
 
@@ -206,17 +210,23 @@ impl ToLog {
 impl Tracer for ToLog {
     fn begin(&self, span: &Span) {
         let now = elapsed();
-        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {}
         unsafe("the lock is held, so no other task reaches the spans") {
             (*self.open.get()).push((span.id, now));
         }
-        atomic::store(self.held.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.held.get(), 0, Ordering::Release)
+        };
     }
 
     fn end(&self, span: &Span) {
         let now = elapsed();
         let mut began = now;
-        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {}
         unsafe("the lock is held, so no other task reaches the spans") {
             let open = &mut *self.open.get();
             let mut i = 0;
@@ -228,7 +238,9 @@ impl Tracer for ToLog {
                 i += 1;
             }
         }
-        atomic::store(self.held.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.held.get(), 0, Ordering::Release)
+        };
         let mut text = fmt"span {span.name} ({span.id}";
         if let Some(p) = span.parent {
             text.push_str(fmt", in {p}".as_str());

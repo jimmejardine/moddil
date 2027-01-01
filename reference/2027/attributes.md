@@ -77,6 +77,16 @@ derived code. Where it was called is the call itself, not what is written around
 of `&v[i]` or of a `fmt"… {v[i]} …"`, the `s[a..b]` of `&s[a..b]`, on the line and at the column
 it starts. The attribute takes no arguments.
 
+**attr.unsafe.1** `#[unsafe]` before a free function marks it as one that relies on what its
+caller gives it, which nothing checks: a raw pointer that points to a value, memory that holds
+none. A call of it is written only in an `unsafe("why") { … }` block (E0218), as a dereference
+and a call of a C function are, so the mod that calls it lists the `unsafe` capability
+(**mod.caps.1**). Its own body is checked as any other's: what it does with a raw pointer is in
+an `unsafe` block of its own. A method is not marked (E0218): it is reached through a trait or a
+bound, where nothing says a block is needed. `core`'s functions that read, write or free through
+a raw pointer are marked (**core.ptr.1**, **core.atomic.1**, **ffi.core.1**). The attribute takes
+no arguments.
+
 **attr.rest.1** `#[rest(p)]` before a function has its last parameter `p` take the call's named
 arguments that are no parameter's (**expr.call.rest.1**).
 

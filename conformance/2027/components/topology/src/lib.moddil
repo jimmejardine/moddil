@@ -89,8 +89,12 @@ impl Remote for Flaky {
             Some(d) => d.nanos() / 1000000,
             None    => -1,
         };
-        atomic::store(self.deadline.get(), ms, Ordering::SeqCst);
-        let left = atomic::fetch_add(self.refusals.get(), -1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::store(self.deadline.get(), ms, Ordering::SeqCst)
+        };
+        let left = unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.refusals.get(), -1, Ordering::SeqCst)
+        };
         if left > 0 {
             fail(RemoteError::Unavailable("refused".to_string()));
         }
@@ -141,7 +145,9 @@ fn deadline_of(policy: &str, own: int) -> int with suspend {
             _ => -2,
         };
     }
-    atomic::load(flaky.deadline.get(), Ordering::SeqCst)
+    unsafe("the pointer is to a value that is alive here") {
+        atomic::load(flaky.deadline.get(), Ordering::SeqCst)
+    }
 }
 
 test "a client that sets no deadline takes the topology's" {

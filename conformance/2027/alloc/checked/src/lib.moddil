@@ -15,15 +15,21 @@ struct Limited {
 
 impl Alloc for Limited {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        if size > atomic::load(self.left.get(), Ordering::SeqCst) {
+        if size > unsafe("the pointer is to a value that is alive here") {
+            atomic::load(self.left.get(), Ordering::SeqCst)
+        } {
             fail(OutOfMemory);
         }
-        atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst)
+        };
         System.alloc(size, align)?
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {
-        atomic::fetch_add(self.left.get(), size, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.left.get(), size, Ordering::SeqCst)
+        };
         System.free(p, size, align)
     }
 }

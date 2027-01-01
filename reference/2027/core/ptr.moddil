@@ -41,21 +41,25 @@ pub fn cast_mut_to<T, U>(p: *mut T) -> *mut U;
 
 // Drops the value at `p` where it is, as if it went out of scope: a `dyn` value by its vtable's
 // drop. The value must not be used, or dropped, again.
+#[unsafe]
 #[intrinsic]
 pub fn drop_in_place<T>(p: *mut T);
 
 // The value at `p`, moved out: the memory is left as if moved from, and must not be read or
 // dropped as the value again. `T` is a sized type (`generic.dyn.1`).
+#[unsafe]
 #[intrinsic]
 pub fn read<T>(p: *const T) -> T;
 
 // Moves `v` to where `p` points, without dropping what was there: the memory must hold no value
 // (never one, or one moved out or dropped already), and be a `T`'s.
+#[unsafe]
 #[intrinsic]
 pub fn write<T>(p: *mut T, v: T);
 
 // Puts `v` where `p` points, as a write that compiled code keeps even if nothing reads the value
 // after it (`core.ptr.3`): how a secret is wiped (`secret.zero.1`). `p` must point to a value.
+#[unsafe]
 pub fn write_volatile<T: Copy>(p: *mut T, v: T) {
     unsafe("the caller's pointer points to a value") {
         *p = v;

@@ -374,12 +374,12 @@ fn a_task_tree_gives_its_value_in_parallel() {
 fn spinning_tasks_give_way_in_parallel() {
     let cores = std::thread::available_parallelism().map_or(4, usize::from);
     let spinners: String = (0..cores * 2)
-        .map(|_| "        s.spawn(|| while atomic::load(stop.get(), Ordering::Acquire) == 0 {});\n")
+        .map(|_| "        s.spawn(|| while unsafe(\"the cell is alive here\") { atomic::load(stop.get(), Ordering::Acquire) } == 0 {});\n")
         .collect();
     let text = format!(
         "use core::atomic::{{self, Ordering}};\nuse core::cell::UnsafeCell;\n\n\
          test \"spinners give way\" {{\n    let stop = UnsafeCell::new(0);\n    scope(|s| {{\n\
-         {spinners}        s.spawn(|| atomic::store(stop.get(), 1, Ordering::Release));\n    \
+         {spinners}        s.spawn(|| unsafe(\"the cell is alive here\") {{ atomic::store(stop.get(), 1, Ordering::Release) }});\n    \
          }});\n    1  // => 1\n}}\n"
     );
     let mut p = project(&text);
@@ -419,10 +419,10 @@ fn recursing_tasks_give_way_in_parallel() {
     let text = format!(
         "use core::atomic::{{self, Ordering}};\nuse core::cell::UnsafeCell;\n\n\
          fn spin(stop: &UnsafeCell<int>, n: int) -> int {{\n    \
-         if n == 0 || atomic::load(stop.get(), Ordering::Acquire) != 0 {{\n        return 0;\n    }}\n    \
+         if n == 0 || unsafe(\"the cell is alive here\") {{ atomic::load(stop.get(), Ordering::Acquire) }} != 0 {{\n        return 0;\n    }}\n    \
          spin(stop, n - 1) + spin(stop, n - 1)\n}}\n\n\
          test \"recursions give way\" {{\n    let stop = UnsafeCell::new(0);\n    scope(|s| {{\n\
-         {spinners}        s.spawn(|| atomic::store(stop.get(), 1, Ordering::Release));\n    \
+         {spinners}        s.spawn(|| unsafe(\"the cell is alive here\") {{ atomic::store(stop.get(), 1, Ordering::Release) }});\n    \
          }});\n    1  // => 1\n}}\n"
     );
     let mut p = project(&text);

@@ -492,6 +492,8 @@ pub struct FnSig {
     pub effects: Vec<EffectSig>,
     /// Whether it is `#[track_caller]`: a trap in it is reported where its caller called it.
     pub track_caller: bool,
+    /// Whether it is `#[unsafe]`: called only in an `unsafe` block (`attr.unsafe.1`).
+    pub unsafe_call: bool,
     /// Whether it is `#[no_alloc]`: it asks no allocator for storage, nor does what it calls
     /// (`alloc.none.1`).
     pub no_alloc: bool,
@@ -656,6 +658,7 @@ impl FnSig {
             fails_range: None,
             effects: Vec::new(),
             track_caller: false,
+            unsafe_call: false,
             no_alloc: false,
             bounded: false,
             tag: false,

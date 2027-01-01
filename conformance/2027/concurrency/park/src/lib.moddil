@@ -16,7 +16,9 @@ test "a task parks while the word holds what it expects, until it is unparked" {
             tx.send(2) ?! "the receiver outlives the scope";
         });
         s.spawn(|| {
-            atomic::store(word.get(), 1, Ordering::Release);
+            unsafe("the pointer is to a value that is alive here") {
+                atomic::store(word.get(), 1, Ordering::Release)
+            };
             __unpark(word.get(), 1)  // => 1 (in parallel, also 0)
             ;
             tx.send(3) ?! "the receiver outlives the scope";

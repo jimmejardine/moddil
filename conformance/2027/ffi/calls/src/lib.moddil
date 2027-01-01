@@ -93,7 +93,9 @@ test "C strings, both ways" {
     name.len()  // => 5
     ;
     let at = core::ffi::ptr_of(name.as_slice());
-    core::ffi::c_len(at)  // => 4
+    unsafe("the pointer is to a value that is alive here") {
+        core::ffi::c_len(at)
+    }  // => 4
     ;
     unsafe("getenv and strerror give NUL-terminated strings, and PATH is set") {
         let path = getenv(at);

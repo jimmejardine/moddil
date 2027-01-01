@@ -149,11 +149,15 @@ impl Registry {
 
     fn lock(&self) {
         // A step's work: a task that finds it held looks again at once.
-        while atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::compare_exchange(self.held.get(), 0, 1, Ordering::Acquire, Ordering::Relaxed)
+        }.is_err() {}
     }
 
     fn unlock(&self) {
-        atomic::store(self.held.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.held.get(), 0, Ordering::Release)
+        };
     }
 }
 

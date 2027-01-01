@@ -5,7 +5,9 @@ struct Counting { n: UnsafeCell<int> }
 
 impl Alloc for Counting {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        atomic::fetch_add(self.n.get(), 1, Ordering::SeqCst);
+        unsafe("the count is this allocator's, alive while it is borrowed") {
+            atomic::fetch_add(self.n.get(), 1, Ordering::SeqCst);
+        }
         System.alloc(size, align)?
     }
     fn free(&self, p: *mut u8, size: int, align: int) {

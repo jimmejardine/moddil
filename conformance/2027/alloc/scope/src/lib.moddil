@@ -16,18 +16,26 @@ impl Counting {
 
     /// What it has given, and what it has taken back.
     fn counts(&self) -> (int, int) {
-        (atomic::load(self.allocs.get(), Ordering::SeqCst), atomic::load(self.frees.get(), Ordering::SeqCst))
+        (unsafe("the pointer is to a value that is alive here") {
+            atomic::load(self.allocs.get(), Ordering::SeqCst)
+        }, unsafe("the pointer is to a value that is alive here") {
+            atomic::load(self.frees.get(), Ordering::SeqCst)
+        })
     }
 }
 
 impl Alloc for Counting {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst)
+        };
         System.alloc(size, align)?
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {
-        atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst)
+        };
         System.free(p, size, align)
     }
 }
@@ -182,7 +190,9 @@ struct Roomy {
 
 impl Alloc for Roomy {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst)
+        };
         System.alloc(if size > 1024 { size } else { 1024 }, align)?
     }
 
@@ -207,7 +217,9 @@ test "a buffer grows where it is when its allocator can" {
     n  // => 50
     ;
     // One allocation, resized in place each time the vector grew.
-    atomic::load(r.allocs.get(), Ordering::SeqCst)  // => 1
+    unsafe("the pointer is to a value that is alive here") {
+        atomic::load(r.allocs.get(), Ordering::SeqCst)
+    }  // => 1
 }
 
 /// An allocator that keeps the largest size it was asked for, taking its memory from the default.
@@ -217,8 +229,12 @@ struct Largest {
 
 impl Alloc for Largest {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        if size > atomic::load(self.size.get(), Ordering::SeqCst) {
-            atomic::store(self.size.get(), size, Ordering::SeqCst);
+        if size > unsafe("the pointer is to a value that is alive here") {
+            atomic::load(self.size.get(), Ordering::SeqCst)
+        } {
+            unsafe("the pointer is to a value that is alive here") {
+                atomic::store(self.size.get(), size, Ordering::SeqCst)
+            };
         }
         System.alloc(size, align)?
     }
@@ -242,7 +258,9 @@ test "an element takes what its layout does, its fields reordered" {
     }  // => 10
     ;
     // Ten of 16 bytes (`b`, then `a` and `c`), and at most a header: not ten of 24, in order.
-    atomic::load(l.size.get(), Ordering::SeqCst) < 200  // => true
+    (unsafe("the pointer is to a value that is alive here") {
+        atomic::load(l.size.get(), Ordering::SeqCst)
+    }) < 200  // => true
 }
 
 /// A handler that keeps a sum, a number: nothing it is given or allocates outlives a call.
@@ -258,7 +276,9 @@ impl KeepsNothing for Sum {}
 
 impl Tally for Sum {
     fn add(&self, n: int) {
-        atomic::fetch_add(self.total.get(), n, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.total.get(), n, Ordering::SeqCst)
+        };
     }
 }
 
@@ -275,7 +295,9 @@ test "a handler that keeps nothing serves a block with its own allocator" {
             tally_len(&v);
         }
     }
-    atomic::load(s.total.get(), Ordering::SeqCst)  // => 3
+    unsafe("the pointer is to a value that is alive here") {
+        atomic::load(s.total.get(), Ordering::SeqCst)
+    }  // => 3
 }
 
 /// An allocator that remembers the size of the last allocation it was asked for.
@@ -285,7 +307,9 @@ struct Sizing {
 
 impl Alloc for Sizing {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        atomic::store(self.last.get(), size, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::store(self.last.get(), size, Ordering::SeqCst)
+        };
         System.alloc(size, align)?
     }
 
@@ -304,9 +328,13 @@ test "an allocator is asked for what the elements take" {
     let s = Sizing { last: UnsafeCell::new(0) };
     let bytes = with Alloc = &s {
         let a: Vec<u8> = Vec::with_capacity(10);
-        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let small = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         let b: Vec<u8> = Vec::with_capacity(20);
-        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        let large = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         a.capacity() + b.capacity() + large - small
     };
     // Ten more bytes, whatever each runner adds to every allocation.
@@ -314,9 +342,13 @@ test "an allocator is asked for what the elements take" {
     ;
     let tagged = with Alloc = &s {
         let a: Vec<Tagged> = Vec::with_capacity(1);
-        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let small = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         let b: Vec<Tagged> = Vec::with_capacity(3);
-        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        let large = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         a.capacity() + b.capacity() + large - small
     };
     tagged  // => 36
@@ -324,9 +356,13 @@ test "an allocator is asked for what the elements take" {
     // An `Option<bool>` is one byte: `None` is a value a `bool` never has.
     let maybe = with Alloc = &s {
         let a: Vec<Option<bool>> = Vec::with_capacity(10);
-        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let small = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         let b: Vec<Option<bool>> = Vec::with_capacity(20);
-        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        let large = unsafe("the pointer is to a value that is alive here") {
+            atomic::load(s.last.get(), Ordering::SeqCst)
+        };
         large - small
     };
     maybe  // => 10
@@ -346,7 +382,9 @@ impl Alloc for Claiming {
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {
-        atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst)
+        };
         release_memory(p);
         System.free(p, size, align);
     }
@@ -368,5 +406,7 @@ test "what an allocator that claims its blocks gives is freed back to it" {
     n  // => 19
     ;
     // Every buffer it gave came back to it, when it was dropped or grown.
-    atomic::load(c.frees.get(), Ordering::SeqCst) > 0  // => true
+    (unsafe("the pointer is to a value that is alive here") {
+        atomic::load(c.frees.get(), Ordering::SeqCst)
+    }) > 0  // => true
 }

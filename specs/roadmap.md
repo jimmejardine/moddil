@@ -649,20 +649,6 @@ what it found of a type with no inference variable in it (`Solver::known`, `asso
 life of one solver: an answer that hung on more than the type and the bounds in scope would
 be remembered wrongly, and only the tests say none does.
 
-**P149. `core::ptr` and `core::atomic` are called with no `unsafe`** (`reference/2027/core`
-`ptr.moddil`, `atomic.moddil`, `crates/sema` `check`; M once decided;
-[`unsafe.md`](../reference/2027/unsafe.md), [`modules.md`](../reference/2027/modules.md)
-`mod.vis.3`). The prelude's fields, and the functions its `unsafe` blocks rely on, are its
-own (`mod.vis.3`): no program forges a `Scope` or calls `split_at_mut_unchecked`. What is
-left is `core`'s functions that take a raw pointer and read or write through it
-(`core::ptr::read`, `write`, `drop_in_place`, `write_volatile`, `core::atomic::load`,
-`store`, …): a call of one needs no `unsafe` block and no capability, so a pointer a safe
-function gives (`UnsafeCell::get`, returned from the function that made the cell) is read
-after its value is gone, in a program with no `unsafe` in it. They cannot be the prelude's
-own, as `mods/sync`, `alloc`, `trace`, `aws-lc` and `rand` call them. To decide: a call of
-a function that takes a raw pointer is `unsafe` (the mods' calls are in `unsafe` blocks
-already, or get one), or those functions are marked so one by one.
-
 **P150. A body of a thousand locals takes the square of their number to compile**
 (`crates/mir`, `crates/native`; M). One function of 1000 `let`s of a `Vec` each is checked in
 2 s and of 1000 `let`s of an `int` each, with a borrow of each pushed to one `Vec`, in 2.3 s

@@ -667,6 +667,18 @@ impl Checker<'_> {
                  what it does",
             );
         }
+        // And one marked `#[unsafe]` (`attr.unsafe.1`): it relies on what its caller gives it.
+        if self.items.fns[func as usize].unsafe_call && !self.body.in_unsafe.contains(&e) {
+            let name = &self.items.fns[func as usize].name;
+            self.report(
+                Code::E0218,
+                range,
+                format!(
+                    "`{name}` is called only in an `unsafe(\"why\") {{ … }}` block: nothing checks \
+                     that what it is given is what it needs"
+                ),
+            );
+        }
         let (params, ret) = self.instantiate_sig(func, target.args(), range);
         self.needs_of_call(e, func, target.args(), range);
         let targs = target.args().to_vec();

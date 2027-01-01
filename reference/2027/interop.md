@@ -91,7 +91,8 @@ with the `ffi` capability (E0232), makes borrows of what C gives and hands boxes
 (that memory freed, its value already dropped or moved out: for a struct whose last field is a
 `dyn`, by the vtable's size, **rc.dyn.1**). Nothing checks that a pointer and a length describe
 live memory. Native code and the MIR interpreter run them all, the interpreter as
-**ffi.native.2** says.
+**ffi.native.2** says. Those that read or free through a raw pointer (`slice`, `slice_mut`, `text`, `from_raw`,
+`free_raw`, `c_len`, `c_text`) are called only in an `unsafe` block (**attr.unsafe.1**, E0218).
 
 **ffi.core.2** `core::ffi` also has C's strings: `c_len(p)` (the bytes of the NUL-terminated
 string at `p` before its NUL), `c_text(p)` (that string as text, which traps if it is not UTF-8)
@@ -184,6 +185,6 @@ memory borrow a copy of it, `ptr_of` of a Moddil slice gives the address of its 
 
 | Code | Meaning |
 |---|---|
-| E0218 | A raw pointer dereferenced, or a C function called, outside an `unsafe` block |
+| E0218 | A raw pointer dereferenced, or a C function or one marked `#[unsafe]` called, outside an `unsafe` block; `#[unsafe]` on a method |
 | E0219 | A C function declared, or `core::ffi` named, in a mod without the `unsafe` capability |
 | E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `#[export]` that is not a free function with named parameters |

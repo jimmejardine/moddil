@@ -1,6 +1,7 @@
 [mod]
 name = "topology_roles"
 edition = "2027"
+capabilities = ["unsafe"]
 
 [dependencies]
 remote = { path = "../../../../mods/remote" }

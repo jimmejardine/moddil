@@ -18,7 +18,9 @@ impl Limited {
     }
 
     fn left(&self) -> int {
-        atomic::load(self.left.get(), Ordering::SeqCst)
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::load(self.left.get(), Ordering::SeqCst)
+        }
     }
 }
 
@@ -27,12 +29,16 @@ impl Alloc for Limited {
         if size > self.left() {
             fail(OutOfMemory);
         }
-        atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst)
+        };
         System.alloc(size, align)?
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {
-        atomic::fetch_add(self.left.get(), size, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.left.get(), size, Ordering::SeqCst)
+        };
         System.free(p, size, align)
     }
 }
@@ -44,7 +50,9 @@ struct Noted {
 
 impl Drop for Noted {
     fn drop(self) {
-        atomic::fetch_add(self.drops, 1, Ordering::SeqCst);
+        unsafe("the pointer is to a value that is alive here") {
+            atomic::fetch_add(self.drops, 1, Ordering::SeqCst)
+        };
     }
 }
 
@@ -183,15 +191,21 @@ test "a value that finds no room is dropped" {
     with Alloc = &a {
         let r = try { Box::try_new((Noted { drops: drops.get() }, [0; 100]))? };
         assert(r.is_err());
-        assert(atomic::load(drops.get(), Ordering::SeqCst) == 1);
+        assert(unsafe("the pointer is to a value that is alive here") {
+            atomic::load(drops.get(), Ordering::SeqCst)
+        } == 1);
         let mut v: Vec<Noted> = Vec::try_with_capacity(1)?;
         v.try_push(Noted { drops: drops.get() })?;
         let r = try { v.try_push(Noted { drops: drops.get() })? };
         assert(r == Err(OutOfMemory));
-        assert(atomic::load(drops.get(), Ordering::SeqCst) == 2);
+        assert(unsafe("the pointer is to a value that is alive here") {
+            atomic::load(drops.get(), Ordering::SeqCst)
+        } == 2);
         assert(v.len() == 1);
     }
-    assert(atomic::load(drops.get(), Ordering::SeqCst) == 3);
+    assert(unsafe("the pointer is to a value that is alive here") {
+        atomic::load(drops.get(), Ordering::SeqCst)
+    } == 3);
 }
 
 test "a box made where there is room" {
@@ -232,7 +246,9 @@ test "a shared value made where there is room" {
         let big = try { (Noted { drops: drops.get() }, [0; 100]).try_to_rc()? };
         assert(big.is_err());
         // The value that found no room is dropped.
-        assert(atomic::load(drops.get(), Ordering::SeqCst) == 1);
+        assert(unsafe("the pointer is to a value that is alive here") {
+            atomic::load(drops.get(), Ordering::SeqCst)
+        } == 1);
     }
     assert(a.left() == 64);
 }

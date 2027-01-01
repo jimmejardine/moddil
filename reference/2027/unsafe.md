@@ -36,7 +36,10 @@ which gives the `*mut T` with the address of the `*const T` `p`; `drop_in_place(
 the value at `p` where it is (a `dyn` one as its own type), after which it is not used or dropped
 again; `read(p)`, which moves the value at `p` out, for a type with a size of its own
 (**generic.dyn.1**); and `write(p, v)`, which moves `v` to where `p` points without dropping
-what was there, for memory that holds no value.
+what was there, for memory that holds no value. The last three are called only in an `unsafe`
+block (**attr.unsafe.1**, E0218): a pointer a safe function gives (`UnsafeCell::get`) may
+outlive its value, and nothing checks that it has not. The functions that make or compare
+pointers and read nothing through them are called anywhere.
 
 **core.ptr.2** It also holds `null()` and `null_mut()` (pointers to nothing, C's `NULL`),
 `is_null(p)`, `add(p, n)` and `add_mut(p, n)` (the pointer `n` values of its type on, as C's
@@ -46,7 +49,7 @@ interpreter run them (added in M3 slice M3c).
 
 **core.ptr.3** `write_volatile(p, v)` puts `v` where `p` points, for a `Copy` value, as a write
 compiled code keeps even if nothing reads the value after it: how a secret is wiped
-(**secret.zero.1**).
+(**secret.zero.1**). It is called only in an `unsafe` block, as `write` is.
 
 **core.cell.1** The `core` mod's `cell` module ([source](core/cell.moddil)) holds `UnsafeCell<T>`,
 the one way to change a value behind a shared borrow: `UnsafeCell::new(v)`, `c.get()`, a `*mut T`
@@ -67,11 +70,12 @@ the old value if it was the one expected and was replaced, `Err` with it if not)
 (overflow traps). On a value of a number type other than a float, `bool`, `char` or a pointer, each is atomic
 and sequentially consistent, as strong as any `Ordering` asks; on other values it is as written in
 the source, over plain reads and writes. Code that runs on one thread (WASM, the interpreter) needs
-nothing more, as one task runs at a time there.
+nothing more, as one task runs at a time there. Each is called only in an `unsafe` block
+(**attr.unsafe.1**, E0218), as it reads or writes through the pointer it is given.
 
 ## Diagnostics
 
 | Code | Meaning |
 |---|---|
-| E0218 | A raw pointer dereferenced outside an `unsafe` block |
+| E0218 | A raw pointer dereferenced, or a C function or one marked `#[unsafe]` called, outside an `unsafe` block; `#[unsafe]` on a method |
 | E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given |

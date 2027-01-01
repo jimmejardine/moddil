@@ -53,12 +53,16 @@ impl Arena {
 
     /// The bytes handed out since it was made or last reset.
     pub fn used(&self) -> int {
-        atomic::load(self.used.get(), Ordering::SeqCst)
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::load(self.used.get(), Ordering::SeqCst)
+        }
     }
 
     /// The allocations made since it was made or last reset.
     pub fn allocs(&self) -> int {
-        atomic::load(self.count.get(), Ordering::SeqCst)
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::load(self.count.get(), Ordering::SeqCst)
+        }
     }
 
     /// The blocks it holds.
@@ -97,9 +101,13 @@ impl Arena {
 
     /// Runs `f` holding the arena's lock.
     fn locked<R>(&self, f: impl FnOnce() -> R) -> R {
-        while atomic::swap(self.lock.get(), 1, Ordering::Acquire) == 1 {}
+        while unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::swap(self.lock.get(), 1, Ordering::Acquire)
+        } == 1 {}
         let r = f();
-        atomic::store(self.lock.get(), 0, Ordering::Release);
+        unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::store(self.lock.get(), 0, Ordering::Release)
+        };
         r
     }
 

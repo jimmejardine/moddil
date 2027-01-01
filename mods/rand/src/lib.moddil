@@ -59,7 +59,9 @@ pub struct Seeded {
 impl Seeded {
     /// The next draw: 63 bits of the stream.
     fn next(&self) -> int {
-        let i = atomic::fetch_add(self.drawn.get(), 1, Ordering::Relaxed);
+        let i = unsafe("the pointer is to a cell of this value, which is alive while it is borrowed") {
+            atomic::fetch_add(self.drawn.get(), 1, Ordering::Relaxed)
+        };
         let nonce: [u32; 3] = [0, 0, 0];
         let block = chacha20_block(&self.key, (i / 8).truncate::<u32>(), &nonce);
         let w = (i % 8) * 2;
