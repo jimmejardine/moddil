@@ -1,0 +1,18 @@
+// covers: generic.grow.1
+//
+// The growing type is one with a destructor: the function is named, not the destructor that is
+// reached with it first.
+
+fn f<T>(t: Vec<T>, n: int) -> int {  //~ E0211
+    if n > 0 {
+        let v: Vec<Vec<T>> = [];
+        f(v, n - 1)
+    } else {
+        0
+    }
+}
+
+fn main() {
+    let v: Vec<int> = [];
+    f(v, 3);
+}

@@ -900,8 +900,8 @@ fn check_growth(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let sig = &items.fns[f as usize];
     let message = format!(
         "`{}` is reached with type arguments that grow without end: each instance of it \
-         calls one with a larger type (`f::<T>` calling `f::<Option<T>>`), and a program \
-         holds every instance it can reach",
+         reaches one with other, larger type arguments (`f::<T>` calling `f::<Option<T>>`), \
+         and a program holds every instance it can reach",
         sig.name
     );
     let d = Diagnostic::error(Code::E0211, sig.name_range, message);

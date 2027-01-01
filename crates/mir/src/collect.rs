@@ -676,8 +676,33 @@ fn nests(ty: &Ty, depth: u32) -> bool {
     deep
 }
 
+/// The most types the type arguments of an instance hold, written out, before the instances
+/// are taken to have no end: what a value's type may hold (`type.size.2`). Type arguments
+/// that double at each call (`f::<T>` calling `f::<(T, T)>`, or a closure that captures the
+/// one it was given) get there long before they nest [`DEPTH`] deep.
+const TYPES: usize = 16_384;
+
+/// The most instances of one function that reach each other in a row, each the first to
+/// reach the next, before its instances are taken to have no end: `f::<N>` calling
+/// `f::<{ N + 1 }>` makes none larger than the last.
+const CHAIN: usize = 4096;
+
+/// Whether `targs`, written out, hold more than [`TYPES`] types.
+fn heavy(targs: &[Ty]) -> bool {
+    let n = std::cell::Cell::new(0usize);
+    targs.iter().any(|t| {
+        t.any(&|_| {
+            n.set(n.get() + 1);
+            n.get() > TYPES
+        })
+    })
+}
+
 /// The first instance `mono`'s program reaches from `roots` whose type arguments nest deeper
-/// than any written type does: the program's instances have no end (`generic.grow.1`).
+/// or hold more than any written type does, or that a row of more than [`CHAIN`] instances
+/// of its own function led to: the program's instances have no end (`generic.grow.1`). It is the function of the
+/// program's own that reached it, where the instance itself is the prelude's (the destructor
+/// of a `Vec<Vec<…>>` is reached before the function that makes it is).
 pub fn grows(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Instance> {
     collect_until(mono, roots, cap, None, false, None)
         .err()
@@ -708,6 +733,8 @@ fn collect_until<'a, 'db>(
         shims: HashSet::new(),
         vtables: HashSet::new(),
         graph: graph.then(Graph::default),
+        at: None,
+        parents: HashMap::new(),
     };
     for r in roots {
         c.instance(r);
@@ -725,6 +752,7 @@ fn collect_until<'a, 'db>(
             g.at = (TextRange::default(), String::new());
         }
         next += 1;
+        c.at = Some(next - 1);
         match code {
             Code::Item(instance) => {
                 // Walked where it was checked, with all it reaches.
@@ -734,8 +762,10 @@ fn collect_until<'a, 'db>(
                 if walked >= cap {
                     return Err(None);
                 }
-                if instance.targs.iter().any(|t| nests(t, DEPTH)) {
-                    return Err(Some(instance));
+                let many = !instance.targs.is_empty() && c.chain(next - 1, instance.item) > CHAIN;
+                if many || heavy(&instance.targs) || instance.targs.iter().any(|t| nests(t, DEPTH))
+                {
+                    return Err(Some(c.blamed(next - 1, instance)));
                 }
                 walked += 1;
                 if lowering.is_some() {
@@ -810,6 +840,10 @@ struct Collector<'a, 'db> {
     vtables: HashSet<(Ty, u32, Vec<Ty>)>,
     /// The calls walked, if they are kept ([`call_graph`]).
     graph: Option<Graph>,
+    /// The instance being walked, by its index.
+    at: Option<usize>,
+    /// Of each instance reached while another was walked: that other.
+    parents: HashMap<usize, usize>,
 }
 
 impl Collector<'_, '_> {
@@ -843,9 +877,52 @@ impl Collector<'_, '_> {
     /// `code`, which the code walked holds and does not call there (a vtable's method, a
     /// function's address, a closure made): its index.
     fn held(&mut self, code: &Code) -> usize {
-        let i = self.out.instances.reach(self.mono.items(), code).0;
+        let (i, new) = self.out.instances.reach(self.mono.items(), code);
+        if new && let Some(at) = self.at {
+            self.parents.insert(i, at);
+        }
         marked(&mut self.out.own, i);
         i
+    }
+
+    /// How many instances of `item` are on the way the instance at index `i` was reached,
+    /// itself among them.
+    fn chain(&self, mut i: usize, item: Item) -> usize {
+        let mut n = 1;
+        while let Some(&up) = self.parents.get(&i) {
+            i = up;
+            if matches!(self.out.instances.code(i), Code::Item(inst) if inst.item == item) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// The instance to name for `instance`, at index `i`, whose type arguments show the
+    /// program's instances have no end: itself, or, if it is the prelude's or `core`'s, the
+    /// nearest function of the program's own on the way it was reached.
+    fn blamed(&self, mut i: usize, instance: Instance) -> Instance {
+        let items = self.mono.items();
+        let own = |inst: &Instance| match inst.item {
+            Item::Fn(f) => !items.built_in(items.fns[f as usize].module),
+            Item::Closure(f, false, _) => !items.built_in(items.fns[f as usize].module),
+            _ => false,
+        };
+        if own(&instance) {
+            return instance;
+        }
+        for _ in 0..self.out.instances.len() {
+            let Some(&up) = self.parents.get(&i) else {
+                break;
+            };
+            i = up;
+            if let Code::Item(inst) = self.out.instances.code(i)
+                && own(inst)
+            {
+                return inst.clone();
+            }
+        }
+        instance
     }
 
     /// `code`, which a vtable's slot for trait method `method` holds: as itself where the

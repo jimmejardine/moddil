@@ -1,0 +1,12 @@
+// covers: generic.grow.1
+//
+// Type arguments that double at each call hold more types than a type may long before they
+// nest deep.
+
+fn f<T>(n: int) -> int {  //~ E0211
+    if n > 0 { f::<(T, T)>(n - 1) } else { 0 }
+}
+
+fn main() {
+    f::<int>(40);
+}

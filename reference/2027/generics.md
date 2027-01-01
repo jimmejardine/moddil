@@ -58,7 +58,12 @@ program reaches, so the choices it reaches are finitely many: a function that
 calls itself with type arguments that grow at each call
 (`fn f<T>(t: T, n: int) { if n > 0 { f(Some(t), n - 1) } }`, which reaches `f::<Option<int>>`,
 `f::<Option<Option<int>>>` and so on) is an error at the function, where the program reaches
-it (E0211). A `Box<dyn Trait>` or an enum takes the place of the type that grows.
+it (E0211). A `Box<dyn Trait>` or an enum takes the place of the type that grows. The type
+arguments are taken to grow once they nest more than 64 deep or, written out, hold more than
+16,384 types (`f::<T>` calling `f::<(T, T)>`, or a function that gives itself a closure that
+captured the one it was given, doubles them at each call); and at most 4,096 instances of one
+function reach each other in a row, which one that counts a const argument up passes
+(`f::<N>` calling `f::<{ N + 1 }>`).
 
 **generic.borrow.1** A type argument may be a borrow, or hold one: `Some(&x)` is an
 `Option<&int>`. A type with such an argument is a view ([Views](views.md)), second-class as a

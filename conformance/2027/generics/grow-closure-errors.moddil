@@ -1,0 +1,12 @@
+// covers: generic.grow.1
+//
+// A function that gives itself a closure that captured the one it was given has instances
+// without end: each closure type holds the last.
+
+fn f<F: Fn() -> int>(g: F, n: int) -> int {  //~ E0211
+    if n > 0 { f(|| g() + 1, n - 1) } else { g() }
+}
+
+fn main() {
+    f(|| 0, 3);
+}

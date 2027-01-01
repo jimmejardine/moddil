@@ -1,0 +1,12 @@
+// covers: generic.grow.1
+//
+// A const argument that counts up makes a new instance at each call, none larger than the
+// last: at most 4,096 instances of a function reach each other in a row.
+
+fn f<const N: int>(n: int) -> int {  //~ E0211
+    if n > 0 { f::<{ N + 1 }>(n - 1) } else { N }
+}
+
+fn main() {
+    f::<0>(3);
+}

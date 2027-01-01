@@ -1,0 +1,11 @@
+// covers: generic.grow.1
+//
+// An iterator wrapped again at each call is a type that grows.
+
+fn f<I: Iterator<Item = int>>(it: I, n: int) -> int {  //~ E0211
+    if n > 0 { f(it.map(|x| x + 1), n - 1) } else { it.count() }
+}
+
+fn main() {
+    f(0..3, 3);
+}
