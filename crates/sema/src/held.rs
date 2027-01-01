@@ -191,7 +191,11 @@ impl Walk<'_> {
                 }
             }
             Ty::Adt(a, _, args) => {
-                let n = self.tree.adts.get(*a as usize).map_or(0, |d| d.variants.len());
+                let n = self
+                    .tree
+                    .adts
+                    .get(*a as usize)
+                    .map_or(0, |d| d.variants.len());
                 for v in 0..n as u32 {
                     for t in self.tree.field_types(ty, v) {
                         self.walk(&t, via, true);
@@ -474,9 +478,7 @@ impl ItemTree {
     pub fn has_interior(&self, ty: &Ty) -> bool {
         self.owns_where(ty, &|t| match t {
             Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) => true,
-            Ty::Adt(a, ..) => {
-                self.is_cell(t) || self.lang(Lang::Scope) == Some(*a)
-            }
+            Ty::Adt(a, ..) => self.is_cell(t) || self.lang(Lang::Scope) == Some(*a),
             _ => false,
         })
     }

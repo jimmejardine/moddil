@@ -91,7 +91,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let neg = self.b.ins().icmp(IntCC::SignedLessThan, n, zero);
                 let n = self.b.ins().select(neg, zero, n);
                 // No more than its bytes can be counted: the allocator has no such room.
-                let most = self.b.ins().iconst(types::I64, i64::MAX / i64::from(stride).max(1));
+                let most = self
+                    .b
+                    .ins()
+                    .iconst(types::I64, i64::MAX / i64::from(stride).max(1));
                 let n = self.b.ins().smin(n, most);
                 (n, zero, None)
             } else {
@@ -195,7 +198,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let small = self.b.ins().icmp(IntCC::SignedLessThan, c, n);
                 let c = self.b.ins().select(small, n, c);
                 // No more than its bytes can be counted: the allocator has no such room.
-                let most = self.b.ins().iconst(types::I64, i64::MAX / i64::from(stride).max(1));
+                let most = self
+                    .b
+                    .ins()
+                    .iconst(types::I64, i64::MAX / i64::from(stride).max(1));
                 let c = self.b.ins().smin(c, most);
                 let s = stride_v(self);
                 let old = self.b.ins().imul(cap, s);
@@ -214,7 +220,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let small = self.b.ins().icmp(IntCC::SignedLessThan, c, n);
                 let c = self.b.ins().select(small, n, c);
                 // No more than its bytes can be counted: the allocator has no such room.
-                let most = self.b.ins().iconst(types::I64, i64::MAX / i64::from(stride).max(1));
+                let most = self
+                    .b
+                    .ins()
+                    .iconst(types::I64, i64::MAX / i64::from(stride).max(1));
                 let c = self.b.ins().smin(c, most);
                 let s = stride_v(self);
                 let old = self.b.ins().imul(cap, s);

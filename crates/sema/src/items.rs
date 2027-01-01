@@ -1995,9 +1995,7 @@ impl ItemTree {
                 if (sig.params.iter()).any(|p| !matches!(p.ty, Ty::Ref(..)) && inside(&p.ty)) {
                     return found(Unasked::Inside);
                 }
-                if !lent.is_empty()
-                    && self.holds_where(&sig.ret, &view)
-                {
+                if !lent.is_empty() && self.holds_where(&sig.ret, &view) {
                     return found(Unasked::View);
                 }
                 let walked = (lent.into_iter().chain([&sig.ret, &sig.fails]))

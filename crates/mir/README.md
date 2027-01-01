@@ -42,6 +42,19 @@ bound says which borrows it lends). What a closure's `escape` values hold of its
 part of what its check gives (`Checked::escapes`), and the function it is written in checks
 that as a value it returns (`view.borrow.8`). A local is live at its drop only if dropping it
 may read a borrow it holds (`drop_reads`, `view.borrow.9`).
+Nothing is changed through a `&mut` borrow reached through a shared one (E0302, in
+`access`), so a shared borrow of a place shows all that may change through it. Every question
+the check asks of a type (is it a view, may it hold a `dyn` value, does its drop read a
+borrow) is answered by `ItemTree::held` (`moddil-sema`, `held.rs`): the parts a value of the
+type may hold or reach, each with how (`Via`), and "anything" where that is not known. A
+struct that holds a `dyn` value is asked as the value is (`view.2`).
+What a `with Alloc` block allocates borrows its allocator (`alloc.view.1`): the builder marks
+what the block's calls and destructors are given and give (`Statement::AllocTaint`), the
+check makes each a loan of the allocator that flows as any borrow does, and a second
+liveness (`frees_out`) counts the drop of a local that owns memory as a use, so the allocator
+is not reset, moved or dropped while a value it gave lives. What the block cannot follow (a
+place its caller lent, state shared with a value made outside) is refused there (E0317), and
+a result or an error that holds such memory at the function's end (E0310).
 A parameter's borrows arrive as loans of what the caller passed and of what that holds, so a
 body keeps or gives back what it is lent only where its callers see it. A closure that moves a
 capture out owns its captures (they are dropped where its body ends), so a reborrow through
@@ -696,8 +709,10 @@ its error again.
   and what a runner does for a form no call names: the prelude's functions it calls itself
   (`Helper`), the claim or rebias glue of what a task is moved, and the drops the runtime is
   handed (a task's result and error, a suppressed error, an entry point's result).
-  The walk stops at an instance whose type arguments nest more than 64 deep, as it does past
-  `cap` instances: `grows(mono, roots, cap)` gives that instance, a function that calls itself
+  The walk stops at an instance whose type arguments nest more than 64 deep or hold more
+  than 16,384 types, and at the 4,097th instance of one function in a row, each reached
+  from the last, as it does past `cap` instances: `grows(mono, roots, cap)` gives that instance, or the function of the program's
+  own that reached it if it is the prelude's (a destructor's), a function that calls itself
   with type arguments that grow, which the interpreter's checks report (`generic.grow.1`).
   It gives the code in the order first reached (breadth first, a body's in the body's
   order) and the C functions. `Instances` is that set of `Code`: each has an index and a

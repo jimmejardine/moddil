@@ -1311,7 +1311,8 @@ impl<'a> Checker<'a> {
                         && !foreign.contains(&dest.local)
                         && from(r).iter().any(|l| {
                             foreign.contains(l)
-                                || body.locals[l.index()].alloc != body.locals[dest.local.index()].alloc
+                                || body.locals[l.index()].alloc
+                                    != body.locals[dest.local.index()].alloc
                         })
                     {
                         changed |= foreign.insert(dest.local);
@@ -1334,9 +1335,8 @@ impl<'a> Checker<'a> {
         // A borrow made here of the allocator, if there is one: the others are of what it
         // is reached through.
         let made = lent.iter().any(|&l| self.loans[l].param.is_none());
-        self.alloc_own.extend(
-            (lent.iter().copied()).filter(|&l| !made || self.loans[l].param.is_none()),
-        );
+        self.alloc_own
+            .extend((lent.iter().copied()).filter(|&l| !made || self.loans[l].param.is_none()));
         lent
     }
 
@@ -1418,9 +1418,10 @@ impl<'a> Checker<'a> {
                     && r.iter().all(|&li| {
                         self.alloc_loans.contains(&li)
                             || (self.loans[li].param.is_none()
-                                && !self.foreign.as_ref().is_some_and(|f| {
-                                    f.contains(&self.loans[li].place.local)
-                                }))
+                                && !self
+                                    .foreign
+                                    .as_ref()
+                                    .is_some_and(|f| f.contains(&self.loans[li].place.local)))
                     });
                 if !born {
                     let what = self.name(&direct(p));

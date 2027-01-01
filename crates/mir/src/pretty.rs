@@ -149,11 +149,9 @@ impl fmt::Display for Statement {
             Statement::Observe { range, value } => {
                 write!(f, "observe({value:?}) @ {range:?};")
             }
-            Statement::AllocTaint {
-                place,
-                from,
-                how,
-            } => write!(f, "alloc_taint({place:?}, {from:?}, {how:?});"),
+            Statement::AllocTaint { place, from, how } => {
+                write!(f, "alloc_taint({place:?}, {from:?}, {how:?});")
+            }
         }
     }
 }

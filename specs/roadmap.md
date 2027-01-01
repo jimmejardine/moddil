@@ -617,11 +617,34 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
   (`for j in jobs.iter() { s.spawn(|| *j) }`) is refused where the item is a local of the
   loop's body (`let tx2 = tx.clone(); s.spawn(|| { tx2.send(i) … })`: `let tx2 = tx2;` in the
   closure moves it in, and there is no `move` closure to say so);
-- a `dyn` value may hold a borrow unless its trait says `Owned` (`view.2`), so a struct's
-  field cannot be a `Box<dyn Fn(int) -> int>` (E0309: a table of handlers is a `view`) and
-  a channel carries none (`channel::<Box<dyn Fn() -> int>>`, E0402): a stored closure may
-  borrow a handler, or the parameters of the function that returns it, and no type says
-  one that does not (`dyn Fn() -> int + Owned`, or the bound read off the closure boxed);
+- a `dyn` value may hold a borrow unless its trait says `Owned` (`view.2`), so a struct
+  that holds one is not `Owned` and a channel carries none (`channel::<Box<dyn Fn() ->
+  int>>`, E0402): a stored closure may borrow a handler, or the parameters of the function
+  that returns it, and no type says one that does not (`dyn Fn() -> int + Owned`, or the
+  bound read off the closure boxed);
+- a place that owns a `dyn` value keeps what every other argument holds, so a list of
+  observers cannot be told of an event that ends before the list does (`fn fire(obs: &mut
+  Vec<Box<dyn Obs>>, ev: &str)` called in a loop with a `String` made in it is E0306, and so
+  is `o.notify(ev)` through a `&mut Box<dyn Obs>`, and a `&mut Vec<Box<dyn FnMut(&str)>>`),
+  though the trait's declaration lends `ev` and no impl keeps it. To decide: the place keeps
+  no argument that is only lent (a borrow of a type known to the signature that holds no
+  borrow) unless the declaration of the value's trait lets a method keep one; the body is
+  then held to it, so `fn add(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>)` that pushes a
+  value made of `x` becomes E0308 with nothing a signature can say to allow it (a `from`
+  for a place), and is written taking the view, a `Box<dyn Get>` or a `T: Get`. In
+  `Reach::keeps` (`permits.rs`) it is some ten lines, where `seen_as` says the place keeps;
+- a `dyn` type that names a borrow is a view (`Box<dyn Fn(&str) -> int>`, as `dyn
+  Sink<&Node>` must be), so a function that returns one with no `from` is taken to give a
+  borrow of each borrow it was lent (`fn lener(p: &str) -> Box<dyn Fn(&str) -> int>`), though
+  a closure holds nothing of what its calls lend it: the walk (`held.rs`) would leave out
+  the parameters of a closure trait;
+- a stored closure is called through a borrow of its box only by hand (`for h in
+  hs.iter() { h("x") }` is E0203, `this is a &Box<dyn Fn<(&str,)>>, not a function`: it is
+  `(*h)("x")` or `(hs[i])("x")`); a `for` over what a temporary lends (`for c in
+  name.to_uppercase().chars()`, `for x in make().iter()`) is E0308, the temporary ending with
+  its statement; and a function given an iterator of borrows gives none of them back
+  without `from it` (`fn first<I: Iterator<Item = &User>>(it: I) -> Option<&User>`, E0310),
+  which the message says;
 - a result declared `impl Iterator<Item = T>` says nothing of `Fails`, so a `for` over it is
   E0501 until the type says `Fails = !`: the message does not name that;
 - a destructor written for a type is taken to read every borrow its value holds
@@ -634,16 +657,18 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
 - one place can be given two E0308 or E0402 for one fault (the store and the drop, the bound
   and the trait's supertrait), and a `let` refused for the size of its type (`type.size.2`)
   leaves the next that names it with an E0405.
-The walks over a type that answer for what it holds look into each struct and enum once
-(`type_has`, `borrowed_types`, `holds_as`, `Solver::owned`), and a type that holds itself
-with arguments that grow is refused (`item.struct.recursive.2`). Audited and not changed:
-`size_of_depth` answers 0 past 32 types, so `Copy`'s 64-byte cap is not asked there;
-`shares_state_in` answers no for an associated type; `no_length_in` does not follow a
-refinement to its base; `has_interior` does not look behind a shared borrow
-(`alloc.view.1`); `secret_in` answers no for a closure, a `dyn` value, an `impl Trait` and
-an associated type; and `selfs_reached`, `shares_state_in`, `no_length_in`,
-`clones_as_it_is`, `holds_rc` and `shares_end` keep the types they are in, not those they
-have answered for, so a type that many others hold twice is asked once for each way there.
+What the checker asks of a type for what a value of it holds is answered by one walk
+(`ItemTree::held`, `held.rs`: the parts a value may hold or reach, kept for each type once
+the tree is whole, "anything" where it cannot know), and a type that holds itself with
+arguments that grow is refused (`item.struct.recursive.2`). Walks of their own are left for
+questions that are not about borrows, audited and not changed: `size_of_depth` answers 0
+past 32 types, so `Copy`'s 64-byte cap is not asked there; `shares_state_in` answers no for
+an associated type; `no_length_in` does not follow a refinement to its base; `secret_in`
+answers no for a closure, a `dyn` value, an `impl Trait` and an associated type; and
+`selfs_reached`, `shares_state_in`, `no_length_in`, `clones_as_it_is`, `holds_rc` and
+`shares_end` keep the types they are in, not those they have answered for, so a type that
+many others hold twice is asked once for each way there. `Solver::owned` asks the walk, and
+reads an associated type as its impl gives it only where the solver can find the impl.
 `may_borrow_of` has no tests of its own, only the conformance cases. The solver remembers
 what it found of a type with no inference variable in it (`Solver::known`, `assoc`), for the
 life of one solver: an answer that hung on more than the type and the bounds in scope would
@@ -782,6 +807,39 @@ hangs that are slow starts.
   to take its descriptor as an argument.
 - Also there: once `next` is chosen and has a part of a line, a stop waits for the rest of
   it. A `repl` that must stop mid-line needs `task.select.4` to say more, a decision.
+
+**P155. What the compiler does with a program too large for it** (`crates/sema` `check`,
+`crates/mir` `build`, `ownership.rs`, `crates/native`; each S or M; no decision for the
+first, one for the second). Cycles among `type` items, associated types and consts are
+errors, instances that grow are (`generic.grow.1`), and the commands run on a stack of
+256 MB. Left, each measured with `moddil check` on a debug build:
+- time that grows faster than the nesting: 80 `for` loops each in the last take 14 s, 120
+  take 23 s and 200 more than 90 s; a chain of 80 iterator adaptors of three kinds
+  (`.map(…).enumerate().chain(…).filter(…)` repeated) more than 60 s, a hundred `.map`s
+  11 s; an `Option` nested 120 deep 6 s, and a pattern or an `Option` 200 deep more than a
+  minute. Nothing refuses them, and past the stack's size they overflow it: a limit on
+  nesting with a diagnostic, and the passes that take the square found;
+- a value too large for a frame: `let a = [0; 100000000];` (800 MB, a type within
+  `type.size.1`) is checked, runs on the interpreter, and is `Cranelift:
+  Compilation(ImplLimitExceeded) (a bug in moddil)` in native code, a `stack overflow` trap
+  in WebAssembly; a function that returns one by value overflows the native stack
+  (`crashed (a bug in the native backend)`). To decide: what a frame may hold (an error for
+  a local, a temporary, a parameter or a result of more bytes than some cap, which the
+  message sends to a `Box` or a `Vec`), and what a stack is sure to have;
+- memory that runs out in native code (`Vec::<u8>::with_capacity(1 << 60)`) ends the process
+  with Rust's `memory allocation of … bytes failed`, which a test reports as a crash of the
+  backend: a trap of its own class, as WebAssembly's `unreachable` is not either;
+- a `type` item that names itself through another module's is not found by the cycle check
+  of one module's items (`type.alias.cycle.1`), and no test says what happens then.
+
+**P156. An allocator's own methods are called with no `unsafe`** (`reference/2027/prelude`
+`alloc.moddil`, `mods/alloc`; S once decided; [`alloc.md`](../reference/2027/alloc.md)
+`alloc.trait.1`). `System.alloc` and `System.free` are the `Alloc` trait's methods, and a
+program with no `unsafe` in it calls them: `System.free(p, n, a)` of a pointer it did not
+take from `System`, or twice. The prelude's `claim_memory` and `release_memory` need the
+block (E0218), and a function can be marked `#[unsafe]`, but not a method. To decide: the
+trait's methods are called only in an `unsafe` block (`#[unsafe]` on a trait's method, which
+its impls' are then too), or only the prelude and an allocator's own mod call them.
 
 ## Potential roadmap
 
