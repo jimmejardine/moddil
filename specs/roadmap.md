@@ -615,7 +615,6 @@ unchanged, and 0.45 s after a change to its own mod. Left:
   the items after the base's alone, once the collector says which of the base's it changed.
 - `run`, `build` and `test` ask the cache process, as `check` does. Nothing lists the cache
   processes of other compilers or cache directories that are running.
-- The conformance suite reads the mods a test depends on from the cache (P157).
 - `--timings`: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
@@ -714,10 +713,6 @@ Decided:
 M). The `test` step is about 4,000 test-seconds on 32 cores: the projects on each runner 1,100,
 the browser's 700, the conformance suite 700, the CLI's commands 640, standard input and output
 470.
-- The conformance suite reads the mods a test depends on from the cache of checked mods
-  (`moddil_interp::checked::diagnostics`), as the CLI does, and still checks the test's own
-  files each time. The ten tests that depend on `mods/moddil` (eight in `main`, two in `items`)
-  check all 28 standard mods themselves today, ten seconds each: the suite's longest.
 - A project's `native` and `parallel` tests (`crates/moddil/tests/projects.rs`) run one after
   the other, behind a lock on a file a project, so the second reads the code the first kept
   (measured: 1,270 test-seconds to 1,030). After P162.

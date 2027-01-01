@@ -649,13 +649,8 @@ impl Mods {
     /// found: with what was kept for those, in the order a check gives. If there are no
     /// errors, each mod that was checked gets its entry.
     pub fn settled(&self, db: &Database, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
-        for d in self.kept.iter().flatten().flatten() {
-            if !found.contains(d) {
-                found.push(d.clone());
-            }
-        }
         if self.kept.iter().any(Option::is_some) {
-            moddil_sema::settle(&mut found);
+            found = with_kept(found, self.kept.iter().flatten().flatten());
         }
         if self.keys.is_empty() || found.iter().any(|d| d.severity == Severity::Error) {
             return found;
@@ -938,6 +933,145 @@ pub fn keep_made(db: &Database, program: Program, how: &str, parts: &[Vec<u8>]) 
     if store.keep_made(&key, &named, &bytes).is_some() {
         prune(&dir, &store);
     }
+}
+
+/// The diagnostics of each setting of a project (`checks`), for one that trusts the cache for
+/// its mods `theirs` and checks the rest itself each time: the conformance suite, whose tests
+/// are of the compiler, and depend on the standard mods. `theirs` are not the project's own
+/// mod (0), and depend on none of the others.
+///
+/// Those with no entry are checked first, as the program beneath the project's, so that
+/// they have entries whatever errors the project has: by one process, while the others that
+/// want them wait. An entry is made only if `sound` says of that program, beneath the one it
+/// is given first, that what else is asked of it holds.
+pub fn diagnostics_trusting(
+    db: &mut Database,
+    checks: &Checks,
+    theirs: &[u32],
+    sound: impl Fn(&Database, Program, Program) -> bool,
+) -> Vec<(Program, Vec<Diagnostic>)> {
+    let programs = checks.programs().to_vec();
+    let kept: Vec<Vec<Diagnostic>> = (programs.iter())
+        .map(|p| trust_theirs(db, *p, theirs, &sound).unwrap_or_default())
+        .collect();
+    let db = &*db;
+    let each = programs.into_iter().zip(kept);
+    each.map(|(p, kept)| {
+        let found = crate::diagnostics(db, p);
+        (p, with_kept(found, kept.iter()))
+    })
+    .collect()
+}
+
+/// Has `program` trust its mods `theirs`, as [`diagnostics_trusting`] says: what was found in
+/// them. `None` if it trusts none: with the cache off, or if they do not check.
+fn trust_theirs(
+    db: &mut Database,
+    program: Program,
+    theirs: &[u32],
+    sound: &impl Fn(&Database, Program, Program) -> bool,
+) -> Option<Vec<Diagnostic>> {
+    let under = program.under(db).filter(|_| !theirs.is_empty())?;
+    let dir = dir()?;
+    let mut store = Store::open(&dir)?;
+    let keys = keys(db, program);
+    let entries = |db: &Database, store: &Store| -> Option<Vec<Diagnostic>> {
+        let mut all = Vec::new();
+        let mut long_ago = Vec::new();
+        for &m in theirs {
+            let key = &keys[m as usize].0;
+            let (found, old) = store.entry(key)?;
+            all.extend(read(&found, &files_of(db, program, m as usize))?);
+            if old {
+                long_ago.push(key.as_str());
+            }
+        }
+        store.used(&long_ago);
+        Some(all)
+    };
+    let found = match entries(db, &store) {
+        Some(found) => found,
+        None => {
+            // One process checks them, and says in the file it holds locked if they get no
+            // entries: the others then check them with the program, side by side. The file is
+            // named for them and this compiler, whatever program depends on them. Without locks
+            // each does.
+            let mut of: Vec<&str> = theirs
+                .iter()
+                .map(|m| keys[*m as usize].0.as_str())
+                .collect();
+            of.sort_unstable();
+            let of = hex(Sha256::new()
+                .chain_update(compiler())
+                .chain_update(of.concat()));
+            let at = dir.join(format!("{}.lock", &of[..16]));
+            // Windows locks no file opened only to append to.
+            let mut options = std::fs::File::options();
+            let lock = options.read(true).append(true).create(true).open(&at);
+            let held = lock.ok().filter(|f| f.lock().is_ok());
+            if std::fs::metadata(&at).is_ok_and(|m| m.len() > 0) {
+                return None;
+            }
+            match entries(db, &store) {
+                Some(found) => found,
+                None => {
+                    let found = crate::diagnostics(db, under);
+                    let refused = |d: &Diagnostic| d.severity == Severity::Error || d.of_template();
+                    if found.iter().any(refused) || !sound(db, program, under) {
+                        if let Some(mut held) = held.as_ref() {
+                            let _ = std::io::Write::write_all(&mut held, b"no entries");
+                        }
+                        return None;
+                    }
+                    let mut made = Vec::new();
+                    let mut all = Vec::new();
+                    for &m in theirs {
+                        let (key, parts) = &keys[m as usize];
+                        let own = files_of(db, program, m as usize);
+                        let ds: Vec<&Diagnostic> =
+                            found.iter().filter(|d| own.contains(&d.file)).collect();
+                        all.extend(ds.iter().map(|d| (*d).clone()));
+                        let name = program.mods(db)[m as usize].name.as_str();
+                        let id = seen_at(db, program, m as usize);
+                        made.push((key.as_str(), name, written(&ds, &own), id, parts));
+                    }
+                    store.keep(&made)?;
+                    all
+                }
+            }
+        }
+    };
+    // If all the program is collected on top of is theirs, as it was collected before.
+    if program.mods(db).len() == theirs.len() + 1 && under.kept(db).is_none() {
+        let (key, named) = beneath_key(db, under);
+        let kept = store.program(&key);
+        let kept = kept.and_then(|bytes| moddil_sema::Kept::read(&bytes));
+        if let Some(kept) = kept.filter(|k| k.name == key) {
+            under.keep(db, Some(std::sync::Arc::new(kept)));
+        } else if let Some((_, Some(kept))) =
+            moddil_sema::Kept::of_beneath(db, program, |_| key.clone())
+            && let Some(bytes) = kept.bytes()
+            && store.keep_program(&key, &named, &bytes).is_some()
+        {
+            prune(&dir, &store);
+        }
+    }
+    program.trust(db, theirs.to_vec());
+    Some(found)
+}
+
+/// What a check found, with what was kept of the mods it trusted, in the order a check gives.
+fn with_kept<'a>(
+    mut found: Vec<Diagnostic>,
+    kept: impl Iterator<Item = &'a Diagnostic>,
+) -> Vec<Diagnostic> {
+    for d in kept {
+        if !found.contains(d) {
+            found.push(d.clone());
+        }
+    }
+    moddil_sema::settle(&mut found);
+    found
 }
 
 /// The diagnostics of every setting of a project (`checks`), and how many of its mods were

@@ -123,16 +123,40 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// `project` checked, its diagnostics worked out.
-    pub fn new(project: &Project) -> Checked {
-        let db = moddil_interp::database();
+    /// `project` checked, its diagnostics worked out. Its mods in the directory `standard`
+    /// (the repository's `mods/`) are checked, and their MIR validated, once for all the
+    /// tests that depend on them, and then trusted
+    /// ([`moddil_interp::checked::diagnostics_trusting`]); its own are checked here.
+    pub fn new(project: &Project, standard: &Path) -> Checked {
+        let mut db = moddil_interp::database();
         let checks = moddil_sema::Checks::of(&db, project);
         let program = checks.program();
         let wasm = checks.program_for(project, Target::WASM);
-        let found = checks.programs().iter();
-        let found = found.map(|&p| (p, moddil_interp::diagnostics(&db, p)));
+        // Not as the paths are written, which go through the test's own directory.
+        let standard = standard.canonicalize().ok();
+        let theirs: Vec<u32> = (1..project.mods.len())
+            .filter(|m| {
+                let manifest = project.mods[*m].manifest.as_ref();
+                let manifest = manifest.and_then(|p| p.canonicalize().ok());
+                manifest
+                    .zip(standard.as_ref())
+                    .is_some_and(|(p, dir)| p.starts_with(dir))
+            })
+            .map(|m| m as u32)
+            .collect();
+        let sound = |db: &Database, p: Program, under: Program| {
+            let targets = [(program, Target::host()), (wasm, Target::WASM)];
+            let of_it = targets.iter().filter(|(q, _)| *q == p);
+            let mut of_it: Vec<Target> = of_it.map(|(_, target)| *target).collect();
+            // Another setting's entries are read for these too, where the target is the same.
+            if of_it.is_empty() {
+                of_it.push(*under.target(db));
+            }
+            (of_it.iter()).all(|target| invalid(db, under, *target).is_empty())
+        };
+        let found = moddil_interp::checked::diagnostics_trusting(&mut db, &checks, &theirs, sound);
         Checked {
-            found: Arc::new(found.collect()),
+            found: Arc::new(found),
             db,
             program,
             wasm,
@@ -165,12 +189,12 @@ impl Checked {
 impl Checked {
     /// The report of each body of the program's own functions, tests and closures that is not
     /// valid MIR ([`moddil_mir::validate`]), as built and as compiled for this machine and for
-    /// WASM: none, unless the compiler is wrong. (A program with errors has no MIR.)
+    /// WASM: none, unless the compiler is wrong. (A program with errors has no MIR.) Those of
+    /// the mods it trusts were validated when they were checked.
     fn invalid_mir(&self) -> Vec<String> {
         let mut found = Vec::new();
         for (program, target) in [(self.program, Target::host()), (self.wasm, Target::WASM)] {
-            let owners = moddil_sema::reported_owners(&self.db, program);
-            for report in moddil_mir::validate_all(&self.db, &owners, target) {
+            for report in invalid(&self.db, program, target) {
                 if !found.contains(&report) {
                     found.push(report);
                 }
@@ -178,6 +202,12 @@ impl Checked {
         }
         found
     }
+}
+
+/// The report of each body of `program`'s own that is not valid MIR for `target`.
+fn invalid(db: &Database, program: Program, target: Target) -> Vec<String> {
+    let owners = moddil_sema::reported_owners(db, program);
+    moddil_mir::validate_all(db, &owners, target)
 }
 
 impl Clone for Checked {
@@ -1147,7 +1177,7 @@ fn run_test(
     // Checked once, for every implementation that runs it.
     let compiled = runs.iter().any(|run| *run);
     let checked = match &loaded {
-        Ok(project) if compiled => Some(Checked::new(project)),
+        Ok(project) if compiled => Some(Checked::new(project, &repo.join("mods"))),
         _ => None,
     };
     // Whatever it expects of running, its MIR is valid.
@@ -1391,7 +1421,10 @@ mod tests {
         };
         compare(
             &expectations(text).expect("valid"),
-            &MirInterpreter.run(&Ok(project.clone()), Some(Checked::new(&project))),
+            &MirInterpreter.run(
+                &Ok(project.clone()),
+                Some(Checked::new(&project, Path::new(""))),
+            ),
         )
     }
 

@@ -34,6 +34,11 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
   is not in the list: where WASM has no host (no Node, or one that cannot run a module with
   tasks), or no LLVM is installed, each area's test prints how many files that kept from
   running, and why.
+- Trusts the cache of checked mods (`moddil_interp::checked::diagnostics_trusting`) for the
+  standard mods (`mods/`) a test depends on, and for nothing else: this build of the suite
+  checks each, and validates its MIR, once, in the first test process that wants it, while
+  the others wait. Every file of the test, those of other mods in its directory included, is
+  checked each time (`tests/trust.rs`). `MODDIL_CACHE_CHECKED=off` checks it all in every test.
 - Validates the MIR of each file's own functions, tests and closures
   ([`moddil-mir`'s validator](../mir/README.md#the-validator)), as built and as compiled for
   this machine and for WASM: a body that breaks a rule fails the file, named with the rule.
