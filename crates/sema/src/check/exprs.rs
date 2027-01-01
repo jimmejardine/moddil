@@ -466,6 +466,16 @@ impl Checker<'_> {
         for &(i, value) in fields {
             let t = self.open_assoc(&types[i as usize], self.range(value));
             self.check(value, &t);
+            // A default of a type that names a type parameter is the one of the literal's type
+            // arguments, those its own type does not name too (`item.struct.default.1`).
+            if let Some(Callee::Fn { func, args }) = self.out.callee(value).cloned()
+                && self.items.fns[func as usize].is_default()
+                && let Ty::Adt(_, _, given) = &ty
+            {
+                for (a, b) in args.iter().zip(given.iter()) {
+                    self.solver.unify(a, b);
+                }
+            }
             if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e) {
                 self.field_visible(adt, i, self.range(value));
             }

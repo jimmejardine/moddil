@@ -269,9 +269,14 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         // A const computed when compiling: what its value borrows is frozen with it, as static
         // data (`comptime.static.3`). A default argument is one only if it can be copied: any
         // other is computed at each call that leaves the argument out (`expr.call.default.1`).
-        static_result: matches!(owner.item(db), Item::Fn(i) if items.is_frozen_const(i)
-            && (!items.fns[i as usize].is_default()
-                || moddil_sema::Solver::new(items, &[]).is_copy(&items.fns[i as usize].ret))),
+        static_result: matches!(owner.item(db), Item::Fn(i) if {
+            let sig = &items.fns[i as usize];
+            if sig.is_default() {
+                moddil_sema::Solver::new(items, &sig.generics.preds).is_copy(&sig.ret)
+            } else {
+                items.is_frozen_const(i)
+            }
+        }),
         written_params: match owner.item(db) {
             Item::Fn(i) => items.fns[i as usize].params.len() as u32,
             _ => u32::MAX,

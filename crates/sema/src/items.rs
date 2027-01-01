@@ -1979,6 +1979,28 @@ impl ItemTree {
         self.fns[m as usize].defaults.get(k).copied().flatten()
     }
 
+    /// The type arguments of default `d` of a parameter of function `f`, called with type
+    /// arguments `args` (`expr.call.default.1`): none where its type names no type parameter,
+    /// those of `f`, or, where `d` is a trait's method's and `f` an impl's, the trait's: the
+    /// impl's type, its trait's arguments and the method's own.
+    pub fn default_args(&self, d: u32, f: u32, args: &[Ty]) -> Vec<Ty> {
+        if self.fns[d as usize].generics.params.is_empty() {
+            return Vec::new();
+        }
+        let sig = &self.fns[f as usize];
+        if let Container::Impl(i) = sig.container
+            && let imp = &self.impls[i as usize]
+            && let Some(t) = &imp.trait_ref
+        {
+            let own = args[sig.generics.parent as usize..].iter().cloned();
+            return std::iter::once(imp.self_ty.subst(args))
+                .chain(t.args.iter().map(|a| a.subst(args)))
+                .chain(own)
+                .collect();
+        }
+        args.to_vec()
+    }
+
     /// The prelude item the language refers to by `key`: a trait's or a struct's or enum's
     /// index (a dimension's, a unit's). It is the prelude's own, so no item of a program is one,
     /// whatever its name: a type is the prelude's `Option` if it is `lang(Lang::Option)`.

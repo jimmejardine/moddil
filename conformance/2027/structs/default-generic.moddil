@@ -1,0 +1,95 @@
+// covers: item.struct.default.1, expr.struct.1, comptime.static.1
+
+trait Start {
+    fn start() -> Self;
+}
+
+impl Start for int {
+    fn start() -> int {
+        7
+    }
+}
+
+impl Start for String {
+    fn start() -> String {
+        "go".to_string()
+    }
+}
+
+struct Bag<T> {
+    items: Vec<T> = Vec::new(),
+    first: Option<T> = None,
+    limit: int = 8,
+}
+
+// `A` is named by no default's type: a literal gives it all the same.
+struct Both<A, B> {
+    a: A,
+    rest: Vec<B> = Vec::new(),
+}
+
+// The value asks of the type parameter what the struct's bounds say.
+struct Run<T: Start> {
+    at: T = T::start(),
+    steps: int,
+}
+
+struct Row<T: Copy + Default, const N: int> {
+    cells: [T; N] = [T::default(); N],
+}
+
+enum Msg<T> {
+    Put { value: T, also: Vec<T> = Vec::new() },
+    Stop,
+}
+
+fn filled<T>(x: T) -> Bag<T> {
+    Bag { first: Some(x) }
+}
+
+fn started<T: Start>() -> Run<T> {
+    Run { steps: 1 }
+}
+
+test "a default's type names the struct's type parameter" {
+    let b: Bag<String> = Bag {};
+    let c = filled(3);
+    (b.items.len(), b.first.is_none(), c.first, c.items.len(), c.limit)  // => (0, true, Some(3), 0, 8)
+}
+
+test "the literal's fields give the type" {
+    let b = Bag { items: [1, 2] };
+    b.first.unwrap_or(5) + b.items.len()  // => 7
+}
+
+test "a default's type is the literal's, its other type arguments too" {
+    let mut b: Both<bool, String> = Both { a: true };
+    b.rest.push("x".to_string());
+    (b.a, b.rest.len())  // => (true, 1)
+}
+
+test "a default calls what the bounds have, for each type" {
+    let n: Run<int> = Run { steps: 2 };
+    let s: Run<String> = started();
+    fmt"{n.at} {n.steps} {s.at} {s.steps}"  // => "7 2 go 1"
+}
+
+test "each literal has its own value" {
+    let mut a: Bag<int> = Bag {};
+    a.items.push(1);
+    let b: Bag<int> = Bag {};
+    (a.items.len(), b.items.len())  // => (1, 0)
+}
+
+test "a const parameter is one too" {
+    let r: Row<int, 3> = Row {};
+    let q: Row<bool, 2> = Row {};
+    (r.cells.len(), r.cells[2], q.cells[1])  // => (3, 0, false)
+}
+
+test "and a variant's fields have them" {
+    match (Msg::Put { value: 2 }) {
+        Msg::Put { value, also } => value + also.len(),
+        Msg::Stop                => 0,
+    }  // => 2
+}

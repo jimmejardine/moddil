@@ -1,0 +1,82 @@
+// covers: expr.call.default.1, comptime.static.1
+
+fn count<T>(more: &[T] = &[], own: Vec<T> = Vec::new()) -> int {
+    more.len() + own.len()
+}
+
+fn named(names: &[String] = &[]) -> int {
+    names.len()
+}
+
+fn or<T: Default>(x: Option<T>, fallback: T = T::default()) -> T {
+    x.unwrap_or(fallback)
+}
+
+struct Stack<T> {
+    items: Vec<T>,
+}
+
+impl<T> Stack<T> {
+    fn new(items: Vec<T> = Vec::new()) -> Stack<T> {
+        Stack { items }
+    }
+
+    fn with(mut self, more: Vec<T> = Vec::new(), last: Option<T> = None) -> Stack<T> {
+        for x in more {
+            self.items.push(x);
+        }
+        if let Some(x) = last {
+            self.items.push(x);
+        }
+        self
+    }
+}
+
+trait Join<A>: Sized2 {
+    fn join<B>(&self, by: A, others: Vec<(A, B)> = Vec::new(), last: Option<B> = None) -> int;
+}
+
+trait Sized2 {}
+
+impl<T> Sized2 for Stack<T> {}
+
+impl<T> Join<bool> for Stack<T> {
+    fn join<B>(&self, by: bool, others: Vec<(bool, B)>, last: Option<B>) -> int {
+        self.items.len() + others.len() + if by { 1 } else { 0 } + if last.is_some() { 10 } else { 0 }
+    }
+}
+
+fn joined<J: Join<bool>>(j: &J) -> int {
+    j.join::<int>(true)
+}
+
+fn inner<T: Default>(x: Option<T>) -> T {
+    or(x)
+}
+
+test "a parameter's default has a type that names a type parameter" {
+    (count::<String>(), count(&[1, 2]), count(&[true], own: [false]))  // => (0, 2, 2)
+}
+
+test "its value is the type's" {
+    let n: int = or(None);
+    fmt"{n} {or(Some(3))} [{inner::<String>(None)}]"  // => "0 3 []"
+}
+
+test "a method's names its impl's type parameter" {
+    let s: Stack<int> = Stack::new();
+    s
+        .with([1, 2])
+        .with(last: Some(4))
+        .with().items
+        .len()  // => 3
+}
+
+test "a trait's method's default is its impls', of each one's types" {
+    let s = Stack::new([1, 2]);
+    (s.join::<String>(true), s.join(false, last: Some('c')), joined(&s))  // => (3, 12, 3)
+}
+
+test "a borrow of an empty array holds nothing to drop" {
+    named()  // => 0
+}

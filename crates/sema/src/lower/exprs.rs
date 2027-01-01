@@ -584,10 +584,13 @@ impl Lowerer<'_> {
             }
             match def.fields[i as usize].default_value {
                 Some((_, Some(func))) => {
+                    // Of a type that names a type parameter, it has the literal's type
+                    // arguments, which the check gives it.
+                    let holes = self.items.fns[func as usize].generics.params.len();
                     let callee = self.alloc(
                         ExprKind::Fn {
                             func,
-                            args: Vec::new(),
+                            args: vec![Ty::Infer(Ty::HOLE); holes],
                         },
                         range,
                     );

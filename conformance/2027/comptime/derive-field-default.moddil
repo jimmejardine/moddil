@@ -36,3 +36,26 @@ test "a template reads a field's default value" {
     let l = Limits::blank();
     (l.low, l.high, l.step, Limits::defaulted())  // => (0, 10, 2, 2)
 }
+
+// One of a type that names the struct's type parameter is the impl's type's.
+#[derive(Blank)]
+struct Batch<T> {
+    waiting: Vec<T> = Vec::new(),
+    last: Option<T> = None,
+    sent: int,
+}
+
+impl Blank for bool {
+    fn blank() -> bool {
+        false
+    }
+
+    fn defaulted() -> int {
+        0
+    }
+}
+
+test "a generic struct's default has its type arguments" {
+    let b: Batch<bool> = Batch::blank();
+    (b.waiting.len(), b.last.is_none(), b.sent, Batch::<bool>::defaulted())  // => (0, true, 0, 2)
+}

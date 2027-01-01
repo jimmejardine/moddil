@@ -1149,15 +1149,17 @@ impl Builder<'_> {
                         args.push(taken[i].take().expect("an argument passed once"));
                     }
                     moddil_sema::ArgSlot::Default(d) => {
-                        let ty = self.items.fns[d as usize].ret.clone();
+                        let given = self.items.default_args(d, callee.func(), callee.args());
+                        let ty = self.items.fns[d as usize].ret.subst(&given);
+                        let generic = !given.is_empty();
                         let callee = Callee::Fn {
                             func: d,
-                            args: Vec::new(),
+                            args: given,
                         };
                         // One that can be copied is read from static data, as a const item
                         // is (`comptime.static.1`): a borrow it is (`fields: &[T] = &[]`) is
                         // then of that, not of a temporary of the call that computed it.
-                        if self.items.is_frozen_const(d) && self.is_copy(&ty) {
+                        if (generic || self.items.is_frozen_const(d)) && self.is_copy(&ty) {
                             let at = self.temp(Ty::reference(false, ty));
                             self.cfg.assign(at, Rvalue::StaticRef(callee));
                             args.push(Operand::Copy(Place::local(at).deref()));
@@ -1475,7 +1477,7 @@ impl Builder<'_> {
         if let Some(Callee::Fn { func, .. }) = self.types.callee(e)
             && self.items.fns[*func as usize].is_default()
         {
-            let ty = self.items.fns[*func as usize].ret.clone();
+            let ty = self.ty(e);
             if !self.is_copy(&ty) {
                 return None;
             }

@@ -1,0 +1,19 @@
+// covers: expr.call.default.1
+
+fn wrong<T>(x: T, more: Vec<T> = 3) -> int {  //~ E0201
+    more.len()
+}
+
+fn bare<T>(x: Option<T>, or: T = T::default()) -> T {  //~ E0403
+    x.unwrap_or(or)
+}
+
+fn named<T>(x: T, more: Vec<T> = vec_of(x)) -> int {  //~ E0101
+    more.len()
+}
+
+const fn vec_of<T>(x: T) -> Vec<T> {
+    let mut v = Vec::new();
+    v.push(x);
+    v
+}

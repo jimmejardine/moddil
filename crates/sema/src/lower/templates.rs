@@ -1349,13 +1349,16 @@ impl Lowerer<'_> {
             }
             ("default", []) => match self.field_default(k) {
                 Some(func) => {
-                    let callee = self.alloc(
-                        ExprKind::Fn {
-                            func,
-                            args: Vec::new(),
-                        },
-                        range,
-                    );
+                    // Of a type that names a type parameter, that of the template's type.
+                    let args = match self.template.map(|t| &t.ty) {
+                        Some(Ty::Adt(_, _, args))
+                            if !self.items.fns[func as usize].generics.params.is_empty() =>
+                        {
+                            args.to_vec()
+                        }
+                        _ => Vec::new(),
+                    };
+                    let callee = self.alloc(ExprKind::Fn { func, args }, range);
                     self.alloc(
                         ExprKind::Call {
                             callee,

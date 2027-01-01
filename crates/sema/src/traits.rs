@@ -1382,6 +1382,9 @@ impl<'a> Solver<'a> {
             | Ty::LenSum(_)
             | Ty::LenOp(_)
             | Ty::Value(_) => false,
+            // An empty array holds nothing to drop: a `&[]` may be a const's value, whatever
+            // its elements are.
+            Ty::Array(_, n) if matches!(**n, Ty::Len(0)) => false,
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) => {
                 self.needs_drop_inner(t, depth + 1)
             }

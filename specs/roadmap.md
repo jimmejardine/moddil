@@ -316,7 +316,6 @@ blocks, task interleavings) come after it.
 
 **P129. A CLI's arguments from a struct** (`mods/cli`, `mods/runtime`, `crates/sema`; each M;
 [`lifecycle.md`](lifecycle.md))
-- A field's default, and a parameter's, of a type that names a type parameter.
 - `#[derive(Config)]`: the layer of a configuration file between the defaults and the
   environment, `Secret<T>` fields read from neither the command line nor help, the variables'
   names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.

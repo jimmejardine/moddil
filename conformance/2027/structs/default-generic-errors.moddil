@@ -1,0 +1,26 @@
+// covers: item.struct.default.1, expr.struct.1
+
+struct Plain<T> {
+    at: T = T::default(),  //~ E0403
+}
+
+struct Wrong<T> {
+    items: Vec<T> = 3,  //~ E0201
+}
+
+struct Named<T: Default> {
+    at: T = other::<T>(),  //~ E1001
+}
+
+fn other<T: Default>() -> T {
+    T::default()
+}
+
+struct Maybe<T> {
+    at: Option<T> = None,
+}
+
+fn unknown() -> int {
+    let m = Maybe {};  //~ E0405
+    1
+}

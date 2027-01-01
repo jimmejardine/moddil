@@ -1,0 +1,20 @@
+// covers: item.struct.default.1, comptime.static.1
+
+trait Start {
+    fn start() -> Self;
+}
+
+impl Start for bool {
+    fn start() -> bool {
+        unreachable("a `bool` has no start")
+    }
+}
+
+struct Run<T: Start> {
+    at: T = T::start(),  //~ E1004
+    steps: int = 1,
+}
+
+fn run() -> Run<bool> {
+    Run {}
+}

@@ -2155,18 +2155,9 @@ impl Collector<'_> {
                     let Some((range, _)) = field.default_value else {
                         continue;
                     };
-                    if field.ty.has_param() {
-                        let d = Diagnostic::unsupported(
-                            range,
-                            "a default of a type that names a type parameter",
-                        );
-                        let origin = self.reporter.origin(src, range);
-                        self.reporter.report(src, origin, vec![d]);
-                        self.tree.adts[a].variants[v].fields[k].default_value = None;
-                        continue;
-                    }
                     let hidden = format!("{name}::{}", field.name);
                     let ty = field.ty.clone();
+                    let generics = default_generics(&ty, &self.tree.adts[a].generics);
                     let func = self.tree.fns.len() as u32;
                     self.tree.fns.push(FnSig {
                         name_range: range,
@@ -2175,6 +2166,7 @@ impl Collector<'_> {
                         has_body: true,
                         kind: FnKind::Default,
                         is_const: true,
+                        generics,
                         ..FnSig::free(hidden, src, module, Vis::Pub)
                     });
                     self.tree.adts[a].variants[v].fields[k].default_value =
@@ -2229,11 +2221,6 @@ impl Collector<'_> {
                         range,
                         "a default is written on the trait's method, which this one inherits",
                     ))
-                } else if param.ty.has_param() {
-                    Some(Diagnostic::unsupported(
-                        range,
-                        "a default of a type that names a type parameter",
-                    ))
                 } else {
                     None
                 };
@@ -2247,6 +2234,7 @@ impl Collector<'_> {
                 let vis = self.tree.fns[f].vis;
                 defaults[k + skip] = Some(self.tree.fns.len() as u32);
                 let hidden = format!("{name}::{}", param.name.clone().unwrap_or_default());
+                let generics = default_generics(&param.ty, &self.tree.fns[f].generics);
                 self.tree.fns.push(FnSig {
                     name_range: range,
                     node: range,
@@ -2254,6 +2242,7 @@ impl Collector<'_> {
                     has_body: true,
                     kind: FnKind::Default,
                     is_const: true,
+                    generics,
                     ..FnSig::free(hidden, src, module, vis)
                 });
             }
@@ -2261,6 +2250,19 @@ impl Collector<'_> {
                 self.tree.fns[f].defaults = defaults;
             }
         }
+    }
+}
+
+/// The type parameters of the hidden const that is a default of type `ty`, of a field or a
+/// parameter of an item with parameters `of`: the item's, with their bounds, where the type
+/// names one (the const then has a value for each instance, `comptime.static.1`), and else none.
+fn default_generics(ty: &Ty, of: &Generics) -> Generics {
+    if !ty.has_param() {
+        return Generics::default();
+    }
+    Generics {
+        parent: 0,
+        ..of.clone()
     }
 }
 

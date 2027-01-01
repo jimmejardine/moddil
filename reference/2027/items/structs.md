@@ -19,9 +19,12 @@ parameters, `struct Pair<A, B> { first: A, second: B }`, which its fields' types
 struct or in an enum's variant: a literal that leaves the field out gives it that
 (**expr.struct.1**). The value is compile-time code ([Compile-time evaluation](../comptime.md))
 of the field's type (E0201), a literal of a refinement checked as any is (E1101); it names
-none of the other fields, and its type names no type parameter, for now. One whose type is
-`Copy` is computed once, when compiling, and the others where the literal is, each time, after
-the fields written: each literal has its own value. A positional field has none.
+none of the other fields. Where its type names a type parameter (`items: Vec<T> = Vec::new()`,
+`at: T = T::default()` with `T: Default`), the value may name the struct's type parameters too,
+with the bounds the struct gives them, and is the one for the literal's type arguments. One whose
+type is `Copy` is computed once, when compiling (for each instance, if its type names a type
+parameter, as a generic const is, **comptime.static.1**), and the others where the literal is,
+each time, after the fields written: each literal has its own value. A positional field has none.
 
 **item.struct.recursive.1** A struct or enum may not contain itself, directly or through other
 structs, enums and tuples, since its values would be infinitely large (E0211).
