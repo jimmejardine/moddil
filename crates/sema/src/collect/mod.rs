@@ -724,6 +724,8 @@ struct Collector<'a> {
     derive_by_names: HashMap<u32, (String, TextRange)>,
     /// The functions declared in `extern "C"` blocks (`ffi.extern.1`), by source and node.
     extern_fns: std::collections::HashSet<(Src, TextRange)>,
+    /// The first struct or enum this collector adds.
+    first_adt: u32,
 }
 
 impl<'a> Collector<'a> {
@@ -742,6 +744,7 @@ impl<'a> Collector<'a> {
             template: None,
             derive_by_names: HashMap::new(),
             extern_fns: std::collections::HashSet::new(),
+            first_adt: u32::MAX,
         }
     }
 }
@@ -753,6 +756,7 @@ impl Collector<'_> {
             module: self.module,
             derived: self.derived,
             template: self.template.as_ref().map(|t| (t.var.as_str(), &t.ty)),
+            collecting: self.first_adt,
             ..Scope::new(&self.tree)
         }
     }
@@ -1092,6 +1096,7 @@ impl Collector<'_> {
                 }
             }
         }
+        self.first_adt = self.tree.adts.len() as u32;
         for (src, module, node) in &nodes.adts {
             self.enter(*src, *module);
             self.adt_skeleton(*src, node);

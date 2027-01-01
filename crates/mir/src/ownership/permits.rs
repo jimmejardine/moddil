@@ -412,7 +412,7 @@ impl<'a> Reach<'a> {
             return (0..self.n + 2).collect();
         }
         let mut out = Vec::new();
-        for p in &held.parts {
+        for p in held.parts() {
             match &p.ty {
                 Ty::Param(i, _) if (*i as usize) < self.n => out.push(*i as usize),
                 Ty::Dyn(..) if self.items.may_be_view(&p.ty) => out.push(self.hidden()),
@@ -635,7 +635,12 @@ impl<'a> Reach<'a> {
             // lets its methods do.
             let mut lent = Vec::new();
             for ty in sig.params.iter().map(|p| &p.ty).chain([&sig.ret]) {
-                for p in &self.items.held(ty).parts {
+                let held = self.items.held(ty);
+                // A type that cannot be followed may hold what writes and what hides.
+                if held.open {
+                    return (true, true);
+                }
+                for p in held.parts() {
                     if let Ty::Dyn(tr, fixed) = &p.ty {
                         let names = (tr.args.iter().chain(fixed.iter().map(|(_, t)| t))).any(|a| {
                             (self.items)
@@ -666,7 +671,7 @@ impl<'a> Reach<'a> {
             self.tie_all();
             return;
         }
-        for p in &held.parts {
+        for p in held.parts() {
             match &p.ty {
                 Ty::Dyn(tr, assoc) => {
                     let assoc: Vec<&Ty> = assoc.iter().map(|(_, t)| t).collect();

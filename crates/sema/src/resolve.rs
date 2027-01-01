@@ -89,6 +89,9 @@ pub(crate) struct Scope<'a> {
     /// The types a template's block has named, each `const W: type = …;` in scope
     /// (`comptime.type.2`): the innermost last.
     pub named: Vec<(String, Ty)>,
+    /// The first struct or enum of those being collected, while they are: each of their
+    /// fields is checked where it is written ([`ItemTree::shows_view`]).
+    pub collecting: u32,
 }
 
 impl<'a> Scope<'a> {
@@ -114,6 +117,7 @@ impl<'a> Scope<'a> {
             derived: false,
             template: None,
             named: Vec::new(),
+            collecting: u32::MAX,
         }
     }
 

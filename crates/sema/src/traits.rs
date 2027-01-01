@@ -1250,7 +1250,7 @@ impl<'a> Solver<'a> {
             return Answer::No;
         }
         let mut out = Answer::Yes(Source::Builtin);
-        for p in &held.parts {
+        for p in held.parts() {
             if matches!(p.via, crate::held::Via::Raw | crate::held::Via::Named) {
                 continue;
             }

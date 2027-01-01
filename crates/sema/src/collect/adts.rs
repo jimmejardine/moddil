@@ -401,11 +401,12 @@ pub(super) fn variant_def(
 }
 
 /// A field's type: borrows and views are second-class, so only a view's field can hold one
-/// (E0309).
+/// (E0309). A field of a struct written beside this one is looked at where it is written, and
+/// not again here.
 pub(super) fn field_type(t: &ast::Type, scope: &Scope, diagnostics: &mut Vec<Diagnostic>) -> Ty {
     let ty = resolve_type(t, scope, diagnostics);
     let in_view = t.syntax().ancestors().any(|a| a.kind() == K::VIEW_ITEM);
-    if !in_view && scope.tree.is_view(&ty) {
+    if !in_view && scope.tree.shows_view(&ty, scope.collecting) {
         diagnostics.push(Diagnostic::error(
             Code::E0309,
             t.syntax().text_range(),

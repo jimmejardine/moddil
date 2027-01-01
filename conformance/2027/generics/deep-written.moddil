@@ -1,0 +1,18 @@
+// covers: generic.grow.1
+//
+// A type written 70 deep is no type that grows: the functions it is given to are reached with
+// it once, and those that take it apart with ever shallower ones.
+
+fn id<T>(t: T) -> T {
+    t
+}
+
+fn same<T: Eq>(a: &T, b: &T) -> bool {
+    *a == *b
+}
+
+test "a type written deep is given to generic functions" {
+    let x: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> = None;
+    let y = id(x.clone());
+    same(&x, &y)  // => true
+}

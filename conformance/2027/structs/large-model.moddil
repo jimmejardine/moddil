@@ -1,0 +1,1130 @@
+// covers: view.1, item.struct.recursive.2
+//
+// A model of a hundred and more structs that hold one another, with nothing borrowed in it,
+// is data: each is a struct's field, a `Vec`'s element and a map's value, and is moved and
+// returned as any value is.
+
+use core::collections::HashMap;
+
+struct N0 {
+    a: Option<Box<N1>>,
+    b: Vec<N3>,
+    c: HashMap<String, N5>,
+    d: Option<Rc<N3>>,
+    e: Vec<(int, Option<N5>)>,
+    f: Result<Box<N1>, String>,
+    g: [Option<Box<N5>>; 2],
+    h: int,
+}
+struct N1 {
+    a: Option<Box<N2>>,
+    b: Vec<N10>,
+    c: HashMap<String, N18>,
+    d: Option<Rc<N10>>,
+    e: Vec<(int, Option<N18>)>,
+    f: Result<Box<N2>, String>,
+    g: [Option<Box<N18>>; 2],
+    h: int,
+}
+struct N2 {
+    a: Option<Box<N3>>,
+    b: Vec<N17>,
+    c: HashMap<String, N31>,
+    d: Option<Rc<N17>>,
+    e: Vec<(int, Option<N31>)>,
+    f: Result<Box<N3>, String>,
+    g: [Option<Box<N31>>; 2],
+    h: int,
+}
+struct N3 {
+    a: Option<Box<N4>>,
+    b: Vec<N24>,
+    c: HashMap<String, N44>,
+    d: Option<Rc<N24>>,
+    e: Vec<(int, Option<N44>)>,
+    f: Result<Box<N4>, String>,
+    g: [Option<Box<N44>>; 2],
+    h: int,
+}
+struct N4 {
+    a: Option<Box<N5>>,
+    b: Vec<N31>,
+    c: HashMap<String, N57>,
+    d: Option<Rc<N31>>,
+    e: Vec<(int, Option<N57>)>,
+    f: Result<Box<N5>, String>,
+    g: [Option<Box<N57>>; 2],
+    h: int,
+}
+struct N5 {
+    a: Option<Box<N6>>,
+    b: Vec<N38>,
+    c: HashMap<String, N70>,
+    d: Option<Rc<N38>>,
+    e: Vec<(int, Option<N70>)>,
+    f: Result<Box<N6>, String>,
+    g: [Option<Box<N70>>; 2],
+    h: int,
+}
+struct N6 {
+    a: Option<Box<N7>>,
+    b: Vec<N45>,
+    c: HashMap<String, N83>,
+    d: Option<Rc<N45>>,
+    e: Vec<(int, Option<N83>)>,
+    f: Result<Box<N7>, String>,
+    g: [Option<Box<N83>>; 2],
+    h: int,
+}
+struct N7 {
+    a: Option<Box<N8>>,
+    b: Vec<N52>,
+    c: HashMap<String, N96>,
+    d: Option<Rc<N52>>,
+    e: Vec<(int, Option<N96>)>,
+    f: Result<Box<N8>, String>,
+    g: [Option<Box<N96>>; 2],
+    h: int,
+}
+struct N8 {
+    a: Option<Box<N9>>,
+    b: Vec<N59>,
+    c: HashMap<String, N109>,
+    d: Option<Rc<N59>>,
+    e: Vec<(int, Option<N109>)>,
+    f: Result<Box<N9>, String>,
+    g: [Option<Box<N109>>; 2],
+    h: int,
+}
+struct N9 {
+    a: Option<Box<N10>>,
+    b: Vec<N66>,
+    c: HashMap<String, N12>,
+    d: Option<Rc<N66>>,
+    e: Vec<(int, Option<N12>)>,
+    f: Result<Box<N10>, String>,
+    g: [Option<Box<N12>>; 2],
+    h: int,
+}
+struct N10 {
+    a: Option<Box<N11>>,
+    b: Vec<N73>,
+    c: HashMap<String, N25>,
+    d: Option<Rc<N73>>,
+    e: Vec<(int, Option<N25>)>,
+    f: Result<Box<N11>, String>,
+    g: [Option<Box<N25>>; 2],
+    h: int,
+}
+struct N11 {
+    a: Option<Box<N12>>,
+    b: Vec<N80>,
+    c: HashMap<String, N38>,
+    d: Option<Rc<N80>>,
+    e: Vec<(int, Option<N38>)>,
+    f: Result<Box<N12>, String>,
+    g: [Option<Box<N38>>; 2],
+    h: int,
+}
+struct N12 {
+    a: Option<Box<N13>>,
+    b: Vec<N87>,
+    c: HashMap<String, N51>,
+    d: Option<Rc<N87>>,
+    e: Vec<(int, Option<N51>)>,
+    f: Result<Box<N13>, String>,
+    g: [Option<Box<N51>>; 2],
+    h: int,
+}
+struct N13 {
+    a: Option<Box<N14>>,
+    b: Vec<N94>,
+    c: HashMap<String, N64>,
+    d: Option<Rc<N94>>,
+    e: Vec<(int, Option<N64>)>,
+    f: Result<Box<N14>, String>,
+    g: [Option<Box<N64>>; 2],
+    h: int,
+}
+struct N14 {
+    a: Option<Box<N15>>,
+    b: Vec<N101>,
+    c: HashMap<String, N77>,
+    d: Option<Rc<N101>>,
+    e: Vec<(int, Option<N77>)>,
+    f: Result<Box<N15>, String>,
+    g: [Option<Box<N77>>; 2],
+    h: int,
+}
+struct N15 {
+    a: Option<Box<N16>>,
+    b: Vec<N108>,
+    c: HashMap<String, N90>,
+    d: Option<Rc<N108>>,
+    e: Vec<(int, Option<N90>)>,
+    f: Result<Box<N16>, String>,
+    g: [Option<Box<N90>>; 2],
+    h: int,
+}
+struct N16 {
+    a: Option<Box<N17>>,
+    b: Vec<N5>,
+    c: HashMap<String, N103>,
+    d: Option<Rc<N5>>,
+    e: Vec<(int, Option<N103>)>,
+    f: Result<Box<N17>, String>,
+    g: [Option<Box<N103>>; 2],
+    h: int,
+}
+struct N17 {
+    a: Option<Box<N18>>,
+    b: Vec<N12>,
+    c: HashMap<String, N6>,
+    d: Option<Rc<N12>>,
+    e: Vec<(int, Option<N6>)>,
+    f: Result<Box<N18>, String>,
+    g: [Option<Box<N6>>; 2],
+    h: int,
+}
+struct N18 {
+    a: Option<Box<N19>>,
+    b: Vec<N19>,
+    c: HashMap<String, N19>,
+    d: Option<Rc<N19>>,
+    e: Vec<(int, Option<N19>)>,
+    f: Result<Box<N19>, String>,
+    g: [Option<Box<N19>>; 2],
+    h: int,
+}
+struct N19 {
+    a: Option<Box<N20>>,
+    b: Vec<N26>,
+    c: HashMap<String, N32>,
+    d: Option<Rc<N26>>,
+    e: Vec<(int, Option<N32>)>,
+    f: Result<Box<N20>, String>,
+    g: [Option<Box<N32>>; 2],
+    h: int,
+}
+struct N20 {
+    a: Option<Box<N21>>,
+    b: Vec<N33>,
+    c: HashMap<String, N45>,
+    d: Option<Rc<N33>>,
+    e: Vec<(int, Option<N45>)>,
+    f: Result<Box<N21>, String>,
+    g: [Option<Box<N45>>; 2],
+    h: int,
+}
+struct N21 {
+    a: Option<Box<N22>>,
+    b: Vec<N40>,
+    c: HashMap<String, N58>,
+    d: Option<Rc<N40>>,
+    e: Vec<(int, Option<N58>)>,
+    f: Result<Box<N22>, String>,
+    g: [Option<Box<N58>>; 2],
+    h: int,
+}
+struct N22 {
+    a: Option<Box<N23>>,
+    b: Vec<N47>,
+    c: HashMap<String, N71>,
+    d: Option<Rc<N47>>,
+    e: Vec<(int, Option<N71>)>,
+    f: Result<Box<N23>, String>,
+    g: [Option<Box<N71>>; 2],
+    h: int,
+}
+struct N23 {
+    a: Option<Box<N24>>,
+    b: Vec<N54>,
+    c: HashMap<String, N84>,
+    d: Option<Rc<N54>>,
+    e: Vec<(int, Option<N84>)>,
+    f: Result<Box<N24>, String>,
+    g: [Option<Box<N84>>; 2],
+    h: int,
+}
+struct N24 {
+    a: Option<Box<N25>>,
+    b: Vec<N61>,
+    c: HashMap<String, N97>,
+    d: Option<Rc<N61>>,
+    e: Vec<(int, Option<N97>)>,
+    f: Result<Box<N25>, String>,
+    g: [Option<Box<N97>>; 2],
+    h: int,
+}
+struct N25 {
+    a: Option<Box<N26>>,
+    b: Vec<N68>,
+    c: HashMap<String, N0>,
+    d: Option<Rc<N68>>,
+    e: Vec<(int, Option<N0>)>,
+    f: Result<Box<N26>, String>,
+    g: [Option<Box<N0>>; 2],
+    h: int,
+}
+struct N26 {
+    a: Option<Box<N27>>,
+    b: Vec<N75>,
+    c: HashMap<String, N13>,
+    d: Option<Rc<N75>>,
+    e: Vec<(int, Option<N13>)>,
+    f: Result<Box<N27>, String>,
+    g: [Option<Box<N13>>; 2],
+    h: int,
+}
+struct N27 {
+    a: Option<Box<N28>>,
+    b: Vec<N82>,
+    c: HashMap<String, N26>,
+    d: Option<Rc<N82>>,
+    e: Vec<(int, Option<N26>)>,
+    f: Result<Box<N28>, String>,
+    g: [Option<Box<N26>>; 2],
+    h: int,
+}
+struct N28 {
+    a: Option<Box<N29>>,
+    b: Vec<N89>,
+    c: HashMap<String, N39>,
+    d: Option<Rc<N89>>,
+    e: Vec<(int, Option<N39>)>,
+    f: Result<Box<N29>, String>,
+    g: [Option<Box<N39>>; 2],
+    h: int,
+}
+struct N29 {
+    a: Option<Box<N30>>,
+    b: Vec<N96>,
+    c: HashMap<String, N52>,
+    d: Option<Rc<N96>>,
+    e: Vec<(int, Option<N52>)>,
+    f: Result<Box<N30>, String>,
+    g: [Option<Box<N52>>; 2],
+    h: int,
+}
+struct N30 {
+    a: Option<Box<N31>>,
+    b: Vec<N103>,
+    c: HashMap<String, N65>,
+    d: Option<Rc<N103>>,
+    e: Vec<(int, Option<N65>)>,
+    f: Result<Box<N31>, String>,
+    g: [Option<Box<N65>>; 2],
+    h: int,
+}
+struct N31 {
+    a: Option<Box<N32>>,
+    b: Vec<N0>,
+    c: HashMap<String, N78>,
+    d: Option<Rc<N0>>,
+    e: Vec<(int, Option<N78>)>,
+    f: Result<Box<N32>, String>,
+    g: [Option<Box<N78>>; 2],
+    h: int,
+}
+struct N32 {
+    a: Option<Box<N33>>,
+    b: Vec<N7>,
+    c: HashMap<String, N91>,
+    d: Option<Rc<N7>>,
+    e: Vec<(int, Option<N91>)>,
+    f: Result<Box<N33>, String>,
+    g: [Option<Box<N91>>; 2],
+    h: int,
+}
+struct N33 {
+    a: Option<Box<N34>>,
+    b: Vec<N14>,
+    c: HashMap<String, N104>,
+    d: Option<Rc<N14>>,
+    e: Vec<(int, Option<N104>)>,
+    f: Result<Box<N34>, String>,
+    g: [Option<Box<N104>>; 2],
+    h: int,
+}
+struct N34 {
+    a: Option<Box<N35>>,
+    b: Vec<N21>,
+    c: HashMap<String, N7>,
+    d: Option<Rc<N21>>,
+    e: Vec<(int, Option<N7>)>,
+    f: Result<Box<N35>, String>,
+    g: [Option<Box<N7>>; 2],
+    h: int,
+}
+struct N35 {
+    a: Option<Box<N36>>,
+    b: Vec<N28>,
+    c: HashMap<String, N20>,
+    d: Option<Rc<N28>>,
+    e: Vec<(int, Option<N20>)>,
+    f: Result<Box<N36>, String>,
+    g: [Option<Box<N20>>; 2],
+    h: int,
+}
+struct N36 {
+    a: Option<Box<N37>>,
+    b: Vec<N35>,
+    c: HashMap<String, N33>,
+    d: Option<Rc<N35>>,
+    e: Vec<(int, Option<N33>)>,
+    f: Result<Box<N37>, String>,
+    g: [Option<Box<N33>>; 2],
+    h: int,
+}
+struct N37 {
+    a: Option<Box<N38>>,
+    b: Vec<N42>,
+    c: HashMap<String, N46>,
+    d: Option<Rc<N42>>,
+    e: Vec<(int, Option<N46>)>,
+    f: Result<Box<N38>, String>,
+    g: [Option<Box<N46>>; 2],
+    h: int,
+}
+struct N38 {
+    a: Option<Box<N39>>,
+    b: Vec<N49>,
+    c: HashMap<String, N59>,
+    d: Option<Rc<N49>>,
+    e: Vec<(int, Option<N59>)>,
+    f: Result<Box<N39>, String>,
+    g: [Option<Box<N59>>; 2],
+    h: int,
+}
+struct N39 {
+    a: Option<Box<N40>>,
+    b: Vec<N56>,
+    c: HashMap<String, N72>,
+    d: Option<Rc<N56>>,
+    e: Vec<(int, Option<N72>)>,
+    f: Result<Box<N40>, String>,
+    g: [Option<Box<N72>>; 2],
+    h: int,
+}
+struct N40 {
+    a: Option<Box<N41>>,
+    b: Vec<N63>,
+    c: HashMap<String, N85>,
+    d: Option<Rc<N63>>,
+    e: Vec<(int, Option<N85>)>,
+    f: Result<Box<N41>, String>,
+    g: [Option<Box<N85>>; 2],
+    h: int,
+}
+struct N41 {
+    a: Option<Box<N42>>,
+    b: Vec<N70>,
+    c: HashMap<String, N98>,
+    d: Option<Rc<N70>>,
+    e: Vec<(int, Option<N98>)>,
+    f: Result<Box<N42>, String>,
+    g: [Option<Box<N98>>; 2],
+    h: int,
+}
+struct N42 {
+    a: Option<Box<N43>>,
+    b: Vec<N77>,
+    c: HashMap<String, N1>,
+    d: Option<Rc<N77>>,
+    e: Vec<(int, Option<N1>)>,
+    f: Result<Box<N43>, String>,
+    g: [Option<Box<N1>>; 2],
+    h: int,
+}
+struct N43 {
+    a: Option<Box<N44>>,
+    b: Vec<N84>,
+    c: HashMap<String, N14>,
+    d: Option<Rc<N84>>,
+    e: Vec<(int, Option<N14>)>,
+    f: Result<Box<N44>, String>,
+    g: [Option<Box<N14>>; 2],
+    h: int,
+}
+struct N44 {
+    a: Option<Box<N45>>,
+    b: Vec<N91>,
+    c: HashMap<String, N27>,
+    d: Option<Rc<N91>>,
+    e: Vec<(int, Option<N27>)>,
+    f: Result<Box<N45>, String>,
+    g: [Option<Box<N27>>; 2],
+    h: int,
+}
+struct N45 {
+    a: Option<Box<N46>>,
+    b: Vec<N98>,
+    c: HashMap<String, N40>,
+    d: Option<Rc<N98>>,
+    e: Vec<(int, Option<N40>)>,
+    f: Result<Box<N46>, String>,
+    g: [Option<Box<N40>>; 2],
+    h: int,
+}
+struct N46 {
+    a: Option<Box<N47>>,
+    b: Vec<N105>,
+    c: HashMap<String, N53>,
+    d: Option<Rc<N105>>,
+    e: Vec<(int, Option<N53>)>,
+    f: Result<Box<N47>, String>,
+    g: [Option<Box<N53>>; 2],
+    h: int,
+}
+struct N47 {
+    a: Option<Box<N48>>,
+    b: Vec<N2>,
+    c: HashMap<String, N66>,
+    d: Option<Rc<N2>>,
+    e: Vec<(int, Option<N66>)>,
+    f: Result<Box<N48>, String>,
+    g: [Option<Box<N66>>; 2],
+    h: int,
+}
+struct N48 {
+    a: Option<Box<N49>>,
+    b: Vec<N9>,
+    c: HashMap<String, N79>,
+    d: Option<Rc<N9>>,
+    e: Vec<(int, Option<N79>)>,
+    f: Result<Box<N49>, String>,
+    g: [Option<Box<N79>>; 2],
+    h: int,
+}
+struct N49 {
+    a: Option<Box<N50>>,
+    b: Vec<N16>,
+    c: HashMap<String, N92>,
+    d: Option<Rc<N16>>,
+    e: Vec<(int, Option<N92>)>,
+    f: Result<Box<N50>, String>,
+    g: [Option<Box<N92>>; 2],
+    h: int,
+}
+struct N50 {
+    a: Option<Box<N51>>,
+    b: Vec<N23>,
+    c: HashMap<String, N105>,
+    d: Option<Rc<N23>>,
+    e: Vec<(int, Option<N105>)>,
+    f: Result<Box<N51>, String>,
+    g: [Option<Box<N105>>; 2],
+    h: int,
+}
+struct N51 {
+    a: Option<Box<N52>>,
+    b: Vec<N30>,
+    c: HashMap<String, N8>,
+    d: Option<Rc<N30>>,
+    e: Vec<(int, Option<N8>)>,
+    f: Result<Box<N52>, String>,
+    g: [Option<Box<N8>>; 2],
+    h: int,
+}
+struct N52 {
+    a: Option<Box<N53>>,
+    b: Vec<N37>,
+    c: HashMap<String, N21>,
+    d: Option<Rc<N37>>,
+    e: Vec<(int, Option<N21>)>,
+    f: Result<Box<N53>, String>,
+    g: [Option<Box<N21>>; 2],
+    h: int,
+}
+struct N53 {
+    a: Option<Box<N54>>,
+    b: Vec<N44>,
+    c: HashMap<String, N34>,
+    d: Option<Rc<N44>>,
+    e: Vec<(int, Option<N34>)>,
+    f: Result<Box<N54>, String>,
+    g: [Option<Box<N34>>; 2],
+    h: int,
+}
+struct N54 {
+    a: Option<Box<N55>>,
+    b: Vec<N51>,
+    c: HashMap<String, N47>,
+    d: Option<Rc<N51>>,
+    e: Vec<(int, Option<N47>)>,
+    f: Result<Box<N55>, String>,
+    g: [Option<Box<N47>>; 2],
+    h: int,
+}
+struct N55 {
+    a: Option<Box<N56>>,
+    b: Vec<N58>,
+    c: HashMap<String, N60>,
+    d: Option<Rc<N58>>,
+    e: Vec<(int, Option<N60>)>,
+    f: Result<Box<N56>, String>,
+    g: [Option<Box<N60>>; 2],
+    h: int,
+}
+struct N56 {
+    a: Option<Box<N57>>,
+    b: Vec<N65>,
+    c: HashMap<String, N73>,
+    d: Option<Rc<N65>>,
+    e: Vec<(int, Option<N73>)>,
+    f: Result<Box<N57>, String>,
+    g: [Option<Box<N73>>; 2],
+    h: int,
+}
+struct N57 {
+    a: Option<Box<N58>>,
+    b: Vec<N72>,
+    c: HashMap<String, N86>,
+    d: Option<Rc<N72>>,
+    e: Vec<(int, Option<N86>)>,
+    f: Result<Box<N58>, String>,
+    g: [Option<Box<N86>>; 2],
+    h: int,
+}
+struct N58 {
+    a: Option<Box<N59>>,
+    b: Vec<N79>,
+    c: HashMap<String, N99>,
+    d: Option<Rc<N79>>,
+    e: Vec<(int, Option<N99>)>,
+    f: Result<Box<N59>, String>,
+    g: [Option<Box<N99>>; 2],
+    h: int,
+}
+struct N59 {
+    a: Option<Box<N60>>,
+    b: Vec<N86>,
+    c: HashMap<String, N2>,
+    d: Option<Rc<N86>>,
+    e: Vec<(int, Option<N2>)>,
+    f: Result<Box<N60>, String>,
+    g: [Option<Box<N2>>; 2],
+    h: int,
+}
+struct N60 {
+    a: Option<Box<N61>>,
+    b: Vec<N93>,
+    c: HashMap<String, N15>,
+    d: Option<Rc<N93>>,
+    e: Vec<(int, Option<N15>)>,
+    f: Result<Box<N61>, String>,
+    g: [Option<Box<N15>>; 2],
+    h: int,
+}
+struct N61 {
+    a: Option<Box<N62>>,
+    b: Vec<N100>,
+    c: HashMap<String, N28>,
+    d: Option<Rc<N100>>,
+    e: Vec<(int, Option<N28>)>,
+    f: Result<Box<N62>, String>,
+    g: [Option<Box<N28>>; 2],
+    h: int,
+}
+struct N62 {
+    a: Option<Box<N63>>,
+    b: Vec<N107>,
+    c: HashMap<String, N41>,
+    d: Option<Rc<N107>>,
+    e: Vec<(int, Option<N41>)>,
+    f: Result<Box<N63>, String>,
+    g: [Option<Box<N41>>; 2],
+    h: int,
+}
+struct N63 {
+    a: Option<Box<N64>>,
+    b: Vec<N4>,
+    c: HashMap<String, N54>,
+    d: Option<Rc<N4>>,
+    e: Vec<(int, Option<N54>)>,
+    f: Result<Box<N64>, String>,
+    g: [Option<Box<N54>>; 2],
+    h: int,
+}
+struct N64 {
+    a: Option<Box<N65>>,
+    b: Vec<N11>,
+    c: HashMap<String, N67>,
+    d: Option<Rc<N11>>,
+    e: Vec<(int, Option<N67>)>,
+    f: Result<Box<N65>, String>,
+    g: [Option<Box<N67>>; 2],
+    h: int,
+}
+struct N65 {
+    a: Option<Box<N66>>,
+    b: Vec<N18>,
+    c: HashMap<String, N80>,
+    d: Option<Rc<N18>>,
+    e: Vec<(int, Option<N80>)>,
+    f: Result<Box<N66>, String>,
+    g: [Option<Box<N80>>; 2],
+    h: int,
+}
+struct N66 {
+    a: Option<Box<N67>>,
+    b: Vec<N25>,
+    c: HashMap<String, N93>,
+    d: Option<Rc<N25>>,
+    e: Vec<(int, Option<N93>)>,
+    f: Result<Box<N67>, String>,
+    g: [Option<Box<N93>>; 2],
+    h: int,
+}
+struct N67 {
+    a: Option<Box<N68>>,
+    b: Vec<N32>,
+    c: HashMap<String, N106>,
+    d: Option<Rc<N32>>,
+    e: Vec<(int, Option<N106>)>,
+    f: Result<Box<N68>, String>,
+    g: [Option<Box<N106>>; 2],
+    h: int,
+}
+struct N68 {
+    a: Option<Box<N69>>,
+    b: Vec<N39>,
+    c: HashMap<String, N9>,
+    d: Option<Rc<N39>>,
+    e: Vec<(int, Option<N9>)>,
+    f: Result<Box<N69>, String>,
+    g: [Option<Box<N9>>; 2],
+    h: int,
+}
+struct N69 {
+    a: Option<Box<N70>>,
+    b: Vec<N46>,
+    c: HashMap<String, N22>,
+    d: Option<Rc<N46>>,
+    e: Vec<(int, Option<N22>)>,
+    f: Result<Box<N70>, String>,
+    g: [Option<Box<N22>>; 2],
+    h: int,
+}
+struct N70 {
+    a: Option<Box<N71>>,
+    b: Vec<N53>,
+    c: HashMap<String, N35>,
+    d: Option<Rc<N53>>,
+    e: Vec<(int, Option<N35>)>,
+    f: Result<Box<N71>, String>,
+    g: [Option<Box<N35>>; 2],
+    h: int,
+}
+struct N71 {
+    a: Option<Box<N72>>,
+    b: Vec<N60>,
+    c: HashMap<String, N48>,
+    d: Option<Rc<N60>>,
+    e: Vec<(int, Option<N48>)>,
+    f: Result<Box<N72>, String>,
+    g: [Option<Box<N48>>; 2],
+    h: int,
+}
+struct N72 {
+    a: Option<Box<N73>>,
+    b: Vec<N67>,
+    c: HashMap<String, N61>,
+    d: Option<Rc<N67>>,
+    e: Vec<(int, Option<N61>)>,
+    f: Result<Box<N73>, String>,
+    g: [Option<Box<N61>>; 2],
+    h: int,
+}
+struct N73 {
+    a: Option<Box<N74>>,
+    b: Vec<N74>,
+    c: HashMap<String, N74>,
+    d: Option<Rc<N74>>,
+    e: Vec<(int, Option<N74>)>,
+    f: Result<Box<N74>, String>,
+    g: [Option<Box<N74>>; 2],
+    h: int,
+}
+struct N74 {
+    a: Option<Box<N75>>,
+    b: Vec<N81>,
+    c: HashMap<String, N87>,
+    d: Option<Rc<N81>>,
+    e: Vec<(int, Option<N87>)>,
+    f: Result<Box<N75>, String>,
+    g: [Option<Box<N87>>; 2],
+    h: int,
+}
+struct N75 {
+    a: Option<Box<N76>>,
+    b: Vec<N88>,
+    c: HashMap<String, N100>,
+    d: Option<Rc<N88>>,
+    e: Vec<(int, Option<N100>)>,
+    f: Result<Box<N76>, String>,
+    g: [Option<Box<N100>>; 2],
+    h: int,
+}
+struct N76 {
+    a: Option<Box<N77>>,
+    b: Vec<N95>,
+    c: HashMap<String, N3>,
+    d: Option<Rc<N95>>,
+    e: Vec<(int, Option<N3>)>,
+    f: Result<Box<N77>, String>,
+    g: [Option<Box<N3>>; 2],
+    h: int,
+}
+struct N77 {
+    a: Option<Box<N78>>,
+    b: Vec<N102>,
+    c: HashMap<String, N16>,
+    d: Option<Rc<N102>>,
+    e: Vec<(int, Option<N16>)>,
+    f: Result<Box<N78>, String>,
+    g: [Option<Box<N16>>; 2],
+    h: int,
+}
+struct N78 {
+    a: Option<Box<N79>>,
+    b: Vec<N109>,
+    c: HashMap<String, N29>,
+    d: Option<Rc<N109>>,
+    e: Vec<(int, Option<N29>)>,
+    f: Result<Box<N79>, String>,
+    g: [Option<Box<N29>>; 2],
+    h: int,
+}
+struct N79 {
+    a: Option<Box<N80>>,
+    b: Vec<N6>,
+    c: HashMap<String, N42>,
+    d: Option<Rc<N6>>,
+    e: Vec<(int, Option<N42>)>,
+    f: Result<Box<N80>, String>,
+    g: [Option<Box<N42>>; 2],
+    h: int,
+}
+struct N80 {
+    a: Option<Box<N81>>,
+    b: Vec<N13>,
+    c: HashMap<String, N55>,
+    d: Option<Rc<N13>>,
+    e: Vec<(int, Option<N55>)>,
+    f: Result<Box<N81>, String>,
+    g: [Option<Box<N55>>; 2],
+    h: int,
+}
+struct N81 {
+    a: Option<Box<N82>>,
+    b: Vec<N20>,
+    c: HashMap<String, N68>,
+    d: Option<Rc<N20>>,
+    e: Vec<(int, Option<N68>)>,
+    f: Result<Box<N82>, String>,
+    g: [Option<Box<N68>>; 2],
+    h: int,
+}
+struct N82 {
+    a: Option<Box<N83>>,
+    b: Vec<N27>,
+    c: HashMap<String, N81>,
+    d: Option<Rc<N27>>,
+    e: Vec<(int, Option<N81>)>,
+    f: Result<Box<N83>, String>,
+    g: [Option<Box<N81>>; 2],
+    h: int,
+}
+struct N83 {
+    a: Option<Box<N84>>,
+    b: Vec<N34>,
+    c: HashMap<String, N94>,
+    d: Option<Rc<N34>>,
+    e: Vec<(int, Option<N94>)>,
+    f: Result<Box<N84>, String>,
+    g: [Option<Box<N94>>; 2],
+    h: int,
+}
+struct N84 {
+    a: Option<Box<N85>>,
+    b: Vec<N41>,
+    c: HashMap<String, N107>,
+    d: Option<Rc<N41>>,
+    e: Vec<(int, Option<N107>)>,
+    f: Result<Box<N85>, String>,
+    g: [Option<Box<N107>>; 2],
+    h: int,
+}
+struct N85 {
+    a: Option<Box<N86>>,
+    b: Vec<N48>,
+    c: HashMap<String, N10>,
+    d: Option<Rc<N48>>,
+    e: Vec<(int, Option<N10>)>,
+    f: Result<Box<N86>, String>,
+    g: [Option<Box<N10>>; 2],
+    h: int,
+}
+struct N86 {
+    a: Option<Box<N87>>,
+    b: Vec<N55>,
+    c: HashMap<String, N23>,
+    d: Option<Rc<N55>>,
+    e: Vec<(int, Option<N23>)>,
+    f: Result<Box<N87>, String>,
+    g: [Option<Box<N23>>; 2],
+    h: int,
+}
+struct N87 {
+    a: Option<Box<N88>>,
+    b: Vec<N62>,
+    c: HashMap<String, N36>,
+    d: Option<Rc<N62>>,
+    e: Vec<(int, Option<N36>)>,
+    f: Result<Box<N88>, String>,
+    g: [Option<Box<N36>>; 2],
+    h: int,
+}
+struct N88 {
+    a: Option<Box<N89>>,
+    b: Vec<N69>,
+    c: HashMap<String, N49>,
+    d: Option<Rc<N69>>,
+    e: Vec<(int, Option<N49>)>,
+    f: Result<Box<N89>, String>,
+    g: [Option<Box<N49>>; 2],
+    h: int,
+}
+struct N89 {
+    a: Option<Box<N90>>,
+    b: Vec<N76>,
+    c: HashMap<String, N62>,
+    d: Option<Rc<N76>>,
+    e: Vec<(int, Option<N62>)>,
+    f: Result<Box<N90>, String>,
+    g: [Option<Box<N62>>; 2],
+    h: int,
+}
+struct N90 {
+    a: Option<Box<N91>>,
+    b: Vec<N83>,
+    c: HashMap<String, N75>,
+    d: Option<Rc<N83>>,
+    e: Vec<(int, Option<N75>)>,
+    f: Result<Box<N91>, String>,
+    g: [Option<Box<N75>>; 2],
+    h: int,
+}
+struct N91 {
+    a: Option<Box<N92>>,
+    b: Vec<N90>,
+    c: HashMap<String, N88>,
+    d: Option<Rc<N90>>,
+    e: Vec<(int, Option<N88>)>,
+    f: Result<Box<N92>, String>,
+    g: [Option<Box<N88>>; 2],
+    h: int,
+}
+struct N92 {
+    a: Option<Box<N93>>,
+    b: Vec<N97>,
+    c: HashMap<String, N101>,
+    d: Option<Rc<N97>>,
+    e: Vec<(int, Option<N101>)>,
+    f: Result<Box<N93>, String>,
+    g: [Option<Box<N101>>; 2],
+    h: int,
+}
+struct N93 {
+    a: Option<Box<N94>>,
+    b: Vec<N104>,
+    c: HashMap<String, N4>,
+    d: Option<Rc<N104>>,
+    e: Vec<(int, Option<N4>)>,
+    f: Result<Box<N94>, String>,
+    g: [Option<Box<N4>>; 2],
+    h: int,
+}
+struct N94 {
+    a: Option<Box<N95>>,
+    b: Vec<N1>,
+    c: HashMap<String, N17>,
+    d: Option<Rc<N1>>,
+    e: Vec<(int, Option<N17>)>,
+    f: Result<Box<N95>, String>,
+    g: [Option<Box<N17>>; 2],
+    h: int,
+}
+struct N95 {
+    a: Option<Box<N96>>,
+    b: Vec<N8>,
+    c: HashMap<String, N30>,
+    d: Option<Rc<N8>>,
+    e: Vec<(int, Option<N30>)>,
+    f: Result<Box<N96>, String>,
+    g: [Option<Box<N30>>; 2],
+    h: int,
+}
+struct N96 {
+    a: Option<Box<N97>>,
+    b: Vec<N15>,
+    c: HashMap<String, N43>,
+    d: Option<Rc<N15>>,
+    e: Vec<(int, Option<N43>)>,
+    f: Result<Box<N97>, String>,
+    g: [Option<Box<N43>>; 2],
+    h: int,
+}
+struct N97 {
+    a: Option<Box<N98>>,
+    b: Vec<N22>,
+    c: HashMap<String, N56>,
+    d: Option<Rc<N22>>,
+    e: Vec<(int, Option<N56>)>,
+    f: Result<Box<N98>, String>,
+    g: [Option<Box<N56>>; 2],
+    h: int,
+}
+struct N98 {
+    a: Option<Box<N99>>,
+    b: Vec<N29>,
+    c: HashMap<String, N69>,
+    d: Option<Rc<N29>>,
+    e: Vec<(int, Option<N69>)>,
+    f: Result<Box<N99>, String>,
+    g: [Option<Box<N69>>; 2],
+    h: int,
+}
+struct N99 {
+    a: Option<Box<N100>>,
+    b: Vec<N36>,
+    c: HashMap<String, N82>,
+    d: Option<Rc<N36>>,
+    e: Vec<(int, Option<N82>)>,
+    f: Result<Box<N100>, String>,
+    g: [Option<Box<N82>>; 2],
+    h: int,
+}
+struct N100 {
+    a: Option<Box<N101>>,
+    b: Vec<N43>,
+    c: HashMap<String, N95>,
+    d: Option<Rc<N43>>,
+    e: Vec<(int, Option<N95>)>,
+    f: Result<Box<N101>, String>,
+    g: [Option<Box<N95>>; 2],
+    h: int,
+}
+struct N101 {
+    a: Option<Box<N102>>,
+    b: Vec<N50>,
+    c: HashMap<String, N108>,
+    d: Option<Rc<N50>>,
+    e: Vec<(int, Option<N108>)>,
+    f: Result<Box<N102>, String>,
+    g: [Option<Box<N108>>; 2],
+    h: int,
+}
+struct N102 {
+    a: Option<Box<N103>>,
+    b: Vec<N57>,
+    c: HashMap<String, N11>,
+    d: Option<Rc<N57>>,
+    e: Vec<(int, Option<N11>)>,
+    f: Result<Box<N103>, String>,
+    g: [Option<Box<N11>>; 2],
+    h: int,
+}
+struct N103 {
+    a: Option<Box<N104>>,
+    b: Vec<N64>,
+    c: HashMap<String, N24>,
+    d: Option<Rc<N64>>,
+    e: Vec<(int, Option<N24>)>,
+    f: Result<Box<N104>, String>,
+    g: [Option<Box<N24>>; 2],
+    h: int,
+}
+struct N104 {
+    a: Option<Box<N105>>,
+    b: Vec<N71>,
+    c: HashMap<String, N37>,
+    d: Option<Rc<N71>>,
+    e: Vec<(int, Option<N37>)>,
+    f: Result<Box<N105>, String>,
+    g: [Option<Box<N37>>; 2],
+    h: int,
+}
+struct N105 {
+    a: Option<Box<N106>>,
+    b: Vec<N78>,
+    c: HashMap<String, N50>,
+    d: Option<Rc<N78>>,
+    e: Vec<(int, Option<N50>)>,
+    f: Result<Box<N106>, String>,
+    g: [Option<Box<N50>>; 2],
+    h: int,
+}
+struct N106 {
+    a: Option<Box<N107>>,
+    b: Vec<N85>,
+    c: HashMap<String, N63>,
+    d: Option<Rc<N85>>,
+    e: Vec<(int, Option<N63>)>,
+    f: Result<Box<N107>, String>,
+    g: [Option<Box<N63>>; 2],
+    h: int,
+}
+struct N107 {
+    a: Option<Box<N108>>,
+    b: Vec<N92>,
+    c: HashMap<String, N76>,
+    d: Option<Rc<N92>>,
+    e: Vec<(int, Option<N76>)>,
+    f: Result<Box<N108>, String>,
+    g: [Option<Box<N76>>; 2],
+    h: int,
+}
+struct N108 {
+    a: Option<Box<N109>>,
+    b: Vec<N99>,
+    c: HashMap<String, N89>,
+    d: Option<Rc<N99>>,
+    e: Vec<(int, Option<N89>)>,
+    f: Result<Box<N109>, String>,
+    g: [Option<Box<N89>>; 2],
+    h: int,
+}
+struct N109 {
+    a: Option<Box<N0>>,
+    b: Vec<N106>,
+    c: HashMap<String, N102>,
+    d: Option<Rc<N106>>,
+    e: Vec<(int, Option<N102>)>,
+    f: Result<Box<N0>, String>,
+    g: [Option<Box<N102>>; 2],
+    h: int,
+}
+
+fn leaf(h: int) -> N3 {
+    N3 { a: None, b: [], c: HashMap::new(), d: None, e: [], f: Err("none".to_string()), g: [None, None], h }
+}
+
+struct Holder {
+    root: N3,
+    all: Vec<N3>,
+}
+
+fn held(h: Holder) -> Holder {
+    h
+}
+
+test "a large model is moved, held and returned" {
+    let mut h = Holder { root: leaf(7), all: [] };
+    h.all.push(leaf(1));
+    h.all.push(leaf(2));
+    let h = held(h);
+    let moved = h.root;
+    moved.h + h.all.len()  // => 9
+}

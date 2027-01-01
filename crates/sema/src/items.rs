@@ -102,12 +102,16 @@ pub(crate) struct Counts {
 }
 
 impl ItemTree {
-    /// The most structs and enums, each with its arguments, that a walk of what a type holds
-    /// looks into: each once, so that a walk takes time in the number of them and not in
-    /// the number of ways one holds another. Past it a walk gives its cautious answer. A
-    /// type that holds itself with ever larger arguments, the one way to have more, is
-    /// refused where it is declared (`item.struct.recursive.2`).
-    pub(crate) const WALKED: usize = 4096;
+    /// The most types one walk of what a type holds looks into, each once: more than the
+    /// types of a program, each of which is looked into once for every walk. Past it a walk
+    /// gives its cautious answer.
+    pub(crate) const WALKED: usize = 1 << 20;
+
+    /// The largest type, in the types it is written with, that a walk of what a type holds
+    /// looks into. A type that holds itself with ever larger arguments, the one way to hold
+    /// types without end, is refused where it is declared (`item.struct.recursive.2`), and
+    /// a walk of it ends here with its cautious answer.
+    pub(crate) const SIZED: usize = 1024;
 
     /// `ty` as a message names it: a hidden struct by what code names it by, a wrapped
     /// function's arguments as `f::Args` (`attr.around.args.1`), which is that struct at the

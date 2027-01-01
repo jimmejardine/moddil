@@ -659,9 +659,21 @@ pub fn grows_above(
 }
 
 /// How deep the type arguments of an instance nest before the instances are taken to have
-/// no end: `f::<T>` calling `f::<Option<T>>` makes each one deeper than the last, and the
-/// walk stops long before a type is too deep to work with.
+/// no end, where they nest deeper than those of the instance of the same function it was
+/// reached from: `f::<T>` calling `f::<Option<T>>` makes each one deeper than the last, and
+/// the walk stops long before a type is too deep to work with. A type a program writes that
+/// deep is reached from no shallower one.
 const DEPTH: u32 = 64;
+
+/// How deep the types `ty` holds nest.
+fn depth(ty: &Ty) -> u32 {
+    let mut deepest = 0;
+    let _ = ty.map(&mut |t| {
+        deepest = deepest.max(depth(t));
+        t.clone()
+    });
+    deepest + 1
+}
 
 /// Whether `ty` holds types nested more than `depth` deep.
 fn nests(ty: &Ty, depth: u32) -> bool {
@@ -763,8 +775,9 @@ fn collect_until<'a, 'db>(
                     return Err(None);
                 }
                 let many = !instance.targs.is_empty() && c.chain(next - 1, instance.item) > CHAIN;
-                if many || heavy(&instance.targs) || instance.targs.iter().any(|t| nests(t, DEPTH))
-                {
+                let deep = instance.targs.iter().any(|t| nests(t, DEPTH))
+                    && c.deepens(next - 1, &instance);
+                if many || heavy(&instance.targs) || deep {
                     return Err(Some(c.blamed(next - 1, instance)));
                 }
                 walked += 1;
@@ -896,6 +909,21 @@ impl Collector<'_, '_> {
             }
         }
         n
+    }
+
+    /// Whether the type arguments of `instance`, at index `i`, nest deeper than those of the
+    /// nearest instance of the same item on the way it was reached.
+    fn deepens(&self, mut i: usize, instance: &Instance) -> bool {
+        let deepest = |inst: &Instance| inst.targs.iter().map(depth).max().unwrap_or(0);
+        while let Some(&up) = self.parents.get(&i) {
+            i = up;
+            if let Code::Item(inst) = self.out.instances.code(i)
+                && inst.item == instance.item
+            {
+                return deepest(inst) < deepest(instance);
+            }
+        }
+        false
     }
 
     /// The instance to name for `instance`, at index `i`, whose type arguments show the
