@@ -1020,6 +1020,29 @@ January 2027.
   (`ffi`, `gpu`, `lsp`, `os`, `py`, `sched`, `sources`, `test-support`): a mod's README is made
   from its `lib.moddil`'s doc comment by `moddil doc`, so it cannot fall behind.
 
+**P173. Crates that depend on one another for the wrong thing** (`crates/interp`,
+`crates/mir`, `crates/rt`, `crates/native`, `crates/llvm`, `crates/wasm`; each M or L). Found
+by the codebase review of January 2027: four edges of the crates' graph are there for
+something that belongs to neither end.
+- Checking a program is the interpreter's: `crates/interp` holds the database's making
+  (`database`), a program's diagnostics and the cache of checked mods (`checked.rs`, 1,100
+  lines), so `crates/native`, `crates/llvm`, `crates/wasm`, `crates/lsp` and the CLI depend on
+  the interpreter to check before they compile. These move to a crate of their own, below
+  every runner (L).
+- `crates/mir` depends on the runtime, `crates/rt`, for the conversions between number types
+  and a number's text (`moddil_rt::num`): functions of bits, with no runtime in them. They
+  move to a small crate both use, and the compiler's middle no longer builds the scheduler.
+- `crates/llvm` and `crates/wasm` depend on `crates/native`, the Cranelift backend, for what
+  is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
+  functions and `shared`. With what P163 moves, that is a crate of what the backends share,
+  and LLVM's builds without Cranelift.
+- The values a `const` leaves for compiled code (`Frozen`, `FrozenRef`, `FrozenValue`) are the
+  interpreter's types, which `crates/native` and `crates/llvm` lower: the data moves to
+  `crates/mir`, and the interpreter fills it.
+- `crates/native` takes `crates/llvm` as a development dependency, for the benchmarks' LLVM
+  column, and `crates/llvm` depends on `crates/native`: the benchmarks move to a crate of
+  their own, above both.
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
