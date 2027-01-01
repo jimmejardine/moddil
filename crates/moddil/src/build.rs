@@ -48,7 +48,9 @@ pub(crate) fn c_code(
     checked: &Checked,
     target: &TargetSpec,
 ) -> Result<Vec<moddil_ffi::Built>, String> {
-    moddil_native::c_code::built_for(&checked.db, checked.program, &checked.project, target)
+    let reached = checked.reached_c(checked.program, target.target);
+    let (db, project) = (&checked.db, &checked.project);
+    moddil_native::c_code::built_reached(db, checked.program, project, target, &reached)
         .map_err(|why| format!("building the C code: {why}"))
 }
 

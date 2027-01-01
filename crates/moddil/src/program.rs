@@ -184,13 +184,41 @@ impl Checked {
     /// The C function it calls.
     pub(crate) fn runs_as_wasm(&self) -> Result<(), String> {
         let wasm = moddil_syntax::target::Target::WASM;
-        match moddil_mir::reaches_c(&self.db, self.program_for(wasm), wasm) {
-            Some(f) => Err(format!(
-                "{} calls C (`{f}`), which runs only in native code and on the MIR interpreter, \
+        let program = self.program_for(wasm);
+        // The one found last, as `moddil_mir::reaches_c` names it.
+        match self.reached_c(program, wasm).last() {
+            Some(&f) => Err(format!(
+                "{} calls C (`{}`), which runs only in native code and on the MIR interpreter, \
                  not as WebAssembly yet",
-                self.name
+                self.name,
+                moddil_sema::item_tree(&self.db, program).fns[f as usize].name
             )),
             None => Ok(()),
         }
+    }
+
+    /// The C functions `program` (this one, as it is for `target`) may call from its entry
+    /// points when compiled for `target`, in the order found (`moddil_mir::reached_c`): what
+    /// decides which mods' C code a run loads and a build links, and whether it runs as
+    /// WebAssembly. Finding them walks every instance the program reaches, a second for a
+    /// small program on the standard mods, so they are kept with what this compiler made of
+    /// the program (`moddil_interp::checked::made`): a program that did not change reaches
+    /// what it did.
+    pub(crate) fn reached_c(
+        &self,
+        program: Program,
+        target: moddil_syntax::target::Target,
+    ) -> Vec<u32> {
+        let how = format!("the C reached for {target:?}");
+        if let Some(parts) = moddil_interp::checked::made(&self.db, program, &how)
+            && let [kept] = &parts[..]
+            && let (fns, []) = kept.as_chunks::<4>()
+        {
+            return fns.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        }
+        let reached = moddil_mir::reached_c(&self.db, program, target);
+        let kept = reached.iter().flat_map(|f| f.to_le_bytes()).collect();
+        moddil_interp::checked::keep_made(&self.db, program, &how, &[kept]);
+        reached
     }
 }

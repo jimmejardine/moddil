@@ -72,7 +72,10 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   and `--timings` says whether the code was generated or the cache's, and how long the link
   took. The code `moddil run` and each worker of `moddil test` generate is kept too, as an
   object the next run of the program as it is loads in place of generating it (on x86-64
-  Windows and Linux; `--timings` says which it was, and how long it took). A method a derive function's template
+  Windows and Linux; `--timings` says which it was, and how long it took). The C functions
+  a program reaches are kept with them (which mods' C code `run` and `test` load and `build`
+  links, and whether it runs as WebAssembly): finding them walks all the program reaches, which a
+  program that did not change is spared. A method a derive function's template
   makes for another mod's type is checked every time, and a mod with a warning in a method
   made from a template has no entry. `MODDIL_CACHE_CHECKED=off` reads and writes none, and a program of one
   file has none. `--timings` (before the command) shows on standard error how long reading

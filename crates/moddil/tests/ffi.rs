@@ -407,10 +407,14 @@ fn c_is_fetched_only_when_called() {
         );
     }
     std::fs::write(dir.join("src/lib.moddil"), lib("native_twice")).expect("written");
-    let out = run(false);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{stderr}");
-    assert!(stderr.contains("missing.tar.gz"), "{stderr}");
+    // Twice: the second run has what the program reaches from the first, kept with the
+    // program (the cache of what a compiler made), and not what it reached before it changed.
+    for _ in 0..2 {
+        let out = run(false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{stderr}");
+        assert!(stderr.contains("missing.tar.gz"), "{stderr}");
+    }
 }
 
 /// Per-target code (`comptime.target.1`): a function whose WASM branch is Moddil and whose other

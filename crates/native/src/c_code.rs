@@ -25,12 +25,25 @@ pub fn built_for(
     project: &Project,
     target: &TargetSpec,
 ) -> Result<Vec<moddil_ffi::Built>, String> {
+    let reached = moddil_mir::reached_c(db, program, target.target);
+    built_reached(db, program, project, target, &reached)
+}
+
+/// As [`built_for`], for one who has the C functions the program may call when compiled for
+/// `target` already (`moddil_mir::reached_c`'s): `reached`.
+pub fn built_reached(
+    db: &dyn Db,
+    program: Program,
+    project: &Project,
+    target: &TargetSpec,
+    reached: &[u32],
+) -> Result<Vec<moddil_ffi::Built>, String> {
     let items = moddil_sema::item_tree(db, program);
     // Only the mods whose C the program may call: one it never calls is not fetched or built.
     let host = target.target;
-    let reached: std::collections::HashSet<u32> = moddil_mir::reached_c(db, program, host)
-        .into_iter()
-        .map(|f| items.mod_of(items.fns[f as usize].module))
+    let reached: std::collections::HashSet<u32> = reached
+        .iter()
+        .map(|&f| items.mod_of(items.fns[f as usize].module))
         .collect();
     let mut out = Vec::new();
     for (i, m) in project.mods.iter().enumerate() {
