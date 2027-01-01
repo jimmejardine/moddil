@@ -89,9 +89,11 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   under it and read in place of the passes and the code generation. A function that is one
   module's alone (a shim, the personality, one the list does not have) has the part's name
   after its own, as each part may have one and a function with a frame is a symbol. A site's
-  number is the part's own, added to a word (`moddil_site_base$…`) that one more module
-  defines, with the program's tables and the function the entry calls to register every
-  part's frames (`moddil_register_frames_all`).
+  number is a constant, as in one object: a part's sites begin after the room of the parts
+  before it (more than they have, the program's own part last), so one more site in a part
+  moves no other until its room is full. One more module has the program's tables and the
+  function the entry calls to register every part's frames
+  (`moddil_register_frames_all`).
 - **Frames from an object** ([`src/eh.rs`](src/eh.rs)). LLVM's code leaves by `invoke` and
   `landingpad`, with a personality of ours that nothing calls: for a personality it does not
   know, LLVM writes the Itanium ABI's call-site tables, on Windows too (with the MSVC triple,

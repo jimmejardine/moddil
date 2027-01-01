@@ -290,12 +290,6 @@ impl Ir {
         unsafe { (self.api.LLVMSetPersonalityFn)(f, Value(std::ptr::null_mut())) }
     }
 
-    /// Says the global another object defines is never written.
-    pub(crate) fn set_constant(&self, g: Value) {
-        // SAFETY: a global of this module.
-        unsafe { (self.api.LLVMSetGlobalConstant)(g, 1) }
-    }
-
     pub(crate) fn set_hidden(&self, v: Value) {
         // SAFETY: a global of this module.
         unsafe { (self.api.LLVMSetVisibility)(v, ffi::HIDDEN) }

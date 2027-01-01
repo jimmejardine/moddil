@@ -196,52 +196,17 @@ deploys with compiler-checked compatibility between versions
     again. So a change to a mod beneath the program's own makes its object and those of
     the mods that had its small functions copied in, which is most often the program's
     own too.
-  - Measured on five programs built both ways (two of the examples and three written for
-    it with hot loops over another mod's functions and the prelude's `Vec`), the run time
-    of a program built from parts was within 2% of the one object's, which is what two
-    runs of one program differ by here.
-- A run's and a test's code is objects, loaded into the compiler's process in place of code
-  made in memory: one format for what is linked and what is run, and a loader small enough
-  to own (the relocations of one code generator's objects). A `--wasm` run's and test's
-  module is kept whole, with what a run reads beside it.
-- A run's and a test's code is kept a mod at a time: an object for each mod that has some of
-  what the entries reach (and one of the prelude's), loaded together, so a program that
-  changed generates the code of the mods whose code changed and reads the others'. A test's
-  worker keeps the objects of its share of the tests.
-  - **Whose a function is.** An instance that names anything of the program's own mod (its
-    item, or a type among its type arguments) is of that mod's object, which is the one that
-    changes; any other is of the mod its item is written in, a type's glue of the last mod
-    its type names, and what names no mod the prelude's. So `Vec<Order>::push` is in the
-    object of the mod that declares `Order` when that is the program's own, and the objects
-    of the mods beneath hold only what is made from them.
-  - **The key** of an object is a hash of what the code generator is given for it: each
-    function's IR, each datum, every symbol declared with its linkage and signature, the
-    processor and its features. It is known before anything is compiled, and it is of all the
-    bytes come from, so no key is needed for what the IR was made from (a body, a layout, what
-    was inlined, a check proven): a hit is an object the compiler would have made again to
-    the byte. Every function is lowered to IR on every run to know it, a tenth of the time
-    compiling it takes.
-  - **Nothing in an object is a number of the whole program.** Another mod's function is a
-    symbol by its name; a trap's or a call's site and a vtable's type are numbered in the
-    object from 0, and added to a symbol whose value the loader gives (where the object's
-    begin among the program's); a `const`'s slot is a symbol of the object that has its
-    function. Where a site is (its file, its lines) is not in the object at all: the list
-    is made with the IR on every run, so a mod whose lines moved keeps its code.
-  - A program as it was run before is found by one row under the key of the program whole,
-    which names its objects: nothing is lowered, as before.
-  - What it does not spare: checking the changed mod, the MIR and the IR of all the program
-    reaches (0.15 s of the 0.5 s a small program on the standard mods took to generate),
-    and a mod's object whole when the program reaches one more function of it.
-- The local store is in the per-user cache directory (`MODDIL_CACHE`, or the platform's: the
-  one fetched sources are kept in), so branches and worktrees share it: a key is made from a
-  mod's contents, not from where it is.
-- The cache process runs only when asked for (`moddil cache start`): no command starts a process
-  that outlives it. It ends after 30 minutes without a command, when it is stopped, or when
-  the compiler it was started from is replaced.
-- A command reaches it over a named pipe on Windows and a Unix socket elsewhere, named for the
-  user, the compiler and the cache directory.
-- It learns of an edit by reading the program's files again for each command, and gives the
-  files that differ their new text in the database it kept: no file watcher.
+  - **A site's number is a constant of the code**, as in one object, so a call stores its
+    site with the same instructions: a part's sites begin after the room of the parts
+    before it (a power of two above what they have; the program's own part is last), and
+    one more site in a part moves the others, and so makes their objects again, only when
+    its room is full.
+  - What is lost is what LLVM knew of a function it did not inline because its body was in
+    the module (a large function of another mod is a declaration). Measured on a loop
+    written for it, over another mod's small functions and the prelude's `Vec`, the program
+    built from parts took 1.5% to 2.7% longer than the one object's (0.91 s to 0.89 s);
+    `examples/fmsynth` and `examples/mandelbulb` ran in the same time both ways, within
+    what two runs of one program differ by.
 
 **Trust**
 - A shared cache is a supply-chain risk (cache poisoning).

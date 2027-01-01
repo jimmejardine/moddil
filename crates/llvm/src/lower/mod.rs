@@ -68,6 +68,8 @@ pub(crate) struct Part {
     pub(crate) me: u32,
     /// The part's name among those linked, which its symbols of the program's tables have.
     pub(crate) tag: String,
+    /// Where the part's sites begin among the program's.
+    pub(crate) site_base: u32,
 }
 
 /// Whose a function is, in a part of a program's code.
@@ -182,8 +184,6 @@ pub(crate) struct Compiler<'db> {
     names: HashSet<String>,
     /// Where the module is one part of the program's code, which part.
     pub(crate) part: Option<Part>,
-    /// In a part: the word that holds where its sites begin among the program's.
-    site_base: Option<Value>,
     /// In a part: how far from the part's own code each copy of another part's function
     /// is, and the function being compiled.
     copies: HashMap<usize, u8>,
@@ -254,7 +254,6 @@ impl<'db> Compiler<'db> {
             uses_alloc: *moddil_sema::installs_alloc(db, program),
             names: HashSet::new(),
             part,
-            site_base: None,
             copies: HashMap::new(),
             copy_depth: 0,
         })
@@ -894,31 +893,15 @@ impl<'db> Compiler<'db> {
         (self.sites.len() - 1) as u32
     }
 
-    /// Site `n`'s number as code passes it to the runtime, an `i32` made where the code
-    /// is: the number itself (`n` may have `moddil_rt::UNCONTAINED` set), or in a part of
-    /// the program's code, whose sites are counted from where the part's begin, that and
-    /// the number.
+    /// Site `n`'s number as code passes it to the runtime, an `i32`: the number itself
+    /// (`n` may have `moddil_rt::UNCONTAINED` set), or in a part of the program's code,
+    /// whose sites are counted from where the part's begin, that and the number. It is a
+    /// constant in both: what a call stores of its site is then the same instructions in a
+    /// part as in the one object.
     pub(crate) fn site_value(&mut self, n: u32) -> Value {
-        let Some(part) = &self.part else {
-            return self.ir.i32(n);
-        };
-        let ir = &self.ir;
-        let base = *self.site_base.get_or_insert_with(|| {
-            let g = ir.extern_global(&format!("{}${}", crate::parts::SITE_BASE, part.tag));
-            ir.set_hidden(g);
-            ir.set_constant(g);
-            g
-        });
+        let base = self.part.as_ref().map_or(0, |part| part.site_base);
         let flag = n & moddil_rt::UNCONTAINED;
-        let site = ir.add(
-            ir.load(ir.i32, base, 4),
-            ir.i32(n & !moddil_rt::UNCONTAINED),
-        );
-        if flag == 0 {
-            site
-        } else {
-            ir.or(site, ir.i32(flag))
-        }
+        self.ir.i32((base + (n & !flag)) | flag)
     }
 
     /// The names of the functions compiled, each with its code, and of those compiled a

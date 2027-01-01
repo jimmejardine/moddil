@@ -13,17 +13,22 @@
 //!   the text, so a change to a function another mod's code had inlined changes the key of
 //!   that mod's object too. An object kept under the key is read in place of the passes and
 //!   the code generation, which are nearly all a release build takes.
+//! - A site's number is a constant of the code, as in one object: a part's sites begin
+//!   after the room of the parts before it ([`room`]: more than they have), so the code of
+//!   a part is the same instructions as in the one object, and one more site in a part
+//!   moves the others only when its room is full. Where they begin is in the module's
+//!   text, so in its key.
 //! - What the whole program's object has once (the tables of sites, `moddil_exit_code`, the
-//!   options) is in one more module, made on every build of a changed program, with for
-//!   each part the word that holds where its sites begin, and the function that registers
-//!   every part's table of frames, which the entry calls.
+//!   options) is in one more module, made on every build of a changed program, with the
+//!   function that registers every part's table of frames, which the entry calls.
 
 use std::rc::Rc;
 
-use moddil_layout::Data;
-use moddil_native::parts::{OWN, name_of, tag, unit_of};
+use moddil_mir::Site;
+use moddil_native::parts::{OWN, PRELUDE, name_of, tag, unit_of};
 use moddil_native::{Build, BuiltParts, CodePart, Native};
 use moddil_sema::{Database, Item, Lang, Program, Ty};
+use moddil_syntax::TextRange;
 use sha2::{Digest, Sha256};
 
 use crate::emit::{Machine, Opt};
@@ -32,9 +37,11 @@ use crate::lower::shim::FRAMES;
 use crate::lower::{Compiler, Link, Part};
 use crate::{eh, ffi, files_of};
 
-/// The word that holds where a part's sites begin among the program's, with the part's
-/// name after it.
-pub(crate) const SITE_BASE: &str = "moddil_site_base";
+/// How many of the program's sites a part with `sites` of them is given: more than it
+/// has, so that one more site in a part leaves the parts after it where they are.
+fn room(sites: usize) -> u32 {
+    (sites as u32 + 1).next_power_of_two().max(64)
+}
 
 /// The function that registers every part's table of frames.
 pub(crate) const REGISTER: &str = "moddil_register_frames_all";
@@ -138,12 +145,16 @@ fn built(
         .collect();
     let units = Rc::new(units);
     let unit_of_code = |code: &moddil_mir::Code| names.index_of(code).map_or(OWN, |i| units[i]);
-    // The program's own first, which has the entry; then the others, in their order.
+    // The program's own last: a part's sites begin after the room of those before it, and
+    // the program's own is the one that changes. The prelude's first, then each mod's.
     let mut order: Vec<u32> = units.iter().copied().filter(|u| *u != OWN).collect();
-    order.sort_unstable();
+    order.sort_unstable_by(|a, b| b.cmp(a));
     order.dedup();
-    order.insert(0, OWN);
+    let prelude = order.iter().take_while(|u| **u == PRELUDE).count();
+    order[prelude..].reverse();
+    order.push(OWN);
     let mut lowered = Vec::new();
+    let mut site_base = 0u32;
     for &me in &order {
         let name = name_of(items, me);
         let part = Part {
@@ -151,6 +162,7 @@ fn built(
             units: units.clone(),
             me,
             tag: tag(&name),
+            site_base,
         };
         let mut c = compiler(Some(part))?;
         c.begin();
@@ -183,14 +195,21 @@ fn built(
         let key: String = (key.finalize().iter())
             .map(|b| format!("{b:02x}"))
             .collect();
-        lowered.push((key, name, functions, c));
+        let base = site_base;
+        site_base = (site_base.checked_add(room(c.sites.len())))
+            .filter(|next| *next < moddil_rt::UNCONTAINED)
+            .ok_or("a program with more sites than a number holds")?;
+        lowered.push((key, name, functions, base, c));
     }
     let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();
     let before = moddil_interp::checked::made_units(&keys);
     let (mut objects, mut parts, mut linked) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut sites, mut dyn_types, mut bases) = (Vec::new(), Vec::new(), Vec::new());
-    for ((key, name, functions, mut c), before) in lowered.into_iter().zip(before) {
-        bases.push((tag(&name), sites.len() as u32));
+    let (mut sites, mut dyn_types, mut tags) = (Vec::new(), Vec::new(), Vec::new());
+    // A site no code has the number of, in the room a part left: of no file.
+    let unused = Site::Fail(u32::MAX, TextRange::default());
+    for ((key, name, functions, base, mut c), before) in lowered.into_iter().zip(before) {
+        tags.push(tag(&name));
+        sites.resize(base as usize, unused.clone());
         sites.append(&mut c.sites);
         dyn_types.append(&mut c.dyn_types);
         let before = before
@@ -214,9 +233,6 @@ fn built(
         objects.push(frames);
         linked.push((key, name, functions));
     }
-    if sites.len() >= moddil_rt::UNCONTAINED as usize {
-        return Err("a program with more sites than a number holds".to_string());
-    }
     // What is the program's alone.
     let mut c = compiler(None)?;
     c.begin();
@@ -238,10 +254,7 @@ fn built(
     let one = c.ir.fn_type(c.ir.void, &[c.ir.ptr]);
     let rt = c.ir.function("moddil_rt_register_frames", one);
     c.ir.at(c.ir.block(register));
-    for (tag, base) in &bases {
-        let word = Data::new(base.to_le_bytes().to_vec(), 4).named(&format!("{SITE_BASE}${tag}"));
-        let g = c.emit(&word);
-        c.ir.set_hidden(g);
+    for tag in &tags {
         let table = c.ir.extern_global(&format!("{FRAMES}${tag}"));
         c.ir.call(one, rt, &[table]);
     }
