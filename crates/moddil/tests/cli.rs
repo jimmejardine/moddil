@@ -2720,6 +2720,53 @@ fn events_lists_the_interned_events() {
     assert!(!stdout.contains("made"), "{stdout}");
 }
 
+/// The generic code of a mod checked before is checked for the types a program gives it: the
+/// walk of the program's instances goes through that mod's generic functions, and leaves
+/// alone only those with no type parameters, which were walked with the mod.
+#[test]
+fn generic_code_of_a_mod_checked_before_is_checked_for_the_program() {
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-kept-generic"));
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    for d in [&app, &lib] {
+        std::fs::create_dir_all(d.join("src")).expect("a directory");
+    }
+    write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write(
+        lib.join("moddil.toml"),
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+    );
+    write(
+        lib.join("src/lib.moddil"),
+        "pub fn plain() -> int { through(1) }\n\nfn through(n: int) -> int { n }\n\n\
+         pub fn grow<T>(n: int, x: T) -> int {\n    \
+         if n == 0 { 0 } else { grow::<Option<T>>(n - 1, Some(x)) }\n}\n",
+    );
+    let check = |text: &str| {
+        write(app.join("src/lib.moddil"), text);
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .arg("check")
+            .arg(&app)
+            .env("MODDIL_CACHE", root.join("cache"))
+            .output()
+            .expect("moddil runs");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    // `lib` is checked here, with nothing that reaches `grow`.
+    let (ok, stderr) = check("pub fn f() -> int { lib::plain() }\n");
+    assert!(ok, "{stderr}");
+    let (ok, stderr) = check("pub fn f() -> int { lib::plain() + 1 }\n");
+    assert!(ok, "{stderr}");
+    // And here it is trusted, and `grow` is reached with types that have no end.
+    let (ok, stderr) = check("pub fn f() -> int { lib::plain() + lib::grow(3, 1) }\n");
+    assert!(!ok && stderr.contains("E0211"), "{stderr}");
+}
+
 /// A mod checked before, the same to its last byte with the same dependencies, is not checked
 /// again: what was found in it is kept in the cache of checked mods, whatever directory it is
 /// read from, and shown as a check shows it. One that changed, or that depends on one that
@@ -2745,9 +2792,25 @@ fn a_program_kept_whole_tests_as_it_did() {
     );
     write(
         lib.join("moddil.toml"),
-        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n",
     );
-    write(lib.join("src/lib.moddil"), "pub fn one() -> int { 1 }\n");
+    // `one` is 1 if what it makes comes from the allocator it installs: that a program
+    // installs one is found in the bodies of the mod beneath, and kept with it.
+    write(
+        lib.join("src/lib.moddil"),
+        "use core::atomic::{self, Ordering};\nuse core::cell::UnsafeCell;\n\n\
+         struct Counting {\n    n: UnsafeCell<int>,\n}\n\n\
+         impl Alloc for Counting {\n    \
+         fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {\n        \
+         unsafe(\"the count is this allocator's\") {\n            \
+         atomic::fetch_add(self.n.get(), 1, Ordering::SeqCst);\n        }\n        \
+         System.alloc(size, align)?\n    }\n\n    \
+         fn free(&self, p: *mut u8, size: int, align: int) {\n        \
+         System.free(p, size, align)\n    }\n}\n\n\
+         pub fn one() -> int {\n    let c = Counting { n: UnsafeCell::new(0) };\n    \
+         with Alloc = &c {\n        let mut v: Vec<int> = Vec::new();\n        v.push(1);\n    }\n    \
+         if c.n.into_inner() > 0 { 1 } else { 0 }\n}\n",
+    );
     let test = |off: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
         cmd.args(["--timings", "test"])

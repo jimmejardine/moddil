@@ -675,13 +675,14 @@ of the mods its own depends on (`Program::under`, `collect::layer`), which are c
 settled once and kept, so a change to the mod being built reads that mod's files alone; and
 `moddil check` asks a cache process that was started. With a release compiler on a program of the
 umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program unchanged
-0.06 s, one after a change to its own mod 0.75 s (1.5 s before the layer). Left:
-- What a check of the program whole finds in generic code, for a program that changed:
-  0.4 s of the 0.75 s is `moddil_interp`'s checks of the instances the program reaches
-  (`check_growth`, `check_instances`, `check_allocation`, `check_predicates` in
-  `checks.rs`), which walk every instance from the program's entry points through the mods
-  it trusts. An instance all of whose code and type arguments are a trusted mod's was
-  checked with that mod: kept with its entry, or not walked into.
+0.06 s, one after a change to its own mod 0.45 s (1.5 s before the layer). Left:
+- What is left of a check after a change to the program's own mod (0.45 s): collecting its
+  items on the mods beneath (0.14 s, half of it parsing the derived source of those mods
+  again), and the bodies the walk of its instances reaches in the prelude and in the generic
+  code of the mods it trusts, which are checked and lowered to MIR in each process (0.05 to
+  0.2 s). A function of a trusted mod with no type parameters is not walked into
+  (`moddil_mir::collect_above`); `check_allocation` and `check_predicates` walk all the
+  program reaches where it has a `#[no_alloc]` function or a refinement with a predicate.
 - The base's own share: collecting the prelude (45 ms) and parsing its derived source
   (60 ms) each process, which a program collected on kept items reads little of.
 - A program whose own mod has a tagged literal with fields, a `#[repr(packed)]` struct, a

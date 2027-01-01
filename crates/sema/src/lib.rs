@@ -423,10 +423,29 @@ pub fn checks_file(db: &dyn Db, program: Program, file: u32) -> bool {
 /// are the same in every program, so only the program's are looked through.
 #[salsa::tracked]
 pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
-    let prelude = collect::prelude().fns.len();
+    // As a check of it before found ([`Kept`]).
+    if let Some(kept) = program.kept(db) {
+        return kept.installs_alloc;
+    }
+    // The bodies of the mods it is collected on are theirs, looked through once: then its
+    // own mod's, whose functions and tests come after theirs.
+    let (fns, tests) = match collect::layer(db, program) {
+        Some(under) => {
+            if *installs_alloc(db, under) {
+                return true;
+            }
+            let items = item_tree(db, under);
+            (items.fns.len(), items.tests.len())
+        }
+        None => (collect::prelude().fns.len(), 0),
+    };
     owners(db, program)
         .into_iter()
-        .filter(|o| !matches!(o.item(db), Item::Fn(f) if (f as usize) < prelude))
+        .filter(|o| match o.item(db) {
+            Item::Fn(f) => f as usize >= fns,
+            Item::Test(t) => t as usize >= tests,
+            Item::Closure(..) => true,
+        })
         .any(|o| installs_alloc_in(db, o))
 }
 

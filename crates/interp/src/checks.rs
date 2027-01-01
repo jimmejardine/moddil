@@ -458,7 +458,8 @@ fn check_instances(
     }
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
     let roots = written(db, program);
-    let Some(all) = moddil_mir::collect(&mono, &roots, CAP) else {
+    let settled = settled(db, program);
+    let Some(all) = moddil_mir::collect_above(&mono, &roots, CAP, &settled) else {
         return unchecked(db, program, generic, &values);
     };
     let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
@@ -520,6 +521,36 @@ fn check_instances(
         }
     }
     out
+}
+
+/// Whether an item is code of a mod the program trusts ([`Program::trusted`]), so one whose
+/// instances were checked with that mod: a function with no type parameters, and what it
+/// reaches, is the same in every program the mod is the same in. Not the code
+/// [`moddil_sema::reported_owners`] has of such a mod, which is checked in every program.
+fn settled(db: &dyn Db, program: Program) -> impl Fn(Item) -> bool {
+    let items = moddil_sema::item_tree(db, program);
+    let reported: HashSet<Item> = match program.trusted(db).is_empty() {
+        true => HashSet::new(),
+        false => (moddil_sema::reported_owners(db, program).iter())
+            .map(|o| o.item(db))
+            .collect(),
+    };
+    let none = program.trusted(db).is_empty();
+    move |item| {
+        let (Item::Fn(f) | Item::Closure(f, false, _)) = item else {
+            return false;
+        };
+        if none || reported.contains(&Item::Fn(f)) {
+            return false;
+        }
+        let sig = &items.fns[f as usize];
+        let file = match (sig.src, sig.origin) {
+            (moddil_sema::Src::File(file), _) => file,
+            (moddil_sema::Src::Derived, Some(origin)) => origin.file,
+            _ => return false,
+        };
+        sig.generics.params.is_empty() && !moddil_sema::checks_file(db, program, file)
+    }
 }
 
 /// The code of the program's files that is not generic, each function and test: what the
@@ -858,7 +889,9 @@ fn allocation_in(
 fn check_growth(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let Some(instance) = moddil_mir::grows(&mono, &written(db, program), CAP) else {
+    let settled = settled(db, program);
+    let Some(instance) = moddil_mir::grows_above(&mono, &written(db, program), CAP, &settled)
+    else {
         return Vec::new();
     };
     let (Item::Fn(f) | Item::Closure(f, false, _)) = instance.item else {

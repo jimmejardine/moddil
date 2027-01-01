@@ -69,6 +69,9 @@ pub struct Kept {
     pub effects: crate::Effects,
     /// Its diagnostics, as a check of it gives them.
     pub found: Vec<crate::Diagnostic>,
+    /// Whether it installs an allocator ([`crate::installs_alloc`]), which is found by
+    /// looking through every body it has.
+    pub installs_alloc: bool,
     /// For the program beneath another ([`Program::under`]): what the other is collected
     /// from, beside the items.
     pub(crate) beneath: Option<crate::collect::Beneath>,
@@ -82,6 +85,7 @@ impl Kept {
             items: crate::typed_item_tree(db, program).clone(),
             effects: crate::effects(db, program).clone(),
             found,
+            installs_alloc: *crate::installs_alloc(db, program),
             beneath: None,
         }
     }
@@ -104,6 +108,7 @@ impl Kept {
             items: crate::typed_item_tree(db, under).clone(),
             effects: crate::effects(db, under).clone(),
             found: Vec::new(),
+            installs_alloc: *crate::installs_alloc(db, under),
             beneath: Some(crate::collect::Beneath::of(db, under)?),
         };
         Some((under, Some(kept)))

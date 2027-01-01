@@ -626,7 +626,36 @@ fn collect_with<'a, 'db>(
     lowering: Option<&'a dyn Lowering>,
     graph: bool,
 ) -> Option<Collector<'a, 'db>> {
-    collect_until(mono, roots, cap, lowering, graph).ok()
+    collect_until(mono, roots, cap, lowering, graph, None).ok()
+}
+
+/// Whether an item's code, which has no type parameters, was walked before, in a program it
+/// and all it reaches were the same in: [`collect_above`] does not walk it again.
+pub type Settled<'a> = &'a dyn Fn(Item) -> bool;
+
+/// As [`collect`], but for the code `settled` names, which is reached and not walked: what it
+/// reaches in turn is no matter of the code that reached it, as it has no type parameters,
+/// and was walked where it was checked. So what is given is the instances of the code walked
+/// and of what it calls, not all the program holds: enough to check each of those, and no
+/// list of what a program is made of.
+pub fn collect_above(
+    mono: &Mono<'_>,
+    roots: &[Instance],
+    cap: usize,
+    settled: Settled<'_>,
+) -> Option<Reached> {
+    (collect_until(mono, roots, cap, None, false, Some(settled)).ok()).map(|c| c.out)
+}
+
+/// As [`grows`], not walking the code `settled` names ([`collect_above`]): an instance that
+/// grows is of generic code, which is walked wherever it is reached from code that is.
+pub fn grows_above(
+    mono: &Mono<'_>,
+    roots: &[Instance],
+    cap: usize,
+    settled: Settled<'_>,
+) -> Option<Instance> {
+    (collect_until(mono, roots, cap, None, false, Some(settled)).err()).flatten()
 }
 
 /// How deep the type arguments of an instance nest before the instances are taken to have
@@ -650,7 +679,9 @@ fn nests(ty: &Ty, depth: u32) -> bool {
 /// The first instance `mono`'s program reaches from `roots` whose type arguments nest deeper
 /// than any written type does: the program's instances have no end (`generic.grow.1`).
 pub fn grows(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Instance> {
-    collect_until(mono, roots, cap, None, false).err().flatten()
+    collect_until(mono, roots, cap, None, false, None)
+        .err()
+        .flatten()
 }
 
 /// [`collect_with`]; past `cap` instances, `Err`, with the instance whose type arguments
@@ -661,6 +692,7 @@ fn collect_until<'a, 'db>(
     cap: usize,
     lowering: Option<&'a dyn Lowering>,
     graph: bool,
+    settled: Option<Settled<'_>>,
 ) -> Result<Collector<'a, 'db>, Option<Instance>> {
     let mut c = Collector {
         mono,
@@ -695,6 +727,10 @@ fn collect_until<'a, 'db>(
         next += 1;
         match code {
             Code::Item(instance) => {
+                // Walked where it was checked, with all it reaches.
+                if instance.targs.is_empty() && settled.is_some_and(|s| s(instance.item)) {
+                    continue;
+                }
                 if walked >= cap {
                     return Err(None);
                 }
