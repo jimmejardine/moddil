@@ -910,10 +910,9 @@ is written in several mods.
 `crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
 January 2027. Outside the two compilers (P163) little is repeated: 380 runs of six lines or
 more in 110,000. The largest:
-- `moddil_project::Mod` is written out field by field, with its seven flags (`stub`,
-  `unsafe_ok`, `os_ok`, `ffi_ok`, `runtime_ok`, `alloc_checked`, …), in `crates/project`
-  `lib.rs` twice, in `crates/conformance` `lib.rs` and in `crates/sema` `db.rs`: a constructor
-  for a mod of one file, and the capabilities as one set in place of a `bool` each.
+- A mod's permissions are seven `bool`s of `moddil_project::Mod` (`stub`, `unsafe_ok`, `os_ok`,
+  `ffi_ok`, `runtime_ok`, `alloc_checked`, …), each read by name where it is asked: one set
+  of capabilities, which a diagnostic can list.
 - A list of types is resolved the same way for a `fn(A, B) -> R` type and for a closure bound
   (`crates/sema` `resolve.rs`, 25 lines twice), and the primitive types are looked up by name
   in `resolve.rs` and again in `collect/mod.rs` (17 lines).

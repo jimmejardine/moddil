@@ -192,24 +192,7 @@ fn project(text: &str) -> Project {
             module: Vec::new(),
             exe: false,
         }],
-        mods: vec![Mod {
-            name: String::new(),
-            deps: Vec::new(),
-            manifest: None,
-            stub: false,
-            unsafe_ok: false,
-            os_ok: false,
-            ffi_ok: false,
-            runtime_ok: false,
-            alloc_checked: false,
-            c: Vec::new(),
-            version: None,
-            runtime: None,
-            threads: None,
-            cores: None,
-            contracts: Vec::new(),
-            config: moddil_project::Config::default(),
-        }],
+        mods: vec![Mod::default()],
     }
 }
 

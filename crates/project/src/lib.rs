@@ -56,8 +56,9 @@ pub struct File {
     pub exe: bool,
 }
 
-/// A mod of a project.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A mod of a project. Its default is a mod of no manifest: no name, no dependencies, and
+/// nothing allowed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mod {
     /// Its name.
     pub name: String,
@@ -248,24 +249,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 module: Vec::new(),
                 exe: false,
             }],
-            mods: vec![Mod {
-                name: String::new(),
-                deps: Vec::new(),
-                manifest: None,
-                stub: false,
-                unsafe_ok: false,
-                os_ok: false,
-                ffi_ok: false,
-                runtime_ok: false,
-                alloc_checked: false,
-                c: Vec::new(),
-                version: None,
-                runtime: None,
-                threads: None,
-                cores: None,
-                contracts: Vec::new(),
-                config: Config::default(),
-            }],
+            mods: vec![Mod::default()],
         }),
         Err(e) => Err(vec![Problem {
             code: "E0704",
@@ -371,22 +355,8 @@ impl Loader {
         self.loaded.insert(key.clone(), index);
         self.stack.push(key);
         self.project.mods.push(Mod {
-            name: String::new(),
-            deps: Vec::new(),
             manifest: Some(manifest.clone()),
-            stub: false,
-            unsafe_ok: false,
-            os_ok: false,
-            ffi_ok: false,
-            runtime_ok: false,
-            alloc_checked: false,
-            c: Vec::new(),
-            version: None,
-            runtime: None,
-            threads: None,
-            cores: None,
-            contracts: Vec::new(),
-            config: Config::default(),
+            ..Mod::default()
         });
         let m = Manifest {
             path: &manifest,
