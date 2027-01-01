@@ -15,6 +15,7 @@ pub(crate) struct Bytes {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::Event;
+    use moddil_cast::Fit;
 
     /// The OS: `moddil-os`'s.
     pub(crate) struct Os(moddil_os::Os);
@@ -41,17 +42,17 @@ mod native {
         }
 
         pub(crate) fn listen(&mut self, port: u16) -> i64 {
-            self.0.listen(port).map_or(-1, |h| h as i64)
+            self.0.listen(port).map_or(-1, |h| h.fit::<i64>())
         }
 
         /// The terminal (`os.term.1`): its connection, its size, and raw mode.
         pub(crate) fn terminal(&mut self) -> i64 {
-            self.0.terminal().map_or(-1, |h| h as i64)
+            self.0.terminal().map_or(-1, |h| h.fit::<i64>())
         }
 
         /// Standard input (`os.stdio.3`): its connection.
         pub(crate) fn stdin(&mut self) -> i64 {
-            self.0.stdin().map_or(-1, |h| h as i64)
+            self.0.stdin().map_or(-1, |h| h.fit::<i64>())
         }
 
         #[allow(clippy::unused_self)]
@@ -124,7 +125,9 @@ mod native {
     impl Net {
         /// A connection, on reactor `prefer` if that is a worker's.
         pub(crate) fn connect(&self, host: &str, port: u16, prefer: Option<usize>) -> i64 {
-            self.0.connect(host, port, prefer).map_or(-1, |h| h as i64)
+            self.0
+                .connect(host, port, prefer)
+                .map_or(-1, |h| h.fit::<i64>())
         }
 
         /// Has connection `conn` follow the task that reads it to this worker's reactor, if
@@ -325,6 +328,7 @@ mod native {
 #[cfg(target_arch = "wasm32")]
 mod host {
     use super::Event;
+    use moddil_cast::{Fit, Low, whole};
 
     #[link(wasm_import_module = "host")]
     #[allow(unsafe_code)]
@@ -464,9 +468,9 @@ mod host {
         pub(crate) fn arg(&self, i: usize) -> Vec<u8> {
             // SAFETY: the buffer is as long as the host says the argument is.
             unsafe {
-                let n = moddil_host_os_arg_len(i as u32) as usize;
+                let n = moddil_host_os_arg_len(i.fit::<u32>()) as usize;
                 let mut v = vec![0u8; n];
-                moddil_host_os_arg_copy(i as u32, v.as_mut_ptr());
+                moddil_host_os_arg_copy(i.fit::<u32>(), v.as_mut_ptr());
                 v
             }
         }
@@ -474,12 +478,12 @@ mod host {
         pub(crate) fn env(&self, name: &str) -> Option<Vec<u8>> {
             // SAFETY: the buffer is as long as the host says the value is.
             unsafe {
-                let n = moddil_host_os_env_len(name.as_ptr(), name.len() as u32);
+                let n = moddil_host_os_env_len(name.as_ptr(), name.len().fit::<u32>());
                 if n < 0 {
                     return None;
                 }
-                let mut v = vec![0u8; n as usize];
-                moddil_host_os_env_copy(name.as_ptr(), name.len() as u32, v.as_mut_ptr());
+                let mut v = vec![0u8; n.fit::<usize>()];
+                moddil_host_os_env_copy(name.as_ptr(), name.len().fit::<u32>(), v.as_mut_ptr());
                 Some(v)
             }
         }
@@ -501,7 +505,7 @@ mod host {
 
         pub(crate) fn term_size(&self) -> i64 {
             // SAFETY: as above.
-            unsafe { moddil_host_os_term_size() as i64 }
+            unsafe { whole(moddil_host_os_term_size()) }
         }
 
         pub(crate) fn term_raw(&self, on: bool) -> i64 {
@@ -512,7 +516,7 @@ mod host {
         pub(crate) fn connect(&mut self, host: &str, port: u16) -> i64 {
             // SAFETY: the text lives across the call.
             i64::from(unsafe {
-                moddil_host_os_connect(host.as_ptr(), host.len() as u32, u32::from(port))
+                moddil_host_os_connect(host.as_ptr(), host.len().fit::<u32>(), u32::from(port))
             })
         }
 
@@ -521,42 +525,52 @@ mod host {
             i64::from(unsafe {
                 moddil_host_os_fetch(
                     method.as_ptr(),
-                    method.len() as u32,
+                    method.len().fit::<u32>(),
                     url.as_ptr(),
-                    url.len() as u32,
+                    url.len().fit::<u32>(),
                     headers.as_ptr(),
-                    headers.len() as u32,
+                    headers.len().fit::<u32>(),
                     body.as_ptr(),
-                    body.len() as u32,
+                    body.len().fit::<u32>(),
                 )
             })
         }
 
         pub(crate) fn take(&mut self, conn: usize, out: &mut [u8]) -> usize {
             // SAFETY: the host writes at most `out.len()` bytes.
-            unsafe { moddil_host_os_take(conn as u32, out.as_mut_ptr(), out.len() as u32) as usize }
+            unsafe {
+                moddil_host_os_take(conn.fit::<u32>(), out.as_mut_ptr(), out.len().fit::<u32>())
+                    as usize
+            }
         }
 
         pub(crate) fn take_line(&mut self, conn: usize, out: &mut [u8]) -> usize {
             // SAFETY: the host writes at most `out.len()` bytes.
             unsafe {
-                moddil_host_os_take_line(conn as u32, out.as_mut_ptr(), out.len() as u32) as usize
+                moddil_host_os_take_line(
+                    conn.fit::<u32>(),
+                    out.as_mut_ptr(),
+                    out.len().fit::<u32>(),
+                ) as usize
             }
         }
 
         pub(crate) fn write(&mut self, conn: usize, bytes: &[u8]) -> bool {
             // SAFETY: the bytes live across the call.
-            unsafe { moddil_host_os_write(conn as u32, bytes.as_ptr(), bytes.len() as u32) != 0 }
+            unsafe {
+                moddil_host_os_write(conn.fit::<u32>(), bytes.as_ptr(), bytes.len().fit::<u32>())
+                    != 0
+            }
         }
 
         pub(crate) fn unsent(&self, conn: usize) -> usize {
             // SAFETY: the host's function takes and gives numbers.
-            unsafe { moddil_host_os_unsent(conn as u32) as usize }
+            unsafe { moddil_host_os_unsent(conn.fit::<u32>()) as usize }
         }
 
         pub(crate) fn close(&mut self, id: usize) {
             // SAFETY: as above.
-            unsafe { moddil_host_os_close(id as u32) }
+            unsafe { moddil_host_os_close(id.fit::<u32>()) }
         }
 
         // The file system (`os.file.1`). SAFETY, for each: the host reads the bytes given and
@@ -565,85 +579,136 @@ mod host {
 
         pub(crate) fn file_open(&mut self, at: i64, path: &str, mode: i64) -> i64 {
             unsafe {
-                moddil_host_fs_open(at as f64, path.as_ptr(), path.len() as u32, mode as u32) as i64
+                whole::<i64>(moddil_host_fs_open(
+                    at as f64,
+                    path.as_ptr(),
+                    path.len().fit::<u32>(),
+                    mode.low::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn file_read(&mut self, id: i64, out: &mut [u8]) -> i64 {
-            unsafe { moddil_host_fs_read(id as u32, out.as_mut_ptr(), out.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_read(
+                    id.low::<u32>(),
+                    out.as_mut_ptr(),
+                    out.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn file_write(&mut self, id: i64, bytes: &[u8]) -> i64 {
-            unsafe { moddil_host_fs_write(id as u32, bytes.as_ptr(), bytes.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_write(
+                    id.low::<u32>(),
+                    bytes.as_ptr(),
+                    bytes.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn file_close(&mut self, id: i64) -> i64 {
-            unsafe { moddil_host_fs_close(id as u32) as i64 }
+            unsafe { whole::<i64>(moddil_host_fs_close(id.low::<u32>())) }
         }
 
         pub(crate) fn file_seek(&mut self, id: i64, offset: i64, from: i64) -> i64 {
-            unsafe { moddil_host_fs_seek(id as u32, offset as f64, from as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_seek(
+                    id.low::<u32>(),
+                    offset as f64,
+                    from.low::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn file_sync(&mut self, id: i64, data_only: bool) -> i64 {
-            unsafe { moddil_host_fs_sync(id as u32, u32::from(data_only)) as i64 }
+            unsafe { whole::<i64>(moddil_host_fs_sync(id.low::<u32>(), u32::from(data_only))) }
         }
 
         pub(crate) fn file_read_at(&mut self, id: i64, offset: i64, out: &mut [u8]) -> i64 {
             unsafe {
-                moddil_host_fs_read_at(id as u32, offset as f64, out.as_mut_ptr(), out.len() as u32)
-                    as i64
+                whole::<i64>(moddil_host_fs_read_at(
+                    id.low::<u32>(),
+                    offset as f64,
+                    out.as_mut_ptr(),
+                    out.len().fit::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn file_write_at(&mut self, id: i64, offset: i64, bytes: &[u8]) -> i64 {
             unsafe {
-                moddil_host_fs_write_at(
-                    id as u32,
+                whole::<i64>(moddil_host_fs_write_at(
+                    id.low::<u32>(),
                     offset as f64,
                     bytes.as_ptr(),
-                    bytes.len() as u32,
-                ) as i64
+                    bytes.len().fit::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn file_root(&mut self, at: i64, path: &str) -> i64 {
-            unsafe { moddil_host_fs_root(at as f64, path.as_ptr(), path.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_root(
+                    at as f64,
+                    path.as_ptr(),
+                    path.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn size(&self, at: i64, path: &str) -> i64 {
-            unsafe { moddil_host_fs_size(at as f64, path.as_ptr(), path.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_size(
+                    at as f64,
+                    path.as_ptr(),
+                    path.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn remove(&self, at: i64, path: &str) -> i64 {
-            unsafe { moddil_host_fs_remove(at as f64, path.as_ptr(), path.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_remove(
+                    at as f64,
+                    path.as_ptr(),
+                    path.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn rename(&self, at: i64, from: &str, to: &str) -> i64 {
             unsafe {
-                moddil_host_fs_rename(
+                whole::<i64>(moddil_host_fs_rename(
                     at as f64,
                     from.as_ptr(),
-                    from.len() as u32,
+                    from.len().fit::<u32>(),
                     to.as_ptr(),
-                    to.len() as u32,
-                ) as i64
+                    to.len().fit::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn create_dir(&self, at: i64, path: &str) -> i64 {
-            unsafe { moddil_host_fs_mkdir(at as f64, path.as_ptr(), path.len() as u32) as i64 }
+            unsafe {
+                whole::<i64>(moddil_host_fs_mkdir(
+                    at as f64,
+                    path.as_ptr(),
+                    path.len().fit::<u32>(),
+                ))
+            }
         }
 
         pub(crate) fn list(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
             unsafe {
-                moddil_host_fs_list(
+                whole::<i64>(moddil_host_fs_list(
                     at as f64,
                     path.as_ptr(),
-                    path.len() as u32,
+                    path.len().fit::<u32>(),
                     out.as_mut_ptr(),
-                    out.len() as u32,
-                ) as i64
+                    out.len().fit::<u32>(),
+                ))
             }
         }
 
@@ -652,37 +717,37 @@ mod host {
                 return -7;
             }
             unsafe {
-                moddil_host_fs_stat(
+                whole::<i64>(moddil_host_fs_stat(
                     at as f64,
                     path.as_ptr(),
-                    path.len() as u32,
+                    path.len().fit::<u32>(),
                     u32::from(follow),
                     out.as_mut_ptr(),
-                ) as i64
+                ))
             }
         }
 
         pub(crate) fn symlink(&self, at: i64, target: &str, path: &str) -> i64 {
             unsafe {
-                moddil_host_fs_symlink(
+                whole::<i64>(moddil_host_fs_symlink(
                     at as f64,
                     target.as_ptr(),
-                    target.len() as u32,
+                    target.len().fit::<u32>(),
                     path.as_ptr(),
-                    path.len() as u32,
-                ) as i64
+                    path.len().fit::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
             unsafe {
-                moddil_host_fs_read_link(
+                whole::<i64>(moddil_host_fs_read_link(
                     at as f64,
                     path.as_ptr(),
-                    path.len() as u32,
+                    path.len().fit::<u32>(),
                     out.as_mut_ptr(),
-                    out.len() as u32,
-                ) as i64
+                    out.len().fit::<u32>(),
+                ))
             }
         }
 
@@ -690,35 +755,35 @@ mod host {
             if out.len() < 56 {
                 return -7;
             }
-            unsafe { moddil_host_fs_fstat(id as u32, out.as_mut_ptr()) as i64 }
+            unsafe { whole::<i64>(moddil_host_fs_fstat(id.low::<u32>(), out.as_mut_ptr())) }
         }
 
         pub(crate) fn hard_link(&self, at: i64, from: &str, to: &str) -> i64 {
             unsafe {
-                moddil_host_fs_link(
+                whole::<i64>(moddil_host_fs_link(
                     at as f64,
                     from.as_ptr(),
-                    from.len() as u32,
+                    from.len().fit::<u32>(),
                     to.as_ptr(),
-                    to.len() as u32,
-                ) as i64
+                    to.len().fit::<u32>(),
+                ))
             }
         }
 
         pub(crate) fn file_set_open(&self, what: u32, id: i64, ab: [i64; 2]) -> i64 {
             // SAFETY: `ab` is two numbers.
-            unsafe { moddil_host_fs_fset(what, id as u32, ab.as_ptr()) as i64 }
+            unsafe { whole::<i64>(moddil_host_fs_fset(what, id.low::<u32>(), ab.as_ptr())) }
         }
 
         fn file_set(&self, what: u32, at: i64, path: &str, ab: [i64; 2]) -> i64 {
             unsafe {
-                moddil_host_fs_set(
+                whole::<i64>(moddil_host_fs_set(
                     what,
                     at as f64,
                     path.as_ptr(),
-                    path.len() as u32,
+                    path.len().fit::<u32>(),
                     ab.as_ptr(),
-                ) as i64
+                ))
             }
         }
 
@@ -736,7 +801,7 @@ mod host {
 
         pub(crate) fn watch(&mut self, id: usize) {
             // SAFETY: as above.
-            unsafe { moddil_host_os_watch(id as u32) }
+            unsafe { moddil_host_os_watch(id.fit::<u32>()) }
         }
 
         /// The host writes what standard output holds when the run waits for it, itself.
@@ -766,14 +831,14 @@ mod host {
                     .map(|i| {
                         let mut out = [0f64; 2];
                         let kind = moddil_host_os_event(i, out.as_mut_ptr());
-                        let (a, b) = (out[0] as usize, out[1] as usize);
+                        let (a, b) = (whole(out[0]), whole(out[1]));
                         match kind {
                             0 => Event::Accepted(a, b),
                             1 => Event::Data(a, b),
                             2 => Event::Ended(a),
                             4 => Event::Room(a),
-                            5 => Event::Launched(a, out[1] as i64),
-                            _ => Event::Signal(out[0] as i64),
+                            5 => Event::Launched(a, whole(out[1])),
+                            _ => Event::Signal(whole(out[0])),
                         }
                     })
                     .collect()
@@ -794,7 +859,7 @@ mod host {
         /// Nanoseconds since the run began.
         pub(crate) fn elapsed(&self) -> i64 {
             // SAFETY: as above.
-            ((unsafe { moddil_host_os_now() } - self.0) * 1_000_000.0) as i64
+            whole((unsafe { moddil_host_os_now() } - self.0) * 1_000_000.0)
         }
     }
 
@@ -804,27 +869,27 @@ mod host {
         let (a, b) = unsafe { (moddil_host_os_random(), moddil_host_os_random()) };
         // The host's are 52 random bits each, as a double holds them: 32 of one and 31 of the
         // other make 63.
-        let (a, b) = (a as u64, b as u64);
-        (((a & 0xffff_ffff) << 31) | (b & 0x7fff_ffff)) as i64
+        let (a, b) = (whole::<u64>(a), whole::<u64>(b));
+        (((a & 0xffff_ffff) << 31) | (b & 0x7fff_ffff)).cast_signed()
     }
 
     /// The host's real time, as nanoseconds since the epoch (to its milliseconds).
     #[allow(unsafe_code)]
     pub(crate) fn wall_clock() -> i64 {
         // SAFETY: as above.
-        unsafe { moddil_host_os_wall_clock() as i64 }
+        unsafe { whole(moddil_host_os_wall_clock()) }
     }
 
     #[allow(unsafe_code)]
     pub(crate) fn write_stderr(text: &str) {
         // SAFETY: the text lives across the call.
-        unsafe { moddil_host_os_write_stderr(text.as_ptr(), text.len() as u32) }
+        unsafe { moddil_host_os_write_stderr(text.as_ptr(), text.len().fit::<u32>()) }
     }
 
     #[allow(unsafe_code)]
     pub(crate) fn write_stdout(text: &str) {
         // SAFETY: the text lives across the call.
-        unsafe { moddil_host_os_write_stdout(text.as_ptr(), text.len() as u32) }
+        unsafe { moddil_host_os_write_stdout(text.as_ptr(), text.len().fit::<u32>()) }
     }
 
     #[allow(unsafe_code)]
@@ -847,13 +912,13 @@ mod host {
         unsafe {
             moddil_host_gpu_start(
                 source.as_ptr(),
-                source.len() as u32,
+                source.len().fit::<u32>(),
                 params.as_ptr(),
-                params.len() as u32,
+                params.len().fit::<u32>(),
                 memory.as_ptr(),
-                memory.len() as u32,
-                width as u32,
-                height as u32,
+                memory.len().fit::<u32>(),
+                width.low::<u32>(),
+                height.low::<u32>(),
                 tile.0,
                 tile.1,
                 mode,
@@ -864,7 +929,7 @@ mod host {
     #[allow(unsafe_code)]
     pub(crate) fn gpu_collect(launch: u32, out: &mut [u32]) -> u32 {
         // SAFETY: the host writes at most `out.len()` words.
-        unsafe { moddil_host_gpu_collect(launch, out.as_mut_ptr(), out.len() as u32) }
+        unsafe { moddil_host_gpu_collect(launch, out.as_mut_ptr(), out.len().fit::<u32>()) }
     }
 
     #[allow(unsafe_code)]
@@ -885,9 +950,9 @@ mod host {
         unsafe {
             moddil_host_gpu_show(
                 pixels.as_ptr(),
-                pixels.len() as u32,
-                width as u32,
-                height as u32,
+                pixels.len().fit::<u32>(),
+                width.low::<u32>(),
+                height.low::<u32>(),
             )
         }
     }
@@ -904,15 +969,15 @@ mod host {
         // bytes.
         let n = unsafe {
             moddil_host_web_crypto(
-                op as u32,
+                op.low::<u32>(),
                 a.as_ptr(),
-                a.len() as u32,
+                a.len().fit::<u32>(),
                 b.as_ptr(),
-                b.len() as u32,
+                b.len().fit::<u32>(),
                 c.as_ptr(),
-                c.len() as u32,
+                c.len().fit::<u32>(),
                 out.as_mut_ptr(),
-                out.len() as u32,
+                out.len().fit::<u32>(),
             )
         };
         i64::from(n)

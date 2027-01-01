@@ -15,6 +15,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use moddil_sched::Held as _;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
@@ -228,7 +229,7 @@ impl Kept {
     /// Its type's id.
     pub(crate) fn adt(&self) -> u32 {
         // SAFETY: a tagged error starts with its type's id, a 64-bit word.
-        unsafe { std::ptr::read_unaligned(self.data.cast::<u64>()) as u32 }
+        unsafe { std::ptr::read_unaligned(self.data.cast::<u64>()).low::<u32>() }
     }
 
     /// Where its value is: after its id.
@@ -657,7 +658,12 @@ static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn running(t: usize) {
     let mut now = RUNNING.load(Ordering::Relaxed);
     while now != NO_TASK {
-        match RUNNING.compare_exchange_weak(now, t as i64, Ordering::Relaxed, Ordering::Relaxed) {
+        match RUNNING.compare_exchange_weak(
+            now,
+            t.fit::<i64>(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
             Ok(_) => return,
             Err(other) => now = other,
         }
@@ -848,7 +854,7 @@ pub(crate) fn drop_all(dropped: Vec<(DropFn, Vec<u8>)>) -> u8 {
     for (d, mut v) in dropped {
         let status = baton::call_drop(d, v.as_mut_ptr());
         if status != 0 {
-            return status as u8;
+            return status.cast_unsigned();
         }
     }
     0
@@ -868,7 +874,7 @@ pub(crate) fn bytes(p: *const u8, n: u64) -> Vec<u8> {
         return Vec::new();
     }
     // SAFETY: the code passes a value of `n` bytes.
-    unsafe { std::slice::from_raw_parts(p, n as usize).to_vec() }
+    unsafe { std::slice::from_raw_parts(p, n.low::<usize>()).to_vec() }
 }
 
 /// A task to start, as native code writes it: its code, captures (freed once it ends, `size`
@@ -953,8 +959,8 @@ pub(crate) struct Start {
 
 /// Task `t`'s code, run in its turn, to its end; then the turn is given on (or the run aborted).
 pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
-    let mut out = vec![0u128; (spec.out as usize).div_ceil(16).max(1)];
-    let mut err = vec![0u128; (spec.err as usize).div_ceil(16).max(1)];
+    let mut out = vec![0u128; spec.out.low::<usize>().div_ceil(16).max(1)];
+    let mut err = vec![0u128; spec.err.low::<usize>().div_ceil(16).max(1)];
     crate::allocs::begin(spec.alloc);
     crate::allocs::begin_logger(spec.logger);
     crate::allocs::begin_spans(spec.tracer, spec.span);
@@ -1053,7 +1059,7 @@ pub(crate) extern "C" fn executor_of_task() -> i64 {
 /// `__executor_workers`: how many of executor `e`'s tasks run at once (`task.executor.1`).
 #[unsafe(export_name = "moddil_rt_executor_workers")]
 pub(crate) extern "C" fn executor_workers(e: i64) -> i64 {
-    with(|s| baton::workers_of(s, e) as i64)
+    with(|s| baton::workers_of(s, e).fit::<i64>())
 }
 
 /// `__executor_new`: keeps a new executor, giving its number.
@@ -1093,7 +1099,7 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
     let mut s = c.state.lock().held();
     let t = s
         .sched
-        .spawn(scope as usize, false, baton::drop_of(spec.drop));
+        .spawn(scope.low::<usize>(), false, baton::drop_of(spec.drop));
     s.err_tables.insert(t, spec.err_vtables as usize);
     s.sched.set_error_drop(t, baton::drop_of(spec.err_drop));
     s.sched.place(t, on, me);
@@ -1121,7 +1127,7 @@ pub unsafe extern "C" fn scope_run(
     let spec = unsafe { &*spec };
     let c = ctx();
     let me = me();
-    let s_id = scope as usize;
+    let s_id = scope.low::<usize>();
     {
         let mut s = c.lock();
         let t = s.sched.spawn(s_id, true, baton::drop_of(spec.drop));
@@ -1210,7 +1216,7 @@ pub unsafe extern "C" fn scope_run(
 /// `Scope::stop`.
 #[unsafe(export_name = "moddil_rt_stop")]
 pub extern "C" fn stop(scope: u64) {
-    with(|s| s.sched.stop(scope as usize));
+    with(|s| s.sched.stop(scope.low::<usize>()));
 }
 
 /// `Task::join`: its value at `out` (0), its error at `err` (2), or 3 to unwind.
@@ -1222,15 +1228,15 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
             s.sched.start_unwinding(me);
             return Some(3);
         }
-        match s.sched.take(t as usize) {
+        match s.sched.take(t.low::<usize>()) {
             Some(Outcome::Value(v)) => {
-                s.sched.joined(me, t as usize);
+                s.sched.joined(me, t.low::<usize>());
                 put(&v, out);
                 Some(0)
             }
             Some(Outcome::Error(e)) => {
                 put(&e, err);
-                trace = s.ended_traces.remove(&(t as usize));
+                trace = s.ended_traces.remove(&t.low::<usize>());
                 Some(2)
             }
             Some(Outcome::Cancelled) => {
@@ -1238,7 +1244,7 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
                 Some(3)
             }
             None => {
-                s.sched.block(me, Wait::Join(t as usize));
+                s.sched.block(me, Wait::Join(t.low::<usize>()));
                 None
             }
         }
@@ -1253,7 +1259,7 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
 /// A `Task` dropped without a `join`: 0, or the status of a trap dropping its value.
 #[unsafe(export_name = "moddil_rt_detach")]
 pub extern "C" fn detach(t: u64) -> u8 {
-    let dropped = with(|s| s.sched.detach(t as usize));
+    let dropped = with(|s| s.sched.detach(t.low::<usize>()));
     drop_all(dropped.into_iter().collect())
 }
 
@@ -1261,9 +1267,9 @@ pub extern "C" fn detach(t: u64) -> u8 {
 /// its hash seed too (`coll.hash.2`).
 #[unsafe(export_name = "moddil_rt_install_runtime")]
 pub(crate) extern "C" fn install_runtime(seed: i64, workers: i64) {
-    with(|s| s.sched.set_seed(seed as u64));
+    with(|s| s.sched.set_seed(seed.cast_unsigned()));
     if workers == 0 {
-        crate::set_hash_seed(Some(seed as u64));
+        crate::set_hash_seed(Some(seed.cast_unsigned()));
     }
     if workers != 0 {
         set_workers(usize::try_from(workers).ok());
@@ -1310,7 +1316,7 @@ pub fn set_seed(seed: u64) {
 /// The running task's number (`__task_id`), which an `Rc` is biased to.
 #[unsafe(export_name = "moddil_rt_task_id")]
 pub extern "C" fn task_id() -> i64 {
-    me() as i64
+    me().fit::<i64>()
 }
 
 /// `__drop_in`: drops the value of `n` bytes at `v`, with glue `drop`, in task `owner`: when
@@ -1327,7 +1333,7 @@ pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) 
     {
         return 0;
     }
-    baton::call_drop(d, v) as u8
+    baton::call_drop(d, v).cast_unsigned()
 }
 
 /// Drops what other tasks queued to the running task, which has just resumed: 0, or 1 once a
@@ -1372,7 +1378,10 @@ pub extern "C" fn park(p: *const i64, expected: i64, holder: i64, site: u32, tra
 pub extern "C" fn unpark(p: *const i64, n: i64) -> i64 {
     let me = me();
     with(|s| {
-        let n = s.sched.unpark(p as u64, n.max(0) as usize) as i64;
+        let n = s
+            .sched
+            .unpark(p as u64, usize::try_from(n.max(0)).unwrap_or(usize::MAX))
+            .fit::<i64>();
         // What the running task let go, it is lent nothing for.
         baton::lend(s, me);
         n
@@ -1489,15 +1498,15 @@ pub extern "C" fn callback_trapped() {
 pub extern "C" fn join_now(t: u64, out: *mut u8, err: *mut u8) -> u8 {
     let me = me();
     let mut joined = None;
-    let status = with(|s| match s.sched.take(t as usize) {
+    let status = with(|s| match s.sched.take(t.low::<usize>()) {
         Some(Outcome::Value(v)) => {
-            s.sched.joined(me, t as usize);
+            s.sched.joined(me, t.low::<usize>());
             put(&v, out);
             0
         }
         Some(Outcome::Error(e)) => {
             put(&e, err);
-            if let Some(trace) = s.ended_traces.remove(&(t as usize)) {
+            if let Some(trace) = s.ended_traces.remove(&t.low::<usize>()) {
                 joined = Some(trace);
             }
             2

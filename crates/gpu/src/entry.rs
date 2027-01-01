@@ -2,6 +2,7 @@
 //! which notes its pixel, reads the parameters from their words, and calls the kernel with them
 //! and its tile (for a kernel without `Tile::each`, only the first).
 
+use moddil_cast::{Fit, Low};
 use moddil_layout::Tag;
 use moddil_mir::CompileError;
 use moddil_mir::Terminator;
@@ -32,14 +33,14 @@ impl Bytes {
         if at == 0 {
             return Some(from);
         }
-        let at = w.lit(Literal::U32(at as u32));
+        let at = w.lit(Literal::U32(at.fit::<u32>()));
         Some(w.bin(BinaryOperator::Add, from, at))
     }
 
     /// The word that byte `at` is in.
     fn word(self, w: &mut Writer, at: u64) -> Handle<Expression> {
         let Some(byte) = self.byte(w, at) else {
-            return w.word(self.buffer, (at / 4) as u32);
+            return w.word(self.buffer, (at / 4).fit::<u32>());
         };
         let two = w.lit(Literal::U32(2));
         let index = w.bin(BinaryOperator::ShiftRight, byte, two);
@@ -51,7 +52,7 @@ impl Bytes {
     /// How many bits up its word byte `at` is.
     fn shift(self, w: &mut Writer, at: u64) -> Handle<Expression> {
         let Some(byte) = self.byte(w, at) else {
-            return w.lit(Literal::U32(((at % 4) * 8) as u32));
+            return w.lit(Literal::U32(((at % 4) * 8).fit::<u32>()));
         };
         let three = w.lit(Literal::U32(3));
         let within = w.bin(BinaryOperator::And, byte, three);
@@ -314,8 +315,8 @@ impl Lowering<'_> {
             // payload never is: the others, in order.
             Tag::Niche { dataful, niche } => {
                 let (low, high) = read(w, niche.offset, niche.ty)?;
-                let (first, rest) = (niche.first as u32, (niche.first >> 32) as u32);
-                let others = variants.saturating_sub(1) as u32;
+                let (first, rest) = (niche.first.low::<u32>(), (niche.first >> 32).low::<u32>());
+                let others = variants.saturating_sub(1).fit::<u32>();
                 if high.is_some() && u64::from(first) + u64::from(others) > 1 << 32 {
                     return Err(CompileError::unsupported(
                         "an enum whose niche is past a word's end",

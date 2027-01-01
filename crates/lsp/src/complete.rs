@@ -2,6 +2,7 @@
 //! type's members; otherwise the names in scope. For a value's members the file is analysed with
 //! a placeholder name at the cursor (so `x.` parses as a field access), then restored.
 
+use moddil_cast::Fit;
 use moddil_sema::hir::ExprKind;
 use moddil_sema::{
     Database, Def, FileId, FnId, ItemTree, ModuleId, Owner, Program, Src, TestId, Ty,
@@ -73,9 +74,9 @@ pub(crate) fn complete(
         let probe = format!("{}{PLACEHOLDER}{}", &text[..start], &text[offset..]);
         source.set_text(db).to(probe);
         let found = if context.ends_with('.') && !context.ends_with("..") {
-            members(db, program, file, start as u32)
+            members(db, program, file, start.fit::<u32>())
         } else {
-            scope(db, program, file, start as u32)
+            scope(db, program, file, start.fit::<u32>())
         };
         source.set_text(db).to(text.clone());
         found

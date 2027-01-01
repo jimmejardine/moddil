@@ -3,6 +3,7 @@
 //! its scalar checks (an integer lane traps as its scalar would), and reductions in the fixed
 //! tree order. The value is in memory, its lanes at `i · size(T)`, a mask's a byte each.
 
+use moddil_cast::{Fit, Low};
 use moddil_layout::Scalar;
 use moddil_mir::CompileError;
 use moddil_mir::{BinOp, LanePair, Lanewise, MathFn, Operand, SimdOp, TrapClass, tree};
@@ -18,7 +19,7 @@ pub fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), CompileError> {
     let n = targs
         .iter()
         .find_map(|t| match t {
-            Ty::Len(n) => Some(*n as usize),
+            Ty::Len(n) => Some((*n).low::<usize>()),
             _ => None,
         })
         .ok_or("a `Simd` without its lane count")?;
@@ -40,7 +41,7 @@ pub struct Row {
 impl Row {
     /// Where lane `i` is, from the first.
     fn at(self, i: usize) -> u32 {
-        self.of.bytes() * i as u32
+        self.of.bytes() * i.fit::<u32>()
     }
 
     /// The lanes at `base`.
@@ -102,7 +103,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
     /// How many lanes to the left `op`, a rotation by `k`, turns a `Simd` of `n`: from 0 to
     /// `n - 1`.
     fn lanes_turned(&mut self, op: SimdOp, k: Self::V, n: usize) -> Self::V {
-        let len = self.int(n as i64);
+        let len = self.int(n.fit::<i64>());
         let r = self.rem(k, len, true);
         let neg = self.cmp_int(Cmp::Slt, r, 0);
         let up = self.add(r, len);
@@ -329,7 +330,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
             SimdOp::FromSlice | SimdOp::WriteTo => {
                 let reads = op == SimdOp::FromSlice;
                 let (p, len) = self.text(&args[usize::from(!reads)])?;
-                let ok = self.cmp_int(Cmp::Sge, len, n as i64);
+                let ok = self.cmp_int(Cmp::Sge, len, n.fit::<i64>());
                 self.check(ok, TrapClass::IndexOutOfBounds, range);
                 if reads {
                     row.load(self, p)
@@ -347,11 +348,11 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
             SimdOp::RotateLeft | SimdOp::RotateRight => {
                 let a = self.simd_addr(&args[0])?;
                 let k = self.value(&args[1])?;
-                let len = self.int(n as i64);
+                let len = self.int(n.fit::<i64>());
                 let r = self.lanes_turned(op, k, n);
                 (0..n)
                     .map(|i| {
-                        let j = self.add_int(r, i as i64);
+                        let j = self.add_int(r, i.fit::<i64>());
                         let j = self.rem(j, len, false);
                         let off = self.mul_int(j, i64::from(of.bytes()));
                         let at = self.index(a, off);

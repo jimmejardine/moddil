@@ -8,8 +8,8 @@ number is written and read, the float functions, and the 16-bit floats.
 
 ## What it does not do
 
-- It has no runtime in it, no state, and no crate of the workspace below it: `moddil-rt` gives
-  these functions to compiled code, and `moddil-mir` to the compiler and the interpreter.
+- It has no runtime in it, no state, and only `moddil-cast` of the workspace below it: `moddil-rt`
+  gives these functions to compiled code, and `moddil-mir` to the compiler and the interpreter.
 - It does not know the compiler's type of a number (`Num`, `moddil-sema`'s): a number type is a
   code here, 0 for `int` (an `i64`, its bits in the low 64), then `NUMS`' from 1.
 

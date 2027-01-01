@@ -1,6 +1,7 @@
 //! A body's frame, as a back end makes it: each local's layout, a table by the local's index;
 //! and the source's variables, for debug info.
 
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_layout::{Layout, Layouts};
@@ -39,7 +40,7 @@ impl Body {
     pub fn variables(&self) -> impl Iterator<Item = Variable<'_>> {
         self.locals.iter().enumerate().filter_map(|(i, l)| {
             Some(Variable {
-                local: Local(i as u32),
+                local: Local(i.fit::<u32>()),
                 name: l.name.as_deref()?,
                 span: l.span,
                 scope: l.scope,

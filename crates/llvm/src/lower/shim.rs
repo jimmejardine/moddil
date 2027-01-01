@@ -5,6 +5,7 @@
 //! ([`Shim`]). And what only a built program has: its exit code and the tables a trap is
 //! reported from.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::sync::Arc;
 
@@ -104,7 +105,7 @@ impl Compiler<'_> {
             if parts == 1 {
                 call
             } else {
-                ir.extract(call, k as u32)
+                ir.extract(call, k.fit::<u32>())
             }
         };
         let first = usize::from(f.status);
@@ -441,7 +442,7 @@ impl Compiler<'_> {
             let n = ir.load(ir.i64, ir.offset(out, u64::from(at)), 1);
             let mut code = ir.trunc(n, ir.i32);
             for (k, c) in moddil_sema::EXIT_CODES.iter().enumerate() {
-                let is = ir.icmp(ffi::int::EQ, d, ir.i32(k as u32));
+                let is = ir.icmp(ffi::int::EQ, d, ir.i32(k.fit::<u32>()));
                 code = ir.select(is, ir.i32(*c as u32), code);
             }
             code

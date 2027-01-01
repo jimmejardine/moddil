@@ -11,6 +11,7 @@
 //! ([`of_prelude`]), which nothing the module declares shadows.
 
 use crate::FileId;
+use moddil_cast::Fit;
 use std::sync::{Arc, LazyLock};
 
 use moddil_syntax::ast::{self, AstNode};
@@ -214,7 +215,8 @@ fn packed_structs(items: &[(FileId, SyntaxNode)]) -> Vec<(FileId, TextRange, Str
             let w = w.clamp(1, 128);
             let bits = match w {
                 8 | 16 | 32 | 64 | 128 => format!("u{w}"),
-                w => Num::odd(false, w as u8).map_or("u128".to_string(), |n| n.name().to_string()),
+                w => Num::odd(false, w.fit::<u8>())
+                    .map_or("u128".to_string(), |n| n.name().to_string()),
             };
             (*file, *range, name.clone(), bits)
         })
@@ -365,9 +367,9 @@ impl Variant {
 impl Expansion {
     /// Appends `item`, which comes from `at` in `src`, on a line of its own: where it is.
     pub(crate) fn push(&mut self, item: &str, src: Src, at: TextRange) -> TextRange {
-        let start = self.text.len() as u32;
+        let start = self.text.len().fit::<u32>();
         self.text.push_str(item);
-        let range = TextRange::new(start, self.text.len() as u32);
+        let range = TextRange::new(start, self.text.len().fit::<u32>());
         self.text.push('\n');
         self.origins.push((range, src, at));
         range

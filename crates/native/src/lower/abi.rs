@@ -6,6 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, Signature, types};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_sema::Ty;
 
@@ -41,7 +42,7 @@ pub(super) fn stack_slot(
     let slot = b.create_sized_stack_slot(ir::StackSlotData::new(
         ir::StackSlotKind::ExplicitSlot,
         size.max(1),
-        align.max(8).trailing_zeros() as u8,
+        align.max(8).trailing_zeros().fit::<u8>(),
     ));
     b.ins().stack_addr(ptr, slot, 0)
 }
@@ -109,8 +110,8 @@ pub(super) fn copy_bytes(b: &mut FunctionBuilder<'_>, dest: ir::Value, src: ir::
         (1, types::I8),
     ] {
         while size - at >= n {
-            let v = b.ins().load(t, flags, src, at as i32);
-            b.ins().store(flags, v, dest, at as i32);
+            let v = b.ins().load(t, flags, src, at.fit::<i32>());
+            b.ins().store(flags, v, dest, at.fit::<i32>());
             at += n;
         }
     }
@@ -127,7 +128,7 @@ pub(super) fn load_pass(b: &mut FunctionBuilder<'_>, pass: &Pass, at: ir::Value)
             ts.iter()
                 .map(|t| {
                     let v = b.ins().load(clif(*t), flags, at, off);
-                    off += t.bytes() as i32;
+                    off += t.bytes().fit::<i32>();
                     v
                 })
                 .collect()
@@ -153,7 +154,7 @@ pub(super) fn store_pass(
             let mut off = 0;
             for (t, v) in ts.iter().zip(vals) {
                 b.ins().store(flags, *v, at, off);
-                off += t.bytes() as i32;
+                off += t.bytes().fit::<i32>();
             }
         }
         Pass::Nothing | Pass::Indirect => {}

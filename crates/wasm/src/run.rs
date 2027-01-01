@@ -16,6 +16,7 @@
 //! timers, a stack the engine unwound) is not the next program's to find, so such a host runs
 //! that program only.
 
+use moddil_cast::Low;
 use moddil_mir::CompileError;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -647,9 +648,9 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
         let mut end = loop {
             let l = host.line()?;
             let Some(site) = l.get("o") else { break l };
-            let addr = l.get("a").map_or(0, Value::num) as u64;
+            let addr = l.get("a").map_or(0, Value::num).cast_unsigned();
             let mem = Remote::of(&l, addr, host);
-            match c.sites.get(site.num() as usize) {
+            match c.sites.get(site.num().low::<usize>()) {
                 Some(Site::Observe(file, range, ty)) => {
                     let text = show.render(&mem, ty, addr);
                     observed.push((*file, *range, text));

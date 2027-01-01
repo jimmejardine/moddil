@@ -1,6 +1,7 @@
 //! Calls of C: a C function, and a C function pointer.
 
 use cranelift_codegen::ir::{self, InstBuilder, types};
+use moddil_cast::Fit;
 use moddil_ffi::CType;
 use moddil_mir::CompileError;
 use moddil_mir::Operand;
@@ -115,7 +116,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match c_abi::arg(on, l) {
             c_abi::Arg::Parts(parts) => {
                 for (off, t) in parts {
-                    vals.push(self.b.ins().load(clif(t), flags, copy, off as i32));
+                    vals.push(self.b.ins().load(clif(t), flags, copy, off.fit::<i32>()));
                 }
             }
             c_abi::Arg::Pointer | c_abi::Arg::Stack => vals.push(copy),
@@ -137,7 +138,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let on = self.c.c_target()?;
             if let c_abi::Ret::Parts(parts) = c_abi::ret(on, l) {
                 for ((off, _), v) in parts.iter().zip(results) {
-                    self.b.ins().store(flags, *v, r, *off as i32);
+                    self.b.ins().store(flags, *v, r, (*off).fit::<i32>());
                 }
             }
             let at = self.addr_of(d)?;
@@ -224,7 +225,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             for (off, t) in fs.clone() {
                 let v = match clif_type(&t, self.ptr()) {
                     Ok(Some(ct)) if !matches!(t, Ty::Adt(..)) => {
-                        Val::Scalar(self.b.ins().load(ct, flags, at, off as i32))
+                        Val::Scalar(self.b.ins().load(ct, flags, at, off.fit::<i32>()))
                     }
                     _ => Val::Mem(self.b.ins().iadd_imm_s(at, i64::from(off))),
                 };

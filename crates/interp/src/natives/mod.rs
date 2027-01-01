@@ -6,6 +6,7 @@ mod cptr;
 mod simd;
 mod text;
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{
     ConvertOp, FloatOp, IntOp, Intrinsic, MemOp, PackedOp, PtrOp, SliceOp, StrOp, TrapClass,
 };
@@ -42,7 +43,8 @@ impl<'a> Natives<'a> {
                 .variants
                 .iter()
                 .position(|v| v.name == name)
-                .expect("a variant") as u32
+                .expect("a variant")
+                .fit::<u32>()
         };
         let (option, ordering) = (adt(LangType::Option), adt(LangType::Ordering));
         Natives {
@@ -157,7 +159,7 @@ impl<'a> Natives<'a> {
             }
             // The 16-bit float nearest an `f64` (`num.float.fn.1`).
             Intrinsic::Float(n, FloatOp::Nearest) => match stack.deref(&args[0]) {
-                Value::Num(_, bits) => crate::num::from_float(n, f64::from_bits(bits as u64)),
+                Value::Num(_, bits) => crate::num::from_float(n, f64::from_bits(bits.low::<u64>())),
                 other => unreachable!("an `f64`: {other:?}"),
             },
             // The float functions (`num.float.fn.1`).
@@ -203,8 +205,8 @@ impl<'a> Natives<'a> {
             // Read in place: copying the slice out would make a loop over it cost its length
             // a turn.
             Intrinsic::Slice(SliceOp::Len) => match &args[0] {
-                Value::Ref(p, _) => Value::Int(stack.len_at(p) as i64),
-                Value::Array(xs) | Value::Buf(_, xs) => Value::Int(xs.len() as i64),
+                Value::Ref(p, _) => Value::Int(stack.len_at(p).fit::<i64>()),
+                Value::Array(xs) | Value::Buf(_, xs) => Value::Int(xs.len().fit::<i64>()),
                 other => unreachable!("a slice: {other:?}"),
             },
             // The two parts of an `&mut` slice borrow, disjoint (`expr.slice.1`).
@@ -214,7 +216,7 @@ impl<'a> Natives<'a> {
                 if at < 0 || at > n {
                     return Err(TrapClass::IndexOutOfBounds);
                 }
-                let (at, n) = (at as u32, n as u32);
+                let (at, n) = (at.low::<u32>(), n.low::<u32>());
                 // Two parts of C's memory (`ffi.native.2`).
                 if p.frame == crate::cmem::CMEM {
                     let a = stack.cmem().part_of(self.items, &p, 0, at);
@@ -231,7 +233,7 @@ impl<'a> Natives<'a> {
             Intrinsic::Int(IntOp::RotateLeft) => Value::Int(
                 args[0]
                     .as_int()
-                    .rotate_left(args[1].as_int().rem_euclid(64) as u32),
+                    .rotate_left(args[1].as_int().rem_euclid(64).fit::<u32>()),
             ),
             // The ambient log (`obs.log.1`).
             Intrinsic::Log(op) => {
@@ -249,7 +251,7 @@ impl<'a> Natives<'a> {
         Value::Adt {
             adt: self.prelude_adt(name),
             variant: 0,
-            fields: vec![Value::Int(i as i64)],
+            fields: vec![Value::Int(i.fit::<i64>())],
         }
     }
 
@@ -354,7 +356,7 @@ impl<'a> Natives<'a> {
         let sends = is(LangType::Sender);
         match fields.first() {
             Some(Value::Int(c)) if sends || is(LangType::Receiver) => {
-                out.push((*c as usize, sends));
+                out.push(((*c).low::<usize>(), sends));
                 true
             }
             _ => false,
@@ -409,7 +411,7 @@ fn pack(items: &ItemTree, ty: &Ty, v: &Value) -> u128 {
     {
         let bits = match f {
             Value::Num(_, b) => *b,
-            Value::Int(i) => u128::from(*i as u64),
+            Value::Int(i) => u128::from((*i).cast_unsigned()),
             Value::Bool(b) => u128::from(*b),
             v @ Value::Adt { .. } => pack(items, t, v),
             v => unreachable!("a packed struct's field: {v:?}"),
@@ -443,7 +445,7 @@ fn unpack(items: &ItemTree, ty: &Ty, bits: u128) -> Value {
             let b = (bits >> at) & mask;
             match t {
                 Ty::Num(n) => Value::Num(*n, b),
-                Ty::Int => Value::Int(b as u64 as i64),
+                Ty::Int => Value::Int(b.low::<i64>()),
                 Ty::Bool => Value::Bool(b != 0),
                 t => unpack(items, t, b),
             }

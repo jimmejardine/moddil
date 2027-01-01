@@ -21,11 +21,11 @@ pub fn set_hash_seed(seed: Option<u64>) {
 pub(crate) extern "C" fn hash_seed() -> i64 {
     let s = SEED.load(Ordering::Relaxed);
     if s != UNSET {
-        return s as i64;
+        return s.cast_signed();
     }
-    let drawn = crate::os::random() as u64 & !(1 << 63);
+    let drawn = crate::os::random().cast_unsigned() & !(1 << 63);
     match SEED.compare_exchange(UNSET, drawn, Ordering::Relaxed, Ordering::Relaxed) {
-        Ok(_) => drawn as i64,
-        Err(other) => other as i64,
+        Ok(_) => drawn.cast_signed(),
+        Err(other) => other.cast_signed(),
     }
 }

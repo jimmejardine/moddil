@@ -22,6 +22,7 @@ use gimli::write::{
     Sections, Writer,
 };
 use gimli::{Encoding, Format, LineEncoding, RunTimeEndian, SectionId};
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_sema::FileId;
 use object::write::{Object, Relocation, SymbolId};
@@ -91,7 +92,7 @@ impl Writer for Section {
     ) -> gimli::write::Result<()> {
         let at = self.len() as u64;
         self.relocs
-            .push((at, size, Referent::Section(section), val as i64));
+            .push((at, size, Referent::Section(section), val.fit::<i64>()));
         self.write_udata(val as u64, size)
     }
 
@@ -102,8 +103,12 @@ impl Writer for Section {
         section: SectionId,
         size: u8,
     ) -> gimli::write::Result<()> {
-        self.relocs
-            .push((offset as u64, size, Referent::Section(section), val as i64));
+        self.relocs.push((
+            offset as u64,
+            size,
+            Referent::Section(section),
+            val.fit::<i64>(),
+        ));
         self.write_udata_at(offset, val as u64, size)
     }
 }

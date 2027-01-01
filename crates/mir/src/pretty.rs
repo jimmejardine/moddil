@@ -1,5 +1,6 @@
 //! A text form of MIR, in the style of Rust's MIR dumps, for snapshot tests and debugging.
 
+use moddil_cast::Fit;
 use std::fmt;
 
 use crate::{
@@ -326,7 +327,7 @@ impl Body {
         }
         for (i, s) in self.scopes.iter().enumerate() {
             if s.parent == Some(scope) {
-                self.scope_text(ScopeId(i as u32), depth + 1, out);
+                self.scope_text(ScopeId(i.fit::<u32>()), depth + 1, out);
             }
         }
         let _ = writeln!(out, "{pad}}}");

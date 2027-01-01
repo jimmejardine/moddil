@@ -35,6 +35,7 @@
 //! check removed were to fail, take the first to in a run; every fact it was proven by is of a
 //! call that returned before it, whose own checks, removed or not, passed; so it passes.
 
+use moddil_cast::Fit;
 use moddil_sema::FnId;
 use std::collections::{BTreeSet, HashMap};
 
@@ -270,7 +271,7 @@ impl<'db> Pass<'_, 'db> {
         // The one local the result is moved into, written nowhere else, and not in cleanup
         // code.
         results.sort_unstable();
-        let moves = results.len() as u32;
+        let moves = results.len().fit::<u32>();
         results.dedup();
         let result = match results[..] {
             [r] if writes[r.index()] == moves
@@ -373,7 +374,7 @@ impl<'db> Pass<'_, 'db> {
         let base = if Some(local) == e.result {
             Base::Result
         } else if (1..=self.body.arg_count).contains(&local.index()) && e.fixed[local.index()] {
-            Base::Param((local.index() - 1) as u32)
+            Base::Param((local.index() - 1).fit::<u32>())
         } else {
             return None;
         };
@@ -430,7 +431,7 @@ impl<'db> Pass<'_, 'db> {
                 }
                 let fixed = self.ensuring.as_ref().is_some_and(|e| e.fixed[param]);
                 Some(Of {
-                    base: Base::Param((param - 1) as u32),
+                    base: Base::Param((param - 1).fit::<u32>()),
                     kind: d.kind,
                     path: d.place.projection.clone(),
                     memory: d.memory,

@@ -1,5 +1,6 @@
 //! Offsets and ranges in source text (UTF-8 bytes).
 
+use moddil_cast::Fit;
 use std::fmt;
 use std::ops::Range;
 
@@ -70,7 +71,7 @@ pub fn line_col(text: &str, offset: u32) -> (u32, u32) {
     let before = &text[..(offset as usize).min(text.len())];
     let line = before.matches('\n').count() + 1;
     let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    (line as u32, col as u32)
+    (line.fit::<u32>(), col.fit::<u32>())
 }
 
 /// A tagged string token taken apart (`comptime.tag.1`): `tag"…"`, `tag"""…"""`, or a raw one,

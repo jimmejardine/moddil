@@ -1,5 +1,6 @@
 //! The loans of a body: the borrows it makes, and those its parameters arrive with.
 
+use moddil_cast::Fit;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use moddil_sema::{ItemTree, Ty};
@@ -181,10 +182,10 @@ fn arriving(
     };
     let mut arrive = |i: usize, elem: Option<u32>, ty: &Ty| {
         let loan = |mutable, part, target| Loan {
-            place: Place::local(Local(i as u32 + 1)).deref(),
+            place: Place::local(Local(i.fit::<u32>() + 1)).deref(),
             mutable,
             span: TextRange::default(),
-            param: Some(i as u32),
+            param: Some(i.fit::<u32>()),
             guard: false,
             part,
             elem,
@@ -231,7 +232,7 @@ fn arriving(
             // A closure's captures, and its arguments, arrive as one tuple each.
             Ty::Tuple(ts) if closure && i < 2 => {
                 for (k, t) in ts.iter().enumerate() {
-                    arrive(i, Some(k as u32), t);
+                    arrive(i, Some(k.fit::<u32>()), t);
                 }
             }
             _ => arrive(i, None, ty),

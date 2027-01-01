@@ -3,6 +3,7 @@
 //! and the number is what the runtime is given. [`tables`] is the list as the data a built
 //! program reports a trap from.
 
+use moddil_cast::Fit;
 use moddil_layout::Data;
 use moddil_sema::{FileId, Ty};
 use moddil_syntax::TextRange;
@@ -39,9 +40,9 @@ pub enum Site {
 pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
     let mut strings: Vec<u8> = Vec::new();
     let mut intern = |s: &str| -> (u32, u32) {
-        let at = strings.len() as u32;
+        let at = strings.len().fit::<u32>();
         strings.extend_from_slice(s.as_bytes());
-        (at, s.len() as u32)
+        (at, s.len().fit::<u32>())
     };
     let mut table: Vec<u8> = Vec::new();
     for site in sites {

@@ -1,4 +1,5 @@
 use super::*;
+use moddil_cast::Fit;
 
 /// No OS: a test's run.
 struct NoOs;
@@ -121,7 +122,10 @@ fn the_tasks_say_what_each_waits_for() {
         [Doing::EndsScope(0), Doing::Receives(c), Doing::Runs]
     );
     assert_eq!((tasks[1].scope, tasks[1].owner), (Some(0), Some(0)));
-    assert_eq!(tasks[1].words(), [a as i64, 0, 0, 0, 6, c as i64, 0]);
+    assert_eq!(
+        tasks[1].words(),
+        [a.fit::<i64>(), 0, 0, 0, 6, c.fit::<i64>(), 0]
+    );
     assert_eq!(tasks[0].words(), [0, -1, -1, 0, 3, 0, 0]);
     assert_eq!(s.task_words().len(), 3 * 8 * TaskInfo::WORDS);
     assert_eq!(
@@ -232,8 +236,8 @@ fn tasks_waiting_on_channels_whose_other_end_the_other_holds_are_a_ring() {
 fn tasks_holding_each_others_cells_are_a_ring() {
     let (mut s, a, b) = two_tasks();
     // Each parked at the cell the other holds.
-    s.park_held(a, 100, b as i64);
-    s.park_held(b, 200, a as i64);
+    s.park_held(a, 100, b.fit::<i64>());
+    s.park_held(b, 200, a.fit::<i64>());
     assert_eq!(s.wait_cycle(), Some(vec![a, b]));
     let report = s.deadlock_report();
     assert!(
@@ -269,7 +273,7 @@ fn a_cells_holder_is_lent_the_priority_of_the_task_parked_at_it() {
     s.place(a, low, 0);
     s.place(b, high, 0);
     assert_eq!(s.lent(a), None);
-    s.park_held(b, 100, a as i64);
+    s.park_held(b, 100, a.fit::<i64>());
     assert_eq!((s.lent(a), s.lent(b)), (Some(2), None));
     // Let go, it is lent nothing.
     s.unpark(100, 1);

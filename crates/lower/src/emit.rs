@@ -1,6 +1,7 @@
 //! What a backend knows of the program it lowers and does its own way ([`Emit`]), and the
 //! body being lowered ([`Ctx`]).
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::sync::Arc;
 
@@ -324,7 +325,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
 
     /// Where word `slot` of a vtable is ([`moddil_layout::vtable`]), in bytes.
     fn vtable_at(&self, slot: usize) -> u32 {
-        self.wb() * slot as u32
+        self.wb() * slot.fit::<u32>()
     }
 
     /// Where word `word` of a wide pointer is ([`moddil_layout::wide`]), in bytes.

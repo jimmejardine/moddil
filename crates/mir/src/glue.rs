@@ -31,6 +31,7 @@
 //! An anonymous impl's method as a vtable calls it ([`anon_thunk`], `expr.anon-impl.2`) is a
 //! body here too: the method's call, with the arguments it was given.
 
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_sema::{Callee, FnId, ItemTree, Src, Ty};
@@ -157,8 +158,8 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
     };
     let args = (1..=g.body.arg_count)
         .map(|i| match named.contains(&(i - 1)) {
-            true => Operand::Copy(Place::local(Local(i as u32))),
-            false => Operand::Move(Place::local(Local(i as u32))),
+            true => Operand::Copy(Place::local(Local(i.fit::<u32>()))),
+            false => Operand::Move(Place::local(Local(i.fit::<u32>()))),
         })
         .collect();
     // Its error, if it can fail, is raised again as it is.
@@ -240,7 +241,8 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: FnId, args: &[Ty]) ->
         args: targs,
     };
     let mut given = vec![Operand::Move(Place::local(lent))];
-    given.extend((2..=g.body.arg_count).map(|i| Operand::Move(Place::local(Local(i as u32)))));
+    given
+        .extend((2..=g.body.arg_count).map(|i| Operand::Move(Place::local(Local(i.fit::<u32>())))));
     let asked = items.prelude_fn("__inherited")?;
     // Asks the predicate of what `self` points to, in the block being filled.
     let ask = |g: &mut Glue<'_, '_>| {
@@ -479,13 +481,13 @@ impl<'a, 'db> Glue<'a, 'db> {
             terminator_node: 0,
             cleanup: self.cleaning,
         });
-        BlockId(self.body.blocks.len() as u32 - 1)
+        BlockId(self.body.blocks.len().fit::<u32>() - 1)
     }
 
     /// A new local of type `ty`.
     fn temp(&mut self, ty: Ty) -> Local {
         self.body.locals.push(LocalDecl::temp(ty));
-        Local(self.body.locals.len() as u32 - 1)
+        Local(self.body.locals.len().fit::<u32>() - 1)
     }
 
     /// Calls `func`, a hidden function of a trait's method's contracts (`contract.trait.1`),
@@ -503,7 +505,7 @@ impl<'a, 'db> Glue<'a, 'db> {
         let sig = &self.mono.items().fns[func];
         let mut args = Vec::new();
         for (&i, want) in params.iter().zip(&sig.params) {
-            let l = Local(i as u32 + 1);
+            let l = Local(i.fit::<u32>() + 1);
             let ty = self.body.locals[l.index()].ty.clone();
             if matches!(want.ty, Ty::Ref(..)) && !matches!(ty, Ty::Ref(..)) {
                 let r = self.value(
@@ -549,7 +551,11 @@ impl<'a, 'db> Glue<'a, 'db> {
 
     /// Ends the block being filled.
     fn end(&mut self, terminator: Terminator) {
-        let node = if self.cleaning { 0 } else { self.unwind as u32 };
+        let node = if self.cleaning {
+            0
+        } else {
+            self.unwind.fit::<u32>()
+        };
         let block = &mut self.body.blocks[self.cur];
         block.terminator = terminator;
         block.terminator_node = node;
@@ -621,7 +627,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             t @ Ty::Adt(a, ..) => {
                 let def = &items.adts[*a];
                 if def.is_enum {
-                    self.variants(me, t, def.variants.len() as u32);
+                    self.variants(me, t, def.variants.len().fit::<u32>());
                 } else {
                     let ts = self.field_types(t, 0);
                     self.fields(me, &ts);
@@ -660,12 +666,12 @@ impl<'a, 'db> Glue<'a, 'db> {
             for k in 1..needed.len() {
                 let i = needed[k - 1];
                 self.unwind = after[k - 1];
-                after[k] = self.cleanup(|g| g.part(me.field(i as u32), &ts[i]));
+                after[k] = self.cleanup(|g| g.part(me.field(i.fit::<u32>()), &ts[i]));
             }
         }
         for (k, &i) in needed.iter().enumerate().rev() {
             self.unwind = after[k];
-            self.part(me.field(i as u32), &ts[i]);
+            self.part(me.field(i.fit::<u32>()), &ts[i]);
         }
         self.unwind = outer;
     }
@@ -708,7 +714,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             }
             let is = self.value(Ty::Bool, Rvalue::ErrorIs(me.clone(), adt));
             let no = self.arm(is);
-            self.part(me.downcast(k as u32), m);
+            self.part(me.downcast(k.fit::<u32>()), m);
             done.push(self.cur);
             self.cur = no;
         }

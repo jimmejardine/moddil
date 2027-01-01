@@ -1,6 +1,7 @@
 //! Calls: what a callee names, its signature instantiated, and its arguments checked.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use moddil_syntax::TextRange;
 
 use crate::hir::{ExprId, ExprKind};
@@ -969,7 +970,7 @@ impl Checker<'_> {
         let out = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
             self_ty: base.clone(),
             trait_ref,
-            index: i as u32,
+            index: i.fit::<u32>(),
             name: "Output".into(),
         }));
         let target = self.norm(&out);

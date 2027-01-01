@@ -38,6 +38,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -430,8 +431,9 @@ fn load<'db>(
         // SAFETY: the lowering wrote the table as the runtime reads it, its functions'
         // addresses relocated as the image was loaded; the image, and so its code, lives as
         // long as the registration, which is dropped first.
-        unwinding
-            .push(unsafe { moddil_rt::unwind::register_from(table as *const u8, *from as u32) });
+        unwinding.push(unsafe {
+            moddil_rt::unwind::register_from(table as *const u8, (*from).fit::<u32>())
+        });
     }
     let entries = (whole.entries.into_iter())
         .map(|(entry, drop_result, ret, errors)| {

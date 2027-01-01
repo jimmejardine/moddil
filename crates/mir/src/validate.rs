@@ -15,6 +15,7 @@
 //! never back (the cleanup of the scope node at a cleanup block's statement); the values a
 //! body computes; and what the ownership checks are for.
 
+use moddil_cast::Fit;
 use std::fmt;
 
 use moddil_sema::{Db, Effects, Item, ItemTree, Owner, Program, Ty};
@@ -370,7 +371,7 @@ impl Validator<'_> {
         self.cleanup_table();
         self.inlined();
         for (b, block) in body.blocks.iter().enumerate() {
-            self.at = (Some(BlockId(b as u32)), None);
+            self.at = (Some(BlockId(b.fit::<u32>())), None);
             self.cleanup = block.cleanup;
             let n = block.statements.len();
             if block.spans.len() != n || block.nodes.len() != n {
@@ -459,7 +460,7 @@ impl Validator<'_> {
                 let returns =
                     of[b].is_some_and(|k| body.inlined[k].exit() == b) && inside(of[b], of[to]);
                 if !enters && !returns {
-                    self.at = (Some(BlockId(b as u32)), None);
+                    self.at = (Some(BlockId(b.fit::<u32>())), None);
                     self.fail(
                         Rule::Inlined,
                         format!("bb{b} goes to bb{to}, across the blocks of a call put in"),
@@ -511,7 +512,7 @@ impl Validator<'_> {
         }
         for (b, s) in seen.iter().enumerate() {
             if !s {
-                self.at = (Some(BlockId(b as u32)), None);
+                self.at = (Some(BlockId(b.fit::<u32>())), None);
                 self.fail(Rule::Reachable, "nothing reaches the block");
             }
         }
@@ -596,7 +597,7 @@ impl Validator<'_> {
                 if seen[x] {
                     self.found.push(Violation {
                         rule: Rule::CleanupChain,
-                        block: Some(BlockId(x as u32)),
+                        block: Some(BlockId(x.fit::<u32>())),
                         statement: None,
                         detail: format!(
                             "unwinding from this cleanup code begins at bb{from}, which comes \

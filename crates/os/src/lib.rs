@@ -240,7 +240,7 @@ pub fn wall_clock() -> i64 {
 pub fn random() -> i64 {
     let mut b = [0u8; 8];
     random_bytes(&mut b);
-    (u64::from_le_bytes(b) >> 1) as i64
+    (u64::from_le_bytes(b) >> 1).cast_signed()
 }
 
 /// Fills `out` from the OS's CSPRNG.

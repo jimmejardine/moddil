@@ -35,6 +35,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
 use moddil_sched::Held as _;
 use std::sync::RwLock;
 
@@ -97,7 +98,7 @@ static MODULES: RwLock<Vec<Module>> = RwLock::new(Vec::new());
 unsafe fn read(table: *const u8) -> Vec<Frame> {
     // SAFETY: as the caller promises, each read is inside the table.
     unsafe {
-        let word = |at: usize| table.add(at).cast::<u64>().read_unaligned() as usize;
+        let word = |at: usize| table.add(at).cast::<u64>().read_unaligned().low::<usize>();
         let half = |at: usize| table.add(at).cast::<u32>().read_unaligned();
         let signed = |at: usize| table.add(at).cast::<i32>().read_unaligned() as isize;
         let count = word(0);
@@ -401,6 +402,8 @@ unsafe extern "C" fn land(regs: *const Regs, payload: usize, selector: usize) ->
 
 #[cfg(test)]
 mod tests {
+    use moddil_cast::Fit;
+
     use super::*;
     use crate::unwind::ABORT;
 
@@ -411,8 +414,8 @@ mod tests {
         t.extend(start.to_le_bytes());
         t.extend(0x100u32.to_le_bytes());
         t.extend(cfa.to_le_bytes());
-        t.extend((saved.len() as u32).to_le_bytes());
-        t.extend((sites.len() as u32).to_le_bytes());
+        t.extend(saved.len().fit::<u32>().to_le_bytes());
+        t.extend(sites.len().fit::<u32>().to_le_bytes());
         for (reg, off) in saved {
             t.extend(reg.to_le_bytes());
             t.extend(off.to_le_bytes());

@@ -19,6 +19,7 @@
 //! hold anything, and every question answers so.
 
 use crate::ParamId;
+use moddil_cast::Fit;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -412,7 +413,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
         }
         Ty::Adt(a, _, args) => {
             let n = tree.adts.get(*a).map_or(0, |d| d.variants.len());
-            for v in 0..n as u32 {
+            for v in 0..n.fit::<u32>() {
                 for t in tree.field_types(ty, v) {
                     add(&t, via, true);
                 }

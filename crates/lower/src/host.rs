@@ -1,6 +1,7 @@
 //! What the runtime does for compiled code beside its tasks: the allocators and observers in
 //! scope, a `catch` arm's errors, the log, the GPU and the OS.
 
+use moddil_cast::Fit;
 use moddil_layout::wide;
 use moddil_mir::CompileError;
 use moddil_mir::{AllocOp, CatchOp, GpuOp, Helper, LogOp, Operand, OsOp, RuntimeOp, TrapClass};
@@ -285,7 +286,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         let level = (moddil_rt::host::LEVELS.iter())
             .position(|l| *l == name)
             .unwrap_or(0);
-        let level = self.int32(level as u32);
+        let level = self.int32(level.fit::<u32>());
         self.rt_call(RtFn::Log, &[level, p, n]);
         self.drop_value(msg, &msg_ty)?;
         Ok(Val::Unit)
@@ -456,7 +457,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             GpuOp::Memories => {
                 let slots = moddil_gpu::memory_slots(db, program, &targs[0], self.layouts_mut())?;
-                let n = self.int(slots.len() as i64);
+                let n = self.int(slots.len().fit::<i64>());
                 return self.write(d, Val::Scalar(n));
             }
             // The `k`th memory of the value: where its slot says, as long as it says. An empty
@@ -469,9 +470,9 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
                 let mut p = v;
                 let mut n = self.int(0);
                 for (i, slot) in slots.iter().enumerate() {
-                    let is = self.cmp_int(Cmp::Eq, k, i as i64);
-                    let address = self.load_word(v, slot.address as u32);
-                    let length = self.load_len(v, slot.length as u32);
+                    let is = self.cmp_int(Cmp::Eq, k, i.fit::<i64>());
+                    let address = self.load_word(v, slot.address.fit::<u32>());
+                    let length = self.load_len(v, slot.length.fit::<u32>());
                     let bytes = self.mul_int(length, i64::from(slot.stride));
                     p = self.pick(is, address, p);
                     n = self.pick(is, bytes, n);
@@ -512,7 +513,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
                 let (file, span) = (self.cx().file, self.cx().span);
                 for (i, (class, src, range)) in sites.iter().enumerate() {
                     let (hit, next) = (self.new_block(), self.new_block());
-                    let is = self.cmp_int(Cmp::Eq, site, i as i64);
+                    let is = self.cmp_int(Cmp::Eq, site, i.fit::<i64>());
                     self.branch(is, hit, next);
                     self.begin(hit);
                     match src {

@@ -12,6 +12,7 @@
 //! ([`shim`]) can call the functions the runtime is given the addresses of: a task's code and a
 //! value's drop glue.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -128,10 +129,10 @@ fn type_index(
     rs: &[ValType],
 ) -> u32 {
     if let Some(k) = types.iter().position(|(p, r)| p == ps && r == rs) {
-        return k as u32;
+        return k.fit::<u32>();
     }
     types.push((ps.to_vec(), rs.to_vec()));
-    (types.len() - 1) as u32
+    (types.len() - 1).fit::<u32>()
 }
 
 impl Env for Answers<'_> {
@@ -207,7 +208,7 @@ impl WasmModule {
             let align = d.align.unwrap_or(8).clamp(1, 1 << 12) as u32;
             at = up(at, align);
             data_at.insert(*id, at);
-            at += d.init.size() as u32;
+            at += d.init.size().fit::<u32>();
         }
         let stack_base = up(at, 16);
         let stack_top = stack_base + STACK_SIZE;
@@ -326,10 +327,10 @@ impl WasmModule {
                     }
                     Op::Call(g) => I::Call(index[g]),
                     Op::CallRuntime(name) => I::Call(rt_index[*name]),
-                    Op::FuncAddr(g) => I::I32Const(index[g] as i32 + 1),
+                    Op::FuncAddr(g) => I::I32Const(index[g].fit::<i32>() + 1),
                     Op::DataAddr(d, off) => I::I32Const(
                         (i64::from(*data_at.get(d).ok_or("data declared but not defined")?) + off)
-                            as i32,
+                            .low::<i32>(),
                     ),
                 };
                 f.instruction(&resolved);
@@ -352,7 +353,7 @@ impl WasmModule {
             let mut write = |off: u32, v: u64| {
                 let o = off as usize;
                 if let Some(slot) = bytes.get_mut(o..o + 4) {
-                    slot.copy_from_slice(&(v as u32).to_le_bytes());
+                    slot.copy_from_slice(&v.low::<u32>().to_le_bytes());
                 }
             };
             for (off, fr) in &d.function_relocs {
@@ -374,10 +375,10 @@ impl WasmModule {
                     ));
                 };
                 let a = data_at[&DataId::from_u32(t)];
-                write(*off, (i64::from(a) + addend) as u64);
+                write(*off, (i64::from(a) + addend).cast_unsigned());
             }
             if bytes.iter().any(|b| *b != 0) {
-                ds.active(0, &ConstExpr::i32_const(data_at[id] as i32), bytes);
+                ds.active(0, &ConstExpr::i32_const(data_at[id].fit::<i32>()), bytes);
             }
         }
         // The table's size is known only now: its import says so.
@@ -437,7 +438,7 @@ impl WasmModule {
                     mutable,
                     shared: false,
                 },
-                &ConstExpr::i32_const(init as i32),
+                &ConstExpr::i32_const(init.fit::<i32>()),
             );
         }
         m.section(&gs);

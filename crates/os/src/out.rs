@@ -95,7 +95,7 @@ fn end(code: i32) -> ! {
     // SAFETY: the process's own handle, which needs no closing.
     unsafe {
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-        TerminateProcess(GetCurrentProcess(), code as u32);
+        TerminateProcess(GetCurrentProcess(), code.cast_unsigned());
     }
     #[cfg(unix)]
     // SAFETY: `_exit` takes a number and does not return.

@@ -24,6 +24,7 @@ use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::{LabelOrOffset, MachExceptionHandler};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module};
+use moddil_cast::Fit;
 use moddil_layout::Data;
 use moddil_mir::CompileError;
 use moddil_rt::unwind::{NONE, UNWIND};
@@ -144,9 +145,14 @@ impl Unwinding {
         let mut bytes = (self.fns.len() as u64).to_le_bytes().to_vec();
         let mut starts = Vec::new();
         for f in &self.fns {
-            starts.push((bytes.len() as u32, f.id));
+            starts.push((bytes.len().fit::<u32>(), f.id));
             bytes.extend_from_slice(&0u64.to_le_bytes());
-            for n in [f.size, f.sites.len() as u32, f.calls.len() as u32, 0] {
+            for n in [
+                f.size,
+                f.sites.len().fit::<u32>(),
+                f.calls.len().fit::<u32>(),
+                0,
+            ] {
                 bytes.extend_from_slice(&n.to_le_bytes());
             }
             for w in f.sites.iter().flatten() {
@@ -241,7 +247,9 @@ fn call_with(
     for t in &rets {
         b.append_block_param(back, *t);
     }
-    let args: Vec<BlockArg> = (0..rets.len() as u32).map(BlockArg::TryCallRet).collect();
+    let args: Vec<BlockArg> = (0..rets.len().fit::<u32>())
+        .map(BlockArg::TryCallRet)
+        .collect();
     let normal = b.func.dfg.block_call(back, &args);
     let table = ExceptionTableData::new(sig, normal, [item]);
     let table = b.func.dfg.exception_tables.push(table);

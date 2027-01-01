@@ -14,6 +14,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -104,16 +105,16 @@ pub(crate) fn field(items: &ItemTree, adt: AdtId, i: u32) -> Result<(usize, Ty),
 /// The layout of `#[repr(C)]` struct type `ty`, as `moddil-ffi` passes it by value.
 fn layout(items: &ItemTree, ty: &Ty) -> Result<CLayout, String> {
     let (size, align) = size_align(items, ty)?;
-    CLayout::flatten(size as u32, align as u32, ty, |t| {
+    CLayout::flatten(size.fit::<u32>(), align.fit::<u32>(), ty, |t| {
         Ok(match t {
             Ty::Adt(a, ..) => Part::Fields(
-                (0..items.adts[*a].variants[0].fields.len() as u32)
-                    .map(|i| field(items, *a, i).map(|(off, t)| (off as u32, t)))
+                (0..items.adts[*a].variants[0].fields.len().fit::<u32>())
+                    .map(|i| field(items, *a, i).map(|(off, t)| (off.fit::<u32>(), t)))
                     .collect::<Result<_, _>>()?,
             ),
             Ty::Num(Num::F32) => Part::Scalar(Scalar::F32),
             Ty::Num(Num::F64) => Part::Scalar(Scalar::F64),
-            t => Part::Scalar(Scalar::int(size_align(items, t)?.0 as u32)),
+            t => Part::Scalar(Scalar::int(size_align(items, t)?.0.fit::<u32>())),
         })
     })
 }
@@ -172,14 +173,14 @@ impl CMem {
     pub(crate) fn word(&mut self, items: &ItemTree, ty: &Ty, v: &Value) -> Result<u64, String> {
         Ok(match (ty, v) {
             (Ty::Refined(..), v) => return self.word(items, &items.base(ty), v),
-            (Ty::Int, Value::Int(i)) => *i as u64,
+            (Ty::Int, Value::Int(i)) => (*i).cast_unsigned(),
             (Ty::Bool, Value::Bool(b)) => u64::from(*b),
             (Ty::Num(n), Value::Num(_, bits)) => {
-                let bits = *bits as u64;
+                let bits = (*bits).low::<u64>();
                 match n {
-                    Num::I8 => bits as u8 as i8 as i64 as u64,
-                    Num::I16 => bits as u16 as i16 as i64 as u64,
-                    Num::I32 => bits as u32 as i32 as i64 as u64,
+                    Num::I8 => (bits.low::<i8>() as i64).cast_unsigned(),
+                    Num::I16 => (bits.low::<i16>() as i64).cast_unsigned(),
+                    Num::I32 => (bits.low::<i32>() as i64).cast_unsigned(),
                     _ => bits,
                 }
             }
@@ -217,7 +218,7 @@ impl CMem {
     pub(crate) fn value(&self, items: &ItemTree, ty: &Ty, w: u64) -> Value {
         match ty {
             Ty::Refined(..) => self.value(items, &items.base(ty), w),
-            Ty::Int => Value::Int(w as i64),
+            Ty::Int => Value::Int(w.cast_signed()),
             Ty::Bool => Value::Bool(w & 0xff != 0),
             Ty::Ptr(..) => {
                 let at = w.wrapping_sub(HANDLE_BASE) / 16;
@@ -254,7 +255,7 @@ impl CMem {
     ) -> Result<(), String> {
         if let (Ty::Adt(a, ..), Value::Adt { fields, .. }) = (ty, v) {
             for (i, fv) in fields.iter().enumerate() {
-                let (off, t) = field(items, *a, i as u32)?;
+                let (off, t) = field(items, *a, i.fit::<u32>())?;
                 self.write(items, buf, at + off, &t, fv)?;
             }
             return Ok(());
@@ -288,7 +289,7 @@ impl CMem {
             let n = items.adts[*a].variants[0].fields.len();
             let mut fields = Vec::with_capacity(n);
             for i in 0..n {
-                let (off, t) = field(items, *a, i as u32)?;
+                let (off, t) = field(items, *a, i.fit::<u32>())?;
                 fields.push(self.read(items, buf, at + off, &t)?);
             }
             return Ok(Value::Adt {
@@ -302,7 +303,7 @@ impl CMem {
             let Ty::Len(n) = **n else {
                 return Err(format!("a `{ty}` in C's memory"));
             };
-            return (0..n.max(0) as usize)
+            return (0..n.max(0).fit::<usize>())
                 .map(|k| self.read(items, buf, at + k * step, elem))
                 .collect::<Result<_, _>>()
                 .map(Value::Array);
@@ -357,7 +358,7 @@ impl CMem {
         let (all, index) = &mut *places;
         let at = *index.entry((addr, ty.clone())).or_insert_with(|| {
             all.push((addr, ty));
-            (all.len() - 1) as u32
+            (all.len() - 1).fit::<u32>()
         });
         Pointer {
             task: 0,
@@ -390,8 +391,11 @@ impl CMem {
             unreachable!("an element of a `{ty}` in C's memory")
         };
         let (s, al) = size_align(items, &elem).unwrap_or_else(|e| unreachable!("{e}"));
-        let stride = (s.div_ceil(al) * al) as i64;
-        self.place(addr.wrapping_add((i * stride) as u64), (*elem).clone())
+        let stride = (s.div_ceil(al) * al).fit::<i64>();
+        self.place(
+            addr.wrapping_add((i * stride).cast_unsigned()),
+            (*elem).clone(),
+        )
     }
 
     /// The `n` elements from `start` of the array at C place `p`: an array's place, as a borrow
@@ -506,7 +510,7 @@ impl Pinned {
                 (ty.clone(), Some((cap.clone(), xs.len())), room)
             }
             Value::Array(xs) if elems => {
-                let whole = Ty::array(ty.clone(), Ty::Len(xs.len() as i64));
+                let whole = Ty::array(ty.clone(), Ty::Len(xs.len().fit::<i64>()));
                 let room = xs.len() * stride(items, ty).ok()?;
                 (whole, None, room)
             }
@@ -514,7 +518,7 @@ impl Pinned {
             _ => (ty.clone(), None, size_align(items, ty).ok()?.0),
         };
         let size = room.max(8);
-        let addr = raw_alloc(size as i64, 16);
+        let addr = raw_alloc(size.fit::<i64>(), 16);
         if addr == 0 {
             return None;
         }
@@ -537,7 +541,7 @@ impl Pinned {
     /// The type of the value its bytes hold: for a `Buf`, the array of its elements.
     pub(crate) fn ty(&self) -> Ty {
         match &self.buf {
-            Some((_, len)) => Ty::array(self.ty.clone(), Ty::Len(*len as i64)),
+            Some((_, len)) => Ty::array(self.ty.clone(), Ty::Len((*len).fit::<i64>())),
             None => self.ty.clone(),
         }
     }
@@ -548,7 +552,7 @@ impl Pinned {
         match (&self.buf, &self.ty) {
             (Some((_, len)), _) => Some(*len),
             (None, Ty::Array(_, n)) => match **n {
-                Ty::Len(n) => Some(n.max(0) as usize),
+                Ty::Len(n) => Some(n.max(0).fit::<usize>()),
                 _ => None,
             },
             _ => None,
@@ -620,7 +624,7 @@ impl Pinned {
                 }
                 *cap = c.clone();
                 *len = xs.len();
-                Ty::array(self.ty.clone(), Ty::Len(xs.len() as i64))
+                Ty::array(self.ty.clone(), Ty::Len(xs.len().fit::<i64>()))
             }
             (Some(_), _) | (None, Value::Buf(..)) => return false,
             (None, _) => self.ty.clone(),
@@ -696,14 +700,14 @@ impl Drop for Pinned {
             // SAFETY: its own bytes, zeroed with writes the compiler may not leave out.
             unsafe { std::ptr::write_volatile((self.addr as *mut u8).add(k), 0) };
         }
-        raw_free(self.addr, self.size as i64, 16);
+        raw_free(self.addr, self.size.fit::<i64>(), 16);
     }
 }
 
 // A copy is a value of its own, at another address.
 impl Clone for Pinned {
     fn clone(&self) -> Pinned {
-        let addr = raw_alloc(self.size as i64, 16);
+        let addr = raw_alloc(self.size.fit::<i64>(), 16);
         assert!(addr != 0, "out of memory");
         // SAFETY: both have `size` bytes.
         unsafe {

@@ -9,6 +9,7 @@
 //! The block holds the code the call returns to, as an `if` holds a branch's; the code the
 //! exception lands at follows it.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 /// How a node's code ends, as the emitter reports it.
 pub(crate) enum Exit {
@@ -255,7 +256,7 @@ pub(crate) fn structure(succs: &[Vec<usize>], e: &mut dyn Emit) -> Result<(), Co
                         .rev()
                         .position(|f| *f == want)
                         .ok_or("a branch with no label to go to")?;
-                    e.br(depth as u32);
+                    e.br(depth.fit::<u32>());
                 } else {
                     todo.push(Todo::Tree(t));
                 }

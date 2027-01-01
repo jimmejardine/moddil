@@ -7,6 +7,7 @@
 #![allow(unsafe_code)]
 
 use crate::Trapped;
+use moddil_cast::Low;
 
 /// Conversion `how` (by its number in [`moddil_num::CONVERSIONS`]) of the number of type `from`
 /// with bits `lo`, `hi` to type `to`: 1 and its bits at `out` (two words), or 0 if there is
@@ -29,7 +30,7 @@ pub extern "C" fn convert(how: u32, from: u32, lo: u64, hi: u64, to: u32, out: *
 fn put_words(out: *mut u64, v: u128) {
     // SAFETY: the generated code passes two words of room.
     unsafe {
-        *out = v as u64;
+        *out = v.low::<u64>();
         *out.add(1) = (v >> 64) as u64;
     }
 }
@@ -47,7 +48,7 @@ fn text_at<'a>(p: *const u8, n: u64) -> &'a str {
         return "";
     }
     // SAFETY: the generated code passes a `&str`'s address and length.
-    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n.low::<usize>())) }
 }
 
 /// What a text function gives: `text` of a number (by its code), of a `bool` (code 100) or of a
@@ -68,16 +69,16 @@ pub extern "C" fn text(
     let bits = u128::from(lo) | (u128::from(hi) << 64);
     let s = match code {
         100 => (lo & 1 == 1).to_string(),
-        101 => char::from_u32(lo as u32).map_or_else(String::new, String::from),
-        102 => char::from_u32(lo as u32).map_or_else(String::new, |c| format!("{c:?}")),
+        101 => char::from_u32(lo.low::<u32>()).map_or_else(String::new, String::from),
+        102 => char::from_u32(lo.low::<u32>()).map_or_else(String::new, |c| format!("{c:?}")),
         103 => format!("{:?}", text_at(p, n)),
         104 => text_at(p, n).to_uppercase(),
         105 => text_at(p, n).to_lowercase(),
         106 => text_at(p, n).trim().to_string(),
-        107 | 108 => moddil_num::fixed_text(code == 107, lo, hi as usize),
+        107 | 108 => moddil_num::fixed_text(code == 107, lo, hi.low::<usize>()),
         // The digits and the case travel in the high word: `(digits + 1) * 2 + upper`.
         109 | 110 => {
-            let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
+            let digits = (hi >> 1).checked_sub(1).map(|d| d.low::<usize>());
             moddil_num::exp_text(code == 109, lo, digits, hi & 1 == 1)
         }
         // A 16-bit float's fixed digits (111 `f16`, 112 `bf16`) and exponent form (113, 114),
@@ -86,9 +87,9 @@ pub extern "C" fn text(
             let name = if code % 2 == 1 { "f16" } else { "bf16" };
             let c = moddil_num::code(name).unwrap_or(0);
             if code <= 112 {
-                moddil_num::float_text_of(c, u128::from(lo), Some(hi as usize), None)
+                moddil_num::float_text_of(c, u128::from(lo), Some(hi.low::<usize>()), None)
             } else {
-                let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
+                let digits = (hi >> 1).checked_sub(1).map(|d| d.low::<usize>());
                 moddil_num::float_text_of(c, u128::from(lo), digits, Some(hi & 1 == 1))
             }
         }

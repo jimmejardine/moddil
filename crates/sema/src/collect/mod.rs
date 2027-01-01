@@ -11,6 +11,7 @@
 //! each kind of item, with the same indexes in every program.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -247,9 +248,9 @@ pub(crate) fn derived(db: &dyn Db, program: Program) -> (Expansion, Parse) {
     }
     let mut expansion = base.clone();
     for (line, f, range) in &tags.lines {
-        let start = expansion.text.len() as u32;
+        let start = expansion.text.len().fit::<u32>();
         expansion.text.push_str(line);
-        let end = expansion.text.len() as u32;
+        let end = expansion.text.len().fit::<u32>();
         expansion.text.push('\n');
         expansion
             .origins
@@ -623,8 +624,8 @@ fn collect(
         src: Src::Derived,
         root: dparse.syntax(),
         from: match under {
-            Some(under) => derived(db, under).0.text.len() as u32,
-            None => derive::prelude().text.len() as u32,
+            Some(under) => derived(db, under).0.text.len().fit::<u32>(),
+            None => derive::prelude().text.len().fit::<u32>(),
         },
         items: None,
     });

@@ -16,6 +16,7 @@
 //! link itself and refuses one that leads out. The directory itself is resolved as it was named,
 //! at the root it was named at.
 
+use moddil_cast::Fit;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, SeekFrom};
 #[cfg(not(windows))]
@@ -333,7 +334,7 @@ impl Handle {
             let mut pos = self.0.pos.lock().held();
             let n = count(crate::win::read_at(&self.0.file, *pos, out));
             if n > 0 {
-                *pos += n as u64;
+                *pos += n.cast_unsigned();
             }
             n
         }
@@ -394,7 +395,7 @@ impl Handle {
             let base = match to {
                 SeekFrom::Start(n) => {
                     return i64::try_from(n).map_or(OTHER, |n| {
-                        *pos = n as u64;
+                        *pos = n.cast_unsigned();
                         n
                     });
                 }
@@ -406,7 +407,7 @@ impl Handle {
             };
             match i64::try_from(base).ok().and_then(|b| b.checked_add(offset)) {
                 Some(n) if n >= 0 => {
-                    *pos = n as u64;
+                    *pos = n.cast_unsigned();
                     n
                 }
                 _ => OTHER,
@@ -529,7 +530,7 @@ impl Files {
         }
         let same = |r: &Root| r.at == at && r.parts == ps;
         if let Some(i) = self.paths.roots.iter().position(same) {
-            return i as i64 + 1;
+            return i.fit::<i64>() + 1;
         }
         let roots = Arc::make_mut(&mut self.paths.roots);
         roots.push(Root {
@@ -537,7 +538,7 @@ impl Files {
             path: path.to_string(),
             parts: ps,
         });
-        roots.len() as i64
+        roots.len().fit::<i64>()
     }
 
     /// The roots named so far, for operations on paths done without the table.
@@ -567,7 +568,7 @@ impl Files {
                 self.open.len() - 1
             }
         };
-        at as i64
+        at.fit::<i64>()
     }
 
     /// Takes file `id` out of the table, to close: it is, once each operation on it is done.
@@ -1065,7 +1066,7 @@ impl Paths {
 fn give(bytes: &[u8], out: &mut [u8]) -> i64 {
     let k = bytes.len().min(out.len());
     out[..k].copy_from_slice(&bytes[..k]);
-    bytes.len() as i64
+    bytes.len().fit::<i64>()
 }
 
 /// What [`Files::stat`] writes.

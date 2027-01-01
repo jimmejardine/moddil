@@ -2,6 +2,7 @@
 //! how its calls are counted. What its statements and terminators become is `moddil-lower`'s to
 //! say, in the instructions of [`super::emit`].
 
+use moddil_cast::Fit;
 use moddil_layout::{Pass, Shape, pass_of};
 use moddil_lower::{Ctx, Emit, Ir, Steps, Threads};
 use moddil_mir::CompileError;
@@ -160,7 +161,7 @@ impl Lower<'_, '_> {
             let depth = self.depth.ok_or("cleanup code in a body without any")?;
             let at = self.c.ir.offset(self.task, DEPTH as u64);
             self.c.ir.store(depth, at, 4);
-            let to = self.block(BlockId(cleanup as u32))?;
+            let to = self.block(BlockId(cleanup.fit::<u32>()))?;
             self.c.ir.br(to);
         }
         self.c.ir.at(self.entry);

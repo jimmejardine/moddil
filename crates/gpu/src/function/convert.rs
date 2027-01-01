@@ -2,6 +2,7 @@
 //! whether the type converted to holds the value exactly, and the value. What is checked, and
 //! how the value is made, follow from how the two types are held ([`Held`]) and their ranges.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use moddil_mir::{CharOp, ConvertOp, Operand};
 use moddil_sema::{Num, Ty};
@@ -146,8 +147,8 @@ impl FnLowering<'_, '_, '_> {
     /// `v` as a literal of a sized integer type held as `held`.
     fn int_lit(&mut self, held: Held, v: i128) -> E {
         self.w.lit(match held {
-            Held::Signed(_) => Literal::I32(v as i32),
-            _ => Literal::U32(v as u32),
+            Held::Signed(_) => Literal::I32(v.low::<i32>()),
+            _ => Literal::U32(v.low::<u32>()),
         })
     }
 
@@ -437,8 +438,9 @@ impl FnLowering<'_, '_, '_> {
         let hi = self.select(nothing, zero, hi);
         // In `to`'s range: its size is no more than the end on its side of 0.
         let (least, most) = to.range();
-        let ends = [(-least) as u64, most as u64];
-        let [below, above] = ends.map(|end| (lit(self, end as u32), lit(self, (end >> 32) as u32)));
+        let ends = [(-least).fit::<u64>(), most.fit::<u64>()];
+        let [below, above] =
+            ends.map(|end| (lit(self, end.low::<u32>()), lit(self, (end >> 32) as u32)));
         let end_lo = self.select(negative, below.0, above.0);
         let end_hi = self.select(negative, below.1, above.1);
         let under = self.w.bin(B::Less, hi, end_hi);

@@ -226,7 +226,7 @@ mod native {
             Waited::Done(p) => p.read_into(out),
             Waited::Aborted => OTHER,
             Waited::Not => given_way(|| match at {
-                Some(o) => h.read_at(o as i64, out),
+                Some(o) => h.read_at(o.cast_signed(), out),
                 None => h.read(out),
             }),
         }
@@ -249,7 +249,7 @@ mod native {
             Waited::Done(p) => p.result().unwrap_or(OTHER),
             Waited::Aborted => OTHER,
             Waited::Not => given_way(|| match at {
-                Some(o) => h.write_at(o as i64, bytes),
+                Some(o) => h.write_at(o.cast_signed(), bytes),
                 None => h.write(bytes),
             }),
         }
@@ -528,6 +528,8 @@ mod tests {
 
     use std::sync::atomic::{AtomicI64, Ordering};
 
+    use moddil_cast::Low;
+
     #[cfg(unix)]
     use crate::os_calls::os_file_write;
     use crate::os_calls::{os_file_close, os_file_open, os_file_read};
@@ -545,16 +547,16 @@ mod tests {
 
     extern "C" fn reader(captures: *mut u8, _: u64, _: *mut u8, _: *mut u8) -> i8 {
         // SAFETY: the captures are the reader's number.
-        let i = unsafe { *captures.cast::<u64>() } as usize;
+        let i = (unsafe { *captures.cast::<u64>() }).low::<usize>();
         let p = path(i);
         // SAFETY: the path's bytes, and a buffer, live across the calls.
         unsafe {
-            let f = os_file_open(0, p.as_ptr(), p.len() as u64, 0) as i64;
+            let f = os_file_open(0, p.as_ptr(), p.len() as u64, 0).cast_signed();
             assert!(f >= 0, "{p} opened: {f}");
             let mut buf = [0u8; 16];
-            let n = os_file_read(f as u64, buf.as_mut_ptr(), 16) as i64;
+            let n = os_file_read(f.cast_unsigned(), buf.as_mut_ptr(), 16).cast_signed();
             READ[i].store(n, Ordering::SeqCst);
-            os_file_close(f as u64);
+            os_file_close(f.cast_unsigned());
         }
         0
     }
@@ -565,10 +567,10 @@ mod tests {
             let p = path(i);
             // SAFETY: as the reader's.
             unsafe {
-                let f = os_file_open(0, p.as_ptr(), p.len() as u64, 1) as i64;
+                let f = os_file_open(0, p.as_ptr(), p.len() as u64, 1).cast_signed();
                 assert!(f >= 0, "{p} opened: {f}");
-                assert_eq!(os_file_write(f as u64, b"pipe".as_ptr(), 4), 0);
-                os_file_close(f as u64);
+                assert_eq!(os_file_write(f.cast_unsigned(), b"pipe".as_ptr(), 4), 0);
+                os_file_close(f.cast_unsigned());
             }
         }
         0
@@ -737,15 +739,18 @@ mod tests {
         let p = WAITED.lock().expect("the path").clone();
         // SAFETY: the path's bytes, and a buffer, live across the calls.
         unsafe {
-            let f = os_file_open(0, p.as_ptr(), p.len() as u64, 0) as i64;
+            let f = os_file_open(0, p.as_ptr(), p.len() as u64, 0).cast_signed();
             assert!(f >= 0, "{p} opened: {f}");
             OPENED.store(true, Ordering::SeqCst);
             let mut buf = [0u8; 16];
             for given in &GIVEN[..2] {
-                let n = os_file_read(f as u64, buf.as_mut_ptr(), 16) as i64;
+                let n = os_file_read(f.cast_unsigned(), buf.as_mut_ptr(), 16).cast_signed();
                 given.store(n, Ordering::SeqCst);
             }
-            GIVEN[2].store(os_file_close(f as u64) as i64, Ordering::SeqCst);
+            GIVEN[2].store(
+                os_file_close(f.cast_unsigned()).cast_signed(),
+                Ordering::SeqCst,
+            );
         }
         0
     }

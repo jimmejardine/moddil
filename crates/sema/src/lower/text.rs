@@ -1,6 +1,7 @@
 //! Text literals (`expressions/literals.md`): `'c'`, `"…"` with escapes, raw `r#"…"#`, dedented
 //! `"""` blocks, and `fmt"…"` with its holes.
 
+use moddil_cast::Fit;
 use moddil_syntax::ast;
 use moddil_syntax::{SyntaxKind as K, SyntaxToken, TextRange};
 
@@ -210,7 +211,9 @@ impl Lowerer<'_> {
             Ok(s) => self.alloc(ExprKind::Str(s), range),
             Err(why) => {
                 let at = match block_error_at(tok.text()) {
-                    Some((a, b)) => TextRange::new(range.start + a as u32, range.start + b as u32),
+                    Some((a, b)) => {
+                        TextRange::new(range.start + a.fit::<u32>(), range.start + b.fit::<u32>())
+                    }
                     None => range,
                 };
                 self.report(Code::E0902, at, why);
@@ -244,7 +247,9 @@ impl Lowerer<'_> {
                 Ok(lines) => lines,
                 Err(why) => {
                     let at = match block_error_at(&lit) {
-                        Some((a, b)) => TextRange::new((start + a) as u32, (start + b) as u32),
+                        Some((a, b)) => {
+                            TextRange::new((start + a).fit::<u32>(), (start + b).fit::<u32>())
+                        }
                         None => range,
                     };
                     self.report(Code::E0902, at, why);
@@ -358,7 +363,7 @@ impl Lowerer<'_> {
         let block = self.alloc(ExprKind::ConstBlock(call), range);
         // Where the text starts: after the tag and the opening quotes.
         let (_, at) = t.body();
-        let text = crate::hir::TagText::at(range.start + at as u32, range.end);
+        let text = crate::hir::TagText::at(range.start + at.fit::<u32>(), range.end);
         self.out.body.tagged.insert(block, text);
         // A literal with fields is its value in the wrapper that reads them
         // (`comptime.tag.fields.1`).
@@ -407,7 +412,9 @@ impl Lowerer<'_> {
                 Ok(lines) => lines,
                 Err(why) => {
                     let at = match block_error_at(lit) {
-                        Some((a, b)) => TextRange::new((start + a) as u32, (start + b) as u32),
+                        Some((a, b)) => {
+                            TextRange::new((start + a).fit::<u32>(), (start + b).fit::<u32>())
+                        }
                         None => range,
                     };
                     self.report(Code::E0902, at, why);
@@ -444,7 +451,7 @@ impl Lowerer<'_> {
         let range = if holes.is_empty() {
             range
         } else {
-            TextRange::new(range.start, range.start + tag.len() as u32)
+            TextRange::new(range.start, range.start + tag.len().fit::<u32>())
         };
         let elems = parts
             .into_iter()
@@ -509,18 +516,18 @@ impl Lowerer<'_> {
         let mut offset = 0;
         // Where the next byte of the parts joined is.
         let joined = |parts: &[String], cur: &str| {
-            (parts.iter().map(String::len).sum::<usize>() + cur.len()) as u32
+            (parts.iter().map(String::len).sum::<usize>() + cur.len()).fit::<u32>()
         };
         while i < chars.len() {
             match chars[i] {
                 c @ ('{' | '}') if chars.get(i + 1) == Some(&c) => {
-                    text.mark(joined(parts, cur), (start + offset) as u32);
+                    text.mark(joined(parts, cur), (start + offset).fit::<u32>());
                     cur.push(c);
                     i += 2;
                     offset += 2;
                 }
                 '}' => {
-                    let at = (start + offset) as u32;
+                    let at = (start + offset).fit::<u32>();
                     self.report(
                         Code::E0902,
                         TextRange::new(at, at + 1),
@@ -532,7 +539,10 @@ impl Lowerer<'_> {
                     let end = hole_end(&chars, i + 1);
                     let hole: String = chars[i + 1..end].iter().collect();
                     let hole_start = start + offset + 1;
-                    let at = TextRange::new(hole_start as u32, (hole_start + hole.len()) as u32);
+                    let at = TextRange::new(
+                        hole_start.fit::<u32>(),
+                        (hole_start + hole.len()).fit::<u32>(),
+                    );
                     match self.hole(&hole, hole_start, at) {
                         Some(e) => holes.push(e),
                         None => return false,
@@ -546,7 +556,7 @@ impl Lowerer<'_> {
                     i = end + 1;
                 }
                 c => {
-                    text.mark(joined(parts, cur), (start + offset) as u32);
+                    text.mark(joined(parts, cur), (start + offset).fit::<u32>());
                     cur.push(c);
                     offset += c.len_utf8();
                     i += 1;
@@ -589,7 +599,10 @@ impl Lowerer<'_> {
                     let end = hole_end(&bytes, i + 1);
                     let hole: String = bytes[i + 1..end].iter().collect();
                     let hole_start = start + offset + 1;
-                    let at = TextRange::new(hole_start as u32, (hole_start + hole.len()) as u32);
+                    let at = TextRange::new(
+                        hole_start.fit::<u32>(),
+                        (hole_start + hole.len()).fit::<u32>(),
+                    );
                     // `{x:spec}`: `?` writes `x`'s `Debug` (`expr.fmt.debug.1`), and the rest
                     // pads and cuts it (`expr.fmt.spec.1`).
                     // `{x:.2[mm]}`: a quantity written in a unit, then its name (`unit.fmt.1`).

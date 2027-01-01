@@ -9,6 +9,7 @@
 //! type (its drop glue, an anonymous impl's method as a vtable calls it), whose body
 //! [`Mono::code`] gives like any other.
 
+use moddil_cast::Fit;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -535,7 +536,7 @@ impl<'db> Mono<'db> {
                             else {
                                 return;
                             };
-                            place.projection[k] = Projection::Downcast(at as u32);
+                            place.projection[k] = Projection::Downcast(at.fit::<u32>());
                             is = members[at].clone();
                             k += 1;
                         }
@@ -679,7 +680,7 @@ impl<'db> Mono<'db> {
             Ty::Adt(a, ..) if !items.is_packed(ty) && !moddil_layout::unsized_adt(items, ty) => {
                 let variants = items.adts[*a].variants.len().max(1);
                 for v in 0..variants {
-                    let fields = items.field_types(ty, v as u32);
+                    let fields = items.field_types(ty, v.fit::<u32>());
                     to.extend(fields.iter().map(|f| self.concrete(f, &[])));
                 }
             }

@@ -7,6 +7,7 @@
 //! captures. A field with no value (a `()`, a closure that captures
 //! nothing) is no member of its struct: [`Types::member`] says which member each field is.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -315,7 +316,7 @@ impl<'a> Types<'a> {
         let mut which = Vec::new();
         for (k, m) in members.iter().enumerate() {
             let ty = self.ty(m)?;
-            which.push(ty.map(|_| parts.len() as u32));
+            which.push(ty.map(|_| parts.len().fit::<u32>()));
             parts.extend(ty.map(|ty| (format!("e{k}"), ty)));
         }
         self.members.insert(t.clone(), which);
@@ -341,7 +342,7 @@ impl<'a> Types<'a> {
         for (v, fs) in variants.iter().enumerate() {
             for (k, f) in fs.iter().enumerate() {
                 let ty = self.ty(f)?;
-                which.push(ty.map(|_| members.len() as u32));
+                which.push(ty.map(|_| members.len().fit::<u32>()));
                 members.extend(ty.map(|ty| (format!("v{v}_{k}"), ty)));
             }
         }
@@ -359,7 +360,7 @@ impl<'a> Types<'a> {
         let mut which = Vec::new();
         for (k, f) in fields.iter().enumerate() {
             let ty = self.ty(f)?;
-            which.push(ty.map(|_| members.len() as u32));
+            which.push(ty.map(|_| members.len().fit::<u32>()));
             members.extend(ty.map(|ty| (format!("f{k}"), ty)));
         }
         self.members.insert(t.clone(), which);

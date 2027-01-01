@@ -24,6 +24,7 @@
 //!   already is not an error (a drop flag decides at run time). A value whose type has a
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
 
+use moddil_cast::Fit;
 use moddil_sema::{FnId, LangTrait, LangType, Seen};
 use std::collections::{BTreeSet, HashSet};
 
@@ -210,7 +211,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
                 .position(
                     |c| matches!(c, moddil_sema::Capture::Local(l, _) if hir.escape == Some(*l)),
                 )
-                .map(|k| k as u32);
+                .map(|k| k.fit::<u32>());
             match types.expr(expr) {
                 Ty::Closure(c) => {
                     once = c.kind == moddil_sema::ClosureKind::FnOnce
@@ -277,7 +278,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
             }
         }),
         written_params: match owner.item(db) {
-            Item::Fn(i) => items.fns[i].params.len() as u32,
+            Item::Fn(i) => items.fns[i].params.len().fit::<u32>(),
             _ => u32::MAX,
         },
     };
@@ -907,7 +908,7 @@ impl<'a> Checker<'a> {
         if self.foreign.is_none() {
             let body = self.body;
             let mut foreign: HashSet<Local> = (0..body.locals.len())
-                .map(|i| Local(i as u32))
+                .map(|i| Local(i.fit::<u32>()))
                 .filter(|l| body.locals[l.index()].alloc.is_none())
                 .collect();
             let from = |r: &Rvalue| -> Vec<Local> {
@@ -1591,7 +1592,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let count = match &self.body.locals[1].ty {
-            Ty::Tuple(ts) => ts.len() as u32,
+            Ty::Tuple(ts) => ts.len().fit::<u32>(),
             _ => 0,
         };
         for &l in leaving {
@@ -2929,7 +2930,7 @@ impl<'a> Checker<'a> {
                     )
                 }
             })
-            .then_some(l as u32 - 1)
+            .then_some(l.fit::<u32>() - 1)
     }
 
     /// What leaves the body, `leaving` being the loans it holds: a result, an error or an

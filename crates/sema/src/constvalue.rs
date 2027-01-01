@@ -4,6 +4,7 @@
 //! the program was collected ([`ran`]).
 
 use crate::{AdtId, FnId, ModuleId};
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -58,7 +59,7 @@ pub(crate) fn valued(tree: &ItemTree, ty: &Ty, seen: &mut Vec<AdtId>) -> Result<
                         format!(
                             "the field `{}` of `{}` is a `{}`: {why}",
                             f.name,
-                            def.path(k as u32),
+                            def.path(k.fit::<u32>()),
                             f.ty
                         )
                     })?;
@@ -369,7 +370,7 @@ pub(crate) fn named(segs: &[String], at: At<'_>) -> Option<Named> {
                 .variants
                 .iter()
                 .position(|x| x.name == *last)?;
-            Some(Named::Variant(a, v as u32))
+            Some(Named::Variant(a, v.fit::<u32>()))
         }
         Ok((Def::Fn(f), n)) if n == segs.len() => Some(Named::Const(f)),
         _ => None,

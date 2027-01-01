@@ -1,5 +1,6 @@
 //! Positions and paths as LSP has them: lines and UTF-16 columns, and `file://` URIs.
 
+use moddil_cast::Fit;
 use std::path::{Path, PathBuf};
 
 /// Where each line of a text starts, to turn byte offsets into LSP positions and back.
@@ -14,7 +15,7 @@ impl<'t> LineIndex<'t> {
         let mut starts = vec![0];
         for (i, b) in text.bytes().enumerate() {
             if b == b'\n' {
-                starts.push(i as u32 + 1);
+                starts.push(i.fit::<u32>() + 1);
             }
         }
         LineIndex { text, starts }
@@ -22,30 +23,30 @@ impl<'t> LineIndex<'t> {
 
     /// Byte `offset` as a line and a UTF-16 column, both from 0.
     pub fn position(&self, offset: u32) -> (u32, u32) {
-        let offset = offset.min(self.text.len() as u32);
+        let offset = offset.min(self.text.len().fit::<u32>());
         let line = self.starts.partition_point(|&s| s <= offset) - 1;
         let start = self.starts[line] as usize;
         let col: usize = self.text[start..offset as usize]
             .chars()
             .map(char::len_utf16)
             .sum();
-        (line as u32, col as u32)
+        (line.fit::<u32>(), col.fit::<u32>())
     }
 
     /// The byte offset of `line` and UTF-16 column `col`, clamped to the line's end.
     pub fn offset(&self, line: u32, col: u32) -> u32 {
         let Some(&start) = self.starts.get(line as usize) else {
-            return self.text.len() as u32;
+            return self.text.len().fit::<u32>();
         };
         let rest = &self.text[start as usize..];
         let mut units = 0;
         for (i, c) in rest.char_indices() {
             if units >= col as usize || c == '\n' {
-                return start + i as u32;
+                return start + i.fit::<u32>();
             }
             units += c.len_utf16();
         }
-        self.text.len() as u32
+        self.text.len().fit::<u32>()
     }
 }
 

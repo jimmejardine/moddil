@@ -13,6 +13,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+moddil-cast.workspace = true
 moddil-rt.workspace = true
 
 [lints]

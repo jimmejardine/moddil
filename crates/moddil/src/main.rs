@@ -16,6 +16,7 @@ mod test;
 mod topology;
 mod wheel;
 
+use moddil_cast::Low;
 use moddil_sema::TestId;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -421,7 +422,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Events { file } => {
             let checked = Checked::new(&file)?;
             for e in moddil_mir::events::of(&checked.db, checked.program) {
-                let level = moddil_mir::events::LEVELS[e.level as usize];
+                let level = moddil_mir::events::LEVELS[e.level.low::<usize>()];
                 let out = if e.out { " out" } else { "" };
                 println!("{:016x} {level} {} {:?}{out}", e.id, e.mod_name, e.template);
             }

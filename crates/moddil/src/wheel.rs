@@ -4,6 +4,7 @@
 //! and `RECORD`, which lists each file with its SHA-256). Its files are stored, not compressed:
 //! a wheel may be either, and stored needs no compressor.
 
+use moddil_cast::Fit;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -110,10 +111,10 @@ fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in files {
-        let offset = out.len() as u32;
+        let offset = out.len().fit::<u32>();
         let crc = crc32(data);
-        let size = data.len() as u32;
-        let n = name.len() as u16;
+        let size = data.len().fit::<u32>();
+        let n = name.len().fit::<u16>();
         let header = |sig: u32, central: bool| {
             let mut h = Vec::new();
             h.extend(sig.to_le_bytes());
@@ -144,9 +145,9 @@ fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
         out.extend(data);
         central.extend(header(0x0201_4b50, true));
     }
-    let at = out.len() as u32;
-    let count = files.len() as u16;
-    let size = central.len() as u32;
+    let at = out.len().fit::<u32>();
+    let count = files.len().fit::<u16>();
+    let size = central.len().fit::<u32>();
     out.extend(central);
     out.extend(0x0605_4b50u32.to_le_bytes());
     out.extend([0u8; 4]); // disks

@@ -4,6 +4,7 @@
 //! it takes no lock; a spawned task starts with its spawner's innermost one (`alloc.task.1`).
 
 use crate::run::{ALLOCS, LOGGERS, METERS, SPANS, TRACE_ID, TRACERS, ctx};
+use moddil_cast::Low;
 use moddil_sched::Held as _;
 
 /// `__alloc_push`: `with Alloc = a` installs `a`, whose `&dyn Alloc` is `data` and `vtable`.
@@ -32,8 +33,8 @@ pub(crate) unsafe extern "C" fn alloc_top(out: *mut usize) {
     let top = top();
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = top[0] as usize;
-        *out.add(1) = top[1] as usize;
+        *out = top[0].low::<usize>();
+        *out.add(1) = top[1].low::<usize>();
     }
 }
 
@@ -82,8 +83,8 @@ pub(crate) unsafe extern "C" fn logger_top(out: *mut usize) {
     let top = logger_top_words();
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = top[0] as usize;
-        *out.add(1) = top[1] as usize;
+        *out = top[0].low::<usize>();
+        *out.add(1) = top[1].low::<usize>();
     }
 }
 
@@ -132,8 +133,8 @@ pub(crate) unsafe extern "C" fn tracer_top(out: *mut usize) {
     let top = tracer_top_words();
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = top[0] as usize;
-        *out.add(1) = top[1] as usize;
+        *out = top[0].low::<usize>();
+        *out.add(1) = top[1].low::<usize>();
     }
 }
 
@@ -154,14 +155,15 @@ pub(crate) fn tracer_top_words() -> [u64; 2] {
 #[unsafe(export_name = "moddil_rt_span_push")]
 pub(crate) unsafe extern "C" fn span_push(name: *const u8, n: u64) -> i64 {
     // SAFETY: as the caller says.
-    let name =
-        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, n as usize)) };
+    let name = unsafe {
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, n.low::<usize>()))
+    };
     let id = ctx()
         .spans
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         + 1;
     SPANS.with(|s| s.borrow_mut().push((id, Some(name.into()))));
-    id as i64
+    id.cast_signed()
 }
 
 /// `__span_pop`: the innermost span ends.
@@ -175,7 +177,7 @@ pub(crate) extern "C" fn span_pop() {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_span_top_of_task")]
 pub(crate) extern "C" fn span_top_of_task() -> i64 {
-    span_top() as i64
+    span_top().cast_signed()
 }
 
 /// The number of the span the running task is in, or 0: what a task it starts begins in.
@@ -228,8 +230,8 @@ pub(crate) unsafe extern "C" fn meter_top(out: *mut usize) {
     let top = meter_top_words();
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = top[0] as usize;
-        *out.add(1) = top[1] as usize;
+        *out = top[0].low::<usize>();
+        *out.add(1) = top[1].low::<usize>();
     }
 }
 
@@ -245,7 +247,7 @@ pub(crate) fn meter_top_words() -> [u64; 2] {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trace_set")]
 pub(crate) extern "C" fn trace_set(high: i64, low: i64) {
-    TRACE_ID.with(|t| t.set([high as u64, low as u64]));
+    TRACE_ID.with(|t| t.set([high.cast_unsigned(), low.cast_unsigned()]));
 }
 
 /// `__trace_part`: a half of the number of the trace the running task is in, the high one for
@@ -253,7 +255,9 @@ pub(crate) extern "C" fn trace_set(high: i64, low: i64) {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trace_part")]
 pub(crate) extern "C" fn trace_part(which: i64) -> i64 {
-    TRACE_ID.with(|t| t.get()[usize::from(which != 0)]) as i64
+    TRACE_ID
+        .with(|t| t.get()[usize::from(which != 0)])
+        .cast_signed()
 }
 
 /// `__trace_fresh`: a half of a trace's number no other trace of the run has, and which
@@ -265,7 +269,8 @@ pub(crate) extern "C" fn trace_fresh() -> i64 {
         .traces
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         + 1;
-    mix(crate::hash::hash_seed() as u64 ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as i64
+    mix(crate::hash::hash_seed().cast_unsigned() ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .cast_signed()
 }
 
 /// SplitMix64's last step: `x`, its bits spread, and never 0.
@@ -384,8 +389,8 @@ pub(crate) unsafe extern "C" fn range_owner(p: u64, out: *mut usize) {
     let owner = ctx().ranges.owner(p).unwrap_or([0, 0]);
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = owner[0] as usize;
-        *out.add(1) = owner[1] as usize;
+        *out = owner[0].low::<usize>();
+        *out.add(1) = owner[1].low::<usize>();
     }
 }
 

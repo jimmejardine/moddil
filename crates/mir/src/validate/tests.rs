@@ -1,5 +1,6 @@
 //! Each rule of the validator, on a body the compiler built and a test then broke by hand.
 
+use moddil_cast::Fit;
 use moddil_sema::{Callee, Database, FileId, FnId, Item, Owner, ParamId, Program, Src, Ty};
 use moddil_syntax::TextRange;
 use moddil_syntax::target::Target;
@@ -182,8 +183,8 @@ fn unwinding_from_cleanup_code_goes_on_down_the_chain() {
         let drops = (b.blocks.iter())
             .position(|x| x.cleanup && matches!(x.terminator, Terminator::Drop { .. }))
             .expect("a drop in cleanup code");
-        b.cleanups.push(BlockId(drops as u32));
-        b.blocks[drops].terminator_node = b.cleanups.len() as u32 - 1;
+        b.cleanups.push(BlockId(drops.fit::<u32>()));
+        b.blocks[drops].terminator_node = b.cleanups.len().fit::<u32>() - 1;
     });
     assert_eq!(rules, [Rule::CleanupChain]);
 }
@@ -212,7 +213,7 @@ fn cleanup_code_ends_by_resuming() {
 fn a_cleanup_local_is_used_by_cleanup_code_only() {
     let rules = broken("defers", Phase::ForTarget, |b| {
         assert!(!b.cleanup_locals.is_empty());
-        let l = Local(b.cleanup_locals.start as u32);
+        let l = Local(b.cleanup_locals.start.fit::<u32>());
         push(b, Statement::StorageDead(l));
     });
     assert_eq!(rules, [Rule::CleanupLocal]);
@@ -611,7 +612,7 @@ fn drop_again(b: &mut Body, at: usize, of: Option<Local>) {
         *place = Place::local(l);
     }
     b.blocks.push(again);
-    let second = BlockId(b.blocks.len() as u32 - 1);
+    let second = BlockId(b.blocks.len().fit::<u32>() - 1);
     let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
         unreachable!("a drop")
     };
@@ -639,7 +640,7 @@ fn a_report_names_the_body_and_the_place() {
 fn the_scopes_are_a_tree_and_a_local_is_declared_in_one() {
     // A scope that is not there.
     let rules = broken("calls", Phase::Built, |b| {
-        b.locals[1].scope = crate::ScopeId(b.scopes.len() as u32);
+        b.locals[1].scope = crate::ScopeId(b.scopes.len().fit::<u32>());
     });
     assert_eq!(rules, [Rule::Scopes]);
     // A scope in itself, and one in none.

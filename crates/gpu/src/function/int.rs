@@ -2,6 +2,7 @@
 //! is `core::gpu::WideInt`, its two words, and each operation on it a call of that module's
 //! function for it.
 
+use moddil_cast::Low;
 use moddil_mir::BinOp;
 use moddil_mir::CompileError;
 use moddil_sema::{Def, Item};
@@ -13,8 +14,8 @@ impl FnLowering<'_, '_, '_> {
     /// The `int` `i`, as its two words.
     pub(super) fn const_wide(&mut self, i: i64) -> Result<Handle<Expression>, CompileError> {
         let ty = self.l.types.wide()?;
-        let lo = self.w.lit(Literal::U32(i as u32));
-        let hi = self.w.lit(Literal::U32((i >> 32) as u32));
+        let lo = self.w.lit(Literal::U32(i.low::<u32>()));
+        let hi = self.w.lit(Literal::U32((i >> 32).low::<u32>()));
         Ok(self.w.wide(ty, lo, hi))
     }
 

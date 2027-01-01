@@ -17,6 +17,7 @@
 //!   with a handler has a frame of its own. (How deep the calls are the code writes back
 //!   itself, `moddil_rt::frames`.)
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use std::borrow::Cow;
 
@@ -151,7 +152,7 @@ pub(crate) fn translate(
         func,
         returns,
         env,
-        nparams: params.len() as u32,
+        nparams: params.len().fit::<u32>(),
         locals: Vec::new(),
         code: Vec::new(),
         values: SecondaryMap::with_capacity(func.dfg.num_values()),
@@ -205,7 +206,7 @@ impl Translator<'_> {
 
     fn local(&mut self, vt: ValType) -> u32 {
         self.locals.push(vt);
-        self.nparams + (self.locals.len() - 1) as u32
+        self.nparams + (self.locals.len() - 1).fit::<u32>()
     }
 
     fn ty(&self, v: Value) -> Type {
@@ -301,7 +302,7 @@ impl Translator<'_> {
         // The parameters are the entry block's.
         let mut n = 0u32;
         for &p in self.func.dfg.block_params(entry) {
-            let w = vals(self.ty(p))?.len() as u32;
+            let w = vals(self.ty(p))?.len().fit::<u32>();
             let hi = (w == 2).then_some(n + 1);
             self.values[p] = Some((n, hi));
             n += w;
@@ -334,13 +335,13 @@ impl Translator<'_> {
             self.e(I::GlobalGet(SP));
             self.e(I::GlobalGet(SP_LIMIT));
             self.e(I::I32Sub);
-            self.e(I::I32Const(self.frame as i32));
+            self.e(I::I32Const(self.frame.fit::<i32>()));
             self.e(I::I32LtU);
             self.e(I::If(BlockType::Empty));
             self.no_room()?;
             self.e(I::End);
             self.e(I::GlobalGet(SP));
-            self.e(I::I32Const(self.frame as i32));
+            self.e(I::I32Const(self.frame.fit::<i32>()));
             self.e(I::I32Sub);
             self.e(I::LocalTee(self.fp));
             self.e(I::GlobalSet(SP));
@@ -487,7 +488,7 @@ impl Translator<'_> {
         };
         match known {
             Some(s) => {
-                self.e(I::I32Const(s as i32));
+                self.e(I::I32Const(s.low::<i32>()));
                 self.e(I::Throw(if s == i64::from(UNWIND) {
                     UNWIND_TAG
                 } else {
@@ -582,7 +583,7 @@ impl Translator<'_> {
     fn epilogue(&mut self) {
         if self.frame > 0 {
             self.e(I::LocalGet(self.fp));
-            self.e(I::I32Const(self.frame as i32));
+            self.e(I::I32Const(self.frame.fit::<i32>()));
             self.e(I::I32Add);
             self.e(I::GlobalSet(SP));
         }
@@ -595,8 +596,8 @@ impl Translator<'_> {
         if self.ty(p) == types::I64 {
             self.e(I::I32WrapI64);
         }
-        Ok(if offset >= 0 {
-            offset as u64
+        Ok(if let Ok(offset) = u64::try_from(offset) {
+            offset
         } else {
             self.e(I::I32Const(offset));
             self.e(I::I32Add);
@@ -608,7 +609,7 @@ impl Translator<'_> {
     fn address_local(&mut self, p: Value, offset: i32) -> Result<u32, CompileError> {
         let off = self.address(p, offset)?;
         if off > 0 {
-            self.e(I::I32Const(off as i32));
+            self.e(I::I32Const(off.low::<i32>()));
             self.e(I::I32Add);
         }
         let a = self.local(ValType::I32);
@@ -637,7 +638,7 @@ impl Translator<'_> {
                         self.e(I::I64Const(v));
                         self.e(I::I64Const(v >> 63));
                     }
-                    t => self.e(I::I32Const((v as i32) & mask(t).unwrap_or(-1))),
+                    t => self.e(I::I32Const(v.low::<i32>() & mask(t).unwrap_or(-1))),
                 }
                 self.set(results[0])?;
             }
@@ -913,7 +914,7 @@ impl Translator<'_> {
     /// `r` is `x`'s count `op`: its ones, or its leading or trailing zeros.
     fn count_bits(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), CompileError> {
         let t = self.ty(x);
-        let w = t.bits() as i32;
+        let w = t.bits().fit::<i32>();
         match (op, t) {
             (_, types::I128) => {
                 return Err(CompileError::unsupported(format!("`{op}` on an `i128`")));
@@ -1198,7 +1199,7 @@ impl Translator<'_> {
         let at = i64::from(self.slots[slot]) + i64::from(offset);
         self.e(I::LocalGet(self.fp));
         if at != 0 {
-            self.e(I::I32Const(at as i32));
+            self.e(I::I32Const(at.low::<i32>()));
             self.e(I::I32Add);
         }
         // The lowering's pointers are 32-bit; an `i64` one only where asked for.
@@ -1490,7 +1491,7 @@ impl Translator<'_> {
             }
             t => {
                 // Narrow: by the amount modulo the width, in 32 bits.
-                let w = t.bits() as i32;
+                let w = t.bits().fit::<i32>();
                 let k = self.local(ValType::I32);
                 self.amount(y, false)?;
                 self.e(I::I32Const(w - 1));
@@ -1802,7 +1803,7 @@ impl Translator<'_> {
                 } else {
                     // Below zero (a difference), or past the largest value.
                     self.e(I::LocalGet(wide));
-                    self.e(I::I64Const(((1u128 << w) - 1) as i64));
+                    self.e(I::I64Const(((1u128 << w) - 1).low::<i64>()));
                     self.e(I::I64GtU);
                 }
                 self.set(flag)

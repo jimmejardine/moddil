@@ -11,6 +11,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use moddil_sema::{FnId, Item, Ty};
 
 use super::{Machine, Stop};
@@ -209,7 +210,7 @@ impl Machine<'_> {
         let mut stopped: Option<Stop> = None;
         let mut handler = |id: u64, args: &[u64], out: &mut [u64]| {
             // SAFETY: the machine is waiting in this call, and C calls back on this thread.
-            unsafe { (*this).callback(FnId::new(id as usize), args, out, &mut stopped) }
+            unsafe { (*this).callback(FnId::new(id.fit::<usize>()), args, out, &mut stopped) }
         };
         // SAFETY: the address is the C function the `extern` block (or a `fn` value) names,
         // called with the signature it gives; pointer arguments point into `marshalled` and
@@ -378,7 +379,7 @@ impl Machine<'_> {
                 for k in 0..m.count {
                     let v = self.stack.cmem().read(items, bytes, k * m.stride, &m.ty)?;
                     let mut path = parent.path.clone();
-                    path.push(start + k as u32);
+                    path.push(start + k.fit::<u32>());
                     let p = Pointer {
                         path,
                         span: None,

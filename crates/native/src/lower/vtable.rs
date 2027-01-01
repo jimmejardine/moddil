@@ -2,6 +2,7 @@
 //! as `moddil-mir` describes them, each slot's code returning a status if a call through the
 //! slot expects one.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 
@@ -76,8 +77,8 @@ impl<M: Target> Compiler<'_, M> {
                 of => self.addr_of(of),
             })?;
         if let Some(base) = based {
-            let at = word * moddil_layout::vtable::TYPE as u32;
-            table.point(at, Addr::Offset(base, n as i64));
+            let at = word * moddil_layout::vtable::TYPE.fit::<u32>();
+            table.point(at, Addr::Offset(base, n.cast_signed()));
         }
         data::define(&mut self.module, id, &table)?;
         Ok(id)

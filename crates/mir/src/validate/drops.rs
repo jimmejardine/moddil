@@ -25,6 +25,7 @@
 //! (`own.drop.trap.1`). An array a pattern took apart (`own.move.array.1`), a local of the
 //! pattern's own, holds no value once an element is moved out of it, so nothing may drop it.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_sema::Ty;
@@ -100,7 +101,7 @@ fn flags(body: &Body, found: &mut Vec<Found>) {
             let Statement::Assign(place, r) = s else {
                 continue;
             };
-            let at = (BlockId(b as u32), Some(k));
+            let at = (BlockId(b.fit::<u32>()), Some(k));
             if matches!(r, Rvalue::Holds(_)) {
                 found.push((Rule::DropFlag, at.0, at.1, "a `Holds` is left".to_string()));
             }
@@ -477,7 +478,7 @@ impl<'a> Drops<'a> {
             if let Some(&id) = asked.iter().find(|&&id| st[id] & GONE != 0) {
                 found.push((
                     Rule::DropInit,
-                    BlockId(b as u32),
+                    BlockId(b.fit::<u32>()),
                     None,
                     format!(
                         "{place:?} is dropped where {:?} may hold no value",

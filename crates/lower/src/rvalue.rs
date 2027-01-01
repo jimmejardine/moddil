@@ -1,5 +1,6 @@
 //! Assignments: an rvalue's value into a place, aggregates, and an enum's variant.
 
+use moddil_cast::Fit;
 use moddil_layout::{Scalar, Shape, Tag, vtable, wide};
 use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, Const, Operand, Place, Rvalue};
@@ -249,7 +250,7 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
                 };
                 let data = self.load_word(at, w * wide::DATA);
                 let old = self.load_word(at, w * wide::META);
-                let vt = self.load_word(old, w * vtable::supertrait(methods, k) as u32);
+                let vt = self.load_word(old, w * vtable::supertrait(methods, k).fit::<u32>());
                 (data, vt)
             }
             (Val::Scalar(p), Ty::Array(_, n), _) => {
@@ -420,7 +421,7 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
         let Shape::Enum { tag, variants } = &l.shape else {
             return Ok(self.int(0));
         };
-        let n = variants.len() as i64;
+        let n = variants.len().fit::<i64>();
         Ok(match tag {
             Tag::None => self.int(0),
             Tag::Direct { offset, ty } => {

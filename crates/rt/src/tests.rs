@@ -126,7 +126,7 @@ extern "C" fn sender(captures: *mut u8, _: u64, _: *mut u8, _: *mut u8) -> i8 {
     let v = 41u64;
     let status = send(c, (&raw const v).cast(), 8, None, 0, 0);
     drop_sender(c);
-    status as i8
+    status.cast_signed()
 }
 
 #[test]

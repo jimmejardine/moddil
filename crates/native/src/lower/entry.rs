@@ -4,6 +4,7 @@
 //! unwinding never reaches the runtime's frames. What each is called, which a program needs
 //! and what each does are `moddil-mir`'s to say ([`Shim`]).
 
+use moddil_cast::Fit;
 use moddil_layout::Scalar;
 use moddil_mir::CompileError;
 use std::sync::Arc;
@@ -69,7 +70,7 @@ impl<M: Target> Compiler<'_, M> {
                         let zero = b.ins().iconst(types::I8, 0);
                         for k in 0..size {
                             b.ins()
-                                .store(ir::MemFlagsData::trusted(), zero, a, k as i32);
+                                .store(ir::MemFlagsData::trusted(), zero, a, k.fit::<i32>());
                         }
                         vals.push(a);
                     }

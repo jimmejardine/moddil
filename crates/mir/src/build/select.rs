@@ -16,6 +16,7 @@
 //! the receiver carries is the impl's: the arm waits only until it is ready, and if chosen calls
 //! the method itself, which receives.
 
+use moddil_cast::Fit;
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
 use moddil_sema::{Callee, FnId, Ty};
 use moddil_sema::{LangTrait, LangType};
@@ -302,7 +303,7 @@ impl Builder<'_> {
             Rvalue::Binary(
                 BinOp::Eq,
                 Operand::Copy(Place::local(chosen)),
-                Operand::Const(Const::Int(i as i64)),
+                Operand::Const(Const::Int(i.fit::<i64>())),
             ),
         );
         let next = self.cfg.new_block();

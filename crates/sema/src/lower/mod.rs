@@ -5,6 +5,7 @@
 //! [`paths`] (what a value path names), [`exprs`] and [`patterns`].
 
 use crate::items::LangType;
+use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -575,7 +576,7 @@ impl Lowerer<'_> {
                     }
                     _ => self.alloc(ExprKind::Int(ast::IntValue::from(0)), range),
                 };
-                (k as u32, value)
+                (k.fit::<u32>(), value)
             })
             .collect();
         let made = self.alloc(

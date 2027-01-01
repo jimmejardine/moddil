@@ -7,6 +7,7 @@
 
 use crate::items::LangTrait;
 use crate::{AdtId, FnId, ImplId, TraitId, Ty};
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use crate::items::{COPY_CAP, Container, ItemTree, Pred, SelfKind};
@@ -53,7 +54,7 @@ impl Table {
     pub fn fresh(&mut self) -> Ty {
         self.vars.push(None);
         self.kinds.push(Lit::Any);
-        Ty::Infer(self.vars.len() as u32 - 1)
+        Ty::Infer(self.vars.len().fit::<u32>() - 1)
     }
 
     /// A new variable for a number literal of kind `kind`.
@@ -274,7 +275,7 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
         // `type Next: Tr` in `Tr` would go on for ever.
         if assoc_depth(&p.ty) < 4 {
             for (k, bs) in def.assoc_bounds.iter().enumerate() {
-                let fixed = p.assoc.iter().find(|(x, _)| *x == k as u32);
+                let fixed = p.assoc.iter().find(|(x, _)| *x == k.fit::<u32>());
                 for b in bs {
                     let ty = match fixed {
                         Some((_, t)) => t.clone(),

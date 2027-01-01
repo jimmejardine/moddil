@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+moddil-cast.workspace = true
 moddil-env.workspace = true
 flate2.workspace = true
 moddil-syntax.workspace = true

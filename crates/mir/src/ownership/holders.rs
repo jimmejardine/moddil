@@ -1,5 +1,6 @@
 //! Which loans each local may hold at a point.
 
+use moddil_cast::Fit;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -63,7 +64,7 @@ impl Holders {
         let mut out = Holders::default();
         let mut reached: Vec<usize> = Vec::new();
         for (&at, held) in &self.held {
-            if at == Self::KEPT || mentioned.has(Local(at as u32)) {
+            if at == Self::KEPT || mentioned.has(Local(at.fit::<u32>())) {
                 out.held.insert(at, held.clone());
                 reached.extend(held.iter());
             }
@@ -92,7 +93,7 @@ impl Holders {
         live: impl Fn(Local) -> bool + 'h,
     ) -> impl Iterator<Item = &'h BTreeSet<usize>> {
         (self.held.iter())
-            .filter(move |&(&at, _)| at == Self::KEPT || live(Local(at as u32)))
+            .filter(move |&(&at, _)| at == Self::KEPT || live(Local(at.fit::<u32>())))
             .map(|(_, held)| &**held)
     }
 }

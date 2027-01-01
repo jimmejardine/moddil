@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -378,7 +379,7 @@ impl<'a> Layouts<'a> {
             Ty::Adt(a, ..) => {
                 let def = &self.items.adts[*a];
                 if def.is_enum {
-                    self.enumeration(ty, def.variants.len() as u32)
+                    self.enumeration(ty, def.variants.len().fit::<u32>())
                 } else {
                     let ts = self.items.field_types(ty, 0);
                     if self.unsized_adt(ty) {

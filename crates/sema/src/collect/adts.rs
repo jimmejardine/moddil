@@ -1,5 +1,6 @@
 //! Structs and enums: their names and type parameters first, then their fields and variants.
 
+use moddil_cast::Fit;
 use moddil_project::Capability;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
@@ -32,7 +33,7 @@ impl Collector<'_> {
                 .enumerate()
             {
                 let (n, r) = name_of(&v);
-                self.declare(src, &n, Def::Variant(index, k as u32), Vis::Pub, r);
+                self.declare(src, &n, Def::Variant(index, k.fit::<u32>()), Vis::Pub, r);
             }
         }
         let placements = self.placement_attr(src, node);

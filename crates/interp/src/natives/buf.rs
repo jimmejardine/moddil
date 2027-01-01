@@ -1,5 +1,6 @@
 //! The methods of `Buf<T>` (`collections.buf.1`).
 
+use moddil_cast::Fit;
 use moddil_mir::{BufOp, TrapClass};
 
 use super::{Natives, pointer};
@@ -42,7 +43,7 @@ impl Natives<'_> {
                         (xs.len(), cap.n)
                     }
                 };
-                Value::Int(if op == BufOp::Len { n } else { cap } as i64)
+                Value::Int((if op == BufOp::Len { n } else { cap }).fit::<i64>())
             }
             // Drop glue's, which gives a compiled `Buf`'s storage back: the interpreter walks
             // a value to drop it, and frees a `Buf`'s storage there. No mod names it

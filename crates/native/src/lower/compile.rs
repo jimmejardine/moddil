@@ -8,6 +8,7 @@ use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{DataId, Linkage};
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_sema::{Db, FnId, Item, LangType, Program, Ty};
 
@@ -368,7 +369,7 @@ impl<M: Target> Compiler<'_, M> {
                 };
                 let flags = ir::MemFlagsData::trusted();
                 let ty = clif(*ty);
-                let t = b.ins().load(ty, flags, out, *offset as i32);
+                let t = b.ins().load(ty, flags, out, (*offset).fit::<i32>());
                 let d = if ty == types::I32 {
                     t
                 } else {
@@ -377,10 +378,10 @@ impl<M: Target> Compiler<'_, M> {
                 // The code each variant names; `Other(n)` its `n`.
                 let other = variants.len() - 1;
                 let at = variants[other].first().map_or(0, |f| f.0);
-                let n = b.ins().load(types::I64, flags, out, at as i32);
+                let n = b.ins().load(types::I64, flags, out, at.fit::<i32>());
                 let mut code = b.ins().ireduce(types::I32, n);
                 for (k, c) in moddil_sema::EXIT_CODES.iter().enumerate() {
-                    let is = b.ins().icmp_imm_s(IntCC::Equal, d, k as i64);
+                    let is = b.ins().icmp_imm_s(IntCC::Equal, d, k.fit::<i64>());
                     let v = b.ins().iconst(types::I32, i64::from(*c));
                     code = b.ins().select(is, v, code);
                 }
@@ -422,7 +423,7 @@ impl<M: Target> Compiler<'_, M> {
         }
         let mut list = Data::new(bytes, 8).named("moddil_unwind_tables");
         for (k, (table, _)) in tables.iter().enumerate() {
-            list.point(8 + 16 * k as u32, data::Addr::Data(*table));
+            list.point(8 + 16 * k.fit::<u32>(), data::Addr::Data(*table));
         }
         data::emit(&mut self.module, &list).map(|_| ())
     }

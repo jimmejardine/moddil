@@ -10,6 +10,7 @@
 //! the impls that meet it. A value of a type parameter is some caller's closure, held to what
 //! the parameter's own bounds say: it is not used where less may be kept.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -110,7 +111,7 @@ impl Checker<'_> {
             let Ty::Closure(t) = &self.out.expr_types[index(c)] else {
                 continue;
             };
-            at.insert(index(c) as u32, c);
+            at.insert(index(c).fit::<u32>(), c);
             let free = || {
                 let keeping = |t: &Ty| Seen {
                     keep: Keep::Passed,

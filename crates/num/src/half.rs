@@ -4,6 +4,7 @@
 //! result, as an `f64` has more than twice the digits of either. Every runner calls these, so
 //! each gives the same bits.
 
+use moddil_cast::{Fit, Low};
 use std::cmp::Ordering;
 
 /// Which 16-bit float.
@@ -46,7 +47,7 @@ impl Half {
 
 /// 2^`n`, for `n` from -1022 to 1023.
 fn pow2(n: i32) -> f64 {
-    f64::from_bits(((n + 1023) as u64) << 52)
+    f64::from_bits((n + 1023).fit::<u64>() << 52)
 }
 
 /// The value with bits `bits`, exactly.
@@ -68,9 +69,9 @@ pub fn to_f64(h: Half, bits: u16) -> f64 {
         return f64::from_bits(sign | (0x7ff << 52) | (frac << (52 - m)));
     }
     let v = if exp == 0 {
-        frac as f64 * pow2(1 - h.bias() - m as i32)
+        frac as f64 * pow2(1 - h.bias() - m.cast_signed())
     } else {
-        (frac | 1 << m) as f64 * pow2(exp as i32 - h.bias() - m as i32)
+        (frac | 1 << m) as f64 * pow2(exp.cast_signed() - h.bias() - m.cast_signed())
     };
     if negative { -v } else { v }
 }
@@ -83,7 +84,7 @@ pub fn from_f64(h: Half, x: f64) -> u16 {
     let sign = ((x.to_bits() >> 63) as u16) << 15;
     let all_ones = ((1u16 << e) - 1) << m;
     if x.is_nan() {
-        let frac = ((x.to_bits() >> (52 - m)) & ((1 << m) - 1)) as u16;
+        let frac = ((x.to_bits() >> (52 - m)) & ((1 << m) - 1)).low::<u16>();
         return sign | all_ones | frac | (1 << (m - 1));
     }
     let a = x.abs();
@@ -96,10 +97,10 @@ pub fn from_f64(h: Half, x: f64) -> u16 {
     let min_exp = 1 - h.bias();
     // `a` is `scaled` × 2^(k − m), `k` its exponent but no less than the least normal one.
     let mut k = (((a.to_bits() >> 52) & 0x7ff) as i32 - 1023).max(min_exp);
-    let scaled = a * pow2(m as i32 - k);
+    let scaled = a * pow2(m.cast_signed() - k);
     let floor = scaled.floor();
     let rest = scaled - floor;
-    let mut q = floor as u64;
+    let mut q = moddil_cast::whole::<u64>(floor);
     if rest > 0.5 || (rest == 0.5 && q % 2 == 1) {
         q += 1;
     }
@@ -111,7 +112,7 @@ pub fn from_f64(h: Half, x: f64) -> u16 {
     if field >= (1 << e) - 1 {
         return sign | all_ones;
     }
-    sign | ((field as u16) << m) | (q & ((1 << m) - 1)) as u16
+    sign | (field.fit::<u16>() << m) | (q & ((1 << m) - 1)).low::<u16>()
 }
 
 /// The bits of the value nearest the decimal number `text` (`1.5`, `-2e-3`), rounded once: 0
@@ -176,10 +177,10 @@ impl Decimal {
         };
         let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
         let mut digits: Vec<u8> = int.bytes().chain(frac.bytes()).map(|b| b - b'0').collect();
-        let mut exp = exp + int.len() as i64;
+        let mut exp = exp + int.len().fit::<i64>();
         let lead = digits.iter().take_while(|&&d| d == 0).count();
         digits.drain(..lead);
-        exp -= lead as i64;
+        exp -= lead.fit::<i64>();
         while digits.last() == Some(&0) {
             digits.pop();
         }

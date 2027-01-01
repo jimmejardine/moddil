@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::{FnId, ModId, ModuleId, ParamId, TraitId};
+use moddil_cast::Fit;
 
 /// A well-known item of the prelude, one the language itself refers to: what is asked for with
 /// [`ItemTree::lang`], which gives the id its kind has.
@@ -334,7 +335,7 @@ impl ItemTree {
                     return false;
                 }
                 seen.push(ty.clone());
-                let variants = self.adts[*a].variants.len() as u32;
+                let variants = self.adts[*a].variants.len().fit::<u32>();
                 (0..variants).any(|v| {
                     self.adts[*a].variants[v as usize]
                         .fields
@@ -705,7 +706,7 @@ impl ItemTree {
                     return false;
                 }
                 // Each argument that holds `Self` is one a field holds.
-                let n = self.adts[*a].variants.len() as u32;
+                let n = self.adts[*a].variants.len().fit::<u32>();
                 let held = (0..targs.len()).all(|i| {
                     if !targs[i].any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
                         return true;
@@ -723,7 +724,7 @@ impl ItemTree {
                     return false;
                 }
                 within.push(ty.clone());
-                let variants = self.adts[*a].variants.len() as u32;
+                let variants = self.adts[*a].variants.len().fit::<u32>();
                 let all = (0..variants).all(|v| {
                     (self.field_types(ty, v).iter()).all(|t| self.selfs_reached(t, within))
                 });
@@ -800,7 +801,7 @@ impl ItemTree {
                     return false;
                 }
                 seen.push(ty.clone());
-                let n = self.adts[*a].variants.len() as u32;
+                let n = self.adts[*a].variants.len().fit::<u32>();
                 (0..n).any(|v| {
                     (self.field_types(ty, v).iter()).any(|t| self.shares_state_in(t, seen))
                 })
@@ -1100,7 +1101,11 @@ impl ItemTree {
     /// width, as wide as its fields together (`u1` for none).
     pub fn packed_bits(&self, ty: &Ty) -> Ty {
         let w = self.packed_width(ty).unwrap_or(0).max(1);
-        match crate::ty::Num::odd(false, w as u8) {
+        // One too wide for any has been reported.
+        match u8::try_from(w)
+            .ok()
+            .and_then(|w| crate::ty::Num::odd(false, w))
+        {
             Some(n) => Ty::Num(n),
             None => match w {
                 8 => Ty::Num(crate::ty::Num::U8),
@@ -1166,7 +1171,7 @@ impl ItemTree {
             Ty::Array(t, n) => {
                 let (s, a) = self.size_of_depth(t, depth + 1);
                 match **n {
-                    Ty::Len(n) => (s.div_ceil(a) * a * n.max(0) as u64, a),
+                    Ty::Len(n) => (s.div_ceil(a) * a * n.max(0).cast_unsigned(), a),
                     _ => (0, a),
                 }
             }
@@ -1192,7 +1197,7 @@ impl ItemTree {
             Ty::Tuple(ts) => layout(ts),
             Ty::Adt(a, _, _) => {
                 let def = &self.adts[*a];
-                let shapes: Vec<(u64, u64)> = (0..def.variants.len() as u32)
+                let shapes: Vec<(u64, u64)> = (0..def.variants.len().fit::<u32>())
                     .map(|v| layout(&self.field_types(ty, v)))
                     .collect();
                 if def.is_enum {

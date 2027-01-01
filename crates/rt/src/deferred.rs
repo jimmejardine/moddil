@@ -87,7 +87,7 @@ fn drop_each(values: Vec<Value>) -> u8 {
     for (d, mut v) in values {
         let status = baton::call_drop(d, v.as_mut_ptr());
         if status != 0 {
-            return status as u8;
+            return status.cast_unsigned();
         }
     }
     0

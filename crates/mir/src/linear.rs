@@ -7,6 +7,7 @@
 //! cancelling there runs, with what is held at the call: those blocks must consume what it holds
 //! (`lin.cancel.1`). A trap's cleanup runs the same chain, and abandons what is left instead.
 
+use moddil_cast::Fit;
 use std::collections::{BTreeSet, HashMap};
 
 use moddil_sema::{
@@ -64,7 +65,7 @@ pub fn unconsumed<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
             let ty = body.locals[l].ty.clone();
             cx.is_linear(&ty)
         })
-        .map(|l| (l as u32, Vec::new()))
+        .map(|l| (l.fit::<u32>(), Vec::new()))
         .collect();
     cx.flow(0, entry, None);
     cx.out
@@ -167,7 +168,7 @@ impl Linear<'_> {
                         Ty::Adt(..) => self.items.field_types(&ty, variant_at).len(),
                         _ => 0,
                     };
-                    for j in (0..n as u32).filter(|&j| j != i) {
+                    for j in (0..n.fit::<u32>()).filter(|&j| j != i) {
                         let mut sib = at.clone();
                         sib.1.push((false, j));
                         let t = self.key_ty(&sib);
@@ -203,7 +204,7 @@ impl Linear<'_> {
             Ty::Adt(..) => self.items.field_types(&ty, variant).len(),
             _ => 0,
         };
-        for i in 0..n as u32 {
+        for i in 0..n.fit::<u32>() {
             let mut f = k.clone();
             f.1.push((false, i));
             let t = self.key_ty(&f);
@@ -539,7 +540,7 @@ pub fn generic_drops<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic>
             if !seen.insert(format!("{name}<{arg}>")) {
                 continue;
             }
-            let range = first_given(body, l as u32).unwrap_or_default();
+            let range = first_given(body, l.fit::<u32>()).unwrap_or_default();
             typed.push(range);
             out.push(Diagnostic::error(
                 Code::E0320,
@@ -646,7 +647,7 @@ impl Drops<'_> {
         };
         let entry: Held = (1..=body.arg_count)
             .filter(|&l| holds(&body.locals[l].ty, k))
-            .map(|l| (l as u32, Vec::new()))
+            .map(|l| (l.fit::<u32>(), Vec::new()))
             .collect();
         cx.flow(0, entry, None);
         if cx.found {

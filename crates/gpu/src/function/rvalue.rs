@@ -1,5 +1,6 @@
 //! What an assignment computes: each rvalue's value, if it has one.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, BinOp, Operand, Place, Projection, Rvalue, UnOp};
 use moddil_sema::{Num, Ty};
@@ -52,7 +53,7 @@ impl FnLowering<'_, '_, '_> {
                 };
                 Some(self.w.emit(Expression::Compose {
                     ty: th,
-                    components: vec![v; *n as usize],
+                    components: vec![v; (*n).low::<usize>()],
                 }))
             }
             Rvalue::ConstArg(n) => {
@@ -187,7 +188,7 @@ impl FnLowering<'_, '_, '_> {
             return Ok(None);
         };
         let zero = self.w.lit(Literal::I32(0));
-        let n = self.w.lit(Literal::I32(cap as i32));
+        let n = self.w.lit(Literal::I32(cap.fit::<i32>()));
         Ok(Some(self.w.emit(Expression::Compose {
             ty: sty,
             components: vec![v, zero, n],
@@ -339,7 +340,7 @@ impl FnLowering<'_, '_, '_> {
         Ok(Some(match t {
             Ty::Int => self.call_wide("wide_neg_overflows", vec![a])?,
             Ty::Num(n) if n.is_signed() => {
-                let least = self.w.lit(Literal::I32(n.int_range().0 as i32));
+                let least = self.w.lit(Literal::I32(n.int_range().0.low::<i32>()));
                 self.w.bin(BinaryOperator::Equal, a, least)
             }
             _ => self.w.lit(Literal::Bool(false)),
@@ -400,7 +401,7 @@ impl FnLowering<'_, '_, '_> {
         variants: &[Vec<Ty>],
         vals: Vec<Handle<Expression>>,
     ) -> Result<Vec<Handle<Expression>>, CompileError> {
-        let mut members = vec![self.w.lit(Literal::I32(variant as i32))];
+        let mut members = vec![self.w.lit(Literal::I32(variant.fit::<i32>()))];
         let mut vals = vals.into_iter();
         for (v, fields) in variants.iter().enumerate() {
             for f in fields {
@@ -408,7 +409,7 @@ impl FnLowering<'_, '_, '_> {
                 let Some(ft) = self.l.types.ty(f)? else {
                     continue;
                 };
-                if v as u32 == variant {
+                if v.fit::<u32>() == variant {
                     members.push(vals.next().ok_or("a variant's field")?);
                 } else {
                     members.push(self.w.add(Expression::ZeroValue(ft)));

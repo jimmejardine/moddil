@@ -5,6 +5,7 @@
 //! comes out one character at a time with a joint flag (except `#[` and `#![`); the parser glues
 //! compounds such as `>>=` from joint characters.
 
+use moddil_cast::Fit;
 use unicode_ident::{is_xid_continue, is_xid_start};
 use unicode_normalization::is_nfc;
 
@@ -44,9 +45,9 @@ pub fn lex(text: &str) -> (Vec<Token>, Vec<SyntaxError>) {
     // Bidirectional control characters can only be written as escapes.
     for (at, c) in text.char_indices() {
         if is_bidi_control(c) {
-            let at = at as u32;
+            let at = at.fit::<u32>();
             errors.push(SyntaxError::new(
-                TextRange::new(at, at + c.len_utf8() as u32),
+                TextRange::new(at, at + c.len_utf8().fit::<u32>()),
                 format!(
                     "bidirectional control character U+{:04X}: write it as an escape",
                     c as u32
@@ -120,7 +121,7 @@ impl<'t> Lexer<'t> {
 
     fn error(&mut self, start: usize, end: usize, message: impl Into<String>) {
         self.errors.push(SyntaxError::new(
-            TextRange::new(start as u32, end as u32),
+            TextRange::new(start.fit::<u32>(), end.fit::<u32>()),
             message,
         ));
     }
@@ -128,7 +129,7 @@ impl<'t> Lexer<'t> {
     fn push(&mut self, start: usize, kind: SyntaxKind) {
         self.tokens.push(Token {
             kind,
-            len: (self.pos - start) as u32,
+            len: (self.pos - start).fit::<u32>(),
             joint: false,
         });
     }

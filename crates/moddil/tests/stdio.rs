@@ -537,6 +537,7 @@ mod console {
     use std::path::Path;
     use std::process::{Command, Stdio};
 
+    use moddil_cast::Fit;
     use windows_sys::Win32::System::Console::{
         FOCUS_EVENT, FOCUS_EVENT_RECORD, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD,
         KEY_EVENT_RECORD_0, WriteConsoleInputW,
@@ -587,7 +588,7 @@ mod console {
             WriteConsoleInputW(
                 console.as_raw_handle(),
                 records.as_ptr(),
-                records.len() as u32,
+                records.len().fit::<u32>(),
                 &raw mut n,
             )
         };
@@ -600,7 +601,7 @@ mod console {
     /// A key, down or up: its virtual key code, and the character it types, if any.
     fn key(down: bool, code: u16, character: u16) -> INPUT_RECORD {
         INPUT_RECORD {
-            EventType: KEY_EVENT as u16,
+            EventType: KEY_EVENT.fit::<u16>(),
             Event: INPUT_RECORD_0 {
                 KeyEvent: KEY_EVENT_RECORD {
                     bKeyDown: i32::from(down),
@@ -631,7 +632,7 @@ mod console {
     /// What a console brings that is no key of a line: the window's focus, and Shift alone.
     fn stirs(console: &File) {
         let focus = INPUT_RECORD {
-            EventType: FOCUS_EVENT as u16,
+            EventType: FOCUS_EVENT.fit::<u16>(),
             Event: INPUT_RECORD_0 {
                 FocusEvent: FOCUS_EVENT_RECORD { bSetFocus: 1 },
             },

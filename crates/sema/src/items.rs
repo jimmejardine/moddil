@@ -1,6 +1,7 @@
 //! The items of a program and their signatures: the prelude's, the file's, and those its derives
 //! expand to. [`item_tree`](crate::item_tree) builds them (`collect.rs`).
 
+use moddil_cast::Fit;
 use moddil_project::Capabilities;
 use moddil_syntax::TextRange;
 
@@ -452,7 +453,7 @@ impl Pred {
         (params.iter().enumerate())
             .map(|(i, t)| {
                 let seen = items.seen_as(t);
-                if self.from.iter().any(|(a, _)| *a == i as u32) && !seen.alone {
+                if self.from.iter().any(|(a, _)| *a == i.fit::<u32>()) && !seen.alone {
                     return Seen {
                         keep: Keep::Passed,
                         ..seen
@@ -1599,7 +1600,7 @@ impl VariantDef {
         self.fields
             .iter()
             .position(|f| f.name == name)
-            .map(|i| i as u32)
+            .map(|i| i.fit::<u32>())
     }
 }
 
@@ -1609,7 +1610,7 @@ impl AdtDef {
         self.variants
             .iter()
             .position(|v| v.name == name)
-            .map(|i| i as u32)
+            .map(|i| i.fit::<u32>())
     }
 
     /// The type with these type arguments, given the struct's or enum's index.

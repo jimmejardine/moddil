@@ -17,6 +17,7 @@
 //! Built for ThreadSanitizer (`ci.py tsan`), a last test holds the sanitizer to seeing compiled
 //! code's accesses: it must report a race two tasks make.
 
+use moddil_cast::Fit;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,7 +53,7 @@ struct Block {
 fn scope(rng: &mut Rng, depth: u32, at: &mut u32) -> Block {
     *at += 1;
     let me = *at;
-    let n = 1 + rng.below(4) as usize;
+    let n = 1 + rng.below(4).fit::<usize>();
     let mut code = format!(
         "{{\n    let (tx{me}, rx{me}) = channel::<int>({n});\n    let mut sum{me} = 0;\n    \
          scope(|s| {{\n"
@@ -115,9 +116,9 @@ fn task(rng: &mut Rng, depth: u32, at: &mut u32) -> Block {
                 // A `select` racing two channels' receives, whichever is ready first, then one on
                 // a task's join: each value is taken once, in either order.
                 let (a, b, c) = (
-                    1 + rng.below(9) as i64,
-                    1 + rng.below(9) as i64,
-                    1 + rng.below(9) as i64,
+                    1 + rng.below(9).cast_signed(),
+                    1 + rng.below(9).cast_signed(),
+                    1 + rng.below(9).cast_signed(),
                 );
                 code.push_str(&format!(
                     "    let (sa, ra) = channel::<int>(1);\n    let (sb, rb) = channel::<int>(1);\n    \
@@ -135,7 +136,7 @@ fn task(rng: &mut Rng, depth: u32, at: &mut u32) -> Block {
                 value += a + b + c;
             }
             _ => {
-                let k = 1 + rng.below(9) as i64;
+                let k = 1 + rng.below(9).cast_signed();
                 code.push_str(&format!("    acc += {k};\n"));
                 value += k;
             }
@@ -342,7 +343,13 @@ fn a_task_tree_gives_its_value_in_parallel() {
     };
     for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
         let index = TestId::new(i);
-        let bad = native(&db, program, index, &vec![options; runs as usize], want);
+        let bad = native(
+            &db,
+            program,
+            index,
+            &vec![options; runs.fit::<usize>()],
+            want,
+        );
         assert!(
             bad.is_empty(),
             "tree {i}, parallel (run, how): {bad:?}\n{text}"

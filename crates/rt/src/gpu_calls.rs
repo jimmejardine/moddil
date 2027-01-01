@@ -3,6 +3,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
 use std::cell::Cell;
 
 use crate::run::with_os;
@@ -39,19 +40,19 @@ pub unsafe extern "C" fn gpu_start(
     // SAFETY: as the caller promises.
     let (source, params, memory) = unsafe {
         (
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(sp, sn as usize)),
-            std::slice::from_raw_parts(pp, pn as usize),
-            std::slice::from_raw_parts(mp.cast::<crate::os::Bytes>(), mn as usize),
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(sp, sn.low::<usize>())),
+            std::slice::from_raw_parts(pp, pn.low::<usize>()),
+            std::slice::from_raw_parts(mp.cast::<crate::os::Bytes>(), mn.low::<usize>()),
         )
     };
     u64::from(crate::os::gpu_start(
         source,
         params,
         memory,
-        width as i64,
-        height as i64,
-        (tile_width as u32, tile_height as u32),
-        mode as u32,
+        width.cast_signed(),
+        height.cast_signed(),
+        (tile_width.low::<u32>(), tile_height.low::<u32>()),
+        mode.low::<u32>(),
     ))
 }
 
@@ -68,8 +69,8 @@ pub unsafe extern "C" fn gpu_collect(launch: u64, op: *mut u32, on: u64) -> u64 
         return 0;
     }
     // SAFETY: as the caller promises.
-    let out = unsafe { std::slice::from_raw_parts_mut(op, on as usize) };
-    u64::from(crate::os::gpu_collect(launch as u32, out))
+    let out = unsafe { std::slice::from_raw_parts_mut(op, on.low::<usize>()) };
+    u64::from(crate::os::gpu_collect(launch.low::<u32>(), out))
 }
 
 /// `core::gpu::trap_tile` (`gpu.trap.2`): which tile's instance launch `launch` trapped in,
@@ -77,9 +78,9 @@ pub unsafe extern "C" fn gpu_collect(launch: u64, op: *mut u32, on: u64) -> u64 
 #[unsafe(export_name = "moddil_rt_gpu_trap_tile")]
 pub extern "C" fn gpu_trap_tile(launch: u64) -> u64 {
     if !with_os(|os| os.is_some()) {
-        return -1i64 as u64;
+        return (-1i64).cast_unsigned();
     }
-    i64::from(crate::os::gpu_trap_tile(launch as u32)) as u64
+    i64::from(crate::os::gpu_trap_tile(launch.low::<u32>())).cast_unsigned()
 }
 
 /// What a trap in the kernel instance for the tile at (`x`, `y`) says of it (`gpu.trap.2`), as
@@ -104,7 +105,7 @@ pub(crate) fn left_instance() -> Option<String> {
 /// kernel instance for the tile at (`x`, `y`), which a trap in it names.
 #[unsafe(export_name = "moddil_rt_gpu_instance")]
 pub extern "C" fn gpu_instance(x: u64, y: u64) {
-    INSTANCE.with(|i| i.set(Some((x as i64, y as i64))));
+    INSTANCE.with(|i| i.set(Some((x.cast_signed(), y.cast_signed()))));
 }
 
 /// `core::gpu::instance_end` (`gpu.trap.2`): the kernel instance has ended.
@@ -117,7 +118,7 @@ pub extern "C" fn gpu_instance_end() {
 #[unsafe(export_name = "moddil_rt_gpu_release")]
 pub extern "C" fn gpu_release(launch: u64) {
     if with_os(|os| os.is_some()) {
-        crate::os::gpu_release(launch as u32);
+        crate::os::gpu_release(launch.low::<u32>());
     }
 }
 
@@ -133,8 +134,8 @@ pub unsafe extern "C" fn gpu_show(p: *const u32, n: u64, width: u64, height: u64
         return;
     }
     // SAFETY: as the caller promises.
-    let pixels = unsafe { std::slice::from_raw_parts(p, n as usize) };
-    crate::os::gpu_show(pixels, width as i64, height as i64);
+    let pixels = unsafe { std::slice::from_raw_parts(p, n.low::<usize>()) };
+    crate::os::gpu_show(pixels, width.cast_signed(), height.cast_signed());
 }
 
 /// `core::gpu::frame` (`gpu.1`): the next frame's 8 words into `out`. Outside a run of `main`

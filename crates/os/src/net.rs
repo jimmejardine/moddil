@@ -1499,6 +1499,8 @@ impl Net {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use moddil_cast::Fit;
+
     use super::*;
     use std::sync::atomic::AtomicBool;
 
@@ -1800,7 +1802,7 @@ pub(crate) mod tests {
             assert_eq!(state(&net), (true, true, 0));
         }
         // Twice what the ring's buffers hold, written at once.
-        let all: Vec<u8> = (0..2 * ring::MOST).map(|i| (i % 251) as u8).collect();
+        let all: Vec<u8> = (0..2 * ring::MOST).map(|i| (i % 251).fit::<u8>()).collect();
         let writer = {
             let (mut peer, all) = (peer.try_clone().unwrap(), all.clone());
             std::thread::spawn(move || peer.write_all(&all).unwrap())
@@ -1916,7 +1918,7 @@ pub(crate) mod tests {
             });
             let mut got = [0u8; 1];
             for i in 0..20_000 {
-                let byte = (i % 251) as u8;
+                let byte = (i % 251).fit::<u8>();
                 // The reactor's thread is sent round to its wait again, and the write comes
                 // some time into that.
                 net.wake(1);

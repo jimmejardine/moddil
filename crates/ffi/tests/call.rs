@@ -3,6 +3,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use moddil_ffi::{CType, Hold, call, call_variadic, callback, lookup, with_callbacks};
@@ -27,10 +28,10 @@ fn the_c_runtime_is_called_by_symbol() {
             abs,
             &[CType::I32],
             &CType::I32,
-            &[(-5i32) as u32 as u64],
+            &[(-5i32).cast_unsigned() as u64],
         )
     };
-    assert_eq!(r.map(|w| w[0] as u32 as i32), Ok(5));
+    assert_eq!(r.map(|w| w[0].low::<u32>().cast_signed()), Ok(5));
 
     let strlen = lookup("strlen").expect("the C runtime's strlen");
     let text = b"moddil\0";
@@ -70,8 +71,8 @@ fn a_variadic_function_reads_what_follows_its_parameters() {
     let mut out = [0u8; 128];
     let format = b"%d %d %d %d %d %d %d %lld|%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f|%s\0";
     let text = b"end\0";
-    let ints = (1..=7).map(|k: i32| (CType::I32, k as u32 as u64));
-    let long = [(CType::I64, (-(1i64 << 40)) as u64)];
+    let ints = (1..=7).map(|k: i32| (CType::I32, k.cast_unsigned() as u64));
+    let long = [(CType::I64, (-(1i64 << 40)).cast_unsigned())];
     let doubles = (1..=8).map(|k| (CType::F64, (f64::from(k) + 0.5).to_bits()));
     // A `float` is given as one, and crosses as a `double`.
     let float = [(CType::F32, u64::from(9.5f32.to_bits()))];
@@ -92,7 +93,7 @@ fn a_variadic_function_reads_what_follows_its_parameters() {
     // given, into a buffer with room for them.
     let r = unsafe { call_variadic(&hold, sprintf, 2, &types, &CType::I32, &words) };
     let want = "1 2 3 4 5 6 7 -1099511627776|1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5|end";
-    assert_eq!(r.map(|w| w[0] as u32 as usize), Ok(want.len()));
+    assert_eq!(r.map(|w| w[0].low::<u32>() as usize), Ok(want.len()));
     assert_eq!(std::str::from_utf8(&out[..want.len()]), Ok(want));
 }
 
@@ -110,7 +111,7 @@ fn structs_come_back_by_value() {
     // SAFETY: `div_t div(int numer, int denom)`.
     let r =
         unsafe { call(&hold, div, &[CType::I32, CType::I32], &div_t, &[17, 5]) }.expect("a call");
-    assert_eq!((r[0] as u32, (r[0] >> 32) as u32), (3, 2));
+    assert_eq!((r[0].low::<u32>(), (r[0] >> 32) as u32), (3, 2));
 
     // `lldiv_t lldiv(long long, long long)`: 16 bytes, in two registers or through a pointer.
     let lldiv = lookup("lldiv").expect("the C runtime's lldiv");
@@ -119,11 +120,11 @@ fn structs_come_back_by_value() {
         align: 8,
         fields: vec![(0, Scalar::I64), (8, Scalar::I64)],
     }));
-    let n = (-17i64) as u64;
+    let n = (-17i64).cast_unsigned();
     // SAFETY: `lldiv_t lldiv(long long numer, long long denom)`.
     let r = unsafe { call(&hold, lldiv, &[CType::I64, CType::I64], &lldiv_t, &[n, 5]) }
         .expect("a call");
-    assert_eq!((r[0] as i64, r[1] as i64), (-3, -2));
+    assert_eq!((r[0].cast_signed(), r[1].cast_signed()), (-3, -2));
 }
 
 #[test]
@@ -140,7 +141,7 @@ fn c_calls_back_into_the_handler() {
         calls += 1;
         // SAFETY: qsort passes pointers to two of the elements.
         let (a, b) = unsafe { (*(args[0] as *const i32), *(args[1] as *const i32)) };
-        out[0] = a.cmp(&b) as i32 as u32 as u64;
+        out[0] = (a.cmp(&b) as i32).cast_unsigned() as u64;
     };
     let args = [xs.as_mut_ptr() as u64, 5, 4, cmp as u64];
     // SAFETY: `void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void
@@ -172,10 +173,10 @@ fn the_code_is_freed_with_the_last_hold() {
             abs,
             &[CType::I32],
             &CType::I32,
-            &[(-5i32) as u32 as u64],
+            &[(-5i32).cast_unsigned() as u64],
         )
     };
-    assert_eq!(r.expect("a call")[0] as u32 as i32, 5);
+    assert_eq!(r.expect("a call")[0].low::<u32>().cast_signed(), 5);
     assert!(Hold::any_code());
     drop(hold);
     assert!(Hold::any_code(), "a hold is left");
@@ -188,8 +189,8 @@ fn the_code_is_freed_with_the_last_hold() {
             abs,
             &[CType::I32],
             &CType::I32,
-            &[(-7i32) as u32 as u64],
+            &[(-7i32).cast_unsigned() as u64],
         )
     };
-    assert_eq!(r.expect("a call")[0] as u32 as i32, 7);
+    assert_eq!(r.expect("a call")[0].low::<u32>().cast_signed(), 7);
 }

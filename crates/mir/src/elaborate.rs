@@ -36,6 +36,7 @@
 //! the body every instance shares (a type parameter may need it), or of an instance's own
 //! types, where a local whose type has nothing to drop gets no flag and no drop.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_sema::{AdtId, ItemTree, Ty};
@@ -200,7 +201,7 @@ impl Pass<'_> {
     fn track(&mut self, body: &Body) {
         for (i, local) in body.locals.iter().enumerate() {
             if self.droppable(&local.ty) {
-                self.add(Place::local(Local(i as u32)));
+                self.add(Place::local(Local(i.fit::<u32>())));
             }
         }
         let mut parts: Vec<Place> = Vec::new();
@@ -418,7 +419,7 @@ impl Pass<'_> {
         // The node each cleanup block is the cleanup of.
         let mut node_of: HashMap<usize, u32> = HashMap::new();
         for (n, c) in body.cleanups.iter().enumerate() {
-            node_of.entry(c.index()).or_insert(n as u32);
+            node_of.entry(c.index()).or_insert(n.fit::<u32>());
         }
         for b in 0..body.blocks.len() {
             let Some(mut st) = entry[b].clone() else {
@@ -668,7 +669,7 @@ impl Pass<'_> {
         for v in 0..n {
             let down = place.downcast(v);
             if asked(self, &down) {
-                let fields = self.items.variant(adt, v).fields.len() as u32;
+                let fields = self.items.variant(adt, v).fields.len().fit::<u32>();
                 arms.push((v, self.last_first(&down, fields, &mut part)));
             }
         }
@@ -726,7 +727,7 @@ impl Pass<'_> {
                         let Some(adt) = adt else {
                             continue;
                         };
-                        let down = place.downcast(k as u32);
+                        let down = place.downcast(k.fit::<u32>());
                         let id = self.exact(&down);
                         if self.within(&down).into_iter().any(|p| Some(p) != id) {
                             arms.push((adt, self.path(body, &down, false, st)));
@@ -774,17 +775,22 @@ impl Pass<'_> {
 
     fn shape(&self, ty: &Ty) -> Shape {
         match &self.plain(ty) {
-            Ty::Tuple(ts) => Shape::Fields(ts.len() as u32),
-            Ty::Closure(c) => Shape::Fields(c.captures.len() as u32),
-            Ty::Anon(a) => Shape::Fields(a.captures().len() as u32),
+            Ty::Tuple(ts) => Shape::Fields(ts.len().fit::<u32>()),
+            Ty::Closure(c) => Shape::Fields(c.captures.len().fit::<u32>()),
+            Ty::Anon(a) => Shape::Fields(a.captures().len().fit::<u32>()),
             t @ Ty::Adt(a, ..) => {
                 let def = &self.items.adts[*a];
                 if def.is_enum {
-                    Shape::Variants(def.variants.len() as u32)
+                    Shape::Variants(def.variants.len().fit::<u32>())
                 } else if self.items.is_packed(t) {
                     Shape::Whole
                 } else {
-                    Shape::Fields(def.variants.first().map_or(0, |v| v.fields.len()) as u32)
+                    Shape::Fields(
+                        def.variants
+                            .first()
+                            .map_or(0, |v| v.fields.len())
+                            .fit::<u32>(),
+                    )
                 }
             }
             Ty::Errors(ms) => Shape::Errors(ms.iter().map(|m| m.adt()).collect()),
@@ -811,7 +817,7 @@ impl Pass<'_> {
         let first = body.locals.len();
         let flags: Vec<Option<Local>> = needed
             .iter()
-            .scan(first as u32, |next, &n| {
+            .scan(first.fit::<u32>(), |next, &n| {
                 Some(n.then(|| {
                     *next += 1;
                     Local(*next - 1)
@@ -988,7 +994,7 @@ impl Pass<'_> {
             return;
         }
         if looped {
-            let moved = BlockId(body.blocks.len() as u32);
+            let moved = BlockId(body.blocks.len().fit::<u32>());
             let block = body.blocks[0].clone();
             body.blocks.push(block);
             for block in &mut body.blocks {
@@ -1240,7 +1246,7 @@ pub(crate) fn lay_out(body: &mut Body, origins: &[usize]) {
         .collect();
     let mut now = vec![BlockId(0); body.blocks.len()];
     for (to, &from) in order.iter().enumerate() {
-        now[from] = BlockId(to as u32);
+        now[from] = BlockId(to.fit::<u32>());
     }
     let mut blocks: Vec<Option<BasicBlock>> = std::mem::take(&mut body.blocks)
         .into_iter()
@@ -1290,7 +1296,7 @@ impl Emit<'_> {
             terminator_node: self.node,
             cleanup: self.cleanup,
         });
-        BlockId(self.body.blocks.len() as u32 - 1)
+        BlockId(self.body.blocks.len().fit::<u32>() - 1)
     }
 
     fn push(&mut self, s: Statement) {
@@ -1312,6 +1318,6 @@ impl Emit<'_> {
 
     fn temp(&mut self, ty: Ty) -> Local {
         self.body.locals.push(LocalDecl::temp(ty));
-        Local(self.body.locals.len() as u32 - 1)
+        Local(self.body.locals.len().fit::<u32>() - 1)
     }
 }

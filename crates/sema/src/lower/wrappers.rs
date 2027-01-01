@@ -2,6 +2,7 @@
 //! body is `w₁(c…, &INFO, Args { p₁, … }, |Args { p₁, … }| w₂(…, |Args { p₁, … }| body))`,
 //! each wrapper call's errors passing on as a marked call's do.
 
+use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -56,7 +57,7 @@ impl Lowerer<'_> {
             let fields: Vec<(u32, ExprId)> = params
                 .iter()
                 .enumerate()
-                .map(|(i, &l)| (i as u32, self.alloc(ExprKind::Local(l), range)))
+                .map(|(i, &l)| (i.fit::<u32>(), self.alloc(ExprKind::Local(l), range)))
                 .collect();
             let value = self.alloc(
                 ExprKind::Adt {
@@ -103,7 +104,7 @@ impl Lowerer<'_> {
                     closure: Some(closure),
                 });
                 let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, p.range);
-                pats.push((i as u32, pat));
+                pats.push((i.fit::<u32>(), pat));
                 self.names.bind(name, local);
                 locals.push(local);
             }

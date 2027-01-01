@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use moddil_cast::{Fit, Low};
 use std::fmt;
 
 use moddil_sema::{AdtId, Callee, FnId, Src, Ty};
@@ -271,7 +272,7 @@ impl Body {
         for (k, call) in self.inlined.iter().enumerate() {
             for b in call.blocks.clone() {
                 if let Some(of) = at.get_mut(b as usize) {
-                    *of = Some(k as u32);
+                    *of = Some(k.fit::<u32>());
                 }
             }
         }
@@ -1375,7 +1376,7 @@ pub fn int_const(t: &Ty, v: moddil_syntax::ast::IntValue) -> Const {
             };
             Const::Num(*n, v.bits() & mask)
         }
-        _ => Const::Int(v.bits() as i64),
+        _ => Const::Int(v.bits().low::<i64>()),
     }
 }
 

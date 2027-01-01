@@ -1,5 +1,6 @@
 //! Expressions and statements: each HIR expression kind as blocks and statements.
 
+use moddil_cast::Fit;
 use moddil_sema::hir::{
     Align, Arm, BinaryOp, ExprId, ExprKind, FmtPiece, Halt, Handler, LocalId, LogicOp, PatKind,
     Radix, Spec, Stmt, UnaryOp,
@@ -1448,8 +1449,8 @@ impl Builder<'_> {
             return None;
         };
         let item = match self.base {
-            Item::Fn(i) => Item::Closure(Home::Fn(i), super::idx(e) as u32),
-            Item::Test(i) => Item::Closure(Home::Test(i), super::idx(e) as u32),
+            Item::Fn(i) => Item::Closure(Home::Fn(i), super::idx(e).fit::<u32>()),
+            Item::Test(i) => Item::Closure(Home::Test(i), super::idx(e).fit::<u32>()),
             Item::Closure(..) => return None,
         };
         self.items
@@ -2119,7 +2120,7 @@ impl Builder<'_> {
                 lent: lent.clone(),
                 inherited: inherited.clone(),
             });
-            (self.scopes).push(ScopeItem::Lent(self.lent_asked.len() as u32 - 1));
+            (self.scopes).push(ScopeItem::Lent(self.lent_asked.len().fit::<u32>() - 1));
             self.cfg.node = self.scopes.node();
         }
         let target = self.cfg.new_block();
@@ -2488,7 +2489,7 @@ impl Builder<'_> {
                 let sig = &items.fns[f];
                 let own = sig.origin.is_some() || sig.src == moddil_sema::Src::Prelude;
                 let fields = (0..items.adts[ty.adt().expect("an adt")].variants.len())
-                    .flat_map(|v| items.field_types(ty, v as u32))
+                    .flat_map(|v| items.field_types(ty, v.fit::<u32>()))
                     .collect::<Vec<_>>();
                 own && targs.iter().all(|t| self.clones_as_it_is(t, within))
                     && fields.iter().all(|t| self.clones_as_it_is(t, within))
@@ -2547,7 +2548,7 @@ impl Builder<'_> {
             Ty::Param(ParamId::SELF, _) => self.kept(&this.ty, vec![place], range),
             Ty::Tuple(ts) => {
                 for (i, t) in ts.iter().enumerate() {
-                    self.kept_in(this, place.field(i as u32), t, range, within);
+                    self.kept_in(this, place.field(i.fit::<u32>()), t, range, within);
                 }
             }
             Ty::Ref(_, t) => self.kept_in(this, place.deref(), t, range, within),
@@ -2610,7 +2611,7 @@ impl Builder<'_> {
                     self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
                     let other = self.cfg.new_block();
                     self.cfg.branch(Operand::Copy(Place::local(is)), other);
-                    self.kept_in(this, place.downcast(k as u32), member, range, within);
+                    self.kept_in(this, place.downcast(k.fit::<u32>()), member, range, within);
                     self.cfg.terminate_into(Terminator::Goto(join), other);
                 }
                 self.cfg.terminate_into(Terminator::Goto(join), join);
@@ -2623,7 +2624,7 @@ impl Builder<'_> {
                     let d = self.temp(Ty::Int);
                     self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
                     let join = self.cfg.new_block();
-                    for v in 0..def.variants.len() as u32 {
+                    for v in 0..def.variants.len().fit::<u32>() {
                         let fields = items.field_types(declared, v);
                         if !fields
                             .iter()
@@ -2644,14 +2645,14 @@ impl Builder<'_> {
                         self.cfg.branch(Operand::Copy(Place::local(is)), other);
                         let held = place.downcast(v);
                         for (i, t) in fields.iter().enumerate() {
-                            self.kept_in(this, held.field(i as u32), t, range, within);
+                            self.kept_in(this, held.field(i.fit::<u32>()), t, range, within);
                         }
                         self.cfg.terminate_into(Terminator::Goto(join), other);
                     }
                     self.cfg.terminate_into(Terminator::Goto(join), join);
                 } else {
                     for (i, t) in items.field_types(declared, 0).iter().enumerate() {
-                        self.kept_in(this, place.field(i as u32), t, range, within);
+                        self.kept_in(this, place.field(i.fit::<u32>()), t, range, within);
                     }
                 }
                 within.pop();

@@ -10,6 +10,7 @@
 use crate::lexer::Token;
 use crate::tree::{GreenBuilder, GreenNode};
 use crate::{SyntaxError, SyntaxKind, TextRange};
+use moddil_cast::Fit;
 
 /// A set of token kinds.
 #[derive(Clone, Copy, Default)]
@@ -190,7 +191,7 @@ impl Parser {
         self.steps = 0;
         self.events.push(Event::Token {
             kind,
-            n_raw: n_raw as u8,
+            n_raw: n_raw.fit::<u8>(),
         });
     }
 
@@ -261,7 +262,7 @@ impl Parser {
     }
 
     pub(crate) fn start(&mut self) -> Marker {
-        let pos = self.events.len() as u32;
+        let pos = self.events.len().fit::<u32>();
         self.events.push(Event::Start {
             kind: None,
             forward_parent: None,
@@ -302,7 +303,9 @@ fn munch(tokens: &[(SyntaxKind, bool)]) -> (SyntaxKind, u8) {
     SyntaxKind::compounds()
         .iter()
         .find(|(compound, _)| chars[..len].starts_with(compound.as_bytes()))
-        .map_or((first, 1), |&(compound, kind)| (kind, compound.len() as u8))
+        .map_or((first, 1), |&(compound, kind)| {
+            (kind, compound.len().fit::<u8>())
+        })
 }
 
 impl Marker {
@@ -475,7 +478,7 @@ impl Sink<'_> {
             .iter()
             .map(|t| t.len as usize)
             .sum();
-        let start = (self.offset + skip) as u32;
+        let start = (self.offset + skip).fit::<u32>();
         let end = self.raw.get(self.at + n).map_or(start, |t| start + t.len);
         // One error per position: the first is the useful one; the rest follow from it.
         if self.errors.last().is_some_and(|e| e.range.start == start) {

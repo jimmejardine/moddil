@@ -31,6 +31,7 @@ mod emit;
 mod frozen;
 pub(crate) mod shim;
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -432,7 +433,7 @@ impl<'db> Compiler<'db> {
         // A byte crosses a C call extended, as the platform's compilers pass one.
         for (k, p) in f.params().iter().enumerate() {
             if *p == Abi::I8 {
-                ir.attribute_fn(value, k as u32 + 1, ir.attribute("zeroext", 0));
+                ir.attribute_fn(value, k.fit::<u32>() + 1, ir.attribute("zeroext", 0));
             }
         }
         if f.result() == Some(Abi::I8) {
@@ -857,7 +858,7 @@ impl<'db> Compiler<'db> {
     /// A new site: its number.
     pub(crate) fn site(&mut self, s: Site) -> u32 {
         self.sites.push(s);
-        (self.sites.len() - 1) as u32
+        (self.sites.len() - 1).fit::<u32>()
     }
 
     /// Site `n`'s number as code passes it to the runtime, an `i32`: the number itself

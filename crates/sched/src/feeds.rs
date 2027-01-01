@@ -1,5 +1,6 @@
 //! Which channel each of the OS's events goes to (`os.1`).
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use crate::Event;
@@ -81,8 +82,8 @@ impl Feeds {
     pub(crate) fn deliver(&mut self, event: Event) -> Vec<Delivery> {
         let value = |c: Option<&usize>, v: i64| c.map(|&c| Delivery::Value(c, v));
         let one = match event {
-            Event::Accepted(l, conn) => value(self.incoming.get(&l), conn as i64),
-            Event::Data(conn, n) => value(self.arrivals.get(&conn), n as i64),
+            Event::Accepted(l, conn) => value(self.incoming.get(&l), conn.fit::<i64>()),
+            Event::Data(conn, n) => value(self.arrivals.get(&conn), n.fit::<i64>()),
             Event::Signal(s) => value(self.signals.as_ref(), s),
             Event::Ended(conn) => self.arrivals.remove(&conn).map(|c| {
                 self.fed.remove(&c);

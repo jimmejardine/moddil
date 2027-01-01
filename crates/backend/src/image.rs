@@ -14,6 +14,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 
@@ -136,10 +137,10 @@ impl Image {
         let mut size = 0usize;
         for (k, file) in files.iter().enumerate() {
             for section in file.sections().filter(loaded) {
-                let align = (section.align() as usize).max(1);
+                let align = section.align().fit::<usize>().max(1);
                 size = size.next_multiple_of(align);
                 offsets.insert((k, section.index()), size);
-                size += section.size() as usize;
+                size += section.size().fit::<usize>();
             }
         }
         // What each object defines for the others: the first to define a name has it.
@@ -216,7 +217,7 @@ impl Image {
                 ))
             })?;
             let start = file.section_by_index(section).map_or(0, |s| s.address());
-            Ok(base as usize + at + (symbol.address() - start) as usize)
+            Ok(base as usize + at + (symbol.address() - start).fit::<usize>())
         };
         // Each symbol's address, and whether it is outside the block.
         let address = |k: usize, index: SymbolIndex| -> Result<(usize, bool), CompileError> {
@@ -250,7 +251,7 @@ impl Image {
                     let RelocationTarget::Symbol(index) = r.target() else {
                         return Err(CompileError::internal("a relocation against no symbol"));
                     };
-                    let at = start + offset as usize;
+                    let at = start + offset.fit::<usize>();
                     let place = base as usize + at;
                     let far = || Ok::<usize, CompileError>(address(k, index)?.0);
                     // A symbol outside the block is reached through its slot: its jump
@@ -271,11 +272,12 @@ impl Image {
                     let (value, wide) = match r.flags() {
                         // `IMAGE_REL_AMD64_ADDR64`, and `REL32` to `REL32_5`.
                         RelocationFlags::Coff { typ } => match typ.0 {
-                            1 => (far()? as i64 + read64(bytes), true),
+                            1 => (far()?.fit::<i64>() + read64(bytes), true),
                             typ @ 4..=9 => {
                                 let after = i64::from(typ - 4) + 4;
                                 (
-                                    near()? as i64 + read32(bytes) - (place as i64 + after),
+                                    near()?.fit::<i64>() + read32(bytes)
+                                        - (place.fit::<i64>() + after),
                                     false,
                                 )
                             }
@@ -289,17 +291,19 @@ impl Image {
                             use object::elf;
                             let addend = r.addend();
                             match r_type {
-                                elf::R_X86_64_64 => (far()? as i64 + addend, true),
+                                elf::R_X86_64_64 => (far()?.fit::<i64>() + addend, true),
                                 elf::R_X86_64_PC32 | elf::R_X86_64_PLT32 => {
-                                    (near()? as i64 + addend - place as i64, false)
+                                    (near()?.fit::<i64>() + addend - place.fit::<i64>(), false)
                                 }
                                 elf::R_X86_64_GOTPCREL
                                 | elf::R_X86_64_GOTPCRELX
                                 | elf::R_X86_64_REX_GOTPCRELX => {
                                     let word = base as usize + slots[&(k, index)] + 8;
-                                    (word as i64 + addend - place as i64, false)
+                                    (word.fit::<i64>() + addend - place.fit::<i64>(), false)
                                 }
-                                elf::R_X86_64_PC64 => (far()? as i64 + addend - place as i64, true),
+                                elf::R_X86_64_PC64 => {
+                                    (far()?.fit::<i64>() + addend - place.fit::<i64>(), true)
+                                }
                                 r_type => {
                                     return Err(CompileError::internal(format!(
                                         "an ELF relocation of type {r_type}"

@@ -1,6 +1,7 @@
 //! Signatures: functions (free, trait and impl methods) and tests.
 
 use crate::items::LangTrait;
+use moddil_cast::Fit;
 use moddil_project::Capability;
 use std::collections::HashMap;
 
@@ -78,7 +79,7 @@ impl Collector<'_> {
         let impls = impl_params(f, &mut params, &mut bounded);
         let mut generics = Generics {
             params,
-            parent: parent.params.len() as u32,
+            parent: parent.params.len().fit::<u32>(),
             preds: parent.preds.clone(),
         };
         let mut ds = Vec::new();
@@ -204,7 +205,7 @@ impl Collector<'_> {
                     ),
                 ));
             }
-            k.map(|k| k as u32)
+            k.map(|k| k.fit::<u32>())
         });
         effect_names(&effects.effects, &mut names, &mut ds);
         self.reporter.report(src, origin, ds);
@@ -1304,7 +1305,7 @@ fn ret_sources(
         .iter()
         .enumerate()
         .filter(|(_, p)| tree.is_view(&p.ty))
-        .map(|(i, _)| i as u32)
+        .map(|(i, _)| i.fit::<u32>())
         .collect();
     // A result of a type parameter may hold borrows too, for the arguments that do.
     // So may an `impl Trait` result, whose hidden type may hold borrows (`type.impl.ret.2`),
@@ -1370,7 +1371,7 @@ fn named_sources(
             .position(|p| p.name.as_deref() == Some(t.text()))
         {
             Some(i) if tree.is_view(&params[i].ty) || matches!(params[i].ty, Ty::Param(..)) => {
-                from.push(i as u32);
+                from.push(i.fit::<u32>());
             }
             Some(_) => diagnostics.push(Diagnostic::error(
                 Code::E0310,
@@ -1426,7 +1427,7 @@ fn kept_sources(
             ));
             continue;
         }
-        if from.contains(&(i as u32)) {
+        if from.contains(&i.fit::<u32>()) {
             diagnostics.push(Diagnostic::error(
                 Code::E0310,
                 clause.text_range(),

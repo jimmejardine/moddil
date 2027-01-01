@@ -9,6 +9,7 @@
 //! theirs out, and a need they do not list is an error.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -641,7 +642,7 @@ impl Checker<'_> {
                     .body
                     .exprs
                     .iter()
-                    .find(|(id, _)| index(*id) as u32 == a.expr)
+                    .find(|(id, _)| index(*id).fit::<u32>() == a.expr)
             {
                 self.stored_anons.insert(id);
             }

@@ -37,6 +37,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
 use moddil_sched::Held as _;
 use std::sync::{Mutex, RwLock};
 
@@ -138,16 +139,16 @@ static CODE: RwLock<Vec<Code>> = RwLock::new(Vec::new());
 pub fn pack(calls: &[[u32; 2]], last: &mut u32, to: &mut Vec<u8>) {
     let mut put = |mut n: u64| {
         while n >= 0x80 {
-            to.push(n as u8 | 0x80);
+            to.push(n.low::<u8>() | 0x80);
             n >>= 7;
         }
-        to.push(n as u8);
+        to.push(n.low::<u8>());
     };
     let mut before = 0;
     for &[ret, site] in calls {
         put(u64::from(ret - before));
         let d = i64::from(site) - i64::from(*last);
-        put(((d << 1) ^ (d >> 63)) as u64);
+        put(((d << 1) ^ (d >> 63)).cast_unsigned());
         (before, *last) = (ret, site);
     }
 }
@@ -174,7 +175,7 @@ impl Drop for Registration {
 unsafe fn read(table: *const u8) -> Read {
     // SAFETY: as the caller promises, each read is inside the table.
     unsafe {
-        let word = |at: usize| table.add(at).cast::<u64>().read_unaligned() as usize;
+        let word = |at: usize| table.add(at).cast::<u64>().read_unaligned().low::<usize>();
         let half = |at: usize| table.add(at).cast::<u32>().read_unaligned();
         let count = word(0);
         let mut at = 8;
@@ -218,10 +219,10 @@ unsafe fn read(table: *const u8) -> Read {
         for (start, counted) in counts {
             let mut ret = start;
             for _ in 0..counted {
-                ret += number() as usize;
+                ret += number().low::<usize>();
                 let d = number();
-                site += (d >> 1) as i64 ^ -((d & 1) as i64);
-                calls.push((ret, site as u32));
+                site += (d >> 1).cast_signed() ^ -(d & 1).cast_signed();
+                calls.push((ret, site.low::<u32>()));
             }
         }
         fns.sort_unstable();

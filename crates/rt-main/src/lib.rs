@@ -4,6 +4,8 @@
 #![cfg(not(test))]
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
+
 unsafe extern "C" {
     /// `main`, its result written to its first argument.
     fn moddil_entry(out: *mut u8, err: *mut u8) -> i8;
@@ -41,7 +43,9 @@ impl moddil_show::Memory for Native {
         let n = n.min(16) as usize;
         // SAFETY: the description says what the result's bytes are, so `addr` is a live value
         // of at least `n` bytes, which the process holds until the result is dropped.
-        unsafe { std::ptr::copy_nonoverlapping(addr as usize as *const u8, b.as_mut_ptr(), n) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(addr.low::<usize>() as *const u8, b.as_mut_ptr(), n);
+        }
         u128::from_le_bytes(b)
     }
 
@@ -50,7 +54,7 @@ impl moddil_show::Memory for Native {
             return Vec::new();
         }
         // SAFETY: as above, for `n` bytes of text or elements.
-        unsafe { std::slice::from_raw_parts(addr as usize as *const u8, n).to_vec() }
+        unsafe { std::slice::from_raw_parts(addr.low::<usize>() as *const u8, n).to_vec() }
     }
 }
 
@@ -60,11 +64,11 @@ fn shown(out: *const u8) -> Option<String> {
     // SAFETY: the object defines the table, its length first, then the root, then its bytes.
     let (len, root, table) = unsafe {
         let p = (&raw const moddil_result_types).cast::<u64>();
-        let len = *p as usize;
+        let len = (*p).low::<usize>();
         if len == 0 {
             return None;
         }
-        let root = *p.add(1) as u32;
+        let root = (*p.add(1)).low::<u32>();
         let table = std::slice::from_raw_parts(p.add(2).cast::<u8>(), len);
         (len, root, table)
     };
@@ -102,9 +106,12 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     // code, which the process keeps.
     unsafe {
         let list = (&raw const moddil_unwind_tables).cast::<u64>();
-        for k in 0..*list as usize {
+        for k in 0..(*list).low::<usize>() {
             let (table, base) = (*list.add(1 + 2 * k), *list.add(2 + 2 * k));
-            moddil_rt::unwind::register_table_from(table as usize as *const u8, base as u32);
+            moddil_rt::unwind::register_table_from(
+                table.low::<usize>() as *const u8,
+                base.low::<u32>(),
+            );
         }
     }
     moddil_rt::begin_run();
@@ -122,7 +129,7 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     moddil_rt::set_trap_text(trapped);
     // Room for `main`'s result, aligned for any field, and for an error (`main` cannot fail).
     // SAFETY: the object defines the result's size.
-    let size = unsafe { moddil_result_size } as usize;
+    let size = (unsafe { moddil_result_size }).low::<usize>();
     let mut out = vec![0u128; size.div_ceil(16).max(16)];
     let mut err = [0u128; 16];
     // SAFETY: the object's `moddil_entry` is `main`, given room for its result and an error.

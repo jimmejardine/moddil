@@ -4,6 +4,7 @@
 //! `moddil-grammar generate`); node kinds are listed here. Both live in one number space, so a
 //! green tree element is a kind plus its children or text.
 
+use moddil_cast::Fit;
 use std::fmt;
 
 /// The kind of a token or a node.
@@ -100,7 +101,7 @@ impl SyntaxKind {
     pub fn is_keyword(self) -> bool {
         // The keywords' kinds are numbered one after another, in `KEYWORDS`' order.
         let first = KEYWORDS[0].1.0;
-        (first..first + KEYWORDS.len() as u16).contains(&self.0)
+        (first..first + KEYWORDS.len().fit::<u16>()).contains(&self.0)
     }
 
     /// The fixed text of a punctuation or keyword token, if it has one.
@@ -205,10 +206,10 @@ mod tests {
     #[test]
     fn keywords_are_the_kinds_numbered_after_the_first_ones() {
         for (i, &(text, kind)) in KEYWORDS.iter().enumerate() {
-            assert_eq!(kind.0, KEYWORDS[0].1.0 + i as u16, "{text}");
+            assert_eq!(kind.0, KEYWORDS[0].1.0 + i.fit::<u16>(), "{text}");
             assert!(kind.is_keyword(), "{text}");
         }
-        let keywords = (0..TOKEN_COUNT + NODE_NAMES.len() as u16)
+        let keywords = (0..TOKEN_COUNT + NODE_NAMES.len().fit::<u16>())
             .filter(|&k| SyntaxKind(k).is_keyword())
             .count();
         assert_eq!(keywords, KEYWORDS.len());

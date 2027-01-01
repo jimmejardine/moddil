@@ -12,6 +12,7 @@
 //! thread that issues the rest of a write looks at the mark after it has, and cancels that step
 //! if it is set: so no step stays under way that nothing has asked to end.
 
+use moddil_cast::Fit;
 use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
@@ -130,9 +131,9 @@ impl Port {
         let ok = unsafe {
             *ov = overlapped(at, std::ptr::null_mut());
             match s.kind {
-                Kind::Read => ReadFile(h, s.ptr(0), s.len() as u32, std::ptr::null_mut(), ov),
+                Kind::Read => ReadFile(h, s.ptr(0), s.len().fit::<u32>(), std::ptr::null_mut(), ov),
                 _ => {
-                    let n = (s.len() - done).min(CHUNK) as u32;
+                    let n = (s.len() - done).min(CHUNK).fit::<u32>();
                     WriteFile(h, s.ptr(done), n, std::ptr::null_mut(), ov)
                 }
             }
@@ -183,7 +184,7 @@ impl Port {
         let aborted = if cancelling { CANCELLED } else { OTHER };
         let error = |e: u32| match e {
             ERROR_OPERATION_ABORTED => aborted,
-            e => code(&std::io::Error::from_raw_os_error(e as i32)),
+            e => code(&std::io::Error::from_raw_os_error(e.cast_signed())),
         };
         let result = if s.kind == Kind::Read {
             // The bytes it read are given, though it was asked to end: they have left the file.
@@ -191,10 +192,10 @@ impl Port {
                 *open.pos.lock().held() += n as u64;
             }
             match failed {
-                Some(ERROR_OPERATION_ABORTED) if n > 0 => n as i64,
+                Some(ERROR_OPERATION_ABORTED) if n > 0 => n.fit::<i64>(),
                 Some(ERROR_HANDLE_EOF) => 0,
                 Some(e) => error(e),
-                None => n as i64,
+                None => n.fit::<i64>(),
             }
         } else {
             let done = s.written.fetch_add(n, Ordering::AcqRel) + n;

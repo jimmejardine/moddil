@@ -27,6 +27,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, Linkage, Module};
+use moddil_cast::Fit;
 use moddil_layout::Data;
 use moddil_mir::CompileError;
 use moddil_rt::frames::{DEPTH, FRAME, LINK, SITES};
@@ -305,7 +306,7 @@ impl Frames {
             let outer = b.ins().load(ptr, flags, block, FRAME);
             let words = stack_slot(b, 2 * ptr.bytes(), ptr.bytes(), ptr);
             b.ins().store(flags, before, words, 0);
-            b.ins().store(flags, outer, words, ptr.bytes() as i32);
+            b.ins().store(flags, outer, words, ptr.bytes().fit::<i32>());
             b.ins().store(flags, words, block, LINK);
             (before, outer)
         });

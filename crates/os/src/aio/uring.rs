@@ -11,6 +11,7 @@
 //! walk's next directory) looks at the mark after it has, and cancels that step if it is set:
 //! so, whichever comes first, no step stays under way that nothing has asked to end.
 
+use moddil_cast::Fit;
 use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -125,13 +126,13 @@ pub(super) fn cancel(id: u64) {
 fn entry(s: &Shared, id: u64) -> squeue::Entry {
     let fd = types::Fd(s.file.open().file.as_raw_fd());
     let e = match s.kind {
-        Kind::Read => opcode::Read::new(fd, s.ptr(0), s.len() as u32)
+        Kind::Read => opcode::Read::new(fd, s.ptr(0), s.len().fit::<u32>())
             .offset(s.at.unwrap_or(AT_POSITION))
             .build(),
         Kind::Write => {
             let done = s.written.load(Ordering::Acquire);
             let n = (s.len() - done).min(CHUNK);
-            opcode::Write::new(fd, s.ptr(done), n as u32)
+            opcode::Write::new(fd, s.ptr(done), n.fit::<u32>())
                 .offset(s.at.map_or(AT_POSITION, |a| a + done as u64))
                 .build()
         }
@@ -236,7 +237,8 @@ impl Ring {
             match s.kind {
                 Kind::Read => i64::from(r),
                 Kind::Write => {
-                    let done = s.written.fetch_add(r as usize, Ordering::AcqRel) + r as usize;
+                    let now = r.fit::<usize>();
+                    let done = s.written.fetch_add(now, Ordering::AcqRel) + now;
                     if r == 0 {
                         OTHER
                     } else if done == s.len() {

@@ -8,6 +8,7 @@
 //!   worked is analysed only as it is now, not after each edit.
 //! - After a change, the problems of the changed file's mod are published.
 
+use moddil_cast::Fit;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
@@ -347,7 +348,7 @@ impl Server {
                     }
                     let ix = LineIndex::new(&text);
                     Some(vec![lsp_types::TextEdit {
-                        range: range(&ix, 0, text.len() as u32),
+                        range: range(&ix, 0, text.len().fit::<u32>()),
                         new_text: formatted,
                     }])
                 });

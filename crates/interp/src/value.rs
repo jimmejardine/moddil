@@ -1,5 +1,6 @@
 //! Values, and the pointers borrows hold.
 
+use moddil_cast::{Fit, Low};
 use moddil_sema::{AdtId, FnId, ItemTree, LangType, Shape, Ty};
 
 /// A value.
@@ -262,7 +263,7 @@ pub(crate) fn string_text(items: &ItemTree, v: &Value) -> Option<String> {
         return None;
     };
     let byte = |b: &Value| match b {
-        Value::Num(_, b) => *b as u8,
+        Value::Num(_, b) => (*b).low::<u8>(),
         _ => 0,
     };
     let bytes: Vec<u8> = match (*variant, repr.as_slice()) {
@@ -285,7 +286,7 @@ pub(crate) fn make_string(items: &ItemTree, text: &str) -> Value {
         Value::Adt {
             adt: prelude_adt(items, LangType::StringRepr),
             variant: 0,
-            fields: vec![Value::Array(xs), byte(bytes.len() as u8)],
+            fields: vec![Value::Array(xs), byte(bytes.len().fit::<u8>())],
         }
     } else {
         Value::Adt {

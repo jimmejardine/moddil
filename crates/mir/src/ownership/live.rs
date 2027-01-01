@@ -1,5 +1,6 @@
 //! Which locals are used later than a point of a body.
 
+use moddil_cast::Fit;
 use std::collections::HashSet;
 
 use moddil_sema::{ItemTree, Ty};
@@ -28,7 +29,7 @@ impl Live {
         // A local whose drop reads no borrow it holds does not use them where it is dropped.
         let quiet: HashSet<Local> = (body.locals.iter().enumerate())
             .filter(|(_, l)| !items.drop_reads(&l.ty, owned))
-            .map(|(i, _)| Local(i as u32))
+            .map(|(i, _)| Local(i.fit::<u32>()))
             .collect();
         let freed = lends.then(|| {
             let quiet = (quiet.iter().copied())
@@ -280,7 +281,7 @@ impl Locals {
         (self.0.iter().enumerate()).flat_map(|(i, &w)| {
             (0..64)
                 .filter(move |k| w >> k & 1 == 1)
-                .map(move |k| Local((i * 64 + k) as u32))
+                .map(move |k| Local((i * 64 + k).fit::<u32>()))
         })
     }
 }

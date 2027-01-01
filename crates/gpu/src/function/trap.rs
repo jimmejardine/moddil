@@ -2,6 +2,7 @@
 //! (`gpu.trap.2`), and the instance stops, each function returning to its caller, which returns
 //! in turn. The host reads the words back and traps there, on the CPU, naming the tile.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_sema::Ty;
@@ -49,7 +50,7 @@ impl FnLowering<'_, '_, '_> {
     /// several of the tile's threads trap), and this instance has trapped.
     pub(super) fn trap_here(&mut self, class: TrapClass, range: TextRange) {
         let g = self.l.bindings;
-        let site = self.l.sites.len() as u32;
+        let site = self.l.sites.len().fit::<u32>();
         let from = match class {
             TrapClass::Precondition => self.caller,
             _ => self.tracked,

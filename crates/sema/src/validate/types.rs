@@ -5,6 +5,7 @@ use crate::items::LangTrait;
 use crate::items::{COPY_CAP, Counts, ItemTree, Src};
 use crate::traits::{Answer, Solver};
 use crate::{AdtId, Code, Diagnostic, FileId, ParamId, Ty};
+use moddil_cast::Fit;
 
 /// Reports every struct or enum that contains itself without indirection (E0211), and makes
 /// the fields of each an error so that later passes need not care.
@@ -24,7 +25,7 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
                 if !seen.insert(t.clone()) {
                     return false;
                 }
-                let n = tree.adts[*i].variants.len() as u32;
+                let n = tree.adts[*i].variants.len().fit::<u32>();
                 (0..n).any(|v| {
                     tree.field_types(t, v)
                         .iter()
@@ -303,7 +304,7 @@ pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             (imp.src, imp.range)
         };
         let mut solver = Solver::new(tree, &imp.generics.preds);
-        let bad: Vec<String> = (0..def.variants.len() as u32)
+        let bad: Vec<String> = (0..def.variants.len().fit::<u32>())
             .flat_map(|v| {
                 let types = tree.field_types(&imp.self_ty, v);
                 tree.variant(a, v)
@@ -406,7 +407,7 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
             continue;
         }
         let mut solver = Solver::new(tree, &imp.generics.preds);
-        let bad = (0..def.variants.len() as u32)
+        let bad = (0..def.variants.len().fit::<u32>())
             .flat_map(|v| tree.field_types(&imp.self_ty, v))
             .find(|t| !matches!(t, Ty::Param(..)) && solver.implements(t, tr) == Answer::No);
         if let Some(t) = bad {

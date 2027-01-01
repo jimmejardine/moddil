@@ -1,6 +1,7 @@
 //! Expressions: the type of each kind, checked against what is expected where it is known.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use moddil_syntax::TextRange;
 
 use crate::hir::{Arm, ExprId, ExprKind};
@@ -135,7 +136,7 @@ impl Checker<'_> {
                 }
                 // An array of borrows is a view (`view.infect.1`), as a tuple of them is.
                 let elem = self.norm(&elem);
-                Ty::array(elem, Ty::Len(elements.len() as i64))
+                Ty::array(elem, Ty::Len(elements.len().fit::<i64>()))
             }
             ExprKind::Repeat(value, n) => {
                 let (value, n) = (*value, n.clone());
@@ -884,7 +885,7 @@ impl Checker<'_> {
                     e,
                     Callee::Trait {
                         func: f,
-                        args: vec![target.clone(), elem.clone(), Ty::Len(xs.len() as i64)],
+                        args: vec![target.clone(), elem.clone(), Ty::Len(xs.len().fit::<i64>())],
                     },
                 );
             }
@@ -1334,7 +1335,7 @@ impl Checker<'_> {
                 .parse::<usize>()
                 .ok()
                 .filter(|&i| i < ts.len())
-                .map(|i| (i as u32, ts[i].clone())),
+                .map(|i| (i.fit::<u32>(), ts[i].clone())),
             Ty::Adt(a, ..) if !self.items.adts[*a].is_enum => {
                 let def = self.items.variant(*a, 0);
                 def.field(name)

@@ -60,6 +60,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
 | [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
 | [`env/`](env/README.md) | `moddil-env` | The environment variables moddil reads (`MODDIL_CACHE`, …): each named, described and read in one place, and the page of the reference that lists them |
+| [`cast/`](cast/README.md) | `moddil-cast` | Conversions between number types that say what becomes of a value that does not fit: no crate writes an `as` that can drop bits or a sign |
 | [`test-support/`](test-support/README.md) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, programs run to their end or talked to while they run, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
 
 Each crate's README opens with the same five sections: what the crate is for, what it does not
@@ -75,37 +76,38 @@ Each crate, and the crates of the workspace it depends on, those that depend on 
 
 <!-- crate-graph:start -->
 ```text
+moddil-cast          (no crate of the workspace)
 moddil-env           (no crate of the workspace)
 moddil-grammar       (no crate of the workspace)
-moddil-num           (no crate of the workspace)
-moddil-sched         (no crate of the workspace)
 moddil-sources       (no crate of the workspace)
-moddil-syntax        (no crate of the workspace)
 moddil-test-support  (no crate of the workspace)
+moddil-num           cast
+moddil-sched         cast
+moddil-syntax        cast
 moddil-fmt           syntax
-moddil-os            env, sched
-moddil-project       env, syntax
-moddil-show          num
-moddil-rt            num, os, sched
-moddil-sema          env, project, sources, syntax
-moddil-layout        sema, syntax
+moddil-os            cast, env, sched
+moddil-project       cast, env, syntax
+moddil-show          cast, num
+moddil-rt            cast, num, os, sched
+moddil-sema          cast, env, project, sources, syntax
+moddil-layout        cast, sema, syntax
 moddil-py            sema
-moddil-rt-main       rt, show
-moddil-rt-wasm       rt
-moddil-ffi           layout
-moddil-mir           env, layout, num, sema, syntax
-moddil-gpu           layout, mir, sema, syntax
-moddil-interp        ffi, layout, mir, os, sched, sema, syntax
+moddil-rt-main       cast, rt, show
+moddil-rt-wasm       cast, rt
+moddil-ffi           cast, layout
+moddil-mir           cast, env, layout, num, sema, syntax
+moddil-gpu           cast, layout, mir, sema, syntax
+moddil-interp        cast, ffi, layout, mir, os, sched, sema, syntax
 moddil-check         env, ffi, gpu, interp, layout, mir, project, sema, syntax
-moddil-lower         gpu, layout, mir, num, rt, sema, syntax
-moddil-backend       env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
-moddil-lsp           check, fmt, project, sema, sources, syntax
+moddil-lower         cast, gpu, layout, mir, num, rt, sema, syntax
+moddil-backend       cast, env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
+moddil-lsp           cast, check, fmt, project, sema, sources, syntax
 moddil-bench         backend, check, project, sema, syntax
-moddil-llvm          backend, check, env, layout, lower, mir, rt, sema, syntax
-moddil-native        backend, check, env, ffi, layout, lower, mir, rt, sema, syntax
-moddil-wasm          backend, check, env, layout, mir, native, os, rt, sema, syntax
-moddil               backend, check, env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
-moddil-conformance   backend, check, ffi, interp, llvm, mir, native, project, sema, syntax, wasm
+moddil-llvm          backend, cast, check, env, layout, lower, mir, rt, sema, syntax
+moddil-native        backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
+moddil-wasm          backend, cast, check, env, layout, mir, native, os, rt, sema, syntax
+moddil               backend, cast, check, env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
+moddil-conformance   backend, cast, check, ffi, interp, llvm, mir, native, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->
 

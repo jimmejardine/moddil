@@ -63,7 +63,7 @@ fn dir() -> Option<PathBuf> {
 
 fn now() -> i64 {
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    since.map_or(0, |d| d.as_secs() as i64)
+    since.map_or(0, |d| d.as_secs().cast_signed())
 }
 
 /// This compiler's database: the entries of the mods it checked (`mods`: a mod's key, what
@@ -124,7 +124,7 @@ impl Store {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
             });
         let (found, used) = row.ok()?;
-        Some((found, now() - used > PRUNED_EVERY.as_secs() as i64))
+        Some((found, now() - used > PRUNED_EVERY.as_secs().cast_signed()))
     }
 
     /// Marks the entries under `keys` as read now.
@@ -215,7 +215,7 @@ impl Store {
                 Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
             });
         let (parts, used) = row.ok()?;
-        if now() - used > PRUNED_EVERY.as_secs() as i64 {
+        if now() - used > PRUNED_EVERY.as_secs().cast_signed() {
             let _ = self
                 .0
                 .execute("UPDATE units SET used = ?1 WHERE key = ?2", (now(), key));
@@ -726,19 +726,19 @@ fn prune(dir: &std::path::Path, store: &Store) {
     );
     let _ = store.0.execute(
         "DELETE FROM mods WHERE used < ?1",
-        [now() - KEPT_FOR.as_secs() as i64],
+        [now() - KEPT_FOR.as_secs().cast_signed()],
     );
     let _ = store.0.execute(
         "DELETE FROM programs WHERE used < ?1",
-        [now() - KEPT_FOR.as_secs() as i64],
+        [now() - KEPT_FOR.as_secs().cast_signed()],
     );
     let _ = store.0.execute(
         "DELETE FROM made WHERE used < ?1",
-        [now() - KEPT_FOR.as_secs() as i64],
+        [now() - KEPT_FOR.as_secs().cast_signed()],
     );
     let _ = store.0.execute(
         "DELETE FROM units WHERE used < ?1",
-        [now() - KEPT_FOR.as_secs() as i64],
+        [now() - KEPT_FOR.as_secs().cast_signed()],
     );
     // This compiler ran now, whatever its database's file says.
     let own = Store::path(dir);
@@ -797,7 +797,7 @@ pub fn held() -> Held {
         let of = |table: &str, bytes: &str| {
             let sql = format!("SELECT COUNT(*), COALESCE(SUM(LENGTH({bytes})), 0) FROM {table}");
             db.query_row(&sql, [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
-                .map_or((0, 0), |(n, b)| (n as u64, b as u64))
+                .map_or((0, 0), |(n, b)| (n.cast_unsigned(), b.cast_unsigned()))
         };
         for (sum, table, bytes) in [
             (&mut held.mods, "mods", "found"),
@@ -825,7 +825,7 @@ pub fn held() -> Held {
             });
             for (name, n, b) in rows.into_iter().flatten().flatten() {
                 let of = held.by_mod.entry(name).or_default();
-                *of = (of.0 + n as u64 * states, of.1 + b as u64);
+                *of = (of.0 + n.cast_unsigned() * states, of.1 + b.cast_unsigned());
             }
         }
         held.compilers += 1;

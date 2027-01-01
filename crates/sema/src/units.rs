@@ -9,6 +9,7 @@
 #![allow(clippy::should_implement_trait)]
 
 use crate::{DimensionId, ParamId, UnitId};
+use moddil_cast::Fit;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -165,10 +166,10 @@ impl Ratio {
                 .checked_mul(10)?
                 .checked_add(i128::from(c.to_digit(10)?))?;
         }
-        let shift = exp - frac.len() as i32;
+        let shift = exp - frac.len().fit::<i32>();
         let ten = |k: u32| 10i128.checked_pow(k);
         if shift >= 0 {
-            Ratio::new(n.checked_mul(ten(shift as u32)?)?, 1)
+            Ratio::new(n.checked_mul(ten(shift.cast_unsigned())?)?, 1)
         } else {
             Ratio::new(n, ten(shift.unsigned_abs())?)
         }
@@ -184,7 +185,7 @@ fn exact_root(n: i128, k: u32) -> Option<i128> {
             None
         };
     }
-    let guess = (n as f64).powf(1.0 / f64::from(k)).round() as i128;
+    let guess = moddil_cast::whole::<i128>((n as f64).powf(1.0 / f64::from(k)).round());
     (guess.saturating_sub(1)..=guess + 1).find(|r| r.checked_pow(k) == Some(n))
 }
 

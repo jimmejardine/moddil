@@ -268,6 +268,7 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use cranelift_jit::{BranchProtection, JITMemoryKind, JITMemoryProvider};
+    use moddil_cast::Fit;
 
     use super::{Arena, PART};
 
@@ -287,7 +288,7 @@ mod tests {
             for kind in KINDS {
                 let align = 1u64 << (k * 3);
                 let p = arena.allocate(size, align, kind()).expect("room");
-                assert_eq!(p.addr() % align as usize, 0);
+                assert_eq!(p.addr() % align.fit::<usize>(), 0);
                 // SAFETY: the arena gave `size` writable bytes at `p`.
                 unsafe {
                     assert_eq!(p.read(), 0);

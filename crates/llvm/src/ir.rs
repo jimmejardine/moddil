@@ -4,6 +4,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use std::ffi::{CString, c_uint};
 
@@ -99,7 +100,12 @@ impl Ir {
     pub(crate) fn tuple(&self, fields: &[Type]) -> Type {
         // SAFETY: types of this context.
         unsafe {
-            (self.api.LLVMStructTypeInContext)(self.cx, fields.as_ptr(), fields.len() as c_uint, 0)
+            (self.api.LLVMStructTypeInContext)(
+                self.cx,
+                fields.as_ptr(),
+                fields.len().fit::<c_uint>(),
+                0,
+            )
         }
     }
 
@@ -107,20 +113,29 @@ impl Ir {
     pub(crate) fn packed(&self, fields: &[Type]) -> Type {
         // SAFETY: types of this context.
         unsafe {
-            (self.api.LLVMStructTypeInContext)(self.cx, fields.as_ptr(), fields.len() as c_uint, 1)
+            (self.api.LLVMStructTypeInContext)(
+                self.cx,
+                fields.as_ptr(),
+                fields.len().fit::<c_uint>(),
+                1,
+            )
         }
     }
 
     /// The type of a function of `params` giving a `ret`.
     pub(crate) fn fn_type(&self, ret: Type, params: &[Type]) -> Type {
         // SAFETY: types of this context.
-        unsafe { (self.api.LLVMFunctionType)(ret, params.as_ptr(), params.len() as c_uint, 0) }
+        unsafe {
+            (self.api.LLVMFunctionType)(ret, params.as_ptr(), params.len().fit::<c_uint>(), 0)
+        }
     }
 
     /// As [`Ir::fn_type`], of a function that takes more arguments, as C's `...`.
     pub(crate) fn variadic(&self, ret: Type, params: &[Type]) -> Type {
         // SAFETY: types of this context.
-        unsafe { (self.api.LLVMFunctionType)(ret, params.as_ptr(), params.len() as c_uint, 1) }
+        unsafe {
+            (self.api.LLVMFunctionType)(ret, params.as_ptr(), params.len().fit::<c_uint>(), 1)
+        }
     }
 
     pub(crate) fn type_of(&self, v: Value) -> Type {
@@ -150,16 +165,16 @@ impl Ir {
     /// The integer of type `t` whose bits are `bits`.
     pub(crate) fn const_bits(&self, t: Type, bits: u128) -> Value {
         if t == self.f32 {
-            let i = self.const_int(self.i32, u64::from(bits as u32));
+            let i = self.const_int(self.i32, u64::from(bits.low::<u32>()));
             // SAFETY: a constant and a type of the same size.
             return unsafe { (self.api.LLVMConstBitCast)(i, t) };
         }
         if t == self.f64 {
-            let i = self.const_int(self.i64, bits as u64);
+            let i = self.const_int(self.i64, bits.low::<u64>());
             // SAFETY: as above.
             return unsafe { (self.api.LLVMConstBitCast)(i, t) };
         }
-        let words = [bits as u64, (bits >> 64) as u64];
+        let words = [bits.low::<u64>(), (bits >> 64) as u64];
         // SAFETY: an integer type, and two words for its bits.
         unsafe { (self.api.LLVMConstIntOfArbitraryPrecision)(t, 2, words.as_ptr()) }
     }
@@ -173,7 +188,7 @@ impl Ir {
     }
 
     pub(crate) fn i64(&self, v: i64) -> Value {
-        self.const_int(self.i64, v as u64)
+        self.const_int(self.i64, v.cast_unsigned())
     }
 
     pub(crate) fn bool(&self, v: bool) -> Value {
@@ -215,7 +230,12 @@ impl Ir {
     pub(crate) fn const_packed(&self, parts: &[Value]) -> Value {
         // SAFETY: constants of this context.
         unsafe {
-            (self.api.LLVMConstStructInContext)(self.cx, parts.as_ptr(), parts.len() as c_uint, 1)
+            (self.api.LLVMConstStructInContext)(
+                self.cx,
+                parts.as_ptr(),
+                parts.len().fit::<c_uint>(),
+                1,
+            )
         }
     }
 
@@ -303,7 +323,7 @@ impl Ir {
 
     pub(crate) fn param(&self, f: Value, k: usize) -> Value {
         // SAFETY: a function with that many parameters.
-        unsafe { (self.api.LLVMGetParam)(f, k as c_uint) }
+        unsafe { (self.api.LLVMGetParam)(f, k.fit::<c_uint>()) }
     }
 
     /// The attribute `name` (with `value`, for one that takes an integer).
@@ -333,9 +353,9 @@ impl Ir {
             (self.api.LLVMCreateStringAttribute)(
                 self.cx,
                 key.as_ptr().cast(),
-                key.len() as c_uint,
+                key.len().fit::<c_uint>(),
                 value.as_ptr().cast(),
-                value.len() as c_uint,
+                value.len().fit::<c_uint>(),
             )
         }
     }
@@ -504,7 +524,7 @@ impl Ir {
         if off == 0 {
             return at;
         }
-        self.index(at, self.i64(off as i64))
+        self.index(at, self.i64(off.cast_signed()))
     }
 
     /// The address `off` bytes (an `i64`) after `at`, inside the value `at` is in.
@@ -555,7 +575,7 @@ impl Ir {
                 phi,
                 values.as_ptr(),
                 blocks.as_ptr(),
-                incoming.len() as c_uint,
+                incoming.len().fit::<c_uint>(),
             );
             phi
         }
@@ -570,7 +590,9 @@ impl Ir {
     /// Calls `f`, of type `ty`, with `args`: the call, which is its result.
     pub(crate) fn call(&self, ty: Type, f: Value, args: &[Value]) -> Value {
         // SAFETY: a function of that type, and arguments of its parameters' types.
-        unsafe { (self.api.LLVMBuildCall2)(self.b, ty, f, args.as_ptr(), args.len() as c_uint, E) }
+        unsafe {
+            (self.api.LLVMBuildCall2)(self.b, ty, f, args.as_ptr(), args.len().fit::<c_uint>(), E)
+        }
     }
 
     /// As [`Ir::call`], going on at `then` when it returns and at `pad` when it unwinds.
@@ -589,7 +611,7 @@ impl Ir {
                 ty,
                 f,
                 args.as_ptr(),
-                args.len() as c_uint,
+                args.len().fit::<c_uint>(),
                 then,
                 pad,
                 E,

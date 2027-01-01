@@ -17,6 +17,7 @@
 //! place would no longer be the same when it is written back (an element whose index has
 //! changed, a variable assigned again).
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, Operand, Place, Projection, Rvalue, Statement, Terminator};
 use moddil_sema::Ty;
@@ -138,7 +139,7 @@ impl FnLowering<'_, '_, '_> {
                     if !self.carries(&self.operand_ty(part)) {
                         continue;
                     }
-                    let k = k as u32;
+                    let k = k.fit::<u32>();
                     let held = match kind {
                         AggregateKind::Array => {
                             return Err(CompileError::unsupported(

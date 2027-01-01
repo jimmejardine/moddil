@@ -118,7 +118,7 @@ pub trait Ir: Sized {
 
     /// An `int`.
     fn int(&mut self, v: i64) -> Self::V {
-        self.bits(Scalar::I64, u128::from(v as u64))
+        self.bits(Scalar::I64, u128::from(v.cast_unsigned()))
     }
 
     /// An `i32`.
@@ -181,13 +181,13 @@ pub trait Ir: Sized {
 
     /// `l + r`, wrapping.
     fn add_int(&mut self, l: Self::V, r: i64) -> Self::V {
-        let r = self.like(l, r as u128);
+        let r = self.like(l, i128::from(r).cast_unsigned());
         self.add(l, r)
     }
 
     /// `l * r`, wrapping.
     fn mul_int(&mut self, l: Self::V, r: i64) -> Self::V {
-        let r = self.like(l, r as u128);
+        let r = self.like(l, i128::from(r).cast_unsigned());
         self.mul(l, r)
     }
 
@@ -239,7 +239,7 @@ pub trait Ir: Sized {
 
     /// `l by r`, of integers.
     fn cmp_int(&mut self, by: Cmp, l: Self::V, r: i64) -> Self::Cond {
-        let r = self.like(l, r as u128);
+        let r = self.like(l, i128::from(r).cast_unsigned());
         self.cmp(by, l, r)
     }
 

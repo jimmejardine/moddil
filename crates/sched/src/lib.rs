@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use moddil_cast::{Fit, Low};
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
@@ -197,21 +198,21 @@ impl TaskInfo {
     /// that scope's owner (-1 for none), its executor, what it does as a code and an operand,
     /// and how long it has waited.
     pub fn words(&self) -> [i64; Self::WORDS] {
-        let id = |x: Option<usize>| x.map_or(-1, |x| x as i64);
+        let id = |x: Option<usize>| x.map_or(-1, |x| x.fit::<i64>());
         let (code, operand) = match self.doing {
             Doing::Runs => (0, 0),
             Doing::Ready => (1, 0),
-            Doing::Joins(t) => (2, t as i64),
-            Doing::EndsScope(s) => (3, s as i64),
-            Doing::Sends(c) => (4, c as i64),
-            Doing::Hands(c) => (5, c as i64),
-            Doing::Receives(c) => (6, c as i64),
+            Doing::Joins(t) => (2, t.fit::<i64>()),
+            Doing::EndsScope(s) => (3, s.fit::<i64>()),
+            Doing::Sends(c) => (4, c.fit::<i64>()),
+            Doing::Hands(c) => (5, c.fit::<i64>()),
+            Doing::Receives(c) => (6, c.fit::<i64>()),
             Doing::AwaitsStop => (7, 0),
-            Doing::Selects(n) => (8, n as i64),
+            Doing::Selects(n) => (8, n.fit::<i64>()),
             Doing::Parked(h) => (9, id(h)),
         };
         [
-            self.task as i64,
+            self.task.fit::<i64>(),
             id(self.scope),
             id(self.owner),
             self.executor,
@@ -567,7 +568,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Keeps executor `e`, giving its number; the default one is 0.
     pub fn new_executor(&mut self, e: Executor) -> i64 {
         self.executors.push(e);
-        self.executors.len() as i64
+        self.executors.len().fit::<i64>()
     }
 
     /// Records a task, just started in `scope`, and gives its number. Unless it is the scope's
@@ -957,7 +958,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     fn urgency(&self, t: usize, depth: u32) -> i64 {
         let own = match self.tasks[t].executor {
             0 => 1,
-            e => self.executors[e as usize - 1].priority,
+            e => self.executors[e.low::<usize>() - 1].priority,
         };
         // With the default executor alone, every task is as urgent as every other.
         if depth == 0 || !self.waiting.any_held() || self.executors.is_empty() {
@@ -1201,7 +1202,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 if until.is_none() && !launched && !os.waiting() {
                     break;
                 }
-                let wait = until.map(|at| Duration::from_nanos((at - now).max(0) as u64));
+                let wait = until.map(|at| Duration::from_nanos((at - now).max(0).cast_unsigned()));
                 let events = os.poll(wait);
                 self.deliver_os(events);
             }
@@ -1240,7 +1241,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         let now = self.clock();
         self.timers
             .earliest()
-            .map(|at| Duration::from_nanos((at - now).max(0) as u64))
+            .map(|at| Duration::from_nanos((at - now).max(0).cast_unsigned()))
     }
 
     /// Whether, with no task ready, the reactor may still make one so: the OS has something
@@ -1270,7 +1271,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         let k = if self.seed == 0 || first.len() < 2 {
             0
         } else {
-            (split_mix(&mut self.seed) % first.len() as u64) as usize
+            (split_mix(&mut self.seed) % first.len() as u64).fit::<usize>()
         };
         self.ready.remove(first[k])
     }

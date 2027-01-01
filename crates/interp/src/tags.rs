@@ -11,6 +11,7 @@
 //! for every literal of a tag: it is checked once, and each further literal only runs. (A tag
 //! taking parts, `&[&str]`, has them written into the probe, which is then checked again.)
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -128,7 +129,7 @@ impl TagEvaluator {
             if *file.text(&probe.db) != text {
                 file.set_text(&mut probe.db).to(text);
             }
-            at = (FileId::new(i), request.files[i].1.len() as u32);
+            at = (FileId::new(i), request.files[i].1.len().fit::<u32>());
         } else if *probe.file.text(&probe.db) != source {
             probe.file.set_text(&mut probe.db).to(source);
         }
@@ -211,7 +212,7 @@ pub(crate) fn build_for(
             mod_: *mod_,
             module: module.clone(),
             exe: false,
-            compiler_from: Some(text.len() as u32),
+            compiler_from: Some(text.len().fit::<u32>()),
         })
         .collect();
     let file = SourceFile::new(&db, format!("<{PROBE_MODULE}>"), String::new());

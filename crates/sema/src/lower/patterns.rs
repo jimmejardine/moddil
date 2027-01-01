@@ -1,5 +1,6 @@
 //! Patterns, and the names they bind.
 
+use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -600,7 +601,7 @@ impl Lowerer<'_> {
             None => pats
                 .into_iter()
                 .enumerate()
-                .map(|(i, p)| (i as u32, p))
+                .map(|(i, p)| (i.fit::<u32>(), p))
                 .collect(),
             Some(at) => {
                 let after = pats.len() - at;
@@ -608,7 +609,7 @@ impl Lowerer<'_> {
                     .enumerate()
                     .map(|(i, p)| {
                         let index = if i < at { i } else { n - after + (i - at) };
-                        (index as u32, p)
+                        (index.fit::<u32>(), p)
                     })
                     .collect()
             }
@@ -685,7 +686,7 @@ impl Lowerer<'_> {
             return PatKind::Missing;
         };
         let def = self.items.variant(adt, variant);
-        let missing: Vec<String> = (0..def.fields.len() as u32)
+        let missing: Vec<String> = (0..def.fields.len().fit::<u32>())
             .filter(|i| !given.iter().any(|(g, _)| g == i))
             .map(|i| format!("`{}`", def.fields[i as usize].name))
             .collect();

@@ -14,11 +14,12 @@ pub fn id(mod_name: &str, level: i64, template: &str) -> i64 {
         }
     };
     eat(mod_name.as_bytes());
-    eat(&[0, level as u8, 0]);
+    eat(&[0, level.low::<u8>(), 0]);
     eat(template.as_bytes());
-    (h >> 1) as i64
+    (h >> 1).cast_signed()
 }
 
+use moddil_cast::{Fit, Low};
 use moddil_sema::hir::{ExprKind, FmtPiece};
 use moddil_sema::{Container, Db, Item, ItemTree, LangType, Program, Ty};
 use moddil_sema::{FnId, Home};
@@ -39,7 +40,10 @@ pub fn level(items: &ItemTree, func: FnId) -> Option<i64> {
     if imp.trait_ref.is_some() || !matches!(&imp.self_ty, Ty::Adt(a, ..) if *a == log) {
         return None;
     }
-    LEVELS.iter().position(|n| *n == sig.name).map(|l| l as i64)
+    LEVELS
+        .iter()
+        .position(|n| *n == sig.name)
+        .map(|l| l.fit::<i64>())
 }
 
 /// A `fmt"…"` literal as an event keeps it: its text, a brace doubled, with `{}` where each

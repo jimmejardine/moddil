@@ -1,5 +1,6 @@
 //! `moddil run`: a program's `main` natively, on the MIR interpreter or as WebAssembly.
 
+use moddil_cast::Fit;
 use moddil_sema::{FnId, ItemTree};
 use std::process::ExitCode;
 
@@ -119,7 +120,7 @@ fn exit_code(items: &ItemTree, value: &Value) -> Option<u8> {
     let named = moddil_sema::EXIT_CODES.get(*variant as usize);
     Some(match (named, fields.first()) {
         (Some(&c), _) => c,
-        (None, Some(Value::Int(n))) => (*n).clamp(0, 255) as u8,
+        (None, Some(Value::Int(n))) => (*n).clamp(0, 255).fit::<u8>(),
         _ => 1,
     })
 }

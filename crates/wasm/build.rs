@@ -11,7 +11,13 @@ fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let root = manifest.join("../..");
     // The runtime and what it is built from: its scheduler and its numbers too.
-    for dir in ["crates/rt", "crates/rt-wasm", "crates/sched", "crates/num"] {
+    for dir in [
+        "crates/rt",
+        "crates/rt-wasm",
+        "crates/sched",
+        "crates/num",
+        "crates/cast",
+    ] {
         println!(
             "cargo::rerun-if-changed={}",
             root.join(dir).join("src").display()

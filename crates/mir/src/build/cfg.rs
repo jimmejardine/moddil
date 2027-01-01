@@ -4,6 +4,7 @@
 //! Nothing else touches the blocks: lowering appends statements and ends blocks through this
 //! API, and [`Cfg::finish`] drops the blocks control never reaches.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_sema::Ty;
@@ -63,7 +64,7 @@ impl Cfg {
             terminator_node: 0,
             cleanup: self.cleanup,
         });
-        BlockId(self.body.blocks.len() as u32 - 1)
+        BlockId(self.body.blocks.len().fit::<u32>() - 1)
     }
 
     /// The block being filled.
@@ -179,7 +180,7 @@ impl Cfg {
             scope,
             alloc: self.alloc_in.last().copied(),
         });
-        Local(self.body.locals.len() as u32 - 1)
+        Local(self.body.locals.len().fit::<u32>() - 1)
     }
 
     /// Opens the lexical scope covering `span`: the one made for it before, if its code is
@@ -200,7 +201,7 @@ impl Cfg {
             parent: Some(parent),
             span,
         });
-        let made = ScopeId(self.body.scopes.len() as u32 - 1);
+        let made = ScopeId(self.body.scopes.len().fit::<u32>() - 1);
         self.scope_of.insert(span, made);
         self.lexical.push(made);
     }
@@ -313,7 +314,7 @@ impl Cfg {
     pub(super) fn target_const(&mut self, p: &moddil_syntax::target::Pred) -> Const {
         let targets = &mut self.body.targets;
         targets.push(p.clone());
-        Const::Target((targets.len() - 1) as u32)
+        Const::Target((targets.len() - 1).fit::<u32>())
     }
 
     /// The constant for the string literal `s`.
@@ -323,7 +324,7 @@ impl Cfg {
             strs.push(s.to_string());
             strs.len() - 1
         });
-        Const::Str(i as u32)
+        Const::Str(i.fit::<u32>())
     }
 
     /// The type of `place` in the body so far.

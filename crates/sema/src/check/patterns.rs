@@ -1,5 +1,6 @@
 //! Patterns: checked against the type of the value they match, and the names they bind.
 
+use moddil_cast::Low;
 use moddil_syntax::TextRange;
 use moddil_syntax::ast::IntValue;
 
@@ -343,7 +344,7 @@ impl Checker<'_> {
             Ty::Array(t, n) => (
                 (**t).clone(),
                 match **n {
-                    Ty::Len(n) => Some(n as usize),
+                    Ty::Len(n) => Some(n.low::<usize>()),
                     _ => None,
                 },
             ),

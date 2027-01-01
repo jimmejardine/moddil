@@ -2,6 +2,7 @@
 //! `main` has. Under a test there is none, and each answers as if nothing were there, the same
 //! each run.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::OsOp;
 use moddil_os::files::{CANCELLED, Files, NO_FS, OTHER};
 use moddil_sema::{LangType, Num};
@@ -21,7 +22,7 @@ fn bytes(v: &Value) -> Vec<u8> {
         return Vec::new();
     };
     let byte = |x: &Value| match x {
-        Value::Num(_, b) => *b as u8,
+        Value::Num(_, b) => (*b).low::<u8>(),
         _ => 0,
     };
     xs.iter().map(byte).collect()
@@ -77,15 +78,15 @@ impl Machine<'_> {
         let given = |i: usize| values.get(i).map_or(0, Value::as_int);
         match op {
             // What the program was started with.
-            OsOp::ArgCount => Value::Int(self.of_os(0, |os| os.args().len() as i64)),
-            OsOp::ArgLen => Value::Int(self.arg(&values[0]).len() as i64),
+            OsOp::ArgCount => Value::Int(self.of_os(0, |os| os.args().len().fit::<i64>())),
+            OsOp::ArgLen => Value::Int(self.arg(&values[0]).len().fit::<i64>()),
             OsOp::ArgCopy => {
                 let arg = self.arg(&values[0]);
                 self.copy_out(&values[1], arg.as_bytes())
             }
             OsOp::EnvLen => {
                 let found = self.env(&values[0]);
-                Value::Int(found.map_or(-1, |v| v.len() as i64))
+                Value::Int(found.map_or(-1, |v| v.len().fit::<i64>()))
             }
             OsOp::EnvCopy => {
                 let found = self.env(&values[0]).unwrap_or_default();
@@ -95,7 +96,7 @@ impl Machine<'_> {
                 let tree = self.sched.task_words();
                 let n = tree.len();
                 self.tree = Some(tree);
-                Value::Int(n as i64)
+                Value::Int(n.fit::<i64>())
             }
             OsOp::TaskTreeCopy => {
                 let tree = self.tree.take().unwrap_or_default();
@@ -145,7 +146,7 @@ impl Machine<'_> {
             OsOp::TakeLine => self.taken(values, |os, conn, buf| os.take_line(conn, buf)),
             OsOp::Unsent => {
                 let conn = id(&values[0]);
-                Value::Int(self.of_os(0, |os| os.unsent(conn) as i64))
+                Value::Int(self.of_os(0, |os| os.unsent(conn).fit::<i64>()))
             }
             OsOp::Send => {
                 let (conn, data) = (id(&values[0]), self.bytes_at(&values[1]));
@@ -220,7 +221,7 @@ impl Machine<'_> {
 
     /// The handle `open` opens, or -1.
     fn opened(&mut self, open: impl FnOnce(&mut RunOs) -> Option<usize>) -> Value {
-        Value::Int(self.of_os(None, open).map_or(-1, |h| h as i64))
+        Value::Int(self.of_os(None, open).map_or(-1, |h| h.fit::<i64>()))
     }
 
     /// The `Receiver` of the channel the OS feeds from `kind`, of handle `which`.
@@ -289,7 +290,7 @@ impl Machine<'_> {
         let (conn, mut buf) = (id(&values[0]), bytes(&self.stack.load(p)));
         let n = self.of_os(0, |os| take(os, conn, &mut buf));
         self.store_bytes(p, &buf);
-        Value::Int(n as i64)
+        Value::Int(n.fit::<i64>())
     }
 
     /// What `ask` says of the run's files: an error code if it has no file system.

@@ -743,6 +743,7 @@ mod workers {
 
 #[cfg(target_arch = "wasm32")]
 mod jspi {
+    use moddil_cast::{Fit, Low};
     use std::collections::HashMap;
     use std::num::NonZeroU32;
     use std::sync::{Arc, MutexGuard};
@@ -808,7 +809,7 @@ mod jspi {
         s.baton.locals.insert(me, crate::run::save_locals());
         drop(s);
         // SAFETY: the host's function takes a task's number.
-        let r = unsafe { moddil_host_switch(next as u32) };
+        let r = unsafe { moddil_host_switch(next.fit::<u32>()) };
         enter_task(&ctx(), me);
         let mut s = c.lock();
         crate::run::restore_locals(s.baton.locals.remove(&me).unwrap_or_default());
@@ -837,7 +838,7 @@ mod jspi {
             if s.aborted {
                 moddil_host_abort();
             } else {
-                moddil_host_resume(s.turns.first().unwrap_or(0) as u32);
+                moddil_host_resume(s.turns.first().unwrap_or(0).fit::<u32>());
             }
         }
     }
@@ -872,13 +873,15 @@ mod jspi {
     /// Runs a task's code.
     pub(crate) fn call_code(spec: &Start, out: *mut u8, err: *mut u8) -> i8 {
         // SAFETY: the shim calls the program's code in the slot the program gave.
-        unsafe { moddil_call_task(spec.code, spec.captures as *mut u8, spec.arg, out, err) as i8 }
+        unsafe {
+            moddil_call_task(spec.code, spec.captures as *mut u8, spec.arg, out, err).low::<i8>()
+        }
     }
 
     /// Drops the value at `p` with glue `d`.
     pub(crate) fn call_drop(d: DropFn, p: *mut u8) -> i8 {
         // SAFETY: the shim calls the program's glue in the slot the program gave.
-        unsafe { moddil_call_drop(d.get(), p) as i8 }
+        unsafe { moddil_call_drop(d.get(), p).low::<i8>() }
     }
 
     /// `drop`, the `TaskSpec` word naming a task's drop glue, as the glue.

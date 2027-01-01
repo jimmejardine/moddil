@@ -1,6 +1,7 @@
 //! Operators and comparison chains: built in on `int` and `bool`, otherwise a call of the
 //! operator's trait method.
 
+use moddil_cast::Fit;
 use moddil_syntax::TextRange;
 
 use crate::hir::{BinaryOp, CompareOp, ExprId, ExprKind, UnaryOp};
@@ -141,7 +142,7 @@ impl Checker<'_> {
             Some(i) => Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
                 self_ty: operand.clone(),
                 trait_ref,
-                index: i as u32,
+                index: i.fit::<u32>(),
                 name: "Output".into(),
             })),
             None => Ty::Bool,

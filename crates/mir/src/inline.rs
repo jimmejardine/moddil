@@ -43,6 +43,7 @@
 //!   to a callee that takes a borrow of its base, as a refinement's predicate does
 //!   (`crate::marks`).
 
+use moddil_cast::Fit;
 use moddil_sema::{Item, ItemTree, Ty};
 
 use crate::instance::{Call, Instance, Mono};
@@ -240,7 +241,7 @@ pub(crate) fn inline(mono: &Mono<'_>, own: &Instance, body: &mut Body) {
             };
             pruned |= put_in(items, body, b, &callee, at[b], &names, &taken);
             of.push(instance);
-            at.resize(body.blocks.len(), Some(body.inlined.len() as u32 - 1));
+            at.resize(body.blocks.len(), Some(body.inlined.len().fit::<u32>() - 1));
         }
         (from, upto) = (upto, body.blocks.len());
     }
@@ -292,16 +293,16 @@ fn put_in(
         unreachable!("a call");
     };
     let node = body.blocks[b].terminator_node;
-    let base = body.locals.len() as u32;
-    let strs = body.strs.len() as u32;
+    let base = body.locals.len().fit::<u32>();
+    let strs = body.strs.len().fit::<u32>();
     let blocks = reached(callee).expect("a small body has no loop");
-    let first = body.blocks.len() as u32;
+    let first = body.blocks.len().fit::<u32>();
     // The call's first block, the callee's blocks, the call's last block.
     let entry = BlockId(first);
-    let exit = BlockId(first + 1 + blocks.len() as u32);
+    let exit = BlockId(first + 1 + blocks.len().fit::<u32>());
     let renamed = |old: BlockId| {
         let k = blocks.binary_search(&old.index()).expect("a block reached");
-        BlockId(first + 1 + k as u32)
+        BlockId(first + 1 + k.fit::<u32>())
     };
     let uses = uses(callee, &blocks);
     // What each parameter is.
@@ -402,7 +403,10 @@ fn put_in(
     let given = (args.into_iter().enumerate())
         .filter(|(k, _)| matches!(params[*k], Param::Own))
         .map(|(k, arg)| {
-            Statement::Assign(Place::local(Local(base + 1 + k as u32)), Rvalue::Use(arg))
+            Statement::Assign(
+                Place::local(Local(base + 1 + k.fit::<u32>())),
+                Rvalue::Use(arg),
+            )
         })
         .collect();
     body.blocks

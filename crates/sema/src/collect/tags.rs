@@ -6,6 +6,7 @@
 //! tag of the literal's own mod runs in that mod as it is before its literals have fields.
 
 use crate::items::LangTrait;
+use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{CORE_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -168,7 +169,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
             own,
         };
         // Where the text starts in the literal: after the tag and its opening quotes.
-        let from = range.start + tagged.body().1 as u32;
+        let from = range.start + tagged.body().1.fit::<u32>();
         let fields = match evaluator.tag_fields(&request) {
             TagAnswer::Fields(fields) => fields,
             TagAnswer::CompileError(message, s, e) => {

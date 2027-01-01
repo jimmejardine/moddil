@@ -5,6 +5,7 @@ mod query;
 mod server;
 mod text;
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -168,7 +169,8 @@ impl Analysis {
                 load_problems: problems
                     .into_iter()
                     .map(|p| {
-                        let range = TextRange::new(p.range.start as u32, p.range.end as u32);
+                        let range =
+                            TextRange::new(p.range.start.fit::<u32>(), p.range.end.fit::<u32>());
                         let problem = Problem {
                             range,
                             error: true,
@@ -281,7 +283,7 @@ impl Analysis {
                 let (rel, text, at) = moddil_sources::file_at(range.start as usize)?;
                 let file = library_file(&self.roots[r].at, rel, text)?;
                 self.library.insert(file.clone(), text.to_string());
-                let start = at as u32;
+                let start = at.fit::<u32>();
                 Some((file, TextRange::new(start, start + range.end - range.start)))
             }
         }

@@ -26,6 +26,7 @@ mod text;
 mod tile;
 mod trap;
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_mir::{Body, Statement, Terminator, TrapClass};
 use moddil_sema::Ty;
@@ -284,7 +285,7 @@ impl FnLowering<'_, '_, '_> {
                 Exit::Return(value) | Exit::Abort(value) => s.push(S::Return { value }),
             }
             cases.push(SwitchCase {
-                value: SwitchValue::I32(n as i32),
+                value: SwitchValue::I32(n.fit::<i32>()),
                 body: Block::from_vec(s),
                 fall_through: false,
             });
@@ -311,7 +312,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// Goes to block `b` next, in the dispatcher whose variable is `bb`.
     fn goto(&mut self, bb: Handle<LocalVariable>, b: usize) -> S {
-        let value = self.w.lit(Literal::I32(b as i32));
+        let value = self.w.lit(Literal::I32(b.fit::<i32>()));
         let pointer = self.w.add(Expression::LocalVariable(bb));
         S::Store { pointer, value }
     }

@@ -87,7 +87,7 @@ fn read(bytes: &[u8]) -> Result<Runtime, CompileError> {
                     let g = g.map_err(e)?;
                     let mut ops = g.init_expr.get_operators_reader();
                     globals.push(match ops.read().map_err(e)? {
-                        Operator::I32Const { value } => Some(value as u32),
+                        Operator::I32Const { value } => Some(value.cast_unsigned()),
                         _ => None,
                     });
                 }

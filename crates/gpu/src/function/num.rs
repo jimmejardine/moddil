@@ -1,6 +1,7 @@
 //! The sized numbers: `i8` to `i32` are held in an `i32` and `u8` to `u32` in a `u32`, their
 //! overflow checked as on the CPU (`num.ops.1`).
 
+use moddil_cast::Low;
 use moddil_mir::BinOp;
 use moddil_sema::Num;
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind};
@@ -33,9 +34,9 @@ impl FnLowering<'_, '_, '_> {
     /// `v` as a literal of sized integer type `n`.
     fn small(&mut self, n: Num, v: i128) -> Handle<Expression> {
         self.w.lit(if n.is_signed() {
-            Literal::I32(v as i32)
+            Literal::I32(v.low::<i32>())
         } else {
-            Literal::U32(v as u32)
+            Literal::U32(v.low::<u32>())
         })
     }
 

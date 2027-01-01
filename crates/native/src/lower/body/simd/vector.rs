@@ -13,6 +13,7 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::Variable;
+use moddil_cast::Fit;
 use moddil_lower::{
     Emit, FloatFn, Home, Ir as _, Lanes as _, Numbers, Operands, PlaceRef, Places, Val, is_float,
     signed,
@@ -98,7 +99,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     fn chunk(&mut self, l: &Lanes, vt: ir::Type, j: usize) -> ir::Value {
         match l {
             Lanes::Vars(vs) => self.b.use_var(vs[j]),
-            Lanes::Mem(a) => self.b.ins().load(vt, flags(), *a, (j * 16) as i32),
+            Lanes::Mem(a) => self.b.ins().load(vt, flags(), *a, (j * 16).fit::<i32>()),
         }
     }
 
@@ -106,7 +107,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match l {
             Lanes::Vars(vs) => self.b.def_var(vs[j], v),
             Lanes::Mem(a) => {
-                self.b.ins().store(flags(), v, *a, (j * 16) as i32);
+                self.b.ins().store(flags(), v, *a, (j * 16).fit::<i32>());
             }
         }
     }
@@ -117,11 +118,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match l {
             Lanes::Vars(vs) => {
                 let c = self.b.use_var(vs[i / per]);
-                self.b.ins().extractlane(c, (i % per) as u8)
+                self.b.ins().extractlane(c, (i % per).fit::<u8>())
             }
             Lanes::Mem(a) => {
                 let lt = vt.lane_type();
-                self.load_lane(lt, *a, (i as u32 * lt.bytes()) as i32)
+                self.load_lane(lt, *a, (i.fit::<u32>() * lt.bytes()).fit::<i32>())
             }
         }
     }
@@ -131,12 +132,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match l {
             Lanes::Vars(vs) => {
                 let c = self.b.use_var(vs[i / per]);
-                let c = self.b.ins().insertlane(c, v, (i % per) as u8);
+                let c = self.b.ins().insertlane(c, v, (i % per).fit::<u8>());
                 self.b.def_var(vs[i / per], c);
             }
             Lanes::Mem(a) => {
                 let lt = vt.lane_type();
-                self.store_lane(v, *a, (i as u32 * lt.bytes()) as i32);
+                self.store_lane(v, *a, (i.fit::<u32>() * lt.bytes()).fit::<i32>());
             }
         }
     }
@@ -476,7 +477,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let size = vt.lane_bits() as usize / 8;
         let bytes: Vec<u8> = lanes
             .iter()
-            .flat_map(|l| (0..size).map(move |b| (l * size + b) as u8))
+            .flat_map(|l| (0..size).map(move |b| (l * size + b).fit::<u8>()))
             .collect();
         let mask = self
             .b
@@ -521,13 +522,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 // The lanes twice over, in memory: the rotation is the `N` lanes from lane `r`.
                 let n = chunks * per;
                 let ptr = self.ptr();
-                let twice =
-                    crate::lower::abi::stack_slot(&mut self.b, (2 * chunks * 16) as u32, 16, ptr);
+                let twice = crate::lower::abi::stack_slot(
+                    &mut self.b,
+                    (2 * chunks * 16).fit::<u32>(),
+                    16,
+                    ptr,
+                );
                 for (j, x) in xs.iter().enumerate() {
-                    self.b.ins().store(flags(), *x, twice, (j * 16) as i32);
                     self.b
                         .ins()
-                        .store(flags(), *x, twice, ((chunks + j) * 16) as i32);
+                        .store(flags(), *x, twice, (j * 16).fit::<i32>());
+                    self.b
+                        .ins()
+                        .store(flags(), *x, twice, ((chunks + j) * 16).fit::<i32>());
                 }
                 let k = self.value(&args[1])?;
                 let r = self.lanes_turned(op, k, n);
@@ -535,7 +542,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let off = self.word_of(off);
                 let from = self.b.ins().iadd(twice, off);
                 let out: Vec<ir::Value> = (0..chunks)
-                    .map(|j| self.b.ins().load(vt, flags(), from, (j * 16) as i32))
+                    .map(|j| self.b.ins().load(vt, flags(), from, (j * 16).fit::<i32>()))
                     .collect();
                 let dst = self.lanes_out(d)?;
                 for (j, v) in out.into_iter().enumerate() {
@@ -573,7 +580,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 // A pair of two `Simd`s of one type: the second after the first.
                 let dst = self.addr_of(d)?;
                 for (j, v) in out.into_iter().enumerate() {
-                    self.b.ins().store(flags(), v, dst, (j * 16) as i32);
+                    self.b.ins().store(flags(), v, dst, (j * 16).fit::<i32>());
                 }
             }
         }
@@ -660,7 +667,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 None => {
                     let dst = self.addr_of(d)?;
                     for (j, x) in out.into_iter().enumerate() {
-                        self.store_mask(x, dst, (j * per) as i32);
+                        self.store_mask(x, dst, (j * per).fit::<i32>());
                     }
                 }
             },
@@ -777,13 +784,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                             self.b.def_var(vars[j], c);
                         } else {
                             let dst = self.addr_of(d)?;
-                            self.store_mask(c, dst, (j * per) as i32);
+                            self.store_mask(c, dst, (j * per).fit::<i32>());
                         }
                     }
                     (None, Some(m)) => {
                         let mask = match m {
                             Lanes::Vars(vs) => self.b.use_var(vs[j]),
-                            Lanes::Mem(at) => self.vector_mask(vt, *at, (j * per) as i32),
+                            Lanes::Mem(at) => self.vector_mask(vt, *at, (j * per).fit::<i32>()),
                         };
                         let mask = if vt.lane_type().is_float() {
                             self.b.ins().bitcast(vt, ir::MemFlagsData::new(), mask)
@@ -803,10 +810,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     (Some(op), _) => {
                         let c = self.binary(op, t, x, y)?;
                         let dst = self.addr_of(d)?;
-                        self.store_lane(c, dst, i as i32);
+                        self.store_lane(c, dst, i.fit::<i32>());
                     }
                     (None, Some(Lanes::Mem(m))) => {
-                        let c = self.load_lane(types::I8, *m, i as i32);
+                        let c = self.load_lane(types::I8, *m, i.fit::<i32>());
                         tail.push((i, self.b.ins().select(c, x, y)));
                     }
                     _ => unreachable!("a comparison or a blend"),
@@ -860,7 +867,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let mut xs = Vec::new();
             for v in vs {
                 for l in 0..per {
-                    xs.push(self.b.ins().extractlane(v, l as u8));
+                    xs.push(self.b.ins().extractlane(v, l.fit::<u8>()));
                 }
             }
             let all = tree(xs, |x, y| {

@@ -1,5 +1,6 @@
 //! Patterns: testing a place against a pattern and binding its names.
 
+use moddil_cast::{Fit, Low};
 use moddil_sema::hir::{LocalId, PatId, PatKind};
 use moddil_sema::{AdtId, Ty, TypeId, tuple_positions};
 use moddil_syntax::TextRange;
@@ -148,7 +149,7 @@ impl Builder<'_> {
                 .iter()
                 .position(|m| m.adt() == Some(adt))
                 .unwrap_or(0);
-            let member = place.downcast(k as u32);
+            let member = place.downcast(k.fit::<u32>());
             match self.hir.pats[pat].kind {
                 PatKind::OfType { pat: inner, .. } => self.test_pat(inner, &member, fail),
                 _ => self.test_pat_as_is(pat, &member, fail),
@@ -194,7 +195,9 @@ impl Builder<'_> {
                 let (lo, hi) = (self.types.pat_int(pat, lo), self.types.pat_hi(pat, hi));
                 let bound = |v: moddil_syntax::ast::IntValue| {
                     if chars {
-                        Const::Char(char::from_u32(v.bits() as u32).expect("a checked `char`"))
+                        Const::Char(
+                            char::from_u32(v.bits().low::<u32>()).expect("a checked `char`"),
+                        )
                     } else {
                         crate::int_const(&t, v)
                     }
@@ -216,7 +219,7 @@ impl Builder<'_> {
                     _ => pats.len(),
                 };
                 for (&s, i) in pats.iter().zip(tuple_positions(pats.len(), rest, arity)) {
-                    self.test_pat(s, &place.field(i as u32), fail);
+                    self.test_pat(s, &place.field(i.fit::<u32>()), fail);
                 }
             }
             PatKind::Adt {
@@ -369,7 +372,7 @@ impl Builder<'_> {
     ) {
         let len = self.temp(Ty::Int);
         self.cfg.assign(len, Rvalue::Len(place.clone()));
-        let n = pats.len() as i64;
+        let n = pats.len().fit::<i64>();
         let op = if rest.is_some() { BinOp::Ge } else { BinOp::Eq };
         self.test_cmp(op, &Place::local(len), Const::Int(n), fail);
         let before = rest.unwrap_or(pats.len());
@@ -383,7 +386,7 @@ impl Builder<'_> {
             }));
             if i < before {
                 self.cfg
-                    .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
+                    .assign(at, Rvalue::Use(Operand::Const(Const::Int(i.fit::<i64>()))));
             } else {
                 // Counted from the end.
                 self.cfg.assign(
@@ -391,7 +394,7 @@ impl Builder<'_> {
                     Rvalue::Binary(
                         BinOp::Sub,
                         Operand::Copy(Place::local(len)),
-                        Operand::Const(Const::Int(n - i as i64)),
+                        Operand::Const(Const::Int(n - i.fit::<i64>())),
                     ),
                 );
             }
@@ -399,15 +402,17 @@ impl Builder<'_> {
         }
         if let Some(r) = rest_pat {
             let from = self.temp(Ty::Int);
-            self.cfg
-                .assign(from, Rvalue::Use(Operand::Const(Const::Int(before as i64))));
+            self.cfg.assign(
+                from,
+                Rvalue::Use(Operand::Const(Const::Int(before.fit::<i64>()))),
+            );
             let to = self.temp(Ty::Int);
             self.cfg.assign(
                 to,
                 Rvalue::Binary(
                     BinOp::Sub,
                     Operand::Copy(Place::local(len)),
-                    Operand::Const(Const::Int(n - before as i64)),
+                    Operand::Const(Const::Int(n - before.fit::<i64>())),
                 ),
             );
             self.test_pat(r, &place.subslice(from, to), fail);
@@ -431,7 +436,7 @@ impl Builder<'_> {
         // temporary, where what the pattern binds finds it. That local is never dropped: it
         // holds nothing once its elements are out.
         let span = self.hir.pats[pat].range;
-        let k = *k as usize;
+        let k = (*k).low::<usize>();
         let whole = self.cfg.new_local(ty.clone(), None);
         let mut parts = vec![
             Bound {
@@ -451,7 +456,7 @@ impl Builder<'_> {
         for i in 0..k {
             let at = self.temp(Ty::Int);
             self.cfg
-                .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
+                .assign(at, Rvalue::Use(Operand::Const(Const::Int(i.fit::<i64>()))));
             let from = Place::local(whole).index(at);
             let t = self.temp((**elem).clone());
             parts.push(Bound {
@@ -517,7 +522,7 @@ impl Builder<'_> {
         let def = &self.items.adts[adt];
         if def.linear && !def.is_enum && !place.is_indirect() {
             for (i, t) in self.items.field_types(&ty, 0).into_iter().enumerate() {
-                let from = inner.field(i as u32);
+                let from = inner.field(i.fit::<u32>());
                 let l = self.temp(t);
                 for b in &mut self.binds[first..] {
                     b.rebase(&from, l);

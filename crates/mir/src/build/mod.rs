@@ -9,6 +9,7 @@
 //! The lowering itself is split by topic: [`places`] (places and operands), [`exprs`]
 //! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons).
 
+use moddil_cast::Fit;
 use moddil_sema::{FnId, Home, LangTrait, LangType, ParamId};
 use std::collections::{HashMap, HashSet};
 
@@ -101,7 +102,7 @@ fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
             }
             let place = place.clone();
             let ty = body.place_ty(items, &place);
-            let t = Local(body.locals.len() as u32);
+            let t = Local(body.locals.len().fit::<u32>());
             body.locals.push(crate::LocalDecl::temp(ty));
             let block = &mut body.blocks[b];
             let (span, node) = (block.spans[i], block.nodes[i]);
@@ -439,7 +440,7 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
         b.scopes.push(ScopeItem::Local(env));
     }
     for (k, cap) in types.captures(e).iter().enumerate() {
-        let field = Place::local(env).field(k as u32);
+        let field = Place::local(env).field(k.fit::<u32>());
         match *cap {
             moddil_sema::Capture::Local(l, moddil_sema::CaptureMode::Move) => {
                 b.captured.insert(l, field);
@@ -451,7 +452,7 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
         }
     }
     for (i, (pat, _)) in params.iter().enumerate() {
-        let place = Place::local(args).field(i as u32);
+        let place = Place::local(args).field(i.fit::<u32>());
         let fail = b.cfg.new_block();
         b.match_pat(*pat, &place, fail);
     }
@@ -1006,7 +1007,7 @@ impl Builder<'_> {
                 Ty::Tuple(ts) => (ts.iter().enumerate())
                     .filter_map(|(i, t)| match t {
                         Ty::Ref(_, to) => Some((
-                            Place::local(p.local).field(i as u32).deref(),
+                            Place::local(p.local).field(i.fit::<u32>()).deref(),
                             (**to).clone(),
                         )),
                         _ => None,

@@ -50,7 +50,7 @@ mod fixtures {
     extern "C" fn fx_opaque(n: i64) -> i64 {
         let mut scratch = [0u64; 24];
         for (k, s) in scratch.iter_mut().enumerate() {
-            *s = std::hint::black_box(n as u64).wrapping_mul(k as u64 + 3);
+            *s = std::hint::black_box(n.cast_unsigned()).wrapping_mul(k as u64 + 3);
         }
         std::hint::black_box(&mut scratch);
         n + 1

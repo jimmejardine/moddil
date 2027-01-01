@@ -35,6 +35,8 @@ pub mod unwind;
 #[cfg(not(target_arch = "wasm32"))]
 mod whereabouts;
 
+use moddil_cast::Low;
+
 #[cfg(target_arch = "wasm32")]
 pub use baton::task;
 pub use baton::{DropFn, TaskFn};
@@ -176,7 +178,7 @@ pub extern "C" fn fail_at(site: u32) {
 pub unsafe extern "C" fn trace(site: u32, step: u8, note: *const u8, n: u64) {
     let note: Option<Box<str>> = (!note.is_null()).then(|| {
         // SAFETY: as the caller says.
-        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(note, n as usize)) }
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(note, n.low::<usize>())) }
             .into()
     });
     // What goes is dropped once the trace is no longer borrowed: dropping an error runs code.
@@ -276,7 +278,7 @@ pub extern "C" fn note_count(of: *const u8) -> u64 {
 pub unsafe extern "C" fn note_at(i: u64, out: *mut usize) {
     let (p, n) = run::CAUGHT_NOTES.with(|c| {
         let c = c.borrow();
-        let s = &c.last().expect("a `catch` arm")[i as usize];
+        let s = &c.last().expect("a `catch` arm")[i.low::<usize>()];
         (s.as_ptr() as usize, s.len())
     });
     // SAFETY: as the caller says.
@@ -311,7 +313,7 @@ pub extern "C" fn suppressed_count(of: *const u8) -> u64 {
 pub unsafe extern "C" fn suppressed_at(i: u64, out: *mut usize) {
     let (p, vt) = run::CAUGHT.with(|c| {
         let c = c.borrow();
-        let k = &c.last().expect("a `catch` arm")[i as usize];
+        let k = &c.last().expect("a `catch` arm")[i.low::<usize>()];
         (k.value() as usize, k.vtable())
     });
     // SAFETY: as the caller says.
@@ -402,7 +404,7 @@ pub extern "C" fn fmod(a: f64, b: f64) -> f64 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_i128_lo")]
 pub extern "C" fn i128_lo(op: u32, alo: u64, ahi: u64, blo: u64, bhi: u64) -> u64 {
-    moddil_num::wide(op, alo, ahi, blo, bhi) as u64
+    moddil_num::wide(op, alo, ahi, blo, bhi).low::<u64>()
 }
 
 /// Its high word.
@@ -441,7 +443,7 @@ fn text<'a>(ptr: *const u8, len: u64) -> &'a str {
     #[allow(unsafe_code)]
     // SAFETY: as above.
     unsafe {
-        std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize))
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len.low::<usize>()))
     }
 }
 
@@ -483,7 +485,7 @@ pub extern "C" fn half_bits(ptr: *const u8, len: u64, bf16: u8) -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_half_to_f64")]
 pub extern "C" fn half_to_f64(kind: u32, bits: u32) -> f64 {
-    moddil_num::half::to_f64(moddil_num::half::Half::of_code(kind), bits as u16)
+    moddil_num::half::to_f64(moddil_num::half::Half::of_code(kind), bits.low::<u16>())
 }
 
 /// The bits of the 16-bit float (`f16` for `kind` 0, `bf16` for 1) nearest `x`, rounded once.
@@ -581,7 +583,7 @@ pub unsafe extern "C" fn static_end(state: *mut u8) {
 }
 
 fn layout(size: u64, align: u64) -> std::alloc::Layout {
-    std::alloc::Layout::from_size_align(size as usize, align.max(1) as usize)
+    std::alloc::Layout::from_size_align(size.low::<usize>(), align.max(1).low::<usize>())
         .expect("a layout the backend computed")
 }
 
@@ -591,7 +593,7 @@ fn layout(size: u64, align: u64) -> std::alloc::Layout {
 #[unsafe(export_name = "moddil_rt_alloc")]
 pub extern "C" fn alloc(size: u64, align: u64) -> *mut u8 {
     if size == 0 {
-        return std::ptr::without_provenance_mut(align.max(1) as usize);
+        return std::ptr::without_provenance_mut(align.max(1).low::<usize>());
     }
     run::count_live(1);
     let l = layout(size, align);
@@ -634,7 +636,7 @@ pub unsafe extern "C" fn realloc(ptr: *mut u8, old: u64, new: u64, align: u64) -
     // SAFETY: `ptr` holds `old` bytes and `q` room for `new`; they do not overlap. Then `ptr`
     // is freed as the caller says it may be.
     unsafe {
-        std::ptr::copy_nonoverlapping(ptr, q, old.min(new) as usize);
+        std::ptr::copy_nonoverlapping(ptr, q, old.min(new).low::<usize>());
         free(ptr, old, align);
     }
     q
@@ -645,9 +647,11 @@ pub unsafe extern "C" fn realloc(ptr: *mut u8, old: u64, new: u64, align: u64) -
 #[unsafe(export_name = "moddil_rt_try_alloc")]
 pub extern "C" fn try_alloc(size: u64, align: u64) -> *mut u8 {
     if size == 0 {
-        return std::ptr::without_provenance_mut(align.max(1) as usize);
+        return std::ptr::without_provenance_mut(align.max(1).low::<usize>());
     }
-    let Ok(l) = std::alloc::Layout::from_size_align(size as usize, align.max(1) as usize) else {
+    let Ok(l) =
+        std::alloc::Layout::from_size_align(size.low::<usize>(), align.max(1).low::<usize>())
+    else {
         return std::ptr::null_mut();
     };
     // SAFETY: `l` has a size other than zero.
@@ -674,7 +678,7 @@ pub unsafe extern "C" fn try_realloc(ptr: *mut u8, old: u64, new: u64, align: u6
     // SAFETY: `ptr` holds `old` bytes and `q` room for `new`; they do not overlap. Then `ptr`
     // is freed as the caller says it may be.
     unsafe {
-        std::ptr::copy_nonoverlapping(ptr, q, old.min(new) as usize);
+        std::ptr::copy_nonoverlapping(ptr, q, old.min(new).low::<usize>());
         free(ptr, old, align);
     }
     q
@@ -690,7 +694,7 @@ pub unsafe extern "C" fn try_realloc(ptr: *mut u8, old: u64, new: u64, align: u6
 pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: u64) {
     // SAFETY: as the caller says.
     unsafe {
-        std::ptr::copy(src, dst, n as usize);
+        std::ptr::copy(src, dst, n.low::<usize>());
     }
 }
 

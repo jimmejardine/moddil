@@ -4,6 +4,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use std::io::Write;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -212,7 +213,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     let id = files.open(AMBIENT, &p.path, crate::files::WRITE);
     let h = files.handle(id).expect("open");
     // More than a pipe holds (64 KiB, unless the system says otherwise).
-    let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253) as u8).collect();
+    let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253).fit::<u8>()).collect();
     let all = bytes.clone();
     let (end, r) = called(move || h.write(&all));
     end.waits();
@@ -262,7 +263,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
     let near = o.open(&path).expect("the near end");
     let h = Handle::opened(near, crate::files::WRITE).expect("a handle");
-    let bytes: Vec<u8> = (0..1usize << 20).map(|i| (i % 253) as u8).collect();
+    let bytes: Vec<u8> = (0..1usize << 20).map(|i| (i % 253).fit::<u8>()).collect();
     let all = bytes.clone();
     let (end, r) = called(move || h.write(&all));
     end.waits();

@@ -9,6 +9,7 @@
 //! compared by where they are: two are equal when they are the same node of the same tree, and
 //! nodes of two trees differ whatever they hold.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
@@ -106,7 +107,7 @@ impl GreenElement {
     fn text_len(&self) -> u32 {
         match self {
             GreenElement::Node(n) => n.text_len(),
-            GreenElement::Token(t) => t.text().len() as u32,
+            GreenElement::Token(t) => t.text().len().fit::<u32>(),
         }
     }
 }
@@ -343,7 +344,7 @@ impl SyntaxNode {
     /// The place of this node's child `index`, the green child `child`.
     fn place_of(&self, index: usize, child: &GreenChild) -> Place {
         Place {
-            index: index as u32,
+            index: index.fit::<u32>(),
             offset: self.0.place.offset + child.offset,
         }
     }
@@ -463,7 +464,7 @@ impl SyntaxNode {
                 continue;
             };
             let place = Place {
-                index: open.next as u32,
+                index: open.next.fit::<u32>(),
                 offset: open.place.offset + child.offset,
             };
             open.next += 1;
@@ -539,7 +540,7 @@ impl SyntaxToken {
     /// Where the token is in the source.
     pub fn text_range(&self) -> TextRange {
         let start = self.place.offset;
-        TextRange::new(start, start + self.green.text().len() as u32)
+        TextRange::new(start, start + self.green.text().len().fit::<u32>())
     }
 
     /// The node containing the token.
@@ -604,6 +605,8 @@ impl fmt::Debug for SyntaxToken {
 
 #[cfg(test)]
 mod tests {
+    use moddil_cast::Fit;
+
     use crate::SyntaxKind as K;
 
     #[test]
@@ -632,7 +635,7 @@ mod tests {
     fn the_child_covering_a_range_is_the_first_that_holds_it() {
         let text = "fn f(a: int) -> int { g(a, 1) + 2 }\n\nstruct S { x: int }\nfn g() {}\n";
         let root = crate::parse(text).syntax();
-        let len = text.len() as u32;
+        let len = text.len().fit::<u32>();
         for node in root.descendants() {
             for start in 0..=len {
                 for end in start..=len + 1 {

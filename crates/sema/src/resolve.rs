@@ -4,6 +4,7 @@
 //! Collecting signatures and lowering bodies both use it.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -1520,7 +1521,7 @@ pub(crate) fn assoc_type(
                     name: def.name.as_str().into(),
                     args: args.into(),
                 },
-                index: i as u32,
+                index: i.fit::<u32>(),
                 name: name.into(),
             }));
         }
@@ -1531,13 +1532,13 @@ pub(crate) fn assoc_type(
         }
         let def = &tree.traits[p.trait_ref.trait_];
         if let Some(i) = def.assoc.iter().position(|(n, _)| n == name) {
-            if let Some((_, t)) = p.assoc.iter().find(|(k, _)| *k == i as u32) {
+            if let Some((_, t)) = p.assoc.iter().find(|(k, _)| *k == i.fit::<u32>()) {
                 return t.clone();
             }
             return Ty::Assoc(Arc::new(AssocTy {
                 self_ty: base.clone(),
                 trait_ref: p.trait_ref.clone(),
-                index: i as u32,
+                index: i.fit::<u32>(),
                 name: name.into(),
             }));
         }
@@ -1578,7 +1579,7 @@ fn named_assoc(base: &Ty, name: &str, scope: &Scope) -> Option<Ty> {
         found = Some(Ty::Assoc(Arc::new(AssocTy {
             self_ty: base.clone(),
             trait_ref,
-            index: i as u32,
+            index: i.fit::<u32>(),
             name: name.into(),
         })));
     }
@@ -1674,7 +1675,7 @@ fn qualified_type(path: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>)
         Some(i) => Ty::Assoc(Arc::new(AssocTy {
             self_ty: base,
             trait_ref,
-            index: i as u32,
+            index: i.fit::<u32>(),
             name: name.as_str().into(),
         })),
         None => {
@@ -1749,7 +1750,7 @@ pub(crate) fn trait_path(
     let mut fixed = Vec::new();
     for (name, r, ty) in assoc {
         match def.assoc.iter().position(|(n, _)| *n == name) {
-            Some(i) => fixed.push((i as u32, ty)),
+            Some(i) => fixed.push((i.fit::<u32>(), ty)),
             None => diags.push(Diagnostic::error(
                 Code::E0413,
                 r,
@@ -2024,9 +2025,9 @@ fn bound_sources(
         let names = crate::collect::param_names(&function);
         let from = (crate::collect::sources(&c))
             .filter_map(|t| names.iter().position(|n| n.as_deref() == Some(t.text())))
-            .map(|i| i as u32)
+            .map(|i| i.fit::<u32>())
             .collect();
-        out.push((at as u32 - 1, from));
+        out.push((at.fit::<u32>() - 1, from));
     }
     out
 }

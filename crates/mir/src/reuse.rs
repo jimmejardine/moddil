@@ -19,6 +19,7 @@
 //! Only the `to_rc()`s control can reach from an `Rc::try_unwrap`, and the `Rc::try_unwrap`s
 //! that can reach one, are changed: a body without both for one type is left as it is.
 
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_sema::{AdtId, Callee, Def, FnId, ItemTree, ModuleId, Src, Ty};
@@ -222,7 +223,7 @@ struct Pass<'a> {
 impl Pass<'_> {
     fn local(&mut self, ty: Ty) -> Local {
         self.body.locals.push(LocalDecl::temp(ty));
-        Local(self.body.locals.len() as u32 - 1)
+        Local(self.body.locals.len().fit::<u32>() - 1)
     }
 
     /// A `&mut` borrow of `spare`, made at the end of block `b`'s statements: the operand
@@ -248,7 +249,7 @@ impl Pass<'_> {
             None => origin,
         };
         self.origins.push(origin);
-        BlockId(self.body.blocks.len() as u32 - 1)
+        BlockId(self.body.blocks.len().fit::<u32>() - 1)
     }
 
     /// Frees what `spare` holds before each terminator that leaves the body: the terminator
@@ -280,7 +281,7 @@ impl Pass<'_> {
                 // Unwinding out of the call (it never does) would go on in the caller, not
                 // come back to it.
                 self.body.cleanups.push(rest);
-                self.body.blocks[b].terminator_node = self.body.cleanups.len() as u32 - 1;
+                self.body.blocks[b].terminator_node = self.body.cleanups.len().fit::<u32>() - 1;
             }
             self.body.blocks[b].terminator = Terminator::Call {
                 callee: Callee::Fn {
@@ -316,8 +317,8 @@ impl Pass<'_> {
         // The blocks in the order they run: the entry, one for each spare after the first,
         // then the entry's own code.
         let n = spares.len();
-        let next = self.body.blocks.len() as u32;
-        let moved = BlockId(next + n as u32 - 1);
+        let next = self.body.blocks.len().fit::<u32>();
+        let moved = BlockId(next + n.fit::<u32>() - 1);
         for (i, ((ty, _), (spare, _))) in types.iter().zip(spares).enumerate() {
             let call = BasicBlock {
                 statements: Vec::new(),
@@ -330,7 +331,7 @@ impl Pass<'_> {
                     name: "__rc_spare".to_string(),
                     args: Vec::new(),
                     dest: Place::local(*spare),
-                    target: BlockId(next + i as u32),
+                    target: BlockId(next + i.fit::<u32>()),
                     on_error: None,
                     range: TextRange::default(),
                 },

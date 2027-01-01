@@ -3,6 +3,7 @@
 //! ([`Mono::error_vtables`]), each word that is an address naming what it is the address of
 //! ([`DataRef`]).
 
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_layout::{Data, Layout, vtable};
@@ -42,7 +43,7 @@ impl Mono<'_> {
         words[vtable::SIZE] = u64::from(layout.size);
         words[vtable::ALIGN] = u64::from(layout.align);
         let mut data = Data::words(&words, word);
-        let at = |slot: usize| word * slot as u32;
+        let at = |slot: usize| word * slot.fit::<u32>();
         for (k, sup) in supers.into_iter().enumerate() {
             let slot = vtable::supertrait(slots.len(), k);
             data.point(at(slot), DataRef::Vtable(ty.clone(), sup));
@@ -83,7 +84,10 @@ impl Mono<'_> {
         }
         let mut data = Data::words(&words, word);
         for (k, m) in members.into_iter().enumerate() {
-            data.point(word * (2 + 2 * k as u32), DataRef::Vtable(m, tr.clone()));
+            data.point(
+                word * (2 + 2 * k.fit::<u32>()),
+                DataRef::Vtable(m, tr.clone()),
+            );
         }
         Some(data)
     }

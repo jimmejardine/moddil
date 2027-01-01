@@ -4,6 +4,7 @@
 //! multiplication has; a float by the factor, or divided by it when it is one over a whole
 //! number, so that `1[cm]` as metres is `1.0 / 100.0`, exactly as written.
 
+use moddil_cast::Low;
 use moddil_sema::Ty;
 use moddil_sema::hir::{BinaryOp, ExprId};
 use moddil_sema::units::{Factor, UnitConv};
@@ -137,7 +138,7 @@ impl Builder<'_> {
                     func: self.prelude_fn(func),
                     args: targs,
                 };
-                let int = |v: i128| Operand::Const(Const::Int(v as i64));
+                let int = |v: i128| Operand::Const(Const::Int(v.low::<i64>()));
                 let range = self.range(e);
                 self.call_into(
                     None,
@@ -165,7 +166,10 @@ fn scale_step(ty: &Ty, f: Factor) -> (BinaryOp, Const) {
 fn constant(ty: &Ty, f: Factor) -> Const {
     use moddil_sema::Num;
     match ty {
-        Ty::Num(Num::F32) => Const::Num(Num::F32, u128::from((f.to_f64() as f32).to_bits())),
+        Ty::Num(Num::F32) => Const::Num(
+            Num::F32,
+            u128::from(moddil_cast::nearest_f32(f.to_f64()).to_bits()),
+        ),
         Ty::Num(Num::F64) => Const::Num(Num::F64, u128::from(f.to_f64().to_bits())),
         Ty::Num(n @ (Num::F16 | Num::Bf16)) => {
             let h = if *n == Num::F16 {
@@ -182,8 +186,8 @@ fn constant(ty: &Ty, f: Factor) -> Const {
             } else {
                 (1u128 << n.bits()) - 1
             };
-            Const::Num(*n, (v as u128) & mask)
+            Const::Num(*n, v.cast_unsigned() & mask)
         }
-        _ => Const::Int(f.as_int().unwrap_or(0) as i64),
+        _ => Const::Int(f.as_int().unwrap_or(0).low::<i64>()),
     }
 }

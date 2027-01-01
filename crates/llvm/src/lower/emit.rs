@@ -1,6 +1,7 @@
 //! What LLVM emits for the lowering `moddil-lower` writes once: its instructions ([`Ir`]), and
 //! what this backend does in its own way ([`Emit`]).
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::convert::Infallible;
 
@@ -234,13 +235,13 @@ impl Ir for Lower<'_, '_> {
     fn add_int(&mut self, l: Value, r: i64) -> Value {
         self.c
             .ir
-            .add(l, self.constant_like(l, i128::from(r) as u128))
+            .add(l, self.constant_like(l, i128::from(r).cast_unsigned()))
     }
 
     fn mul_int(&mut self, l: Value, r: i64) -> Value {
         self.c
             .ir
-            .mul(l, self.constant_like(l, i128::from(r) as u128))
+            .mul(l, self.constant_like(l, i128::from(r).cast_unsigned()))
     }
 
     fn fadd(&mut self, l: Value, r: Value) -> Value {
@@ -335,7 +336,7 @@ impl Ir for Lower<'_, '_> {
     }
 
     fn cmp_int(&mut self, by: Cmp, l: Value, r: i64) -> Value {
-        let r = self.constant_like(l, i128::from(r) as u128);
+        let r = self.constant_like(l, i128::from(r).cast_unsigned());
         self.cmp(by, l, r)
     }
 
@@ -694,7 +695,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         let mut parts: Vec<Value> = match count {
             0 => Vec::new(),
             1 => vec![call],
-            n => (0..n).map(|k| ir.extract(call, k as u32)).collect(),
+            n => (0..n).map(|k| ir.extract(call, k.fit::<u32>())).collect(),
         };
         let status = fails.then(|| parts.remove(0));
         Ok(Given { status, parts })
@@ -714,7 +715,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
                 let types: Vec<Type> = all.iter().map(|v| ir.type_of(*v)).collect();
                 let mut agg = ir.undef(ir.tuple(&types));
                 for (k, v) in all.iter().enumerate() {
-                    agg = ir.insert(agg, *v, k as u32);
+                    agg = ir.insert(agg, *v, k.fit::<u32>());
                 }
                 ir.ret(Some(agg));
             }

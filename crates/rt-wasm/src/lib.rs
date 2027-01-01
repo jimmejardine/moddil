@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use std::cell::Cell;
 
 use moddil_rt::sites::Tables;
@@ -57,7 +58,7 @@ pub unsafe extern "C" fn trap_text(out: *mut u8, cap: u32) -> u32 {
     let n = text.len().min(cap as usize);
     // SAFETY: as the caller says.
     unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, n) };
-    n as u32
+    n.fit::<u32>()
 }
 
 /// Starts a new run: what the last one recorded is forgotten.
@@ -84,7 +85,7 @@ pub extern "C" fn task(t: u32) {
 /// Sets the run's hash seed (`coll.hash.2`), as `moddil test` chose it.
 #[unsafe(export_name = "moddil_wasm_hash_seed")]
 pub extern "C" fn hash_seed(seed: i64) {
-    moddil_rt::set_hash_seed(Some(seed as u64));
+    moddil_rt::set_hash_seed(Some(seed.cast_unsigned()));
 }
 
 /// Adds a number to what `moddil test` says of the run's properties (`test.property.5`).
@@ -97,7 +98,7 @@ pub extern "C" fn test_setting(n: i64) {
 /// test --seed` chose it: 0 is first in, first out.
 #[unsafe(export_name = "moddil_wasm_seed")]
 pub extern "C" fn seed(seed: i64) {
-    moddil_rt::set_seed(seed as u64);
+    moddil_rt::set_seed(seed.cast_unsigned());
 }
 
 /// How many allocations are not yet freed.
@@ -130,7 +131,7 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
         words[0] = 1;
         words[1] = t.site;
         words[2] = u32::from(t.tracked);
-        words[5] = t.stack.len() as u32;
+        words[5] = t.stack.len().fit::<u32>();
         words.extend(&t.stack);
     }
     if let Some(f) = r.failed {
@@ -139,13 +140,13 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
     }
     // Each step: its site, its note's length plus one (0 for none), and the note's bytes, four to
     // a word.
-    words.push(r.trace.len() as u32);
+    words.push(r.trace.len().fit::<u32>());
     for (site, note) in &r.trace {
         words.push(*site);
         match note {
             None => words.push(0),
             Some(n) => {
-                words.push(n.len() as u32 + 1);
+                words.push(n.len().fit::<u32>() + 1);
                 for chunk in n.as_bytes().chunks(4) {
                     let mut w = [0u8; 4];
                     w[..chunk.len()].copy_from_slice(chunk);
@@ -154,16 +155,16 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
             }
         }
     }
-    words.push(r.suppressed.len() as u32);
+    words.push(r.suppressed.len().fit::<u32>());
     for (adt, at) in &r.suppressed {
         words.push(*adt);
-        words.push(*at as u32);
+        words.push((*at).fit::<u32>());
     }
     // A deadlock's waits, as a note is written.
     match &r.waits {
         None => words.push(0),
         Some(n) => {
-            words.push(n.len() as u32 + 1);
+            words.push(n.len().fit::<u32>() + 1);
             for chunk in n.as_bytes().chunks(4) {
                 let mut w = [0u8; 4];
                 w[..chunk.len()].copy_from_slice(chunk);
@@ -174,7 +175,7 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
     let n = words.len().min(cap as usize);
     // SAFETY: as the caller says.
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, n) };
-    n as u32
+    n.fit::<u32>()
 }
 
 /// The shadow stack has no room for the frame of the function that calls this: the status that
@@ -207,21 +208,21 @@ pub unsafe extern "C" fn i128_op(
 ) -> u32 {
     let a = u128::from(alo) | (u128::from(ahi) << 64);
     let b = u128::from(blo) | (u128::from(bhi) << 64);
-    let (sa, sb) = (a as i128, b as i128);
+    let (sa, sb) = (a.cast_signed(), b.cast_signed());
     let k = (b % 128) as u32;
     let (v, flag) = match op {
         0 => (a.wrapping_mul(b), false),
-        1 if sb != 0 => (sa.wrapping_div(sb) as u128, false),
+        1 if sb != 0 => (sa.wrapping_div(sb).cast_unsigned(), false),
         2 if b != 0 => (a / b, false),
-        3 if sb != 0 => (sa.wrapping_rem(sb) as u128, false),
+        3 if sb != 0 => (sa.wrapping_rem(sb).cast_unsigned(), false),
         4 if b != 0 => (a % b, false),
         5 => (a << k, false),
         6 => (a >> k, false),
-        7 => ((sa >> k) as u128, false),
+        7 => ((sa >> k).cast_unsigned(), false),
         8 => (a.rotate_left(k), false),
         9 => {
             let (v, o) = sa.overflowing_mul(sb);
-            (v as u128, o)
+            (v.cast_unsigned(), o)
         }
         10 => a.overflowing_mul(b),
         // Division by zero is checked before it is done.
@@ -229,7 +230,7 @@ pub unsafe extern "C" fn i128_op(
     };
     // SAFETY: as the caller says.
     unsafe {
-        *out = v as u64;
+        *out = v.low::<u64>();
         *out.add(1) = (v >> 64) as u64;
     }
     u32::from(flag)

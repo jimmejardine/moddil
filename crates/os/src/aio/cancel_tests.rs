@@ -2,6 +2,7 @@
 //! under way until something ends it: a pipe nothing has written to (a FIFO on Linux, a named
 //! pipe on Windows). Each test is skipped where this OS does file I/O on threads.
 
+use moddil_cast::Fit;
 use std::io::Write;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -342,7 +343,7 @@ fn reads_cancelled_from_other_threads_each_end_once() {
             let mut far = &pipes[i].far;
             s.spawn(move || {
                 if i % 2 == 0 {
-                    far.write_all(&[i as u8]).expect("written");
+                    far.write_all(&[i.fit::<u8>()]).expect("written");
                 }
                 k.cancel();
             });
@@ -350,10 +351,10 @@ fn reads_cancelled_from_other_threads_each_end_once() {
     });
     for (i, (r, rx)) in reads.iter().enumerate() {
         match ended(r, rx, 1) {
-            (1, got) => assert_eq!(got, [i as u8]),
+            (1, got) => assert_eq!(got, [i.fit::<u8>()]),
             (CANCELLED, _) if i % 2 == 0 => {
                 let (r, rx) = read(&nears[i], 1);
-                assert_eq!(ended(&r, &rx, 1), (1, vec![i as u8]));
+                assert_eq!(ended(&r, &rx, 1), (1, vec![i.fit::<u8>()]));
             }
             (CANCELLED, _) => {}
             other => panic!("read {i}: {other:?}"),
@@ -375,7 +376,7 @@ fn a_write_cancelled_part_of_the_way_wrote_its_first_bytes() {
     let id = files.open(AMBIENT, &p.path, crate::files::WRITE);
     let h = files.handle(id).expect("open");
     // More than a pipe holds (64 KiB, unless the system says otherwise).
-    let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253) as u8).collect();
+    let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253).fit::<u8>()).collect();
     let (tx, rx) = mpsc::channel();
     let w = submit(
         &h,

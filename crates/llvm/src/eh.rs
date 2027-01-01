@@ -23,6 +23,7 @@
 //! Read: ELF on x86-64 and AArch64, COFF on x86-64. Not Mach-O (its compact unwind, and its
 //! relocations in pairs), nor COFF on AArch64.
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use object::write::{Object as Written, Relocation, StandardSection, Symbol, SymbolSection};
@@ -112,15 +113,15 @@ impl<'a> Source<'a> {
             let Some(section) = symbol.section_index() else {
                 continue;
             };
-            let mut to = symbol.address() as i64 + r.addend();
+            let mut to = symbol.address().cast_signed() + r.addend();
             if r.has_implicit_addend() {
-                to += i64::from(word(data, at as usize)? as i32);
+                to += i64::from(word(data, at.fit::<usize>())?.cast_signed());
             }
             targets.insert(
                 at,
                 Target {
                     section,
-                    at: to as u64,
+                    at: to.cast_unsigned(),
                 },
             );
         }
@@ -142,7 +143,7 @@ impl<'a> Source<'a> {
             .section_by_index(to.section)
             .map_err(|e| e.to_string())?;
         let data = s.data().map_err(|e| e.to_string())?;
-        data.get(to.at as usize..)
+        data.get(to.at.fit::<usize>()..)
             .ok_or_else(|| "a pointer past its section".to_string())
     }
 }
@@ -217,11 +218,11 @@ fn call_sites(d: &[u8]) -> Result<Vec<Site>, String> {
     }
     let encoding = byte(d, at)?;
     at += 1;
-    let len = uleb(d, &mut at)? as usize;
+    let len = uleb(d, &mut at)?.fit::<usize>();
     let end = at + len;
     let number = |at: &mut usize| match encoding {
         // DW_EH_PE_uleb128, and DW_EH_PE_udata4.
-        0x01 => uleb(d, at).map(|n| n as u32),
+        0x01 => uleb(d, at).map(|n| n.fit::<u32>()),
         0x03 => {
             *at += 4;
             word(d, *at - 4)
@@ -276,7 +277,7 @@ impl Machine {
             (Architecture::Aarch64, 72..=79) => r - 60,
             _ => return Err(format!("a frame that saves register {r}")),
         };
-        Ok(Some(n as u32))
+        Ok(Some(n.fit::<u32>()))
     }
 
     /// The table's number of register `r` of x86-64 as Windows' unwind codes number them.
@@ -337,7 +338,7 @@ fn cie(d: &[u8]) -> Result<Cie<'_>, String> {
         initial: &[],
     };
     if c.sized {
-        let len = uleb(d, &mut at)? as usize;
+        let len = uleb(d, &mut at)?.fit::<usize>();
         let end = at + len;
         for letter in &augmentation[1..] {
             match letter {
@@ -397,7 +398,7 @@ impl Rules {
                 (1, _) | (0, 0x00 | 0x2d) => {}
                 // DW_CFA_offset.
                 (2, reg) => {
-                    let n = uleb(d, &mut at)? as i64;
+                    let n = uleb(d, &mut at)?.cast_signed();
                     self.save(u64::from(reg), n * data_align);
                 }
                 // DW_CFA_advance_loc1, 2 and 4.
@@ -407,7 +408,7 @@ impl Rules {
                 // DW_CFA_offset_extended, and its signed form.
                 (0, 0x05) => {
                     let reg = uleb(d, &mut at)?;
-                    let n = uleb(d, &mut at)? as i64;
+                    let n = uleb(d, &mut at)?.cast_signed();
                     self.save(reg, n * data_align);
                 }
                 (0, 0x11) => {
@@ -416,9 +417,9 @@ impl Rules {
                     self.save(reg, n * data_align);
                 }
                 // DW_CFA_def_cfa, DW_CFA_def_cfa_register, DW_CFA_def_cfa_offset.
-                (0, 0x0c) => self.cfa = (uleb(d, &mut at)?, uleb(d, &mut at)? as i64),
+                (0, 0x0c) => self.cfa = (uleb(d, &mut at)?, uleb(d, &mut at)?.cast_signed()),
                 (0, 0x0d) => self.cfa.0 = uleb(d, &mut at)?,
-                (0, 0x0e) => self.cfa.1 = uleb(d, &mut at)? as i64,
+                (0, 0x0e) => self.cfa.1 = uleb(d, &mut at)?.cast_signed(),
                 // DW_CFA_GNU_args_size.
                 (0, 0x2e) => {
                     uleb(d, &mut at)?;
@@ -473,7 +474,7 @@ fn elf(source: &Source<'_>, machine: Machine) -> Result<Vec<Frame>, String> {
         p += 2 * size;
         let mut sites = Vec::new();
         if c.sized {
-            let n = uleb(d, &mut p)? as usize;
+            let n = uleb(d, &mut p)?.fit::<usize>();
             if c.lsda.is_some()
                 && let Some(&to) = eh.targets.get(&(p as u64))
             {
@@ -491,13 +492,13 @@ fn elf(source: &Source<'_>, machine: Machine) -> Result<Vec<Frame>, String> {
         let mut saved = Vec::new();
         for (reg, slot) in rules.saved {
             if let Some(n) = machine.of_dwarf(reg)? {
-                saved.push((n, (slot + cfa) as i32));
+                saved.push((n, (slot + cfa).fit::<i32>()));
             }
         }
         frames.push(Frame {
             name,
             size: range,
-            cfa: cfa as i32,
+            cfa: cfa.fit::<i32>(),
             saved,
             sites,
         });
@@ -533,7 +534,7 @@ fn coff(source: &Source<'_>) -> Result<Vec<Frame>, String> {
         let name = source.name(start)?;
         let d = xdata
             .data
-            .get(info.at as usize..)
+            .get(info.at.fit::<usize>()..)
             .ok_or("unwind codes past their section")?;
         let flags = byte(d, 0)? >> 3;
         if flags & 4 != 0 {
@@ -591,12 +592,12 @@ fn coff(source: &Source<'_>) -> Result<Vec<Frame>, String> {
         let cfa = 8 + at_fp - offset;
         let mut saved: Vec<(u32, i32)> = pushed
             .into_iter()
-            .map(|(r, slot)| (r, (slot + cfa) as i32))
+            .map(|(r, slot)| (r, (slot + cfa).fit::<i32>()))
             .collect();
         saved.extend(
             stored
                 .into_iter()
-                .map(|(r, off)| (r, (-8 - depth + off + cfa) as i32)),
+                .map(|(r, off)| (r, (-8 - depth + off + cfa).fit::<i32>())),
         );
         let mut sites = Vec::new();
         if flags & 3 != 0 {
@@ -605,8 +606,8 @@ fn coff(source: &Source<'_>) -> Result<Vec<Frame>, String> {
         }
         frames.push(Frame {
             name,
-            size: (end.at - start.at) as u32,
-            cfa: cfa as i32,
+            size: (end.at - start.at).fit::<u32>(),
+            cfa: cfa.fit::<i32>(),
             saved,
             sites,
         });
@@ -655,8 +656,8 @@ pub fn table(object: &[u8], symbol: &str) -> Result<Vec<u8>, String> {
         data.extend(0u64.to_le_bytes());
         data.extend(f.size.to_le_bytes());
         data.extend(f.cfa.to_le_bytes());
-        data.extend((f.saved.len() as u32).to_le_bytes());
-        data.extend((f.sites.len() as u32).to_le_bytes());
+        data.extend(f.saved.len().fit::<u32>().to_le_bytes());
+        data.extend(f.sites.len().fit::<u32>().to_le_bytes());
         for (reg, slot) in &f.saved {
             data.extend(reg.to_le_bytes());
             data.extend(slot.to_le_bytes());

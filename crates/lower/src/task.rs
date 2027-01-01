@@ -1,5 +1,6 @@
 //! Tasks, scopes, channels and `select`: the scheduler's operations, through the runtime.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::sync::Arc;
 
@@ -199,10 +200,10 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         let arg = self.as_int(arg);
         let (out, err) = (self.int(i64::from(out)), self.int(i64::from(err)));
         for (k, v) in [size, align, arg, out, err].into_iter().enumerate() {
-            self.store(v, spec, wide + 8 * k as u32);
+            self.store(v, spec, wide + 8 * k.fit::<u32>());
         }
         for (k, v) in [drop, err_drop, err_vtables].into_iter().enumerate() {
-            self.store(v, spec, wide + 40 + w * k as u32);
+            self.store(v, spec, wide + 40 + w * k.fit::<u32>());
         }
         Ok(spec)
     }
@@ -237,7 +238,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         let span = self.cx().span;
         for (which, (off, ty)) in fs.iter().enumerate() {
             let len = self.scratch(8);
-            let which = self.int32(which as u32);
+            let which = self.int32(which.fit::<u32>());
             let p = self
                 .rt_call(RtFn::Trapped, &[which, len])
                 .expect("an address");
@@ -498,7 +499,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
             self.begin(dead);
             return Ok(());
         }
-        let n = arms.len() as u32;
+        let n = arms.len().fit::<u32>();
         let ops = self.scratch(16 * n.max(1));
         let mut ids = Vec::new();
         for (k, a) in (0..).zip(arms) {
@@ -531,7 +532,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         let join = self.new_block();
         for (k, (a, id)) in arms.iter().zip(ids).enumerate() {
             let (yes, no) = (self.new_block(), self.new_block());
-            let is = self.cmp_int(Cmp::Eq, chosen, k as i64);
+            let is = self.cmp_int(Cmp::Eq, chosen, k.fit::<i64>());
             self.branch(is, yes, no);
             self.begin(yes);
             self.select_arm(a, id, range)?;

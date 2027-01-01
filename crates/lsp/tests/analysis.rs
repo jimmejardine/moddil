@@ -1,6 +1,7 @@
 //! The language server's answers (`moddil-lsp`'s `Analysis`), over a small program written to a
 //! file of its own.
 
+use moddil_cast::Fit;
 use std::path::{Path, PathBuf};
 
 use moddil_lsp::{Analysis, CompletionKind, HintKind};
@@ -55,7 +56,7 @@ fn at(text: &str, needle: &str, n: usize, plus: usize) -> u32 {
         .match_indices(needle)
         .nth(n)
         .expect("the needle is there");
-    (i + plus) as u32
+    (i + plus).fit::<u32>()
 }
 
 #[test]

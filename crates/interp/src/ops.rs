@@ -1,5 +1,6 @@
 //! The operators on values: pure, with no access to memory.
 
+use moddil_cast::Low;
 use moddil_mir::{BinOp, UnOp};
 
 use crate::value::Value;
@@ -68,8 +69,8 @@ pub(crate) fn binary(op: BinOp, a: Value, b: Value) -> Value {
         (BinOp::BitAnd, Int(a), Int(b)) => Int(a & b),
         (BinOp::BitOr, Int(a), Int(b)) => Int(a | b),
         (BinOp::BitXor, Int(a), Int(b)) => Int(a ^ b),
-        (BinOp::Shl, Int(a), Int(b)) => Int(a.wrapping_shl(b as u32)),
-        (BinOp::Shr, Int(a), Int(b)) => Int(a.wrapping_shr(b as u32)),
+        (BinOp::Shl, Int(a), Int(b)) => Int(a.wrapping_shl(b.low::<u32>())),
+        (BinOp::Shr, Int(a), Int(b)) => Int(a.wrapping_shr(b.low::<u32>())),
         (BinOp::BitAnd, Bool(a), Bool(b)) => Bool(a & b),
         (BinOp::BitOr, Bool(a), Bool(b)) => Bool(a | b),
         (BinOp::BitXor, Bool(a), Bool(b)) => Bool(a ^ b),

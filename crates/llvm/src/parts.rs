@@ -22,6 +22,7 @@
 //!   options) is in one more module, made on every build of a changed program, with the
 //!   function that registers every part's table of frames, which the entry calls.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use moddil_sema::{FileId, FnId, ModId};
 use std::rc::Rc;
@@ -42,7 +43,7 @@ use crate::{eh, ffi, files_of};
 /// How many of the program's sites a part with `sites` of them is given: more than it
 /// has, so that one more site in a part leaves the parts after it where they are.
 fn room(sites: usize) -> u32 {
-    (sites as u32 + 1).next_power_of_two().max(64)
+    (sites.fit::<u32>() + 1).next_power_of_two().max(64)
 }
 
 /// The function that registers every part's table of frames.

@@ -3,6 +3,7 @@
 //! Floats follow IEEE 754, and their functions come from the `libm` crate, so every platform
 //! gives the same bits.
 
+use moddil_cast::Low;
 use moddil_mir::{BinOp, UnOp};
 use moddil_sema::Num;
 
@@ -21,15 +22,15 @@ fn mask(n: Num) -> u128 {
 pub(crate) fn signed(n: Num, bits: u128) -> i128 {
     if n.is_signed() {
         let shift = 128 - n.bits();
-        ((bits as i128) << shift) >> shift
+        (bits.cast_signed() << shift) >> shift
     } else {
-        bits as i128
+        bits.cast_signed()
     }
 }
 
 /// The value of type `n` for the integer `v`, wrapped to its width.
 pub(crate) fn int(n: Num, v: i128) -> Value {
-    Value::Num(n, (v as u128) & mask(n))
+    Value::Num(n, v.cast_unsigned() & mask(n))
 }
 
 /// For `f16` or `bf16`: which 16-bit float, as the runtime knows them.
@@ -44,11 +45,11 @@ pub(crate) fn half(n: Num) -> Option<moddil_mir::half::Half> {
 /// The `f64` a float value holds (an `f32`, `f16` or `bf16` widened exactly).
 pub(crate) fn float(n: Num, bits: u128) -> f64 {
     if let Some(h) = half(n) {
-        return moddil_mir::half::to_f64(h, bits as u16);
+        return moddil_mir::half::to_f64(h, bits.low::<u16>());
     }
     match n {
-        Num::F32 => f64::from(f32::from_bits(bits as u32)),
-        _ => f64::from_bits(bits as u64),
+        Num::F32 => f64::from(f32::from_bits(bits.low::<u32>())),
+        _ => f64::from_bits(bits.low::<u64>()),
     }
 }
 
@@ -58,7 +59,7 @@ pub(crate) fn from_float(n: Num, v: f64) -> Value {
         return Value::Num(n, u128::from(moddil_mir::half::from_f64(h, v)));
     }
     match n {
-        Num::F32 => Value::Num(n, u128::from((v as f32).to_bits())),
+        Num::F32 => Value::Num(n, u128::from(moddil_cast::nearest_f32(v).to_bits())),
         _ => Value::Num(n, u128::from(v.to_bits())),
     }
 }
@@ -104,12 +105,24 @@ fn f64_op(op: BinOp, a: f64, b: f64) -> Value {
 /// `a op b` on two values of type `n`.
 pub(crate) fn binary(op: BinOp, n: Num, a: u128, b: u128) -> Value {
     match n {
-        Num::F32 => return f32_op(op, f32::from_bits(a as u32), f32::from_bits(b as u32)),
-        Num::F64 => return f64_op(op, f64::from_bits(a as u64), f64::from_bits(b as u64)),
+        Num::F32 => {
+            return f32_op(
+                op,
+                f32::from_bits(a.low::<u32>()),
+                f32::from_bits(b.low::<u32>()),
+            );
+        }
+        Num::F64 => {
+            return f64_op(
+                op,
+                f64::from_bits(a.low::<u64>()),
+                f64::from_bits(b.low::<u64>()),
+            );
+        }
         // A 16-bit float's, on the `f64`s it is, rounded once.
         n if n.is_half() => {
             return match f64_op(op, float(n, a), float(n, b)) {
-                Value::Num(_, r) => from_float(n, f64::from_bits(r as u64)),
+                Value::Num(_, r) => from_float(n, f64::from_bits(r.low::<u64>())),
                 v => v,
             };
         }
@@ -143,10 +156,11 @@ pub(crate) fn binary(op: BinOp, n: Num, a: u128, b: u128) -> Value {
             BinOp::BitAnd => x & y,
             BinOp::BitOr => x | y,
             BinOp::BitXor => x ^ y,
-            BinOp::Shl => x.wrapping_shl(y as u32),
-            BinOp::Shr => x.wrapping_shr(y as u32),
+            BinOp::Shl => x.wrapping_shl(y.low::<u32>()),
+            BinOp::Shr => x.wrapping_shr(y.low::<u32>()),
             op => unreachable!("{op:?} on integers"),
-        }) as u128
+        })
+        .cast_unsigned()
     } else {
         match op {
             BinOp::Add => a.wrapping_add(b),
@@ -157,8 +171,8 @@ pub(crate) fn binary(op: BinOp, n: Num, a: u128, b: u128) -> Value {
             BinOp::BitAnd => a & b,
             BinOp::BitOr => a | b,
             BinOp::BitXor => a ^ b,
-            BinOp::Shl => a.wrapping_shl(b as u32),
-            BinOp::Shr => a.wrapping_shr(b as u32),
+            BinOp::Shl => a.wrapping_shl(b.low::<u32>()),
+            BinOp::Shr => a.wrapping_shr(b.low::<u32>()),
             op => unreachable!("{op:?} on integers"),
         }
     };
@@ -176,7 +190,7 @@ pub(crate) fn overflows(op: BinOp, n: Num, a: u128, b: u128) -> bool {
             let shift = if n.is_signed() {
                 signed(n, b)
             } else {
-                b as i128
+                b.cast_signed()
             };
             if !(0..i128::from(width)).contains(&shift) {
                 return true;
@@ -203,7 +217,7 @@ pub(crate) fn overflows(op: BinOp, n: Num, a: u128, b: u128) -> bool {
             _ => false,
         },
         _ if n == Num::I128 => {
-            let (x, y) = (a as i128, b as i128);
+            let (x, y) = (a.cast_signed(), b.cast_signed());
             match op {
                 BinOp::Add => x.checked_add(y).is_none(),
                 BinOp::Sub => x.checked_sub(y).is_none(),
@@ -232,8 +246,12 @@ pub(crate) fn overflows(op: BinOp, n: Num, a: u128, b: u128) -> bool {
 /// `op` on a value of type `n`.
 pub(crate) fn unary(op: UnOp, n: Num, a: u128) -> Value {
     match (op, n) {
-        (UnOp::Neg, Num::F32) => Value::Num(n, u128::from((-f32::from_bits(a as u32)).to_bits())),
-        (UnOp::Neg, Num::F64) => Value::Num(n, u128::from((-f64::from_bits(a as u64)).to_bits())),
+        (UnOp::Neg, Num::F32) => {
+            Value::Num(n, u128::from((-f32::from_bits(a.low::<u32>())).to_bits()))
+        }
+        (UnOp::Neg, Num::F64) => {
+            Value::Num(n, u128::from((-f64::from_bits(a.low::<u64>())).to_bits()))
+        }
         (UnOp::Neg, Num::F16 | Num::Bf16) => Value::Num(n, a ^ 0x8000),
         (UnOp::Neg, _) => int(n, signed(n, a).wrapping_neg()),
         (UnOp::Not, _) => Value::Num(n, !a & mask(n)),
@@ -248,8 +266,8 @@ pub(crate) fn neg_overflows(n: Num, a: u128) -> bool {
 /// How a value of type `n` is written: `3`, `-1`, `1.5`, `inf`, `NaN`.
 pub(crate) fn text(n: Num, bits: u128) -> String {
     match n {
-        Num::F32 => format!("{:?}", f32::from_bits(bits as u32)),
-        Num::F64 => format!("{:?}", f64::from_bits(bits as u64)),
+        Num::F32 => format!("{:?}", f32::from_bits(bits.low::<u32>())),
+        Num::F64 => format!("{:?}", f64::from_bits(bits.low::<u64>())),
         n if n.is_half() => moddil_mir::num_text(n, bits),
         n if n.is_signed() => signed(n, bits).to_string(),
         _ => bits.to_string(),
@@ -260,7 +278,7 @@ pub(crate) fn text(n: Num, bits: u128) -> String {
 pub(crate) fn float_fn(n: Num, f: moddil_mir::MathFn, x: f64, y: f64) -> Value {
     // The same `libm` functions as native code's (`moddil-rt`).
     let v = if n == Num::F32 {
-        f64::from(f.of_f32(x as f32, y as f32))
+        f64::from(f.of_f32(moddil_cast::nearest_f32(x), moddil_cast::nearest_f32(y)))
     } else {
         f.of_f64(x, y)
     };
@@ -277,7 +295,7 @@ pub(crate) fn convert(
 ) -> Option<Value> {
     use moddil_sema::Ty;
     let (from, bits) = match x {
-        Value::Int(i) => (None, *i as u64 as u128),
+        Value::Int(i) => (None, (*i).cast_unsigned() as u128),
         Value::Num(n, b) => (Some(*n), *b),
         _ => return None,
     };
@@ -288,7 +306,7 @@ pub(crate) fn convert(
     };
     let out = moddil_mir::convert(how.name(), from, bits, to_num)?;
     Some(match to_num {
-        None => Value::Int(out as u64 as i64),
+        None => Value::Int(out.low::<i64>()),
         Some(n) => Value::Num(n, out),
     })
 }

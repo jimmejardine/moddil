@@ -1,6 +1,7 @@
 //! The built-in methods of the text types (`char`, `str`, `String`), and what `Display`
 //! writes for a number, a `bool` or a `char`.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{CharOp, StrOp, TextOp};
 use moddil_sema::Num;
 
@@ -80,7 +81,7 @@ impl Natives<'_> {
             CharOp::IsWhitespace => Value::Bool(ch(stack, 0).is_whitespace()),
             CharOp::IsUppercase => Value::Bool(ch(stack, 0).is_uppercase()),
             CharOp::IsLowercase => Value::Bool(ch(stack, 0).is_lowercase()),
-            CharOp::LenUtf8 => Value::Int(ch(stack, 0).len_utf8() as i64),
+            CharOp::LenUtf8 => Value::Int(ch(stack, 0).len_utf8().fit::<i64>()),
         }
     }
 
@@ -90,7 +91,7 @@ impl Natives<'_> {
         let text = |stack: &Stack<'_>, i: usize| text(args, stack, i);
         match op {
             StrOp::ByteAt | StrOp::BytesBetween => unreachable!("`str::{}`", op.name()),
-            StrOp::Len => Value::Int(text(stack, 0).len() as i64),
+            StrOp::Len => Value::Int(text(stack, 0).len().fit::<i64>()),
             StrOp::QuotedText => str_of(format!("{:?}", text(stack, 0))),
             // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
             StrOp::FloatBits => {
@@ -140,7 +141,7 @@ impl Natives<'_> {
                     .iter()
                     .take(len)
                     .map(|b| match b {
-                        Value::Num(_, b) => *b as u8,
+                        Value::Num(_, b) => (*b).low::<u8>(),
                         other => unreachable!("a byte: {other:?}"),
                     })
                     .collect();

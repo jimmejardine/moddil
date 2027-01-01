@@ -1,5 +1,6 @@
 //! Writing a naga function: its expressions, each emitted where it is made, and its statements.
 
+use moddil_cast::Fit;
 use naga::{
     BinaryOperator, Binding, Block, Expression, Function, FunctionArgument, FunctionResult,
     GlobalVariable, Handle, Literal, LocalVariable, ScalarKind, Statement as S, Type,
@@ -37,7 +38,7 @@ impl Writer {
             ty,
             binding,
         });
-        self.f.arguments.len() as u32 - 1
+        self.f.arguments.len().fit::<u32>() - 1
     }
 
     pub(crate) fn result(&mut self, ty: Handle<Type>) {

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use moddil_cast::{Fit, Low};
 use moddil_layout::{Data, Layouts, Shape, Tag};
 use moddil_sema::{AdtId, FnId, Num, Ty};
 
@@ -161,12 +162,12 @@ impl Writer<'_, '_, '_> {
             (Shape::Scalar(_), Frozen::Fn(f)) => out.point(at, FrozenRef::Fn(*f)),
             (Shape::Scalar(t), v) => {
                 let bits = match v {
-                    Frozen::Int(i) => *i as u64 as u128,
+                    Frozen::Int(i) => (*i).cast_unsigned() as u128,
                     // A `usize` or `isize` computed past what this target's word holds.
                     Frozen::Num(n, bits) if n.is_pointer_sized() && t.bits() < 64 => {
-                        let v = *bits as u64;
+                        let v = (*bits).low::<u64>();
                         let fits = if n.is_signed() {
-                            i32::try_from(v as i64).is_ok()
+                            i32::try_from(v.cast_signed()).is_ok()
                         } else {
                             u32::try_from(v).is_ok()
                         };
@@ -179,7 +180,7 @@ impl Writer<'_, '_, '_> {
                     // storage (`num.types.3`).
                     Frozen::Num(n, bits) if n.is_odd() && n.is_signed() => {
                         let k = 128 - n.bits();
-                        (((*bits << k) as i128) >> k) as u128
+                        ((*bits << k).cast_signed() >> k).cast_unsigned()
                     }
                     Frozen::Num(_, bits) => *bits,
                     Frozen::Bool(b) => u128::from(*b),
@@ -200,7 +201,7 @@ impl Writer<'_, '_, '_> {
                     Frozen::Array(xs) | Frozen::Buf(xs) => xs.len(),
                     _ => return Err(unsupported()),
                 };
-                let array = Ty::array((**elem).clone(), Ty::Len(n as i64));
+                let array = Ty::array((**elem).clone(), Ty::Len(n.fit::<i64>()));
                 let d = self.pointee(*i, &array)?;
                 out.point(at, FrozenRef::Datum(d));
                 out.put(at + wb, n as u128, wb as usize);
@@ -217,7 +218,7 @@ impl Writer<'_, '_, '_> {
                     self.out.push(None);
                     let mut elems = zeroes((stride as usize) * xs.len(), el.align);
                     for (k, x) in xs.iter().enumerate() {
-                        self.write(&mut elems, stride * k as u32, x, elem)?;
+                        self.write(&mut elems, stride * k.fit::<u32>(), x, elem)?;
                     }
                     self.out[id] = Some(elems);
                     out.point(at, FrozenRef::Datum(id));
@@ -232,7 +233,7 @@ impl Writer<'_, '_, '_> {
             }
             (Shape::Array { elem, stride, .. }, Frozen::Array(xs)) => {
                 for (k, x) in xs.iter().enumerate() {
-                    self.write(out, at + stride * k as u32, x, elem)?;
+                    self.write(out, at + stride * k.fit::<u32>(), x, elem)?;
                 }
             }
             (

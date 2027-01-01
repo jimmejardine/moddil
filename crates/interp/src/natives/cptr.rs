@@ -8,6 +8,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{FfiOp, PtrOp, TrapClass};
 use moddil_sema::{LangType, Num, Ty};
 
@@ -64,12 +65,13 @@ impl Natives<'_> {
                 let n = args[1].as_int();
                 match &args[0] {
                     Value::Foreign(a) => stride(&elem())
-                        .map(|s| Value::Foreign(a.wrapping_add((n as u64).wrapping_mul(s)))),
+                        .map(|s| Value::Foreign(a.wrapping_add(n.cast_unsigned().wrapping_mul(s)))),
                     // Along C's memory, from the place there (`ffi.native.2`).
                     Value::Ref(p, _) if p.frame == crate::cmem::CMEM => {
                         let (a, _) = stack.cmem().at(p);
-                        stride(&elem())
-                            .map(|s| Value::Foreign(a.wrapping_add((n as u64).wrapping_mul(s))))
+                        stride(&elem()).map(|s| {
+                            Value::Foreign(a.wrapping_add(n.cast_unsigned().wrapping_mul(s)))
+                        })
                     }
                     // Along the array the place is in.
                     Value::Ref(p, m) => match p.path.split_last() {
@@ -77,7 +79,7 @@ impl Natives<'_> {
                             let at = i64::from(last) + n;
                             let mut q = p.clone();
                             q.path = rest.into();
-                            q.path.push(at as u32);
+                            q.path.push(at.low::<u32>());
                             if at < 0 {
                                 Err(TrapClass::IndexOutOfBounds)
                             } else {
@@ -141,7 +143,9 @@ impl Natives<'_> {
             }
             FfiOp::CLen => match &args[0] {
                 // SAFETY: as the function's caller promises, a NUL-terminated string.
-                Value::Foreign(a) => Ok(Value::Int(unsafe { strlen(*a as *const u8) } as i64)),
+                Value::Foreign(a) => Ok(Value::Int(
+                    (unsafe { strlen(*a as *const u8) }).fit::<i64>(),
+                )),
                 Value::Ref(p, _) => {
                     // A Moddil array of bytes, from the place on.
                     let (start, parent) = match p.path.split_last() {
@@ -157,7 +161,8 @@ impl Natives<'_> {
                             xs.iter()
                                 .skip(start)
                                 .take_while(|x| !matches!(x, Value::Num(_, 0)))
-                                .count() as i64,
+                                .count()
+                                .fit::<i64>(),
                         )),
                         _ => Err(TrapClass::Unimplemented),
                     }
@@ -181,8 +186,8 @@ impl Natives<'_> {
                     // A copy of C's bytes, as text.
                     Value::Foreign(a) => {
                         let s = stride(&t)?;
-                        let mut xs = Vec::with_capacity(n.max(0) as usize);
-                        for k in 0..n.max(0) as u64 {
+                        let mut xs = Vec::with_capacity(n.max(0).fit::<usize>());
+                        for k in 0..n.max(0).cast_unsigned() {
                             // SAFETY: as the function's caller promises, `n` values at `a`.
                             match unsafe { stack.cmem().load(self.items, a + k * s, &t) } {
                                 Ok(v) => xs.push(v),
@@ -193,7 +198,7 @@ impl Natives<'_> {
                             let bytes: Vec<u8> = xs
                                 .iter()
                                 .map(|v| match v {
-                                    Value::Num(_, b) => *b as u8,
+                                    Value::Num(_, b) => (*b).low::<u8>(),
                                     _ => 0,
                                 })
                                 .collect();
@@ -213,7 +218,7 @@ impl Natives<'_> {
                         Some((&last, rest)) => {
                             let mut q = p.clone();
                             q.path = rest.into();
-                            q.span = Some((last, n.max(0) as u32));
+                            q.span = Some((last, u32::try_from(n.max(0)).unwrap_or(u32::MAX)));
                             Ok(Value::Ref(q, op == FfiOp::SliceMut))
                         }
                         None => Err(TrapClass::Unimplemented),
@@ -249,7 +254,7 @@ impl Natives<'_> {
                     Value::Array(xs) | Value::Buf(_, xs) => (elem(), xs),
                     _ => return Err(TrapClass::Unimplemented),
                 };
-                let s = stride(&t)? as usize;
+                let s = stride(&t)?.fit::<usize>();
                 let mut bytes = vec![0u8; (s * values.len()).max(8)];
                 for (k, v) in values.iter().enumerate() {
                     if stack

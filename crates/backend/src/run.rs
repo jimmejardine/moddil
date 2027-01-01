@@ -3,6 +3,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use moddil_mir::{CompileError, Site};
 use moddil_sema::{AdtId, Ty};
 use moddil_syntax::TextRange;
@@ -31,7 +32,7 @@ impl Memory for RawMemory {
         // SAFETY: the renderer reads only inside live values the code hands it.
         unsafe {
             std::ptr::copy_nonoverlapping(
-                addr as usize as *const u8,
+                addr.fit::<usize>() as *const u8,
                 bytes.as_mut_ptr(),
                 n as usize,
             );
@@ -44,7 +45,7 @@ impl Memory for RawMemory {
             return Vec::new();
         }
         // SAFETY: as above.
-        unsafe { std::slice::from_raw_parts(addr as usize as *const u8, n).to_vec() }
+        unsafe { std::slice::from_raw_parts(addr.fit::<usize>() as *const u8, n).to_vec() }
     }
 }
 

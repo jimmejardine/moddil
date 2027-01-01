@@ -8,6 +8,7 @@
 //! only `FnOnce`.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -223,7 +224,7 @@ impl Checker<'_> {
             Some(h) => self.bounds.control_of(h, &mut self.solver),
             None => None,
         };
-        self.scope.enter_closure(index(e) as u32, lists);
+        self.scope.enter_closure(index(e).fit::<u32>(), lists);
         self.check(body, &rt);
         self.scope.leave_closure();
         let (errors, _) = self.raised.leave();
@@ -233,7 +234,7 @@ impl Checker<'_> {
         self.closures.push(e);
         let made = Ty::Closure(Arc::new(ClosureTy {
             owner: self.owner,
-            expr: index(e) as u32,
+            expr: index(e).fit::<u32>(),
             args: self.owner_args.clone().into(),
             params: ptys.into(),
             ret: rt,
@@ -279,7 +280,7 @@ impl Checker<'_> {
         }
         let made = Ty::Anon(Arc::new(crate::ty::AnonTy {
             owner: self.owner,
-            expr: index(e) as u32,
+            expr: index(e).fit::<u32>(),
             trait_ref: trait_ref.clone(),
             methods: out.into(),
         }));
@@ -714,7 +715,7 @@ impl Checker<'_> {
             let (kind, mut captures) =
                 self.captured(c, *body, &parents, &kinds, of_anon.contains(&c));
             kinds.insert(c, kind);
-            if stored.contains(&(index(c) as u32)) {
+            if stored.contains(&index(c).fit::<u32>()) {
                 self.own_captures(c, &mut captures);
             }
             let types = self.capture_types(&captures, &finals);
@@ -724,7 +725,7 @@ impl Checker<'_> {
             let mut new = old.map(&mut |t| finalize(t, &finals));
             new.kind = kind;
             new.captures = types.into();
-            finals.insert(index(c) as u32, Arc::new(new));
+            finals.insert(index(c).fit::<u32>(), Arc::new(new));
             self.out.captures.insert(c, captures);
         }
         self.share_anon_captures(&mut finals);
@@ -1131,10 +1132,10 @@ impl Checker<'_> {
                         ),
                     );
                 }
-                if let Some(old) = finals.get(&(index(c) as u32)).cloned() {
+                if let Some(old) = finals.get(&index(c).fit::<u32>()).cloned() {
                     let mut new = (*old).clone();
                     new.captures = types.clone().into();
-                    finals.insert(index(c) as u32, Arc::new(new));
+                    finals.insert(index(c).fit::<u32>(), Arc::new(new));
                 }
                 self.out.captures.insert(c, shared.clone());
             }
@@ -1237,7 +1238,7 @@ impl Walk<'_, '_> {
         };
         let kind = match of {
             Ty::Closure(c) => (self.kinds.iter())
-                .find(|(x, _)| index(**x) as u32 == c.expr)
+                .find(|(x, _)| index(**x).fit::<u32>() == c.expr)
                 .map_or(ClosureKind::FnOnce, |(_, k)| *k),
             Ty::Dyn(tr, _) => self.cx.closure_trait(tr.trait_)?,
             // A closure parameter, as the strongest of its bounds lets it be called.

@@ -153,7 +153,7 @@ impl Machine<'_> {
                     .wrapping_add(0x9E37_79B9_7F4A_7C15);
                 z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
                 z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                Value::Int((z ^ (z >> 31)).max(1) as i64)
+                Value::Int((z ^ (z >> 31)).max(1).cast_signed())
             }
             // The interpreter's own memory does not run out before the host's does, so the one
             // that may give null gives what the other does.
@@ -294,7 +294,7 @@ impl Machine<'_> {
             }
             None => (8, 8),
         };
-        let (stride, align) = (stride as i64, align as i64);
+        let (stride, align) = (stride.cast_signed(), align.cast_signed());
         match op {
             // New storage, from the allocator in scope.
             BufOp::WithCapacity | BufOp::FromArray => {

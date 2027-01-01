@@ -5,6 +5,7 @@ use moddil_backend::{Backend, Options};
 
 use crate::expect::type_of_shown;
 use crate::*;
+use moddil_cast::Fit;
 use moddil_sema::{FileId, TestId};
 
 /// Every implementation, in the order the suite runs them. `skips.toml` has a section for each
@@ -34,7 +35,7 @@ impl Implementation for MirInterpreter {
             Err(problems) => {
                 let mut outcome = Outcome::default();
                 for p in problems {
-                    let line = line_col(&p.text, p.range.start as u32).0;
+                    let line = line_col(&p.text, p.range.start.fit::<u32>()).0;
                     outcome
                         .diagnostics
                         .insert(((p.display.clone(), line), p.code.to_string()));

@@ -1,6 +1,7 @@
 //! The frame stack: every frame's locals and where it is in its body. All memory lives here, so a
 //! borrow is a [`Pointer`] into a frame, and only this module reads or writes through one.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{Body, Const, Local, Operand, Place, Projection, Statement, Terminator};
 use moddil_sema::{AdtId, Db, FileId, FnId, ItemTree, Program, Src, Ty};
 use moddil_syntax::TextRange;
@@ -294,7 +295,7 @@ impl<'a> Stack<'a> {
     /// const's (`comptime.static.1`), by its item and its instance's type arguments: numbered
     /// after the functions, so it never meets a const item's.
     pub(crate) fn block_static(&mut self, item: moddil_sema::Item, targs: Vec<Ty>) -> Static {
-        let next = Static(u32::MAX / 2 + self.blocks.len() as u32);
+        let next = Static(u32::MAX / 2 + self.blocks.len().fit::<u32>());
         *self.blocks.entry((item, targs)).or_insert(next)
     }
 
@@ -596,10 +597,10 @@ impl<'a> Stack<'a> {
                 Projection::Index(l) => {
                     let i = self.int_of(*l);
                     let start = ptr.span.take().map_or(0, |(s, _)| s);
-                    ptr.path.push(start + i as u32);
+                    ptr.path.push(start + i.low::<u32>());
                 }
                 Projection::Subslice(a, b) => {
-                    let (a, b) = (self.int_of(*a) as u32, self.int_of(*b) as u32);
+                    let (a, b) = (self.int_of(*a).low::<u32>(), self.int_of(*b).low::<u32>());
                     if ptr.frame == CMEM {
                         ptr = self.cmem.part_of(self.items, &ptr, a, b - a);
                         continue;
@@ -851,7 +852,7 @@ impl<'a> Stack<'a> {
             // A borrow of C's memory is an array's place, whose type says how many.
             return match self.cmem.at(ptr).1 {
                 Ty::Array(_, n) => match *n {
-                    Ty::Len(n) => n.max(0) as usize,
+                    Ty::Len(n) => n.max(0).fit::<usize>(),
                     _ => unreachable!("a C array's length"),
                 },
                 _ => len(&self.load(ptr)),

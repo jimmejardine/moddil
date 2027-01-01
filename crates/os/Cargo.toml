@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+moddil-cast.workspace = true
 moddil-env.workspace = true
 moddil-sched.workspace = true
 ctrlc.workspace = true

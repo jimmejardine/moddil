@@ -9,6 +9,7 @@
 //! function's is, and defines the associated type as what its receiver carries.
 
 use crate::items::LangType;
+use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -32,7 +33,7 @@ impl Collector<'_> {
             self.reporter.report(sig.src, sig.origin, vec![d]);
             return;
         }
-        let k = self.tree.traits[t].assoc.len() as u32;
+        let k = self.tree.traits[t].assoc.len().fit::<u32>();
         let name = format!("{}::Received", sig.name);
         let def = &mut self.tree.traits[t];
         def.assoc.push((name.clone(), sig.name_range));
@@ -136,7 +137,7 @@ impl Collector<'_> {
                 Ty::Adt(rx, "Receiver".into(), vec![item.clone()].into()),
             ),
             // From any of the parameters: the place may be reached through any of them.
-            ret_from: (0..sig.params.len() as u32).collect(),
+            ret_from: (0..sig.params.len().fit::<u32>()).collect(),
             ..part("{receiver}", false)
         };
         let mut rest = part("{rest}", true);

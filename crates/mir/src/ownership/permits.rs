@@ -9,6 +9,7 @@
 //! [`Permits::of_closure`] for a closure's call (`view.borrow.6`). Nothing about a body, or
 //! about the types a call gives, goes into one.
 
+use moddil_cast::Fit;
 use moddil_sema::{
     Container, FnId, ItemTree, Keep, LangTrait, ParamId, Pred, Seen, TraitId, TraitRef, Ty,
 };
@@ -110,7 +111,7 @@ impl Permits {
         let (ret, fails) = (into(&sig.ret), into(&sig.fails));
         let result = (params.iter().enumerate())
             .map(|(i, p)| {
-                if lends && sig.ret_from.contains(&(i as u32)) {
+                if lends && sig.ret_from.contains(&i.fit::<u32>()) {
                     Flow::Passed
                 } else if lends && !sig.ret_from.is_empty() && matches!(sig.ret, Ty::Ref(..)) {
                     // A borrow of what those arguments reach: what it points to holds
@@ -155,8 +156,8 @@ impl Permits {
             .map(|(i, from)| {
                 (params.iter().enumerate())
                     .map(|(j, into)| {
-                        let said =
-                            sig.params[j].from.contains(&(i as u32)) || g.given(i, &g.named(into));
+                        let said = sig.params[j].from.contains(&i.fit::<u32>())
+                            || g.given(i, &g.named(into));
                         if said && i != j {
                             return Flow::Passed;
                         }

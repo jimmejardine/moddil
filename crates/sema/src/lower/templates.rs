@@ -6,6 +6,7 @@
 //! comes out is ordinary HIR, checked like hand-written code.
 
 use crate::items::LangType;
+use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -146,8 +147,8 @@ impl Lowerer<'_> {
             return None;
         }
         match (t.adt, &t.ty) {
-            (Some(adt), _) => Some(self.items.variant(adt, 0).fields.len() as u32),
-            (None, Ty::Tuple(elems)) => Some(elems.len() as u32),
+            (Some(adt), _) => Some(self.items.variant(adt, 0).fields.len().fit::<u32>()),
+            (None, Ty::Tuple(elems)) => Some(elems.len().fit::<u32>()),
             _ => None,
         }
     }
@@ -231,7 +232,7 @@ impl Lowerer<'_> {
                     })
             });
         if let (Some(n), Some(v), Some(adt)) = (&name, of_variant, self.template_enum()) {
-            let count = self.items.variant(adt, v).fields.len() as u32;
+            let count = self.items.variant(adt, v).fields.len().fit::<u32>();
             let each = (0..count)
                 .map(|k| Reflect::Field(FieldRef { variant: v, k }))
                 .collect();
@@ -267,7 +268,7 @@ impl Lowerer<'_> {
                     );
                     return None;
                 };
-                let count = self.items.adts[adt].variants.len() as u32;
+                let count = self.items.adts[adt].variants.len().fit::<u32>();
                 Some((n, (0..count).map(Reflect::Variant).collect()))
             }
             _ => {
@@ -406,7 +407,7 @@ impl Lowerer<'_> {
         for (i, local) in known.locals.iter().enumerate() {
             if let Some(local) = *local {
                 let bind = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
-                fields.push((i as u32, bind));
+                fields.push((i.fit::<u32>(), bind));
             }
         }
         let variant = known.variant;

@@ -29,6 +29,7 @@
 //! - cleanup code is not followed, and nothing is reported in a branch of an `if const` on the
 //!   target ([`loud`]), in a test, a closure, a const item or code a derive or a template made.
 
+use moddil_cast::Fit;
 use std::collections::{HashMap, HashSet};
 
 use moddil_sema::{Callee, Code, Db, Diagnostic, FnId, Item, Owner, Program, Ty};
@@ -1040,7 +1041,7 @@ impl<'db> Pass<'_, 'db> {
             && let Some(name) = bound()
         {
             return Some(Side {
-                of: Some((d.kind, (param - 1) as u32, d.place.projection.clone())),
+                of: Some((d.kind, (param - 1).fit::<u32>(), d.place.projection.clone())),
                 add: lin.add,
                 shown: match d.kind {
                     Kind::Int => name,
@@ -1069,7 +1070,7 @@ impl<'db> Pass<'_, 'db> {
         }
         let shown = shown.unwrap_or_else(|| "a value".to_string());
         Some(Side {
-            of: Some((d.kind, (param - 1) as u32, d.place.projection.clone())),
+            of: Some((d.kind, (param - 1).fit::<u32>(), d.place.projection.clone())),
             add: lin.add,
             shown: match d.kind {
                 Kind::Int => shown,

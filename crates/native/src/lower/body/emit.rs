@@ -4,6 +4,7 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::{DataId, FuncId};
+use moddil_cast::{Fit, Low};
 use moddil_layout::{Layout, Layouts, Scalar, TargetSpec};
 use moddil_lower::{
     Cmp, Ctx, Emit, FloatCmp, FloatFn, Given, Home, Ir, PlaceRef, Run, Threads, Val,
@@ -58,20 +59,23 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             types::F32 => self
                 .b
                 .ins()
-                .f32const(ir::immediates::Ieee32::with_bits(bits as u32)),
+                .f32const(ir::immediates::Ieee32::with_bits(bits.low::<u32>())),
             types::F64 => self
                 .b
                 .ins()
-                .f64const(ir::immediates::Ieee64::with_bits(bits as u64)),
+                .f64const(ir::immediates::Ieee64::with_bits(bits.low::<u64>())),
             types::I128 => {
-                let lo = self.b.ins().iconst(types::I64, bits as u64 as i64);
-                let hi = self.b.ins().iconst(types::I64, (bits >> 64) as u64 as i64);
+                let lo = self.b.ins().iconst(types::I64, bits.low::<i64>());
+                let hi = self
+                    .b
+                    .ins()
+                    .iconst(types::I64, ((bits >> 64) as u64).cast_signed());
                 self.b.ins().iconcat(lo, hi)
             }
             // (As an immediate of its width, sign-extended.)
             t => {
                 let k = 64 - t.bits();
-                self.b.ins().iconst(t, ((bits as u64 as i64) << k) >> k)
+                self.b.ins().iconst(t, ((bits.low::<i64>()) << k) >> k)
             }
         }
     }
@@ -813,7 +817,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
 
     fn number_site(&mut self, site: Site) -> u32 {
         self.c.sites.push(site);
-        (self.c.sites.len() - 1) as u32
+        (self.c.sites.len() - 1).fit::<u32>()
     }
 
     fn site_value(&mut self, n: u32) -> ir::Value {

@@ -18,6 +18,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use std::cell::UnsafeCell;
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -125,7 +126,7 @@ impl Bufs {
         unsafe {
             let e = &mut *self.entries.add(usize::from(tail & (BUFFERS - 1)));
             e.set_addr(self.bytes.add(usize::from(id) * BUFFER) as u64);
-            e.set_len(BUFFER as u32);
+            e.set_len(BUFFER.fit::<u32>());
             e.set_bid(id);
             let shared = types::BufRingEntry::tail(self.entries).cast::<AtomicU16>();
             (*shared).store(tail.wrapping_add(1), Ordering::Release);

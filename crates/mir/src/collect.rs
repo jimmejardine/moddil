@@ -17,6 +17,7 @@
 //! [`call_graph`] is the same walk, kept as a graph for a check of what the program's code may
 //! do ([`CallGraph`]): which instance calls which, where, and where each asks for storage.
 
+use moddil_cast::Fit;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -1502,7 +1503,7 @@ impl Collector<'_, '_> {
         let items = self.mono.items();
         let Ty::Adt(a, ..) = ty else { return };
         for v in 0..items.adts[*a].variants.len().max(1) {
-            for field in items.field_types(ty, v as u32) {
+            for field in items.field_types(ty, v.fit::<u32>()) {
                 self.drop(&self.mono.concrete(&field, &[]));
             }
         }

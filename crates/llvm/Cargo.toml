@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+moddil-cast.workspace = true
 moddil-env.workspace = true
 moddil-backend.workspace = true
 moddil-check.workspace = true
@@ -27,6 +28,7 @@ libloading.workspace = true
 object.workspace = true
 
 [build-dependencies]
+moddil-cast.workspace = true
 moddil-env.workspace = true
 object.workspace = true
 

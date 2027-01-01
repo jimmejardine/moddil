@@ -5,13 +5,14 @@
 #![cfg(target_os = "linux")]
 #![allow(unsafe_code)]
 
+use moddil_cast::{Fit, Low};
 use moddil_os::aio;
 use moddil_os::files::{AMBIENT, Files, READ, WRITE};
 
 /// Has `io_uring_setup` fail with `EPERM` on this thread and those it starts.
 fn refuse_io_uring() {
     let stmt = |code: u32, k: u32| libc::sock_filter {
-        code: code as u16,
+        code: code.fit::<u16>(),
         jt: 0,
         jf: 0,
         k,
@@ -20,10 +21,10 @@ fn refuse_io_uring() {
         // The system call's number: the first field of `seccomp_data`.
         stmt(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0),
         libc::sock_filter {
-            code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+            code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K).fit::<u16>(),
             jt: 0,
             jf: 1,
-            k: libc::SYS_io_uring_setup as u32,
+            k: libc::SYS_io_uring_setup.low::<u32>(),
         },
         stmt(
             libc::BPF_RET | libc::BPF_K,
@@ -32,7 +33,7 @@ fn refuse_io_uring() {
         stmt(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW),
     ];
     let prog = libc::sock_fprog {
-        len: filter.len() as u16,
+        len: filter.len().fit::<u16>(),
         filter: filter.as_mut_ptr(),
     };
     // SAFETY: the filter is four valid instructions, alive across the call, which copies them.

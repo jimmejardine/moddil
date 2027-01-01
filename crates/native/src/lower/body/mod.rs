@@ -6,6 +6,7 @@ mod ffi;
 mod simd;
 mod trap;
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 
@@ -156,7 +157,7 @@ impl<M: Target> Compiler<'_, M> {
             lines.push(crate::dwarf::FnLines {
                 id,
                 name: body.name.clone(),
-                size: code.buffer.data().len() as u32,
+                size: code.buffer.data().len().fit::<u32>(),
                 runs,
             });
         }
@@ -168,14 +169,14 @@ impl<M: Target> Compiler<'_, M> {
     /// `file`: the call's alone, so that its return address names the site.
     fn call_srcloc(&mut self, file: FileId, offset: u32, site: u32) -> ir::SourceLoc {
         self.places.push((file, offset));
-        let loc = ir::SourceLoc::new(self.places.len() as u32);
+        let loc = ir::SourceLoc::new(self.places.len().fit::<u32>());
         self.counted.insert(loc.bits(), site);
         loc
     }
 
     /// The source location of the code from offset `offset` of file `file`.
     fn srcloc(&mut self, file: FileId, offset: u32) -> ir::SourceLoc {
-        let n = self.places.len() as u32;
+        let n = self.places.len().fit::<u32>();
         let id = *self.place_ids.entry((file, offset)).or_insert(n);
         if id == n {
             self.places.push((file, offset));
@@ -278,7 +279,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         .map(|j| {
                             let v = self.b.declare_var(*vt);
                             let flags = ir::MemFlagsData::new().with_notrap();
-                            let x = self.b.ins().load(*vt, flags, at, (j * 16) as i32);
+                            let x = self.b.ins().load(*vt, flags, at, (j * 16).fit::<i32>());
                             self.b.def_var(v, x);
                             v
                         })

@@ -2,6 +2,8 @@
 
 pub mod half;
 
+use moddil_cast::{Fit, Low, whole};
+
 /// The float functions: each one's variant, its name in the prelude, and `libm`'s functions for
 /// an `f64` and an `f32`.
 macro_rules! math_fns {
@@ -161,7 +163,7 @@ impl N {
         let odd = code
             .checked_sub(ODD)
             .is_some_and(|k| (1..128).contains(&(k % 128)) && k < 256);
-        ((1..=NUMS.len() as u32).contains(&code) || odd).then_some(N(code))
+        ((1..=NUMS.len().fit::<u32>()).contains(&code) || odd).then_some(N(code))
     }
     /// An integer of an odd width: whether it is signed, and its width.
     fn odd(self) -> Option<(bool, u32)> {
@@ -226,25 +228,25 @@ fn mask(n: N) -> u128 {
 fn signed(n: N, bits: u128) -> i128 {
     if n.is_signed() {
         let shift = 128 - n.bits();
-        ((bits as i128) << shift) >> shift
+        (bits.cast_signed() << shift) >> shift
     } else {
-        bits as i128
+        bits.cast_signed()
     }
 }
 
 /// The bits of type `n` for the integer `v`, wrapped to its width.
 fn int(n: N, v: i128) -> u128 {
-    (v as u128) & mask(n)
+    v.cast_unsigned() & mask(n)
 }
 
 /// The `f64` a float of type `n` holds (an `f32`, `f16` or `bf16` widened exactly).
 fn float(n: N, bits: u128) -> f64 {
     if let Some(h) = n.half() {
-        half::to_f64(h, bits as u16)
+        half::to_f64(h, bits.low::<u16>())
     } else if n.is_f32() {
-        f64::from(f32::from_bits(bits as u32))
+        f64::from(f32::from_bits(bits.low::<u32>()))
     } else {
-        f64::from_bits(bits as u64)
+        f64::from_bits(bits.low::<u64>())
     }
 }
 
@@ -253,7 +255,7 @@ fn from_float(n: N, v: f64) -> u128 {
     if let Some(h) = n.half() {
         u128::from(half::from_f64(h, v))
     } else if n.is_f32() {
-        u128::from((v as f32).to_bits())
+        u128::from(moddil_cast::nearest_f32(v).to_bits())
     } else {
         u128::from(v.to_bits())
     }
@@ -269,7 +271,7 @@ enum Exact {
 
 fn exact(from: Option<N>, bits: u128) -> Exact {
     match from {
-        None => Exact::Int(i128::from(bits as u64 as i64)),
+        None => Exact::Int(i128::from(bits.low::<i64>())),
         Some(n) if n.is_float() => Exact::Float(float(n, bits)),
         Some(n) if n.is_u128() && bits > i128::MAX as u128 => Exact::Big(bits),
         Some(n) => Exact::Int(signed(n, bits)),
@@ -279,12 +281,13 @@ fn exact(from: Option<N>, bits: u128) -> Exact {
 /// The bits of type `to` for the integer `v`, if it holds it exactly.
 fn int_to(v: i128, to: Option<N>) -> Option<u128> {
     match to {
-        None => i64::try_from(v).ok().map(|i| u128::from(i as u64)),
+        None => i64::try_from(v).ok().map(|i| u128::from(i.cast_unsigned())),
         Some(n) if n.is_float() => {
             let f = v as f64;
             // Exact if it converts back to the same integer.
             let back = float(n, from_float(n, f));
-            (back.is_finite() && back as i128 == v && back == v as f64).then(|| from_float(n, f))
+            (back.is_finite() && whole::<i128>(back) == v && back == v as f64)
+                .then(|| from_float(n, f))
         }
         Some(n) => {
             let (lo, hi) = n.int_range();
@@ -299,7 +302,7 @@ fn int_to(v: i128, to: Option<N>) -> Option<u128> {
 pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
     let (from, to) = (N::of(from), N::of(to));
     let bits = match from {
-        None => u128::from(bits as u64),
+        None => u128::from(bits.low::<u64>()),
         Some(_) => bits,
     };
     match how {
@@ -309,7 +312,7 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
                 Some(n) if n.is_u128() => Some(v),
                 Some(n) if n.is_float() => {
                     let f = v as f64;
-                    (f as u128 == v).then(|| from_float(n, f))
+                    (whole::<u128>(f) == v).then(|| from_float(n, f))
                 }
                 _ => None,
             },
@@ -320,13 +323,13 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
                 }
                 _ => {
                     (f.is_finite() && f.fract() == 0.0).then_some(())?;
-                    int_to(f as i128, to).filter(|_| (f as i128) as f64 == f)
+                    int_to(whole(f), to).filter(|_| whole::<i128>(f) as f64 == f)
                 }
             },
         },
         // The low bits, or the bits read again: both keep the bits the target's width holds.
         "truncate" | "wrap" => Some(match to {
-            None => u128::from(bits as u64),
+            None => u128::from(bits.low::<u64>()),
             Some(n) => bits & mask(n),
         }),
         _ => {
@@ -336,9 +339,11 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
                 Exact::Float(_) => return None,
             };
             Some(match to {
-                None => {
-                    u128::from(v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64 as u64)
-                }
+                None => u128::from(
+                    v.clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                        .fit::<i64>()
+                        .cast_unsigned(),
+                ),
                 Some(n) => {
                     let (lo, hi) = n.int_range();
                     int(n, v.clamp(lo, hi))
@@ -351,14 +356,14 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
 /// How a number of type code `code` with bits `bits` is written.
 pub fn text(code: u32, bits: u128) -> String {
     match N::of(code) {
-        None => (bits as u64 as i64).to_string(),
+        None => (bits.low::<i64>()).to_string(),
         Some(n) if n.is_float() => {
             if let Some(h) = n.half() {
-                half::text(h, bits as u16)
+                half::text(h, bits.low::<u16>())
             } else if n.is_f32() {
-                format!("{:?}", f32::from_bits(bits as u32))
+                format!("{:?}", f32::from_bits(bits.low::<u32>()))
             } else {
-                format!("{:?}", f64::from_bits(bits as u64))
+                format!("{:?}", f64::from_bits(bits.low::<u64>()))
             }
         }
         Some(n) if n.is_signed() => signed(n, bits).to_string(),
@@ -381,7 +386,7 @@ pub fn float_bits(f32: bool, text: &str) -> u64 {
 /// (`expr.fmt.spec.3`): an `f32` if `f32` says so, else an `f64`, from its bits.
 pub fn fixed_text(f32: bool, bits: u64, digits: usize) -> String {
     if f32 {
-        format!("{:.*}", digits, f32::from_bits(bits as u32))
+        format!("{:.*}", digits, f32::from_bits(bits.low::<u32>()))
     } else {
         format!("{:.*}", digits, f64::from_bits(bits))
     }
@@ -391,14 +396,14 @@ pub fn fixed_text(f32: bool, bits: u64, digits: usize) -> String {
 /// many as it needs for `None`), the `e` upper-case for `upper`: an `f32` if `f32` says so.
 pub fn exp_text(f32: bool, bits: u64, digits: Option<usize>, upper: bool) -> String {
     let x = if f32 {
-        f64::from(f32::from_bits(bits as u32))
+        f64::from(f32::from_bits(bits.low::<u32>()))
     } else {
         f64::from_bits(bits)
     };
     let s = match (digits, f32) {
-        (Some(d), true) => format!("{:.*e}", d, x as f32),
+        (Some(d), true) => format!("{:.*e}", d, moddil_cast::nearest_f32(x)),
         (Some(d), false) => format!("{x:.d$e}"),
-        (None, true) => format!("{:e}", x as f32),
+        (None, true) => format!("{:e}", moddil_cast::nearest_f32(x)),
         (None, false) => format!("{x:e}"),
     };
     if upper { s.replace('e', "E") } else { s }
@@ -413,18 +418,18 @@ pub fn float_text_of(code: u32, bits: u128, digits: Option<usize>, exp: Option<b
     };
     let Some(h) = n.half() else {
         return match exp {
-            None => fixed_text(n.is_f32(), bits as u64, digits.unwrap_or(0)),
-            Some(upper) => exp_text(n.is_f32(), bits as u64, digits, upper),
+            None => fixed_text(n.is_f32(), bits.low::<u64>(), digits.unwrap_or(0)),
+            Some(upper) => exp_text(n.is_f32(), bits.low::<u64>(), digits, upper),
         };
     };
-    let x = half::to_f64(h, bits as u16);
+    let x = half::to_f64(h, bits.low::<u16>());
     match exp {
         None => format!("{:.*}", digits.unwrap_or(0), x),
         Some(upper) => {
             let s = match digits {
                 Some(d) => format!("{x:.d$e}"),
                 None => {
-                    let y: f64 = half::text(h, bits as u16).parse().unwrap_or(x);
+                    let y: f64 = half::text(h, bits.low::<u16>()).parse().unwrap_or(x);
                     format!("{y:e}")
                 }
             };
@@ -439,7 +444,7 @@ pub fn code(name: &str) -> Option<u32> {
         return Some(0);
     }
     if let Some(k) = NUMS.iter().position(|(n, ..)| *n == name) {
-        return Some(k as u32 + 1);
+        return Some(k.fit::<u32>() + 1);
     }
     // `u3`, `i24`: an odd width (`num.types.3`).
     let (signed, digits) = match name.split_at_checked(1)? {
@@ -464,11 +469,11 @@ pub fn code(name: &str) -> Option<u32> {
 pub fn wide(op: u32, alo: u64, ahi: u64, blo: u64, bhi: u64) -> u128 {
     let a = u128::from(alo) | (u128::from(ahi) << 64);
     let b = u128::from(blo) | (u128::from(bhi) << 64);
-    let (sa, sb) = (a as i128, b as i128);
+    let (sa, sb) = (a.cast_signed(), b.cast_signed());
     match op {
-        0 if sb != 0 => sa.wrapping_div(sb) as u128,
+        0 if sb != 0 => sa.wrapping_div(sb).cast_unsigned(),
         1 if b != 0 => a / b,
-        2 if sb != 0 => sa.wrapping_rem(sb) as u128,
+        2 if sb != 0 => sa.wrapping_rem(sb).cast_unsigned(),
         3 if b != 0 => a % b,
         4 => u128::from(sa.checked_mul(sb).is_none()),
         5 => u128::from(a.checked_mul(b).is_none()),
@@ -478,18 +483,26 @@ pub fn wide(op: u32, alo: u64, ahi: u64, blo: u64, bhi: u64) -> u128 {
 
 #[cfg(test)]
 mod wide_tests {
+    use moddil_cast::Low;
+
     use super::wide;
 
     fn run(op: u32, a: u128, b: u128) -> u128 {
-        wide(op, a as u64, (a >> 64) as u64, b as u64, (b >> 64) as u64)
+        wide(
+            op,
+            a.low::<u64>(),
+            (a >> 64) as u64,
+            b.low::<u64>(),
+            (b >> 64) as u64,
+        )
     }
 
     #[test]
     fn wide_operations() {
-        let a = (-81_000_000_000_000_000_000_000_000_000_000_000_007i128) as u128;
+        let a = (-81_000_000_000_000_000_000_000_000_000_000_000_007i128).cast_unsigned();
         let b = 9_000_000_000_000_000_000u128;
-        assert_eq!(run(0, a, b) as i128, -9_000_000_000_000_000_000);
-        assert_eq!(run(2, a, b) as i128, -7);
+        assert_eq!(run(0, a, b).cast_signed(), -9_000_000_000_000_000_000);
+        assert_eq!(run(2, a, b).cast_signed(), -7);
         assert_eq!(run(1, u128::MAX, 3), u128::MAX / 3);
         assert_eq!(run(3, u128::MAX, 7), u128::MAX % 7);
         assert_eq!(run(4, i128::MAX as u128, 2), 1);

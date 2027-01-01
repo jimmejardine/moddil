@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use moddil_cast::Fit;
 use std::collections::HashMap;
 use std::fs;
 use std::ops::Range;
@@ -336,7 +337,7 @@ impl Loader {
                 return None;
             }
         };
-        let index = self.project.mods.len() as u32;
+        let index = self.project.mods.len().fit::<u32>();
         self.loaded.insert(key.clone(), index);
         self.stack.push(key);
         self.project.mods.push(Mod {

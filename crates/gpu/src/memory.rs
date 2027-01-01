@@ -15,6 +15,7 @@
 //!   program gathers the memory from them (`core::gpu::memory`); the kernel reads only the
 //!   length, and never the address.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -134,7 +135,11 @@ pub(crate) fn mark_read(
 ) {
     let t = types.plain(t);
     let mut mark = |from: u64, bytes: u64| {
-        for b in read.iter_mut().skip(from as usize).take(bytes as usize) {
+        for b in read
+            .iter_mut()
+            .skip(from.fit::<usize>())
+            .take(bytes.fit::<usize>())
+        {
             *b = true;
         }
     };
@@ -226,15 +231,15 @@ impl Lowering<'_> {
         let at = match self.memory.text_at.get(text) {
             Some(at) => *at,
             None => {
-                let at = self.memory.texts.len() as u32;
+                let at = self.memory.texts.len().fit::<u32>();
                 self.memory.texts.extend(text.bytes());
                 self.memory.text_at.insert(text.to_string(), at);
                 at
             }
         };
         let buffer = w.lit(Literal::U32(LITERALS));
-        let start = w.lit(Literal::I32(at as i32));
-        let len = w.lit(Literal::I32(text.len() as i32));
+        let start = w.lit(Literal::I32(at.fit::<i32>()));
+        let len = w.lit(Literal::I32(text.len().fit::<i32>()));
         let ty = self.types.memory();
         Ok(w.emit(Expression::Compose {
             ty,
@@ -259,7 +264,7 @@ impl Lowering<'_> {
                 self.module.global_expressions.append(literal, U)
             })
             .collect();
-        let n = NonZeroU32::new(words.len() as u32).expect("a word at least");
+        let n = NonZeroU32::new(words.len().fit::<u32>()).expect("a word at least");
         let ty = self.types.fixed_words(n);
         let init = Expression::Compose {
             ty,
@@ -299,10 +304,13 @@ impl Lowering<'_> {
         let buffer = self.memory.buffers.get(k).ok_or("a `Vec` of no buffer")?;
         let (slot, global) = (buffer.slot, buffer.global);
         self.memory.read += 1;
-        let said = w.word(self.bindings.params, (slot.length / 4) as u32);
+        let said = w.word(self.bindings.params, (slot.length / 4).fit::<u32>());
         // The buffer's words as elements, rounded down: `words * 4 / stride`, without the
         // product.
-        let (from, to) = (w.word(global, k as u32), w.word(global, k as u32 + 1));
+        let (from, to) = (
+            w.word(global, k.fit::<u32>()),
+            w.word(global, k.fit::<u32>() + 1),
+        );
         let bytes = w.bin(BinaryOperator::Subtract, to, from);
         let two = w.lit(Literal::U32(2));
         let words = w.bin(BinaryOperator::ShiftRight, bytes, two);
@@ -322,7 +330,7 @@ impl Lowering<'_> {
             arg3: None,
         });
         let len = w.bits_as(len, ScalarKind::Sint);
-        let buffer = w.lit(Literal::U32(k as u32));
+        let buffer = w.lit(Literal::U32(k.fit::<u32>()));
         let start = w.lit(Literal::I32(0));
         let ty = self.types.memory();
         Ok(w.emit(Expression::Compose {
@@ -381,7 +389,7 @@ impl Lowering<'_> {
             let mut from = w.bin(BinaryOperator::Multiply, index, stride);
             // A memory of the parameters starts where the buffer's `k`th word says.
             if Some(global) != texts {
-                let start = w.word(global, k as u32);
+                let start = w.word(global, k.fit::<u32>());
                 from = w.bin(BinaryOperator::Add, start, from);
             }
             let bytes = Bytes {
@@ -395,7 +403,7 @@ impl Lowering<'_> {
             w.push(S::Return { value: Some(value) });
             if let Some(outer) = outer {
                 let read = w.resume(outer);
-                let this = w.lit(Literal::U32(k as u32));
+                let this = w.lit(Literal::U32(k.fit::<u32>()));
                 let is = w.bin(BinaryOperator::Equal, buffer, this);
                 w.when(is, read);
             }

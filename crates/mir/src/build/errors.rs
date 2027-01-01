@@ -2,6 +2,7 @@
 //! suppression, or out of the function), and `?`, `?!`, `fail`, `try` and `catch` as branches
 //! on `Result`s, `Option`s and the error edges of calls.
 
+use moddil_cast::{Fit, Low};
 use moddil_sema::hir::{Arm, ExprId, PatKind};
 use moddil_sema::{LangType, Propagated, Ty};
 
@@ -223,7 +224,7 @@ impl Builder<'_> {
                 let bad_bb = self.cfg.new_block();
                 self.cfg
                     .branch(Operand::Copy(Place::local(is_good)), bad_bb);
-                let value = place.downcast(good as u32).field(0);
+                let value = place.downcast(good.low::<u32>()).field(0);
                 let ty = self.ty(e);
                 let op = self.use_place(value, &ty);
                 self.cfg.assign(dest, Rvalue::Use(op));
@@ -242,7 +243,7 @@ impl Builder<'_> {
                             Ty::Adt(_, _, args) => args[1].clone(),
                             _ => Ty::Error,
                         };
-                        let err = place.downcast(bad as u32).field(0);
+                        let err = place.downcast(bad.fit::<u32>()).field(0);
                         let op = self.use_place(err, &err_ty);
                         self.raise(op, &err_ty);
                     }
@@ -338,7 +339,7 @@ impl Builder<'_> {
                 self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
                 self.cfg.branch(Operand::Copy(Place::local(is)), next);
                 if let Some(k) = members.iter().position(|m| m.adt() == Some(adt)) {
-                    matched = place.downcast(k as u32);
+                    matched = place.downcast(k.fit::<u32>());
                 }
             }
             let moved = self.match_pat(arm.pat, &matched, next);

@@ -2,6 +2,7 @@
 //! closure, a built-in), how arguments are passed, the call itself with its error edge, and
 //! calls of the prelude's functions.
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::rc::Rc;
 
@@ -301,7 +302,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
             let thin = self.load_word(w, wb * wide::DATA);
             (thin, self.load_word(w, wb * wide::META), None)
         };
-        let fp = self.load_word(vt, wb * vtable::method(slot) as u32);
+        let fp = self.load_word(vt, wb * vtable::method(slot).fit::<u32>());
         // A closure's body takes its needs in its arguments' tuple, so a call through a
         // `dyn Fn…` gives it the tuple, not the needs the trait's method is given after it
         // (`expr.closure.stored.1`).

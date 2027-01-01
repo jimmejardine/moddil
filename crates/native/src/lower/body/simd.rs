@@ -2,6 +2,7 @@
 //! variables, and the operations done with vector instructions. The rest are lowered lane by
 //! lane ([`moddil_lower::Lanes`]).
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::HashMap;
 
@@ -111,17 +112,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let mut words = Vec::new();
         let mut at = 0;
         while n - at >= 8 {
-            words.push((at as i32, types::I64));
+            words.push((at.fit::<i32>(), types::I64));
             at += 8;
         }
         for (w, t) in [(4, types::I32), (2, types::I16), (1, types::I8)] {
             if n - at >= w {
-                words.push((at as i32, t));
+                words.push((at.fit::<i32>(), t));
                 at += w;
             }
         }
         // A word whose every byte is 1.
-        let ones = |t: ir::Type| (0x0101_0101_0101_0101u64 >> (64 - t.bits())) as i64;
+        let ones = |t: ir::Type| (0x0101_0101_0101_0101u64 >> (64 - t.bits())).cast_signed();
         let a = self.simd_addr(&args[0])?;
         let b = match op {
             SimdOp::MaskAnd | SimdOp::MaskOr => Some(self.simd_addr(&args[1])?),
@@ -236,11 +237,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let x = self.b.use_var(v);
             if mask {
                 let per = self.type_of(x).lane_count();
-                self.store_mask(x, at, (j as u32 * per) as i32);
+                self.store_mask(x, at, (j.fit::<u32>() * per).fit::<i32>());
                 continue;
             }
             let flags = ir::MemFlagsData::new().with_notrap();
-            self.b.ins().store(flags, x, at, (j * 16) as i32);
+            self.b.ins().store(flags, x, at, (j * 16).fit::<i32>());
         }
     }
 
@@ -254,7 +255,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let cur = self.b.use_var(v);
             let t = self.b.func.dfg.value_type(cur);
             if mask {
-                let x = self.vector_mask(t, src, (j as u32 * t.lane_count()) as i32);
+                let x = self.vector_mask(t, src, (j.fit::<u32>() * t.lane_count()).fit::<i32>());
                 self.b.def_var(v, x);
                 continue;
             }
@@ -262,7 +263,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 t,
                 ir::MemFlagsData::new().with_notrap(),
                 src,
-                (j * 16) as i32,
+                (j * 16).fit::<i32>(),
             );
             self.b.def_var(v, x);
         }

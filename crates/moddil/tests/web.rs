@@ -2,6 +2,7 @@
 //! Chrome, served from a local HTTP server that the page reports back to), with the same log and
 //! exit code as native code.
 
+use moddil_cast::Fit;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -307,7 +308,7 @@ fn ends_with_this_process(child: &Child) -> Option<std::os::windows::io::OwnedHa
             job,
             JobObjectExtendedLimitInformation,
             (&raw const limits).cast(),
-            size_of_val(&limits) as u32,
+            size_of_val(&limits).fit::<u32>(),
         );
         let put = AssignProcessToJobObject(job, child.as_raw_handle());
         (set != 0 && put != 0).then_some(owned)

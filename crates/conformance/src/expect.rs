@@ -2,6 +2,7 @@
 //! what a run gave.
 
 use super::*;
+use moddil_cast::Fit;
 
 /// Reads the expectations in a test file's comments into `e`, under the file's name `file`.
 ///
@@ -91,7 +92,7 @@ pub(crate) fn manifest_expectations(
 ) -> Result<(), String> {
     for (i, l) in text.lines().enumerate() {
         if let Some(at) = l.find("#~") {
-            marks(&l[at + 2..], &(file.to_string(), i as u32 + 1), e)?;
+            marks(&l[at + 2..], &(file.to_string(), i.fit::<u32>() + 1), e)?;
         }
     }
     Ok(())

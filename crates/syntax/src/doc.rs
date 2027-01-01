@@ -6,6 +6,7 @@
 //! file's.
 
 use crate::{SyntaxKind, SyntaxNode, TextRange};
+use moddil_cast::Fit;
 
 /// An example in a doc comment, made a test.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,7 +109,7 @@ fn example(text: &str, item: &str, heading: TextRange, code: &[TextRange]) -> Op
     put(&mut source, close, b"}");
     Some(DocExample {
         item: item.to_string(),
-        range: TextRange::new(heading.start, close as u32 + 1),
+        range: TextRange::new(heading.start, close.fit::<u32>() + 1),
         source: String::from_utf8(source).ok()?,
     })
 }
@@ -163,8 +164,11 @@ pub fn doc_links(root: &SyntaxNode) -> Vec<(String, TextRange)> {
                         && s.chars().all(|c| c.is_alphanumeric() || c == '_')
                 });
             if is_path {
-                let at = (base + start) as u32;
-                out.push((link.to_string(), TextRange::new(at, at + link.len() as u32)));
+                let at = (base + start).fit::<u32>();
+                out.push((
+                    link.to_string(),
+                    TextRange::new(at, at + link.len().fit::<u32>()),
+                ));
             }
             from = start + len + 2;
         }

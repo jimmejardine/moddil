@@ -1,6 +1,7 @@
 //! The C side of `ffi`: C's types and signatures, the C functions imported, and the C-ABI
 //! wrappers C calls a Moddil function through (a callback, an `#[export]`).
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::CompileError;
 use moddil_sema::{FnId, Ty};
 use std::sync::Arc;
@@ -254,7 +255,7 @@ impl<M: Target> Compiler<'_, M> {
                         c_abi::Arg::Parts(parts) => {
                             for (off, _) in parts {
                                 let v = args.next().ok_or("a struct's part")?;
-                                b.ins().store(flags, v, slot, off as i32);
+                                b.ins().store(flags, v, slot, off.fit::<i32>());
                             }
                         }
                         c_abi::Arg::Pointer | c_abi::Arg::Stack => {
@@ -321,7 +322,7 @@ impl<M: Target> Compiler<'_, M> {
                                 let at = sret.ok_or("the hidden result pointer")?;
                                 let z = b.ins().iconst(types::I8, 0);
                                 for off in 0..l.size {
-                                    b.ins().store(flags, z, at, off as i32);
+                                    b.ins().store(flags, z, at, off.fit::<i32>());
                                 }
                                 b.ins().return_(&[]);
                             }
@@ -331,7 +332,7 @@ impl<M: Target> Compiler<'_, M> {
                                 let t = wide(t);
                                 let r = match v {
                                     // In the result's bits: a `u64` past `i64::MAX` too.
-                                    Some(v) => b.ins().iconst(t, v as i64),
+                                    Some(v) => b.ins().iconst(t, v.low::<i64>()),
                                     None => zero(b, t),
                                 };
                                 b.ins().return_(&[r]);
@@ -350,7 +351,7 @@ impl<M: Target> Compiler<'_, M> {
                     c_abi::Ret::Parts(parts) => {
                         let out: Vec<ir::Value> = parts
                             .iter()
-                            .map(|(off, t)| b.ins().load(clif(*t), flags, r, *off as i32))
+                            .map(|(off, t)| b.ins().load(clif(*t), flags, r, (*off).fit::<i32>()))
                             .collect();
                         b.ins().return_(&out);
                     }

@@ -4,6 +4,7 @@
 //! This module decides *what* to undo; the builder emits the code for it, since running a
 //! `defer` block means building it.
 
+use moddil_cast::Fit;
 use moddil_sema::hir::ExprId;
 
 use crate::{BlockId, Local};
@@ -156,7 +157,7 @@ impl Scopes {
         self.ids
             .last_mut()
             .expect("a scope")
-            .push(self.nodes.len() as u32 - 1);
+            .push(self.nodes.len().fit::<u32>() - 1);
         self.open.last_mut().expect("a scope").push(item);
     }
 
@@ -193,7 +194,7 @@ impl Scopes {
             self.ids
                 .last_mut()
                 .expect("a scope")
-                .push(self.nodes.len() as u32 - 1);
+                .push(self.nodes.len().fit::<u32>() - 1);
             self.open.last_mut().expect("a scope").push(item);
         }
         temps.reverse();

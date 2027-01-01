@@ -186,10 +186,11 @@ pub(crate) fn call_sites() -> Vec<u32> {
     if let Some(sites) = kept {
         return sites;
     }
+    use moddil_cast::Low;
     let (frame, link) = BLOCK.with(|b| {
-        b.borrow()
-            .as_deref()
-            .map_or((0, 0), |block| (block.frame as usize, block.link as usize))
+        b.borrow().as_deref().map_or((0, 0), |block| {
+            (block.frame.low::<usize>(), block.link.low::<usize>())
+        })
     });
     // SAFETY: compiled code stored its frame pointer before it called the runtime, and each
     // shim above it linked its words, as the module says.

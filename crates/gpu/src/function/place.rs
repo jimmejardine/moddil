@@ -3,6 +3,7 @@
 //! element of the CPU's memory is read into a variable of its own, which the place goes on
 //! into: a kernel only reads that memory.
 
+use moddil_cast::Low;
 use moddil_mir::CompileError;
 use moddil_mir::{Const, Local, Operand, Place, Projection};
 use moddil_sema::{Num, Ty};
@@ -144,7 +145,7 @@ impl FnLowering<'_, '_, '_> {
         let (p, t) = self.place(place)?.ok_or("the length of `()`")?;
         match self.l.types.plain(&t) {
             Ty::Array(_, n) => match *n {
-                Ty::Len(n) => Ok(self.w.lit(Literal::I32(n as i32))),
+                Ty::Len(n) => Ok(self.w.lit(Literal::I32(n.low::<i32>()))),
                 _ => Err(CompileError::unsupported(format!(
                     "an array of `{t}` in a kernel"
                 ))),
@@ -221,30 +222,32 @@ impl FnLowering<'_, '_, '_> {
                 Const::Char(c) => Some(self.w.lit(Literal::U32(*c as u32))),
                 // The greatest `f32` is written from its bits: its shortest decimal, which
                 // is how WGSL would be written of it, is past it, and no `f32` to a browser.
-                Const::Num(Num::F32, bits) if *bits as u32 & 0x7FFF_FFFF == f32::MAX.to_bits() => {
-                    let bits = self.w.lit(Literal::U32(*bits as u32));
+                Const::Num(Num::F32, bits)
+                    if (*bits).low::<u32>() & 0x7FFF_FFFF == f32::MAX.to_bits() =>
+                {
+                    let bits = self.w.lit(Literal::U32((*bits).low::<u32>()));
                     Some(self.w.bits_as(bits, ScalarKind::Float))
                 }
                 // A NaN and the infinities are written as no WGSL literal, nor as an
                 // expression a browser works out as it compiles: their bits, from a variable.
-                Const::Num(Num::F32, bits) if !f32::from_bits(*bits as u32).is_finite() => {
+                Const::Num(Num::F32, bits) if !f32::from_bits((*bits).low::<u32>()).is_finite() => {
                     let u32t = self.l.types.scalar(naga::Scalar::U32);
                     let held = self.w.local(format!("f{}", self.temps), u32t);
                     self.temps += 1;
                     let at = self.w.add(Expression::LocalVariable(held));
-                    let bits = self.w.lit(Literal::U32(*bits as u32));
+                    let bits = self.w.lit(Literal::U32((*bits).low::<u32>()));
                     self.w.store(at, bits);
                     let bits = self.w.load(at);
                     Some(self.w.bits_as(bits, ScalarKind::Float))
                 }
                 Const::Num(n, bits) => Some(self.w.lit(match n {
-                    Num::F32 => Literal::F32(f32::from_bits(*bits as u32)),
+                    Num::F32 => Literal::F32(f32::from_bits((*bits).low::<u32>())),
                     // Its bits are those of its width: a narrower one's sign is its highest.
                     Num::I8 | Num::I16 | Num::I32 => {
                         let above = 32 - n.bits();
-                        Literal::I32(((*bits as u32) << above) as i32 >> above)
+                        Literal::I32(((*bits).low::<u32>() << above).cast_signed() >> above)
                     }
-                    Num::U8 | Num::U16 | Num::U32 => Literal::U32(*bits as u32),
+                    Num::U8 | Num::U16 | Num::U32 => Literal::U32((*bits).low::<u32>()),
                     n => {
                         return Err(CompileError::unsupported(format!(
                             "a `{n:?}` constant in a kernel"

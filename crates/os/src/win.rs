@@ -10,6 +10,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Low;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
 use std::os::windows::io::AsRawHandle;
@@ -25,7 +26,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 /// The error of an operation the OS ended because it was asked to.
-pub(crate) const ABORTED: i32 = ERROR_OPERATION_ABORTED as i32;
+pub(crate) const ABORTED: i32 = ERROR_OPERATION_ABORTED.cast_signed();
 
 /// `FILE_FLAG_OVERLAPPED`, for `OpenOptionsExt::custom_flags`.
 pub(crate) const OVERLAPPED: u32 = 0x4000_0000;
@@ -53,7 +54,7 @@ thread_local! {
 pub(crate) fn overlapped(offset: u64, event: HANDLE) -> OVERLAPPED {
     // SAFETY: an `OVERLAPPED` of zeros is a valid one.
     let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-    ov.Anonymous.Anonymous.Offset = offset as u32;
+    ov.Anonymous.Anonymous.Offset = offset.low::<u32>();
     ov.Anonymous.Anonymous.OffsetHigh = (offset >> 32) as u32;
     ov.hEvent = event;
     ov
@@ -91,7 +92,7 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
                 return Ok(0);
             }
             if e != ERROR_IO_PENDING {
-                return Err(Error::from_raw_os_error(e as i32));
+                return Err(Error::from_raw_os_error(e.cast_signed()));
             }
             // Until it completes, or the thread's call is asked to end: it is then
             // cancelled, and its completion, which says what became of it, waited for.
@@ -119,7 +120,7 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
             return if e == ERROR_HANDLE_EOF {
                 Ok(0)
             } else {
-                Err(Error::from_raw_os_error(e as i32))
+                Err(Error::from_raw_os_error(e.cast_signed()))
             };
         }
     }

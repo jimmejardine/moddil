@@ -1,5 +1,6 @@
 //! Operands: their types and values, constants, and `const` items' values.
 
+use moddil_cast::{Fit, Low};
 use moddil_layout::{Scalar, scalar_of, statics, wide};
 use moddil_mir::CompileError;
 use moddil_mir::{Const, Operand};
@@ -67,9 +68,9 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
         // A `usize` or `isize` computed when compiling, which this target's word does not
         // hold (a literal is written in 32 bits, `num.lit.2`).
         if n.is_pointer_sized() && s.bits() < 64 {
-            let v = bits as u64;
+            let v = bits.low::<u64>();
             let fits = if n.is_signed() {
-                i32::try_from(v as i64).is_ok()
+                i32::try_from(v.cast_signed()).is_ok()
             } else {
                 u32::try_from(v).is_ok()
             };
@@ -87,7 +88,7 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     /// A `&str` of `text`, in a new slot.
     fn text_const(&mut self, text: &str) -> Result<Self::V, CompileError> {
         let p = self.text_data(text)?;
-        let n = self.int(text.len() as i64);
+        let n = self.int(text.len().fit::<i64>());
         Ok(self.wide(p, n))
     }
 

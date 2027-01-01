@@ -1,6 +1,7 @@
 //! Expressions: each kind of syntax tree expression as HIR.
 
 use crate::items::{LangTrait, LangType};
+use moddil_cast::Fit;
 use moddil_project::Capability;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
@@ -577,7 +578,7 @@ impl Lowerer<'_> {
         // A field left out that has a default is the default, computed here
         // (`item.struct.default.1`): a call of its hidden const, after the fields written.
         let mut missing: Vec<String> = Vec::new();
-        for i in 0..def.fields.len() as u32 {
+        for i in 0..def.fields.len().fit::<u32>() {
             if given.iter().any(|(g, _)| *g == i) {
                 continue;
             }
@@ -956,7 +957,8 @@ impl Lowerer<'_> {
                 .variants
                 .iter()
                 .position(|v| v.name == name)
-                .unwrap_or(0) as u32
+                .unwrap_or(0)
+                .fit::<u32>()
         };
         let (some, none) = (variant(self, "Some"), variant(self, "None"));
         let trait_fn = |cx: &mut Self, trait_: TraitId, func: FnId| {
@@ -1991,7 +1993,7 @@ impl Lowerer<'_> {
             .into_iter()
             .take(def.fields.len())
             .enumerate()
-            .map(|(i, a)| (i as u32, a))
+            .map(|(i, a)| (i.fit::<u32>(), a))
             .collect();
         self.alloc(
             ExprKind::Adt {

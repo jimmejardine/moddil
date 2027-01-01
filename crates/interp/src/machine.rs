@@ -1,6 +1,7 @@
 //! The interpreter's loop: it runs the top frame's statements and terminators, using the frame
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{
     AggregateKind, Body, CatchOp, FnKind, Intrinsic, MemOp, Place, Projection, PtrOp, Rvalue,
     Statement, Terminator, TrapClass,
@@ -451,10 +452,10 @@ impl<'a> Machine<'a> {
                         .and_then(|c| c.last())
                         .map_or(0, Vec::len)
                 };
-                Value::Int(n as i64)
+                Value::Int(n.fit::<i64>())
             }
             CatchOp::NoteAt => {
-                let i = values[0].as_int() as usize;
+                let i = values[0].as_int().low::<usize>();
                 let n = &self.caught_notes[&me].last().expect("a `catch` arm")[i];
                 Value::Str(n.as_str().into())
             }
@@ -473,10 +474,10 @@ impl<'a> Machine<'a> {
                 } else {
                     frames.and_then(|c| c.last()).map_or(0, Vec::len)
                 };
-                Value::Int(n as i64)
+                Value::Int(n.fit::<i64>())
             }
             CatchOp::SuppressedAt => {
-                let i = values[0].as_int() as usize;
+                let i = values[0].as_int().low::<usize>();
                 let s = &self.caught[&me].last().expect("a `catch` arm")[i];
                 Value::Dyn(s.ptr.clone(), false, Box::new(s.ty.clone()))
             }
@@ -1010,7 +1011,7 @@ impl<'a> Machine<'a> {
     fn run_hash_seed(&mut self) -> u64 {
         *self
             .hash_seed
-            .get_or_insert_with(|| moddil_os::random() as u64 & !(1 << 63))
+            .get_or_insert_with(|| moddil_os::random().cast_unsigned() & !(1 << 63))
     }
 
     /// The value of const item `f` for the instance of type arguments `targs`, computed in the
@@ -1176,21 +1177,21 @@ impl<'a> Machine<'a> {
             // A const parameter's value (`generic.const.5`).
             Rvalue::ConstArg(n) => match self.dispatch.mono().concrete(n, self.stack.type_args()) {
                 Ty::Value(v) => const_value(&v),
-                _ => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
+                _ => Value::Int(self.dispatch.length(n, self.stack.type_args()).fit::<i64>()),
             },
-            Rvalue::Len(p) => Value::Int(self.stack.len_of(p) as i64),
+            Rvalue::Len(p) => Value::Int(self.stack.len_of(p).fit::<i64>()),
             Rvalue::Holds(_) => unreachable!("a `Holds` drop elaboration left"),
             Rvalue::SpanOk(a, b, p) => {
                 let (a, b) = (
                     self.stack.operand(a).as_int(),
                     self.stack.operand(b).as_int(),
                 );
-                let n = self.stack.len_of(p) as i64;
+                let n = self.stack.len_of(p).fit::<i64>();
                 Value::Bool(0 <= a && a <= b && b <= n)
             }
             Rvalue::InBounds(i, p) => {
                 let i = self.stack.operand(i).as_int();
-                Value::Bool(i >= 0 && (i as usize) < self.stack.len_of(p))
+                Value::Bool(i >= 0 && i.low::<usize>() < self.stack.len_of(p))
             }
             // A number as a wider type (`num.widen.1`): exact, so `checked_to` gives it.
             Rvalue::Widen(a, to) => {

@@ -8,13 +8,14 @@ use crate::baton::DropFn;
 use crate::run::{bytes, drop_all, me, put, waiting, with};
 use crate::sched::Op;
 use crate::sched::Wait;
+use moddil_cast::{Fit, Low};
 
 /// `channel`: a channel holding up to `capacity` values.
 #[unsafe(export_name = "moddil_rt_channel")]
 pub extern "C" fn channel(capacity: u64) -> u64 {
     let me = me();
     with(|s| {
-        let c = s.sched.channel(capacity as usize);
+        let c = s.sched.channel(capacity.low::<usize>());
         // Both ends are their maker's, until it moves them.
         s.sched.holds(c, me, true, None);
         s.sched.holds(c, me, false, None);
@@ -33,7 +34,7 @@ pub extern "C" fn chan_held(c: u64, sends: u8, lent: u8) {
         // Moved, it was the task's that had the value: its spawner's, the message's
         // sender's, the joined task's.
         let from = if lent == 0 { s.sched.mover(me) } else { None };
-        s.sched.holds(c as usize, me, sends != 0, from);
+        s.sched.holds(c.low::<usize>(), me, sends != 0, from);
     });
 }
 
@@ -56,8 +57,8 @@ pub extern "C" fn timer(nanos: i64) -> u64 {
 pub extern "C" fn clone_sender(c: u64) {
     let me = me();
     with(|s| {
-        s.sched.clone_sender(c as usize);
-        s.sched.holds(c as usize, me, true, None);
+        s.sched.clone_sender(c.low::<usize>());
+        s.sched.holds(c.low::<usize>(), me, true, None);
     });
 }
 
@@ -66,8 +67,8 @@ pub extern "C" fn clone_sender(c: u64) {
 pub extern "C" fn drop_sender(c: u64) {
     let me = me();
     with(|s| {
-        s.sched.lets_go(c as usize, me);
-        s.sched.drop_sender(c as usize);
+        s.sched.lets_go(c.low::<usize>(), me);
+        s.sched.drop_sender(c.low::<usize>());
     });
 }
 
@@ -75,7 +76,7 @@ pub extern "C" fn drop_sender(c: u64) {
 /// of a destructor's trap.
 #[unsafe(export_name = "moddil_rt_drop_receiver")]
 pub extern "C" fn drop_receiver(c: u64, drop: Option<DropFn>) -> u8 {
-    let left = with(|s| s.sched.drop_receiver(c as usize));
+    let left = with(|s| s.sched.drop_receiver(c.low::<usize>()));
     match drop {
         Some(d) => drop_all(left.into_iter().map(|v| (d, v)).collect()),
         None => 0,
@@ -93,7 +94,7 @@ pub extern "C" fn send(
     site: u32,
     tracked: u8,
 ) -> u8 {
-    let c = c as usize;
+    let c = c.low::<usize>();
     let value = bytes(v, n);
     let mut pending = Some(value);
     let mut sent: Option<u64> = None;
@@ -140,7 +141,7 @@ pub extern "C" fn send(
 /// unwind.
 #[unsafe(export_name = "moddil_rt_recv")]
 pub extern "C" fn recv(c: u64, out: *mut u8, site: u32, tracked: u8) -> u8 {
-    let c = c as usize;
+    let c = c.low::<usize>();
     waiting(site, tracked != 0, |s, me| {
         if s.sched.cancelled(me) {
             s.sched.start_unwinding(me);
@@ -170,13 +171,13 @@ pub extern "C" fn recv(c: u64, out: *mut u8, site: u32, tracked: u8) -> u8 {
 #[unsafe(export_name = "moddil_rt_select")]
 pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8) -> i64 {
     // SAFETY: as the caller says.
-    let raw = unsafe { std::slice::from_raw_parts(ops, 2 * n as usize) };
+    let raw = unsafe { std::slice::from_raw_parts(ops, 2 * n.low::<usize>()) };
     let ops: Vec<Op> = raw
         .chunks(2)
         .map(|p| match p[0] {
-            0 => Op::Recv(p[1] as usize),
-            1 => Op::Send(p[1] as usize),
-            2 => Op::Join(p[1] as usize),
+            0 => Op::Recv(p[1].low::<usize>()),
+            1 => Op::Send(p[1].low::<usize>()),
+            2 => Op::Join(p[1].low::<usize>()),
             _ => Op::Stop,
         })
         .collect();
@@ -198,7 +199,7 @@ pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8)
         }
     });
     match status {
-        0 => chosen as i64,
+        0 => chosen.fit::<i64>(),
         3 => -3,
         _ => -1,
     }
@@ -209,8 +210,8 @@ pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8)
 pub extern "C" fn recv_now(c: u64, out: *mut u8) -> u8 {
     let me = me();
     with(|s| {
-        s.sched.used(c as usize, me, false);
-        popped(s.sched.pop(c as usize), out)
+        s.sched.used(c.low::<usize>(), me, false);
+        popped(s.sched.pop(c.low::<usize>()), out)
     })
 }
 
@@ -237,7 +238,7 @@ pub extern "C" fn send_now(
     site: u32,
     tracked: u8,
 ) -> u8 {
-    let c = c as usize;
+    let c = c.low::<usize>();
     let value = bytes(v, n);
     let (closed, sent) = with(|s| {
         if s.sched.receiver_alive(c) {

@@ -410,6 +410,7 @@ fn breaks(stmts: &[S]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use moddil_cast::Fit;
     use naga::{Arena, Literal, Span};
 
     use super::*;
@@ -436,7 +437,12 @@ mod tests {
         fn new(to: &[To], marked: usize) -> Shape {
             let mut arena = Arena::new();
             let names: Vec<_> = (0..to.len())
-                .map(|b| arena.append(Expression::Literal(Literal::U32(b as u32)), Span::UNDEFINED))
+                .map(|b| {
+                    arena.append(
+                        Expression::Literal(Literal::U32(b.fit::<u32>())),
+                        Span::UNDEFINED,
+                    )
+                })
                 .collect();
             let mark = |b: usize| S::Store {
                 pointer: names[b],
@@ -659,7 +665,7 @@ mod tests {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            (state % below as u64) as usize
+            (state % below as u64).fit::<usize>()
         };
         let mut fit = 0;
         for _ in 0..20_000 {

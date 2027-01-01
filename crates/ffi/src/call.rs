@@ -11,6 +11,7 @@
 //! tests, a language server) does not keep every run's code. A callback is C's only during the
 //! call it was given to (`ffi.native.2`), so nothing reaches the code after its run.
 
+use moddil_cast::Fit;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -327,14 +328,14 @@ fn trampoline(
             filled(b, &mut vals);
         }
         for (i, p) in params.iter().enumerate() {
-            let word = (i * 8) as i32;
+            let word = (i * 8).fit::<i32>();
             match p {
                 CType::Struct(l) => {
                     let at = b.ins().load(types::I64, flags, args, word);
                     match abi::arg(target, l) {
                         abi::Arg::Parts(parts) => {
                             for (off, t) in parts {
-                                vals.push(b.ins().load(clif(t), flags, at, off as i32));
+                                vals.push(b.ins().load(clif(t), flags, at, off.fit::<i32>()));
                             }
                         }
                         abi::Arg::Pointer | abi::Arg::Stack => vals.push(at),
@@ -361,7 +362,7 @@ fn trampoline(
             CType::Struct(l) => {
                 if let abi::Ret::Parts(parts) = abi::ret(target, l) {
                     for ((off, _), r) in parts.iter().zip(results) {
-                        b.ins().store(flags, r, out, *off as i32);
+                        b.ins().store(flags, r, out, (*off).fit::<i32>());
                     }
                 }
             }
@@ -509,8 +510,8 @@ extern "C" fn dispatch(id: u64, n: u64, args: *const u64, out: *mut u64, m: u64)
     // SAFETY: the callback's code passes its `n` argument words and room for its result's `m`.
     let (words, out) = unsafe {
         (
-            std::slice::from_raw_parts(args, n as usize),
-            std::slice::from_raw_parts_mut(out, m as usize),
+            std::slice::from_raw_parts(args, n.fit::<usize>()),
+            std::slice::from_raw_parts_mut(out, m.fit::<usize>()),
         )
     };
     if let Some(h) = HANDLER.with(Cell::get) {
@@ -530,7 +531,7 @@ fn zeroed(b: &mut FunctionBuilder<'_>, words: u32) -> cranelift_codegen::ir::Val
     let zero = b.ins().iconst(types::I64, 0);
     for k in 0..words {
         b.ins()
-            .store(MemFlagsData::trusted(), zero, at, (k * 8) as i32);
+            .store(MemFlagsData::trusted(), zero, at, (k * 8).fit::<i32>());
     }
     at
 }
@@ -565,10 +566,10 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
                 CType::Struct(l) if abi::ret(target, l) == abi::Ret::Indirect => given.next(),
                 _ => None,
             };
-            let n = params.len() as u32;
+            let n = params.len().fit::<u32>();
             let args = zeroed(b, n.max(1));
             for (k, p) in params.iter().enumerate() {
-                let word = (k * 8) as i32;
+                let word = (k * 8).fit::<i32>();
                 let v = match p {
                     // The struct, assembled in a slot of its own, or where C put it.
                     CType::Struct(l) => match abi::arg(target, l) {
@@ -576,7 +577,7 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
                             let at = zeroed(b, (l.padded() / 8).max(1));
                             for (off, _) in parts {
                                 let v = given.next().expect("a struct's part");
-                                b.ins().store(flags, v, at, off as i32);
+                                b.ins().store(flags, v, at, off.fit::<i32>());
                             }
                             at
                         }
@@ -598,8 +599,8 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
             let dref = b.import_signature(dsig);
             let to = b
                 .ins()
-                .iconst(types::I64, dispatch as *const () as usize as i64);
-            let idv = b.ins().iconst(types::I64, id as i64);
+                .iconst(types::I64, (dispatch as *const () as usize).fit::<i64>());
+            let idv = b.ins().iconst(types::I64, id.cast_signed());
             let count = b.ins().iconst(types::I64, i64::from(n));
             let room = b.ins().iconst(types::I64, i64::from(words));
             b.ins()
@@ -609,7 +610,7 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
                     abi::Ret::Parts(parts) => {
                         let rs: Vec<_> = parts
                             .iter()
-                            .map(|(off, t)| b.ins().load(clif(*t), flags, out, *off as i32))
+                            .map(|(off, t)| b.ins().load(clif(*t), flags, out, (*off).fit::<i32>()))
                             .collect();
                         b.ins().return_(&rs);
                     }
@@ -619,8 +620,8 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
                         let mut off = 0;
                         for t in [types::I64, types::I32, types::I16, types::I8] {
                             while off + t.bytes() <= l.size {
-                                let v = b.ins().load(t, flags, out, off as i32);
-                                b.ins().store(flags, v, to, off as i32);
+                                let v = b.ins().load(t, flags, out, off.fit::<i32>());
+                                b.ins().store(flags, v, to, off.fit::<i32>());
                                 off += t.bytes();
                             }
                         }

@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+use moddil_cast::{Fit, Low};
+
 /// Where values are read from, by address.
 pub trait Memory {
     /// The bits of the `n` (at most 16) bytes at `addr`, little-endian.
@@ -181,13 +183,13 @@ impl Types {
         };
         let at = |off: u32| p + u64::from(off);
         let w = self.word_bytes();
-        let word = |a: u64| mem.bits(a, w) as u64;
+        let word = |a: u64| mem.bits(a, w).low::<u64>();
         let w = u64::from(w);
         match node {
             Node::Unit => "()".to_string(),
-            Node::Int => (mem.bits(p, 8) as u64 as i64).to_string(),
+            Node::Int => (mem.bits(p, 8).low::<i64>()).to_string(),
             Node::Bool => (mem.bits(p, 1) & 1 == 1).to_string(),
-            Node::Char => char::from_u32(mem.bits(p, 4) as u32)
+            Node::Char => char::from_u32(mem.bits(p, 4).low::<u32>())
                 .map_or_else(|| "?".to_string(), |c| format!("{c:?}")),
             Node::Num { code, bytes } => moddil_num::text(*code, mem.bits(p, *bytes)),
             Node::Ref { mutable, to } => {
@@ -195,18 +197,18 @@ impl Types {
                     // Text is shown as itself, in quotes, as the interpreter shows it.
                     Pointee::Str => {
                         let q = word(p);
-                        let n = word(p + w) as usize;
+                        let n = word(p + w).low::<usize>();
                         return format!("{:?}", String::from_utf8_lossy(&mem.bytes(q, n)));
                     }
                     Pointee::Slice { elem, stride } => {
                         let q = word(p);
-                        let n = word(p + w) as u32;
+                        let n = word(p + w).low::<u32>();
                         self.list(mem, *elem, q, *stride, n)
                     }
                     Pointee::Dyn => {
                         let q = word(p);
                         let vt = word(p + w);
-                        let k = word(vt) as usize;
+                        let k = word(vt).low::<usize>();
                         match self.dyns.get(k) {
                             Some(&t) => self.render(mem, t, q),
                             None => "…".to_string(),
@@ -234,7 +236,7 @@ impl Types {
             Node::Array { elem, stride, len } => self.list(mem, *elem, p, *stride, *len),
             Node::Buf { elem, stride } => {
                 let q = word(p);
-                let n = word(p + w) as u32;
+                let n = word(p + w).low::<u32>();
                 self.list(mem, *elem, q, *stride, n)
             }
             Node::Vec { offset, buf } => self.render(mem, *buf, at(*offset)),
@@ -244,7 +246,7 @@ impl Types {
                 variants,
             } => {
                 let p = at(*offset);
-                let v = variant_at(mem, tag, variants.len() as u32, p);
+                let v = variant_at(mem, tag, variants.len().fit::<u32>(), p);
                 let fs = &variants[v as usize];
                 let (bytes, n) = if fs.len() == 2 {
                     // `Inline([u8; 23], u8)`.
@@ -253,12 +255,12 @@ impl Types {
                 } else {
                     // `Heap(Buf<u8>)`.
                     let b = p + u64::from(fs[0]);
-                    (word(b), word(b + w) as usize)
+                    (word(b), word(b + w).low::<usize>())
                 };
                 format!("{:?}", String::from_utf8_lossy(&mem.bytes(bytes, n)))
             }
             Node::Adt { tag, variants } => {
-                let v = variant_at(mem, tag, variants.len() as u32, p);
+                let v = variant_at(mem, tag, variants.len().fit::<u32>(), p);
                 let Some(def) = variants.get(v as usize) else {
                     return "<?>".to_string();
                 };
@@ -282,7 +284,7 @@ impl Types {
                 }
             }
             Node::Errors { value, members } => {
-                let id = mem.bits(p, 8) as u32;
+                let id = mem.bits(p, 8).low::<u32>();
                 match members.iter().find(|(m, _)| *m == id) {
                     Some(&(_, t)) => self.render(mem, t, at(*value)),
                     None => "<an error>".to_string(),
@@ -328,7 +330,7 @@ impl Types {
     /// The table as bytes, for a built program to hold.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
-        w.u32(self.nodes.len() as u32);
+        w.u32(self.nodes.len().fit::<u32>());
         for n in &self.nodes {
             w.node(n);
         }
@@ -355,7 +357,7 @@ impl Types {
 pub fn variant_at(mem: &dyn Memory, tag: &Tag, n: u32, p: u64) -> u32 {
     match tag {
         Tag::None => 0,
-        Tag::Direct { offset, bytes } => mem.bits(p + u64::from(*offset), *bytes) as u32,
+        Tag::Direct { offset, bytes } => mem.bits(p + u64::from(*offset), *bytes).low::<u32>(),
         Tag::Niche {
             dataful,
             offset,
@@ -365,7 +367,7 @@ pub fn variant_at(mem: &dyn Memory, tag: &Tag, n: u32, p: u64) -> u32 {
             let raw = mem.bits(p + u64::from(*offset), *bytes);
             let rel = raw.wrapping_sub(*first);
             if rel < u128::from(n.saturating_sub(1)) {
-                let rel = rel as u32;
+                let rel = rel.low::<u32>();
                 if rel >= *dataful { rel + 1 } else { rel }
             } else {
                 *dataful
@@ -386,19 +388,19 @@ impl Writer {
     }
 
     fn text(&mut self, s: &str) {
-        self.u32(s.len() as u32);
+        self.u32(s.len().fit::<u32>());
         self.0.extend_from_slice(s.as_bytes());
     }
 
     fn list(&mut self, xs: &[u32]) {
-        self.u32(xs.len() as u32);
+        self.u32(xs.len().fit::<u32>());
         for &x in xs {
             self.u32(x);
         }
     }
 
     fn pairs(&mut self, xs: &[(u32, u32)]) {
-        self.u32(xs.len() as u32);
+        self.u32(xs.len().fit::<u32>());
         for &(a, b) in xs {
             self.u32(a);
             self.u32(b);
@@ -484,7 +486,7 @@ impl Writer {
                 self.u32(10);
                 self.u32(*offset);
                 self.tag(tag);
-                self.u32(variants.len() as u32);
+                self.u32(variants.len().fit::<u32>());
                 for v in variants {
                     self.list(v);
                 }
@@ -492,7 +494,7 @@ impl Writer {
             Node::Adt { tag, variants } => {
                 self.u32(11);
                 self.tag(tag);
-                self.u32(variants.len() as u32);
+                self.u32(variants.len().fit::<u32>());
                 for v in variants {
                     self.text(&v.path);
                     self.u32(match v.fields {
@@ -500,7 +502,7 @@ impl Writer {
                         Fields::Tuple => 1,
                         Fields::Named => 2,
                     });
-                    self.u32(v.names.len() as u32);
+                    self.u32(v.names.len().fit::<u32>());
                     for n in &v.names {
                         self.text(n);
                     }
@@ -663,13 +665,13 @@ mod tests {
     impl Memory for Bytes {
         fn bits(&self, addr: u64, n: u32) -> u128 {
             let mut b = [0u8; 16];
-            let a = addr as usize;
+            let a = addr.low::<usize>();
             b[..n as usize].copy_from_slice(&self.0[a..a + n as usize]);
             u128::from_le_bytes(b)
         }
 
         fn bytes(&self, addr: u64, n: usize) -> Vec<u8> {
-            self.0[addr as usize..addr as usize + n].to_vec()
+            self.0[addr.low::<usize>()..addr.low::<usize>() + n].to_vec()
         }
     }
 

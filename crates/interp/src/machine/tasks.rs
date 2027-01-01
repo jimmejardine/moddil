@@ -2,6 +2,7 @@
 //! by the [`Scheduler`](crate::sched::Scheduler); suspending and resuming tasks; and unwinding
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{
     GpuOp, Handle, Helper, Intrinsic, Place, RuntimeOp, SelectArm, SelectOp, TaskOp, TrapClass,
 };
@@ -140,7 +141,7 @@ impl Machine<'_> {
             RuntimeOp::Task(op) => op,
         };
         let pending = match op {
-            TaskOp::TaskId => return self.deliver(ret, Ok(Value::Int(me as i64))),
+            TaskOp::TaskId => return self.deliver(ret, Ok(Value::Int(me.fit::<i64>()))),
             // The interpreter runs one task at a time: a value to drop in another is dropped
             // now, as it would be there.
             TaskOp::DropIn => {
@@ -158,7 +159,7 @@ impl Machine<'_> {
             TaskOp::Parallel => return self.deliver(ret, Ok(Value::Bool(false))),
             TaskOp::HashSeed => {
                 let s = self.run_hash_seed();
-                return self.deliver(ret, Ok(Value::Int(s as i64)));
+                return self.deliver(ret, Ok(Value::Int(s.cast_signed())));
             }
             TaskOp::TestSetting => {
                 let at = usize::try_from(values[0].as_int()).ok();
@@ -166,10 +167,10 @@ impl Machine<'_> {
                 return self.deliver(ret, Ok(Value::Int(n)));
             }
             TaskOp::InstallRuntime => {
-                self.sched.set_seed(values[0].as_int() as u64);
+                self.sched.set_seed(values[0].as_int().cast_unsigned());
                 // The deterministic runtime's seed is its hash seed too (`coll.hash.2`).
                 if values[1].as_int() == 0 {
-                    self.hash_seed = Some(values[0].as_int() as u64);
+                    self.hash_seed = Some(values[0].as_int().cast_unsigned());
                 }
                 return self.deliver(ret, Ok(Value::Unit));
             }
@@ -196,7 +197,7 @@ impl Machine<'_> {
                 let s = self
                     .sched
                     .open_scope(me, values[0] == Value::Bool(true), on);
-                return self.deliver(ret, Ok(Value::Int(s as i64)));
+                return self.deliver(ret, Ok(Value::Int(s.fit::<i64>())));
             }
             // The body runs at once, as the scope's first task (`task.scope.1`).
             TaskOp::ScopeRun => {
@@ -235,7 +236,7 @@ impl Machine<'_> {
                     let t = self.trap(TrapClass::CapacityExceeded, Some(range), Vec::new());
                     return Some(Stop::Trap(t));
                 }
-                let c = self.sched.channel(n as usize);
+                let c = self.sched.channel(n.low::<usize>());
                 // Both ends are their maker's, until it moves them.
                 self.sched.holds(c, me, true, None);
                 self.sched.holds(c, me, false, None);
@@ -266,7 +267,7 @@ impl Machine<'_> {
             TaskOp::Held => {
                 let sends = values[1] == Value::Bool(true);
                 self.sched
-                    .holds(values[0].as_int() as usize, me, sends, None);
+                    .holds(values[0].as_int().low::<usize>(), me, sends, None);
 
                 return self.deliver(ret, Ok(Value::Unit));
             }
@@ -295,7 +296,7 @@ impl Machine<'_> {
             TaskOp::Unpark => {
                 let n = usize::try_from(values[1].as_int()).unwrap_or(0);
                 let woken = self.sched.unpark(park_key(&values[0]), n);
-                return self.deliver(ret, Ok(Value::Int(woken as i64)));
+                return self.deliver(ret, Ok(Value::Int(woken.fit::<i64>())));
             }
         };
         self.attempt(pending, ret)
@@ -641,7 +642,7 @@ impl Machine<'_> {
                         .store(&op.error, self.natives.unit_struct(LangType::Closed));
                     self.stack.store(&op.failed, Value::Bool(true));
                 }
-                Attempt::Done(Ok(Value::Int(index as i64)))
+                Attempt::Done(Ok(Value::Int(index.fit::<i64>())))
             }
         }
     }
@@ -840,15 +841,15 @@ impl Machine<'_> {
                 self.stack.store(&o.failed, Value::Bool(true));
             }
         }
-        Attempt::Done(Ok(Value::Int(i as i64)))
+        Attempt::Done(Ok(Value::Int(i.fit::<i64>())))
     }
 }
 
 /// The index a scope's, task's or channel's handle holds.
 fn id_of(v: &Value) -> usize {
     match v {
-        Value::Int(i) => *i as usize,
-        Value::Adt { fields, .. } => fields[0].as_int() as usize,
+        Value::Int(i) => (*i).low::<usize>(),
+        Value::Adt { fields, .. } => fields[0].as_int().low::<usize>(),
         other => unreachable!("a handle: {other:?}"),
     }
 }

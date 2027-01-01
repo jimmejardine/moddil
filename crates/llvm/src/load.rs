@@ -7,6 +7,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 /// An object's code and data in memory, ready to run.
 pub(crate) struct Image {
@@ -58,8 +59,8 @@ fn frames_table(object: &[u8], image: &moddil_backend::Image) -> Result<Box<[u8]
         data.extend((at as u64).to_le_bytes());
         data.extend(f.size.to_le_bytes());
         data.extend(f.cfa.to_le_bytes());
-        data.extend((f.saved.len() as u32).to_le_bytes());
-        data.extend((f.sites.len() as u32).to_le_bytes());
+        data.extend(f.saved.len().fit::<u32>().to_le_bytes());
+        data.extend(f.sites.len().fit::<u32>().to_le_bytes());
         for (reg, slot) in &f.saved {
             data.extend(reg.to_le_bytes());
             data.extend(slot.to_le_bytes());

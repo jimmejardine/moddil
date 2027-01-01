@@ -1,6 +1,7 @@
 //! Hover, go to definition and inlay hints: what is at an offset of a file, found in its body's
 //! HIR and types, or (in signatures, `use` lines and the like) by the name under the cursor.
 
+use moddil_cast::Fit;
 use moddil_sema::hir::{ExprId, ExprKind, PatKind, Stmt};
 use moddil_sema::{
     Callee, Container, Db, Def, FileId, FnId, Inference, Item, ItemTree, Lowered, ModuleId, Owner,
@@ -170,7 +171,7 @@ impl<'db> Query<'db> {
                         .variants
                         .iter()
                         .position(|v| v.name == name)?;
-                    return Some(Def::Variant(a, v as u32));
+                    return Some(Def::Variant(a, v.fit::<u32>()));
                 }
                 _ => {}
             }

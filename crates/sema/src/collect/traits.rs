@@ -1,6 +1,7 @@
 //! Traits and impls: trait headers, their methods and associated types, and each impl.
 
 use crate::items::LangTrait;
+use moddil_cast::Fit;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -147,7 +148,7 @@ impl Collector<'_> {
                     name: self.tree.traits[i].name.as_str().into(),
                     args: identity.clone().into(),
                 },
-                index: k as u32,
+                index: k.fit::<u32>(),
                 name: name_of(&m).0.as_str().into(),
             }));
             assoc_bounds.push(bounds(
@@ -223,7 +224,7 @@ impl Collector<'_> {
     pub(super) fn trait_methods(&mut self, i: TraitId, src: Src, node: &SyntaxNode) {
         let mut generics = self.tree.traits[i].generics.clone();
         generics.preds.insert(0, self.self_pred(i));
-        generics.parent = generics.params.len() as u32;
+        generics.parent = generics.params.len().fit::<u32>();
         let mut names: HashMap<String, TextRange> = HashMap::new();
         for m in node
             .child(K::TRAIT_BODY)
@@ -466,7 +467,7 @@ impl Collector<'_> {
         let of_trait = trait_ref.and_then(|t| self.tree.traits[t.trait_].derive_by);
         let template = derive_for.or(of_trait).filter(|_| derived && fn_free);
         let generics = Generics {
-            parent: params.len() as u32,
+            parent: params.len().fit::<u32>(),
             params: params.clone(),
             preds: preds.clone(),
         };

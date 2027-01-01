@@ -11,6 +11,7 @@
 //! The const items the request names (`generic.const.5`) are in the copy as they are written,
 //! and are run there each round until they have a value.
 
+use moddil_cast::{Fit, Low};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 
@@ -167,7 +168,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
             continue;
         }
         let text = format!("({v})");
-        written.push((f, s, e, text.len() as i64 - i64::from(e - s)));
+        written.push((f, s, e, text.len().fit::<i64>() - i64::from(e - s)));
         files[f.index()]
             .1
             .replace_range(s as usize..e as usize, &text);
@@ -180,7 +181,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
             .filter(|w| w.0 == f && w.2 <= at)
             .map(|w| w.3)
             .sum();
-        (i64::from(at) + by) as u32
+        (i64::from(at) + by).low::<u32>()
     };
     let mut told = Known {
         calls: HashMap::new(),
@@ -212,7 +213,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         let call = request.files[f.index()].1[s as usize..e as usize].to_string();
         let text = &mut files[f.index()].1;
         text.push('\n');
-        let start = text.len() as u32;
+        let start = text.len().fit::<u32>();
         if request.whole[k] {
             text.push_str(&format!(
                 "const fn {}() {{\n    {call}  // =>\n    ;\n}}",
@@ -221,7 +222,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         } else {
             text.push_str(&format!("const {}: int = {call};", name(k)));
         }
-        ranges.push((k, f, start, text.len() as u32));
+        ranges.push((k, f, start, text.len().fit::<u32>()));
     }
     let mut probe = crate::tags::build_for(
         &written_files,

@@ -6,6 +6,7 @@
 //! crosses as `moddil-layout`'s `c_abi` says: its parts in registers, a pointer to a copy,
 //! or a copy on the stack (`byval`), and a result through a hidden pointer (`sret`).
 
+use moddil_cast::{Fit, Low};
 use moddil_layout::c_abi::{self, CLayout, Part};
 use moddil_layout::{Pass, Scalar, Shape};
 use moddil_lower::{Emit, Ir, Operands, PlaceRef, Places, Threads, Val, signed};
@@ -133,7 +134,7 @@ impl Compiler<'_> {
                     c_abi::Arg::Stack => {
                         tys.push(ir.ptr);
                         byval.push((
-                            tys.len() as u32,
+                            tys.len().fit::<u32>(),
                             ir.bytes(u64::from(l.padded())),
                             l.align.max(8),
                         ));
@@ -372,7 +373,7 @@ impl Compiler<'_> {
                         let t = self.c_scalar(*s);
                         ir.ret(Some(match v {
                             // In the result's bits: a `u64` past `i64::MAX` too.
-                            Some(v) if !ir.is_float(t) => ir.const_int(t, v as u64),
+                            Some(v) if !ir.is_float(t) => ir.const_int(t, v.low::<u64>()),
                             _ => ir.zero(t),
                         }));
                     }
@@ -400,7 +401,7 @@ impl Compiler<'_> {
                             let ts: Vec<Type> = vs.iter().map(|v| ir.type_of(*v)).collect();
                             let mut agg = ir.undef(ir.tuple(&ts));
                             for (k, v) in vs.into_iter().enumerate() {
-                                agg = ir.insert(agg, v, k as u32);
+                                agg = ir.insert(agg, v, k.fit::<u32>());
                             }
                             agg
                         }
@@ -568,7 +569,7 @@ impl Lower<'_, '_> {
                         let v = if parts.len() == 1 {
                             call
                         } else {
-                            ir.extract(call, k as u32)
+                            ir.extract(call, k.fit::<u32>())
                         };
                         ir.store(v, ir.offset(r, u64::from(*off)), 1);
                     }

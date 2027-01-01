@@ -64,6 +64,7 @@ use crate::proven::{Named, named};
 use crate::{
     BinOp, BlockId, Body, Local, Operand, Place, Rvalue, Statement, Terminator, TrapClass,
 };
+use moddil_cast::Fit;
 
 impl Body {
     /// Whether block `b` ends in the call of a mark: one whose result is a local that an
@@ -222,7 +223,7 @@ fn region(body: &Body, cond: Local) -> Option<Region> {
             blocks.extend(call.blocks.clone().map(|b| b as usize));
         }
     }
-    let entry = BlockId(body.inlined[k].entry() as u32);
+    let entry = BlockId(body.inlined[k].entry().fit::<u32>());
     let from = (0..body.blocks.len()).find(|b| {
         !blocks.contains(b)
             && matches!(body.blocks[*b].terminator, Terminator::Goto(to) if to == entry)
@@ -293,7 +294,7 @@ fn plain(body: &Body, region: &Region, before: usize, cond: Local) -> bool {
 /// Takes the mark whose predicate's code is `region` out of `body`, with that code: the block
 /// before it goes on to the block after it.
 fn strip(body: &mut Body, region: &Region, borrow: Option<Local>, cond: Local) {
-    body.blocks[region.from].terminator = Terminator::Goto(BlockId(region.to as u32));
+    body.blocks[region.from].terminator = Terminator::Goto(BlockId(region.to.fit::<u32>()));
     for &b in &region.blocks {
         let block = &mut body.blocks[b];
         block.statements.clear();

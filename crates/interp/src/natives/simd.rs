@@ -1,6 +1,7 @@
 //! `Simd<T, N>` and `Mask<N>` (`simd.*`): each operation lane by lane, with each lane's scalar
 //! rules (an integer lane traps as its scalar would), and reductions in the fixed tree order.
 
+use moddil_cast::{Fit, Low};
 use moddil_mir::{BinOp, LanePair, Lanewise, MathFn, SimdOp, TrapClass, UnOp, tree};
 use moddil_sema::Ty;
 
@@ -134,11 +135,11 @@ impl Natives<'_> {
         stack: &mut Stack<'_>,
     ) -> Result<Value, TrapClass> {
         let n = match type_args.get(1).or(type_args.first()) {
-            Some(Ty::Len(n)) => *n as usize,
+            Some(Ty::Len(n)) => (*n).low::<usize>(),
             _ => type_args
                 .iter()
                 .find_map(|t| match t {
-                    Ty::Len(n) => Some(*n as usize),
+                    Ty::Len(n) => Some((*n).low::<usize>()),
                     _ => None,
                 })
                 .unwrap_or(0),
@@ -196,9 +197,13 @@ impl Natives<'_> {
             }
             SimdOp::MaskAny => Value::Bool(bools(0, stack).into_iter().any(|b| b)),
             SimdOp::MaskAll => Value::Bool(bools(0, stack).into_iter().all(|b| b)),
-            SimdOp::MaskCount => {
-                Value::Int(bools(0, stack).into_iter().filter(|b| *b).count() as i64)
-            }
+            SimdOp::MaskCount => Value::Int(
+                bools(0, stack)
+                    .into_iter()
+                    .filter(|b| *b)
+                    .count()
+                    .fit::<i64>(),
+            ),
             SimdOp::Splat => self.simd_value(vec![args[0].clone(); n]),
             SimdOp::MaskSplat => self.mask_value(vec![args[0] == Value::Bool(true); n]),
             SimdOp::FromSlice => {
@@ -208,7 +213,7 @@ impl Natives<'_> {
                     return Err(TrapClass::IndexOutOfBounds);
                 }
                 if p.frame != CMEM {
-                    p.span = Some((p.span.map_or(0, |(start, _)| start), n as u32));
+                    p.span = Some((p.span.map_or(0, |(start, _)| start), n.fit::<u32>()));
                 }
                 match stack.load(&p) {
                     Value::Array(mut xs) | Value::Buf(_, mut xs) => {
@@ -234,7 +239,7 @@ impl Natives<'_> {
                     xs[..src.len()].clone_from_slice(&src);
                     stack.store(&p, Value::Array(xs));
                 } else {
-                    p.span = Some((p.span.map_or(0, |(start, _)| start), src.len() as u32));
+                    p.span = Some((p.span.map_or(0, |(start, _)| start), src.len().fit::<u32>()));
                     stack.store(&p, Value::Array(src));
                 }
                 Value::Unit
@@ -246,12 +251,12 @@ impl Natives<'_> {
             }
             SimdOp::RotateLeft | SimdOp::RotateRight => {
                 let xs = lanes(0, stack);
-                let len = xs.len().max(1) as i64;
-                let k = args[1].as_int().rem_euclid(len) as usize;
+                let len = xs.len().max(1).fit::<i64>();
+                let k = args[1].as_int().rem_euclid(len).fit::<usize>();
                 let k = if op == SimdOp::RotateLeft {
                     k
                 } else {
-                    (len as usize - k) % len as usize
+                    (len.low::<usize>() - k) % len.low::<usize>()
                 };
                 let out = (0..xs.len())
                     .map(|i| xs[(i + k) % xs.len()].clone())

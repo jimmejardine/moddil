@@ -1,3 +1,4 @@
+use moddil_cast::Fit;
 use moddil_sema::{Database, Program};
 
 use super::*;
@@ -167,7 +168,7 @@ fn k(p: &P, out: &mut Tile) {{
     };
     assert_eq!(stride, 4, "an `f32`'s bytes");
     let read = bytes_read(&db, program, params, &mut layouts, size, 8);
-    let word = |at: u64| &read[at as usize..at as usize + 8];
+    let word = |at: u64| &read[at.fit::<usize>()..at.fit::<usize>() + 8];
     assert_eq!(word(address), [false; 8]);
     assert_eq!(word(length), [true; 8]);
     assert_eq!(read.iter().filter(|r| **r).count(), 4 + 8, "`n` and length");

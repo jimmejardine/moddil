@@ -1,3 +1,4 @@
+use moddil_cast::Fit;
 use std::io::Read;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use super::{Event, Os, READ_BOUND, WRITE_BOUND};
 const BIG: usize = 32 << 20;
 
 fn bytes() -> Vec<u8> {
-    (0..BIG).map(|i| (i * 7 % 251) as u8).collect()
+    (0..BIG).map(|i| (i * 7 % 251).fit::<u8>()).collect()
 }
 
 /// An OS with a connection to a peer of the test's own, which reads nothing yet: one
@@ -48,7 +49,9 @@ fn read_all(mut peer: std::net::TcpStream) -> std::thread::JoinHandle<Vec<u8>> {
 
 /// Chunk `k` of a stream: 1 MiB, each chunk's bytes its own.
 fn chunk(k: usize) -> Vec<u8> {
-    (0..1 << 20).map(|i| ((i + k * 13) % 251) as u8).collect()
+    (0..1 << 20)
+        .map(|i| ((i + k * 13) % 251).fit::<u8>())
+        .collect()
 }
 
 #[test]

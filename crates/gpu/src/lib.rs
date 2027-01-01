@@ -10,6 +10,7 @@ mod tests;
 mod types;
 mod write;
 
+use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 
@@ -166,7 +167,7 @@ pub fn bytes_read(
     word: u64,
 ) -> Vec<bool> {
     let types = Types::new(moddil_sema::item_tree(db, program));
-    let mut read = vec![false; size as usize];
+    let mut read = vec![false; size.fit::<usize>()];
     memory::mark_read(&types, offsets, params, 0, word, &mut read);
     read
 }

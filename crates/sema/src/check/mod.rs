@@ -1935,7 +1935,7 @@ impl Checker<'_> {
                 Ty::Num(crate::ty::Num::U128) => (0, u128::MAX, "u128".to_string()),
                 Ty::Num(n) if !n.is_float() => {
                     let (lo, hi) = n.literal_range();
-                    (lo, hi as u128, n.name().to_string())
+                    (lo, hi.cast_unsigned(), n.name().to_string())
                 }
                 _ => continue,
             };

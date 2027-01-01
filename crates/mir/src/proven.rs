@@ -62,6 +62,7 @@
 mod certain;
 mod ensured;
 
+use moddil_cast::Fit;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -601,7 +602,7 @@ impl Steps {
         }
         nodes.sort_unstable();
         nodes.dedup();
-        let at = |t: Term| nodes.binary_search(&t).expect("a node") as u32;
+        let at = |t: Term| nodes.binary_search(&t).expect("a node").fit::<u32>();
         Steps {
             steps: (le.iter()).map(|(&(a, b), &c)| (at(a), at(b), c)).collect(),
             bounds: (nodes.iter())
@@ -1432,7 +1433,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                     least,
                     greatest,
                 });
-                Term((self.terms.data.len() - 1) as u32)
+                Term((self.terms.data.len() - 1).fit::<u32>())
             })
         });
         self.terms.ids.insert((kind, place.clone()), found);
@@ -1485,7 +1486,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             Operand::Const(Const::Num(n, bits)) => {
                 self.bounds(&Ty::Num(*n))?;
                 let width = n.bits();
-                let value = (*bits & (u128::MAX >> (128 - width))) as i128;
+                let value = (*bits & (u128::MAX >> (128 - width))).cast_signed();
                 let negative = n.is_signed() && value >> (width - 1) != 0;
                 Some(Lin::constant(if negative {
                     value - (1i128 << width)
@@ -1627,7 +1628,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 let Some(adt) = self.items.adts.get(*a) else {
                     return true;
                 };
-                (0..adt.variants.len() as u32).any(|v| {
+                (0..adt.variants.len().fit::<u32>()).any(|v| {
                     (self.items.field_types(&ty, v).iter()).any(|f| self.holds(f, t, depth - 1))
                 })
             }
@@ -1903,7 +1904,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 Value::Fields(
                     (fields.iter().enumerate())
                         .filter_map(|(i, o)| {
-                            let place = of.field(i as u32);
+                            let place = of.field(i.fit::<u32>());
                             match o {
                                 Operand::Copy(p) | Operand::Move(p)
                                     if self.term(Kind::Int, p).is_none() =>
@@ -2090,7 +2091,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             })
         });
         let known = match marked {
-            Some(of) => (0..self.terms.data.len() as u32)
+            Some(of) => (0..self.terms.data.len().fit::<u32>())
                 .map(Term)
                 .any(|t| t != ZERO && self.changes(of, t) && st.speaks_of(t)),
             None => true,
@@ -2829,7 +2830,7 @@ fn prelude(items: &ItemTree) -> (Option<FnId>, Option<FnId>, Option<u32>) {
         let variants = &items.adts[o].variants;
         let mut with = (0..variants.len()).filter(|&v| !variants[v].fields.is_empty());
         match (with.next(), with.next()) {
-            (Some(v), None) => Some(v as u32),
+            (Some(v), None) => Some(v.fit::<u32>()),
             _ => None,
         }
     });

@@ -8,6 +8,7 @@
 //! outside every range.
 
 use crate::AdtId;
+use moddil_cast::{Fit, Low};
 use moddil_syntax::TextRange;
 
 use crate::check::{Inference, tuple_positions};
@@ -148,7 +149,7 @@ impl Cx<'_> {
                 _ => self.lower_as(p, ms.get(k).cloned().unwrap_or(Ty::Error)),
             };
             return DPat {
-                ctor: Ctor::Variant(k as u32),
+                ctor: Ctor::Variant(k.fit::<u32>()),
                 ty: set.clone(),
                 fields: vec![inner],
             };
@@ -230,7 +231,8 @@ impl Cx<'_> {
                 // A pattern of the wrong length for its array is already an error (E0213).
                 if let Ty::Array(_, n) = ty.strip_ref()
                     && let Ty::Len(n) = **n
-                    && (pats.len() > n as usize || (rest.is_none() && pats.len() != n as usize))
+                    && (pats.len() > n.low::<usize>()
+                        || (rest.is_none() && pats.len() != n.low::<usize>()))
                 {
                     return DPat::wild(ty);
                 }
@@ -318,7 +320,7 @@ impl Cx<'_> {
             }
             // An array has its length; a slice, or an array whose length is a const parameter,
             // any, split at the lengths the rows name, the longest standing for all longer.
-            Ty::Array(_, n) if let Ty::Len(n) = **n => vec![Ctor::Len(n as usize, false)],
+            Ty::Array(_, n) if let Ty::Len(n) = **n => vec![Ctor::Len(n.low::<usize>(), false)],
             Ty::Array(..) | Ty::Slice(_) => {
                 let longest = heads
                     .iter()
@@ -348,11 +350,13 @@ impl Cx<'_> {
                 vec![Ctor::Single]
             }
             // An error set: each member (`err.set.2`).
-            Ty::Errors(ms) => (0..ms.len() as u32).map(Ctor::Variant).collect(),
+            Ty::Errors(ms) => (0..ms.len().fit::<u32>()).map(Ctor::Variant).collect(),
             Ty::Adt(a, ..) => {
                 let def = &self.items.adts[*a];
                 if def.is_enum {
-                    (0..def.variants.len() as u32).map(Ctor::Variant).collect()
+                    (0..def.variants.len().fit::<u32>())
+                        .map(Ctor::Variant)
+                        .collect()
                 } else {
                     vec![Ctor::Single]
                 }

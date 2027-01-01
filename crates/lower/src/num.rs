@@ -1,6 +1,7 @@
 //! Numbers: the operators and their overflow checks, `i128` and 16-bit float arithmetic through
 //! the runtime, widening, conversions, and the numbers' built-in functions.
 
+use moddil_cast::Fit;
 use moddil_layout::{Scalar, Shape, word_num};
 use moddil_mir::CompileError;
 use moddil_mir::{BinOp, ConvertOp, FloatOp, IntOp, MathFn, Operand, Rvalue, UnOp};
@@ -108,7 +109,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     fn min(&mut self, ty: &Ty) -> Result<Self::V, CompileError> {
         let s = self.scalar(ty)?;
         let least = match ty {
-            Ty::Num(n) if n.is_odd() => n.int_range().0 as u128,
+            Ty::Num(n) if n.is_odd() => n.int_range().0.cast_unsigned(),
             _ => 1u128 << (s.bits() - 1),
         };
         Ok(self.bits(s, least))
@@ -235,10 +236,10 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
             let wide = self.overflows(op, &store, x, y)?;
             let r = self.binary(op, &store, x, y)?;
             let (lo, hi) = n.int_range();
-            let hi = self.like(r, hi as u128);
+            let hi = self.like(r, hi.cast_unsigned());
             let mut out = self.cmp(if s { Cmp::Sgt } else { Cmp::Ugt }, r, hi);
             if s {
-                let lo = self.like(r, lo as u128);
+                let lo = self.like(r, lo.cast_unsigned());
                 let below = self.cmp(Cmp::Slt, r, lo);
                 out = self.either(below, out);
             }
@@ -479,7 +480,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         let Some(how) = how else {
             return unsupported(name);
         };
-        let how = self.int32(how as u32);
+        let how = self.int32(how.fit::<u32>());
         let (fc, tc) = (self.int32(fc), self.int32(tc));
         let out = self.scratch(16);
         let ok = self
