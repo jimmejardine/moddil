@@ -266,3 +266,15 @@ let mut keep: Vec<&Vec<int>> = [];
 let a: Vec<int> = [1];
 keep.push(&a);                     // `a` is dropped before `keep`, which reads no borrow then
 ```
+
+**view.borrow.10** *A borrow of the value that holds it.* A local may come to hold a borrow of
+itself (`p.r = Some(&p.n)`), and is used where it is as any borrowed value is. It is not moved
+while it does (E0306): into another local, a call, a field or a `Box`, what is moved takes
+its borrows with it, and that one would point to where the value was. A copy is another
+value, whose borrow is of the first.
+
+```rust
+let mut p = Linked { n: 7, r: None };
+p.r = Some(&p.n);
+let q = p;                         // error: `p` holds a borrow of itself
+```

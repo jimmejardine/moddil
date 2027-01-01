@@ -1,0 +1,33 @@
+// covers: view.borrow.10
+//
+// A value may hold a borrow of itself where it stays: it is read in place, and the borrow alone
+// is moved or copied as any borrow is.
+
+view Linked {
+    n: int,
+    r: Option<&int>,
+}
+
+fn read(o: Option<&int>) -> int {
+    match o {
+        Some(n) => *n,
+        None    => -1,
+    }
+}
+
+test "a value that borrows itself is used in place" {
+    let mut p = Linked { n: 7, r: None };
+    p.r = Some(&p.n);
+    read(p.r)  // => 7
+    ;
+    let r = p.r;
+    read(r)  // => 7
+}
+
+test "a copy of a pair that borrows itself borrows the first" {
+    let mut t: (int, Option<&int>) = (7, None);
+    t.1 = Some(&t.0);
+    let mut q = t;
+    q.0 = 8;
+    read(q.1)  // => 7
+}

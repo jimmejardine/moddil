@@ -1,0 +1,50 @@
+// covers: view.borrow.10
+//
+// A value that holds a borrow of itself stays where it is: moved, the borrow would point to
+// where it was.
+
+view Linked {
+    n: int,
+    r: Option<&int>,
+}
+
+view Listed {
+    v: Vec<int>,
+    r: Option<&Vec<int>>,
+}
+
+view Holds {
+    inner: Linked,
+}
+
+fn link(a: &Vec<int>, slot: &mut Option<&Vec<int>>) {
+    *slot = Some(a);
+}
+
+fn id<T>(t: T) -> T {
+    t
+}
+
+fn moved() {
+    let mut p = Linked { n: 7, r: None };
+    p.r = Some(&p.n);
+    let q = p;  //~ E0306
+}
+
+fn given() {
+    let mut p = Listed { v: [7], r: None };
+    link(&p.v, &mut p.r);
+    let q = id(p);  //~ E0306
+}
+
+fn wrapped() {
+    let mut p = Linked { n: 7, r: None };
+    p.r = Some(&p.n);
+    let h = Holds { inner: p };  //~ E0306
+}
+
+fn boxed() {
+    let mut p = Linked { n: 7, r: None };
+    p.r = Some(&p.n);
+    let b = Box::new(p);  //~ E0306
+}

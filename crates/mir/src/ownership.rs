@@ -1153,6 +1153,19 @@ impl<'a> Checker<'a> {
                 live.push(li);
             }
         }
+        // A value that is moved takes the borrows it holds with it: one of the value itself
+        // (`p.r = Some(&p.n)`) would point to where the value was (`view.borrow.10`).
+        let mut own = Vec::new();
+        if kind == Access::Move && self.loans_on.contains_key(&place.local) {
+            let ty = self.body.place_ty(self.items, place);
+            if self.items.is_view(&ty) || self.items.may_be_view_but(&ty, self.owned) {
+                own.extend(h[place.local.0 as usize].iter().copied().filter(|&li| {
+                    let loan = &self.loans[li];
+                    loan.place.local == place.local && !loan.guard && !live.contains(&li)
+                }));
+                live.extend(own.iter().copied());
+            }
+        }
         for li in live {
             if Some(li) == except {
                 continue;
@@ -1160,6 +1173,20 @@ impl<'a> Checker<'a> {
             let loan = &self.loans[li];
             let key = PlaceKey::of(&loan.place);
             if loan.param.is_some() || !key.overlaps(&full) {
+                continue;
+            }
+            if own.contains(&li) {
+                let what = self.name(place);
+                let d = Diagnostic::error(
+                    Code::E0306,
+                    span,
+                    format!(
+                        "{what}: it holds a borrow of itself, so it cannot be moved: the borrow \
+                         would point to where it was"
+                    ),
+                )
+                .with_label(loan.span, "borrowed here, and kept in the value itself");
+                self.report(d);
                 continue;
             }
             // Assigning a borrow ends the borrows made through it, which point past it:

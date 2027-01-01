@@ -75,7 +75,7 @@ and a code never changes meaning.
 | E0303 | Use of a moved value, or of a `let x;` not yet assigned | [own.move.1](ownership.md), [own.move.partial.1](ownership.md), [stmt.let.uninit.1](statements.md) |
 | E0304 | Move out of a borrow | [own.move.borrow.1](ownership.md), [pat.ref.1](patterns.md) |
 | E0305 | Conflicting borrows | [borrow.rules.1](borrows.md) |
-| E0306 | Assignment to or move of a borrowed value | [borrow.rules.1](borrows.md), [borrow.guard.1](borrows.md) |
+| E0306 | Assignment to or move of a borrowed value, or a move of a value that holds a borrow of itself | [borrow.rules.1](borrows.md), [borrow.guard.1](borrows.md), [view.borrow.10](views.md) |
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
 | E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [view.borrow.9](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
 | E0309 | A borrow, closure or view stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
