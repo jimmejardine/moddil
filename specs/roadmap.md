@@ -116,7 +116,7 @@ Left:
   a function only reads; what a runtime function is (never returns, cold, pure, a result
   nothing aliases) beside its signature in `runtime_fns!`; and `memmove`, `fmod` and `i128`
   division as LLVM's own. A `Simd` as LLVM's vector types, where its lanes are slots today
-  (P63).
+  (P62).
 - The symbols a program and the runtime share, named in one place, with a version `main`
   checks (`MODDIL_RT_LIB` can name a stale runtime).
 - Instances lowered on several threads: nothing in the compiler is parallel, and LLVM's time
@@ -579,8 +579,11 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
   &Node)` lends `n`, and an impl that pushes it into `self.out` is E0308. A closure bound
   is the same: `F: FnMut(Tok)` lends the `Tok`, so a callback cannot collect the tokens of a
   text its caller holds (`each_tok(src, |t| ts.push(t))`), since the function could as well
-  give it one of its own local. Whether a signature says so another way (a `from` naming
-  where the argument goes, as a result's names where it comes from) is not decided;
+  give it one of its own local. Decided: `from` says it, closure bounds first. In a bound it
+  says what the function lends the closure borrows from (`f: impl FnMut(Tok from src)`), so
+  the closure may keep it as long as `src`'s borrow, and the function's body is held to it;
+  on a parameter it says what that one may keep (`fn visit(&mut self from n, n: &Node)`).
+  The syntax is provisional: settled with the grammar when it is built;
 - a closure written for no bound (a `let`) is held to the strictest reading, since it may
   be given for any bound later: `let mut g = |n: &Node| { out.push(n); };` is E0308. Reading
   it as a function of what it captured (`out: &mut Vec<&Node>` keeps a `&Node`) needs a
@@ -611,7 +614,7 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
   observers cannot be told of an event that ends before the list does (`fn fire(obs: &mut
   Vec<Box<dyn Obs>>, ev: &str)` called in a loop with a `String` made in it is E0306, and so
   is `o.notify(ev)` through a `&mut Box<dyn Obs>`, and a `&mut Vec<Box<dyn FnMut(&str)>>`),
-  though the trait's declaration lends `ev` and no impl keeps it. To decide: the place keeps
+  though the trait's declaration lends `ev` and no impl keeps it. Decided: the place keeps
   no argument that is only lent (a borrow of a type known to the signature that holds no
   borrow) unless the declaration of the value's trait lets a method keep one; the body is
   then held to it, so `fn add(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>)` that pushes a
@@ -832,13 +835,17 @@ hangs that are slow starts.
   the token is made again. Standard input is the process's, so such a test wants the reader
   to take its descriptor as an argument.
 - Also there: once `next` is chosen and has a part of a line, a stop waits for the rest of
-  it. A `repl` that must stop mid-line needs `task.select.4` to say more, a decision.
+  it, where [`lifecycle.md`](lifecycle.md) says no Enter is needed. Decided (M): the arm is
+  chosen only once a whole line, or the end of the input, is there. Until then the `select`
+  goes on waiting, a stop can be chosen, and the part that came is kept for the next read.
+  `task.select.4` is to say how a selectable function goes back to waiting; what a stop is
+  does not change (it is seen only where code asks). A Windows console's read that has begun
+  is left to end, so there it may need more.
 
 **P155. What the compiler does with a program too large for it** (`crates/sema` `check`,
-`crates/mir` `build`, `ownership.rs`, `crates/native`; each S or M; no decision for the
-first, one for the second). Cycles among `type` items, associated types and consts are
-errors, instances that grow are (`generic.grow.1`), and the commands run on a stack of
-256 MB. Left, each measured with `moddil check` on a debug build:
+`crates/mir` `build`, `ownership.rs`, `crates/native`; each S or M). Cycles among `type` items,
+associated types and consts are errors, instances that grow are (`generic.grow.1`), and the
+commands run on a stack of 256 MB. Left, each measured with `moddil check` on a debug build:
 - time that grows faster than the nesting: 80 `for` loops each in the last take 14 s, 120
   take 23 s and 200 more than 90 s; a chain of 80 iterator adaptors of three kinds
   (`.map(…).enumerate().chain(…).filter(…)` repeated) more than 60 s, a hundred `.map`s
@@ -849,23 +856,28 @@ errors, instances that grow are (`generic.grow.1`), and the commands run on a st
   `type.size.1`) is checked, runs on the interpreter, and is `Cranelift:
   Compilation(ImplLimitExceeded) (a bug in moddil)` in native code, a `stack overflow` trap
   in WebAssembly; a function that returns one by value overflows the native stack
-  (`crashed (a bug in the native backend)`). To decide: what a frame may hold (an error for
-  a local, a temporary, a parameter or a result of more bytes than some cap, which the
-  message sends to a `Box` or a `Vec`), and what a stack is sure to have;
+  (`crashed (a bug in the native backend)`). Decided: a local, a temporary, a parameter
+  or a result of more than 1 MiB is an error, on every target alike (a program's stack as
+  WASM is 4 MiB), for each instance in generic code, as `type.size.1` is. The message names
+  `Vec`, not `Box::new([0; N])`, which may make the array on the stack first. Frames that
+  add up to more than the stack has still trap;
 - a `type` item that names itself through another module's is not found by the cycle check
   of one module's items (`type.alias.cycle.1`), and no test says what happens then.
 
 **P156. An allocator's own methods are called with no `unsafe`** (`reference/2027/prelude`
-`alloc.moddil`, `mods/alloc`; S once decided; [`alloc.md`](../reference/2027/alloc.md)
+`alloc.moddil`, `mods/alloc`, `crates/sema`; M; [`alloc.md`](../reference/2027/alloc.md)
 `alloc.trait.1`). `System.alloc` and `System.free` are the `Alloc` trait's methods, and a
 program with no `unsafe` in it calls them: `System.free(p, n, a)` of a pointer it did not
 take from `System`, or twice. The prelude's `claim_memory` and `release_memory` need the
-block (E0218), and a function can be marked `#[unsafe]`, but not a method. To decide: the
-trait's methods are called only in an `unsafe` block (`#[unsafe]` on a trait's method, which
-its impls' are then too), or only the prelude and an allocator's own mod call them.
+block (E0218), and a function can be marked `#[unsafe]`, but not a method. Decided:
+`#[unsafe]` may mark a trait's method, whose impls' are then too, and a call of one, through
+a bound or a `dyn` as well, is written in an `unsafe` block (`attr.unsafe.1` says no method is
+marked today). `Alloc`'s `free` and `resize_in_place` are marked, as each trusts a pointer it
+is given. `alloc` is not, if a bad size or alignment makes it fail or trap in each allocator:
+to check first, and it is marked too where one does not.
 
 **P157. What the checks' time is spent on, what is left** (`tools/ci.py`, `crates/conformance`,
-`crates/moddil` `tests/`, `crates/wasm`; each M but where it says to decide). The `test` step
+`crates/moddil` `tests/`, `crates/wasm`; each M). The `test` step
 is some 4,000 test-seconds on 32 cores (each test's time, added up; 4,500 before): the
 projects on each runner 1,100 (`moddil::projects`), the browser's 700 (`moddil::web`), the
 conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input and output 470
@@ -893,8 +905,9 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   crates' features differ), each with a cache of its own: the `tour` and `examples` steps
   check the standard mods again (14 s) after the `test` step did. One build for both.
 - Measured and not done: an allocator of its own (`mimalloc` in `moddil`: a check of the
-  standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s; to
-  decide, as a dependency of the compiler), and `opt-level = 3` for the tests' build,
+  standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s;
+  decided against for now, a C dependency of the compiler for what the cache of checked mods
+  mostly saves), and `opt-level = 3` for the tests' build,
   which gains nothing (8.9 s and 21 s; the first build 3 min).
 
 **P159. The cache process runs from a copy of the compiler** (`crates/moddil`
@@ -935,10 +948,10 @@ overflow or a bounds check has, on every runner (the MIR interpreter, native cod
 WebAssembly, the parallel runtime); the `try_` forms go on failing with `OutOfMemory`.
 Tests: the trap's text and exit code on each runner, and a `try_with_capacity` beside it.
 
-**P161. An allocator's loan, what is left** (`crates/mir` `ownership.rs`, `crates/sema`
-`held.rs`; [`alloc.md`](../reference/2027/alloc.md) `alloc.view.1`; the first needs a
-decision, the others are M). The loan of an allocator goes with the memory it gave, in every
-function, for a loan of a place whose type says it may be an allocator: an impl of `Alloc`,
+**P161. An allocator's loan, what is left** (`crates/mir` `ownership.rs`, `crates/sema` `held.rs`;
+[`alloc.md`](../reference/2027/alloc.md) `alloc.view.1`; the first is L, tried on the mods before
+it is built whole, the others are M). The loan of an allocator goes with the memory it gave, in
+every function, for a loan of a place whose type says it may be an allocator: an impl of `Alloc`,
 a `dyn` of it, a bound. Left:
 - a type parameter with no `Alloc` bound is not taken to be one, so a generic function that
   owns a value it does not know is an arena, and is given a closure that allocates from it,
@@ -948,12 +961,14 @@ a `dyn` of it, a bound. Left:
   it). Counting every place of a type not known as a possible allocator closes it and
   refuses ordinary generic code: tried, it is E0317 or E0308 in `mods/collections`'
   persistent list, map and tree, `mods/net`, `mods/prop`, `mods/remote` and `mods/runtime`
-  (a value of a type parameter handed to shared state, a borrow of one returned). To
-  decide, one of: a type says it may hold an allocator's memory, or a signature says a
-  result's memory is of an argument (a `from` on a result that holds no borrow, which is
-  E0310 today), so that a generic function is held to what it says; or an `Out`-like view
-  that owns memory of what it borrows is refused where the function that is given it does
-  not know the type borrowed;
+  (a value of a type parameter handed to shared state, a borrow of one returned). Decided:
+  the call is refused, not the function, as for a linear type (`lin.generic.1`): what a
+  generic body does with a value of `T` that would be unsound were it an allocator (drops it
+  while memory it may have given lives on) is found from the body, and only a call that gives
+  `T` a type that is, holds or reaches an allocator is an error. Generic code is written as
+  it is today, with nothing to say in a signature. First a prototype, run on all of `mods/`:
+  which generic functions and types it closes to an arena, and how the error names the line
+  in the body that does it;
 - owned data allocated in an arena leaves a function only inside a view. `fn lex(a: &Arena)
   -> Vec<Tok> from a` (the loan of `a` on a result whose type holds none) would return it
   as it is, checked by the rule that is there: the caller's local takes the loan as it
