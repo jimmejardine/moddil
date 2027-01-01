@@ -352,6 +352,14 @@ impl Checker<'_> {
         let range = self.range(e);
         let t = self.infer(callee);
         let mut t = self.norm(&t);
+        // And through a borrow of it, as a field is read through one (`expr.closure.call.1`).
+        let through = match &t {
+            Ty::Ref(_, to) => Some(self.norm(to)),
+            _ => None,
+        };
+        if let Some(to) = &through {
+            t = to.clone();
+        }
         // A stored closure is called through its box (`expr.closure.stored.1`).
         if let Ty::Adt(b, _, xs) = &t
             && Some(*b) == self.items.lang(Lang::Box)
@@ -443,6 +451,9 @@ impl Checker<'_> {
                 _ => return None,
             },
         };
+        if through.is_some() {
+            self.out.field_derefs.insert(e);
+        }
         if args.len() != params.len() {
             self.report(
                 Code::E0202,
@@ -1192,6 +1203,38 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// How a call of `callee` calls it, if it is a closure: the strongest way its type gives,
+    /// and, for one reached through a borrow, whether that is a `&mut` borrow
+    /// (`expr.closure.call.1`).
+    fn called_as(&self, callee: ExprId) -> Option<(ClosureKind, Option<bool>)> {
+        let (of, borrowed) = match &self.cx.out.expr_types[index(callee)] {
+            Ty::Ref(mutable, to) => (&**to, Some(*mutable)),
+            t => (t, None),
+        };
+        let described = match of {
+            Ty::Opaque(o) => self.cx.opaque_fn(o),
+            _ => None,
+        };
+        let of = match described.as_ref().unwrap_or(of) {
+            Ty::Adt(b, _, xs) if Some(*b) == self.cx.items.lang(Lang::Box) => &xs[0],
+            t => t,
+        };
+        let kind = match of {
+            Ty::Closure(c) => (self.kinds.iter())
+                .find(|(x, _)| index(**x) as u32 == c.expr)
+                .map_or(ClosureKind::FnOnce, |(_, k)| *k),
+            Ty::Dyn(tr, _) => self.cx.closure_trait(tr.trait_)?,
+            // A closure parameter, as the strongest of its bounds lets it be called.
+            t @ Ty::Param(..) => (self.cx.solver.env.iter())
+                .filter(|p| p.ty == *t)
+                .filter_map(|p| self.cx.closure_trait(p.trait_ref.trait_))
+                .min()
+                .unwrap_or(ClosureKind::FnMut),
+            _ => return None,
+        };
+        Some((kind, borrowed))
+    }
+
     fn expr(&mut self, e: ExprId, u: Use) {
         self.visited.insert(e);
         let kind = self.cx.body.exprs[e].kind.clone();
@@ -1285,34 +1328,11 @@ impl Walk<'_, '_> {
             }
             ExprKind::Call { callee, args } => {
                 // Calling a closure the body can name borrows it, or moves it, as its kind says.
-                let u = match &self.cx.out.expr_types[index(callee)] {
-                    Ty::Closure(c) => match self
-                        .kinds
-                        .iter()
-                        .find(|(x, _)| index(**x) as u32 == c.expr)
-                        .map(|(_, k)| *k)
-                    {
-                        Some(ClosureKind::Fn) => Use::Read,
-                        Some(ClosureKind::FnMut) => Use::Write,
-                        _ => Use::Value,
-                    },
-                    // A closure parameter, as the strongest of its bounds lets it be called.
-                    t @ Ty::Param(..) => {
-                        let t = t.clone();
-                        let kind = self
-                            .cx
-                            .solver
-                            .env
-                            .iter()
-                            .filter(|p| p.ty == t)
-                            .filter_map(|p| self.cx.closure_trait(p.trait_ref.trait_))
-                            .min();
-                        match kind {
-                            Some(ClosureKind::Fn) => Use::Read,
-                            Some(ClosureKind::FnOnce) => Use::Value,
-                            _ => Use::Write,
-                        }
-                    }
+                let u = match self.called_as(callee) {
+                    Some((ClosureKind::FnMut, None | Some(true))) => Use::Write,
+                    Some((ClosureKind::FnOnce, None)) => Use::Value,
+                    // Through a borrow that does not let it be called so: reported where
+                    // it is called.
                     _ => Use::Read,
                 };
                 self.expr(callee, u);

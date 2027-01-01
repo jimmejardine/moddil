@@ -255,14 +255,24 @@ impl Checker<'_> {
                 ),
             );
         } else if self.body.for_nexts.contains(&e) {
-            self.report(
-                Code::E0501,
-                range,
+            // An `impl Iterator` result shows only what its type says (`type.impl.ret.1`).
+            let unsaid = fails.members().iter().any(|m| {
+                matches!(m, Ty::Assoc(a) if a.name.as_ref() == "Fails"
+                    && matches!(a.self_ty, Ty::Opaque(_)))
+            });
+            let message = if unsaid {
+                "this `for`'s iterator may fail, as its type does not say whether it does: where \
+                 the function that gives it declares its result, say that it cannot \
+                 (`impl Iterator<Item = T, Fails = !>`) or what it fails with, or pass the \
+                 errors on with `for x in it? { … }`"
+                    .to_string()
+            } else {
                 format!(
                     "this `for`'s iterator can fail with `{fails}`: pass the errors on with \
                      `for x in it? {{ … }}`"
-                ),
-            );
+                )
+            };
+            self.report(Code::E0501, range, message);
         } else {
             self.report(
                 Code::E0501,

@@ -1,0 +1,21 @@
+// covers: expr.closure.call.1
+//
+// Through a shared borrow no closure is called that changes what it holds, and through none one that is
+// called once.
+
+fn shared(h: &Box<dyn FnMut(int)>) {
+    h(1);  //~ E0302
+}
+fn shared_param<F: FnMut(int) with fail(!)>(f: &F) {
+    f(1);  //~ E0302
+}
+fn once(h: &mut Box<dyn FnOnce(int)>) {
+    h(1);  //~ E0304
+}
+fn once_param<F: FnOnce(int) with fail(!)>(f: &F) {
+    f(1);  //~ E0304
+}
+fn inside(m: &Box<dyn FnMut(int) -> int>) -> int {
+    let mut f = || m(1);  //~ E0302
+    f()
+}

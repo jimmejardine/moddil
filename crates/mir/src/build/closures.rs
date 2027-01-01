@@ -109,6 +109,13 @@ impl Builder<'_> {
                 let m = self.items.fns[func as usize].self_kind == Some(SelfKind::RefMut);
                 let mut place = self.place(callee);
                 let mut ty = self.ty(callee);
+                // One reached through a borrow (`expr.closure.call.1`).
+                if self.types.field_through_borrow(e)
+                    && let Ty::Ref(_, to) = &ty
+                {
+                    ty = (**to).clone();
+                    place = place.deref();
+                }
                 // A stored closure is called through its box (`expr.closure.stored.1`).
                 if let Ty::Adt(b, _, xs) = &ty
                     && Some(*b) == self.items.lang(Lang::Box)
@@ -121,6 +128,7 @@ impl Builder<'_> {
                 self.cfg.assign(t, Rvalue::Ref(m, place));
                 Operand::Move(Place::local(t))
             }
+            _ if self.types.field_through_borrow(e) => Operand::Move(self.place(callee).deref()),
             _ => self.operand(callee, args),
         };
         let tuple = if args.is_empty() {

@@ -1,0 +1,82 @@
+// covers: expr.closure.call.1, expr.closure.capture.1
+//
+// A borrow of a closure is called as the closure it points to; and a closure that calls one it captured
+// borrows it, borrows it with `&mut` or moves it in, as that one is `Fn`, `FnMut` or `FnOnce`.
+
+fn by_dyn(h: &dyn Fn(&str) -> int) -> int {
+    h("abc")
+}
+fn by_dyn_mut(h: &mut dyn FnMut(int)) {
+    h(3);
+    h(4);
+}
+fn by_param<F: FnMut(int) with fail(!)>(f: &mut F) {
+    f(5);
+}
+fn again(m: &mut Box<dyn FnMut(int) -> int>) -> int {
+    let mut f = || m(1);
+    f();
+    f()
+}
+fn owned(b: Box<dyn FnMut(int) -> int>) -> int {
+    let mut b = b;
+    let mut f = || b(1);
+    f();
+    f()
+}
+fn once(f: Box<dyn FnOnce(int) -> int>) -> int {
+    let g = || f(1);
+    g()
+}
+fn adder(k: int) -> impl FnMut(int) -> int {
+    let mut t = k;
+    |x: int| {
+        t += x;
+        t
+    }
+}
+
+test "each of a list" {
+    let k = 2;
+    let mut hs: Vec<Box<dyn Fn(&str) -> int>> = [];
+    hs.push(Box::new(|s: &str| s.len() + k));
+    hs.push(Box::new(|s: &str| s.len()));
+    let mut n = 0;
+    for h in hs.iter() {
+        n += h("x");
+    }
+    assert(n == 4);
+}
+test "each of a list, with &mut" {
+    let mut ms: Vec<Box<dyn FnMut(int) -> int>> = [];
+    ms.push(Box::new(adder(0)));
+    let mut last = 0;
+    for m in ms.iter_mut() {
+        m(2);
+        last = m(3);
+    }
+    assert(last == 5);
+}
+test "a dyn borrow, and a type parameter's" {
+    let l = |s: &str| s.len();
+    assert(by_dyn(&l) == 3);
+    let mut sum = 0;
+    let mut g = |x: int| {
+        sum += x;
+    };
+    by_dyn_mut(&mut g);
+    by_param(&mut g);
+    let r = &mut g;
+    r(1);
+    assert(sum == 13);
+}
+test "in another closure" {
+    let mut b: Box<dyn FnMut(int) -> int> = Box::new(adder(0));
+    assert(again(&mut b) == 2);
+    assert(owned(b) == 4);
+    assert(once(Box::new(|x: int| x + 1)) == 2);
+    let mut m = adder(1);
+    let mut f = || m(2);
+    f();
+    assert(f() == 5);
+}

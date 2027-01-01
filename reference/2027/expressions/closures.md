@@ -37,8 +37,10 @@ passed where a kind it does not have is needed is an error (E0801).
 
 **expr.closure.call.1** `f(a₁, …, aₙ)`, for `f` a closure or a value of a type parameter bounded by
 a closure trait, calls it with the arguments (E0202 for their number, E0201 for their types): it
-borrows `f` for `Fn`, borrows it with `&mut` for `FnMut`, and moves it for `FnOnce`. Any other
-value called is an error (E0203). A closure parameter can be called with `&mut` without being
+borrows `f` for `Fn`, borrows it with `&mut` for `FnMut`, and moves it for `FnOnce`. A borrow of
+such a value is called as what it points to (`for h in hs.iter() { h(x) }` of a `Vec<Box<dyn
+Fn(int)>>`): a `FnMut` only through a `&mut` borrow (E0302), and a `FnOnce` through none (E0304).
+Any other value called is an error (E0203). A closure parameter can be called with `&mut` without being
 declared `mut`.
 
 **expr.closure.capture.1** A closure **captures** the locals of the enclosing body that its body
