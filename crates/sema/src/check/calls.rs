@@ -204,7 +204,7 @@ impl Checker<'_> {
             // function wrote it (`view.borrow.2`).
             if self.closure_trait(tr.trait_).is_some() {
                 let seen = match p.trait_ref.args.first() {
-                    Some(Ty::Tuple(ts)) => ts.iter().map(|t| self.items.seen_as(t)).collect(),
+                    Some(Ty::Tuple(ts)) => p.seen(self.items, ts),
                     _ => Vec::new(),
                 };
                 // Whether the bound is `FnOnce`: one that is `Fn` or `FnMut` too may call
@@ -224,7 +224,7 @@ impl Checker<'_> {
                 }));
                 self.assoc_eqs.push((a, fixed.subst(args), range));
             }
-            self.require(ty, tr, range);
+            self.require_bound(&p, args, range);
         }
         (params, ret)
     }

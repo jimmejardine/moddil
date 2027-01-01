@@ -219,9 +219,25 @@ closure itself is its first argument, holding what it captured. It permits:
 
 The types named in `A, …` reach `F`, `R` and `E` and each other; `F` reaches `R` and `E`. The
 bound is read as the function wrote it, so a closure given for `F: FnMut(T)` keeps what it is
-given even where `T` is a borrow. A closure written for no bound, or made a `dyn` type, is held
-to the strictest reading: everything it is given is lent. A function given for a closure bound
-must permit no more than the bound does (E0308).
+given even where `T` is a borrow. A `dyn` type, and an `impl Fn…` result, are called by those who
+see only the types given for the signature's type parameters, so a closure made one keeps nothing
+it is given of a type that is not known there, unless it is `Owned`. A function given for a
+closure bound must permit no more than the bound does (E0308).
+
+A closure is held to the strictest of the bounds it is used through: those of each function it is
+given to, of the impls it meets a bound by (`impl<F: FnMut(&Node)> Run for Wrap<F>`), and the
+`dyn` and `impl` types it is made. One used through none, called only where it is written, keeps
+what its calls give it, and they see that it does. A value of a type parameter is some caller's
+closure, held to the parameter's own bounds: it is not used where less may be kept (E0308).
+
+```rust
+let mut out: Vec<&Node> = [];
+let mut g = |n: &Node| { out.push(n); };   // kept: `g` is given for no bound
+g(&a);
+fn run<T, F: FnMut(T)>(mut f: F, g: impl FnOnce(&mut dyn FnMut(T))) {
+    g(&mut f)                      // error: `f` may keep a `T`, and a `dyn FnMut(T)` may not
+}
+```
 
 ```rust
 fn with_local<R, F: Fn(&Vec<int>) -> R>(f: F) -> R {

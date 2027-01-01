@@ -1,0 +1,43 @@
+// covers: view.borrow.6
+//
+// A closure written for no bound keeps what its calls give it, as they see; and one whose bounds all let it
+// keep what it is given is given from one to the other.
+
+fn run<T: Owned, F: FnMut(T)>(mut f: F, g: impl FnOnce(&mut dyn FnMut(T))) {
+    g(&mut f)
+}
+fn each<T, F: FnMut(T)>(xs: Vec<T>, mut f: F) {
+    for x in xs {
+        f(x);
+    }
+}
+fn twice<T, F: FnMut(T)>(xs: Vec<T>, f: F) {
+    each(xs, f)
+}
+
+test "collects what it is called with" {
+    let a: Vec<int> = [1];
+    let b: Vec<int> = [2, 3];
+    let mut out: Vec<&Vec<int>> = [];
+    let mut g = |n: &Vec<int>| {
+        out.push(n);
+    };
+    g(&a);
+    g(&b);
+    assert(out.len() == 2);
+    assert(out[1][1] == 3);
+}
+test "given on from bound to bound" {
+    let a: Vec<int> = [5];
+    let mut out: Vec<&Vec<int>> = [];
+    let both: Vec<&Vec<int>> = [&a, &a];
+    twice(both, |n| out.push(n));
+    assert(out.len() == 2);
+}
+test "a type that holds no borrow is the closure's to keep" {
+    let mut out: Vec<int> = [];
+    run(|n| out.push(n), |d| {
+        (*d)(4);
+    });
+    assert(out[0] == 4);
+}

@@ -1,0 +1,75 @@
+// covers: view.borrow.6
+//
+// A closure is held to the strictest of the bounds it is used through: one written for a bound that lets it
+// keep what it is given, and given on where nothing is kept, would keep a borrow of a callee's local.
+
+struct Wrap<F> {
+    f: F,
+}
+trait Runner {
+    fn go(&mut self);
+}
+impl<F: FnMut(&Vec<int>) with fail(!)> Runner for Wrap<F> {
+    fn go(&mut self) {
+        let v: Vec<int> = [7];
+        (self.f)(&v);
+    }
+}
+trait Named<T>: FnMut(T) {}
+impl<T, F: FnMut(T)> Named<T> for F {}
+
+fn same<T, F: FnMut(T)>(f: F) -> F {
+    f
+}
+fn wrapped<T, F: FnMut(T)>(f: F) -> Wrap<F> {
+    Wrap { f: f }
+}
+fn lend<G: FnMut(&Vec<int>)>(mut g: G) {
+    let v: Vec<int> = [7];
+    g(&v);
+}
+fn lend_named<G: Named<&Vec<int>>>(mut g: G) {
+    let v: Vec<int> = [7];
+    g(&v);
+}
+
+test "given back, then given on" {
+    let mut ts: Vec<&Vec<int>> = [];
+    lend(same(|n: &Vec<int>| ts.push(n)));  //~ E0308
+}
+test "called by the impl of what holds it" {
+    let mut ts: Vec<&Vec<int>> = [];
+    let mut w = wrapped(|n: &Vec<int>| ts.push(n));  //~ E0308
+    w.go();
+}
+test "through a trait that has a closure's" {
+    let mut ts: Vec<&Vec<int>> = [];
+    lend_named(same(|n: &Vec<int>| ts.push(n)));  //~ E0308
+}
+test "written for no bound, then given for one" {
+    let mut ts: Vec<&Vec<int>> = [];
+    let g = |n: &Vec<int>| {
+        ts.push(n);  //~ E0308
+    };
+    lend(g);
+}
+test "written for no bound, then made a dyn value" {
+    let mut ts: Vec<&Vec<int>> = [];
+    let mut g = |n: &Vec<int>| {
+        ts.push(n);  //~ E0308
+    };
+    let d: &mut dyn FnMut(&Vec<int>) = &mut g;
+    let v: Vec<int> = [7];
+    (*d)(&v);
+}
+test "what its calls here give it" {
+    let mut ts: Vec<&Vec<int>> = [];
+    {
+        let v: Vec<int> = [7];
+        let mut g = |n: &Vec<int>| {
+            ts.push(n);
+        };
+        g(&v);  //~ E0308
+    }
+    assert(ts.len() == 1);
+}

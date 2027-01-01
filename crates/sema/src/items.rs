@@ -404,10 +404,49 @@ pub struct Seen {
     pub keeps_passed: bool,
     /// What it holds is declared to hold such a `&mut` borrow.
     pub keeps_held: bool,
+    /// For a closure's parameter: what of it the closure may keep in what it captured
+    /// (`view.borrow.6`).
+    pub keep: Keep,
     /// It is a borrow of a scope's handle, which a closure is lent for the call alone
     /// whatever its result's type: neither its result nor its error holds it
     /// (`task.scope.2`).
     pub alone: bool,
+}
+
+/// What a closure may keep of an argument, in what it captured (`view.borrow.6`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Keep {
+    /// Nothing.
+    #[default]
+    No,
+    /// What it holds: what the borrow passed points to holds.
+    Held,
+    /// That, and the borrow passed.
+    Passed,
+}
+
+impl Seen {
+    /// What those who rely on either of `self` and `other` see: a closure that does only what
+    /// this permits does only what each of them does.
+    #[must_use]
+    pub fn meet(&self, other: &Seen) -> Seen {
+        Seen {
+            passed: self.passed || other.passed,
+            held: self.held || other.held,
+            keeps_passed: self.keeps_passed && other.keeps_passed,
+            keeps_held: self.keeps_held && other.keeps_held,
+            keep: self.keep.min(other.keep),
+            alone: self.alone || other.alone,
+        }
+    }
+}
+
+impl Pred {
+    /// What a closure bound declares of its closure's parameters, of types `params`, as the
+    /// bound writes them.
+    pub fn seen(&self, items: &ItemTree, params: &[Ty]) -> Vec<Seen> {
+        params.iter().map(|t| items.seen_as(t)).collect()
+    }
 }
 
 /// Why a refinement does not have a trait from its base ([`ItemTree::not_inherited`]).
@@ -2173,14 +2212,12 @@ impl ItemTree {
     /// ([`Seen`]).
     pub fn seen_as(&self, declared: &Ty) -> Seen {
         let view = |t: &Ty| self.is_view(t) || matches!(t, Ty::Opaque(_));
-        match declared {
+        let seen = match declared {
             // A lender's item is lent, and kept nowhere.
             item if self.lent_item(item) => Seen {
                 passed: true,
                 held: true,
-                keeps_passed: false,
-                keeps_held: false,
-                alone: false,
+                ..Seen::default()
             },
             // A borrow of a lender's item: what it points to is lent as the item is.
             Ty::Ref(m, to) => Seen {
@@ -2189,15 +2226,23 @@ impl ItemTree {
                 keeps_passed: *m && (view(to) || self.owns_dyn(to)),
                 keeps_held: self.may_take_borrow(to),
                 alone: self.scope_handle(declared),
+                ..Seen::default()
             },
             other => Seen {
-                passed: false,
                 held: view(other),
-                keeps_passed: false,
                 keeps_held: self.may_take_borrow(other),
-                alone: false,
+                ..Seen::default()
             },
-        }
+        };
+        // What a closure may keep: what a type parameter's value holds, not what the bound
+        // declares a borrow, or a holder of borrows.
+        let keep = match (seen.passed, seen.held) {
+            _ if seen.alone => Keep::No,
+            (false, false) => Keep::Passed,
+            (true, false) => Keep::Held,
+            _ => Keep::No,
+        };
+        Seen { keep, ..seen }
     }
 
     /// Whether something with visibility `vis`, declared in module `at`, can be named in module

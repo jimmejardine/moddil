@@ -9,7 +9,7 @@
 //! [`Permits::of_closure`] for a closure's call (`view.borrow.6`). Nothing about a body, or
 //! about the types a call gives, goes into one.
 
-use moddil_sema::{Container, ItemTree, Lang, Pred, Seen, TraitRef, Ty};
+use moddil_sema::{Container, ItemTree, Keep, Lang, Pred, Seen, TraitRef, Ty};
 
 /// What of an argument may be somewhere after a call.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -185,13 +185,10 @@ impl Permits {
     /// `borrowed`, that the closure is passed by borrow, not moved into the call.
     pub(super) fn of_closure(seen: &[Seen], shared: bool, borrowed: bool) -> Permits {
         let n = seen.len() + 1;
-        // What the closure may keep of an argument: what a type parameter's value holds,
-        // not what the bound declares a borrow, or a holder of borrows.
-        let given = |s: &Seen| match (s.passed, s.held) {
-            _ if s.alone => Flow::No,
-            (false, false) => Flow::Passed,
-            (true, false) => Flow::Held,
-            _ => Flow::No,
+        let given = |s: &Seen| match s.keep {
+            Keep::No => Flow::No,
+            Keep::Held => Flow::Held,
+            Keep::Passed => Flow::Passed,
         };
         let mut keeps = vec![vec![Flow::No; n]; n];
         for (a, row) in keeps.iter_mut().enumerate() {
@@ -251,6 +248,7 @@ impl Permits {
             .map(|t| Seen {
                 passed: true,
                 held: true,
+                keep: Keep::No,
                 ..items.seen_as(t)
             })
             .collect()

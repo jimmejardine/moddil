@@ -29,6 +29,7 @@ pub(crate) mod contracts;
 mod errors;
 mod exprs;
 mod finish;
+mod keeping;
 mod lent;
 pub(crate) mod linear;
 mod needs;
@@ -190,9 +191,9 @@ pub struct Inference {
     try_errors: HashMap<ExprId, Ty>,
     evidence: EvidenceMap,
     dyn_coercions: HashMap<ExprId, Ty>,
-    /// For a closure written for a bound, or a method of an anonymous impl: what the bound,
-    /// or the trait's method, declares of each parameter, and whether it declares a result
-    /// that holds a borrow (`view.borrow.2`).
+    /// For a closure: what its callers see of each parameter, the strictest of the bounds it
+    /// is used through ([`keeping`]), or what the trait's method declares, for one of an
+    /// anonymous impl; and whether each is `FnOnce` (`view.borrow.6`).
     closure_seen: HashMap<ExprId, (Vec<crate::Seen>, bool)>,
     /// The functions named where a C function pointer is wanted (`type.fnptr.1`), by the
     /// expression naming them.
@@ -390,9 +391,8 @@ impl Inference {
         self.dyn_coercions.get(&e)
     }
 
-    /// What its callers see of the closure at `e`, if it was written for a bound or is a
-    /// method of an anonymous impl: of each parameter, and whether every bound it was
-    /// written for is `FnOnce`, so that it is called once at most (`view.borrow.6`).
+    /// What its callers see of the closure at `e`: of each parameter, and whether every bound
+    /// it is used through is `FnOnce`, so that it is called once at most (`view.borrow.6`).
     pub fn closure_seen(&self, e: ExprId) -> Option<&(Vec<crate::Seen>, bool)> {
         self.closure_seen.get(&e)
     }
@@ -739,6 +739,7 @@ impl<'a> Checker<'a> {
             stored_ctx: Vec::new(),
             bound_control: Vec::new(),
             bound_seen: Vec::new(),
+            met: Vec::new(),
             seen_hint: None,
             opaque_hint: None,
             spawns: Vec::new(),
@@ -1196,6 +1197,8 @@ struct Checker<'a> {
     /// closure's parameters, and whether it declares a result that holds a borrow
     /// (`view.borrow.2`).
     bound_seen: Vec<(Ty, Vec<crate::Seen>, bool)>,
+    /// The bounds met in the body, for what the closures they are met by may keep.
+    met: Vec<keeping::Met>,
     /// What the trait's method declares, for the method of an anonymous impl checked next.
     seen_hint: Option<(Vec<crate::Seen>, bool)>,
     /// For a function whose result is `impl Fn…`: the type its body gives, and the closure
@@ -1700,6 +1703,18 @@ impl Checker<'_> {
     }
 
     fn require(&mut self, ty: Ty, trait_ref: TraitRef, range: TextRange) {
+        self.met_bare(&ty, &trait_ref, range);
+        self.oblige(ty, trait_ref, range);
+    }
+
+    /// The bound `pred` of a declaration, for the type arguments `args`.
+    fn require_bound(&mut self, pred: &crate::Pred, args: &[Ty], range: TextRange) {
+        self.met(pred, args, range);
+        let trait_ref = pred.trait_ref.subst(args);
+        self.oblige(pred.ty.subst(args), trait_ref, range);
+    }
+
+    fn oblige(&mut self, ty: Ty, trait_ref: TraitRef, range: TextRange) {
         if matches!(
             self.closure_trait(trait_ref.trait_),
             Some(crate::ty::ClosureKind::Fn | crate::ty::ClosureKind::FnMut)
@@ -1757,6 +1772,7 @@ impl Checker<'_> {
         self.check_type_bounds();
         self.meet_needs();
         self.check_runtime_installs();
+        self.settle_keeping();
         self.finish_closures();
         let deferred = std::mem::take(&mut self.deferred);
         let ds = deferred.run(self.items, self.body, &self.out, &mut self.solver);
