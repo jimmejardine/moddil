@@ -29,15 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P183. A comparison in a closure moves what it compares** (`crates/sema` `check/closures.rs`; S).
-Found by reading the checker line by line, January 2027. With `name` and `other` two `String`s, `let
-same = || name == other;` captures both by move: calling `same` twice is `E0303` ("`same` was moved
-out of earlier"), and so is any later use of `name`. Outside a closure a comparison borrows its
-operands (`check/operators.rs`). The cause: the walk that decides how a closure uses each capture
-(`children`, from `Walk::expr`) gives a comparison's operands as values, where a `fmt` string's
-holes are given as reads. A comparison's operands are reads, and a conformance test in `closures`
-calls such a closure twice.
-
 **P184. A negated quantity is not a quantity to `+` and `*`** (`crates/sema` `check/operators.rs`,
 `check/units.rs`; S). Found by reading the checker line by line, January 2027. With `a` and `b` both
 `f64[m]`, `a + -b` is refused (`E0224`: "`+` needs one dimension, and these are `m` and a plain

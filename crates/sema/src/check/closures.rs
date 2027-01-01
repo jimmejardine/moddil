@@ -1455,6 +1455,14 @@ impl Walk<'_, '_> {
                     self.expr(a.body, u);
                 }
             }
+            // A comparison borrows what it compares (`PartialEq::eq(&self, &other)`), as the
+            // checker has it outside a closure.
+            ExprKind::Compare { first, rest } => {
+                self.expr(first, Use::Read);
+                for (_, x) in rest {
+                    self.expr(x, Use::Read);
+                }
+            }
             other => {
                 for x in children(&other) {
                     self.expr(x, Use::Value);
@@ -1493,9 +1501,6 @@ fn children(k: &ExprKind) -> Vec<ExprId> {
         | ExprKind::ConstBlock(x)
         | ExprKind::Unary(_, x) => vec![*x],
         ExprKind::Binary(_, a, b) | ExprKind::Logic(_, a, b) => vec![*a, *b],
-        ExprKind::Compare { first, rest } => std::iter::once(*first)
-            .chain(rest.iter().map(|&(_, x)| x))
-            .collect(),
         _ => Vec::new(),
     }
 }

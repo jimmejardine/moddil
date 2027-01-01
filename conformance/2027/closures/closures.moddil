@@ -102,3 +102,16 @@ test "two closure parameters, each with its own result type" {
     ;
     both(|| true, || 2)  // => (true, 2)
 }
+
+// A comparison borrows what it compares, in a closure as outside one: the closure is called
+// twice, and the strings are there after it.
+test "a comparison in a closure borrows what it compares" {
+    let name = "a".to_string();
+    let other = "b".to_string();
+    let same = || name == other;
+    same();  // => false
+    let between = || name <= name && name < other;
+    between();                // => true
+    same();                   // => false
+    name.len() + other.len()  // => 2
+}
