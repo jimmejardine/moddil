@@ -140,7 +140,7 @@ pub trait Texts<'a, 'db: 'a>: Emit<'a, 'db> {
         })
     }
 
-    /// Checks that `ty` is laid out as an `Option<char>` whose `None` is [`NO_CHAR`], as the
+    /// Checks that `ty` is laid out as an `Option<char>` whose `None` is `NO_CHAR`, as the
     /// built-ins that give one write it.
     fn char_option(&mut self, ty: &Ty, name: &str) -> Result<(), CompileError> {
         match &self.layout(ty)?.shape {

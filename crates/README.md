@@ -94,8 +94,8 @@ moddil-gpu           layout, mir, sema, syntax
 moddil-interp        env, ffi, gpu, layout, mir, os, project, sched, sema, syntax
 moddil-lower         gpu, layout, mir, rt, sema, syntax
 moddil-lsp           fmt, interp, project, sema, sources, syntax
-moddil-native        env, ffi, gpu, interp, layout, lower, mir, os, project, rt, sema, show, syntax
-moddil-llvm          env, gpu, interp, layout, lower, mir, native, rt, sema, syntax
+moddil-native        env, ffi, interp, layout, lower, mir, os, project, rt, sema, show, syntax
+moddil-llvm          env, interp, layout, lower, mir, native, rt, sema, syntax
 moddil-wasm          env, interp, layout, mir, native, os, rt, sema, syntax
 moddil               env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
 moddil-conformance   ffi, interp, llvm, mir, native, project, sema, syntax, wasm
