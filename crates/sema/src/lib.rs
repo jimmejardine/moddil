@@ -55,8 +55,8 @@ pub use check::{
 };
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{
-    Database, Db, Evaluated, Evaluator, FileId, Item, Kept, LengthRequest, Lengths, ModInfo, Owner,
-    Program, ProgramFile, SourceFile, TagAnswer, TagRequest,
+    Database, Db, Evaluated, Evaluator, FileId, Item, Kept, KeptLater, LengthRequest, Lengths,
+    ModInfo, Owner, Program, ProgramFile, SourceFile, TagAnswer, TagRequest,
 };
 pub use diag::{CODES, Code, Diagnostic, Severity, settle};
 pub use explain::{Explained, explain};
@@ -426,7 +426,7 @@ pub fn checks_file(db: &dyn Db, program: Program, file: u32) -> bool {
 #[salsa::tracked]
 pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
     // As a check of it before found ([`Kept`]).
-    if let Some(kept) = program.kept(db) {
+    if let Some(kept) = program.kept_read(db) {
         return kept.installs_alloc;
     }
     // The bodies of the mods it is collected on are theirs, looked through once: then its

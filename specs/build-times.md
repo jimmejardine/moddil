@@ -165,6 +165,10 @@ deploys with compiler-checked compatibility between versions
   program's, so they keep their indices whatever the mod on top holds, and what is kept of
   them (collected, settled) serves every state of that mod. One layer and not one a mod: it
   is the mod being built that changes between two commands.
+- A program found whole reads nothing of the layer beneath it until something looks into a
+  body of those mods (code generated for it, a run on the interpreter): what is kept of the
+  layer is then read, in place of its mods collected from their files (1.2 s of a run or a
+  test on the umbrella mod). A second run whose code is kept never reads it.
 - A build's objects are kept under the program whole before any smaller unit: a second
   build of a program is the common case a cache answers with one row, and a function's code
   or a mod's object needs keys the whole program's does not (what was inlined into it, the

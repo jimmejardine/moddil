@@ -2923,6 +2923,22 @@ fn a_program_kept_whole_tests_as_it_did() {
     let (ok, again, kept, stderr) = test(false);
     assert!(ok && kept, "{again:?}\n{stderr}");
     assert_eq!(again, checked);
+    // Found whole, and run where none of its code is kept: the bodies the test reaches are
+    // read from what was kept of the mod beneath, which is read then.
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["--timings", "test", "--interp"])
+        .arg(&app)
+        .env("MODDIL_CACHE", root.join("cache"))
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stderr.lines().any(|l| l.ends_with(", 0 checked")),
+        "{stderr}"
+    );
+    assert!(stdout.contains("1 passed"), "{stdout}");
     // The mod changed: it is collected on what was kept of the mod it depends on, whose
     // items it names, and what it now says is found.
     write(

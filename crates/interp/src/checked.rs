@@ -525,13 +525,31 @@ impl Mods {
         // changed is collected from that and the files of its own mod.
         if let Some(under) = program.under(db) {
             let (key, _) = beneath_key(db, under);
-            if found.is_none() && under.kept(db).as_ref().is_none_or(|k| k.name != key) {
-                let kept = store.as_ref().and_then(|s| s.program(&key));
-                let kept = kept.and_then(|bytes| moddil_sema::Kept::read(&bytes));
+            let stored = || store.as_ref().and_then(|s| s.program(&key));
+            let has = under.kept(db).as_ref().is_some_and(|k| k.name == key);
+            let has_later = under.later(db).as_ref().is_some_and(|k| k.name == key);
+            if found.is_none() && !has {
+                // Collected on now: read at once.
+                let kept = stored().and_then(|bytes| moddil_sema::Kept::read(&bytes));
                 let kept = kept.filter(|k| k.name == key);
                 if kept.is_some() || under.kept(db).is_some() {
                     under.keep(db, kept.map(std::sync::Arc::new));
                 }
+            } else if found.is_some() && !has && !has_later {
+                // The program was found whole, and nothing is collected: what looks into
+                // a body of those mods (code generated for it, a run on the interpreter)
+                // reads them then, and would collect them from their files without.
+                if under.kept(db).is_some() {
+                    under.keep(db, None);
+                }
+                let later = stored().map(|b| moddil_sema::KeptLater::new(key.clone(), b));
+                if later.is_some() || under.later(db).is_some() {
+                    under.keep_later(db, later);
+                }
+            }
+            // One of other mods is of no use.
+            if under.later(db).as_ref().is_some_and(|k| k.name != key) {
+                under.keep_later(db, None);
             }
         }
         let mut read_long_ago: Vec<&str> = Vec::new();

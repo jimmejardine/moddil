@@ -242,7 +242,7 @@ fn components(count: usize, open: &[u32], reads: &dyn Fn(u32) -> Vec<u32>) -> Ve
 pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
     // Found before: a function whose effects were inferred is checked when its types are
     // asked for, with these.
-    if let Some(kept) = program.kept(db) {
+    if let Some(kept) = program.kept_read(db) {
         return Settled {
             fx: kept.effects.clone(),
             bodies: HashMap::new(),

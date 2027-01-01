@@ -46,6 +46,13 @@ pub struct Program {
     #[default]
     #[returns(ref)]
     pub kept: Option<std::sync::Arc<Kept>>,
+    /// As `kept`, in the bytes it was kept as, read the first time something asks for it
+    /// ([`Program::kept_read`]): for the mods beneath a program that was itself found
+    /// whole, which are read only by what looks into a body (code that is generated, a
+    /// run on the interpreter).
+    #[default]
+    #[returns(ref)]
+    pub later: Option<std::sync::Arc<KeptLater>>,
     /// The mods the program's own depends on, as a program: this one's mods and files, the
     /// files of the mod being built (the first) empty. Its items are collected and its
     /// effects settled once, and this program's on top of them (`collect::layer`), so a
@@ -77,6 +84,39 @@ pub struct Kept {
     pub(crate) beneath: Option<crate::collect::Beneath>,
 }
 
+/// What was kept of a program ([`Kept`]) as its bytes, read when it is first asked for: reading
+/// a program's items takes longer than most of what a command on a program found whole does.
+pub struct KeptLater {
+    /// What names the program it is of, as the one who keeps it found it.
+    pub name: String,
+    bytes: Vec<u8>,
+    read: std::sync::OnceLock<Option<Kept>>,
+}
+
+impl KeptLater {
+    /// The `bytes` kept under `name`.
+    pub fn new(name: String, bytes: Vec<u8>) -> KeptLater {
+        KeptLater {
+            name,
+            bytes,
+            read: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// What the bytes are of: `None` if they are not whole, not this compiler's, or of
+    /// another program than the one named.
+    fn read(&self) -> Option<&Kept> {
+        let read = || Kept::read(&self.bytes).filter(|k| k.name == self.name);
+        self.read.get_or_init(read).as_ref()
+    }
+}
+
+impl std::fmt::Debug for KeptLater {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KeptLater({})", self.name)
+    }
+}
+
 impl Kept {
     /// What a check of `program` found, which had the diagnostics `found`.
     pub fn of(db: &dyn Db, program: Program, name: String, found: Vec<crate::Diagnostic>) -> Kept {
@@ -100,7 +140,7 @@ impl Kept {
         name: impl FnOnce(Program) -> String,
     ) -> Option<(Program, Option<Kept>)> {
         let under = crate::collect::layer(db, program)?;
-        if under.kept(db).is_some() {
+        if under.kept_read(db).is_some() {
             return Some((under, None));
         }
         let kept = Kept {
@@ -203,6 +243,22 @@ impl Program {
     pub fn keep(self, db: &mut Database, kept: Option<std::sync::Arc<Kept>>) {
         use salsa::Setter;
         self.set_kept(db).to(kept);
+    }
+
+    /// As [`Program::keep`], with what was kept read when it is first asked for
+    /// ([`Program::later`]).
+    pub fn keep_later(self, db: &mut Database, later: Option<KeptLater>) {
+        use salsa::Setter;
+        self.set_later(db).to(later.map(std::sync::Arc::new));
+    }
+
+    /// What a check of the program found before, if the one that made the program has it:
+    /// [`Program::kept`], or what [`Program::later`] reads.
+    pub fn kept_read(self, db: &dyn Db) -> Option<&Kept> {
+        match self.kept(db) {
+            Some(kept) => Some(kept),
+            None => self.later(db).as_ref()?.read(),
+        }
     }
 
     /// Gives file `file` the text `text` from here on: what was found of the program that

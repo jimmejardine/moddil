@@ -366,7 +366,7 @@ pub(crate) fn simple_binding(
 /// and their units (`unit.type.1`): what checking sees.
 #[salsa::tracked(returns(ref))]
 pub fn typed_item_tree(db: &dyn Db, program: Program) -> ItemTree {
-    if let Some(kept) = program.kept(db) {
+    if let Some(kept) = program.kept_read(db) {
         let mut tree = kept.items.clone();
         tree.seal();
         return tree;
@@ -464,7 +464,7 @@ impl Beneath {
 /// What is kept of `program` for one collected on top of it, if a check before kept it
 /// ([`crate::Program::keep`]).
 pub(crate) fn kept_beneath(db: &dyn Db, program: Program) -> Option<&Beneath> {
-    program.kept(db).as_ref()?.beneath.as_ref()
+    program.kept_read(db)?.beneath.as_ref()
 }
 
 /// `program`'s items, collected ([`typed_item_tree`] before its units are looked for).
@@ -472,7 +472,7 @@ pub(crate) fn kept_beneath(db: &dyn Db, program: Program) -> Option<&Beneath> {
 fn collected(db: &dyn Db, program: Program) -> Collected {
     // Kept by a check before: its derive functions' nodes are found in their files, which
     // are the only ones read.
-    if let (Some(kept), Some(beneath)) = (program.kept(db), kept_beneath(db, program)) {
+    if let (Some(kept), Some(beneath)) = (program.kept_read(db), kept_beneath(db, program)) {
         let base = base();
         let mut derivers = base.derivers.clone();
         for (f, file, module, range) in &beneath.derivers {
