@@ -332,7 +332,25 @@ fn options(
     })
 }
 
+/// The stack the compiler runs on. Each pass follows a program's nesting by calling itself,
+/// and a process's first thread has a megabyte on Windows: three hundred `else if`s, or
+/// eighty loops each in the last, overflowed it.
+const STACK: usize = 256 << 20;
+
 fn main() -> ExitCode {
+    let run = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(STACK)
+        .spawn(run)
+        .expect("a thread to run on");
+    match run.join() {
+        Ok(code) => code,
+        // Its message is printed; the process ends as one that panicked does.
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+fn run() -> ExitCode {
     let cli = Cli::parse();
     let _ = program::CONFIGURATION.set(cli.configuration);
     let _ = program::TIMINGS.set(cli.timings);

@@ -96,6 +96,29 @@ fn reports_errors_with_codes() {
     assert!(stderr.contains("E0201"), "{stderr}");
 }
 
+/// The passes follow a program's nesting by calling themselves, on a stack large enough for a
+/// chain of a thousand `else if`s and for two hundred `if`s each in the last.
+#[test]
+fn checks_a_deeply_nested_program() {
+    let mut chain = String::from("fn pick(n: int) -> int {\n    if n == 0 {\n        0\n    }");
+    for i in 1..1000 {
+        chain += &format!(" else if n == {i} {{\n        {i}\n    }}");
+    }
+    chain += " else {\n        -1\n    }\n}\n";
+    let mut nest = String::from("fn deep(n: int) -> int {\n    let mut k = 0;\n");
+    for _ in 0..200 {
+        nest += "if n > k {\nk += 1;\n";
+    }
+    nest += &"}\n".repeat(200);
+    nest += "    k\n}\n";
+    let text = format!("{chain}{nest}fn main() -> int {{ pick(7) + deep(3) }}\n");
+    let out = moddil(&["check"], &file("cli_deep.moddil", &text));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let out = moddil(&["run", "--interp"], &file("cli_deep_run.moddil", &text));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "10");
+}
+
 #[test]
 fn a_trap_exits_with_70() {
     let path = file(

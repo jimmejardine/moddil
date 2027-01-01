@@ -76,13 +76,18 @@ pub fn serve(conn: &Connection) -> Result<(), String> {
     let out = conn.sender.clone();
     let sender: Send = Box::new(move |m| out.send(m).map_err(err));
     std::thread::scope(|scope| {
-        let worker = scope.spawn(move || {
-            let mut s = Server {
-                sender,
-                analysis: Analysis::new(),
-            };
-            s.work(&inbox)
-        });
+        // The passes follow a program's nesting by calling themselves: on the stack the
+        // compiler's own commands run on.
+        let worker = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(scope, move || {
+                let mut s = Server {
+                    sender,
+                    analysis: Analysis::new(),
+                };
+                s.work(&inbox)
+            })
+            .expect("a thread to analyse on");
         let read = (|| {
             for msg in &conn.receiver {
                 if let Message::Request(req) = &msg
