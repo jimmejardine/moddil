@@ -122,7 +122,7 @@ fn halt() -> int with fail(Halt) {
 }
 
 // A checkpoint never waits: the task keeps its turn, so the other task, spawned first, has not
-// run by the time it has passed several.
+// run by the time it has passed several. In parallel the other may run on another thread.
 test "a checkpoint lets no other task run" {
     let order: Mutex<Vec<int>> = Mutex::new(Vec::new());
     scope(|s| {
@@ -132,7 +132,7 @@ test "a checkpoint lets no other task run" {
         order.lock().push(1);
     });
     let order = order.into_inner();
-    (order[0], order[1])  // => (1, 2)
+    (order[0], order[1])  // => (1, 2) (in parallel, also (2, 1))
 }
 
 // A cancelled task unwinds at one, its cleanup run; in its cleanup, it is passed
@@ -147,7 +147,11 @@ test "a cancelled task unwinds at a checkpoint" {
                     checkpoint();
                     cleaned = true;
                 }
-                checkpoint();
+                // In parallel the task may be at a checkpoint before its scope is cancelled,
+                // and passes it: it is at one again until it is.
+                for _ in 0..100000000 {
+                    checkpoint();
+                }
                 reached = true;
             });
             halt()?
