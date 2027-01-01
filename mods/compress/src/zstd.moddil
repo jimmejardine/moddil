@@ -5,6 +5,7 @@
 //! 4 MiB, the literals in a Huffman code and the sequences in FSE codes where those pay.
 
 use core::bytes::{le, le32, le64};
+use mod::bits::BitWriter;
 use mod::{CompressError, Level, byte};
 
 /// A frame's first four bytes, as a number written lowest byte first; and a skippable frame's,
@@ -822,46 +823,6 @@ pub fn decompress_within(bytes: &[u8], most: int) -> Vec<u8> with fail(CompressE
     frames(bytes, Some(most))?
 }
 
-/// A writer of bits, the lowest of each byte first.
-struct Writer {
-    out: Vec<u8>,
-    held: int,
-    count: int,
-}
-
-impl Writer {
-    fn new() -> Writer {
-        Writer { out: Vec::new(), held: 0, count: 0 }
-    }
-
-    /// Writes the low `n` bits of `v` (32 at most), lowest first.
-    fn bits(&mut self, v: int, n: int) {
-        self.held = self.held | (v << self.count);
-        self.count += n;
-        while self.count >= 8 {
-            self.out.push((self.held & 255).truncate::<u8>());
-            self.held = self.held >> 8;
-            self.count -= 8;
-        }
-    }
-
-    /// The bytes written, the last one's missing bits zero.
-    fn finish(self) -> Vec<u8> {
-        let mut w = self;
-        if w.count > 0 {
-            w.out.push((w.held & 255).truncate::<u8>());
-        }
-        w.out
-    }
-
-    /// The bytes written as a stream read from its end: after the mark of its end.
-    fn marked(self) -> Vec<u8> {
-        let mut w = self;
-        w.bits(1, 1);
-        w.finish()
-    }
-}
-
 /// An FSE code as its encoder wants it: how many states each symbol has, and which they are,
 /// in the order `spread` lays them out, the symbols' one after another from `first[symbol]`.
 struct Coder {
@@ -964,7 +925,7 @@ fn shares(uses: &[int], log: int) -> Vec<int> {
 
 /// The description `sent_table` reads of the FSE code with these counts.
 fn table_sent(counts: &[int], log: int) -> Vec<u8> {
-    let mut w = Writer::new();
+    let mut w = BitWriter::new();
     w.bits(log - 5, 4);
     let mut left = 1 << log;
     let mut s = 0;
@@ -1098,7 +1059,7 @@ fn weights_coded(weights: &[int]) -> Option<Vec<u8>> {
     let mut out = table_sent(counts.as_slice(), log);
     // Two states take the weights in turn, the first the even ones; the last weight of each
     // is where it starts.
-    let mut w = Writer::new();
+    let mut w = BitWriter::new();
     let mut i = n - 2;
     let mut a = code.start(weights[n - 2 + n % 2]);
     let mut b = code.start(weights[n - 1 - n % 2]);
@@ -1199,7 +1160,7 @@ fn huffman_literals(lits: &[u8], under: int) -> Option<Vec<u8>> {
     }
     let mut streams: Vec<u8> = Vec::new();
     for k in 0..bounds.len() - 1 {
-        let mut w = Writer::new();
+        let mut w = BitWriter::new();
         let mut i = bounds[k + 1];
         while i > bounds[k] {
             i -= 1;
@@ -1473,7 +1434,7 @@ fn sequences_section(p: &Parsed, values: &[int]) -> Vec<u8> {
     out.extend_from_slice(ml.sent.as_slice());
     // From the last sequence to the first: for each, the bits that take the three codes'
     // states to the sequence after it, then the bits past its codes' bases.
-    let mut w = Writer::new();
+    let mut w = BitWriter::new();
     let mut i = n - 1;
     let mut ml_state = ml.code.start(mls[i]);
     let mut of_state = of.code.start(ofs[i]);

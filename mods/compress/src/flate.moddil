@@ -2,6 +2,7 @@
 //! `deflate` writes blocks of the kind its level says. Both are also states a stream is given
 //! to a piece at a time (`Unpacker`, `Packer`), which `mod::stream` wraps.
 
+use mod::bits::BitWriter;
 use mod::{CompressError, Level, byte};
 
 /// The lengths a length code starts at, and how many more bits say how far past it.
@@ -453,39 +454,6 @@ fn coded(bytes: &[u8], r: &mut Reader, lit: &Code, dist: &Code, out: &mut Vec<u8
     }
 }
 
-/// Where a stream's writer is: the bytes written, and the bits not yet a whole byte.
-pub struct Writer {
-    out: Vec<u8>,
-    held: int,
-    count: int,
-}
-
-impl Writer {
-    fn new() -> Writer {
-        Writer { out: Vec::new(), held: 0, count: 0 }
-    }
-
-    /// Writes the low `n` bits of `v`, lowest first.
-    fn bits(&mut self, v: int, n: int) {
-        self.held = self.held | (v << self.count);
-        self.count += n;
-        while self.count >= 8 {
-            self.out.push((self.held & 255).truncate::<u8>());
-            self.held = self.held >> 8;
-            self.count -= 8;
-        }
-    }
-
-    /// Ends the byte it is in, its missing bits zero.
-    fn align(&mut self) {
-        if self.count > 0 {
-            self.out.push((self.held & 255).truncate::<u8>());
-            self.held = 0;
-            self.count = 0;
-        }
-    }
-}
-
 /// Literals and repeats: for each, its length (0 for a literal) and its byte or how far back
 /// it is.
 pub struct Tokens {
@@ -638,7 +606,7 @@ fn codes_for(lengths: &[int]) -> Vec<int> {
 }
 
 /// Writes the literals and repeats of `t` in the codes given, then the block's end.
-fn write_tokens(w: &mut Writer, t: &Tokens, lit: &[int], lit_codes: &[int], dist: &[int], dist_codes: &[int]) {
+fn write_tokens(w: &mut BitWriter, t: &Tokens, lit: &[int], lit_codes: &[int], dist: &[int], dist_codes: &[int]) {
     for i in 0..t.lengths.len() {
         let len = t.lengths[i];
         if len == 0 {
@@ -724,7 +692,7 @@ const TOO_FAR: int = 4096;
 /// 32 KiB of the message, to find repeats in, and the block it is making.
 pub struct Packer {
     level: Level,
-    w: Writer,
+    w: BitWriter,
     /// The message's bytes from place `base` on.
     buf: Vec<u8>,
     base: int,
@@ -747,7 +715,7 @@ pub struct Packer {
 impl Packer {
     pub(mod) fn new(level: Level) -> Packer {
         let places = if level == Level::Stored { 0 } else { 32768 };
-        Packer { level, w: Writer::new(), buf: Vec::new(), base: 0, at: 0, block: 0, head: Vec::filled(-1, places), prev: Vec::filled(-1, places), t: Tokens { lengths: Vec::new(), values: Vec::new() }, end: 0, waiting: false, held: (0, 0) }
+        Packer { level, w: BitWriter::new(), buf: Vec::new(), base: 0, at: 0, block: 0, head: Vec::filled(-1, places), prev: Vec::filled(-1, places), t: Tokens { lengths: Vec::new(), values: Vec::new() }, end: 0, waiting: false, held: (0, 0) }
     }
 
     /// Takes more of the message.

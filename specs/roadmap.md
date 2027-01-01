@@ -816,10 +816,6 @@ January 2027.
 **P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
 `mods/`, `crates/sema`; each S or M). Found by
 the codebase review of January 2027.
-- `mods/compress` has the writer of bits twice (`flate.moddil` and `zstd.moddil`, a `Writer`
-  of 20 lines and its methods), and `mods/crypto` `chacha.moddil` and `mods/rand` each write
-  ChaCha's quarter round and block: `rand` uses `crypto`'s, or both use one in the prelude's
-  reach.
 - `mods/collections`' persistent and plain structures share their walks (`tree.moddil` and
   `persistent_tree.moddil`; `deque.moddil`, `persistent_list.moddil` and
   `persistent_vec.moddil`), 8 or 9 lines at a time: small, and a sign of the iterator each

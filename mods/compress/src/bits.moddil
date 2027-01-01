@@ -1,0 +1,48 @@
+//! Bits written into bytes, the lowest of each byte first, as DEFLATE and Zstandard both are.
+
+/// A writer of bits: the bytes written, and the bits not yet a whole byte.
+pub(mod) struct BitWriter {
+    pub(mod) out: Vec<u8>,
+    held: int,
+    count: int,
+}
+
+impl BitWriter {
+    pub(mod) fn new() -> BitWriter {
+        BitWriter { out: Vec::new(), held: 0, count: 0 }
+    }
+
+    /// Writes the low `n` bits of `v` (32 at most), lowest first.
+    pub(mod) fn bits(&mut self, v: int, n: int) {
+        self.held = self.held | (v << self.count);
+        self.count += n;
+        while self.count >= 8 {
+            self.out.push((self.held & 255).truncate::<u8>());
+            self.held = self.held >> 8;
+            self.count -= 8;
+        }
+    }
+
+    /// Ends the byte it is in, its missing bits zero.
+    pub(mod) fn align(&mut self) {
+        if self.count > 0 {
+            self.out.push((self.held & 255).truncate::<u8>());
+            self.held = 0;
+            self.count = 0;
+        }
+    }
+
+    /// The bytes written, the last one's missing bits zero.
+    pub(mod) fn finish(self) -> Vec<u8> {
+        let mut w = self;
+        w.align();
+        w.out
+    }
+
+    /// The bytes written as a stream read from its end: after the mark of its end.
+    pub(mod) fn marked(self) -> Vec<u8> {
+        let mut w = self;
+        w.bits(1, 1);
+        w.finish()
+    }
+}

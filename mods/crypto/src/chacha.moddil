@@ -1,22 +1,13 @@
-//! ChaCha20, Poly1305 and the AEAD of the two (RFC 8439). Poly1305 keeps its numbers in five
+//! ChaCha20, whose block function is `rand`'s, Poly1305 and the AEAD of the two (RFC 8439). Poly1305 keeps its numbers in five
 //! limbs of 26 bits, whose products fit in 64, as poly1305-donna's 32-bit version does.
 
 use mod::CryptoError;
-
-/// "expand 32-byte k", the first row of ChaCha's state, as little-endian words.
-const SIGMA: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
 
 /// The bytes of a Poly1305 tag.
 const TAG_LEN: int = 16;
 
 /// A Poly1305 limb's 26 bits.
 const LIMB: u64 = 0x3ffffff;
-
-/// `x` rotated left by `n` bits, `0 < n < 32`. `<<` traps on lost bits, so they are masked off
-/// first.
-fn rotl(x: u32, n: u32) -> u32 {
-    ((x & ((1 << (32 - n)) - 1)) << n) | (x >> (32 - n))
-}
 
 /// The little-endian word at `b[i..i + 4]`.
 fn word(b: &[u8], i: int) -> u32 {
@@ -27,55 +18,19 @@ fn word(b: &[u8], i: int) -> u32 {
     w0 | (w1 << 8) | (w2 << 16) | (w3 << 24)
 }
 
-/// The quarter round, on the state's words `a`, `b`, `c` and `d`.
-fn quarter(s: &mut [u32; 16], a: int, b: int, c: int, d: int) {
-    s[a] = s[a] +% s[b];
-    s[d] = rotl(s[d] ^ s[a], 16);
-    s[c] = s[c] +% s[d];
-    s[b] = rotl(s[b] ^ s[c], 12);
-    s[a] = s[a] +% s[b];
-    s[d] = rotl(s[d] ^ s[a], 8);
-    s[c] = s[c] +% s[d];
-    s[b] = rotl(s[b] ^ s[c], 7);
-}
-
-/// ChaCha20's block function: the 64 bytes of key stream of block `counter`.
+/// The 64 bytes of key stream of block `counter`.
 fn block(key: &[u8], counter: u32, nonce: &[u8]) -> [u8; 64] {
-    let mut init: [u32; 16] = [0; 16];
+    let mut words: [u32; 8] = [0; 8];
     let mut i = 0;
-    while i < 4 {
-        init[i] = SIGMA[i];
-        i += 1;
-    }
-    i = 0;
     while i < 8 {
-        init[4 + i] = word(key, 4 * i);
+        words[i] = word(key, 4 * i);
         i += 1;
     }
-    init[12] = counter;
-    i = 0;
-    while i < 3 {
-        init[13 + i] = word(nonce, 4 * i);
-        i += 1;
-    }
-    let mut s = init;
-    let mut r = 0;
-    while r < 10 {
-        // The columns, then the diagonals.
-        quarter(&mut s, 0, 4, 8, 12);
-        quarter(&mut s, 1, 5, 9, 13);
-        quarter(&mut s, 2, 6, 10, 14);
-        quarter(&mut s, 3, 7, 11, 15);
-        quarter(&mut s, 0, 5, 10, 15);
-        quarter(&mut s, 1, 6, 11, 12);
-        quarter(&mut s, 2, 7, 8, 13);
-        quarter(&mut s, 3, 4, 9, 14);
-        r += 1;
-    }
+    let stream = rand::chacha20_block(&words, counter, &[word(nonce, 0), word(nonce, 4), word(nonce, 8)]);
     let mut out: [u8; 64] = [0; 64];
     i = 0;
     while i < 16 {
-        let w = s[i] +% init[i];
+        let w = stream[i];
         out[4 * i] = w.truncate::<u8>();
         out[4 * i + 1] = (w >> 8).truncate::<u8>();
         out[4 * i + 2] = (w >> 16).truncate::<u8>();

@@ -6,3 +6,5 @@ capabilities = ["os"]
 
 [dependencies]
 aws_lc = { path = "../aws-lc" }
+# ChaCha20's block function.
+rand = { path = "../rand" }
