@@ -365,6 +365,26 @@ test "tuples are lists and a box is what it holds" {
     assert(r.is_err());
 }
 
+test "tuples of five to twelve elements are lists too" {
+    let five = (1, "a".to_string(), true, 2.5, 5);
+    let text = json::encode(&five);
+    let written: &str = &text;
+    assert(written == r#"[1,"a",true,2.5,5]"#);
+    let back: (int, String, bool, f64, int) = json::decode(written)?;
+    assert(back.0 == 1 && back.1.as_str() == "a" && back.2 && back.3 == 2.5 && back.4 == 5);
+    let twelve = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, "l".to_string());
+    let text = json::encode(&twelve);
+    let written: &str = &text;
+    assert(written == r#"[1,2,3,4,5,6,7,8,9,10,11,"l"]"#);
+    let back: (int, int, int, int, int, int, int, int, int, int, int, String) = json::decode(written)?;
+    assert(back.0 == 1 && back.10 == 11 && back.11.as_str() == "l");
+    let r = try {
+        let t: (int, int, int, int, int) = json::decode("[1,2,3,4]")?;
+        t.0
+    };
+    assert(r.is_err());
+}
+
 test "an `f32` is written as itself and read as the nearest" {
     let x: f32 = 0.1;
     let text = json::encode(&x);

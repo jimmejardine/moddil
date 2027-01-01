@@ -304,8 +304,9 @@ that is not the host's. A cross build needs:
   the text leaves out (`#[default]`, `#[serde(skip)]`) a default that keeps the refinement, or
   a `DecodeError`, where it traps today; and `cli` takes a refinement marked `#[default]`
   (P129).
-- Tuples of more than four elements have no `Serialize`: a derive function outside the prelude
-  has no `#[derive_for]`.
+- A derive function outside the prelude has no `#[derive_for]` (I0001): `serde` writes its
+  impls for the tuples of two to twelve elements out one by one, where
+  `#[derive_for(tuples(2..=12))]` would make them from one template.
 
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
