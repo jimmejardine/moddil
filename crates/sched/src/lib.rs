@@ -1,12 +1,19 @@
 #![doc = include_str!("../README.md")]
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+mod channel;
+mod feeds;
 mod lock;
+mod timers;
+mod waiting;
 
+use channel::Channel;
+use feeds::{Delivery, Feeds};
 pub use lock::Held;
+use timers::Timers;
+use waiting::Waiting;
 
 /// What a program exits with after a trap (`EX_SOFTWARE`), on every runtime (`lifecycle.md`).
 pub const TRAPPED: u8 = 70;
@@ -341,69 +348,23 @@ pub struct Executor {
     pub threads: i64,
 }
 
-/// A channel: its values in order, how many it holds, how many senders it has, whether its
-/// receiver is alive, and how many values have been sent and received.
-struct Channel<V> {
-    values: VecDeque<V>,
-    /// The task that sent each of `values`, if known.
-    pushed_by: VecDeque<Option<usize>>,
-    capacity: usize,
-    senders: usize,
-    receiver: bool,
-    sent: u64,
-    received: u64,
-    /// The tasks that have sent on it, or waited to, the latest last: up to [`USERS`].
-    sent_by: Vec<usize>,
-    /// The task that last received from it, or waited to.
-    received_by: Option<usize>,
-    /// The tasks known to hold a sender of it, each with how many, the latest last: up to
-    /// [`USERS`].
-    senders_at: Vec<(usize, u32)>,
-    /// The task known to hold its receiver.
-    receiver_at: Option<usize>,
-}
-
-/// How many of the tasks that have sent on a channel it keeps.
-const USERS: usize = 8;
-
 /// The scheduler of one run.
 pub struct Scheduler<V, T, D, H> {
     tasks: Vec<TaskState<V, D>>,
     scopes: Vec<ScopeState<V, T, D>>,
     channels: Vec<Channel<V>>,
     ready: VecDeque<usize>,
-    /// The suspended tasks, by their places in the order they began to wait.
-    blocked: BTreeMap<u64, usize>,
-    /// The places of the tasks waiting on each channel or parked place: what a change to one may
-    /// wake, so a change wakes only those, in the order they began to wait.
-    waiters: HashMap<Key, BTreeSet<u64>>,
-    /// The next wait's place.
-    next_wait: u64,
-    /// The task holding each sync cell a task is parked at, as the parking task said: while one
-    /// is, the holder is as urgent as the most urgent of them (priority inheritance).
-    holders: HashMap<u64, usize>,
+    /// The suspended tasks, and what wakes each.
+    waiting: Waiting,
     ended: usize,
     /// The run's virtual time, in nanoseconds (`task.timer.1`).
     now: i64,
-    /// The timers not yet fired, earliest first, those due at once in the order made: when each
-    /// fires, its number, and its channel.
-    timers: BinaryHeap<Reverse<(i64, u64, usize)>>,
-    /// The next timer's number.
-    next_timer: u64,
+    timers: Timers,
     /// For a run of `main`: the OS, whose events feed channels, and whose clock the run's time
     /// then is (`os.1`).
     os: Option<H>,
-    /// The channels the OS's events go to: each listener's connections, each connection's
-    /// arrivals, and the signals.
-    incoming: HashMap<usize, usize>,
-    arrivals: HashMap<usize, usize>,
-    /// The connection each channel of `arrivals` is fed by.
-    fed: HashMap<usize, usize>,
-    /// The channels of the tasks waiting for each connection to have room to write.
-    rooms: HashMap<usize, Vec<usize>>,
-    /// The channel of each kernel launch in flight on the GPU, which its completion goes to.
-    launches: HashMap<usize, usize>,
-    signals: Option<usize>,
+    /// The channels the OS's events go to.
+    feeds: Feeds,
     /// The seed's generator, which picks the next ready task (`task.runtime.1`); with seed 0,
     /// none, and the first ready runs.
     seed: u64,
@@ -441,21 +402,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             scopes: Vec::new(),
             channels: Vec::new(),
             ready: VecDeque::new(),
-            blocked: BTreeMap::new(),
-            waiters: HashMap::new(),
-            next_wait: 0,
-            holders: HashMap::new(),
+            waiting: Waiting::default(),
             ended: 0,
             now: 0,
-            timers: BinaryHeap::new(),
-            next_timer: 0,
+            timers: Timers::default(),
             os: None,
-            incoming: HashMap::new(),
-            arrivals: HashMap::new(),
-            fed: HashMap::new(),
-            rooms: HashMap::new(),
-            launches: HashMap::new(),
-            signals: None,
+            feeds: Feeds::default(),
             seed: 0,
             executors: Vec::new(),
             reactor: false,
@@ -477,8 +429,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn timer(&mut self, nanos: i64) -> usize {
         let c = self.channel(1);
         let at = self.clock().saturating_add(nanos.max(0));
-        self.timers.push(Reverse((at, self.next_timer, c)));
-        self.next_timer += 1;
+        self.timers.add(at, c);
         c
     }
 
@@ -490,34 +441,29 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         match (kind, self.os.as_mut()) {
             (OsSource::Incoming, Some(os)) => {
                 os.watch(id);
-                self.incoming.insert(id, c);
+                self.feeds.incoming(id, c);
             }
             (OsSource::Arrivals, Some(os)) => {
                 os.watch(id);
                 // The channel asked for before gets no more: whoever waits on it is told so.
-                if let Some(before) = self.arrivals.insert(id, c) {
-                    self.fed.remove(&before);
+                if let Some(before) = self.feeds.arrivals(id, c) {
                     self.drop_sender(before);
                 }
-                self.fed.insert(c, id);
             }
             (OsSource::Signals, Some(os)) => {
                 os.watch_signals();
-                self.signals = Some(c);
+                self.feeds.signals(c);
             }
             (OsSource::Room, Some(_)) => {
-                // Those whose receiver is gone waited for nothing: so the list stays short.
                 let channels = &self.channels;
-                let waiting = self.rooms.entry(id).or_default();
-                waiting.retain(|&c| channels[c].receiver);
-                waiting.push(c);
+                (self.feeds).room(id, c, |c| channels[c].has_receiver());
             }
             // Launch 0 is no launch (`gpu.launch.1`): nothing completes it.
             (OsSource::Launch, Some(_)) if id != 0 => {
-                self.launches.insert(id, c);
+                self.feeds.launch(id, c);
             }
             (OsSource::Signals, None) => {}
-            (_, _) => self.channels[c].senders = 0,
+            (_, _) => self.channels[c].close(),
         }
         c
     }
@@ -535,68 +481,36 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Puts what the OS brought into the channels waiting for it.
     fn deliver_os(&mut self, events: Vec<Event>) {
         for e in events {
-            match e {
-                Event::Accepted(l, conn) => {
-                    if let Some(&c) = self.incoming.get(&l) {
-                        self.push(c, V::int(conn as i64));
+            for d in self.feeds.deliver(e) {
+                match d {
+                    Delivery::Value(c, v) => {
+                        self.push(c, V::int(v));
                     }
+                    Delivery::Last(c, v) => self.tell(c, V::int(v)),
+                    Delivery::End(c) => self.drop_sender(c),
                 }
-                Event::Data(conn, n) => {
-                    if let Some(&c) = self.arrivals.get(&conn) {
-                        self.push(c, V::int(n as i64));
-                    }
-                    if let Some(os) = self.os.as_mut() {
-                        os.brought(conn);
-                    }
-                }
-                Event::Ended(conn) => {
-                    if let Some(c) = self.arrivals.remove(&conn) {
-                        self.fed.remove(&c);
-                        self.drop_sender(c);
-                    }
-                }
-                Event::Signal(s) => {
-                    if let Some(c) = self.signals {
-                        self.push(c, V::int(s));
-                    }
-                }
-                // Each task waiting is told once, as a timer tells.
-                Event::Room(conn) => {
-                    for c in self.rooms.remove(&conn).unwrap_or_default() {
-                        if self.channels[c].receiver {
-                            self.push(c, V::int(0));
-                        }
-                        self.drop_sender(c);
-                    }
-                }
-                // Told once; a launch whose task is gone (cancelled) is only forgotten.
-                Event::Launched(launch, code) => {
-                    if let Some(c) = self.launches.remove(&launch) {
-                        if self.channels[c].receiver {
-                            self.push(c, V::int(code));
-                        }
-                        self.drop_sender(c);
-                    }
-                }
+            }
+            if let (Event::Data(conn, _), Some(os)) = (e, self.os.as_mut()) {
+                os.brought(conn);
             }
         }
     }
 
-    /// Fires the earliest timer.
-    fn fire(&mut self) {
-        let Some(Reverse((at, _, c))) = self.timers.pop() else {
-            return;
-        };
-        self.now = at;
-        if self.channels[c].receiver {
-            self.push(c, V::unit());
+    /// Sends `v` on channel `c`, if its receiver is alive, and nothing more.
+    fn tell(&mut self, c: usize, v: V) {
+        if self.channels[c].has_receiver() {
+            self.push(c, v);
         }
         self.drop_sender(c);
     }
 
-    /// When the earliest timer fires.
-    fn earliest(&self) -> Option<i64> {
-        self.timers.peek().map(|Reverse((at, _, _))| *at)
+    /// Fires the earliest timer.
+    fn fire(&mut self) {
+        let Some((at, c)) = self.timers.pop() else {
+            return;
+        };
+        self.now = at;
+        self.tell(c, V::unit());
     }
 
     /// Opens a scope for task `owner`'s `scope` call, and gives its index.
@@ -920,19 +834,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// A channel holding up to `capacity` values, with one sender and its receiver.
     pub fn channel(&mut self, capacity: usize) -> usize {
-        self.channels.push(Channel {
-            values: VecDeque::new(),
-            pushed_by: VecDeque::new(),
-            capacity,
-            senders: 1,
-            receiver: true,
-            sent: 0,
-            received: 0,
-            sent_by: Vec::new(),
-            received_by: None,
-            senders_at: Vec::new(),
-            receiver_at: None,
-        });
+        self.channels.push(Channel::new(capacity));
         self.channels.len() - 1
     }
 
@@ -944,121 +846,84 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// end a task borrows, or one in a `dyn` value or shared by an `Rc`, is not known to be
     /// its.
     pub fn holds(&mut self, c: usize, t: usize, sends: bool, from: Option<usize>) {
+        let ch = &mut self.channels[c];
         if !sends {
-            self.channels[c].receiver_at = Some(t);
+            ch.receiver_held(t);
             return;
         }
         if let Some(from) = from {
-            self.lets_go(c, from);
+            ch.sender_let_go(from);
         }
-        let at = &mut self.channels[c].senders_at;
-        let n = at
-            .iter()
-            .position(|&(s, _)| s == t)
-            .map_or(0, |i| at.remove(i).1);
-        if at.len() == USERS {
-            at.remove(0);
-        }
-        at.push((t, n + 1));
+        ch.sender_held(t);
     }
 
     /// Task `t` holds one sender of channel `c` fewer, if it was known to hold one: it
     /// dropped it, or it was moved to another task.
     pub fn lets_go(&mut self, c: usize, t: usize) {
-        let at = &mut self.channels[c].senders_at;
-        if let Some(i) = at.iter().position(|&(s, _)| s == t) {
-            at[i].1 -= 1;
-            if at[i].1 == 0 {
-                at.remove(i);
-            }
-        }
+        self.channels[c].sender_let_go(t);
     }
 
     /// Task `t` sends on channel `c` (`sends`), or receives from it: what a deadlock's report
     /// follows from a task waiting on the channel to those at its other end
     /// ([`Scheduler::wait_cycle`]), with the tasks known to hold an end ([`Scheduler::holds`]).
     pub fn used(&mut self, c: usize, t: usize, sends: bool) {
-        let ch = &mut self.channels[c];
-        if !sends {
-            ch.received_by = Some(t);
-        } else if ch.sent_by.last() != Some(&t) {
-            ch.sent_by.retain(|&s| s != t);
-            if ch.sent_by.len() == USERS {
-                ch.sent_by.remove(0);
-            }
-            ch.sent_by.push(t);
-        }
+        self.channels[c].used(t, sends);
     }
 
     /// Channel `c` has another sender.
     pub fn clone_sender(&mut self, c: usize) {
-        self.channels[c].senders += 1;
+        self.channels[c].add_sender();
     }
 
     /// A sender of channel `c` is gone.
     pub fn drop_sender(&mut self, c: usize) {
-        self.channels[c].senders -= 1;
+        self.channels[c].drop_sender();
         self.wake_on(Key::Channel(c));
     }
 
     /// The receiver is gone: what the channel holds is given back, for its destructors to run
     /// (`task.channel.2`).
     pub fn drop_receiver(&mut self, c: usize) -> Vec<V> {
-        let ch = &mut self.channels[c];
-        ch.receiver = false;
-        ch.pushed_by.clear();
-        let left: Vec<V> = ch.values.drain(..).collect();
+        let left = self.channels[c].drop_receiver();
         self.wake_on(Key::Channel(c));
         left
     }
 
     /// Whether channel `c`'s receiver is alive.
     pub fn receiver_alive(&self, c: usize) -> bool {
-        self.channels[c].receiver
+        self.channels[c].has_receiver()
     }
 
     /// Whether `send` on channel `c` can go ahead: it has room, or its receiver is gone.
     pub fn can_send(&self, c: usize) -> bool {
-        let ch = &self.channels[c];
-        !ch.receiver || ch.values.len() < ch.capacity.max(1)
+        self.channels[c].can_send()
     }
 
     /// Puts `v` in channel `c`, which has room: the number it is among those sent, and whether
     /// the sender waits for it to be received (a rendezvous).
     pub fn push(&mut self, c: usize, v: V) -> (u64, bool) {
-        let ch = &mut self.channels[c];
-        ch.values.push_back(v);
-        // Its sender said so just before ([`Scheduler::used`]).
-        ch.pushed_by.push_back(ch.sent_by.last().copied());
-        ch.sent += 1;
-        let r = (ch.sent, ch.capacity == 0);
+        let sent = self.channels[c].push(v);
         self.wake_on(Key::Channel(c));
-        r
+        sent
     }
 
     /// Whether the `n`th value sent on channel `c` has been received, or cannot be.
     pub fn taken(&self, c: usize, n: u64) -> bool {
-        let ch = &self.channels[c];
-        ch.received >= n || !ch.receiver
+        self.channels[c].taken(n)
     }
 
     /// Whether `recv` on channel `c` can go ahead: it holds a value, or has no senders.
     pub fn can_recv(&self, c: usize) -> bool {
-        let ch = &self.channels[c];
-        !ch.values.is_empty() || ch.senders == 0
+        self.channels[c].can_recv()
     }
 
     /// The next value of channel `c`, which can be received: `None` if it has no senders left.
     pub fn pop(&mut self, c: usize) -> Option<V> {
-        let ch = &mut self.channels[c];
-        let v = ch.values.pop_front()?;
+        let (v, from) = self.channels[c].pop()?;
         // What the value owns was its sender's: its receiver said it receives just before.
-        let from = ch.pushed_by.pop_front().flatten();
-        if let Some(by) = ch.received_by {
+        if let Some(by) = self.channels[c].received_by() {
             self.tasks[by].mover = from;
         }
-        let ch = &mut self.channels[c];
-        ch.received += 1;
         self.wake_on(Key::Channel(c));
         Some(v)
     }
@@ -1080,7 +945,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         self.block(t, Wait::Park(cell));
         match usize::try_from(holder) {
             Ok(h) if h != t && h < self.tasks.len() && self.tasks[h].ended.is_none() => {
-                self.holders.insert(cell, h);
+                self.waiting.hold(cell, h);
             }
             _ => {}
         }
@@ -1095,15 +960,11 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             e => self.executors[e as usize - 1].priority,
         };
         // With the default executor alone, every task is as urgent as every other.
-        if depth == 0 || self.holders.is_empty() || self.executors.is_empty() {
+        if depth == 0 || !self.waiting.any_held() || self.executors.is_empty() {
             return own;
         }
-        self.holders
-            .iter()
-            .filter(|&(_, &h)| h == t)
-            .flat_map(|(cell, _)| self.waiters.get(&Key::Park(*cell)).into_iter().flatten())
-            .filter_map(|seq| self.blocked.get(seq))
-            .map(|&w| self.urgency(w, depth - 1))
+        (self.waiting.parked_at(t))
+            .map(|w| self.urgency(w, depth - 1))
             .fold(own, i64::max)
     }
 
@@ -1111,7 +972,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// task parked at a sync cell it holds (`task.park.2`). What its thread runs at meanwhile,
     /// under a runtime whose executors have threads.
     pub fn lent(&self, t: usize) -> Option<i64> {
-        if self.executors.is_empty() || self.holders.is_empty() || t >= self.tasks.len() {
+        if self.executors.is_empty() || !self.waiting.any_held() || t >= self.tasks.len() {
             return None;
         }
         let urgency = self.urgency(t, 8);
@@ -1126,7 +987,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// A task begins to wait on channel `c`: the OS is told, if a connection feeds it.
     fn waits(&mut self, c: usize) {
-        if let Some(&id) = self.fed.get(&c)
+        if let Some(id) = self.feeds.connection(c)
             && let Some(os) = self.os.as_mut()
         {
             os.waits(id);
@@ -1156,15 +1017,10 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             }
             _ => {}
         }
-        let seq = self.next_wait;
-        self.next_wait += 1;
-        for k in w.keys() {
-            self.waiters.entry(k).or_default().insert(seq);
-        }
+        let seq = self.waiting.add(t, &w);
         self.tasks[t].waiting = Some(w);
         self.tasks[t].since = self.clock();
         self.tasks[t].seq = seq;
-        self.blocked.insert(seq, t);
     }
 
     /// Task `t`, waiting, waits no more: it is ready.
@@ -1175,21 +1031,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// What task `t` waits for, if anything, is forgotten.
     fn forget_wait(&mut self, t: usize) {
-        let Some(w) = self.tasks[t].waiting.take() else {
-            return;
-        };
-        let seq = self.tasks[t].seq;
-        self.blocked.remove(&seq);
-        for k in w.keys() {
-            if let Some(set) = self.waiters.get_mut(&k) {
-                set.remove(&seq);
-                if set.is_empty() {
-                    self.waiters.remove(&k);
-                    if let Key::Park(cell) = k {
-                        self.holders.remove(&cell);
-                    }
-                }
-            }
+        if let Some(w) = self.tasks[t].waiting.take() {
+            self.waiting.remove(self.tasks[t].seq, &w);
         }
     }
 
@@ -1215,7 +1058,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                         Wait::Recv(c) => Doing::Receives(*c),
                         Wait::Stop => Doing::AwaitsStop,
                         Wait::Select(ops) => Doing::Selects(ops.len()),
-                        Wait::Park(cell) => Doing::Parked(self.holders.get(cell).copied()),
+                        Wait::Park(cell) => Doing::Parked(self.waiting.holder(*cell)),
                     };
                     (doing, (now - task.since).max(0))
                 }
@@ -1262,28 +1105,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             match &self.tasks[t].waiting {
                 Some(Wait::Join(j)) => vec![*j],
                 Some(Wait::Scope(s)) => self.scopes[*s].tasks.clone(),
-                Some(Wait::Park(cell)) => self.holders.get(cell).copied().into_iter().collect(),
-                Some(Wait::Recv(c)) => {
-                    let ch = &self.channels[*c];
-                    // Followed last first: those that have sent, then the latest to hold a
-                    // sender (a task lent one by the task that made the channel, before that
-                    // task, which waits for its scope).
-                    let mut ts: Vec<usize> = ch.senders_at.iter().map(|&(s, _)| s).collect();
-                    for s in &ch.sent_by {
-                        if !ts.contains(s) {
-                            ts.push(*s);
-                        }
-                    }
-                    others(ts)
-                }
-                Some(Wait::Send(c) | Wait::Taken(c, _)) => {
-                    let ch = &self.channels[*c];
-                    let mut ts: Vec<usize> = ch.receiver_at.into_iter().collect();
-                    if ch.received_by != ch.receiver_at {
-                        ts.extend(ch.received_by);
-                    }
-                    others(ts)
-                }
+                Some(Wait::Park(cell)) => self.waiting.holder(*cell).into_iter().collect(),
+                Some(Wait::Recv(c)) => others(self.channels[*c].at_senders()),
+                Some(Wait::Send(c) | Wait::Taken(c, _)) => others(self.channels[*c].at_receiver()),
                 _ => Vec::new(),
             }
         };
@@ -1343,12 +1167,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Makes ready up to `n` of the tasks parked on `key`, in the order they parked
     /// (`task.park.1`): how many.
     pub fn unpark(&mut self, key: u64, n: usize) -> usize {
-        let parked: Vec<u64> = match self.waiters.get(&Key::Park(key)) {
-            Some(set) => set.iter().take(n).copied().collect(),
-            None => return 0,
-        };
-        for seq in &parked {
-            let t = self.blocked[seq];
+        let parked: Vec<usize> = self.waiting.on(Key::Park(key)).take(n).collect();
+        for &t in &parked {
             self.unblock(t);
         }
         parked.len()
@@ -1368,14 +1188,14 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         } else if self.os.is_some() {
             while self.ready.is_empty() {
                 let now = self.clock();
-                if let Some(at) = self.earliest()
+                if let Some(at) = self.timers.earliest()
                     && at <= now
                 {
                     self.fire();
                     continue;
                 }
-                let until = self.earliest();
-                let launched = !self.launches.is_empty();
+                let until = self.timers.earliest();
+                let launched = self.feeds.launched();
                 let os = self.os.as_mut().expect("the OS");
                 if until.is_none() && !launched && !os.waiting() {
                     break;
@@ -1385,7 +1205,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 self.deliver_os(events);
             }
         } else {
-            while self.ready.is_empty() && self.earliest().is_some() {
+            while self.ready.is_empty() && self.timers.earliest().is_some() {
                 self.fire();
             }
         }
@@ -1402,7 +1222,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Fires the timers due, waiting for nothing.
     pub fn tick(&mut self) {
         let now = self.clock();
-        while let Some(at) = self.earliest()
+        while let Some(at) = self.timers.earliest()
             && at <= now
         {
             self.fire();
@@ -1417,7 +1237,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// How long until the next timer is due, if any is: what a reactor waits at most.
     pub fn until_timer(&self) -> Option<Duration> {
         let now = self.clock();
-        self.earliest()
+        self.timers
+            .earliest()
             .map(|at| Duration::from_nanos((at - now).max(0) as u64))
     }
 
@@ -1425,8 +1246,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// watched, or a timer is set.
     pub fn awaits_reactor(&self) -> bool {
         self.reactor
-            && (!self.timers.is_empty()
-                || !self.launches.is_empty()
+            && (self.timers.earliest().is_some()
+                || self.feeds.launched()
                 || self.os.as_ref().is_some_and(|o| o.waiting()))
     }
 
@@ -1462,17 +1283,13 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Makes ready, in the order they began to wait, the suspended tasks whose wait is over, or
     /// which are cancelled where cancellation is seen (anywhere but a scope's end).
     fn wake(&mut self) {
-        let waiting: Vec<usize> = self.blocked.values().copied().collect();
-        self.wake_these(waiting);
+        self.wake_these(self.waiting.all());
     }
 
     /// Makes ready, in the order they began to wait, the tasks waiting on channel or place `k`
     /// whose wait has ended: a change to `k` ends no other.
     fn wake_on(&mut self, k: Key) {
-        let Some(set) = self.waiters.get(&k) else {
-            return;
-        };
-        let waiting: Vec<usize> = set.iter().map(|seq| self.blocked[seq]).collect();
+        let waiting = self.waiting.on(k).collect();
         self.wake_these(waiting);
     }
 

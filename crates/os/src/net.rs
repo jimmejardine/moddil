@@ -39,16 +39,17 @@
 use moddil_sched::Held as _;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use mio::net::{TcpListener, TcpStream};
-use mio::{Interest, Poll, Token, Waker};
+use mio::{Interest, Token};
 
 use crate::{Event, INTERRUPT, READ_BOUND, WRITE_BOUND};
 
+mod reactors;
 #[cfg(target_os = "linux")]
 mod ring;
 
@@ -138,10 +139,8 @@ mod ring {
     }
 }
 
+use reactors::{Back, Reactor, Reactors, Wait};
 use ring::Ring;
-
-/// How many groups of workers' reactors a run may have: one an executor with reactors.
-const GROUPS: usize = 256;
 
 /// What wakes a wait for readiness.
 const WAKE: Token = Token(usize::MAX);
@@ -462,22 +461,6 @@ enum Slot {
     Closed,
 }
 
-/// A reactor's wait: whoever holds it has the reactor's turn.
-enum Wait {
-    Ready(Poll, mio::Events),
-    /// A ring's completions, as a turn takes them.
-    Ring(Vec<(u64, i32, u32)>),
-}
-
-/// What a reactor's sockets are registered with, or handed to.
-enum Back {
-    Ready {
-        registry: mio::Registry,
-        waker: Waker,
-    },
-    Ring(Box<Ring>),
-}
-
 /// What a turn looks at a handle for.
 enum Look {
     /// It was queued to be looked at again.
@@ -488,106 +471,30 @@ enum Look {
     Done(u64, i32, u32),
 }
 
-/// Reactors made together, for one executor's workers: the first's number, and each.
-type Group = (usize, Box<[Reactor]>);
+/// How many handles may still bring an event.
+#[derive(Default)]
+struct Expecting(AtomicUsize);
 
-/// A wait, and what is registered with it.
-struct Reactor {
-    turn: Mutex<Wait>,
-    back: Back,
-    /// The handles to look at again, whatever the OS says of them.
-    again: Mutex<Vec<usize>>,
-    /// How many connections are registered with it.
-    conns: AtomicUsize,
-    /// Whether a thread waits in it now.
-    attended: AtomicBool,
-    /// Whether it was woken since a turn last waited in it: the next turn that would wait
-    /// does not. What the OS says of a wake may be taken by a turn that waits for nothing,
-    /// another thread's, and the wake is not for that one.
-    woken: AtomicBool,
-    /// When its last turn ended, in milliseconds since the [`Net`] was made.
-    turned: AtomicU64,
-}
-
-impl Reactor {
-    /// A reactor that waits for completions, if `completions` and the kernel has them, and
-    /// else for readiness.
-    fn new(completions: bool) -> Reactor {
-        let (turn, back) = match completions.then(Ring::new).flatten() {
-            Some(ring) => (Wait::Ring(Vec::new()), Back::Ring(Box::new(ring))),
-            None => {
-                let poll = Poll::new().expect("the OS's wait for readiness");
-                let waker = Waker::new(poll.registry(), WAKE).expect("a waker");
-                let registry = poll.registry().try_clone().expect("the OS's registry");
-                (
-                    Wait::Ready(poll, mio::Events::with_capacity(256)),
-                    Back::Ready { registry, waker },
-                )
-            }
-        };
-        Reactor {
-            turn: Mutex::new(turn),
-            back,
-            again: Mutex::new(Vec::new()),
-            conns: AtomicUsize::new(0),
-            attended: AtomicBool::new(false),
-            woken: AtomicBool::new(false),
-            turned: AtomicU64::new(0),
-        }
+impl Expecting {
+    fn one_more(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
     }
 
-    const fn ring(&self) -> Option<&Ring> {
-        match &self.back {
-            Back::Ring(ring) => Some(ring),
-            Back::Ready { .. } => None,
-        }
+    fn one_less(&self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 
-    /// Ends its wait, under way or the next.
-    fn wake(&self) {
-        self.wake_from(None);
-    }
-
-    /// As [`Reactor::wake`], by the thread whose own reactor is `from`, if it has one: from
-    /// ring to ring, where both wait for completions.
-    fn wake_from(&self, from: Option<&Reactor>) {
-        self.woken.store(true, Ordering::SeqCst);
-        match &self.back {
-            Back::Ready { waker, .. } => {
-                let _ = waker.wake();
-            }
-            Back::Ring(ring) => match from.and_then(Reactor::ring) {
-                Some(from) => ring.wake_from(from),
-                None => ring.wake(),
-            },
-        }
-    }
-
-    /// Has `id` looked at in its next turn, which a wait under way ends for.
-    fn again(&self, id: usize) {
-        self.again.lock().held().push(id);
-        self.wake();
+    fn any(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
     }
 }
 
 /// A run's sockets and signals.
 pub struct Net {
     table: RwLock<Vec<Slot>>,
-    /// The run's reactor: the listeners, the signals, and the connections made before the split.
-    run: Reactor,
-    /// The workers' reactors, a group for each [`Net::split`] and [`Net::more`] in the order
-    /// made, each with the number of its first: the groups made come first.
-    groups: Box<[OnceLock<Group>]>,
-    /// How many workers' reactors there are.
-    count: AtomicUsize,
-    /// Held while a group is made.
-    adding: Mutex<()>,
-    /// The reactors new connections are spread over: the first's number, and how many.
-    spread: OnceLock<(usize, usize)>,
-    /// Whether the workers' reactors wait for completions, where the kernel has them.
-    completions: bool,
-    /// Which worker's reactor the next connection goes to, when none is preferred.
-    next: AtomicUsize,
+    /// Its reactors: the run's, which has the listeners, the signals and the connections made
+    /// before the split, and the workers'.
+    reactors: Reactors,
     signals: Mutex<Option<Receiver<i64>>>,
     /// The terminal's connection (`os.term.1`), once opened.
     terminal: Mutex<Option<usize>>,
@@ -596,7 +503,7 @@ pub struct Net {
     stdin: Mutex<Option<(usize, bool)>>,
     /// How many handles may still bring an event: the listeners watched, and the connections
     /// watched and not ended, or waiting for room.
-    expecting: AtomicUsize,
+    expecting: Expecting,
     began: Instant,
 }
 
@@ -621,17 +528,11 @@ impl Net {
     pub(crate) fn waiting_for(completions: bool) -> Net {
         Net {
             table: RwLock::new(Vec::new()),
-            run: Reactor::new(false),
-            groups: (0..GROUPS).map(|_| OnceLock::new()).collect(),
-            count: AtomicUsize::new(0),
-            adding: Mutex::new(()),
-            spread: OnceLock::new(),
-            completions,
-            next: AtomicUsize::new(0),
+            reactors: Reactors::new(completions),
             signals: Mutex::new(None),
             terminal: Mutex::new(None),
             stdin: Mutex::new(None),
-            expecting: AtomicUsize::new(0),
+            expecting: Expecting::default(),
             began: Instant::now(),
         }
     }
@@ -652,14 +553,7 @@ impl Net {
     /// new connections are spread over them. The number of the first, which the others
     /// follow. Once: a second split makes none, and gives the first's again.
     pub fn split(&self, n: usize) -> usize {
-        if let Some(&(first, _)) = self.spread.get() {
-            return first;
-        }
-        let first = self.more(n);
-        if first == 0 {
-            return 0;
-        }
-        self.spread.get_or_init(|| (first, n)).0
+        self.reactors.split(n)
     }
 
     /// From now on there are `n` more reactors, for workers of a runtime that are given
@@ -667,38 +561,16 @@ impl Net {
     /// worker reads it ([`Net::settle`]). The number of the first, which the others follow; 0
     /// if there are none (`n` is 0, or there are as many groups as there can be).
     pub fn more(&self, n: usize) -> usize {
-        let _held = self.adding.lock().held();
-        let first = self.reactors();
-        let Some(group) = self.groups.iter().find(|g| g.get().is_none()) else {
-            return 0;
-        };
-        if n == 0 {
-            return 0;
-        }
-        let made = (0..n).map(|_| Reactor::new(self.completions)).collect();
-        let _ = group.set((first, made));
-        self.count.fetch_add(n, Ordering::AcqRel);
-        first
+        self.reactors.more(n)
     }
 
     /// How many reactors there are: the run's (0), and the workers'.
     pub fn reactors(&self) -> usize {
-        1 + self.count.load(Ordering::Acquire)
+        self.reactors.count()
     }
 
     fn reactor(&self, k: usize) -> &Reactor {
-        if k == 0 {
-            return &self.run;
-        }
-        for group in &self.groups {
-            let Some((first, reactors)) = group.get() else {
-                break;
-            };
-            if let Some(r) = k.checked_sub(*first).and_then(|i| reactors.get(i)) {
-                return r;
-            }
-        }
-        &self.run
+        self.reactors.at(k)
     }
 
     fn slot(&self, id: usize) -> Option<Arc<Mutex<Conn>>> {
@@ -721,9 +593,9 @@ impl Net {
         if now != c.expected {
             c.expected = now;
             if now {
-                self.expecting.fetch_add(1, Ordering::AcqRel);
+                self.expecting.one_more();
             } else {
-                self.expecting.fetch_sub(1, Ordering::AcqRel);
+                self.expecting.one_less();
             }
         }
     }
@@ -738,7 +610,7 @@ impl Net {
         let mut socket = TcpListener::from_std(socket);
         self.add(|id| {
             // The run's reactor waits for readiness.
-            if let Back::Ready { registry, .. } = &self.run.back {
+            if let Back::Ready { registry, .. } = &self.reactor(0).back {
                 registry
                     .register(&mut socket, Token(id), Interest::READABLE)
                     .map_err(|e| e.to_string())?;
@@ -851,11 +723,7 @@ impl Net {
 
     fn add_conn(&self, mut stream: TcpStream, prefer: Option<usize>) -> Result<usize, String> {
         let _ = stream.set_nodelay(true);
-        let reactor = match (prefer, self.spread.get()) {
-            (Some(k), _) if (1..self.reactors()).contains(&k) => k,
-            (_, Some(&(first, n))) => first + self.next.fetch_add(1, Ordering::Relaxed) % n,
-            _ => 0,
-        };
+        let reactor = self.reactors.for_connection(prefer);
         let r = self.reactor(reactor);
         let id = self.add(|id| {
             // A ring is asked for its bytes once it is watched.
@@ -948,17 +816,17 @@ impl Net {
                 let mut l = l.lock().held();
                 if !l.watched {
                     l.watched = true;
-                    self.expecting.fetch_add(1, Ordering::AcqRel);
+                    self.expecting.one_more();
                 }
                 drop(l);
                 // What came before it was watched is seen only so.
-                self.run.again(id);
+                self.reactor(0).again(id);
             }
             Some(Slot::Stdin) => {
                 if let Some((_, counted)) = &mut *self.stdin.lock().held()
                     && !std::mem::replace(counted, true)
                 {
-                    self.expecting.fetch_add(1, Ordering::AcqRel);
+                    self.expecting.one_more();
                 }
                 // What it was told before this watch, it is told again.
                 crate::stdin::rewatch();
@@ -1012,7 +880,7 @@ impl Net {
             true
         }));
         *signals = Some(rx);
-        self.expecting.fetch_add(1, Ordering::AcqRel);
+        self.expecting.one_more();
     }
 
     /// Copies up to `out.len()` of the bytes connection `conn` has received into `out`; how many.
@@ -1140,7 +1008,7 @@ impl Net {
             Slot::Stdin => {
                 crate::stdin::close();
                 if let Some((_, true)) = self.stdin.lock().held().take() {
-                    self.expecting.fetch_sub(1, Ordering::AcqRel);
+                    self.expecting.one_less();
                 }
             }
             Slot::Conn(c) => {
@@ -1171,11 +1039,11 @@ impl Net {
             }
             Slot::Listener(l) => {
                 let mut l = l.lock().held();
-                if let Back::Ready { registry, .. } = &self.run.back {
+                if let Back::Ready { registry, .. } = &self.reactor(0).back {
                     let _ = registry.deregister(&mut l.socket);
                 }
                 if std::mem::take(&mut l.watched) {
-                    self.expecting.fetch_sub(1, Ordering::AcqRel);
+                    self.expecting.one_less();
                 }
             }
             Slot::Closed => {}
@@ -1205,7 +1073,7 @@ impl Net {
 
     /// Whether anything watched could still bring an event.
     pub fn waiting(&self) -> bool {
-        self.expecting.load(Ordering::Acquire) > 0
+        self.expecting.any()
     }
 
     /// Wakes reactor `k`'s wait, under way or the next.
@@ -1425,7 +1293,7 @@ impl Net {
             self.expect(&mut c.lock().held());
         }
         if stdin_settled {
-            self.expecting.fetch_sub(1, Ordering::AcqRel);
+            self.expecting.one_less();
         }
         result
     }
@@ -1629,6 +1497,7 @@ impl Net {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     /// The events reactor `k` brings within a few seconds, until `enough` of them.
     fn events(net: &Net, k: usize, enough: impl Fn(&[Event]) -> bool) -> Vec<Event> {

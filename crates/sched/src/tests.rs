@@ -48,7 +48,7 @@ fn room_on_a_connection_tells_each_task_waiting_for_it_once() {
     );
     let other = s.os_channel(OsSource::Room, 8);
     assert_eq!(
-        s.rooms[&7],
+        s.feeds.waiting_for_room(7),
         [a, b],
         "one whose receiver is gone is left out"
     );
@@ -58,11 +58,11 @@ fn room_on_a_connection_tells_each_task_waiting_for_it_once() {
     for c in [a, b] {
         assert!(s.pop(c).is_some());
         assert!(s.pop(c).is_none());
-        assert_eq!(s.channels[c].senders, 0);
+        assert_eq!(s.channels[c].senders(), 0);
     }
     assert!(!s.can_recv(other));
-    assert_eq!(s.channels[other].senders, 1);
-    assert!(!s.rooms.contains_key(&7));
+    assert_eq!(s.channels[other].senders(), 1);
+    assert!(s.feeds.waiting_for_room(7).is_empty());
 }
 
 #[test]
@@ -87,17 +87,17 @@ fn a_launch_s_completion_goes_to_its_channel_once() {
     assert_eq!(s.pop(b), Some(1i64.to_le_bytes().to_vec()));
     for c in [a, b] {
         assert!(s.pop(c).is_none());
-        assert_eq!(s.channels[c].senders, 0);
+        assert_eq!(s.channels[c].senders(), 0);
     }
-    assert!(s.launches.is_empty());
+    assert!(!s.feeds.launched());
     // Outside a run of `main` there is no GPU: the channel has no sender.
     let mut t = Scheduler::<Vec<u8>, (), (), Brings>::new();
     let c = t.os_channel(OsSource::Launch, 1);
-    assert_eq!(t.channels[c].senders, 0);
+    assert_eq!(t.channels[c].senders(), 0);
     // Nor is launch 0 one, in a run of `main`.
     let c = s.os_channel(OsSource::Launch, 0);
-    assert_eq!(s.channels[c].senders, 0);
-    assert!(s.launches.is_empty());
+    assert_eq!(s.channels[c].senders(), 0);
+    assert!(!s.feeds.launched());
 }
 
 /// The run's own task waiting for a scope of two tasks, which have run.

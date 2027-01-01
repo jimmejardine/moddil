@@ -18,6 +18,9 @@ taken (`Held`), and a trap's exit code (`TRAPPED`).
 - `Scheduler` in `src/lib.rs`, and what it is generic over: `Item`, `Host`.
 - `Held` in `src/lock.rs`: how the runtimes take a lock, a poisoned one too.
 - `Wait` and `Op`: what a task waits for, and what it asked.
+- The parts it is made of, each with its own state: `Channel` (`src/channel.rs`), `Waiting`, the
+  suspended tasks and what wakes each (`src/waiting.rs`), `Feeds`, the channel each of the OS's
+  events goes to (`src/feeds.rs`), and `Timers` (`src/timers.rs`).
 
 ## What must stay true
 
