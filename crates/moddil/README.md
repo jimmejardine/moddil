@@ -87,10 +87,18 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   and checking took, how many mods the cache gave, and which were checked with why each was
   (a module of it changed, a mod it depends on did, this compiler never checked it).
 - **`cache show`** lists what the per-user cache holds, a line a part (`checked`, the checked
-  mods; `src`, the fetched sources; `c`, the built C code): how many entries (for the checked mods, how many mods of how many
-  compilers, and how much of it is the mods, the programs kept whole and the built code), how large, how old the oldest. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
-  parts named (all, by default), or of those the ones at least that old; nothing else in the
+  mods; `src`, the fetched sources; `c`, the built C code) and under it a line a mod: how many entries (for the checked mods, how many mods of how many
+  compilers, and how much of it is the mods, the programs kept whole and the built code), how large, how long since the one read longest ago was. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
+  parts named (all, by default), or of those the ones nothing read for that long; nothing else in the
   directory is touched ([`src/cache.rs`](src/cache.rs)).
+- **Built C code is kept in `c/`** of the per-user cache (`moddil_ffi::build`), an entry what
+  it was made of: a part moddil compiles by the text of its sources and of every header they
+  include, wherever the mod is; a CMake project in a fetched source by the archive's SHA-256;
+  one in a directory of the mod's by where that is, and its files' sizes and times. Once a
+  day a command that checked something removes the entries nothing read for 14 days, those
+  read longest ago while the rest come to more than 4 GiB, what a build that was stopped
+  left, and the fetched sources that no entry left is of and nothing read for as long
+  (`moddil_ffi::sweep`).
 - **The cache process** ([`src/cache_process.rs`](src/cache_process.rs)) keeps the programs it checked, in the
   database each was checked in: `moddil cache start` starts one, `moddil cache stop` ends
   it, `moddil cache status` says whether one runs, and it ends by itself after 30 minutes

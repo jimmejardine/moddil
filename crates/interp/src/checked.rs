@@ -89,7 +89,8 @@ impl Store {
         db.pragma_update(None, "synchronous", "NORMAL").ok()?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS mods (
-                 key TEXT PRIMARY KEY, found TEXT NOT NULL, used INTEGER NOT NULL
+                 key TEXT PRIMARY KEY, name TEXT NOT NULL, found TEXT NOT NULL,
+                 used INTEGER NOT NULL
              ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS seen (
                  id TEXT PRIMARY KEY, parts TEXT NOT NULL
@@ -105,7 +106,8 @@ impl Store {
              );
              CREATE INDEX IF NOT EXISTS made_named ON made (named, used);
              CREATE TABLE IF NOT EXISTS units (
-                 key TEXT PRIMARY KEY, parts BLOB NOT NULL, used INTEGER NOT NULL
+                 key TEXT PRIMARY KEY, name TEXT NOT NULL, parts BLOB NOT NULL,
+                 used INTEGER NOT NULL
              ) WITHOUT ROWID;",
         )
         .ok()?;
@@ -220,12 +222,12 @@ impl Store {
         Some(parts)
     }
 
-    /// Keeps `parts` under `key`, a part of a program's code.
-    fn keep_unit(&self, key: &str, parts: &[u8]) -> Option<()> {
+    /// Keeps `parts` under `key`, the part of a program's code that is of the mod `name`.
+    fn keep_unit(&self, key: &str, name: &str, parts: &[u8]) -> Option<()> {
         self.0
             .execute(
-                "INSERT OR REPLACE INTO units (key, parts, used) VALUES (?1, ?2, ?3)",
-                (key, parts, now()),
+                "INSERT OR REPLACE INTO units (key, name, parts, used) VALUES (?1, ?2, ?3, ?4)",
+                (key, name, parts, now()),
             )
             .ok()
             .map(|_| ())
@@ -241,14 +243,14 @@ impl Store {
         serde_json::from_str(&row.ok()?).ok()
     }
 
-    /// Keeps `entries`, each a mod's key, what was found in it, what names the mod and what
-    /// it is made of: all of them or none.
-    fn keep(&mut self, entries: &[(&str, String, String, &Parts)]) -> Option<()> {
+    /// Keeps `entries`, each a mod's key, its name, what was found in it, what names it in
+    /// `seen` and what it is made of: all of them or none.
+    fn keep(&mut self, entries: &[(&str, &str, String, String, &Parts)]) -> Option<()> {
         let tx = self.0.transaction().ok()?;
-        for (key, found, id, parts) in entries {
+        for (key, name, found, id, parts) in entries {
             tx.execute(
-                "INSERT OR REPLACE INTO mods (key, found, used) VALUES (?1, ?2, ?3)",
-                (key, found, now()),
+                "INSERT OR REPLACE INTO mods (key, name, found, used) VALUES (?1, ?2, ?3, ?4)",
+                (key, name, found, now()),
             )
             .ok()?;
             let parts = serde_json::to_string(parts).ok()?;
@@ -681,7 +683,8 @@ impl Mods {
             let (key, parts) = &self.keys[m];
             // With what it is made of, for a later check that finds it changed to say how.
             let id = seen_at(db, self.program, m);
-            entries.push((key.as_str(), written(&ds, &own), id, parts));
+            let name = self.program.mods(db)[m].name.as_str();
+            entries.push((key.as_str(), name, written(&ds, &own), id, parts));
         }
         let kept = !entries.is_empty() && store.keep(&entries).is_some();
         // The program whole, for the next command on it as it is.
@@ -708,7 +711,8 @@ impl Mods {
 }
 
 /// Removes this compiler's entries nothing read for [`KEPT_FOR`], and the databases of the
-/// compilers no command ran for as long: once in [`PRUNED_EVERY`], as a file in the
+/// compilers no command ran for as long, and the built C code and the fetched sources nothing
+/// reads any more ([`moddil_ffi::sweep`]): once in [`PRUNED_EVERY`], as a file in the
 /// directory records.
 fn prune(dir: &std::path::Path, store: &Store) {
     let now_at = SystemTime::now();
@@ -719,6 +723,10 @@ fn prune(dir: &std::path::Path, store: &Store) {
         return;
     }
     let _ = std::fs::write(&mark, "");
+    moddil_ffi::sweep(
+        &moddil_project::cache_dir().join("c"),
+        &moddil_project::sources_dir(),
+    );
     let _ = store.0.execute(
         "DELETE FROM mods WHERE used < ?1",
         [now() - KEPT_FOR.as_secs() as i64],
@@ -768,6 +776,9 @@ pub struct Held {
     /// What builds, runs and tests made (objects, modules, what is read beside them, and
     /// the code of each mod a run or a test reached): likewise.
     pub made: (u64, u64),
+    /// Each mod by its name: how many states of it were checked, and how many bytes what was
+    /// found in them and its code are.
+    pub by_mod: std::collections::BTreeMap<String, (u64, u64)>,
 }
 
 /// What the cache holds, in every compiler's database.
@@ -801,6 +812,25 @@ pub fn held() -> Held {
         }
         let (n, b) = of("units", "parts");
         held.made = (held.made.0 + n, held.made.1 + b);
+        for (table, bytes, states) in [("mods", "found", 1), ("units", "parts", 0)] {
+            let sql =
+                format!("SELECT name, COUNT(*), SUM(LENGTH({bytes})) FROM {table} GROUP BY name");
+            // None of a database made before it had the names.
+            let Ok(mut rows) = db.prepare(&sql) else {
+                continue;
+            };
+            let rows = rows.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            });
+            for (name, n, b) in rows.into_iter().flatten().flatten() {
+                let of = held.by_mod.entry(name).or_default();
+                *of = (of.0 + n as u64 * states, of.1 + b as u64);
+            }
+        }
         held.compilers += 1;
         let at = e.metadata().and_then(|m| m.modified());
         let age = at
@@ -890,10 +920,10 @@ pub fn made_of_units(
     Some((whole, units))
 }
 
-/// Keeps `parts` under `key`, for [`made_units`].
-pub fn keep_unit(key: &str, parts: &[Vec<u8>]) {
+/// Keeps `parts`, code of the mod `name`, under `key`, for [`made_units`].
+pub fn keep_unit(key: &str, name: &str, parts: &[Vec<u8>]) {
     if let Some(store) = dir().and_then(|dir| Store::open(&dir)) {
-        let _ = store.keep_unit(key, &joined(parts));
+        let _ = store.keep_unit(key, name, &joined(parts));
     }
 }
 

@@ -261,6 +261,83 @@ fn a_prebuilt_static_library_is_linked_in() {
     );
 }
 
+/// A mod's C code is built once wherever the mod is, again when a header its C reads changes,
+/// and `moddil cache show` says whose it is.
+#[test]
+fn built_c_code_is_kept_by_what_it_is_made_of() {
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("kept-c"));
+    let cache = root.join("cache");
+    let write = |at: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(at.parent().expect("in a directory")).expect("a directory");
+        std::fs::write(at, text).expect("written");
+    };
+    let mod_in = |at: &str| {
+        let m = root.join(at);
+        write(
+            m.join("moddil.toml"),
+            "[mod]\nname = \"a.com/seven\"\nedition = \"2027\"\n\
+             capabilities = [\"ffi\", \"unsafe\"]\n\n\
+             [[c]]\nname = \"own\"\nsources = [\"c/seven.c\"]\n",
+        );
+        write(
+            m.join("c/seven.c"),
+            "#include \"beside.h\"\nint seven(void) { return SEVEN; }\n",
+        );
+        write(m.join("c/beside.h"), "#define SEVEN 7\n");
+        write(
+            m.join("src/lib.moddil"),
+            "extern \"C\" {\n    fn seven() -> i32;\n}\n\n\
+             test \"seven\" {\n    unsafe(\"it reads nothing\") {\n        seven()\n    }  // => 7\n}\n",
+        );
+        m
+    };
+    let moddil = |args: &[&std::ffi::OsStr]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(args)
+            .env("MODDIL_CACHE", &cache)
+            .output()
+            .expect("moddil runs");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        );
+        (out.status.success(), stdout + &stderr)
+    };
+    let kept = || {
+        let found = std::fs::read_dir(cache.join("c")).expect("the cache");
+        let mut names: Vec<String> = found
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let (one, two) = (mod_in("one"), mod_in("deep/er/two"));
+    let (ok, said) = moddil(&["test".as_ref(), one.as_os_str()]);
+    assert!(ok, "{said}");
+    let first = kept();
+    // The part's library and the mod's, and nothing of their making.
+    assert_eq!(first.len(), 2, "{first:?}");
+    let (ok, said) = moddil(&["test".as_ref(), two.as_os_str()]);
+    assert!(ok, "{said}");
+    assert_eq!(kept(), first);
+    let (_, shown) = moddil(&["cache".as_ref(), "show".as_ref()]);
+    assert!(
+        shown.contains("c        built C code: 2 entries, ")
+            && shown.contains("\n           a.com/seven: 2 entries, "),
+        "{shown}"
+    );
+    // A header beside the source, which no `include` names.
+    write(two.join("c/beside.h"), "#define SEVEN 8\n");
+    let (ok, said) = moddil(&["test".as_ref(), two.as_os_str()]);
+    assert!(!ok && said.contains('8'), "{said}");
+    assert_eq!(kept().len(), 4);
+}
+
 /// As WASM (`ffi.native.1`), a program is refused only when it may reach a C function: one its
 /// mod declares but its tests never call does not stop it.
 #[test]

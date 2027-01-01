@@ -790,22 +790,6 @@ in the order of what each gives:
   runtime library's and the linker's.
 - **WASM's function bodies**, as Cranelift's code, for a program that changed.
 
-**P153. The built C code that is kept, removed** (`crates/ffi`, `crates/native`,
-`crates/project`, `crates/moddil`; M). A mod's C code is built once into `c/` of the per-user
-cache, an entry a key (`moddil_ffi::build`), and nothing removes one: on a machine that
-develops the compiler, 31 entries of `moddil.com/aws-lc` and 49 of the tests' `app` in two
-days, and the directory of a CMake build that was stopped (`…-cmake-<key>.<pid>`, hundreds of
-MiB while aws-lc builds) stays.
-- An entry read is marked (its directory's time), and one not read for 14 days is removed,
-  by the sweep that prunes the checked mods (`moddil_interp::checked`'s, once a day), with
-  the build directories no process holds.
-- A ceiling on the whole of `c/` (a few GiB), the entries read longest ago going first.
-- A fetched source (`src/`) goes when no kept build is of it, not by its age: getting it
-  again needs the network.
-- Why a mod whose C code did not change gets a new entry (what the key holds beside the
-  sources, the options and the target), and the key without it.
-- `moddil cache show` says what each part holds a mod.
-
 **P154. A stop that met a read of standard input under the parallel runtime on Linux: the
 fix confirmed, and a test that repeats it** (`crates/os` `stdin.rs`, `net.rs`, `crates/sched`;
 `os.stdio.3`; S). What was seen, in WSL (Ubuntu), under `--runtime parallel` only:

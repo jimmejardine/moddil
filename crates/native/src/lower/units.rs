@@ -683,9 +683,13 @@ pub(super) fn compile<'db>(
     for ((key, name, functions, mut c), before) in lowered.into_iter().zip(before) {
         let sites = std::mem::take(&mut c.sites);
         let dyn_types = std::mem::take(&mut c.dyn_types);
-        whole
-            .parts
-            .push((key.clone(), name, functions, sites.len(), dyn_types.len()));
+        whole.parts.push((
+            key.clone(),
+            name.clone(),
+            functions,
+            sites.len(),
+            dyn_types.len(),
+        ));
         whole.sites.extend(sites);
         whole.dyn_types.extend(dyn_types);
         let before = before.and_then(|mut parts| parts.pop());
@@ -694,7 +698,7 @@ pub(super) fn compile<'db>(
             Some(object) => object,
             None => {
                 let object = c.object()?;
-                moddil_interp::checked::keep_unit(&key, std::slice::from_ref(&object));
+                moddil_interp::checked::keep_unit(&key, &name, std::slice::from_ref(&object));
                 object
             }
         });

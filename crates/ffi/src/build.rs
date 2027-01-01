@@ -9,6 +9,9 @@ use std::process::Command;
 use moddil_layout::TargetSpec;
 use moddil_layout::target::{Cpu, Linker};
 
+use crate::includes;
+use crate::kept::{self, Scratch, mark_read};
+
 /// A mod's C code: its parts, built in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSpec {
@@ -17,6 +20,11 @@ pub struct CSpec {
     /// Whether to make the shared library too (the JIT's and the interpreter's), not only the
     /// static ones.
     pub shared: bool,
+    /// The mod it is of, by its name: what an entry of the cache says it was made for.
+    pub of: String,
+    /// Where fetched sources are, if any is: each in a directory its archive's SHA-256 names,
+    /// which says what is in it.
+    pub fetched: Option<PathBuf>,
 }
 
 /// One part of a mod's C code (`[[c]]`).
@@ -59,10 +67,6 @@ pub struct CMake {
     pub targets: Vec<String>,
     /// The static libraries it makes that are linked in, by name.
     pub link: Vec<String>,
-    /// For a project in a fetched source, the archive's SHA-256: its build's key, with where
-    /// the project is inside the archive, in place of its files, which its own build may
-    /// write to. The source is in a directory the SHA-256 names.
-    pub pinned: Option<String>,
 }
 
 /// What [`build`] makes.
@@ -76,11 +80,65 @@ pub struct Built {
     pub libs: Vec<String>,
 }
 
-/// FNV-1a, 64 bits: stable across runs and Rust versions, for the cache's key.
-fn fnv(h: &mut u64, bytes: &[u8]) {
-    for b in bytes {
-        *h ^= u64::from(*b);
-        *h = h.wrapping_mul(0x0100_0000_01b3);
+/// A cache's key as it is made: FNV-1a, 64 bits, which is stable across runs and Rust versions.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Key(u64);
+
+impl Key {
+    /// The key of what `how` names, a way of making things and its version.
+    pub(crate) fn new(how: &str) -> Key {
+        let mut k = Key(0xcbf2_9ce4_8422_2325);
+        k.add(how);
+        k
+    }
+
+    /// Adds `part`, with its length: two parts are not one.
+    pub(crate) fn add(&mut self, part: impl AsRef<[u8]>) {
+        let part = part.as_ref();
+        for b in (part.len() as u64).to_le_bytes().iter().chain(part) {
+            self.0 ^= u64::from(*b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    /// The entry of `out` under it, `name`'s.
+    fn entry(&self, out: &Path, name: &str) -> PathBuf {
+        out.join(format!("{name}-{:016x}", self.0))
+    }
+}
+
+/// Where fetched sources are ([`CSpec::fetched`]), and which of them were met.
+pub(crate) struct Fetched<'a> {
+    root: Option<&'a Path>,
+    met: Vec<String>,
+}
+
+impl<'a> Fetched<'a> {
+    pub(crate) fn new(root: Option<&'a Path>) -> Self {
+        Fetched {
+            root,
+            met: Vec::new(),
+        }
+    }
+
+    /// For a path in a fetched source, its archive's SHA-256 and where it is inside: a name
+    /// of what is there that is the same wherever the cache is, since a pinned archive's files
+    /// do not change.
+    pub(crate) fn inside(&mut self, p: &Path) -> Option<String> {
+        let inside = p.strip_prefix(self.root?).ok()?;
+        let parts: Option<Vec<String>> = inside
+            .components()
+            .map(|c| match c {
+                std::path::Component::Normal(c) => Some(c.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let parts = parts?;
+        let sha = parts.first()?;
+        if !self.met.contains(sha) {
+            self.met.push(sha.clone());
+        }
+        Some(parts.join("/"))
     }
 }
 
@@ -125,20 +183,32 @@ pub fn build(
     // every object was in it before, not a CMake project's, of which the exports are enough.
     let mut whole: Vec<PathBuf> = Vec::new();
     let mut libs: Vec<String> = Vec::new();
+    let mut fetched = Fetched::new(spec.fetched.as_deref());
     for part in &spec.parts {
         let pname = format!("{name}_{}", file_safe(&part.name));
+        let mut into = Into {
+            out,
+            of: &spec.of,
+            fetched: &mut fetched,
+        };
         match &part.kind {
             PartKind::Sources {
                 sources,
                 include,
                 defines,
             } => {
-                let lib = compile(sources, include, defines, &pname, out, t)?;
+                let lib = compile(sources, include, defines, &pname, &mut into, t)?;
                 whole.push(lib.clone());
                 static_libs.push(lib);
             }
-            PartKind::CMake(cm) => static_libs.extend(cmake(cm, &pname, out, t)?),
-            PartKind::Prebuilt(files) => static_libs.extend(files.iter().cloned()),
+            PartKind::CMake(cm) => static_libs.extend(cmake(cm, &pname, &mut into, t)?),
+            PartKind::Prebuilt(files) => {
+                for f in files {
+                    // So that it is known to be of a fetched source, if it is.
+                    fetched.inside(f);
+                    static_libs.push(f.clone());
+                }
+            }
         }
         for l in &part.libs {
             if !libs.contains(l) {
@@ -146,36 +216,53 @@ pub fn build(
             }
         }
     }
+    // Read by this, whether or not a library is made of them: kept as long as that is done.
+    if let Some(root) = fetched.root {
+        for sha in &fetched.met {
+            mark_read(&root.join(sha));
+        }
+    }
     let linker = t.linker();
     let shared_name = t.shared_lib(name);
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    // The cache's own version: a change to how libraries are made rebuilds them.
-    fnv(&mut h, b"moddil-ffi 4");
-    fnv(&mut h, key_of(t).as_bytes());
+    // The version is the cache's own: a change to how libraries are made rebuilds them.
+    let mut key = Key::new("moddil-ffi 5");
+    key.add(key_of(t));
     for l in &static_libs {
-        fnv(&mut h, l.to_string_lossy().as_bytes());
-        fnv(&mut h, &stamp(l).to_le_bytes());
+        if let Ok(made) = l.strip_prefix(out) {
+            // An entry's: its name has the key of what it was made of.
+            key.add(made.to_string_lossy().replace('\\', "/"));
+        } else if let Some(inside) = fetched.inside(l) {
+            key.add(inside);
+        } else {
+            key.add(place(l).to_string_lossy().as_bytes());
+            key.add(std::fs::metadata(l).map_or(0, |m| m.len()).to_le_bytes());
+            key.add(stamp(l).to_le_bytes());
+        }
     }
     for l in &libs {
-        fnv(&mut h, l.as_bytes());
+        key.add(l);
     }
+    key.add("exports");
     for e in exports {
-        fnv(&mut h, e.as_bytes());
+        key.add(e);
     }
-    let done = out.join(format!("{name}-{h:016x}"));
+    let done = key.entry(out, name);
     let built = Built {
         static_libs: static_libs.clone(),
         shared_lib: done.join(&shared_name),
         libs: libs.clone(),
     };
-    if !spec.shared || built.shared_lib.exists() {
+    if !spec.shared {
+        return Ok(built);
+    }
+    if built.shared_lib.exists() {
+        mark_read(&done);
         return Ok(built);
     }
     // Built in a directory of this process's own, then moved into place: two runs building the
     // same code at once (tests do) do not write over each other.
-    let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let scratch = Scratch::new(&done)?;
+    let dir = &scratch.dir;
     if linker == Linker::Msvc {
         let link = cc::windows_registry::find_tool(&t.triple(), "link.exe")
             .ok_or("MSVC's link.exe (install Visual Studio's C++ build tools)")?;
@@ -202,7 +289,7 @@ pub fn build(
         }
         run(c, "link.exe")?;
     } else {
-        let tool = cc_build(&dir, t)
+        let tool = cc_build(dir, t)
             .try_get_compiler()
             .map_err(|e| e.to_string())?;
         let mut c = tool.to_command();
@@ -225,12 +312,9 @@ pub fn build(
         }
         run(c, "linking the shared library")?;
     }
-    // Into place; if another run got there first, its copy is the same, and is kept.
-    if std::fs::rename(&dir, &done).is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
-        if !built.shared_lib.exists() {
-            return Err(format!("moving the built C code to {}", done.display()));
-        }
+    scratch.keep(&spec.of, &fetched.met)?;
+    if !built.shared_lib.exists() {
+        return Err(format!("moving the built C code to {}", done.display()));
     }
     Ok(built)
 }
@@ -309,63 +393,56 @@ fn compile_failure(cc: &cc::Build, sources: &[PathBuf], dir: &Path, reason: &str
 
 /// The one spelling of where `p` is, for a cache's key: absolute, with no `..` and no link
 /// in it. A mod reached through another's `path = "../…"` is spelled by each project that
-/// reaches it its own way, and was built again for each.
-fn place(p: &Path) -> PathBuf {
+/// reaches it its own way.
+pub(crate) fn place(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Compiles `sources` into the static library `name` under `out`, cached by the sources
-/// (where each is, and its text), the headers in `include` and the definitions: its path.
+/// Where a part's libraries go.
+struct Into<'a, 'f> {
+    /// The cache.
+    out: &'a Path,
+    /// The mod they are for.
+    of: &'a str,
+    /// The fetched sources, and those the mod's parts are of so far.
+    fetched: &'a mut Fetched<'f>,
+}
+
+/// Compiles `sources` into the static library `name`, cached by what the compiler reads (each
+/// source's text and its headers', wherever they are: [`includes`]) and the definitions, so a
+/// mod in two worktrees is compiled once: its path. What its C says of where it is
+/// (`__FILE__`, as an `assert` that fails does) is where it was compiled first.
 fn compile(
     sources: &[PathBuf],
     include: &[PathBuf],
     defines: &[(String, Option<String>)],
     name: &str,
-    out: &Path,
+    into: &mut Into<'_, '_>,
     t: &TargetSpec,
 ) -> Result<PathBuf, String> {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv(&mut h, b"moddil-cc 1");
-    fnv(&mut h, key_of(t).as_bytes());
-    for s in sources {
-        let text = std::fs::read(s).map_err(|e| format!("reading {}: {e}", s.display()))?;
-        fnv(&mut h, place(s).to_string_lossy().as_bytes());
-        fnv(&mut h, &text);
-    }
-    for i in include {
-        fnv(&mut h, place(i).to_string_lossy().as_bytes());
-        // A header's change rebuilds too.
-        if let Ok(rd) = std::fs::read_dir(i) {
-            let mut hs: Vec<PathBuf> = rd
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "h"))
-                .collect();
-            hs.sort();
-            for p in hs {
-                fnv(&mut h, &std::fs::read(&p).unwrap_or_default());
-            }
-        }
-    }
+    let mut key = Key::new("moddil-cc 2");
+    key.add(key_of(t));
     for (k, v) in defines {
-        fnv(&mut h, k.as_bytes());
-        fnv(&mut h, v.as_deref().unwrap_or("").as_bytes());
+        key.add(k);
+        key.add(v.as_deref().map_or(String::new(), |v| format!("={v}")));
     }
+    includes::add(&mut key, sources, include, into.fetched)?;
     let file = t.static_lib(name);
-    let done = out.join(format!("{name}-{h:016x}"));
+    let done = key.entry(into.out, name);
     if done.join(&file).is_file() {
+        mark_read(&done);
         return Ok(done.join(&file));
     }
-    let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let mut cc = cc_build(&dir, t);
+    let scratch = Scratch::new(&done)?;
+    let dir = &scratch.dir;
+    let mut cc = cc_build(dir, t);
     cc.files(sources).includes(include);
     for (k, v) in defines {
         cc.define(k, v.as_deref());
     }
     let objects = match cc.try_compile_intermediates() {
         Ok(objects) => objects,
-        Err(e) => return Err(compile_failure(&cc, sources, &dir, &e.to_string())),
+        Err(e) => return Err(compile_failure(&cc, sources, dir, &e.to_string())),
     };
     if t.linker() == Linker::Msvc {
         let lib = cc::windows_registry::find_tool(&t.triple(), "lib.exe")
@@ -380,11 +457,9 @@ fn compile(
         c.arg("crs").arg(dir.join(&file)).args(&objects);
         run(c, "ar")?;
     }
-    if std::fs::rename(&dir, &done).is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
-        if !done.join(&file).is_file() {
-            return Err(format!("moving the compiled C code to {}", done.display()));
-        }
+    scratch.keep(into.of, &into.fetched.met)?;
+    if !done.join(&file).is_file() {
+        return Err(format!("moving the compiled C code to {}", done.display()));
     }
     Ok(done.join(&file))
 }
@@ -401,7 +476,7 @@ fn stamp(p: &Path) -> u64 {
 
 /// Every file under `dir`, sorted, with its size and when it last changed: what a CMake
 /// project's cache key covers, without reading a large tree.
-fn tree(dir: &Path, h: &mut u64) {
+fn tree(dir: &Path, key: &mut Key) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -410,56 +485,46 @@ fn tree(dir: &Path, h: &mut u64) {
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            tree(&p, h);
+            tree(&p, key);
         } else {
-            fnv(h, p.to_string_lossy().as_bytes());
-            fnv(
-                h,
-                &std::fs::metadata(&p).map_or(0, |m| m.len()).to_le_bytes(),
-            );
-            fnv(h, &stamp(&p).to_le_bytes());
+            key.add(p.to_string_lossy().as_bytes());
+            key.add(std::fs::metadata(&p).map_or(0, |m| m.len()).to_le_bytes());
+            key.add(stamp(&p).to_le_bytes());
         }
     }
 }
 
-/// Builds CMake project `cm` (for mod `name`) into the cache under `out`, once for its sources,
-/// options and target, by its own `CMakeLists.txt`; the static libraries it makes that are
-/// linked in. moddil passes only what must agree with how it links the rest: a release build,
+/// Builds CMake project `cm` into the cache, once for its sources, options and target, by its
+/// own `CMakeLists.txt`; the static libraries it makes that are linked in. One in a fetched
+/// source is keyed by the archive and where it is inside, not its files, which its own build
+/// may write to; one in a directory by where that is and its files' sizes and times, since it
+/// may be large, and may read what is beside it: each worktree builds its own. moddil passes only what must agree with how it links the rest: a release build,
 /// position-independent code, and on Windows the DLL C runtime (`/MD`).
 ///
 /// # Errors
 ///
 /// No `cmake`, what CMake reported, or a library it did not make.
-fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathBuf>, String> {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv(&mut h, b"moddil-cmake 2");
+fn cmake(
+    cm: &CMake,
+    name: &str,
+    into: &mut Into<'_, '_>,
+    t: &TargetSpec,
+) -> Result<Vec<PathBuf>, String> {
+    let mut key = Key::new("moddil-cmake 3");
     // The triple alone: a CMake project's code is its own default's, whichever processor the
     // build is for.
-    fnv(&mut h, t.triple().as_bytes());
-    match &cm.pinned {
-        Some(sha) => {
-            fnv(&mut h, sha.as_bytes());
-            // Where the project is inside the archive, which the pin names the directory of:
-            // not where the cache is, so one build serves every checkout that shares it.
-            let mut inside = cm
-                .dir
-                .components()
-                .skip_while(|c| c.as_os_str() != sha.as_str());
-            if inside.next().is_some() {
-                for c in inside {
-                    fnv(&mut h, c.as_os_str().to_string_lossy().as_bytes());
-                    fnv(&mut h, b"/");
-                }
-            } else {
-                fnv(&mut h, place(&cm.dir).to_string_lossy().as_bytes());
-            }
+    key.add(t.triple());
+    match into.fetched.inside(&cm.dir) {
+        Some(inside) => key.add(inside),
+        None => tree(&place(&cm.dir), &mut key),
+    }
+    for of in [&cm.options, &cm.targets, &cm.link] {
+        key.add(of.len().to_le_bytes());
+        for o in of {
+            key.add(o);
         }
-        None => tree(&place(&cm.dir), &mut h),
     }
-    for o in cm.options.iter().chain(&cm.targets).chain(&cm.link) {
-        fnv(&mut h, o.as_bytes());
-    }
-    let build = out.join(format!("{name}-cmake-{h:016x}"));
+    let build = key.entry(into.out, &format!("{name}-cmake"));
     let windows = t.linker() == Linker::Msvc;
     let file = |l: &str| t.static_lib(l);
     let find = |build: &Path| -> Vec<Option<PathBuf>> {
@@ -469,18 +534,16 @@ fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathB
     // One run builds it, and the others wait for it: a project's own CMake may write into its
     // source, which every run shares, and a large one takes minutes.
     let _lock = if done.is_file() {
+        mark_read(&build);
         None
     } else {
-        Some(Lock::take(
-            &out.join(format!("{name}-cmake-{h:016x}.lock")),
-        )?)
+        Some(kept::lock(&build)?)
     };
     if !done.is_file() {
         // Built in a directory of this process's own, then moved into place, as the mod's own
         // code is: a run that stopped half way leaves nothing behind that looks built.
-        let final_dir = build.clone();
-        let build = out.join(format!("{name}-cmake-{h:016x}.{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&build);
+        let scratch = Scratch::new(&build)?;
+        let build = &scratch.dir;
         let run = |mut c: Command, what: &str| -> Result<(), String> {
             let o = c
                 .output()
@@ -495,13 +558,11 @@ fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathB
                 ))
             }
         };
-        std::fs::create_dir_all(&build)
-            .map_err(|e| format!("creating {}: {e}", build.display()))?;
         let mut c = Command::new("cmake");
         c.arg("-S")
             .arg(&cm.dir)
             .arg("-B")
-            .arg(&build)
+            .arg(build)
             .arg("-DCMAKE_BUILD_TYPE=Release")
             .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
             // CMake 4 refuses projects that ask for an older one without this.
@@ -516,7 +577,7 @@ fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathB
         run(c, &format!("configuring {} with CMake", cm.dir.display()))?;
         let mut c = Command::new("cmake");
         c.arg("--build")
-            .arg(&build)
+            .arg(build)
             .args(["--config", "Release", "--parallel"]);
         for t in &cm.targets {
             c.args(["--target", t]);
@@ -524,10 +585,7 @@ fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathB
         run(c, &format!("building {} with CMake", cm.dir.display()))?;
         std::fs::write(build.join("moddil-built"), "")
             .map_err(|e| format!("writing {}: {e}", build.display()))?;
-        if std::fs::rename(&build, &final_dir).is_err() {
-            // Another run got there first: its build is the same.
-            let _ = std::fs::remove_dir_all(&build);
-        }
+        scratch.keep(into.of, &into.fetched.met)?;
     }
     find(&build)
         .into_iter()
@@ -560,49 +618,4 @@ fn find_file(dir: &Path, file: &str) -> Option<PathBuf> {
         .iter()
         .filter(|p| p.is_dir())
         .find_map(|p| find_file(p, file))
-}
-
-/// A lock on a build, held by one process at a time: a file made only if it is not there,
-/// removed when the lock is dropped. One left by a process that stopped is taken over once it is
-/// an hour old.
-struct Lock(PathBuf);
-
-impl Lock {
-    /// Takes the lock at `path`, waiting while another process holds it.
-    ///
-    /// # Errors
-    ///
-    /// Why the lock's file could not be made.
-    fn take(path: &Path) -> Result<Lock, String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-        }
-        loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-            {
-                Ok(_) => return Ok(Lock(path.to_path_buf())),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let age = std::fs::metadata(path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok());
-                    if age.is_some_and(|a| a.as_secs() > 3600) {
-                        let _ = std::fs::remove_file(path);
-                    } else {
-                        std::thread::sleep(std::time::Duration::from_millis(250));
-                    }
-                }
-                Err(e) => return Err(format!("locking {}: {e}", path.display())),
-            }
-        }
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
 }

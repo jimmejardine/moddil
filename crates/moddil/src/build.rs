@@ -21,6 +21,10 @@ pub(crate) fn fetch(project: &Project) -> Result<ExitCode, String> {
             part.fetched().map_err(|why| {
                 format!("fetching the C source `{}` of {}: {why}", part.name, m.name)
             })?;
+            // Fetched ahead: kept as one a build read is.
+            if let Some(sha) = part.pin() {
+                moddil_ffi::mark_read(&moddil_project::sources_dir().join(sha));
+            }
             n += 1;
         }
     }
@@ -334,6 +338,8 @@ pub(crate) fn wheel(
             libs: Vec::new(),
         }],
         shared: false,
+        of: name.clone(),
+        fetched: None,
     };
     let glue = moddil_ffi::build(&spec, &format!("{name}_glue"), &build, &[], target)
         .map_err(|why| format!("compiling the Python glue: {why}"))?;

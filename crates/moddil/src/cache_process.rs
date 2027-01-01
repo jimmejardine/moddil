@@ -43,7 +43,8 @@ pub(crate) enum What {
     /// Says whether a cache process runs, and how many programs it keeps.
     Status,
     /// Shows what the per-user cache holds: its directory, and for each part (the checked
-    /// mods, the fetched sources, the built C code) how many entries, how large and how old.
+    /// mods, the fetched sources, the built C code) how many entries, how large and how long
+    /// since one was read, and the same of each mod.
     Show,
     /// Removes what the cache holds: all of it, or the parts named, or of those only the
     /// entries nothing wrote or read for `--older-than` days. All of it is made again when
@@ -53,7 +54,7 @@ pub(crate) enum What {
         /// `c` (the built C code). By default, all.
         #[arg(value_parser = cache::PARTS.map(|(name, _)| name))]
         parts: Vec<String>,
-        /// Only the entries at least this many days old.
+        /// Only the entries nothing read for at least this many days.
         #[arg(long, value_name = "DAYS")]
         older_than: Option<u64>,
     },

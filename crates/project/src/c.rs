@@ -94,7 +94,7 @@ impl Origin {
 }
 
 impl CPart {
-    /// For a part from a pinned archive, its SHA-256: what keys a CMake build of it.
+    /// For a part from a pinned archive, its SHA-256: what names it in the cache.
     pub fn pin(&self) -> Option<&str> {
         match &self.origin {
             Origin::Fetch(f) => Some(&f.sha256),

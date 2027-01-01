@@ -4,7 +4,7 @@
 //! build links their static libraries, made for what it is built for.
 
 use moddil_layout::TargetSpec;
-use moddil_project::{Build, CPart, Project, cache_dir};
+use moddil_project::{Build, CPart, Project, cache_dir, sources_dir};
 use moddil_sema::{Db, Program};
 
 /// Each reached mod's C code, built for the machine this runs on, to load and run here: a mod
@@ -68,6 +68,8 @@ pub fn built_reached(
         let spec = moddil_ffi::CSpec {
             parts,
             shared: true,
+            of: m.name.clone(),
+            fetched: Some(sources_dir()),
         };
         // A file name: `moddil.com/aws-lc` is `moddil_com_aws_lc`.
         let name: String = if m.name.is_empty() {
@@ -113,7 +115,6 @@ fn ffi_part(part: &CPart, target: &TargetSpec) -> Result<moddil_ffi::Part, Strin
             options: options.clone(),
             targets: targets.clone(),
             link: link.clone(),
-            pinned: part.pin().map(str::to_string),
         }),
         Build::Prebuilt { .. } => {
             moddil_ffi::PartKind::Prebuilt(part.static_libs(target.target.os)?)

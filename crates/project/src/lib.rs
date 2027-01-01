@@ -19,7 +19,7 @@ mod fetch;
 mod manifest;
 
 pub use c::{Build, CPart, Fetch, Origin};
-pub use fetch::cache_dir;
+pub use fetch::{cache_dir, sources_dir};
 
 use manifest::{Table, Value};
 pub use moddil_syntax::target::ConfigValue;

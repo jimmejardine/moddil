@@ -2,8 +2,11 @@
 //! (`moddil_project::cache_dir`), shown and removed. The cache of checked mods itself is
 //! `moddil_interp::checked`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
+
+use moddil_ffi::size;
 
 /// The parts of the per-user cache, each a directory of it: its name and what it holds.
 pub(crate) const PARTS: [(&str, &str); 3] = [
@@ -12,20 +15,8 @@ pub(crate) const PARTS: [(&str, &str); 3] = [
     ("c", "built C code"),
 ];
 
-/// The size of all under `path`, in bytes.
-fn size(path: &std::path::Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return meta.len();
-    }
-    std::fs::read_dir(path)
-        .map(|es| es.flatten().map(|e| size(&e.path())).sum())
-        .unwrap_or(0)
-}
-
-/// A part's entries: each one's path, size and age.
+/// A part's entries: each one's path, size and how long ago it was read (or made, if nothing
+/// read it since). The files that lock the built C code's are none.
 fn entries(part: &str) -> Vec<(PathBuf, u64, Duration)> {
     let dir = moddil_project::cache_dir().join(part);
     let now = SystemTime::now();
@@ -35,6 +26,7 @@ fn entries(part: &str) -> Vec<(PathBuf, u64, Duration)> {
     found
         .flatten()
         .filter(|e| e.file_name() != "pruned")
+        .filter(|e| part != "c" || e.path().is_dir())
         .map(|e| {
             let at = e.metadata().and_then(|m| m.modified()).unwrap_or(now);
             let age = now.duration_since(at).unwrap_or_default();
@@ -53,6 +45,21 @@ fn bytes(n: u64) -> String {
 }
 
 const DAY: u64 = 24 * 60 * 60;
+
+/// What each mod has of a part: how many of `what`, and their bytes, the largest first.
+fn by_mod(of: BTreeMap<String, (u64, u64)>, what: (&str, &str)) {
+    let mut of: Vec<(String, (u64, u64))> = of.into_iter().collect();
+    of.sort_by_key(|(_, (_, size))| std::cmp::Reverse(*size));
+    for (name, (n, size)) in of {
+        let name = if name.is_empty() {
+            "(a mod with no name)"
+        } else {
+            &name
+        };
+        let what = if n == 1 { what.0 } else { what.1 };
+        println!("{:<11}{name}: {n} {what}, {}", "", bytes(size));
+    }
+}
 
 /// `moddil cache show`.
 pub(crate) fn show() {
@@ -88,6 +95,7 @@ pub(crate) fn show() {
                     bytes(held.made.1)
                 );
             }
+            by_mod(held.by_mod, ("state", "states"));
             continue;
         }
         let total: u64 = all.iter().map(|e| e.1).sum();
@@ -100,14 +108,47 @@ pub(crate) fn show() {
             if all.is_empty() {
                 String::new()
             } else {
-                format!(", the oldest {} days old", oldest.as_secs() / DAY)
+                format!(
+                    ", the one read longest ago {} days ago",
+                    oldest.as_secs() / DAY
+                )
             }
         );
+        // Whose each is, by what the built code says it was made for and of.
+        let built = moddil_ffi::entries(&moddil_project::cache_dir().join("c"));
+        let mut of: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        for (path, size, _) in &all {
+            let whose = if part == "c" {
+                let made = built.iter().find(|b| b.path == *path);
+                match made.and_then(|b| b.made.as_ref()) {
+                    Some((of, _)) => of.clone(),
+                    None => "(not said)".to_string(),
+                }
+            } else {
+                let sha = path.file_name().unwrap_or_default().to_string_lossy();
+                let mut mods: Vec<&str> = built
+                    .iter()
+                    .filter_map(|b| b.made.as_ref())
+                    .filter(|(_, sources)| sources.iter().any(|s| *s == sha))
+                    .map(|(of, _)| of.as_str())
+                    .collect();
+                mods.sort_unstable();
+                mods.dedup();
+                if mods.is_empty() {
+                    "(no built code is of it)".to_string()
+                } else {
+                    mods.join(", ")
+                }
+            };
+            let sum = of.entry(whose).or_default();
+            *sum = (sum.0 + 1, sum.1 + size);
+        }
+        by_mod(of, ("entry", "entries"));
     }
 }
 
 /// `moddil cache clean`: the entries of `parts` (all, if none is named) removed, those at
-/// least `older_than` days old if it is given. Only what is in the cache's own parts is
+/// not read for `older_than` days if it is given. Only what is in the cache's own parts is
 /// removed, whatever else the directory holds.
 pub(crate) fn clean(parts: &[String], older_than: Option<u64>) {
     let least = Duration::from_secs(older_than.unwrap_or(0).saturating_mul(DAY));

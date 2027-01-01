@@ -34,6 +34,13 @@ pub fn cache_dir() -> PathBuf {
     std::env::temp_dir().join("moddil-cache")
 }
 
+/// Where fetched sources are kept, in the cache: each in a directory its archive's SHA-256
+/// names.
+#[must_use]
+pub fn sources_dir() -> PathBuf {
+    cache_dir().join("src")
+}
+
 /// The root of the source the archive at `url` unpacks to: its directory `strip` (the archive's
 /// top directory; empty for none). Fetched and unpacked the first time; its SHA-256 must be
 /// `sha256`.
@@ -49,7 +56,7 @@ pub(crate) fn source(url: &str, sha256: &str, strip: &str) -> Result<PathBuf, St
 /// Where the source pinned by `sha256` is once fetched: its archive's directory `strip` in
 /// the cache. Nothing is fetched.
 pub(crate) fn root(sha256: &str, strip: &str) -> PathBuf {
-    let r = cache_dir().join("src").join(sha256.to_ascii_lowercase());
+    let r = sources_dir().join(sha256.to_ascii_lowercase());
     if strip.is_empty() { r } else { r.join(strip) }
 }
 
