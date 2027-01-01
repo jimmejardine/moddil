@@ -1,6 +1,6 @@
 //! `moddil build --wasm`: a program's `main` as files to run in a browser or in Node
 //! (`compiler.md`: core modules plus generated JS glue):
-//! - `name.mjs`, the glue: the shared core ([`core.mjs`](core.mjs)), the program's layout, the
+//! - `name.mjs`, the glue: the shared core (`js/`, joined), the program's layout, the
 //!   shim, and `run()`, which loads the two modules beside it and runs `main`;
 //! - `name.wasm`, the program's module, and `moddil-rt.wasm`, the runtime's;
 //! - `name.html`, a page that runs it and shows what it writes (to standard output, and the
@@ -184,7 +184,7 @@ if (inNode && import.meta.main) {{
   }});
 }}
 ",
-        core = include_str!("core.mjs"),
+        core = crate::js::core(),
         shim = base64(&shim()),
     );
     let html = format!(

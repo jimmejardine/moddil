@@ -11,7 +11,7 @@ arrives as events that a runtime's scheduler puts into the channels a program wa
 - It knows nothing of a program's values: handles are numbers, and bytes are copied in and out of
   the program's buffers.
 - It schedules nothing: `moddil-sched` decides who runs; this crate only waits and reports.
-- It is not used in the browser: there the host is JavaScript (`crates/wasm/src/core.mjs`).
+- It is not used in the browser: there the host is JavaScript (`crates/wasm/src/js`).
 
 ## Where to start reading
 

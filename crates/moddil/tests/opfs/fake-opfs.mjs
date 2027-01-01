@@ -1,5 +1,5 @@
 // An origin-private file system in memory, as a browser's `navigator.storage.getDirectory()`
-// gives one, for Node: what `tests/web.rs` runs core.mjs's OPFS driver against. It has what
+// gives one, for Node: what `tests/web.rs` runs `opfs.mjs`'s OPFS driver against. It has what
 // the driver uses, and no `move`, so a rename copies.
 
 const fail = (name) => new DOMException(name, name);

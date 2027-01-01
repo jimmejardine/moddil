@@ -206,7 +206,7 @@ impl Files {
         std::fs::create_dir_all(&dir)?;
         let files = Files { dir };
         std::fs::write(files.host(), include_str!("host.cjs"))?;
-        std::fs::write(files.dir.join("core.mjs"), include_str!("core.mjs"))?;
+        std::fs::write(files.dir.join("core.mjs"), crate::js::core())?;
         std::fs::write(files.runtime(), crate::runtime::BYTES)?;
         std::fs::write(files.shim(), crate::module::shim())?;
         // A run whose standard output takes no more ends this process where it is

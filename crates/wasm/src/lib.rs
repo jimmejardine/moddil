@@ -3,6 +3,7 @@
 mod cfg;
 mod clif;
 mod compile;
+mod js;
 pub mod module;
 mod package;
 mod run;

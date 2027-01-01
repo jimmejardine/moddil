@@ -675,7 +675,7 @@ mod tests {
     /// gives the host's functions, and the runtime module exports the rest.
     #[test]
     fn each_runtime_function_is_given() {
-        let glue = include_str!("core.mjs");
+        let glue = crate::js::core();
         let runtime = crate::runtime::runtime().expect("the runtime module");
         for f in RtFn::ALL {
             let name = f.symbol();

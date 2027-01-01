@@ -9,7 +9,7 @@ module's own memory.
 
 - It adds no behaviour of its own to the runtime: it exports `moddil-rt`'s functions, an allocator
   that only grows memory, and the `i128` arithmetic WASM has no instructions for.
-- It is not the host: the JavaScript that runs a module is `crates/wasm/src/core.mjs`.
+- It is not the host: the JavaScript that runs a module is `crates/wasm/src/js`.
 
 ## Where to start reading
 

@@ -813,13 +813,6 @@ January 2027.
   `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant). Each waits
   for the state it needs, so a loaded machine neither fails them nor is waited for.
 
-**P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
-`mods/`, `crates/sema`; each S or M). Found by
-the codebase review of January 2027.
-- `crates/wasm` `core.mjs` is the whole JavaScript runtime in one file of 2,060 lines (tasks,
-  channels, files, the network, the GPU): modules by subject, joined when the package is
-  made.
-
 **P172. What the checks do not reach, and what is kept by hand for them** (`tools/ci.py`,
 `crates/gpu`, `crates/py`, `crates/sema`, `mods/`; each M). Found by the codebase review of
 January 2027.
@@ -1113,7 +1106,7 @@ promise), `frame(input, dt)` each animation frame, `camera()` and `set_camera`, 
   --target wasm32-browser`, which the app's `package.json` calls.
 - Exported methods that suspend, as `Promise`s (JSPI's `promising`), and that use capabilities:
   exports reject effects and suspension today (E0222).
-- A `GpuRoot` on a canvas context the page owns, outside `main`: `core.mjs` makes its own
+- A `GpuRoot` on a canvas context the page owns, outside `main`: `screen.mjs` makes its own
   canvas, overlay and input listeners now, and the frame loop is Moddil's
   (`Window::next_frame`), not the page's.
 - Then `web/` reshaped around `Flight`, the app built in CI, and a browser test of it beside

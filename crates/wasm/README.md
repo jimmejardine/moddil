@@ -17,7 +17,7 @@ host, and run in Node or a browser.
 - `src/clif.rs`: a Cranelift function to WebAssembly. `src/cfg.rs`: its control flow, structured
   from the dominator tree.
 - `src/module.rs`: the module. `src/package.rs`: the files of a package.
-- `src/core.mjs` and `src/host.cjs`: the JavaScript host. `src/run.rs`: a run in Node.
+- `src/js/` and `src/host.cjs`: the JavaScript host, a module a subject, joined by `src/js.rs`. `src/run.rs`: a run in Node.
 
 ## What must stay true
 
@@ -90,10 +90,12 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - its data objects at fixed addresses;
   - a 16 MiB shadow stack.
   - The heap grows above all that.
-- **The core** ([`core.mjs`](src/core.mjs)), an ES module for any JS engine:
+- **The core** ([`core.mjs`](src/js/core.mjs) and the modules beside it, joined into one by
+  [`js.rs`](src/js.rs)), an ES module for any JS engine:
   - it instantiates the shim, the runtime and the program, and runs entries and tasks;
-  - the host's imports are a function a part (what the runtime reports, tasks, the OS, the file
-    system, the GPU and the window, Web Crypto), each giving its part of the import object;
+  - the host's imports are a function a module (tasks, the OS, the file system, the GPU and the
+    window, Web Crypto; what the runtime reports is the core's own), each giving its part of
+    the import object;
     what they share (the memory, the OS's and the tasks' state, the modules' exports) is one
     context object;
   - a kernel launch (`gpu.launch.1`) is started and not waited for: it has a set of buffers of
