@@ -183,8 +183,6 @@ AREA_LIST_TEST = "every_area_has_a_test"
 SKIP_LIST_TEST = "the_skip_list_names_runners_and_tests"
 SKIP_LIST = "conformance/2027/skips.toml"
 COVERAGE_TEST = "every_reference_paragraph_is_cited"
-# Areas named by a keyword, whose tests are `r#if` and so on.
-KEYWORD_AREAS = {"if", "match", "unsafe"}
 
 
 def packages():
@@ -280,7 +278,8 @@ def step_quick(targets=()):
     elif nextest():
         filters = ["package({})".format(p) for p in sorted(pkgs)]
         if suite:
-            filters.append("(package(moddil-conformance) & test(/^(r#)?({})$/))"
+            # An area is one test, or, a long one, a module of them (`main::part1`).
+            filters.append("(package(moddil-conformance) & test(/^(r#)?({})(::.*)?$/))"
                            .format("|".join(suite)))
         selected = sorted(pkgs | ({"moddil-conformance"} if suite else set()))
         args = ["cargo", "nextest", "run"]
@@ -293,9 +292,10 @@ def step_quick(targets=()):
         for p in sorted(pkgs):
             ok = run("cargo", "test", "-p", p, "--lib", "--bins", "--tests") and ok
         if suite:
-            names = ["r#" + n if n in KEYWORD_AREAS else n for n in suite]
+            # By a part of their names, as a long area is several tests (`main::part1`): an
+            # area whose name has another's in it runs with it.
             ok = run("cargo", "test", "-p", "moddil-conformance", "--test", "suite", "--",
-                     "--exact", *names) and ok
+                     *suite) and ok
     for n in notes:
         print("note: " + n)
     return ok

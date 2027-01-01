@@ -5,7 +5,8 @@ The runner for the [conformance suite](../../conformance/README.md).
 **Status:** slices S0 to S11: runs the suite on the MIR interpreter, native code and WASM, and
 checks reference coverage; `cargo test -p moddil-conformance` runs it (`tests/suite.rs`), one
 test per area so the test runner spreads it over every core (a new area joins the `areas!` list
-there).
+there; an area that takes long is listed with parts, `main: part1 part2`, each a test of its
+own, `main::part1`, that runs a share of the area's tests).
 The markers and how they bind are in the [suite's README](../../conformance/README.md).
 
 ## Does

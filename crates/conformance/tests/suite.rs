@@ -3,11 +3,13 @@
 //! a test and every cited paragraph exists.
 //!
 //! Each area (a directory of the suite) is its own test, so the test runner spreads the suite
-//! over every core; `every_area_has_a_test` catches an area missing from the list.
+//! over every core; `every_area_has_a_test` catches an area missing from the list. An area that
+//! takes long is several tests, `main::part1` and so on, each a part of its tests: the longest
+//! test is how long the whole suite takes.
 
 use moddil_conformance::{
     EDITION, Implementation, Llvm, MirInterpreter, Native, NativeOneThread, NativeParallel, Skips,
-    Wasm, areas, coverage, run_area,
+    Wasm, areas, coverage, run_area_part,
 };
 use moddil_test_support::repo;
 
@@ -23,23 +25,31 @@ fn with_runners<R>(then: impl FnOnce(&[&dyn Implementation]) -> R) -> R {
     ])
 }
 
-fn run(area: &str) {
-    let report = with_runners(|runners| run_area(&repo(), EDITION, area, runners));
+/// Runs part `part` (from 0) of the `parts` of `area`'s tests: all of them, with one part.
+fn run(area: &str, part: usize, parts: usize) {
+    let area = area.trim_start_matches("r#");
+    let report =
+        with_runners(|runners| run_area_part(&repo(), EDITION, area, (part, parts), runners));
     println!(
-        "{area}: {} files, {} disputed, {} run natively, {} as WASM, {} by LLVM",
+        "{area}: {} files, {} disputed",
         report.files,
-        report.disputed.len(),
-        report.ran.get("native").copied().unwrap_or(0),
-        report.ran.get("wasm").copied().unwrap_or(0),
-        report.ran.get("llvm").copied().unwrap_or(0)
+        report.disputed.len()
     );
+    // How many each runner ran: a line a runner, which the parts of an area add up by.
+    for (runner, n) in &report.ran {
+        println!("{area}: {runner} ran {n}");
+    }
     for (runner, n) in &report.skipped {
         println!("{area}: {runner} skips {n}, as skips.toml lists");
     }
     for (runner, (n, why)) in &report.no_host {
         println!("{area}: {runner} had no host for {n}: {why}");
     }
-    assert!(report.files > 0, "no conformance tests in {area}");
+    // A part of an area may have none that count; the area has.
+    assert!(
+        parts > 1 || report.files > 0,
+        "no conformance tests in {area}"
+    );
     assert!(
         report.failures.is_empty(),
         "\n{}",
@@ -47,16 +57,30 @@ fn run(area: &str) {
     );
 }
 
-/// One test per area, named like its directory.
+/// One test per area, named like its directory; for an area given parts (`main: part1 part2`),
+/// a module named like it with a test for each part.
 macro_rules! areas {
-    ($($area:ident),* $(,)?) => {
+    ($($area:ident $(: $($part:ident)+)?),* $(,)?) => {
         const AREAS: &[&str] = &[$(stringify!($area)),*];
-        $(
-            #[test]
-            fn $area() {
-                run(stringify!($area).trim_start_matches("r#"));
-            }
-        )*
+        $(areas!(@tests $area $(: $($part)+)?);)*
+    };
+    (@tests $area:ident) => {
+        #[test]
+        fn $area() {
+            run(stringify!($area), 0, 1);
+        }
+    };
+    (@tests $area:ident : $($part:ident)+) => {
+        mod $area {
+            const PARTS: &[&str] = &[$(stringify!($part)),+];
+            $(
+                #[test]
+                fn $part() {
+                    let part = PARTS.iter().position(|p| *p == stringify!($part));
+                    super::run(stringify!($area), part.expect("listed"), PARTS.len());
+                }
+            )+
+        }
     };
 }
 
@@ -75,9 +99,9 @@ areas!(
     closures,
     collections,
     comparison,
-    components,
+    components: part1 part2 part3,
     comptime,
-    concurrency,
+    concurrency: part1 part2,
     contracts,
     derive,
     docs,
@@ -88,13 +112,13 @@ areas!(
     generics,
     gpu,
     r#if,
-    items,
+    items: part1 part2 part3,
     iteration,
     linear,
     literals,
     logic,
     loops,
-    main,
+    main: part1 part2 part3 part4 part5,
     r#match,
     modules,
     names,

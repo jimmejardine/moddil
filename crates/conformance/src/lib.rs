@@ -33,9 +33,10 @@ pub use skips::Skips;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use moddil_project::Project;
-use moddil_sema::{Database, Program};
+use moddil_sema::{Database, Program, Severity};
 use moddil_syntax::target::Target;
 use moddil_syntax::{Runner, SyntaxKind, line_col};
 
@@ -103,6 +104,11 @@ pub type Loaded = Result<Project, Vec<moddil_project::Problem>>;
 /// run: each gets a clone, a handle to the same database, which shares what was worked out. Checking is most
 /// of the cost of a conformance test (the prelude's), so it is done once a file, not once an
 /// implementation.
+///
+/// What the check found is kept here too. The database keeps the front end's part of it, but
+/// not the last part (`moddil_interp::diagnostics`: the consts evaluated, the literals held
+/// to their refinements), which is worked out again each time it is asked for: six seconds
+/// for a test that depends on every standard mod, which each implementation spent again.
 pub struct Checked {
     db: Database,
     /// The program, as it is for this machine.
@@ -112,6 +118,8 @@ pub struct Checked {
     wasm: Program,
     /// The program in each setting that chooses them differently.
     checks: moddil_sema::Checks,
+    /// The diagnostics of each of those programs.
+    found: Arc<Vec<(Program, Vec<moddil_sema::Diagnostic>)>>,
 }
 
 impl Checked {
@@ -121,8 +129,10 @@ impl Checked {
         let checks = moddil_sema::Checks::of(&db, project);
         let program = checks.program();
         let wasm = checks.program_for(project, Target::WASM);
-        moddil_interp::diagnostics(&db, program);
+        let found = checks.programs().iter();
+        let found = found.map(|&p| (p, moddil_interp::diagnostics(&db, p)));
         Checked {
+            found: Arc::new(found.collect()),
             db,
             program,
             wasm,
@@ -130,10 +140,25 @@ impl Checked {
         }
     }
 
+    /// The diagnostics of `program`, one of the settings' programs.
+    fn found(&self, program: Program) -> Vec<moddil_sema::Diagnostic> {
+        match self.found.iter().find(|(p, _)| *p == program) {
+            Some((_, found)) => found.clone(),
+            None => moddil_interp::diagnostics(&self.db, program),
+        }
+    }
+
     /// The diagnostics of every setting, each once.
     fn diagnostics(&self) -> Vec<moddil_sema::Diagnostic> {
-        self.checks
-            .diagnostics(|p| moddil_interp::diagnostics(&self.db, p))
+        self.checks.diagnostics(|p| self.found(p))
+    }
+
+    /// Whether `program`, one of the settings' programs, has errors.
+    fn has_errors(&self, program: Program) -> bool {
+        match self.found.iter().find(|(p, _)| *p == program) {
+            Some((_, found)) => found.iter().any(|d| d.severity == Severity::Error),
+            None => moddil_interp::has_errors(&self.db, program),
+        }
     }
 }
 
@@ -162,6 +187,7 @@ impl Clone for Checked {
             program: self.program,
             wasm: self.wasm,
             checks: self.checks.clone(),
+            found: self.found.clone(),
         }
     }
 }
@@ -264,10 +290,7 @@ impl Implementation for MirInterpreter {
                 .collect(),
             ..Outcome::default()
         };
-        if every
-            .iter()
-            .any(|d| d.severity == moddil_sema::Severity::Error)
-        {
+        if every.iter().any(|d| d.severity == Severity::Error) {
             return outcome;
         }
         let items = moddil_sema::item_tree(&db, program);
@@ -435,12 +458,13 @@ fn run_compiled(
     options: moddil_native::Options,
     llvm: bool,
 ) -> Attempt {
-    let (Ok(project), Some(Checked { db, program, .. })) = (loaded, checked) else {
+    let (Ok(project), Some(checked)) = (loaded, checked) else {
         return Attempt::Unchecked;
     };
-    if moddil_interp::has_errors(&db, program) {
+    if checked.has_errors(checked.program) {
         return Attempt::Unchecked;
     }
+    let Checked { db, program, .. } = checked;
     let items = moddil_sema::item_tree(&db, program);
     let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
     // The mods' C code the tests reach, loaded for the compiled code to call, as `moddil test`
@@ -537,18 +561,15 @@ impl Implementation for Wasm {
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         // The program as it is as WASM.
-        let (
-            Ok(project),
-            Some(Checked {
-                db, wasm: program, ..
-            }),
-        ) = (loaded, checked)
-        else {
+        let (Ok(project), Some(checked)) = (loaded, checked) else {
             return Attempt::Unchecked;
         };
-        if moddil_interp::has_errors(&db, program) {
+        if checked.has_errors(checked.wasm) {
             return Attempt::Unchecked;
         }
+        let Checked {
+            db, wasm: program, ..
+        } = checked;
         let items = moddil_sema::item_tree(&db, program);
         let tests: Vec<u32> = (0..items.tests.len() as u32).collect();
         let mut outcome = Outcome::default();
@@ -999,7 +1020,7 @@ fn shown_path(dir: &Path, f: &Path) -> String {
 /// Runs every test of `edition` under `repo/conformance/` on each implementation, and checks the
 /// paragraph IDs the tests cite against `repo/reference/`.
 pub fn run_suite(repo: &Path, edition: &str, implementations: &[&dyn Implementation]) -> Report {
-    run_tests(repo, edition, None, implementations)
+    run_tests(repo, edition, None, (0, 1), implementations)
 }
 
 /// Runs only the tests of one area, `repo/conformance/<edition>/<area>/`, so that areas can run
@@ -1011,13 +1032,27 @@ pub fn run_area(
     area: &str,
     implementations: &[&dyn Implementation],
 ) -> Report {
-    run_tests(repo, edition, Some(area), implementations)
+    run_tests(repo, edition, Some(area), (0, 1), implementations)
+}
+
+/// Runs one part of an area's tests, so that a long area's parts can run in parallel: of its
+/// tests in order, each `parts`-th from the `part`-th (from 0). The parts `0..parts` together
+/// are the area, each test in one of them.
+pub fn run_area_part(
+    repo: &Path,
+    edition: &str,
+    area: &str,
+    (part, parts): (usize, usize),
+    implementations: &[&dyn Implementation],
+) -> Report {
+    assert!(part < parts, "part {part} of {parts}");
+    run_tests(repo, edition, Some(area), (part, parts), implementations)
 }
 
 /// Reads every test's expectations without running anything, and checks the paragraph IDs they
 /// cite against `repo/reference/`: the suite's coverage, cheaply.
 pub fn coverage(repo: &Path, edition: &str) -> Report {
-    run_tests(repo, edition, None, &[])
+    run_tests(repo, edition, None, (0, 1), &[])
 }
 
 /// The suite's areas: the directories directly under `repo/conformance/<edition>/`, sorted. A
@@ -1196,6 +1231,7 @@ fn run_tests(
     repo: &Path,
     edition: &str,
     area: Option<&str>,
+    (part, parts): (usize, usize),
     implementations: &[&dyn Implementation],
 ) -> Report {
     let mut root = repo.join("conformance").join(edition);
@@ -1204,6 +1240,8 @@ fn run_tests(
     }
     let mut tests = Vec::new();
     tests_in(&root, &mut tests);
+    let mut at = 0..tests.len();
+    tests.retain(|_| at.next().is_some_and(|i| i % parts == part));
     let ids = paragraph_ids(repo, edition);
     let mut report = Report {
         paragraphs: ids.len(),
