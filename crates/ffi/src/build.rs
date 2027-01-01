@@ -306,8 +306,15 @@ fn compile_failure(cc: &cc::Build, sources: &[PathBuf], dir: &Path, reason: &str
     format!("compiling the C sources: {reason}")
 }
 
-/// Compiles `sources` into the static library `name` under `out`, cached by the sources, the
-/// headers in `include` and the definitions: its path.
+/// The one spelling of where `p` is, for a cache's key: absolute, with no `..` and no link
+/// in it. A mod reached through another's `path = "../…"` is spelled by each project that
+/// reaches it its own way, and was built again for each.
+fn place(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Compiles `sources` into the static library `name` under `out`, cached by the sources
+/// (where each is, and its text), the headers in `include` and the definitions: its path.
 fn compile(
     sources: &[PathBuf],
     include: &[PathBuf],
@@ -321,11 +328,11 @@ fn compile(
     fnv(&mut h, key_of(t).as_bytes());
     for s in sources {
         let text = std::fs::read(s).map_err(|e| format!("reading {}: {e}", s.display()))?;
-        fnv(&mut h, s.to_string_lossy().as_bytes());
+        fnv(&mut h, place(s).to_string_lossy().as_bytes());
         fnv(&mut h, &text);
     }
     for i in include {
-        fnv(&mut h, i.to_string_lossy().as_bytes());
+        fnv(&mut h, place(i).to_string_lossy().as_bytes());
         // A header's change rebuilds too.
         if let Ok(rd) = std::fs::read_dir(i) {
             let mut hs: Vec<PathBuf> = rd
@@ -431,9 +438,10 @@ fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathB
     match &cm.pinned {
         Some(sha) => {
             fnv(&mut h, sha.as_bytes());
+            // As the cache spells it, which is one way.
             fnv(&mut h, cm.dir.to_string_lossy().as_bytes());
         }
-        None => tree(&cm.dir, &mut h),
+        None => tree(&place(&cm.dir), &mut h),
     }
     for o in cm.options.iter().chain(&cm.targets).chain(&cm.link) {
         fnv(&mut h, o.as_bytes());
