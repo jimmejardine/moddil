@@ -27,4 +27,8 @@ fn calls() {
     said("a", id: Other {});               //~ E0201
     said("a", fields: Vec::new(), id: 1);  //~ E0215
     said("a", id: 1, "b");                 //~ E0215
+    // Named after what it was to collect: the arguments before it have nowhere to go, and
+    // are still checked.
+    said("a", id: 1, fields: Vec::new());         //~ E0215
+    said("a", id: 1 + true, fields: Vec::new());  //~ E0215 E0201
 }

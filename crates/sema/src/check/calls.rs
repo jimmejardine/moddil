@@ -1114,6 +1114,19 @@ impl Checker<'_> {
                 }
             }
         }
+        // The rest parameter given by its own name, after arguments it was to collect: those
+        // have nowhere to go (`expr.call.rest.1`). They are checked as the other extras are.
+        if rest.is_some_and(|k| slots[k].is_some()) {
+            for (name, i) in rest_named.drain(..) {
+                let at = self.body.labels.get(&args[i]).map_or(range, |l| l.1);
+                self.report(
+                    Code::E0215,
+                    at,
+                    format!("`{fname}` has no parameter called `{name}`"),
+                );
+                extra.push(args[i]);
+            }
+        }
         if !misplaced
             && !extra.is_empty()
             && extra.iter().all(|a| !self.body.labels.contains_key(a))

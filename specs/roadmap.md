@@ -29,16 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P180. A named argument before a `#[rest]` parameter's own name is dropped unseen** (`crates/sema`
-`check/calls.rs`; S). Found by reading the checker line by line, January 2027. With `#[rest(more)]
-fn sum(base: int, more: Vec<(&str, int)>) -> int`, the call `sum(1, k: 1 + true, more: v)` is
-accepted with no diagnostic: `k: 1 + true` is never checked, never evaluated and never reported. The
-other order (`more: v, k: …`) is refused with `E0215`. The cause: an argument whose name is no
-parameter's is kept for the rest parameter while that parameter's slot is empty (`rest_named`), and
-the kept arguments are used only if the slot is still empty at the end; a later `more: v` fills it.
-A call that names the rest parameter and also gives an argument for it to collect is an error, in
-either order, and every argument is checked.
-
 **P181. A `bf16` converts to an `f16` without being asked** (`crates/sema` `check/mod.rs`, `widens`;
 S). Found by reading the checker line by line, January 2027. `fn half(x: f16)` takes a `bf16` with
 no conversion written. The function compares the significands' widths (8 bits for `bf16`, 11 for
