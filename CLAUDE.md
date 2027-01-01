@@ -42,13 +42,17 @@
 ## The roadmap
 
 `specs/roadmap.md` is one numbered list of the work on the horizon (the numbers are names, not
-an order), in two sections: "Roadmap" for the language, its compiler, runtime, tools and mods,
-and "Showcases" for the applications built with it. It is not a history: git keeps that. An
-item says only what is left to do, not what was built.
+an order), in sections: "BUGS" for faults found and not yet fixed, "Roadmap" for the language,
+its compiler, runtime, tools and mods, and "Showcases" for the applications built with it.
+It is not a history: git keeps that. An item says only what is left to do, not what was built.
 - When you build something the roadmap lists, remove it from the roadmap: a whole item (`P4`,
   `P42`, …) once it is done, or the parts of one you finished.
 - When something you build leaves a part for later, add it to the section "Roadmap": to the
   item it belongs to, or as a new item with the next free number (an M or L item is one an agent
   can finish in one go: a small set of crates, no decision needed first, tests on every runner).
+- When you find a bug, in whatever you are doing, and do not fix it there and then, add it to
+  the section "BUGS" as an item with the next free P number: what fails, how to see it, and what
+  is known of the cause. A test that fails now and then is a bug. Remove the item once it is
+  fixed.
 - Do not add an entry describing a slice you finished. The commit message, the reference and
   the crates' READMEs describe it.

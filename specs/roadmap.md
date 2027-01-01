@@ -1,9 +1,10 @@
 # Roadmap
 
 The single place for planning. The [Roadmap](#roadmap) lists the work left on the language: its
-compiler, runtime, tools and standard mods. [Showcases](#showcases) lists the applications built
-with it. Decisions live in each area's document ([index](README.md)); what was built is in the
-git history, the reference (`reference/2027/`) and the crates' READMEs.
+compiler, runtime, tools and standard mods. [BUGS](#bugs) lists faults seen and not yet fixed.
+[Showcases](#showcases) lists the applications built with it. Decisions live in each area's
+document ([index](README.md)); what was built is in the git history, the reference
+(`reference/2027/`) and the crates' READMEs.
 
 ## How work is built
 
@@ -19,6 +20,41 @@ git history, the reference (`reference/2027/`) and the crates' READMEs.
   provisional is settled with the grammar when the item is built.
 - When an item is done, remove it; when part of one is, remove that part. A part left for later
   goes into its item, or becomes a new one.
+
+## BUGS
+
+**P162. A test of `mods/trace` that fails now and then** (`mods/trace`, `mods/runtime` or
+`crates/native`, `crates/rt`, where the cause is; M). `moddil test mods/trace/tests` fails some
+native runs: `a task's spans begin in the span it was started in` counts fewer spans of other
+tasks than the 7 it expects (3, 4 and 6 were seen). So `trace::native` fails a `test` step for
+changes that have nothing to do with it. Measured, in small samples: 5 of 14 runs failed with
+code read from the cache and none of 6 with `MODDIL_CACHE_CHECKED=off`; later 1 of 11 failed.
+Not seen on the interpreter or as WASM. Two guesses, neither looked into: code loaded from a
+kept object (`crates/native` `image.rs`, `lower/kept.rs`), and the order the test's tasks run
+in.
+- Make it fail every time: many runs under each of kept code, generated code and the cache
+  off, with `--seed` and `--seeds`, on the `parallel` runtime and the `sim` one. A seed it
+  always fails under is the start.
+- Find the cause: the test counting spans before the tasks that make them have ended,
+  `mods/trace` giving a span to the wrong task, or compiled code that differs from the
+  interpreter's.
+- Fix it where the cause is, with a test that fails each time without the fix.
+- 200 runs of `moddil test mods/trace/tests` with no failure, natively and on the `parallel`
+  runtime, from kept code and from generated code.
+- Then P157's project tests in turn, which wait for this.
+
+**P176. A test of `mods/sync` that failed once** (`mods/sync/tests`; S). `a cancelled task
+unwinds at a checkpoint` failed once under `--runtime parallel`, and has not been seen to fail
+on the `sim` runtime. It looks like a race in the test, which was not looked into: nothing in it
+orders the spawned task and the `halt()` that cancels its scope. On several threads the task may
+pass its first `checkpoint()` before the scope is cancelled (`reached` is then true), which
+`task.cancel.1` allows.
+- Make it fail every time, or often: many runs with `--runtime parallel`, noting which of the
+  three values it gives is wrong. If `cleaned` is false, suspect the runtime: the task ended
+  without its cleanup, or never started.
+- If it is the test's: have the task wait until the scope is cancelled before its first
+  `checkpoint()`, so that it gives the same on every runtime.
+- 200 runs on the `parallel` runtime with no failure.
 
 ## Roadmap
 
@@ -747,26 +783,6 @@ L, the others M; `alloc.view.1`)
   - `let s = o.s.clone(); a.reset();` is rightly E0305 while `o` lives, and the message does
     not say which value still holds the memory;
   - a message names a field by its number (`p.0` for `p.a`).
-
-**P162. A test of `mods/trace` that fails now and then** (`mods/trace`, `mods/runtime` or
-`crates/native`, `crates/rt`, where the cause is; M). `moddil test mods/trace/tests` fails some
-native runs: `a task's spans begin in the span it was started in` counts fewer spans of other
-tasks than the 7 it expects (3, 4 and 6 were seen). So `trace::native` fails a `test` step for
-changes that have nothing to do with it. Measured, in small samples: 5 of 14 runs failed with
-code read from the cache and none of 6 with `MODDIL_CACHE_CHECKED=off`; later 1 of 11 failed.
-Not seen on the interpreter or as WASM. Two guesses, neither looked into: code loaded from a
-kept object (`crates/native` `image.rs`, `lower/kept.rs`), and the order the test's tasks run
-in.
-- Make it fail every time: many runs under each of kept code, generated code and the cache
-  off, with `--seed` and `--seeds`, on the `parallel` runtime and the `sim` one. A seed it
-  always fails under is the start.
-- Find the cause: the test counting spans before the tasks that make them have ended,
-  `mods/trace` giving a span to the wrong task, or compiled code that differs from the
-  interpreter's.
-- Fix it where the cause is, with a test that fails each time without the fix.
-- 200 runs of `moddil test mods/trace/tests` with no failure, natively and on the `parallel`
-  runtime, from kept code and from generated code.
-- Then P157's project tests in turn, which wait for this.
 
 **P163. LLVM's and Cranelift's lowering say the same things twice** (`crates/llvm` `lower/`,
 `crates/native` `lower/body/`, `crates/mir`; XL as a whole, each part M or L). Found by the
