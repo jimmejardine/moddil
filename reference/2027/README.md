@@ -1,27 +1,13 @@
 # Moddil 2027: the reference
 
-The normative rules of the 2027 edition. It grows with the compiler, slice by slice: a feature is
+The normative rules of the 2027 edition. It grows with the compiler: a feature is
 done only when it has paragraphs here, conformance tests in
 [`conformance/2027/`](../../conformance/README.md) and an implementation
 ([`specs/definition.md`: Written with the compiler](../../specs/definition.md#written-with-the-compiler)).
 
-**Status:** slices S0 to S11: functions, tests, `let`, `int`, `bool` and `()`, arithmetic with
-traps, comparisons, logic, `if`, blocks and calls (S0); tuples, structs, enums, patterns, `match`,
-`if let`, `let … else`, loops and `assert` (S1); moves, `Copy`, borrows and `defer` (S2); generics,
-traits, impls, methods, operators through traits, derives, destructors and the prelude (S3);
-errors: `fail`, `?`, `?!`, `try` and `catch`, `errdefer` and `Result` (S4); effects: traits and
-context data after `with`, handlers installed with `with`, inference inside a mod, and `dyn`
-borrows (S5); modules and mods: the module tree, visibility, `use`, the manifest and path
-dependencies (S6); closures, the closure traits, captures and anonymous impls, and
-`#[track_caller]` (S7a); text: `char`, `str` and `String`, their literals, `Display` and `fmt"…"`
-(S7b); arrays, slices and const parameters, views, `for` and iterators, `Vec` over a built-in
-buffer, collection literals, hashing, and the `core` mod's maps and sets, and borrows of static
-data (S7c); const items, `const fn` and `const { }`, evaluated when compiling, and the `Debug` and
-`Default` derives (S8a); refinements and contracts (S8b); function wrappers, `#[around]` (S8c); tasks and scopes (S9a); named and default arguments, cancellation, isolation, channels and
-`select` (S9b); functions as values, `impl Trait` results, `map`, `filter` and `collect`,
-`test … for`, `log`, `main`'s root capabilities and `ExitCode`, and `#[selectable]` (S9c); stub
-mods, doc comments, `Pattern`, and bounds on a closure's errors (S9d); numbers (S10); `String` in Moddil (S11); derives
-written in Moddil (M2a); unsafe code, `Refined`, results that hold handlers, and selectable functions in `select` (M2b); closure bounds that take control effects, and virtual time (M2c).
+**Status:** the rules of everything the compiler has; the pages below are the list of it. What the
+specs describe and the compiler does not have yet is in the
+[roadmap](../../specs/roadmap.md#roadmap), and is not here.
 
 ## Paragraphs
 

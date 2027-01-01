@@ -483,7 +483,7 @@ def step_quick(targets=()):
 
 
 def step_tour():
-    # M0's gate (specs/roadmap.md): the standard mods check together through the umbrella mod
+    # The standard mods check together through the umbrella mod
     # mods/moddil, which nothing else checks as a whole. The tour itself, tour/shorty, is checked
     # and its tests run in the test step (crates/moddil/tests/projects.rs).
     return run(*moddil("check", "mods/moddil"))

@@ -5,14 +5,13 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::process::{ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use moddil_test_support::{fresh_dir, node, repo};
+use moddil_test_support::{Ran, Run, Running, all, node, repo, text};
 
-mod runtime;
+mod common;
+use common::{cannot_link, ensure_runtime, fresh, moddil};
 
 /// How `moddil` runs the program: natively, on the MIR interpreter, as WASM, and natively
 /// under the parallel runtime.
@@ -25,15 +24,6 @@ const HOWS: [&[&str]; 4] = [
 
 fn project() -> PathBuf {
     repo().join("conformance/2027/main/stdio")
-}
-
-/// A directory of this file's own under the target directory.
-fn tmp(name: &str) -> PathBuf {
-    fresh_dir(
-        Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("stdio")
-            .join(name),
-    )
 }
 
 /// What runs case `case` of the program: `moddil` as `how` says, or a program built from it.
@@ -49,7 +39,7 @@ impl Runs {
     fn command(&self, case: &str) -> Command {
         match self {
             Runs::Moddil(how) => {
-                let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+                let mut c = moddil();
                 c.args(*how).arg(project()).arg("--").arg(case);
                 c
             }
@@ -109,7 +99,7 @@ fn on(way_: &str, test: &str, check: fn(&Runs, &Path)) {
         eprintln!("skipped: {way_}");
         return;
     };
-    check(&runs, &tmp(&format!("{test}-{way_}")));
+    check(&runs, &fresh(format!("stdio/{test}-{way_}")));
 }
 
 /// A test of `check` for each way the program is run, side by side: each way checks the
@@ -147,148 +137,34 @@ macro_rules! everywhere {
 
 /// The program built: `None` where there is no linker or runtime library to build with.
 fn built(test: &str) -> Option<Runs> {
-    runtime::ensure();
-    let exe = tmp(&format!("built-{test}"))
+    ensure_runtime();
+    let exe = fresh(format!("stdio/built-{test}"))
         .join("stdio")
         .with_extension(std::env::consts::EXE_EXTENSION);
-    let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    let mut build = moddil();
     build.arg("build").arg(project()).arg("-o").arg(&exe);
-    let (code, _, stderr) = finished(build, "moddil build");
-    if stderr.contains("the runtime library") || stderr.contains("link.exe") {
-        eprintln!("skipped the built program: {stderr}");
+    let out = build.ran();
+    if cannot_link(&out.stderr) {
         return None;
     }
-    assert_eq!(code, Some(0), "{stderr}");
+    assert!(out.ok(), "{}", out.stderr);
     Some(Runs::Exe(exe))
 }
 
 /// The program built as WASM, for Node: `None` where there is no Node.
 fn built_wasm(test: &str) -> Option<Runs> {
     let node = node()?;
-    let glue = tmp(&format!("wasm-{test}")).join("stdio.mjs");
-    let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    let glue = fresh(format!("stdio/wasm-{test}")).join("stdio.mjs");
+    let mut build = moddil();
     build
         .arg("build")
         .arg("--wasm")
         .arg(project())
         .arg("-o")
         .arg(&glue);
-    let (code, _, stderr) = finished(build, "moddil build --wasm");
-    assert_eq!(code, Some(0), "{stderr}");
+    let out = build.ran();
+    assert!(out.ok(), "{}", out.stderr);
     Some(Runs::Node(node, glue))
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
-}
-
-/// How long a program started here may run: one that has not ended by then is ended, and
-/// its test fails.
-const LIMIT: Duration = Duration::from_secs(180);
-
-/// A program started here, which is ended if it runs past [`LIMIT`] or its test is over: a
-/// hang fails the test (the reads of its pipes end), and no process is left behind.
-struct Kid {
-    child: Arc<Mutex<Child>>,
-    name: String,
-    /// It ran past the limit, and was ended.
-    late: Arc<AtomicBool>,
-    /// The test has its exit code, or is over.
-    done: Arc<AtomicBool>,
-}
-
-impl Kid {
-    /// Starts `command`.
-    fn start(mut command: Command, name: &str) -> Kid {
-        let child = Arc::new(Mutex::new(command.spawn().expect("it runs")));
-        let (late, done) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let kid = Kid {
-            child: Arc::clone(&child),
-            name: name.to_string(),
-            late: Arc::clone(&late),
-            done: Arc::clone(&done),
-        };
-        std::thread::spawn(move || {
-            let until = Instant::now() + LIMIT;
-            while !done.load(Ordering::Acquire) {
-                if Instant::now() > until {
-                    late.store(true, Ordering::Release);
-                    let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        });
-        kid
-    }
-
-    fn child(&self) -> std::sync::MutexGuard<'_, Child> {
-        self.child.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Its pipes, as the command asked for them.
-    fn pipes(&self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
-        let mut c = self.child();
-        (c.stdin.take(), c.stdout.take(), c.stderr.take())
-    }
-
-    /// Its exit code, once it ends.
-    ///
-    /// # Panics
-    ///
-    /// If it ran past the limit.
-    fn end(self) -> Option<i32> {
-        loop {
-            if let Some(status) = self.child().try_wait().expect("a child") {
-                assert!(
-                    !self.late.load(Ordering::Acquire),
-                    "{}: the program did not end within {LIMIT:?}",
-                    self.name
-                );
-                return status.code();
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-impl Drop for Kid {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        let mut c = self.child();
-        if matches!(c.try_wait(), Ok(None)) {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-    }
-}
-
-/// All a pipe brings, read on a thread of its own.
-fn all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut bytes);
-        }
-        text(&bytes)
-    })
-}
-
-/// `command`, with no standard input, to its end: its exit code, and what it wrote to
-/// standard output and to standard error.
-fn finished(mut command: Command, name: &str) -> (Option<i32>, String, String) {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let kid = Kid::start(command, name);
-    let (_, stdout, stderr) = kid.pipes();
-    let (out, err) = (all(stdout), all(stderr));
-    let code = kid.end();
-    (code, out.join().expect("read"), err.join().expect("read"))
 }
 
 /// Case `case`, given `input` as its standard input: its exit code, and what it wrote to
@@ -299,8 +175,8 @@ fn run(runs: &Runs, case: &str, input: &[u8]) -> (Option<i32>, String, String) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &runs.name());
-    let (stdin, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (stdin, stdout, stderr) = program.pipes();
     let input = input.to_vec();
     // Written on a thread of its own: a program that reads none of it does not hold this up.
     let typing = std::thread::spawn(move || {
@@ -309,7 +185,7 @@ fn run(runs: &Runs, case: &str, input: &[u8]) -> (Option<i32>, String, String) {
         }
     });
     let (out, err) = (all(stdout), all(stderr));
-    let code = kid.end();
+    let code = program.end();
     let _ = typing.join();
     (code, out.join().expect("read"), err.join().expect("read"))
 }
@@ -323,7 +199,7 @@ fn run_into_one(runs: &Runs, case: &str, dir: &Path) -> (Option<i32>, String) {
         .stdin(Stdio::null())
         .stdout(file.try_clone().expect("a second handle"))
         .stderr(file);
-    let code = Kid::start(command, &runs.name()).end();
+    let code = Running::start(&mut command).end();
     (code, text(&std::fs::read(&path).expect("it was written")))
 }
 
@@ -438,8 +314,8 @@ fn a_program_whose_output_nobody_reads_ends_quietly_everywhere(runs: &Runs, _: &
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &name);
-    let (_, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (_, stdout, stderr) = program.pipes();
     let mut out = BufReader::new(stdout.expect("a pipe"));
     assert_eq!(
         line(&mut out),
@@ -450,7 +326,7 @@ fn a_program_whose_output_nobody_reads_ends_quietly_everywhere(runs: &Runs, _: &
     drop(out);
     let err = all(stderr);
     let gone = Instant::now();
-    let code = kid.end();
+    let code = program.end();
     assert_eq!(
         (code, err.join().expect("read").as_str()),
         (Some(74), ""),
@@ -500,8 +376,8 @@ fn a_cancelled_read_of_standard_input_loses_nothing_everywhere(runs: &Runs, _: &
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &name);
-    let (stdin, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (stdin, stdout, stderr) = program.pipes();
     let mut stdin = stdin.expect("a pipe");
     let mut out = BufReader::new(stdout.expect("a pipe"));
     let err = all(stderr);
@@ -520,7 +396,7 @@ fn a_cancelled_read_of_standard_input_loses_nothing_everywhere(runs: &Runs, _: &
         "? [partial]\n? [next]\n? <end>\n",
         "{name}"
     );
-    let code = kid.end();
+    let code = program.end();
     assert_eq!(
         (code, err.join().expect("read").as_str()),
         (Some(0), ""),
@@ -549,14 +425,14 @@ fn a_line_is_an_arm_of_a_select_and_a_stop_ends_its_wait_everywhere(runs: &Runs,
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &name);
-    let (stdin, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (stdin, stdout, stderr) = program.pipes();
     let mut stdin = stdin.expect("a pipe");
     let (out, err) = (all(stdout), all(stderr));
     stdin.write_all(b"one\n").expect("it reads");
     stdin.flush().expect("it reads");
     // Standard input stays open, with no more typed: the program ends for the stop.
-    let code = kid.end();
+    let code = program.end();
     drop(stdin);
     assert_eq!(
         (
@@ -617,10 +493,15 @@ fn what_a_program_does_not_take_of_standard_input_is_left_everywhere(runs: &Runs
         .stdin(reader.try_clone().expect("a second handle"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &name);
-    let (_, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (_, stdout, stderr) = program.pipes();
     let (out, err) = (all(stdout), all(stderr));
-    assert_eq!(kid.end(), Some(0), "{name}: {}", err.join().expect("read"));
+    assert_eq!(
+        program.end(),
+        Some(0),
+        "{name}: {}",
+        err.join().expect("read")
+    );
     assert_eq!(out.join().expect("read"), "idle\n", "{name}");
     assert_eq!(soon(reader, 64), "kept\n", "{name}");
 
@@ -631,8 +512,8 @@ fn what_a_program_does_not_take_of_standard_input_is_left_everywhere(runs: &Runs
         .stdin(reader.try_clone().expect("a second handle"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let kid = Kid::start(command, &name);
-    let (_, stdout, stderr) = kid.pipes();
+    let program = Running::start(&mut command);
+    let (_, stdout, stderr) = program.pipes();
     let mut out = BufReader::new(stdout.expect("a pipe"));
     let err = all(stderr);
     assert_eq!(line(&mut out), "[one]", "{name}");
@@ -640,7 +521,12 @@ fn what_a_program_does_not_take_of_standard_input_is_left_everywhere(runs: &Runs
     // The program runs on; what comes now is not its.
     writer.write_all(b"two\n").expect("room");
     assert_eq!(soon(reader, 64), "two\n", "{name}");
-    assert_eq!(kid.end(), Some(0), "{name}: {}", err.join().expect("read"));
+    assert_eq!(
+        program.end(),
+        Some(0),
+        "{name}: {}",
+        err.join().expect("read")
+    );
 }
 
 everywhere!(what_a_program_does_not_take_of_standard_input_is_left_everywhere);
@@ -662,7 +548,9 @@ mod console {
         KEY_EVENT_RECORD_0, WriteConsoleInputW,
     };
 
-    use super::{Kid, Runs, all, line, on, text};
+    use moddil_test_support::Run;
+
+    use super::{Running, Runs, all, line, on, text};
 
     /// Set for the process that has the console.
     const HOST: &str = "MODDIL_TEST_CONSOLE";
@@ -684,10 +572,9 @@ mod console {
             .creation_flags(NO_WINDOW);
         // Not ended from here: each program it starts is ended at its own limit, and ending
         // this one first would leave them behind.
-        let ran = again.stdin(Stdio::null()).output().expect("it runs");
-        let (out, err) = (text(&ran.stdout), text(&ran.stderr));
-        assert!(ran.status.success(), "{out}{err}");
-        assert!(out.contains("1 passed"), "{out}{err}");
+        let ran = again.stdin(Stdio::null()).ran();
+        assert!(ran.ok(), "{}", ran.said());
+        assert!(ran.stdout.contains("1 passed"), "{}", ran.said());
     }
 
     /// The input of this process's console.
@@ -759,13 +646,13 @@ mod console {
     }
 
     /// Case `case` with the console as its standard input.
-    fn started(runs: &Runs, case: &str, console: &File) -> Kid {
+    fn started(runs: &Runs, case: &str, console: &File) -> Running {
         let mut command = runs.command(case);
         command
             .stdin(console.try_clone().expect("a second handle"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        Kid::start(command, &runs.name())
+        Running::start(&mut command)
     }
 
     /// A task cancelled while it waits for a line of a console ends with no key pressed,
@@ -774,8 +661,8 @@ mod console {
     fn a_cancelled_read_of_a_console_loses_nothing(runs: &Runs, _: &Path) {
         let name = runs.name();
         let console = input();
-        let kid = started(runs, "cancelled", &console);
-        let (_, stdout, stderr) = kid.pipes();
+        let program = started(runs, "cancelled", &console);
+        let (_, stdout, stderr) = program.pipes();
         let mut out = BufReader::new(stdout.expect("a pipe"));
         let err = all(stderr);
         assert_eq!(line(&mut out), "ready", "{name}");
@@ -791,7 +678,7 @@ mod console {
             "? [partial]\n? [next]\n? <end>\n",
             "{name}"
         );
-        let code = kid.end();
+        let code = program.end();
         assert_eq!(
             (code, err.join().expect("read").as_str()),
             (Some(0), ""),
@@ -804,11 +691,11 @@ mod console {
     fn a_console_given_up_is_opened_again(runs: &Runs, _: &Path) {
         let name = runs.name();
         let console = input();
-        let kid = started(runs, "again", &console);
-        let (_, stdout, stderr) = kid.pipes();
+        let program = started(runs, "again", &console);
+        let (_, stdout, stderr) = program.pipes();
         let (out, err) = (all(stdout), all(stderr));
         types(&console, "one\rtwo\r");
-        let code = kid.end();
+        let code = program.end();
         assert_eq!(
             (
                 code,
@@ -818,11 +705,11 @@ mod console {
             (Some(0), "a second reader: <end>\n[one]\n[two]\n", ""),
             "{name}"
         );
-        let kid = started(runs, "idle", &console);
-        let (_, stdout, stderr) = kid.pipes();
+        let program = started(runs, "idle", &console);
+        let (_, stdout, stderr) = program.pipes();
         let (out, err) = (all(stdout), all(stderr));
         stirs(&console);
-        let code = kid.end();
+        let code = program.end();
         assert_eq!(
             (
                 code,
@@ -871,15 +758,18 @@ mod console {
 /// What a test that takes `Stdio` writes to standard output and to standard error is shown
 /// under that test's result, on every runner (`test.out.1`), and nowhere else.
 fn what_a_test_writes_is_shown_with_its_result_everywhere(how: &[&str]) {
-    let mut test = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    let mut test = moddil();
     test.args(how)
         .arg(repo().join("conformance/2027/items/test-out"));
-    let (code, stdout, stderr) = finished(test, "moddil test");
+    let Ran {
+        code,
+        stdout,
+        stderr,
+    } = test.ran();
     if stderr.contains("no Node") {
         return;
     }
     assert_eq!(code, Some(1), "{how:?}: {stdout}{stderr}");
-    let stdout = text(stdout.as_bytes());
     for shown in [
         "test \"a test that takes `Stdio` writes to the run's standard output\" ... ok\n  \
          real capabilities: Stdio\n  \

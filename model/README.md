@@ -3,8 +3,7 @@
 The **mechanised model of Moddil's core in Lean**: the source of truth for the core rules
 ([`specs/definition.md`: Two artefacts, one meaning](../specs/definition.md#two-artefacts-one-meaning)).
 
-**Status:** starts after slice S5, once ownership, traits, errors and effects have settled
-([roadmap](../specs/roadmap.md#roadmap)).
+**Status:** not started: there is no Lean here yet ([roadmap](../specs/roadmap.md#roadmap)).
 
 ## Covers
 

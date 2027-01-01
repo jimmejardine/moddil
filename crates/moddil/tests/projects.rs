@@ -5,9 +5,11 @@
 //! `every_project_has_a_test` catches a project missing from the list.
 
 use std::path::Path;
-use std::process::Command;
 
-use moddil_test_support::{node, repo};
+use moddil_test_support::{Run, node, repo};
+
+mod common;
+use common::moddil;
 
 /// Runs the tests of the project at `dir` (from the repository's root) the way `how` says (no
 /// flag: natively): they all pass, at least one of them, and none falls back to the interpreter.
@@ -20,15 +22,10 @@ fn passes(dir: &str, how: Option<&str>) {
         eprintln!("skipped: it simulates with `moddil/sim`, under the deterministic runtime only");
         return;
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .arg("test")
-        .args(how)
-        .arg(repo().join(dir))
-        .output()
-        .expect("moddil runs");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stdout}{stderr}");
+    let out = moddil().arg("test").args(how).arg(repo().join(dir)).ran();
+    let stdout = &out.stdout;
+    let stderr = &out.stderr;
+    assert!(out.ok(), "{stdout}{stderr}");
     let passed = stdout
         .lines()
         .filter_map(|l| l.strip_suffix(" passed, 0 failed"))
@@ -90,13 +87,13 @@ macro_rules! c_projects {
 
                 #[test]
                 fn wasm_is_refused() {
-                    let out = std::process::Command::new(env!("CARGO_BIN_EXE_moddil"))
+                    use moddil_test_support::Run;
+                    let out = super::moddil()
                         .args(["test", "--wasm"])
                         .arg(super::repo().join($dir))
-                        .output()
-                        .expect("moddil runs");
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    assert!(!out.status.success(), "{stderr}");
+                        .ran();
+                    let stderr = &out.stderr;
+                    assert!(!out.ok(), "{stderr}");
                     assert!(stderr.contains("runs only in native code"), "{stderr}");
                 }
             }

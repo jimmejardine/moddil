@@ -1,8 +1,7 @@
 # Unsafe code
 
 Raw pointers, `unsafe` blocks, and the `core` mod's cells and atomics, which sync cells such as
-`Mutex` are written with ([`specs/unsafe.md`](../../specs/unsafe.md)). Everything here was added in
-M2 slice M2b.
+`Mutex` are written with ([`specs/unsafe.md`](../../specs/unsafe.md)).
 
 **type.ptr.1** `*const T` and `*mut T` are **raw pointers** to a `T`. A raw pointer is a value like
 an `int`: it is `Copy`, it carries no borrow, and nothing checks what it points to, whether that is
@@ -45,7 +44,7 @@ pointers and read nothing through them are called anywhere.
 `is_null(p)`, `add(p, n)` and `add_mut(p, n)` (the pointer `n` values of its type on, as C's
 `p + n`: reading through it is sound only within one array), and `cast(p)` and `cast_mut_to(p)`
 (the same address, as a pointer to another type, as C's casts). Native code and the MIR
-interpreter run them (added in M3 slice M3c).
+interpreter run them.
 
 **core.ptr.3** `write_volatile(p, v)` puts `v` where `p` points, for a `Copy` value, as a write
 compiled code keeps even if nothing reads the value after it: how a secret is wiped

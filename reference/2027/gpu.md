@@ -4,10 +4,7 @@ Kernels, and the `core` mod's `gpu` module ([source](core/gpu.moddil)): what run
 images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and `launch` and
 `present` over it, which run a kernel on the CPU where there is no GPU
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
-has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
-thread per pixel in M2g; launches that do not wait, `launch_in`, the `Vec`s of a kernel's
-parameters, closures kept in values, text, conversions checked as on the CPU, and `&mut`
-borrows of a kernel's own values, in P21.
+has the machine's GPU (`GpuRoot`).
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut

@@ -792,22 +792,6 @@ more in 110,000. The largest:
   `validate/tests.rs` (15), and `crates/os`'s `aio/cancel_tests.rs` and `interrupt_tests.rs`
   (15).
 
-**P169. Documents and tests that fell behind** (`crates/*/README.md`, `mods/`, `tour/`,
-`crates/moddil` `tests/`; each S or M). Found by the codebase review of January 2027.
-- Four documents give their status as a milestone or a slice the roadmap no longer has (`M0`,
-  `M1`, `M2d`, `S5`): `crates/README.md` (its status, its table and its rules: "no code-generation
-  backend exists until M1"), `mods/moddil`, `tour` and `model`. Each says what is there today,
-  with no milestone.
-- `crates/moddil` `tests/cli.rs` is 3,540 lines for 78 tests, most of it scaffolding written
-  out each time: `Command::new(env!("CARGO_BIN_EXE_moddil"))` 38 times, a run's output made
-  text with `String::from_utf8_lossy` 105 times, and the loop that waits for a program to
-  listen on a port 7 times. A few helpers in `moddil_test_support` (a run that gives its exit
-  code and both streams as text; a child that is waited for until it listens, and stopped
-  when the test ends), then the file divided by what it tests (traps, deadlocks, the network,
-  builds, `fmt`, `perf`).
-- `tests/stdio.rs`, `web.rs`, `ffi.rs` and `link.rs` each have their own copy of the same
-  helpers (`built`, `text`, `tmp`).
-
 **P170. Files that hold several subjects, and names passed as text** (`crates/rt`,
 `crates/conformance`, `crates/sema`, `mods/cli`; each M). Found by the codebase review of
 January 2027.
@@ -829,9 +813,8 @@ January 2027.
   `has_attr`, …) are likewise matched as text where they are evaluated (`crates/sema`
   `lower/templates.rs`), with no list a diagnostic could offer from.
 - Tests that wait a fixed time for another thread to get somewhere: `crates/os`'s
-  `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant) and
-  `crates/moddil` `tests/cli.rs` (8). Each waits for the state it needs, so a loaded machine
-  neither fails them nor is waited for.
+  `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant). Each waits
+  for the state it needs, so a loaded machine neither fails them nor is waited for.
 
 **P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
 `mods/`, `crates/sema`; the first L, with a decision on its syntax; the rest S or M). Found by
@@ -1226,7 +1209,7 @@ pass that removes proven checks does not use or do:
 ## Known limits, with no package yet
 
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
-  in five (`cli.rs`, `the_tour_serves_natively`), before and after the OS layer moved to `mio`;
+  in five (`tests/cli`, `the_tour_serves_natively`), before and after the OS layer moved to `mio`;
   draining or lingering on close did not change it.
 - The float functions other than `sqrt` are `libm`'s, not yet correctly rounded.
 - `String`'s inline size is 23 on every target (11 on 32-bit targets comes with them), and

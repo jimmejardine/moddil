@@ -71,7 +71,7 @@ tools/        helper scripts: the CI script, the spec link checker, the grammar 
               the generators of the time zone and grapheme data
 ```
 
-The full layout, including the directories that fill up during M0, is in
+The full layout is in
 [`specs/compiler.md`: Repository layout](specs/compiler.md#repository-layout).
 
 ## Building

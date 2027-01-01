@@ -1,8 +1,7 @@
 # C interop
 
 Calling C from Moddil and Moddil from C, with the C ABI ([`specs/interop.md`](../../specs/interop.md)).
-Added in M3 slice M3a; Python in M3b; structs by value, function pointers and C's memory on the
-MIR interpreter in M3c; header import (`#[c_import]`) comes later.
+Importing a C header (`#[c_import]`) is not built yet.
 
 **ffi.extern.1** `extern "C" { fn name(params) -> T; … }` declares C functions: each is a free
 function without a body, named by its C symbol, called with the platform's C calling convention.

@@ -4,9 +4,8 @@ The **Rust implementation** of Moddil: the stage-0 compiler and its tools, in on
 whose `Cargo.toml` sits at the repository root
 ([`specs/compiler.md`](../specs/compiler.md), [Repository layout](../specs/compiler.md#repository-layout)).
 
-**Status:** the grammar checker and the parser cover the whole grammar; the rest covers M0 to M2
-and M3 so far, and what is still to build is in the
-[roadmap](../specs/roadmap.md#roadmap).
+**Status:** the compiler checks, runs, tests and builds programs natively and as WebAssembly, and
+what is still to build is in the [roadmap](../specs/roadmap.md#roadmap).
 
 ## Building and checking
 
@@ -20,7 +19,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 - **Toolchain:** pinned to Rust 1.100.0 in [`rust-toolchain.toml`](../rust-toolchain.toml); rustup
   installs it on first use.
 - **Dependencies** are declared once, in the root [`Cargo.toml`](../Cargo.toml) under
-  `[workspace.dependencies]`; a crate takes one with `name.workspace = true` when a slice needs it.
+  `[workspace.dependencies]`; a crate takes one with `name.workspace = true` when it needs it.
 - **Lints** are workspace-wide (`[workspace.lints]`); CI denies warnings.
 - **Supply chain:** [`deny.toml`](../deny.toml) checks licences, advisories and sources with
   `cargo-deny`.
@@ -41,23 +40,23 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`interp/`](interp/README.md) | `moddil-interp` | The MIR interpreter |
 | [`conformance/`](conformance/README.md) | `moddil-conformance` | The conformance runner |
 | [`lower/`](lower/README.md) | `moddil-lower` | MIR's lowering, written once over what a backend emits: what the Cranelift and LLVM backends share |
-| [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT (M1) |
+| [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT or written as objects |
 | [`llvm/`](llvm/README.md) | `moddil-llvm` | The LLVM backend, for release builds: MIR to LLVM IR, through bindings of our own to its C API |
-| [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node (M1) |
+| [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node and in browsers |
 | [`rt/`](rt/README.md) | `moddil-rt` | The runtime native code calls: traps, the heap, tasks, numbers and text |
 | [`rt-main/`](rt-main/README.md) | `moddil-rt-main` | A built program's `main`: the static library `moddil build` links with |
 | [`show/`](show/README.md) | `moddil-show` | Values shown as the interpreter writes them, from a description of their types |
-| [`ffi/`](ffi/README.md) | `moddil-ffi` | C interop for the runtimes: a mod's `[[c]]` parts built (compiled, by CMake, or prebuilt), C libraries loaded, calls into C from the MIR interpreter (M3a), and how a variadic C function is called on each target |
-| [`py/`](py/README.md) | `moddil-py` | Python bindings: the Moddil shims, the C glue and the stubs that `moddil build --wheel` builds (M3b) |
-| [`gpu/`](gpu/README.md) | `moddil-gpu` | Kernels (`#[kernel]`) to WGSL: their MIR built as naga IR, with structured control flow and a thread per pixel, validated by naga, and written out (M2e, M2g); the `Vec`s of a kernel's parameters as buffers of their own, and text a kernel reads, a literal's bytes constants of its WGSL (P21) |
-| [`lsp/`](lsp/README.md) | `moddil-lsp` | The language server (`moddil lsp`): diagnostics, hover, go to definition, inlay hints (types, parameter names, suspension points), completion and formatting over the compiler's salsa queries (M2f) |
+| [`ffi/`](ffi/README.md) | `moddil-ffi` | C interop for the runtimes: a mod's `[[c]]` parts built (compiled, by CMake, or prebuilt), C libraries loaded, calls into C from the MIR interpreter, and how a variadic C function is called on each target |
+| [`py/`](py/README.md) | `moddil-py` | Python bindings: the Moddil shims, the C glue and the stubs that `moddil build --wheel` builds |
+| [`gpu/`](gpu/README.md) | `moddil-gpu` | Kernels (`#[kernel]`) to WGSL: their MIR built as naga IR, with structured control flow and a thread per pixel, validated by naga, and written out; the `Vec`s of a kernel's parameters as buffers of their own, and text a kernel reads, a literal's bytes constants of its WGSL |
+| [`lsp/`](lsp/README.md) | `moddil-lsp` | The language server (`moddil lsp`): diagnostics, hover, go to definition, inlay hints (types, parameter names, suspension points), completion and formatting over the compiler's salsa queries |
 | [`sched/`](sched/README.md) | `moddil-sched` | The task scheduler the runtimes written in Rust share (the MIR interpreter's and `moddil-rt`'s, natively and in WebAssembly), generic over their values, traps, drop glue and OS, so a native run's task order is the interpreter's |
 | [`os/`](os/README.md) | `moddil-os` | The host's side of `core::os` for the runtimes written in Rust (the MIR interpreter, and moddil-rt natively): sockets, arguments, standard error, randomness and signals |
 | [`rt-wasm/`](rt-wasm/README.md) | `moddil-rt-wasm` | `moddil-rt` built for wasm32: the runtime a WASM module shares its memory with |
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
 | [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
 | [`env/`](env/README.md) | `moddil-env` | The environment variables moddil reads (`MODDIL_CACHE`, …): each named, described and read in one place, and the page of the reference that lists them |
-| [`test-support/`](test-support/README.md) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
+| [`test-support/`](test-support/README.md) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, programs run to their end or talked to while they run, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
 
 Each crate's README opens with the same five sections: what the crate is for, what it does not
 do, where to start reading, what must stay true, and how to check a change. It is the crate's
@@ -106,5 +105,5 @@ moddil-conformance   ffi, interp, llvm, mir, native, project, sema, syntax, wasm
 
 - **Query-based and incremental** (Salsa), demand-driven, down to individual declarations.
 - **Many small crates:** start coarse and split as they grow, so the compiler itself builds fast.
-- **Interpreter first:** no code-generation backend exists until M1 (Cranelift, then LLVM and the own
-  WASM emitter).
+- **The interpreter is the reference:** it runs the same MIR as the backends, and the conformance
+  suite holds each of them to what it does.

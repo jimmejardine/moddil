@@ -337,7 +337,7 @@ impl Implementation for MirInterpreter {
     }
 }
 
-/// The native backend (M1): the front end, then a file's tests compiled by Cranelift into one
+/// The native backend: the front end, then a file's tests compiled by Cranelift into one
 /// module and run in process. A file whose tests reach code it does not compile yet is refused
 /// ([`Attempt::Refused`]).
 pub struct Native;
@@ -545,7 +545,7 @@ fn run_compiled(
     Attempt::Ran(outcome)
 }
 
-/// The WASM backend (M1): the front end, then a file's tests compiled into one WebAssembly
+/// The WASM backend: the front end, then a file's tests compiled into one WebAssembly
 /// module and run in Node, in a host kept from one file to the next. A file whose tests reach
 /// code it does not compile yet is refused ([`Attempt::Refused`]); where there is no Node, or
 /// none that runs the module, it has no host ([`Attempt::NoHost`]).

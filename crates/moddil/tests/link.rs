@@ -5,17 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use moddil_test_support::{fresh_dir, write};
+use moddil_test_support::{Run, fresh_dir, write};
 
-mod runtime;
+mod common;
+use common::{ensure_runtime, moddil, no_runtime, tmp};
 
 /// A fresh directory for the test `name`.
 fn fresh(name: &str) -> PathBuf {
-    fresh_dir(
-        Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("link")
-            .join(name),
-    )
+    fresh_dir(tmp("link").join(name))
 }
 
 /// A program, in `dir`.
@@ -28,7 +25,6 @@ fn program(dir: &Path) -> PathBuf {
 /// A mod with an export, `odd`, in `dir`.
 fn library(dir: &Path) -> PathBuf {
     let project = dir.join("odd");
-    std::fs::create_dir_all(project.join("src")).expect("a directory");
     write(
         project.join("moddil.toml"),
         "[mod]\nname = \"odd\"\nedition = \"2027\"\n",
@@ -79,7 +75,7 @@ const THEIRS: [&str; 12] = [
 /// environment whose `link.exe` and `lib.exe` are no programs.
 fn moddil_without_tools(tools: &Path) -> Command {
     std::fs::create_dir_all(tools).expect("a directory");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    let mut cmd = moddil();
     if cfg!(windows) {
         for tool in ["link.exe", "lib.exe"] {
             write(tools.join(tool), "not a program");
@@ -94,15 +90,6 @@ fn moddil_without_tools(tools: &Path) -> Command {
     cmd
 }
 
-/// Whether the build that printed `stderr` could not be tried: there is no runtime library.
-fn skipped(stderr: &str) -> bool {
-    let skip = stderr.contains("the runtime library");
-    if skip {
-        eprintln!("skipped: {stderr}");
-    }
-    skip
-}
-
 /// Whether the release build that printed `stderr` could not be tried: the Rust toolchain has no
 /// `rust-lld`. Not a `rustc` that failed, which names `rust-lld` too.
 fn no_rust_lld(stderr: &str) -> bool {
@@ -113,7 +100,7 @@ fn no_rust_lld(stderr: &str) -> bool {
 /// files that were there, the last build's library among them, as they were.
 #[test]
 fn a_link_whose_tool_does_not_start_leaves_no_file() {
-    runtime::ensure();
+    ensure_runtime();
     let kinds: [(&str, &[&str]); 4] = [
         ("executable", &["build"]),
         ("release", &["build", "--release", "--backend", "cranelift"]),
@@ -138,13 +125,12 @@ fn a_link_whose_tool_does_not_start_leaves_no_file() {
             .arg(&source)
             .arg("-o")
             .arg(&output)
-            .output()
-            .expect("moddil runs");
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        if skipped(&stderr) {
+            .ran();
+        let stderr = &built.stderr;
+        if no_runtime(stderr) {
             return;
         }
-        assert!(!built.status.success(), "{kind}: it linked");
+        assert!(!built.ok(), "{kind}: it linked");
         assert!(stderr.contains("running "), "{kind}: {stderr}");
         // A library's header is written before its link.
         let mut expected: Vec<String> = THEIRS.iter().map(|s| (*s).to_string()).collect();
@@ -165,7 +151,7 @@ fn a_link_whose_tool_does_not_start_leaves_no_file() {
 /// build's library.
 #[test]
 fn a_link_leaves_the_files_beside_its_output() {
-    runtime::ensure();
+    ensure_runtime();
     let object = if cfg!(windows) { ".obj" } else { ".o" };
     let (shared, archive) = if cfg!(windows) {
         ("odd.dll", "odd.lib")
@@ -203,22 +189,16 @@ fn a_link_leaves_the_files_beside_its_output() {
         } else {
             (program(&dir), out.join("app.bar"))
         };
-        let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(how)
-            .arg(&source)
-            .arg("-o")
-            .arg(&output)
-            .output()
-            .expect("moddil runs");
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        if skipped(&stderr) {
+        let built = moddil().args(how).arg(&source).arg("-o").arg(&output).ran();
+        let stderr = &built.stderr;
+        if no_runtime(stderr) {
             return;
         }
-        if kind == "release" && (stderr.contains("link.exe") || no_rust_lld(&stderr)) {
+        if kind == "release" && (stderr.contains("link.exe") || no_rust_lld(stderr)) {
             eprintln!("skipped: {stderr}");
             continue;
         }
-        assert!(built.status.success(), "{kind}: {stderr}");
+        assert!(built.ok(), "{kind}: {stderr}");
         let after = names(&out);
         assert!(after.iter().any(|n| n == made), "{kind}: {after:?}");
         for &name in &theirs {
@@ -247,21 +227,20 @@ fn a_link_leaves_the_files_beside_its_output() {
 /// name: the library alone is left beside its header and what its link needs.
 #[test]
 fn a_static_library_is_built_at_a_path_with_a_space_and_a_plus() {
-    runtime::ensure();
+    ensure_runtime();
     let dir = fresh("a static+library");
     let out = dir.join("out +");
-    let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let built = moddil()
         .args(["build", "--lib", "--static"])
         .arg(library(&dir))
         .arg("-o")
         .arg(&out)
-        .output()
-        .expect("moddil runs");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    if skipped(&stderr) {
+        .ran();
+    let stderr = &built.stderr;
+    if no_runtime(stderr) {
         return;
     }
-    assert!(built.status.success(), "{stderr}");
+    assert!(built.ok(), "{stderr}");
     let archive = if cfg!(windows) { "odd.lib" } else { "libodd.a" };
     let mut expected = [archive, "odd.h", "odd.link"];
     expected.sort_unstable();
@@ -287,7 +266,7 @@ fn target_names() -> (String, String) {
 /// before anything is built.
 #[test]
 fn a_build_names_its_target() {
-    runtime::ensure();
+    ensure_runtime();
     let dir = fresh("target");
     let source = dir.join("app.moddil");
     write(
@@ -299,14 +278,14 @@ fn a_build_names_its_target() {
     let build = |target: Option<&str>, more: &[&str]| {
         let out = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
         let _ = std::fs::remove_file(&out);
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        let mut cmd = moddil();
         cmd.arg("build").arg(&source).arg("-o").arg(&out).args(more);
         if let Some(target) = target {
             cmd.args(["--target", target]);
         }
-        let built = cmd.output().expect("moddil runs");
-        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
-        (built.status.success(), stderr, out)
+        let built = cmd.ran();
+        let stderr = built.stderr.clone();
+        (built.ok(), stderr, out)
     };
     let native = format!("{host}+native");
     for target in [
@@ -316,17 +295,13 @@ fn a_build_names_its_target() {
         Some("native"),
     ] {
         let (ok, stderr, out) = build(target, &[]);
-        if skipped(&stderr) {
+        if no_runtime(&stderr) {
             return;
         }
         assert!(ok, "{target:?}: {stderr}");
-        let ran = Command::new(&out).output().expect("the program runs");
-        assert!(ran.status.success(), "{target:?}: {:?}", ran.status);
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout).trim(),
-            "4.0",
-            "{target:?}"
-        );
+        let ran = Command::new(&out).ran();
+        assert!(ran.ok(), "{target:?}: {:?}", ran.code);
+        assert_eq!(ran.stdout.trim(), "4.0", "{target:?}");
     }
     // Another machine's: its runtime library is not here.
     let (ok, stderr, out) = build(Some(&other), &[]);
@@ -351,19 +326,15 @@ fn a_build_names_its_target() {
 /// A release build of `app.moddil` in `dir`, with `rustc` as the `RUSTC` in the environment:
 /// whether it linked, and what it printed.
 fn release_build_with_rustc(dir: &Path, rustc: &Path) -> (bool, String) {
-    runtime::ensure();
-    let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    ensure_runtime();
+    let built = moddil()
         .args(["build", "--release", "--backend", "cranelift"])
         .arg(program(dir))
         .arg("-o")
         .arg(dir.join("app.bar"))
         .env("RUSTC", rustc)
-        .output()
-        .expect("moddil runs");
-    (
-        built.status.success(),
-        String::from_utf8_lossy(&built.stderr).into_owned(),
-    )
+        .ran();
+    (built.ok(), built.stderr)
 }
 
 /// A `rustc` that fails is reported as that, with what it printed: not as a toolchain without
@@ -372,7 +343,7 @@ fn release_build_with_rustc(dir: &Path, rustc: &Path) -> (bool, String) {
 fn a_failing_rustc_is_reported() {
     let dir = fresh("failing-rustc");
     let (linked, stderr) = release_build_with_rustc(&dir, Path::new(env!("CARGO_BIN_EXE_moddil")));
-    if linked || skipped(&stderr) {
+    if linked || no_runtime(&stderr) {
         // With `mold`, a release build asks `rustc` nothing.
         return;
     }
@@ -417,7 +388,7 @@ fn rust_lld_is_looked_for_under_the_host_rustc_names() {
         rustc
     };
     let (_, stderr) = release_build_with_rustc(&dir, &rustc);
-    if skipped(&stderr) {
+    if no_runtime(&stderr) {
         return;
     }
     assert!(!stderr.contains("rust-lld is not in"), "{stderr}");

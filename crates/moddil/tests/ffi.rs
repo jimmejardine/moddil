@@ -2,12 +2,12 @@
 //! (or, with `--static`, a static one) and its header, and `examples/cabi/c/main.c`, compiled by
 //! the system's C compiler against them, calls every export and checks its result.
 
-use std::path::Path;
 use std::process::Command;
 
-use moddil_test_support::{fresh_dir, repo};
+use moddil_test_support::{Ran, Run, repo, write};
 
-mod runtime;
+mod common;
+use common::{ensure_runtime, fresh, moddil, no_runtime};
 
 /// The target triple of the C compiler, as the `cc` crate names it.
 fn target() -> String {
@@ -33,14 +33,10 @@ fn c_calls_the_exports_in_a_static_library() {
 
 /// Builds `examples/cabi` as a library (shared, or static), and `main.c` against it, and runs it.
 fn c_calls_the_library(static_lib: bool) {
-    runtime::ensure();
+    ensure_runtime();
     let repo = repo();
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join(if static_lib {
-        "cabi-static"
-    } else {
-        "cabi"
-    }));
-    let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    let dir = fresh(if static_lib { "cabi-static" } else { "cabi" });
+    let mut build = moddil();
     build.args(["build", "--lib"]);
     if static_lib {
         build.arg("--static");
@@ -49,14 +45,12 @@ fn c_calls_the_library(static_lib: bool) {
         .arg(repo.join("examples/cabi"))
         .arg("-o")
         .arg(&dir)
-        .output()
-        .expect("moddil runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("the runtime library") {
-        eprintln!("skipped: {stderr}");
+        .ran();
+    let stderr = &out.stderr;
+    if no_runtime(stderr) {
         return;
     }
-    assert!(out.status.success(), "{stderr}");
+    assert!(out.ok(), "{stderr}");
     // A static library's program links the system libraries it names too.
     let system: Vec<String> = if static_lib {
         std::fs::read_to_string(dir.join("cabi.link"))
@@ -110,20 +104,12 @@ fn c_calls_the_library(static_lib: bool) {
                 .arg(format!("-Wl,-rpath,{}", dir.display()));
         }
     }
-    let built = c.output().expect("the C compiler runs");
-    assert!(
-        built.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&built.stdout),
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = c.ran();
+    assert!(built.ok(), "{}{}", built.stdout, built.stderr);
     // Beside its library, which Windows finds there.
-    let run = Command::new(&exe)
-        .current_dir(&dir)
-        .output()
-        .expect("the program runs");
-    let stdout = String::from_utf8_lossy(&run.stdout);
-    assert_eq!(run.status.code(), Some(0), "{stdout}");
+    let run = Command::new(&exe).current_dir(&dir).ran();
+    let stdout = &run.stdout;
+    assert_eq!(run.code, Some(0), "{stdout}");
     assert!(stdout.contains("every result is right"), "{stdout}");
     if static_lib {
         // Nothing to find at run time: the program holds the library.
@@ -136,12 +122,12 @@ fn c_calls_the_library(static_lib: bool) {
 /// (`--target native`), whose shim is compiled for it too.
 #[test]
 fn a_cmake_library_is_linked_in() {
-    runtime::ensure();
+    ensure_runtime();
     let repo = repo();
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cmake-lib"));
+    let dir = fresh("cmake-lib");
     let exe = dir.join(if cfg!(windows) { "area.exe" } else { "area" });
     for target in [None, Some("native")] {
-        let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        let mut build = moddil();
         build
             .arg("build")
             .arg(repo.join("crates/moddil/tests/cmake-lib"))
@@ -150,20 +136,15 @@ fn a_cmake_library_is_linked_in() {
         if let Some(target) = target {
             build.args(["--target", target]);
         }
-        let out = build.output().expect("moddil runs");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.contains("the runtime library") {
-            eprintln!("skipped: {stderr}");
+        let out = build.ran();
+        let stderr = &out.stderr;
+        if no_runtime(stderr) {
             return;
         }
-        assert!(out.status.success(), "{target:?}: {stderr}");
-        let run = Command::new(&exe).output().expect("the program runs");
+        assert!(out.ok(), "{target:?}: {stderr}");
+        let run = Command::new(&exe).ran();
         // `main`'s result: 2 * 3, times the scale of 3 the manifest configures.
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout).trim(),
-            "18",
-            "{target:?}"
-        );
+        assert_eq!(run.stdout.trim(), "18", "{target:?}");
     }
 }
 
@@ -172,14 +153,14 @@ fn a_cmake_library_is_linked_in() {
 #[test]
 fn a_prebuilt_static_library_is_linked_in() {
     let repo = repo();
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("prebuilt"));
+    let dir = fresh("prebuilt");
     let build = dir.join("build");
     let cmake = |args: &[&std::ffi::OsStr]| {
-        let out = Command::new("cmake").args(args).output();
+        let out = Command::new("cmake").args(args).output().map(Ran::from);
         match out {
             Ok(o) => {
-                let stderr = String::from_utf8_lossy(&o.stderr);
-                assert!(o.status.success(), "{stderr}");
+                let stderr = &o.stderr;
+                assert!(o.ok(), "{stderr}");
                 true
             }
             Err(e) => {
@@ -223,18 +204,16 @@ fn a_prebuilt_static_library_is_linked_in() {
         .find(|d| d.join(file).is_file())
         .expect("the built library");
     let m = dir.join("app");
-    std::fs::create_dir_all(m.join("src")).expect("a directory");
     let lib_dir = lib_dir.display().to_string().replace('\\', "/");
-    std::fs::write(
+    write(
         m.join("moddil.toml"),
-        format!(
+        &format!(
             "[mod]\nname = \"app\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
              [[c]]\nname = \"geometry\"\nlib_dirs = [\"{lib_dir}\"]\n\
              static_libs = [\"geometry\"]\n"
         ),
-    )
-    .expect("written");
-    std::fs::write(
+    );
+    write(
         m.join("src/lib.moddil"),
         "extern \"C\" {
     fn geometry_area(w: int, h: int) -> int;
@@ -246,18 +225,13 @@ fn a_prebuilt_static_library_is_linked_in() {
     }  // => 30
 }
 ",
-    )
-    .expect("written");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .arg("test")
-        .arg(&m)
-        .output()
-        .expect("moddil runs");
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    );
+    let out = moddil().arg("test").arg(&m).ran();
+    let stdout = &out.stdout;
     assert!(
-        out.status.success() && stdout.contains("1 passed"),
+        out.ok() && stdout.contains("1 passed"),
         "{stdout}{}",
-        String::from_utf8_lossy(&out.stderr)
+        out.stderr
     );
 }
 
@@ -265,11 +239,11 @@ fn a_prebuilt_static_library_is_linked_in() {
 /// and `moddil cache show` says whose it is.
 #[test]
 fn built_c_code_is_kept_by_what_it_is_made_of() {
-    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("kept-c"));
+    let root = fresh("kept-c");
     let cache = root.join("cache");
     let write = |at: std::path::PathBuf, text: &str| {
         std::fs::create_dir_all(at.parent().expect("in a directory")).expect("a directory");
-        std::fs::write(at, text).expect("written");
+        write(at, text);
     };
     let mod_in = |at: &str| {
         let m = root.join(at);
@@ -292,16 +266,8 @@ fn built_c_code_is_kept_by_what_it_is_made_of() {
         m
     };
     let moddil = |args: &[&std::ffi::OsStr]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(args)
-            .env("MODDIL_CACHE", &cache)
-            .output()
-            .expect("moddil runs");
-        let (stdout, stderr) = (
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        );
-        (out.status.success(), stdout + &stderr)
+        let out = moddil().args(args).env("MODDIL_CACHE", &cache).ran();
+        (out.ok(), out.said())
     };
     let kept = || {
         let found = std::fs::read_dir(cache.join("c")).expect("the cache");
@@ -342,13 +308,11 @@ fn built_c_code_is_kept_by_what_it_is_made_of() {
 /// mod declares but its tests never call does not stop it.
 #[test]
 fn wasm_refuses_only_c_it_reaches() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("declared-c"));
-    std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    std::fs::write(
+    let dir = fresh("declared-c");
+    write(
         dir.join("moddil.toml"),
         "[mod]\nname = \"declared\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n",
-    )
-    .expect("written");
+    );
     let lib = |test: &str| {
         format!(
             "extern \"C\" {{\n    fn abs(x: i32) -> i32;\n}}\n\n\
@@ -358,29 +322,20 @@ fn wasm_refuses_only_c_it_reaches() {
              test \"abs\" {{\n    {test}(-3)  // => 3\n}}\n"
         )
     };
-    let run = || {
-        Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(["test", "--wasm"])
-            .arg(&dir)
-            .output()
-            .expect("moddil runs")
-    };
-    std::fs::write(dir.join("src/lib.moddil"), lib("portable_abs")).expect("written");
+    let run = || moddil().args(["test", "--wasm"]).arg(&dir).ran();
+    write(dir.join("src/lib.moddil"), &lib("portable_abs"));
     let out = run();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = &out.stdout;
+    let stderr = &out.stderr;
     if stderr.contains("no Node") {
         eprintln!("skipped: {stderr}");
         return;
     }
-    assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "{stdout}{stderr}"
-    );
-    std::fs::write(dir.join("src/lib.moddil"), lib("native_abs")).expect("written");
+    assert!(out.ok() && stdout.contains("1 passed"), "{stdout}{stderr}");
+    write(dir.join("src/lib.moddil"), &lib("native_abs"));
     let out = run();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{stderr}");
+    let stderr = &out.stderr;
+    assert!(!out.ok(), "{stderr}");
     assert!(stderr.contains("calls C (`abs`)"), "{stderr}");
 }
 
@@ -389,13 +344,11 @@ fn wasm_refuses_only_c_it_reaches() {
 /// impl is reached.
 #[test]
 fn wasm_refuses_only_the_c_of_the_types_it_uses() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("c-by-type"));
-    std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    std::fs::write(
+    let dir = fresh("c-by-type");
+    write(
         dir.join("moddil.toml"),
         "[mod]\nname = \"bytype\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n",
-    )
-    .expect("written");
+    );
     let lib = |test: &str| {
         format!(
             "extern \"C\" {{\n    fn abs(x: i32) -> i32;\n}}\n\n\
@@ -410,30 +363,26 @@ fn wasm_refuses_only_the_c_of_the_types_it_uses() {
         )
     };
     let run = |test: &str| {
-        std::fs::write(dir.join("src/lib.moddil"), lib(test)).expect("written");
-        Command::new(env!("CARGO_BIN_EXE_moddil"))
-            .args(["test", "--wasm"])
-            .arg(&dir)
-            .output()
-            .expect("moddil runs")
+        write(dir.join("src/lib.moddil"), &lib(test));
+        moddil().args(["test", "--wasm"]).arg(&dir).ran()
     };
     for portable in ["Portable { n: 3 }.size()", "size_of(&Portable { n: 3 })"] {
         let out = run(portable);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = &out.stdout;
+        let stderr = &out.stderr;
         if stderr.contains("no Node") {
             eprintln!("skipped: {stderr}");
             return;
         }
         assert!(
-            out.status.success() && stdout.contains("1 passed"),
+            out.ok() && stdout.contains("1 passed"),
             "{portable}: {stdout}{stderr}"
         );
     }
     for native in ["Native { n: 3 }.size()", "size_of(&Native { n: 3 })"] {
         let out = run(native);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{native}: {stderr}");
+        let stderr = &out.stderr;
+        assert!(!out.ok(), "{native}: {stderr}");
         assert!(stderr.contains("calls C (`abs`)"), "{native}: {stderr}");
     }
 }
@@ -443,16 +392,14 @@ fn wasm_refuses_only_the_c_of_the_types_it_uses() {
 /// fails on the fetch once one calls its C.
 #[test]
 fn c_is_fetched_only_when_called() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("lazy-c"));
-    std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    std::fs::write(
+    let dir = fresh("lazy-c");
+    write(
         dir.join("moddil.toml"),
         "[mod]\nname = \"lazy\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
          [[c]]\nname = \"lazy\"\nurl = \"missing.tar.gz\"\n\
          sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\
          sources = [\"*.c\"]\n",
-    )
-    .expect("written");
+    );
     let lib = |test: &str| {
         format!(
             "extern \"C\" {{\n    fn lazy_twice(x: int) -> int;\n}}\n\n\
@@ -463,33 +410,27 @@ fn c_is_fetched_only_when_called() {
         )
     };
     let run = |interp: bool| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        let mut c = moddil();
         c.arg("test");
         if interp {
             c.arg("--interp");
         }
-        c.arg(&dir)
-            .env("MODDIL_CACHE", dir.join("cache"))
-            .output()
-            .expect("moddil runs")
+        c.arg(&dir).env("MODDIL_CACHE", dir.join("cache")).ran()
     };
-    std::fs::write(dir.join("src/lib.moddil"), lib("portable_twice")).expect("written");
+    write(dir.join("src/lib.moddil"), &lib("portable_twice"));
     for interp in [false, true] {
         let out = run(interp);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            out.status.success() && stdout.contains("1 passed"),
-            "{stdout}{stderr}"
-        );
+        let stdout = &out.stdout;
+        let stderr = &out.stderr;
+        assert!(out.ok() && stdout.contains("1 passed"), "{stdout}{stderr}");
     }
-    std::fs::write(dir.join("src/lib.moddil"), lib("native_twice")).expect("written");
+    write(dir.join("src/lib.moddil"), &lib("native_twice"));
     // Twice: the second run has what the program reaches from the first, kept with the
     // program (the cache of what a compiler made), and not what it reached before it changed.
     for _ in 0..2 {
         let out = run(false);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{stderr}");
+        let stderr = &out.stderr;
+        assert!(!out.ok(), "{stderr}");
         assert!(stderr.contains("missing.tar.gz"), "{stderr}");
     }
 }
@@ -500,10 +441,9 @@ fn c_is_fetched_only_when_called() {
 /// the host's is built.
 #[test]
 fn per_target_code_and_c_parts() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("per-target"));
-    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let dir = fresh("per-target");
     std::fs::create_dir_all(dir.join("c")).expect("a directory");
-    let write = |p: &str, text: &str| std::fs::write(dir.join(p), text).expect("written");
+    let write = |p: &str, text: &str| write(dir.join(p), text);
     write(
         "moddil.toml",
         r#"[mod]
@@ -564,20 +504,20 @@ test "the C part for the host" {
 "#,
     );
     for how in [None, Some("--interp"), Some("--wasm")] {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        let mut c = moddil();
         c.arg("test");
         if let Some(h) = how {
             c.arg(h);
         }
-        let out = c.arg(&dir).output().expect("moddil runs");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let out = c.arg(&dir).ran();
+        let stdout = &out.stdout;
+        let stderr = &out.stderr;
         if how == Some("--wasm") && stderr.contains("no Node") {
             eprintln!("skipped as WASM: {stderr}");
             continue;
         }
         assert!(
-            out.status.success() && stdout.contains("2 passed"),
+            out.ok() && stdout.contains("2 passed"),
             "{how:?}: {stdout}{stderr}"
         );
     }
@@ -588,15 +528,13 @@ test "the C part for the host" {
 /// has no value to go on with.
 #[test]
 fn a_trap_in_a_callback_ends_the_process() {
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("callback-trap"));
-    std::fs::create_dir_all(dir.join("src")).expect("the project's folder");
-    std::fs::write(
+    let dir = fresh("callback-trap");
+    write(
         dir.join("moddil.toml"),
         "[mod]\nname = \"trap\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
          [[exe]]\nmain = \"src/main.moddil\"\n",
-    )
-    .expect("the manifest");
-    std::fs::write(
+    );
+    write(
         dir.join("src/main.moddil"),
         "extern \"C\" {\n    fn qsort(base: *mut (), n: usize, size: usize, cmp: fn(*const (), \
          *const ()) -> i32);\n}\n\nfn past() -> int {\n    2\n}\n\nfn never(a: *const (), b: *const ()) -> i32 {\n    let xs: \
@@ -605,40 +543,31 @@ fn a_trap_in_a_callback_ends_the_process() {
          of the `i32`s\") {\n        qsort(core::ptr::cast_mut_to(&mut xs[0]), 3, 4, never);\n    \
          }\n}\n\ntest \"first passes\" {\n    assert(1 + 1 == 2);\n}\n\ntest \"the comparator \
          traps\" {\n    main();\n}\n\ntest \"last passes\" {\n    assert(2 + 2 == 4);\n}\n",
-    )
-    .expect("the program");
+    );
     for runner in [None, Some("--interp")] {
-        let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        let mut run = moddil();
         run.arg("run").args(runner).arg(&dir);
-        let out = run.output().expect("moddil runs");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(70), "{runner:?}: {stderr}");
+        let out = run.ran();
+        let stderr = &out.stderr;
+        assert_eq!(out.code, Some(70), "{runner:?}: {stderr}");
         assert!(
             stderr.contains("a Moddil function called from C; the process ends"),
             "{runner:?}: {stderr}"
         );
     }
     // In a test, natively: the test fails, and the others run.
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .arg("test")
-        .arg(&dir)
-        .output()
-        .expect("moddil runs");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let out = moddil().arg("test").arg(&dir).ran();
+    let stdout = &out.stdout;
+    assert_eq!(out.code, Some(1), "{stdout}");
     assert!(
         stdout.contains("test \"the comparator traps\" ... trapped in a function C called"),
         "{stdout}"
     );
     assert!(stdout.contains("2 passed, 1 failed"), "{stdout}");
     // On the MIR interpreter: the run ends there, saying which test it was in.
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .args(["test", "--interp"])
-        .arg(&dir)
-        .output()
-        .expect("moddil runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    let out = moddil().args(["test", "--interp"]).arg(&dir).ran();
+    let stderr = &out.stderr;
+    assert_eq!(out.code, Some(70), "{stderr}");
     assert!(
         stderr.contains("it was in test \"the comparator traps\""),
         "{stderr}"

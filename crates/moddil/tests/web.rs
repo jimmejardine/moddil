@@ -9,7 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use moddil_test_support::{chrome, fresh_dir, node, repo};
+use moddil_test_support::{Run, chrome, fresh_dir, node, repo, write};
+
+mod common;
+use common::{fresh, moddil, tmp};
 
 /// Uses a task (so JSPI), recursion, the log and an exit code.
 const PROGRAM: &str = "\
@@ -23,26 +26,19 @@ fn main() -> ExitCode {
 
 /// Builds `text` (as `name.moddil`) with `--wasm` into a directory of its own: the glue's path.
 fn built(name: &str, text: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
-        .join(name);
+    let dir = tmp("web").join(name);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let src = dir.join(format!("{name}.moddil"));
-    std::fs::write(&src, text).expect("written");
+    write(&src, text);
     let glue = dir.join(format!("{name}.mjs"));
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .arg("build")
         .arg("--wasm")
         .arg(&src)
         .arg("-o")
         .arg(&glue)
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
     for f in [
         format!("{name}.mjs"),
         format!("{name}.wasm"),
@@ -61,9 +57,9 @@ fn a_built_program_runs_in_node() {
         eprintln!("skipped: no Node");
         return;
     };
-    let out = Command::new(node).arg(&glue).output().expect("node runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    let out = Command::new(node).arg(&glue).ran();
+    let stderr = &out.stderr;
+    assert_eq!(out.code, Some(3), "{stderr}");
     assert!(stderr.contains("[info] fib(20) is 6765"), "{stderr}");
 }
 
@@ -77,9 +73,9 @@ fn a_built_program_reports_a_trap_in_node() {
         eprintln!("skipped: no Node");
         return;
     };
-    let out = Command::new(node).arg(&glue).output().expect("node runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    let out = Command::new(node).arg(&glue).ran();
+    let stderr = &out.stderr;
+    assert_eq!(out.code, Some(70), "{stderr}");
     assert!(stderr.contains("trap: index out of bounds"), "{stderr}");
     assert!(stderr.contains("boom.moddil:1:"), "{stderr}");
 }
@@ -327,12 +323,11 @@ fn a_browser_left_running_does_not_stop_the_next() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("web/left-running"));
-    std::fs::write(
+    let dir = fresh("web/left-running");
+    write(
         dir.join("page.html"),
         "<!doctype html>\n<body data-exit=\"0\"></body>\n",
-    )
-    .expect("written");
+    );
     let page = |dir: &Path| {
         let (port, done) = serve(dir);
         let mut c = Command::new(chrome);
@@ -396,23 +391,16 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
-        .join("flight");
+    let dir = tmp("web/flight");
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let example = repo().join("examples/mandelbulb/web");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .args(["build", "--wasm"])
         .arg(&example)
         .arg("-o")
         .arg(dir.join("flight.mjs"))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
     let (port, done) = serve(&dir);
     let _browser = Browser::open(
         &dir,
@@ -586,29 +574,23 @@ on_a_hardware_gpu!(
 /// `chrome`, headless, with `adapter`'s WebGPU (SwiftShader's, or the machine's GPU's): its
 /// DOM, with what the program logged.
 fn on_webgpu(chrome: &Path, project: &str, name: &str, adapter: Adapter) -> String {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(if adapter == Adapter::Hardware {
-            "web-gpu"
-        } else {
-            "web"
-        })
-        .join(project);
+    let dir = tmp(if adapter == Adapter::Hardware {
+        "web-gpu"
+    } else {
+        "web"
+    })
+    .join(project);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join(project);
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .args(["build", "--wasm"])
         .arg(&project)
         .arg("-o")
         .arg(dir.join(format!("{name}.mjs")))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
     let (port, done) = serve(&dir);
     let _browser = Browser::open(
         &dir,
@@ -1076,24 +1058,17 @@ fn every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu_page(dom: &str) {
 /// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:
 /// that directory.
 fn built_opfs(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
-        .join(name);
+    let dir = tmp("web").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/opfs");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .args(["build", "--wasm"])
         .arg(&project)
         .arg("-o")
         .arg(dir.join("opfs.mjs"))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
     dir
 }
 
@@ -1113,24 +1088,19 @@ fn a_built_program_keeps_its_files_in_an_origin_private_file_system() {
         dir.join("fake-opfs.mjs"),
     )
     .expect("copied");
-    std::fs::write(
+    write(
         dir.join("drive.mjs"),
         "import { run } from './opfs.mjs';\n\
          import { root, tree } from './fake-opfs.mjs';\n\
          const sync = process.argv[2] === 'sync';\n\
          const code = await run({ opfs: { root: async () => root, sync } });\n\
          console.log(JSON.stringify({ code, tree: tree() }));\n",
-    )
-    .expect("written");
+    );
     for how in ["streams", "sync"] {
-        let out = Command::new(node)
-            .arg(dir.join("drive.mjs"))
-            .arg(how)
-            .output()
-            .expect("node runs");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{how}: {stderr}");
+        let out = Command::new(node).arg(dir.join("drive.mjs")).arg(how).ran();
+        let stdout = &out.stdout;
+        let stderr = &out.stderr;
+        assert!(out.ok(), "{how}: {stderr}");
         assert_eq!(
             stdout.trim(),
             r#"{"code":0,"tree":{"out/":"","out/done.txt":"done"}}"#,
@@ -1162,15 +1132,14 @@ fn in_chrome(name: &str, page: &str) {
         return;
     };
     let dir = built_opfs(name);
-    std::fs::write(
+    write(
         dir.join("worker.mjs"),
         "import { run } from './opfs.mjs';\n\
          const lines = [];\n\
          const code = await run({ error: (s) => lines.push(s) });\n\
          postMessage({ code, lines });\n",
-    )
-    .expect("written");
-    std::fs::write(
+    );
+    write(
         dir.join("worker.html"),
         "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
          <script type=\"module\">\n\
@@ -1182,8 +1151,7 @@ fn in_chrome(name: &str, page: &str) {
          w.onmessage = (e) => end(e.data.code, e.data.lines.join('\\n'));\n\
          w.onerror = (e) => end('error', e.message);\n\
          </script>\n",
-    )
-    .expect("written");
+    );
     let (port, done) = serve(&dir);
     let _browser = Browser::open(
         &dir,
@@ -1205,24 +1173,15 @@ fn in_chrome(name: &str, page: &str) {
 /// Builds `tests/fetch`, whose `main` asks two local servers and logs what each request was
 /// answered, into a directory named `name`: that directory.
 fn built_fetch(name: &str) -> PathBuf {
-    let dir = fresh_dir(
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("web")
-            .join(name),
-    );
+    let dir = fresh_dir(tmp("web").join(name));
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fetch");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .args(["build", "--wasm"])
         .arg(&project)
         .arg("-o")
         .arg(dir.join("fetch.mjs"))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
     dir
 }
 
@@ -1248,12 +1207,11 @@ fn a_built_programs_http_requests_go_over_its_own_connections_in_node() {
     let out = Command::new(node)
         .arg(dir.join("fetch.mjs"))
         .args(["--port", &port.to_string(), "--other", &other.to_string()])
-        .output()
-        .expect("node runs");
-    let log = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{log}");
+        .ran();
+    let log = &out.stderr;
+    assert_eq!(out.code, Some(0), "{log}");
     logged(
-        &log,
+        log,
         &[
             "[info] get: 200 hello",
             "[info] post: 200 echo: sent",
@@ -1279,9 +1237,9 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
     let dir = built_fetch("fetch-page");
     let (port, done) = serve(&dir);
     let (other, _done) = serve(&dir);
-    std::fs::write(
+    write(
         dir.join("ask.html"),
-        format!(
+        &format!(
             "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
              <script type=\"module\">\n\
              import {{ run }} from './fetch.mjs';\n\
@@ -1292,8 +1250,7 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
              document.body.dataset.exit = String(code);\n\
              </script>\n"
         ),
-    )
-    .expect("written");
+    );
     let _browser = Browser::open(
         &dir,
         Command::new(chrome)
@@ -1332,24 +1289,17 @@ fn a_page_gives_a_built_program_its_standard_input() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
-        .join("stdin-page");
+    let dir = tmp("web/stdin-page");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let out = moddil()
         .args(["build", "--wasm"])
         .arg(repo().join("conformance/2027/main/stdio"))
         .arg("-o")
         .arg(dir.join("stdio.mjs"))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    std::fs::write(
+        .ran();
+    assert!(out.ok(), "{}", out.stderr);
+    write(
         dir.join("typed.html"),
         "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
          <script type=\"module\">\n\
@@ -1375,8 +1325,7 @@ fn a_page_gives_a_built_program_its_standard_input() {
            JSON.stringify({ text, reads, closed, none, other, said });\n\
          document.body.dataset.exit = String(code);\n\
          </script>\n",
-    )
-    .expect("written");
+    );
     let (port, done) = serve(&dir);
     let _browser = Browser::open(
         &dir,

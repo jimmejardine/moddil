@@ -3,12 +3,12 @@
 //! `examples/python/py/check.py`. Skipped where there is no Python 3.11 or later, but not on CI
 //! (`CI` set, as GitHub sets it), where Python and numpy must be there.
 
-use std::path::Path;
 use std::process::Command;
 
-use moddil_test_support::{fresh_dir, python, repo};
+use moddil_test_support::{Run, python, repo};
 
-mod runtime;
+mod common;
+use common::{ensure_runtime, fresh, moddil, no_runtime};
 
 #[test]
 fn the_example_builds_installs_and_runs_as_a_python_module() {
@@ -18,23 +18,21 @@ fn the_example_builds_installs_and_runs_as_a_python_module() {
         eprintln!("skipped: no Python 3.11 or later");
         return;
     };
-    runtime::ensure();
+    ensure_runtime();
     let repo = repo();
-    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("python"));
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+    let dir = fresh("python");
+    let out = moddil()
         .args(["build", "--wheel"])
         .arg(repo.join("examples/python"))
         .arg("-o")
         .arg(&dir)
         .env("MODDIL_PYTHON", py)
-        .output()
-        .expect("moddil runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("the runtime library") {
-        eprintln!("skipped: {stderr}");
+        .ran();
+    let stderr = &out.stderr;
+    if no_runtime(stderr) {
         return;
     }
-    assert!(out.status.success(), "{stderr}");
+    assert!(out.ok(), "{stderr}");
     let wheel = std::fs::read_dir(&dir)
         .expect("the directory")
         .flatten()
@@ -59,28 +57,18 @@ fn the_example_builds_installs_and_runs_as_a_python_module() {
         ])
         .arg(&site)
         .arg(&wheel)
-        .output()
-        .expect("pip runs");
-    if !ci && String::from_utf8_lossy(&pip.stderr).contains("No module named pip") {
+        .ran();
+    if !ci && pip.stderr.contains("No module named pip") {
         eprintln!("skipped: no pip");
         return;
     }
-    assert!(
-        pip.status.success(),
-        "{}",
-        String::from_utf8_lossy(&pip.stderr)
-    );
+    assert!(pip.ok(), "{}", pip.stderr);
     assert!(site.join("stats.pyi").is_file(), "the stubs are installed");
     let run = Command::new(py)
         .arg(repo.join("examples/python/py/check.py"))
         .env("PYTHONPATH", &site)
-        .output()
-        .expect("python runs");
-    let stdout = String::from_utf8_lossy(&run.stdout);
-    assert!(
-        run.status.success(),
-        "{stdout}{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
+        .ran();
+    let stdout = &run.stdout;
+    assert!(run.ok(), "{stdout}{}", run.stderr);
     assert!(stdout.contains("every check passed"), "{stdout}");
 }

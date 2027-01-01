@@ -22,7 +22,7 @@ libraries and wheels, formats and documents them, and starts the language server
 ## What must stay true
 
 - Exit codes are `specs/lifecycle.md`'s: 70 after a trap (`src/run.rs`).
-- A command gives the same result on every runner it offers (`tests/cli.rs`, `tests/stdio.rs`).
+- A command gives the same result on every runner it offers (`tests/cli/`, `tests/stdio.rs`).
 - Each mod, example and tour project checks, tests and builds (`tests/projects.rs`).
 
 ## How to check a change

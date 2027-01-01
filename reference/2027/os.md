@@ -3,7 +3,7 @@
 The `core` mod's `os` module ([source](core/os.moddil)): what the operating system gives a run.
 The standard runtime mod builds the root capabilities over it
 ([`specs/lifecycle.md`](../../specs/lifecycle.md)), so an application reaches the OS only through
-what `main` is given. Added in M2 slice M2d.
+what `main` is given.
 
 **os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), its environment's variables (`env_len`, `env_copy`, **os.env.1**), standard output, standard error and standard input
 (`write_stdout`, `flush_stdout`, `write_stderr`, `stdin_open`, **os.stdio.1** to **os.stdio.3**), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,

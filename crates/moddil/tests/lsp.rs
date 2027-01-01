@@ -4,11 +4,14 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+
+mod common;
+use common::{moddil, tmp};
 
 /// The server, killed when the test ends, however it ends.
 struct Server {
@@ -27,7 +30,7 @@ impl Drop for Server {
 
 impl Server {
     fn start() -> Server {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        let mut child = moddil()
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -141,7 +144,7 @@ fn main() -> int {
 
 #[test]
 fn an_editor_session_over_the_protocol() {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-session/session.moddil");
+    let path = tmp("lsp-session/session.moddil");
     let broken = FIXED.replace("norm(p)\n}", "norm(p) + true\n}");
     moddil_test_support::write(&path, &broken);
     let uri = moddil_lsp_uri(&path);

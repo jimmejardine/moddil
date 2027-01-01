@@ -10,17 +10,22 @@ Chrome, Python).
 
 - It is a dev-dependency only, and depends on no crate of the workspace: a helper that needed one
   could not be used by that crate's own unit tests.
-- It runs no Moddil: a helper that does belongs in the crate whose tests use it.
+- It knows no `moddil`: it runs the programs it is given, and a helper that runs Moddil belongs in
+  the crate whose tests use it (the CLI's is `crates/moddil/tests/common`).
 
 ## Where to start reading
 
 - `src/lib.rs`: `repo`, `fresh_dir`, `write`, `moddil_files`, `corpus_cases`, and the probes `node`,
   `chrome` and `python`.
+- `src/run.rs`: `Run` and `Ran`, a command run to its end with its exit code and both streams as text;
+  `Running`, a program a test talks to while it runs.
 
 ## What must stay true
 
 - A probe that finds no tool gives nothing, and the test that asked skips itself: no test fails for a
   missing tool (`src/lib.rs`).
+- No program outlives its test: a `Running` is ended when it is dropped, or at `LIMIT`
+  (`src/run.rs`).
 - `fresh_dir` gives a directory new and empty: what an earlier run left there is removed.
 
 ## How to check a change

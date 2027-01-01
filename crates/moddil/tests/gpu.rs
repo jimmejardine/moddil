@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 use moddil_layout::{Layouts, NATIVE_WORD};
 use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
-use moddil_test_support::repo;
+
+use moddil_test_support::{repo, write};
+
+mod common;
+use common::tmp;
 
 fn program(db: &Database, path: &Path) -> Program {
     let project = moddil_project::load(path).expect("the example loads");
@@ -126,15 +130,14 @@ pub fn k(p: &P, out: &mut Tile) {
 
 /// A mod named `name` whose one file is `source`, depending on `mods/gpu`: its directory.
 fn kernel_mod(name: &str, source: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpu-{name}"));
-    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let dir = tmp(format!("gpu-{name}"));
     let mods = repo().join("mods/gpu");
     let mods = std::fs::canonicalize(mods).expect("mods/gpu");
     let mods = mods.to_string_lossy().replace('\\', "/");
     let mods = mods.strip_prefix("//?/").unwrap_or(&mods);
-    std::fs::write(
+    write(
         dir.join("moddil.toml"),
-        format!(
+        &format!(
             "[mod]
 name = \"{name}\"
 edition = \"2027\"
@@ -143,9 +146,8 @@ edition = \"2027\"
 gpu = {{ path = \"{mods}\" }}
 "
         ),
-    )
-    .expect("written");
-    std::fs::write(dir.join("src/lib.moddil"), source).expect("written");
+    );
+    write(dir.join("src/lib.moddil"), source);
     dir
 }
 

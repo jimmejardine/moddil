@@ -1,4 +1,4 @@
-# An HTTPS server and a client of it, for `tests/cli.rs`: the client's requests go over TLS of
+# An HTTPS server and a client of it, for `tests/cli/network.rs`: the client's requests go over TLS of
 # its own natively and on the MIR interpreter, and through the host's `fetch` as WASM.
 [mod]
 name = "https"
