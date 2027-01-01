@@ -1,0 +1,51 @@
+// covers: comptime.template.if.1, refine.own.1
+
+/// For each field: whether its type has `Default`, and whether as a refinement has it from
+/// its base.
+#[derive_by(origins)]
+trait Origins {
+    fn origins() -> String;
+}
+
+const fn origins(t: type) -> Impl<Origins> {
+    impl Origins for t {
+        fn origins() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                out.push_str(f.name);
+                if const f.inherits(Default) {
+                    out.push_str(": its base's; ");
+                } else if const f.implements(Default) {
+                    out.push_str(": its own; ");
+                } else {
+                    out.push_str(": none; ");
+                }
+            }
+            out
+        }
+    }
+}
+
+// A refinement whose `Default` is its base's, and one with an impl of its own.
+type Small = int where self < 10;
+type Port = int where self > 0;
+
+impl Default for Port {
+    fn default() -> Port {
+        8080
+    }
+}
+
+struct Opaque {}
+
+#[derive(Origins)]
+struct Server {
+    retries: Small,
+    port: Port,
+    count: int,
+    handle: Opaque,
+}
+
+test "a template tells a refinement's own impl from its base's" {
+    Server::origins()  // => "retries: its base's; port: its own; count: its own; handle: none; "
+}

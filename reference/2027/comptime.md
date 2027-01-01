@@ -309,7 +309,9 @@ is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`
 not written; of `t`, a field or a variant),
 `f.implements(Trait)` (whether the field's type, as
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
-does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
+does), `f.inherits(Trait)` (whether the field's type is a refinement that has `Trait` from its
+base and by no impl of its own, **refine.own.1**, so that what the trait makes of it is the
+base's, and checked, **refine.base.2**), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
 instantiated for an enum), `t.variant_count()` (an enum's number of variants) compared with an
 integer by `==`, `!=`, `<`, `<=`, `>` or `>=` (E1007 for a struct), `t.field_count()` (a
 struct's number of fields, or a tuple's of elements; E1007 for an enum) and `v.field_count()`

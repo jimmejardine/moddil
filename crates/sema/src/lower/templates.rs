@@ -1502,7 +1502,11 @@ impl Lowerer<'_> {
                         // `f.implements(Trait)`: whether the field's type, as declared, does
                         // (`comptime.template.if.1`); a type parameter does where every type
                         // does.
-                        "implements" => self.implements(node, &ty),
+                        "implements" => self.implements(node, &ty, false),
+                        // `f.inherits(Trait)`: whether the field's type is a refinement that
+                        // has the trait from its base, by no impl of its own
+                        // (`refine.own.1`).
+                        "inherits" => self.implements(node, &ty, true),
                         _ => None,
                     }
                 }
@@ -1514,7 +1518,7 @@ impl Lowerer<'_> {
                 Code::E1007,
                 node.text_range(),
                 "`if const` decides by reflection: `f.is_refined()`, `f.is_pub()`, \
-                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, \
+                 `f.implements(Trait)`, `f.inherits(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, \
                  `has_attr(\"k\")`, an attribute's text compared (`t.attr(\"k\") == \"…\"`), \
                  `t.is_enum()`, \
                  `t.variant_count()` or `field_count()` of `t` or a variant `v` compared \
@@ -1526,8 +1530,9 @@ impl Lowerer<'_> {
     }
 
     /// `f.implements(Trait)`, the method call `node`: whether `ty`, the field's type, implements
-    /// the trait; `None` if the call names no trait.
-    fn implements(&mut self, node: &SyntaxNode, ty: &Ty) -> Option<bool> {
+    /// the trait; `None` if the call names no trait. With `inherited`, `f.inherits(Trait)`:
+    /// whether it does as a refinement does from its base, by no impl of its own.
+    fn implements(&mut self, node: &SyntaxNode, ty: &Ty, inherited: bool) -> Option<bool> {
         let path = node
             .child(K::ARG_LIST)?
             .descendants_of(|k| k == K::PATH)
@@ -1538,10 +1543,8 @@ impl Lowerer<'_> {
         self.out.diagnostics.extend(ds);
         let (tr, _) = found?;
         let mut solver = crate::traits::Solver::new(self.items, &[]);
-        Some(matches!(
-            solver.implements(ty, &tr),
-            crate::traits::Answer::Yes(_)
-        ))
+        let has = matches!(solver.implements(ty, &tr), crate::traits::Answer::Yes(_));
+        Some(has && (!inherited || solver.inherits(ty, &tr)))
     }
 
     /// `f.name == "x"` or `f.type_name == "int"` (or `!=`, either way round): whether the names
