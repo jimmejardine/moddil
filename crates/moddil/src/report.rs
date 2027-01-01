@@ -87,11 +87,26 @@ pub(crate) enum Stopped {
         trace: Vec<TraceStep>,
         suppressed: Vec<String>,
     },
-    /// The runtime itself failed (code it cannot compile yet, a leak, no Node): what to say.
+    /// The backend did not compile the program: why, on its source.
+    NotCompiled(Diagnostic),
+    /// The runtime itself failed (code it cannot compile yet, of no place in the program's
+    /// files, a leak, no Node): what to say.
     Broken(String),
 }
 
 impl Stopped {
+    /// A program a backend did not compile, for `why`: what `says` makes of it, where it is in
+    /// no file of the program.
+    fn refused(
+        why: &moddil_mir::CompileError,
+        says: impl FnOnce(&moddil_mir::CompileError) -> String,
+    ) -> Stopped {
+        match why.diagnostic() {
+            Some(d) => Stopped::NotCompiled(d),
+            None => Stopped::Broken(says(why)),
+        }
+    }
+
     /// A stop on the MIR interpreter.
     pub(crate) fn interpreted(stop: moddil_interp::Stop, items: &ItemTree) -> Stopped {
         match stop {
@@ -172,9 +187,9 @@ impl Stopped {
                 suppressed,
             },
             // Native code compiles every checked program, so this is the compiler's own failure.
-            Native::Unsupported(what) => Stopped::Broken(format!(
-                "native code cannot compile {what} (a bug in moddil)"
-            )),
+            Native::Unsupported(why) => Stopped::refused(&why, |what| {
+                format!("native code cannot compile {what} (a bug in moddil)")
+            }),
             Native::Leak(n) => Stopped::Broken(format!(
                 "native code leaked {n} allocations (a bug in the backend)"
             )),
@@ -203,7 +218,9 @@ impl Stopped {
                 trace,
                 suppressed,
             },
-            Wasm::Unsupported(what) => Stopped::Broken(format!("not compiled to WASM yet: {what}")),
+            Wasm::Unsupported(why) => {
+                Stopped::refused(&why, |what| format!("not compiled to WASM yet: {what}"))
+            }
             Wasm::NoHost(why) | Wasm::OldHost(why) => {
                 Stopped::Broken(format!("no Node to run WASM in: {why}"))
             }
@@ -267,6 +284,11 @@ impl Stopped {
                 let _ = report
                     .finish()
                     .write((name.as_str(), Source::from(text.as_str())), w);
+            }
+            Stopped::NotCompiled(d) => {
+                let (name, text) = &files[d.file as usize];
+                let colour = std::io::stderr().is_terminal();
+                diagnostic_to(w, colour, name, text, d);
             }
             Stopped::Broken(_) => {}
         }

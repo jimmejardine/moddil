@@ -2,6 +2,7 @@
 //! capacities, or of what the GPU has itself (a slice's length, the tile's pixels, WGSL's
 //! number functions).
 
+use moddil_mir::CompileError;
 use moddil_mir::{
     BufOp, Builtin, Call, CatchOp, CharOp, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place,
     RuntimeOp, SliceOp, TileOp,
@@ -25,7 +26,7 @@ impl FnLowering<'_, '_, '_> {
         callee: &Callee,
         args: &[Operand],
         dest: &Place,
-    ) -> Result<Option<Handle<Expression>>, String> {
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         let what = self.l.mono.call(callee, &[]);
         let to = self.place_ty(dest);
         let written = dest;
@@ -132,10 +133,10 @@ impl FnLowering<'_, '_, '_> {
                     | Intrinsic::DropHandle(_) => None,
                 };
                 let Some(v) = done else {
-                    return Err(format!(
+                    return Err(CompileError::unsupported(format!(
                         "the built-in function `{}` in a kernel",
                         which.name()
-                    ));
+                    )));
                 };
                 Some(v)
             }
@@ -176,16 +177,17 @@ impl FnLowering<'_, '_, '_> {
             // A kernel calls no C, and a function without a body is not there to lower.
             Call::Foreign(f) | Call::Stub(f) => {
                 let name = &self.l.items.fns[*f as usize].name;
-                return Err(format!("the built-in function `{name}` in a kernel"));
+                return Err(CompileError::unsupported(format!(
+                    "the built-in function `{name}` in a kernel"
+                )));
             }
             // What is called is known only when the kernel runs: a GPU calls no function by a
             // value.
             Call::FnPtr(..) => {
-                return Err(
+                return Err(CompileError::unsupported(
                     "a call of a `fn` value in a kernel: which function it names is \
-                            known only when the kernel runs"
-                        .to_string(),
-                );
+                            known only when the kernel runs",
+                ));
             }
             // A method no impl of the type has, or one found by the value it is called on.
             Call::Dyn { .. }
@@ -195,7 +197,9 @@ impl FnLowering<'_, '_, '_> {
             | Call::Borrowed(_)
             | Call::Copy { .. } => {
                 let self_ty = &callee.args()[0];
-                return Err(format!("a trait call on `{self_ty}` in a kernel"));
+                return Err(CompileError::unsupported(format!(
+                    "a trait call on `{self_ty}` in a kernel"
+                )));
             }
         };
         if let (Some(p), Some(v)) = (dest, result) {
@@ -212,7 +216,7 @@ impl FnLowering<'_, '_, '_> {
         dest: Option<Handle<Expression>>,
         ty: &Ty,
         c: Converted,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let Some(p) = dest else {
             return Ok(());
         };
@@ -258,7 +262,7 @@ impl FnLowering<'_, '_, '_> {
         instance: &Instance,
         args: &[Operand],
         vals: Vec<Handle<Expression>>,
-    ) -> Result<Option<Handle<Expression>>, String> {
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         let arg_caps = self.arg_caps(args);
         let h = self.function(instance.item, &instance.targs, &arg_caps)?;
         let valued = self.l.module.functions[h].result.is_some();

@@ -5,6 +5,7 @@
 //! and what each does are `moddil-mir`'s to say ([`Shim`]).
 
 use moddil_layout::Scalar;
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
@@ -38,7 +39,7 @@ impl<M: Target> Compiler<'_, M> {
         params: &[Ty],
         ret: &Ty,
         k: usize,
-    ) -> Result<FuncId, String> {
+    ) -> Result<FuncId, CompileError> {
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr, ptr]);
         let shim = Shim::Entry(self.roots[k].clone(), k);
@@ -49,7 +50,7 @@ impl<M: Target> Compiler<'_, M> {
                 Linkage::Export,
                 &sig,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         let pass = self.pass(ret)?;
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
@@ -85,7 +86,7 @@ impl<M: Target> Compiler<'_, M> {
 
     /// `fn(out: *mut u8) -> i8`, in the platform's C convention: drops the entry's result, of
     /// type `ret`, at `out`.
-    pub(super) fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<FuncId, String> {
+    pub(super) fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<FuncId, CompileError> {
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr]);
         let shim = Shim::EntryDrop(ret.clone(), k);
@@ -96,7 +97,7 @@ impl<M: Target> Compiler<'_, M> {
                 Linkage::Export,
                 &sig,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         let glue = match self.mono.shim(&shim) {
             Does::Drop(Some(_)) => Some(self.glue(ret)?),
             _ => None,
@@ -108,7 +109,7 @@ impl<M: Target> Compiler<'_, M> {
     /// A task's code, for closure type `c` ([`moddil_rt::TaskFn`]): its body, given the
     /// captures and the argument (a scope's borrow, for a scope's body), its result written to
     /// `out` and an error to `err`.
-    pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<FuncId, String> {
+    pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<FuncId, CompileError> {
         let key = Ty::Closure(Arc::new(c.clone()));
         if let Some(f) = self.tramps.get(&key) {
             return Ok(*f);
@@ -121,7 +122,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
-            .map_err(|e| format!("{name}: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
         self.tramps.insert(key.clone(), id);
         let arg_pass = self.pass(&params[1])?;
         let pass = self.pass(&ret)?;
@@ -167,7 +168,7 @@ impl<M: Target> Compiler<'_, M> {
                 }
                 Pass::Scalar(_) => vals.push(arg),
                 Pass::Words(ts) if ts == [Scalar::I64] => vals.push(arg),
-                _ => return Err("a task's argument".to_string()),
+                _ => return Err(CompileError::unsupported("a task's argument")),
             }
             if let Some((begin, _)) = told {
                 let f = this.module.declare_func_in_func(begin, b.func);
@@ -187,7 +188,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// `fn(*mut T) -> i8` in the platform's C convention, for the runtime: `ty`'s drop glue.
-    pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<FuncId, String> {
+    pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<FuncId, CompileError> {
         if let Some(f) = self.c_drops.get(ty) {
             return Ok(*f);
         }
@@ -199,7 +200,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
-            .map_err(|e| format!("{name}: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
         self.c_drops.insert(ty.clone(), id);
         self.define_drop(id, sig, Some(glue))?;
         Ok(id)
@@ -213,7 +214,7 @@ impl<M: Target> Compiler<'_, M> {
         id: FuncId,
         sig: Signature,
         glue: Option<FuncId>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let ptr = self.module.target_config().pointer_type();
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let at = entry_block(b)[0];

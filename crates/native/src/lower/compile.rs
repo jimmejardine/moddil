@@ -8,6 +8,7 @@ use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{DataId, Linkage};
+use moddil_mir::CompileError;
 use moddil_sema::Lang;
 use moddil_sema::{Db, Item, Program, Ty};
 
@@ -31,55 +32,63 @@ use moddil_layout::{Data, Shape, Tag, TargetSpec};
 pub(crate) fn isa(
     spec: &TargetSpec,
     pic: bool,
-) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
+) -> Result<cranelift_codegen::isa::OwnedTargetIsa, CompileError> {
     let mut flags = settings::builder();
-    flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
+    flags
+        .set("opt_level", "speed")
+        .map_err(CompileError::internal)?;
     // `i128` and `u128` are passed and returned as two registers.
     flags
         .set("enable_llvm_abi_extensions", "true")
-        .map_err(|e| e.to_string())?;
+        .map_err(CompileError::internal)?;
     if pic {
-        flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+        flags
+            .set("is_pic", "true")
+            .map_err(CompileError::internal)?;
     }
     // Unwinding walks the frames by their frame pointers (`moddil_rt::unwind`).
     flags
         .set("preserve_frame_pointers", "true")
-        .map_err(|e| e.to_string())?;
+        .map_err(CompileError::internal)?;
     // A register no function saves or allocates holds the running task's block of frame words
     // (`moddil_rt::frames`): `r15` on x86-64, `x21` on AArch64.
     flags
         .set("enable_pinned_reg", "true")
-        .map_err(|e| e.to_string())?;
+        .map_err(CompileError::internal)?;
     // A frame larger than a page touches each page in order, so it cannot step over the guard
     // page below a stack (a large array local, `[u8; 65536]`).
     flags
         .set("enable_probestack", "true")
-        .map_err(|e| e.to_string())?;
+        .map_err(CompileError::internal)?;
     flags
         .set("probestack_strategy", "inline")
-        .map_err(|e| e.to_string())?;
-    let mut builder = cranelift_codegen::isa::lookup_by_name(&spec.triple())
-        .map_err(|_| format!("this moddil has no code generator for {}", spec.name()))?;
+        .map_err(CompileError::internal)?;
+    let mut builder = cranelift_codegen::isa::lookup_by_name(&spec.triple()).map_err(|_| {
+        CompileError::host(format!(
+            "this moddil has no code generator for {}",
+            spec.name()
+        ))
+    })?;
     match spec.cpu {
         Cpu::Baseline => {
             for flag in spec.features().iter().filter_map(|f| cpu_flag(f)) {
-                builder.enable(flag).map_err(|e| e.to_string())?;
+                builder.enable(flag).map_err(CompileError::internal)?;
             }
         }
         Cpu::Native => {
             if !spec.is_host() {
-                return Err(format!(
+                return Err(CompileError::host(format!(
                     "`+native` is the processor of this machine ({}), not one of {}",
                     TargetSpec::host().name(),
                     spec.name()
-                ));
+                )));
             }
             cranelift_native::infer_native_flags(&mut builder).map_err(str::to_string)?;
         }
     }
     builder
         .finish(settings::Flags::new(flags))
-        .map_err(|e| e.to_string())
+        .map_err(CompileError::internal)
 }
 
 /// Cranelift's setting for processor feature `feature` (LLVM's name, as
@@ -108,8 +117,8 @@ pub(crate) fn compile<'db>(
     program: Program,
     entries: &[Item],
     threads: Threads,
-) -> Result<Compiled<'db>, String> {
-    let memory = Arena::reserve(crate::arena::PART).map_err(|e| e.to_string())?;
+) -> Result<Compiled<'db>, CompileError> {
+    let memory = Arena::reserve(crate::arena::PART).map_err(CompileError::internal)?;
     compile_in(db, program, entries, threads, memory)
 }
 
@@ -125,7 +134,7 @@ pub(crate) fn compile_in<'db>(
     entries: &[Item],
     threads: Threads,
     memory: Arena,
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     // It runs here: for this machine's own processor.
     let spec = TargetSpec::host().native();
     let mut builder = JITBuilder::with_isa(
@@ -151,7 +160,9 @@ pub(crate) fn compile_in<'db>(
     let mut c = b.c;
     let table = c.unwind_table()?.ok_or("the JIT's code unwinds")?;
     let mut module = c.module;
-    module.finalize_definitions().map_err(|e| e.to_string())?;
+    module
+        .finalize_definitions()
+        .map_err(CompileError::internal)?;
     let unwinding = crate::jit::register_unwinding(&module, table);
     let entries = b
         .entries
@@ -188,7 +199,7 @@ pub(crate) fn compile_object(
     program: Program,
     item: Item,
     how: crate::Build,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, CompileError> {
     // Lines are kept only for an object that gets line tables: the code is not the same.
     let lines = how.release && crate::dwarf::written_for(how.target.object_format());
     let threads = how.threads;
@@ -203,7 +214,7 @@ pub(crate) fn compile_object(
         "moddil",
         cranelift_module::default_libcall_names(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(CompileError::internal)?;
     let b = build(
         db,
         program,
@@ -231,7 +242,7 @@ pub(crate) fn compile_object(
         &places,
         &files,
     )?;
-    product.emit().map_err(|e| e.to_string())
+    product.emit().map_err(CompileError::internal)
 }
 
 /// Compiles the `#[export]` functions `exports` (`ffi.export.1`) into an object: each one's code,
@@ -243,13 +254,13 @@ pub(crate) fn compile_library(
     program: Program,
     exports: &[u32],
     spec: TargetSpec,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, CompileError> {
     let builder = cranelift_object::ObjectBuilder::new(
         isa(&spec, true)?,
         "moddil",
         cranelift_module::default_libcall_names(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(CompileError::internal)?;
     let b = build(
         db,
         program,
@@ -277,7 +288,7 @@ pub(crate) fn compile_library(
     let files = files_of(db, program);
     c.site_tables(&files)?;
     c.unwind_table()?;
-    c.module.finish().emit().map_err(|e| e.to_string())
+    c.module.finish().emit().map_err(CompileError::internal)
 }
 
 /// The program's files: each one's path and text.
@@ -297,14 +308,14 @@ impl<M: Target> Compiler<'_, M> {
     /// a `moddil_show::Types` table, the result's index in it, and the table; a length of 0 for
     /// `()` and `ExitCode`, which are not printed).
     /// Whether a built program shows `main`'s result `ret`: any but `()` and an `ExitCode`.
-    fn shows(&mut self, ret: &Ty) -> Result<bool, String> {
+    fn shows(&mut self, ret: &Ty) -> Result<bool, CompileError> {
         let exit = self.prelude_ty(Lang::ExitCode)?;
         Ok(*ret != Ty::Unit && ret.adt() != exit.adt())
     }
 
     /// Whether showing `main`'s result `ret` reads a vtable's type number: a result that is
     /// shown, with a `dyn` value in it.
-    pub(crate) fn shows_dyn(&mut self, ret: &Ty) -> Result<bool, String> {
+    pub(crate) fn shows_dyn(&mut self, ret: &Ty) -> Result<bool, CompileError> {
         if !self.shows(ret)? || self.dyn_types.is_empty() {
             return Ok(false);
         }
@@ -312,7 +323,7 @@ impl<M: Target> Compiler<'_, M> {
         Ok(!show.table(ret).0.dyns.is_empty())
     }
 
-    pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), String> {
+    pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), CompileError> {
         let exit = self.prelude_ty(Lang::ExitCode)?;
         let shown = self.shows(ret)?;
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
@@ -340,7 +351,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function("moddil_exit_code", Linkage::Export, &sig)
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         let l = self.layouts.of(&exit)?;
         self.define_fn(id, sig, Returns::Value, |_, b| {
             let out = entry_block(b)[0];
@@ -352,7 +363,7 @@ impl<M: Target> Compiler<'_, M> {
                     variants,
                 } = &l.shape
                 else {
-                    return Err("the prelude's `ExitCode`".to_string());
+                    return Err(CompileError::unsupported("the prelude's `ExitCode`"));
                 };
                 let flags = ir::MemFlagsData::trusted();
                 let ty = clif(*ty);
@@ -380,7 +391,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// The tables a built program reports a trap from (see [`compile_object`]).
-    pub(crate) fn site_tables(&mut self, files: &[(String, String)]) -> Result<(), String> {
+    pub(crate) fn site_tables(&mut self, files: &[(String, String)]) -> Result<(), CompileError> {
         for table in moddil_mir::site_tables(&self.sites, files) {
             data::emit(&mut self.module, &table)?;
         }
@@ -393,7 +404,7 @@ impl<M: Target> Compiler<'_, M> {
         &mut self,
         parallel: bool,
         workers: Option<usize>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let mut words = u64::from(parallel).to_le_bytes().to_vec();
         words.extend_from_slice(&(workers.unwrap_or(0) as u64).to_le_bytes());
         self.export_bytes([("moddil_run_options", words)])
@@ -402,7 +413,7 @@ impl<M: Target> Compiler<'_, M> {
     /// `moddil_unwind_tables`: the unwinding tables of the other objects a built program
     /// is linked from, each with where its sites begin among the program's (none, for a
     /// program that is one object).
-    pub(crate) fn unwind_tables(&mut self, tables: &[(DataId, u64)]) -> Result<(), String> {
+    pub(crate) fn unwind_tables(&mut self, tables: &[(DataId, u64)]) -> Result<(), CompileError> {
         let mut bytes = (tables.len() as u64).to_le_bytes().to_vec();
         for (_, base) in tables {
             bytes.extend_from_slice(&0u64.to_le_bytes());
@@ -416,7 +427,10 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// Exports each of `data`'s bytes under its name, aligned to 8, with a 0 after.
-    fn export_bytes<const N: usize>(&mut self, data: [(&str, Vec<u8>); N]) -> Result<(), String> {
+    fn export_bytes<const N: usize>(
+        &mut self,
+        data: [(&str, Vec<u8>); N],
+    ) -> Result<(), CompileError> {
         for (name, bytes) in data {
             let mut bytes = bytes;
             bytes.push(0);

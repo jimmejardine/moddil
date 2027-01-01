@@ -127,7 +127,7 @@ def moddil(*args):
 
 # The repository's Moddil sources kept in `moddil fmt`'s layout. The grammar's corpus
 # (`reference/grammar/tests/`) is left as written: its cases are the grammar's, layout and all.
-MODDIL_SOURCES = [
+LAID_OUT = [
     "reference/2027/prelude",
     "reference/2027/core",
     "mods",
@@ -147,7 +147,7 @@ def moddil_layout(paths):
 
 
 def step_fmt():
-    return run("cargo", "fmt", "--all", "--check") and moddil_layout(MODDIL_SOURCES)
+    return run("cargo", "fmt", "--all", "--check") and moddil_layout(LAID_OUT)
 
 
 def step_clippy():
@@ -383,7 +383,7 @@ def affected(paths, targets):
             every = len(found) == len(areas())
             notes.add("{} reaches {} ({})".format(
                 path, "every area" if every else ", ".join(sorted(found)), why))
-        if path.endswith(".moddil") and any(path.startswith(src + "/") for src in MODDIL_SOURCES):
+        if path.endswith(".moddil") and any(path.startswith(src + "/") for src in LAID_OUT):
             if (ROOT / path).is_file():
                 moddil_files.add(path)
         if path in WORKSPACE_FILES or parts[0] == ".config":

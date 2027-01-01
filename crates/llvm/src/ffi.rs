@@ -274,10 +274,7 @@ unsafe impl Sync for Api {}
 /// Where the library may be: each directory an LLVM is installed to, the one
 /// `MODDIL_LLVM_DIR` names first.
 fn candidates() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("MODDIL_LLVM_DIR")
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
+    let mut dirs: Vec<PathBuf> = moddil_env::LLVM_DIR.path().into_iter().collect();
     dirs.extend(
         [
             "C:/Program Files/LLVM",
@@ -310,7 +307,7 @@ fn candidates() -> Vec<PathBuf> {
 
 fn load() -> Result<Api, String> {
     // `none` for a directory: no LLVM is used, though one is installed.
-    if std::env::var_os("MODDIL_LLVM_DIR").is_some_and(|d| d == "none") {
+    if moddil_env::LLVM_DIR.is("none") {
         return Err("`MODDIL_LLVM_DIR` is `none`".to_string());
     }
     let mut why = Vec::new();

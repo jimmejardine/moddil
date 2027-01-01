@@ -5,6 +5,7 @@
 //! ([`Shim`]). And what only a built program has: its exit code and the tables a trap is
 //! reported from.
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use moddil_layout::{Data, Pass, Shape, Tag};
@@ -59,7 +60,7 @@ impl Compiler<'_> {
         vals: Vec<Value>,
         out: Value,
         err: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let entered = self.enter();
         let status = self.caught(shim, &entered, f, vals, out, err)?;
         self.leave(&entered);
@@ -78,7 +79,7 @@ impl Compiler<'_> {
         vals: Vec<Value>,
         out: Value,
         err: Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, CompileError> {
         let pass = self.pass(&f.ret)?;
         let ir = &self.ir;
         let mut all = vec![entered.task];
@@ -144,7 +145,7 @@ impl Compiler<'_> {
     /// A task's code, for closure type `c` ([`moddil_rt::TaskFn`]): its body, given the
     /// captures and the argument (a scope's borrow, for a scope's body), its result written
     /// to `out` and an error to `err`.
-    pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<Value, String> {
+    pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<Value, CompileError> {
         let key = Ty::Closure(Arc::new(c.clone()));
         if let Some(f) = self.tramps.get(&key) {
             return Ok(*f);
@@ -203,7 +204,7 @@ impl Compiler<'_> {
             Some((Pass::Words(ts), _)) if ts.len() == 1 => {
                 vals.push(narrowed(scalar_type(ir, ts[0])));
             }
-            _ => return Err("a task's argument".to_string()),
+            _ => return Err(CompileError::unsupported("a task's argument")),
         }
         let entered = self.enter();
         if let Some(g) = &rebias {
@@ -266,7 +267,7 @@ impl Compiler<'_> {
 
     /// `fn(out: *mut u8, err: *mut u8) -> i8`, in the platform's C convention: calls
     /// `target`, storing its result's bytes at `out`, or its error at `err`.
-    fn trampoline(&mut self, target: &Func, k: usize) -> Result<String, String> {
+    fn trampoline(&mut self, target: &Func, k: usize) -> Result<String, CompileError> {
         let shim = Shim::Entry(self.roots[k].clone(), k);
         let name = shim.symbol(self.items, &self.instances);
         let f = self.c_fn(&name, self.status_fn(2), true);
@@ -300,7 +301,7 @@ impl Compiler<'_> {
 
     /// `fn(out: *mut u8) -> i8`, in the platform's C convention: drops the entry's result,
     /// of type `ret`, at `out`.
-    fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<String, String> {
+    fn drop_result(&mut self, ret: &Ty, k: usize) -> Result<String, CompileError> {
         let shim = Shim::EntryDrop(ret.clone(), k);
         let name = shim.symbol(self.items, &self.instances);
         let glue = match self.mono.shim(&shim) {
@@ -313,7 +314,7 @@ impl Compiler<'_> {
     }
 
     /// `fn(*mut T) -> i8` in the platform's C convention, for the runtime: `ty`'s drop glue.
-    pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<Value, String> {
+    pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<Value, CompileError> {
         if let Some(f) = self.c_drops.get(ty) {
             return Ok(*f);
         }
@@ -331,7 +332,7 @@ impl Compiler<'_> {
 
     /// Defines function `f`, a `fn(*mut T) -> i8`, as a call of drop glue `glue` on the
     /// value its parameter points to: its status, or 0 for a value with nothing to drop.
-    fn define_drop(&mut self, f: Value, glue: Option<&Func>) -> Result<(), String> {
+    fn define_drop(&mut self, f: Value, glue: Option<&Func>) -> Result<(), CompileError> {
         self.ir.at(self.ir.block(f));
         let at = self.ir.param(f, 0);
         match glue {
@@ -346,7 +347,7 @@ impl Compiler<'_> {
 
     /// Compiles what `entries` (tests, or functions without parameters) reach: each one's
     /// trampoline and what drops its result.
-    pub(crate) fn build(&mut self, entries: &[Item]) -> Result<Vec<Entry>, String> {
+    pub(crate) fn build(&mut self, entries: &[Item]) -> Result<Vec<Entry>, CompileError> {
         self.begin();
         let mut pending = Vec::new();
         for (k, &item) in entries.iter().enumerate() {
@@ -358,11 +359,13 @@ impl Compiler<'_> {
                     let roots = (target.params.iter())
                         .all(|p| matches!(p, Ty::Adt(a, ..) if self.items.adts[*a as usize].root));
                     if !roots {
-                        return Err("an entry point with parameters".to_string());
+                        return Err(CompileError::unsupported("an entry point with parameters"));
                     }
                     target
                 }
-                Item::Closure(..) => return Err("a closure as an entry point".to_string()),
+                Item::Closure(..) => {
+                    return Err(CompileError::unsupported("a closure as an entry point"));
+                }
             };
             let drop_result = self.drop_result(&target.ret, k)?;
             let errors = self.errors_of(item)?;
@@ -392,7 +395,7 @@ impl Compiler<'_> {
     /// `moddil_result_types` (the length of a `moddil_show::Types` table, the result's
     /// index in it, and the table; a length of 0 for `()` and `ExitCode`, which are not
     /// printed).
-    pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), String> {
+    pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), CompileError> {
         let exit = self.prelude_ty(Lang::ExitCode)?;
         let shown = *ret != Ty::Unit && ret.adt() != exit.adt();
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
@@ -428,7 +431,7 @@ impl Compiler<'_> {
                 variants,
             } = &l.shape
             else {
-                return Err("the prelude's `ExitCode`".to_string());
+                return Err(CompileError::unsupported("the prelude's `ExitCode`"));
             };
             let t = ir.load(scalar_type(ir, *ty), ir.offset(out, u64::from(*offset)), 1);
             let d = ir.resize(t, ir.i32, false);
@@ -451,7 +454,9 @@ impl Compiler<'_> {
     pub(crate) fn site_tables(&mut self, files: &[(String, String)]) {
         for table in moddil_mir::site_tables(&self.sites, files) {
             let table = table
-                .map(|_: std::convert::Infallible| -> Result<Value, String> { unreachable!() })
+                .map(
+                    |_: std::convert::Infallible| -> Result<Value, CompileError> { unreachable!() },
+                )
                 .expect("a table without addresses");
             self.emit(&table);
         }

@@ -4,6 +4,7 @@
 //! it takes no lock; a spawned task starts with its spawner's innermost one (`alloc.task.1`).
 
 use crate::run::{ALLOCS, LOGGERS, METERS, SPANS, TRACE_ID, TRACERS, ctx};
+use moddil_sched::Held as _;
 
 /// `__alloc_push`: `with Alloc = a` installs `a`, whose `&dyn Alloc` is `data` and `vtable`.
 #[allow(unsafe_code)]
@@ -321,9 +322,7 @@ type Range = (u64, [u64; 2]);
 
 impl Ranges {
     fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<u64, Range>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.lock().held()
     }
 
     /// The `len` bytes at `start` are `owner`'s.

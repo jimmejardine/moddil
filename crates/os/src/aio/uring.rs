@@ -11,10 +11,11 @@
 //! walk's next directory) looks at the mark after it has, and cancels that step if it is set:
 //! so, whichever comes first, no step stays under way that nothing has asked to end.
 
+use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use io_uring::{IoUring, Probe, opcode, squeue, types};
 
@@ -99,10 +100,7 @@ fn serve_once(r: &'static Ring) {
 pub(super) fn start(s: &Arc<Shared>) -> u64 {
     let r = ring().expect("io_uring, as `able` said");
     let id = r.next.fetch_add(1, Ordering::Relaxed);
-    r.ops
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id, Job::File(s.clone()));
+    r.ops.lock().held().insert(id, Job::File(s.clone()));
     r.push(&entry(s, id));
     id
 }
@@ -111,10 +109,7 @@ pub(super) fn start(s: &Arc<Shared>) -> u64 {
 pub(super) fn start_walk(w: &Arc<WalkShared>) -> u64 {
     let r = ring().expect("io_uring, as `able_walk` said");
     let id = r.next.fetch_add(1, Ordering::Relaxed);
-    r.ops
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id, Job::Walk(w.clone()));
+    r.ops.lock().held().insert(id, Job::Walk(w.clone()));
     r.push(&w.entry(id));
     id
 }
@@ -161,7 +156,7 @@ impl Ring {
     /// Pushes `e` and submits it.
     fn push(&self, e: &squeue::Entry) {
         {
-            let _held = self.push.lock().unwrap_or_else(PoisonError::into_inner);
+            let _held = self.push.lock().held();
             loop {
                 // SAFETY: only the holder of `push` uses the submission queue, and each entry's
                 // buffer is its operation's, kept in `ops` until its completion has come.
@@ -202,12 +197,7 @@ impl Ring {
         if id == CANCEL {
             return;
         }
-        let job = self
-            .ops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&id)
-            .cloned();
+        let job = self.ops.lock().held().get(&id).cloned();
         let s = match job {
             None => return,
             Some(Job::File(s)) => s,
@@ -221,10 +211,7 @@ impl Ring {
                         self.push(&opcode::AsyncCancel::new(id).build().user_data(CANCEL));
                     }
                 } else {
-                    self.ops
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&id);
+                    self.ops.lock().held().remove(&id);
                 }
                 return;
             }
@@ -265,10 +252,7 @@ impl Ring {
                 Kind::Sync { .. } => 0,
             }
         };
-        self.ops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id);
+        self.ops.lock().held().remove(&id);
         s.finish(result);
     }
 

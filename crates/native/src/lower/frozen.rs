@@ -4,6 +4,7 @@
 
 use cranelift_codegen::ir;
 use cranelift_module::DataId;
+use moddil_mir::CompileError;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -115,7 +116,7 @@ impl<M: Target> Compiler<'_, M> {
         f: u32,
         targs: &[Ty],
         ty: &Ty,
-    ) -> Result<Option<DataId>, String> {
+    ) -> Result<Option<DataId>, CompileError> {
         let name = self.items.fns[f as usize].name.clone();
         if !targs.is_empty() {
             // A generic or trait's const, for this instance (`comptime.static.1`): one whose
@@ -150,7 +151,7 @@ impl<M: Target> Compiler<'_, M> {
         item: Item,
         targs: &[Ty],
         ty: &Ty,
-    ) -> Result<DataId, String> {
+    ) -> Result<DataId, CompileError> {
         let key = (item, targs.to_vec());
         if let Some(d) = self.blocks.get(&key) {
             return Ok(*d);
@@ -162,20 +163,32 @@ impl<M: Target> Compiler<'_, M> {
 
     /// `item`'s value (named `name` in errors) for the instance of type arguments `targs`,
     /// evaluated when compiling and written as data.
-    fn freeze(&mut self, item: Item, name: &str, targs: &[Ty], ty: &Ty) -> Result<DataId, String> {
+    fn freeze(
+        &mut self,
+        item: Item,
+        name: &str,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<DataId, CompileError> {
         let value = match self.values.of(self.db, self.program, item, targs) {
             Ok(Ok(v)) => v,
-            Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
-            Err(()) => return Err(format!("evaluating `{name}` when compiling fails")),
+            Ok(Err(what)) => {
+                return Err(CompileError::unsupported(format!("`{name}` holds {what}")));
+            }
+            Err(()) => {
+                return Err(CompileError::unsupported(format!(
+                    "evaluating `{name}` when compiling fails"
+                )));
+            }
         };
         let data = value.data(&mut self.layouts, ty)?;
         // Writable: an `Rc` in it counts its owners there.
         let ids = (data.iter())
             .map(|d| data::declare(&mut self.module, None, d.is_writable()))
-            .collect::<Result<Vec<DataId>, String>>()?;
+            .collect::<Result<Vec<DataId>, CompileError>>()?;
         for (datum, &id) in data.into_iter().zip(&ids) {
             let datum = datum.map(|of| {
-                Ok::<Addr, String>(match of {
+                Ok::<Addr, CompileError>(match of {
                     FrozenRef::Datum(i) => Addr::Data(ids[i]),
                     FrozenRef::Text(s) => Addr::Data(self.text_data(&s)?),
                     // A function pointer: the address of the function's C-ABI wrapper, or of

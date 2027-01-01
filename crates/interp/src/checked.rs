@@ -54,7 +54,7 @@ const PROGRAMS: u32 = 4;
 
 /// Where the databases are, or `None` with the cache off.
 fn dir() -> Option<PathBuf> {
-    if std::env::var_os("MODDIL_CACHE_CHECKED").is_some_and(|v| v == "off") {
+    if moddil_env::CACHE_CHECKED.is("off") {
         return None;
     }
     Some(moddil_project::cache_dir().join("checked"))

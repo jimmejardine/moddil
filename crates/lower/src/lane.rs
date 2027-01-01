@@ -4,6 +4,7 @@
 //! tree order. The value is in memory, its lanes at `i · size(T)`, a mask's a byte each.
 
 use moddil_layout::Scalar;
+use moddil_mir::CompileError;
 use moddil_mir::{BinOp, FloatOp, LanePair, Lanewise, Operand, SimdOp, TrapClass, tree};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -13,7 +14,7 @@ use crate::{
 };
 
 /// A `Simd`'s lane type and lane count, from the call's type arguments.
-pub fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
+pub fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), CompileError> {
     let n = targs
         .iter()
         .find_map(|t| match t {
@@ -61,11 +62,11 @@ impl Row {
 pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
     /// The address of a `Simd` or `Mask` operand: its value's, or what a borrow of one points
     /// to.
-    fn simd_addr(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn simd_addr(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         match self.operand(o)? {
             Val::Mem(a) => Ok(a),
             Val::Scalar(p) => Ok(self.as_ptr(p)),
-            Val::Unit => Err("a `Simd` with no lanes".to_string()),
+            Val::Unit => Err(CompileError::unsupported("a `Simd` with no lanes")),
         }
     }
 
@@ -77,7 +78,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         x: Self::V,
         y: Self::V,
         range: TextRange,
-    ) -> Result<Self::V, String> {
+    ) -> Result<Self::V, CompileError> {
         let op = match pair {
             LanePair::Min => return self.lane_least(t, FloatOp::Min, x, y),
             LanePair::Max => return self.lane_least(t, FloatOp::Max, x, y),
@@ -121,7 +122,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         op: FloatOp,
         x: Self::V,
         y: Self::V,
-    ) -> Result<Self::V, String> {
+    ) -> Result<Self::V, CompileError> {
         if let Ty::Num(n) = t
             && is_float(t)
         {
@@ -143,7 +144,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         t: &Ty,
         x: Self::V,
         range: TextRange,
-    ) -> Result<Self::V, String> {
+    ) -> Result<Self::V, CompileError> {
         if is_float(t) {
             let f = match f {
                 None => FloatFn::Neg,
@@ -180,7 +181,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         n: usize,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let bytes = Row { of: Scalar::I8, n };
         let a = self.simd_addr(&args[0])?;
         let xs = bytes.load(self, a);
@@ -231,7 +232,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let (t, n) = lane_type(targs)?;
         if self.on_vectors(op, &t, n, args, d, range)? {
             return Ok(());
@@ -239,7 +240,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         let of = self.scalar(&t)?;
         let row = Row { of, n };
         // The lanes of the operation's argument `k`.
-        let lanes = |lw: &mut Self, k: usize| -> Result<Vec<Self::V>, String> {
+        let lanes = |lw: &mut Self, k: usize| -> Result<Vec<Self::V>, CompileError> {
             let a = lw.simd_addr(&args[k])?;
             Ok(row.load(lw, a))
         };
@@ -298,10 +299,10 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<Option<Vec<Self::V>>, String> {
+    ) -> Result<Option<Vec<Self::V>>, CompileError> {
         let Row { of, n } = row;
         // The lanes of the operation's argument `k`.
-        let lanes = |lw: &mut Self, k: usize| -> Result<Vec<Self::V>, String> {
+        let lanes = |lw: &mut Self, k: usize| -> Result<Vec<Self::V>, CompileError> {
             let a = lw.simd_addr(&args[k])?;
             Ok(row.load(lw, a))
         };

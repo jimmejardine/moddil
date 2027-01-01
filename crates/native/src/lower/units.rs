@@ -38,6 +38,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -292,7 +293,7 @@ pub(super) struct Unit {
 }
 
 impl Unit {
-    fn new(isa: OwnedTargetIsa, made: &str) -> Result<Unit, String> {
+    fn new(isa: OwnedTargetIsa, made: &str) -> Result<Unit, CompileError> {
         let mut key = Sha256::new();
         key.update(made.as_bytes());
         // The processor the code is for, with each of its features.
@@ -301,7 +302,7 @@ impl Unit {
             key.update(format!(" {flag}").as_bytes());
         }
         let builder = ObjectBuilder::new(isa, "moddil", cranelift_module::default_libcall_names())
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         Ok(Unit {
             object: ObjectModule::new(builder),
             key,
@@ -447,13 +448,13 @@ impl Target for Unit {
 impl Compiler<'_, Unit> {
     /// Compiles the functions the module was given, writes the unwinding table and gives
     /// the object's bytes.
-    fn object(mut self) -> Result<Vec<u8>, String> {
+    fn object(mut self) -> Result<Vec<u8>, CompileError> {
         let mut ctx = self.module.make_context();
         for (id, func) in std::mem::take(&mut self.module.deferred) {
             ctx.func = func;
             (self.module.object)
                 .define_function(id, &mut ctx)
-                .map_err(|e| format!("Cranelift: {e:?}"))?;
+                .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
             if let Some(u) = &mut self.unwinding {
                 let counted = &self.counted;
                 u.record(id, &ctx, |loc| counted.get(&loc).copied());
@@ -462,7 +463,7 @@ impl Compiler<'_, Unit> {
         }
         self.unwind_table()?.ok_or("the code unwinds")?;
         let object = self.module.object.finish();
-        object.emit().map_err(|e| e.to_string())
+        object.emit().map_err(CompileError::internal)
     }
 }
 
@@ -492,7 +493,7 @@ fn load<'db>(
     whole: Whole,
     objects: &[Vec<u8>],
     kept: &[bool],
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     let mut bases = Vec::with_capacity(whole.parts.len());
     let (mut sites, mut tys) = (0usize, 0usize);
     for (_, _, _, s, t) in &whole.parts {
@@ -502,7 +503,9 @@ fn load<'db>(
     }
     // A site's number has a bit of its own above these (`moddil_rt::UNCONTAINED`).
     if sites >= moddil_rt::UNCONTAINED as usize {
-        return Err("a program with more sites than a number holds".to_string());
+        return Err(CompileError::limit(
+            "a program with more sites than a number holds",
+        ));
     }
     let given = |k: usize, name: &str| match name {
         SITE_BASE => Some(bases[k].0),
@@ -529,7 +532,7 @@ fn load<'db>(
                 errors,
             })
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<_, CompileError>>()?;
     let parts = (whole.parts.into_iter().zip(kept))
         .map(|((_, name, functions, ..), kept)| CodePart {
             name,
@@ -593,7 +596,7 @@ fn lower<'db>(
     spec: TargetSpec,
     isa: &OwnedTargetIsa,
     linked: bool,
-) -> Result<Option<Lowered<'db>>, String> {
+) -> Result<Option<Lowered<'db>>, CompileError> {
     let mono = Rc::new(moddil_mir::Mono::new(db, program, spec.target));
     let values: Rc<Values> = Rc::default();
     let roots: Vec<Instance> = (entries.iter())
@@ -627,7 +630,7 @@ fn lower<'db>(
     order.insert(0, OWN);
     let made = format!(
         "a part {threads:?} {} linked {linked}",
-        std::env::var_os("MODDIL_VERIFY_ELIDED").is_some()
+        moddil_env::VERIFY_ELIDED.is_set()
     );
     let mut lowered = Vec::with_capacity(order.len());
     let mut entered = Vec::new();
@@ -639,7 +642,7 @@ fn lower<'db>(
         let mut import = |name: &str| {
             module
                 .declare_data(name, Linkage::Import, false, false)
-                .map_err(|e| e.to_string())
+                .map_err(CompileError::internal)
         };
         let part = Part {
             names: names.clone(),
@@ -755,7 +758,9 @@ fn lower<'db>(
     }
     // A site's number has a bit of its own above these (`moddil_rt::UNCONTAINED`).
     if whole.sites.len() >= moddil_rt::UNCONTAINED as usize {
-        return Err("a program with more sites than a number holds".to_string());
+        return Err(CompileError::limit(
+            "a program with more sites than a number holds",
+        ));
     }
     Ok(Some(Lowered {
         whole,
@@ -779,7 +784,7 @@ pub(super) fn compile<'db>(
     spec: TargetSpec,
     isa: &OwnedTargetIsa,
     how: &str,
-) -> Result<Option<Compiled<'db>>, String> {
+) -> Result<Option<Compiled<'db>>, CompileError> {
     let how = format!("parts {how}");
     // The program as it was run before: its parts, each by its key.
     let keys = |whole: &[u8]| {
@@ -797,7 +802,7 @@ pub(super) fn compile<'db>(
     let Some(l) = lower(db, program, entries, threads, spec, isa, false)? else {
         return Ok(None);
     };
-    let written = postcard::to_stdvec(&l.whole).map_err(|e| e.to_string())?;
+    let written = postcard::to_stdvec(&l.whole).map_err(CompileError::internal)?;
     let compiled = load(db, program, l.whole, &l.objects, &l.kept)?;
     moddil_interp::checked::keep_made(db, program, &how, &[written]);
     Ok(Some(compiled))
@@ -830,7 +835,7 @@ pub(crate) fn build(
     main: Item,
     how: crate::Build,
     made_as: &str,
-) -> Result<Option<crate::BuiltParts>, String> {
+) -> Result<Option<crate::BuiltParts>, CompileError> {
     let made_as = format!("parts {made_as}");
     let keys = |whole: &[u8]| {
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
@@ -853,7 +858,7 @@ pub(crate) fn build(
         return Ok(None);
     };
     let builder = ObjectBuilder::new(isa, "moddil", cranelift_module::default_libcall_names())
-        .map_err(|e| e.to_string())?;
+        .map_err(CompileError::internal)?;
     let mut c = Compiler::new(
         db,
         program,
@@ -887,13 +892,13 @@ pub(crate) fn build(
                 true,
                 false,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         tables.push((table, from));
         from += *sites as u64;
     }
     c.unwind_tables(&tables)?;
     c.unwind_table()?;
-    let tables = c.module.finish().emit().map_err(|e| e.to_string())?;
+    let tables = c.module.finish().emit().map_err(CompileError::internal)?;
     let parts: Vec<CodePart> = (l.whole.parts.iter().zip(&l.kept))
         .map(|((_, name, functions, ..), kept)| CodePart {
             name: name.clone(),
@@ -907,7 +912,7 @@ pub(crate) fn build(
             .collect(),
         tables,
     };
-    let written = postcard::to_stdvec(&linked).map_err(|e| e.to_string())?;
+    let written = postcard::to_stdvec(&linked).map_err(CompileError::internal)?;
     moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
     let mut objects = l.objects;
     objects.push(linked.tables);

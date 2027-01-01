@@ -22,9 +22,10 @@ use std::io::{ErrorKind, SeekFrom};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(windows)]
-use std::sync::PoisonError;
 use std::time::SystemTime;
+
+#[cfg(windows)]
+use moddil_sched::Held as _;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -329,7 +330,7 @@ impl Handle {
     pub fn read(&self, out: &mut [u8]) -> i64 {
         #[cfg(windows)]
         {
-            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pos = self.0.pos.lock().held();
             let n = count(crate::win::read_at(&self.0.file, *pos, out));
             if n > 0 {
                 *pos += n as u64;
@@ -354,7 +355,7 @@ impl Handle {
     pub fn write(&self, bytes: &[u8]) -> i64 {
         #[cfg(windows)]
         {
-            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pos = self.0.pos.lock().held();
             let at = if self.0.appends {
                 crate::win::END
             } else {
@@ -389,7 +390,7 @@ impl Handle {
         };
         #[cfg(windows)]
         {
-            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pos = self.0.pos.lock().held();
             let base = match to {
                 SeekFrom::Start(n) => {
                     return i64::try_from(n).map_or(OTHER, |n| {

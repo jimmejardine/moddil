@@ -2,6 +2,7 @@
 //! types of the functions it exports, and where its memory ends (`__heap_base`), above which the
 //! program's begins.
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -20,22 +21,26 @@ pub(crate) struct Runtime {
 }
 
 /// The runtime module, read once.
-pub(crate) fn runtime() -> Result<&'static Runtime, String> {
-    static R: OnceLock<Result<Runtime, String>> = OnceLock::new();
+pub(crate) fn runtime() -> Result<&'static Runtime, CompileError> {
+    static R: OnceLock<Result<Runtime, CompileError>> = OnceLock::new();
     R.get_or_init(|| read(BYTES)).as_ref().map_err(Clone::clone)
 }
 
-fn val(t: wasmparser::ValType) -> Result<ValType, String> {
+fn val(t: wasmparser::ValType) -> Result<ValType, CompileError> {
     Ok(match t {
         wasmparser::ValType::I32 => ValType::I32,
         wasmparser::ValType::I64 => ValType::I64,
         wasmparser::ValType::F32 => ValType::F32,
         wasmparser::ValType::F64 => ValType::F64,
-        t => return Err(format!("a runtime function taking a `{t}`")),
+        t => {
+            return Err(CompileError::unsupported(format!(
+                "a runtime function taking a `{t}`"
+            )));
+        }
     })
 }
 
-fn read(bytes: &[u8]) -> Result<Runtime, String> {
+fn read(bytes: &[u8]) -> Result<Runtime, CompileError> {
     let e = |e: wasmparser::BinaryReaderError| format!("the runtime module: {e}");
     let mut types = Vec::new();
     // Each function's type, imported ones first.
@@ -106,7 +111,7 @@ fn read(bytes: &[u8]) -> Result<Runtime, String> {
                     .and_then(|t| types.get(*t as usize))
                     .cloned()
                     .flatten()
-                    .ok_or_else(|| format!("the runtime's `{name}`"))?;
+                    .ok_or_else(|| CompileError::internal(format!("the runtime's `{name}`")))?;
                 out.insert(name, t);
             }
             ExternalKind::Global if name == "__heap_base" => {

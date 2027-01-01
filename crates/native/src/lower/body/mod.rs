@@ -6,6 +6,7 @@ mod ffi;
 mod simd;
 mod trap;
 
+use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 
 use cranelift_codegen::ir::{self, InstBuilder, types};
@@ -89,7 +90,7 @@ impl<M: Target> Compiler<'_, M> {
         id: FuncId,
         params: &[Ty],
         ret: &Ty,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
         let mut ctx = self.module.make_context();
         let status = self.returns_status(id);
@@ -189,7 +190,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         clif(self.c.layouts.word())
     }
 
-    fn function(&mut self) -> Result<(), String> {
+    fn function(&mut self) -> Result<(), CompileError> {
         let mut params = entry_block(&mut self.b);
         // The code it begins with is the function's own. (And its location is the first set:
         // the code generator keeps each as its distance from the first, and reads the one
@@ -337,7 +338,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.loc = self.c.srcloc(self.cx.file, span.start);
                     self.b.set_srcloc(self.loc);
                 }
-                self.statement(s)?;
+                let span = bb.spans.get(k).copied().unwrap_or_default();
+                (self.statement(s)).map_err(|e| e.or_at(self.cx.body.src, span))?;
             }
             self.cx.point = (i, bb.statements.len());
             // A terminator of no place of its own (a return the body's end makes) has the
@@ -346,7 +348,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.loc = self.c.srcloc(self.cx.file, bb.terminator_span.start);
                 self.b.set_srcloc(self.loc);
             }
-            self.terminator(&bb.terminator, bb.terminator_span)?;
+            (self.terminator(&bb.terminator, bb.terminator_span))
+                .map_err(|e| e.or_at(self.cx.body.src, bb.terminator_span))?;
             // A write through a slot that `written` did not read back is on an edge that
             // left the value unwritten.
             self.through_slot.clear();

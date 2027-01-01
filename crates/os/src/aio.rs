@@ -46,9 +46,10 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::files::Handle;
 
@@ -133,11 +134,7 @@ impl Shared {
     /// The operation has completed with `r`: its caller is woken.
     pub(crate) fn finish(&self, r: i64) {
         self.result.store(r, Ordering::Release);
-        let wake = self
-            .wake
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let wake = self.wake.lock().held().take();
         if let Some(w) = wake {
             w();
         }
@@ -341,7 +338,7 @@ pub fn backend() -> &'static str {
 /// Whether the environment asks for the threads' way (`MODDIL_FILE_IO=threads`).
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn threads_asked() -> bool {
-    std::env::var("MODDIL_FILE_IO").is_ok_and(|v| v == "threads")
+    moddil_env::FILE_IO.is("threads")
 }
 
 /// Whether [`submit`] can do an operation on `file` (`sync`: a sync): if not, the caller does it

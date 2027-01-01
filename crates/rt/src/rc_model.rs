@@ -9,6 +9,7 @@
 //! (`rc.task.2`), only when it is moved an owner (`__rc_claim`). The owner's count is a plain
 //! field in Moddil; here a relaxed atomic, which `loom` reads in every order the machine may.
 
+use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
 
@@ -45,7 +46,7 @@ impl World {
     fn new(owners: i64, weak: i64, tasks: i64) -> Arc<World> {
         let q = Queues::default();
         for t in 0..tasks {
-            q.0.lock().unwrap().insert(t, 0);
+            q.0.lock().held().insert(t, 0);
         }
         Arc::new(World {
             b: RcBox {
@@ -157,7 +158,7 @@ impl World {
     /// else merged now.
     fn drop_in(&self, owner: i64, me: i64) {
         if owner >= 0 && owner != me {
-            let mut q = self.q.0.lock().unwrap();
+            let mut q = self.q.0.lock().held();
             if let Some(n) = q.get_mut(&owner) {
                 *n += 1;
                 return;
@@ -193,7 +194,7 @@ impl World {
 
     /// Task `t` resumes: what was queued to it is merged.
     fn drain(&self, t: i64) {
-        let n = std::mem::take(self.q.0.lock().unwrap().get_mut(&t).unwrap());
+        let n = std::mem::take(self.q.0.lock().held().get_mut(&t).unwrap());
         for _ in 0..n {
             self.merge();
         }
@@ -201,7 +202,7 @@ impl World {
 
     /// Task `t` ends: its queue goes, and what was queued to it is merged.
     fn end(&self, t: i64) {
-        let n = self.q.0.lock().unwrap().remove(&t).unwrap();
+        let n = self.q.0.lock().held().remove(&t).unwrap();
         for _ in 0..n {
             self.merge();
         }

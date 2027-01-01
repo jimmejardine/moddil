@@ -73,8 +73,8 @@ fn shown(out: *const u8) -> Option<String> {
     Some(types.render(&Native, root, out as u64))
 }
 
-/// What a built program exits with after a trap (`EX_SOFTWARE`).
-const TRAPPED: i32 = 70;
+/// What a built program exits with after a trap.
+const TRAPPED: i32 = moddil_rt::TRAPPED as i32;
 
 /// The object's site tables.
 fn tables() -> moddil_rt::sites::Tables {

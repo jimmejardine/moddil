@@ -7,6 +7,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 /// An object's code and data in memory, ready to run.
 pub(crate) struct Image {
     /// The table of its functions' frames, registered with the runtime.
@@ -28,7 +29,7 @@ impl Image {
     /// # Errors
     ///
     /// An object that is not read, a symbol found nowhere, or a relocation not applied.
-    pub(crate) fn load(object: &[u8]) -> Result<Image, String> {
+    pub(crate) fn load(object: &[u8]) -> Result<Image, CompileError> {
         let image = moddil_native::Image::load(object)?;
         let table = frames_table(object, &image)?;
         // SAFETY: the table is in the runtime's layout, of the code just loaded, whose
@@ -39,21 +40,21 @@ impl Image {
     }
 
     /// The address of global symbol `name`.
-    pub(crate) fn symbol(&self, name: &str) -> Result<usize, String> {
+    pub(crate) fn symbol(&self, name: &str) -> Result<usize, CompileError> {
         self.image.symbol(name)
     }
 }
 
 /// The table of `object`'s frames (`moddil_rt::landing`'s layout), its functions where
 /// `image` has them.
-fn frames_table(object: &[u8], image: &moddil_native::Image) -> Result<Box<[u8]>, String> {
-    let frames = crate::eh::frames(object)?;
+fn frames_table(object: &[u8], image: &moddil_native::Image) -> Result<Box<[u8]>, CompileError> {
+    let frames = crate::eh::frames(object).map_err(CompileError::internal)?;
     let mut data = Vec::new();
     data.extend((frames.len() as u64).to_le_bytes());
     for f in &frames {
-        let at = image
-            .symbol(&f.name)
-            .map_err(|_| format!("`{}` has a frame and no address", f.name))?;
+        let at = image.symbol(&f.name).map_err(|_| {
+            CompileError::internal(format!("`{}` has a frame and no address", f.name))
+        })?;
         data.extend((at as u64).to_le_bytes());
         data.extend(f.size.to_le_bytes());
         data.extend(f.cfa.to_le_bytes());

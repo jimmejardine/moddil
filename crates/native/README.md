@@ -25,7 +25,8 @@ loaded image, the host's functions, and the choices of lowering that are no back
 ## What must stay true
 
 - Code it cannot compile yet is `Native::Unsupported`, said aloud, never wrong code:
-  `conformance/2027/skips.toml` lists each such test.
+  `conformance/2027/skips.toml` lists each such test. What it met is a `CompileError`
+  (`moddil-mir`), whose kind says whose matter it is: a new error picks the one it is.
 - A compiled run gives what the interpreter gives: the conformance suite's `native` runners.
 - A runtime function is called by its `RtFn`, whose signature is `moddil-rt`'s (`src/lower/rt.rs`).
 

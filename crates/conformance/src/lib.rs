@@ -433,7 +433,7 @@ impl Implementation for Llvm {
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         if let Err(why) = moddil_llvm::available() {
-            return Attempt::NoHost(why);
+            return Attempt::NoHost(why.to_string());
         }
         run_compiled(loaded, checked, moddil_native::Options::default(), true)
     }
@@ -496,7 +496,7 @@ fn run_compiled(
     };
     let tests = match compiled {
         Ok(tests) => tests,
-        Err(moddil_native::Native::Unsupported(why)) => return Attempt::Refused(why),
+        Err(moddil_native::Native::Unsupported(why)) => return Attempt::Refused(why.to_string()),
         // Compiling gives no other error.
         Err(other) => return Attempt::Refused(format!("{other:?}")),
     };
@@ -583,7 +583,7 @@ impl Implementation for Wasm {
         let mut outcome = Outcome::default();
         let runs = match self.hosts.run_tests(&db, program, &tests, 0) {
             Ok(r) => r,
-            Err(moddil_wasm::Wasm::Unsupported(why)) => return Attempt::Refused(why),
+            Err(moddil_wasm::Wasm::Unsupported(why)) => return Attempt::Refused(why.to_string()),
             Err(moddil_wasm::Wasm::NoHost(why)) => return Attempt::NoHost(why),
             // A host that stopped before any test ran is a disagreement, as one that stops in
             // a test is.

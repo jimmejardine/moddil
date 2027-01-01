@@ -6,6 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, Signature, types};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
+use moddil_mir::CompileError;
 use moddil_sema::Ty;
 
 use super::Compiler;
@@ -16,7 +17,7 @@ pub(crate) use moddil_layout::{Pass, pass_of};
 
 /// The Cranelift type of a scalar `ty` on a target whose pointers are `word`s: `None` for `()`,
 /// an error for a type that is not a scalar.
-pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, String> {
+pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, CompileError> {
     Ok(scalar_of(ty, word_of(word))?.map(clif))
 }
 
@@ -198,7 +199,7 @@ pub(super) fn zero(b: &mut FunctionBuilder, t: ir::Type) -> ir::Value {
 }
 
 impl<M: Target> Compiler<'_, M> {
-    pub(super) fn pass(&mut self, ty: &Ty) -> Result<Pass, String> {
+    pub(super) fn pass(&mut self, ty: &Ty) -> Result<Pass, CompileError> {
         let l = self.layouts.of(ty)?;
         Ok(pass_of(&l))
     }
@@ -215,7 +216,7 @@ impl<M: Target> Compiler<'_, M> {
         ret: &Ty,
         closure: bool,
         status: bool,
-    ) -> Result<Signature, String> {
+    ) -> Result<Signature, CompileError> {
         let ptr = self.module.target_config().pointer_type();
         let mut sig = self.module.make_signature();
         sig.call_conv = CallConv::Tail;

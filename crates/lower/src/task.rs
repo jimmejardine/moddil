@@ -1,5 +1,6 @@
 //! Tasks, scopes, channels and `select`: the scheduler's operations, through the runtime.
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use moddil_layout::{ERROR_VALUE, Scalar, Shape};
@@ -50,7 +51,7 @@ fn task_status<'a, 'db: 'a, E: Emit<'a, 'db>>(
     catch: &Catch,
     buf: E::V,
     before: &Before<E>,
-) -> Result<(), String> {
+) -> Result<(), CompileError> {
     let Some((p, edge)) = catch else {
         lw.passed_on(status);
         return Ok(());
@@ -88,12 +89,16 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The handle's number at a borrow of a scope, task, sender or receiver `o`, through any
     /// borrows of it.
-    fn handle_id(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn handle_id(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         let ty = self.operand_ty(o)?;
         let (mut p, mut t) = match (self.operand(o)?, &ty) {
             (Val::Scalar(p), Ty::Ref(_, inner)) => (self.as_ptr(p), &**inner),
             (Val::Mem(a), _) => return Ok(self.load(Scalar::I64, a, 0)),
-            _ => return Err(format!("a handle of type `{ty}`")),
+            _ => {
+                return Err(CompileError::unsupported(format!(
+                    "a handle of type `{ty}`"
+                )));
+            }
         };
         while let Ty::Ref(_, inner) = t {
             p = self.load_word(p, 0);
@@ -103,14 +108,14 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// A buffer for the error that goes to error place `p`.
-    fn error_buffer(&mut self, p: &Place) -> Result<Self::V, String> {
+    fn error_buffer(&mut self, p: &Place) -> Result<Self::V, CompileError> {
         let ty = self.place(p)?.ty;
         let size = self.error_room(&ty)?;
         Ok(self.scratch(size))
     }
 
     /// The same of a call with an error edge (`catch`), or null.
-    fn caught_error(&mut self, catch: &Catch) -> Result<Self::V, String> {
+    fn caught_error(&mut self, catch: &Catch) -> Result<Self::V, CompileError> {
         match catch {
             Some((p, _)) => self.error_buffer(p),
             None => Ok(self.null()),
@@ -118,7 +123,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Memory for a result of `d`'s type: `d`'s own, or a slot to copy from after.
-    fn result_room(&mut self, d: &PlaceRef<Self>) -> Result<Self::V, String> {
+    fn result_room(&mut self, d: &PlaceRef<Self>) -> Result<Self::V, CompileError> {
         if let Home::At(a) = d.home {
             return Ok(a);
         }
@@ -128,7 +133,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The result another task left at `out` into `d`, if `d` is not in memory there already.
     /// It takes its `Rc`s' bias (`rc.task.2`).
-    fn result_into(&mut self, d: &PlaceRef<Self>, out: Self::V) -> Result<(), String> {
+    fn result_into(&mut self, d: &PlaceRef<Self>, out: Self::V) -> Result<(), CompileError> {
         self.rebias(out, &d.ty)?;
         if matches!(d.home, Home::At(_)) {
             return Ok(());
@@ -139,7 +144,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// A value of type `t` to hand to the runtime, `o`, in a slot of its own: its address, its
     /// size and what drops it.
-    fn handed_over(&mut self, o: &Operand, t: &Ty) -> Result<[Self::V; 3], String> {
+    fn handed_over(&mut self, o: &Operand, t: &Ty) -> Result<[Self::V; 3], CompileError> {
         let l = self.layout(t)?;
         let v = self.operand(o)?;
         let tmp = self.slot(&l);
@@ -150,10 +155,10 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// A task's description for the runtime ([`moddil_rt::TaskSpec`]), in a slot: closure `f`,
     /// its captures copied to memory the task owns, with argument `arg`.
-    fn task_spec(&mut self, f: &Operand, arg: Self::V) -> Result<Self::V, String> {
+    fn task_spec(&mut self, f: &Operand, arg: Self::V) -> Result<Self::V, CompileError> {
         let ty = self.operand_ty(f)?;
         let Ty::Closure(c) = &ty else {
-            return Err(format!("a task of type `{ty}`"));
+            return Err(CompileError::unsupported(format!("a task of type `{ty}`")));
         };
         let code = self.task_code(c)?;
         let body = self.declare(&Instance::closure(c))?;
@@ -203,25 +208,26 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The prelude's struct or enum `key`, as a type without arguments.
-    fn prelude_ty(&self, key: Lang) -> Result<Ty, String> {
+    fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
         let name = key.name();
-        let a = (self.items().lang(key)).ok_or_else(|| format!("the prelude's `{name}`"))?;
+        let a = (self.items().lang(key))
+            .ok_or_else(|| CompileError::unsupported(format!("the prelude's `{name}`")))?;
         Ok(Ty::Adt(a, name.into(), Arc::from([])))
     }
 
     /// Writes the prelude's `Closed`, tagged, at `buf`.
-    fn write_closed(&mut self, buf: Self::V) -> Result<(), String> {
+    fn write_closed(&mut self, buf: Self::V) -> Result<(), CompileError> {
         let closed = self.prelude_ty(Lang::Closed)?;
         self.write_error(buf, Val::Unit, &closed)
     }
 
     /// Writes, tagged at `buf`, the prelude's `Trapped` for the trap an isolated scope failed
     /// with: its class and where it was, as `file:line:column`.
-    fn write_trapped(&mut self, buf: Self::V) -> Result<(), String> {
+    fn write_trapped(&mut self, buf: Self::V) -> Result<(), CompileError> {
         let trapped = self.prelude_ty(Lang::Trapped)?;
         let l = self.layout(&trapped)?;
         let Shape::Fields(fs) = &l.shape else {
-            return Err("the prelude's `Trapped`".to_string());
+            return Err(CompileError::unsupported("the prelude's `Trapped`"));
         };
         let from_str =
             (Helper::StringFromStr.func(self.items())).ok_or("the prelude's `String::from_str`")?;
@@ -247,7 +253,12 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or a
     /// `Receiver`, at `addr`, whose type has the arguments `targs`.
-    fn native_drop(&mut self, handle: Handle, addr: Self::V, targs: &[Ty]) -> Result<(), String> {
+    fn native_drop(
+        &mut self,
+        handle: Handle,
+        addr: Self::V,
+        targs: &[Ty],
+    ) -> Result<(), CompileError> {
         let id = self.load(Scalar::I64, addr, 0);
         let status = match handle {
             Handle::Task => self.rt_call(RtFn::Detach, &[id]),
@@ -275,7 +286,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Catch,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // Those the runtime does as they are.
         let f = match op {
             TaskOp::InstallRuntime => RtFn::InstallRuntime,
@@ -318,7 +329,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             TaskOp::ScopeRun => {
                 let Val::Scalar(scope) = self.operand(&args[0])? else {
-                    return Err("a scope not by borrow".to_string());
+                    return Err(CompileError::unsupported("a scope not by borrow"));
                 };
                 let id = self.handle_id(&args[0])?;
                 let spec = self.task_spec(&args[1], scope)?;
@@ -343,7 +354,9 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
                 let on = match self.operand(&args[2])? {
                     Val::Scalar(v) => v,
                     Val::Mem(a) => self.load(Scalar::I64, a, 0),
-                    Val::Unit => return Err("an executor not as a number".to_string()),
+                    Val::Unit => {
+                        return Err(CompileError::unsupported("an executor not as a number"));
+                    }
                 };
                 let t = self.rt_call(RtFn::Spawn, &[id, spec, on]).expect("a task");
                 return self.handle_into(t, d);
@@ -435,10 +448,13 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         &mut self,
         d: &PlaceRef<Self>,
         get: impl FnOnce(&mut Self, Self::V) -> Self::V,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let l = self.layout(&d.ty)?;
         let Shape::Enum { tag, variants } = &l.shape else {
-            return Err(format!("a receive into a `{}`", d.ty));
+            return Err(CompileError::unsupported(format!(
+                "a receive into a `{}`",
+                d.ty
+            )));
         };
         let (payload, ty) = &variants[1][0];
         let a = self.addr_of(d)?;
@@ -473,7 +489,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         arms: &[SelectArm],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // An arm on a `#[selectable]` function waits for the runtimes (`task.select.3`).
         if arms.iter().any(|a| a.op == SelectOp::Stub) {
             self.trap(TrapClass::Unimplemented, range);
@@ -529,9 +545,14 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Does the operation of arm `a`, chosen, on the handle numbered `id`.
-    fn select_arm(&mut self, a: &SelectArm, id: Self::V, range: TextRange) -> Result<(), String> {
+    fn select_arm(
+        &mut self,
+        a: &SelectArm,
+        id: Self::V,
+        range: TextRange,
+    ) -> Result<(), CompileError> {
         // The error in `buf` into the arm's place, and that it failed.
-        let fail = |lw: &mut Self, buf: Self::V| -> Result<(), String> {
+        let fail = |lw: &mut Self, buf: Self::V| -> Result<(), CompileError> {
             lw.read_error(buf, &a.error)?;
             let f = lw.place(&a.failed)?;
             let t = lw.byte(1);

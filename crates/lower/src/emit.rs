@@ -1,6 +1,7 @@
 //! What a backend knows of the program it lowers and does its own way ([`Emit`]), and the
 //! body being lowered ([`Ctx`]).
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use moddil_layout::{Layout, Layouts, Pass, Scalar, TargetSpec, pass_of, scalar_of};
@@ -164,41 +165,46 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     // ----- what the code points to -----------------------------------------------------------
 
     /// The address of `text`'s bytes.
-    fn text_data(&mut self, text: &str) -> Result<Self::V, String>;
+    fn text_data(&mut self, text: &str) -> Result<Self::V, CompileError>;
     /// The address of `ty`'s vtable for trait `tr`.
-    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Self::V, String>;
+    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Self::V, CompileError>;
     /// The address of the table of the `Error` vtables of error set `errors`'s members.
-    fn error_vtables(&mut self, errors: &Ty) -> Result<Self::V, String>;
+    fn error_vtables(&mut self, errors: &Ty) -> Result<Self::V, CompileError>;
     /// Function `f`'s address as a C function pointer (`type.fnptr.1`): a C function's own, or
     /// a Moddil function's C-ABI wrapper's.
-    fn fn_pointer(&mut self, f: u32) -> Result<Self::V, String>;
+    fn fn_pointer(&mut self, f: u32) -> Result<Self::V, CompileError>;
     /// A C-ABI drop of `ty`, which needs one, for the runtime.
-    fn c_drop(&mut self, ty: &Ty) -> Result<Self::V, String>;
+    fn c_drop(&mut self, ty: &Ty) -> Result<Self::V, CompileError>;
     /// The address of `const` item `f`'s slot for `targs`, its value a `ty`
     /// ([`moddil_layout::statics`]).
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Self::V, String>;
+    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Self::V, CompileError>;
     /// The address of what the scheduler runs a task of closure type `c` with.
-    fn task_code(&mut self, c: &ClosureTy) -> Result<Self::V, String>;
+    fn task_code(&mut self, c: &ClosureTy) -> Result<Self::V, CompileError>;
     /// The address of the word that holds the running task's number, in code that may run on
     /// several threads ([`moddil_rt::NO_TASK`] in it if the thread is to be asked).
     fn running_task(&mut self) -> Option<Self::V>;
     /// The address of `const` item `f`'s value for `targs`, a `ty`, if compiling computes it
     /// (`comptime.static.1`).
-    fn frozen_static(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Option<Self::V>, String>;
+    fn frozen_static(
+        &mut self,
+        f: u32,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<Option<Self::V>, CompileError>;
     /// The address of the value of the `const { }` block whose item is `item`, a `ty`, for
     /// the instance of type arguments `targs` (`comptime.block.2`).
-    fn frozen_block(&mut self, item: Item, targs: &[Ty], ty: &Ty) -> Result<Self::V, String>;
+    fn frozen_block(&mut self, item: Item, targs: &[Ty], ty: &Ty) -> Result<Self::V, CompileError>;
 
     // ----- functions -------------------------------------------------------------------------
 
     /// Function `f` for `targs`, declared (and to be compiled).
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, String>;
+    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, CompileError>;
     /// An instance, declared.
-    fn declare(&mut self, instance: &Instance) -> Result<Self::Func, String>;
+    fn declare(&mut self, instance: &Instance) -> Result<Self::Func, CompileError>;
     /// A closure's body, or what calls it once, declared.
-    fn declare_body(&mut self, code: &Code) -> Result<Self::Func, String>;
+    fn declare_body(&mut self, code: &Code) -> Result<Self::Func, CompileError>;
     /// A type's glue, declared: a function of the value's address.
-    fn glue_fn(&mut self, code: &Code) -> Result<Self::Func, String>;
+    fn glue_fn(&mut self, code: &Code) -> Result<Self::Func, CompileError>;
     /// Whether a declared function returns a status.
     fn fails(&self, f: &Self::Func) -> bool;
     /// Calls `run` with `vals`, counting the frame, at `range`. It unwinds to the point's
@@ -208,20 +214,20 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         run: Run<Self>,
         vals: Vec<Self::V>,
         range: TextRange,
-    ) -> Result<Given<Self>, String>;
+    ) -> Result<Given<Self>, CompileError>;
     /// Returns from the function: `status` if it returns one, and the parts of its result.
     fn give(&mut self, status: Option<u8>, parts: &[Self::V]);
 
     // ----- the frame -------------------------------------------------------------------------
 
     /// Where local `i` is, `whole` if all of it is meant.
-    fn local(&mut self, i: usize, whole: bool) -> Result<crate::Home<Self>, String>;
+    fn local(&mut self, i: usize, whole: bool) -> Result<crate::Home<Self>, CompileError>;
     /// The value kept at `k`, a `ty`.
-    fn read_kept(&mut self, k: Self::Kept, ty: &Ty) -> Result<Val<Self>, String>;
+    fn read_kept(&mut self, k: Self::Kept, ty: &Ty) -> Result<Val<Self>, CompileError>;
     /// Stores `v` at `k`.
-    fn write_kept(&mut self, k: Self::Kept, v: Val<Self>) -> Result<(), String>;
+    fn write_kept(&mut self, k: Self::Kept, v: Val<Self>) -> Result<(), CompileError>;
     /// An address to write the value kept at `k` through, until [`Emit::written`].
-    fn kept_addr(&mut self, k: Self::Kept) -> Result<Self::V, String>;
+    fn kept_addr(&mut self, k: Self::Kept) -> Result<Self::V, CompileError>;
     /// Copies `from` to `dest` where neither goes through memory: whether it did.
     fn copy_kept(&mut self, _dest: &PlaceRef<Self>, _from: &Place) -> bool {
         false
@@ -229,7 +235,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     /// After `place` is assigned.
     fn written(&mut self, _place: &Place) {}
     /// MIR block `b`'s block.
-    fn block(&self, b: BlockId) -> Result<Self::Block, String>;
+    fn block(&self, b: BlockId) -> Result<Self::Block, CompileError>;
     /// Where an error this body raises goes.
     fn error_out(&self) -> Option<Self::V>;
 
@@ -264,7 +270,8 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     // ----- C, and vectors --------------------------------------------------------------------
 
     /// A call of C function `f` (`ffi.extern.1`), in the platform's C convention.
-    fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef<Self>) -> Result<(), String>;
+    fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef<Self>)
+    -> Result<(), CompileError>;
     /// A call of a C function pointer (`type.fnptr.1`), of the value with the arguments' tuple.
     fn fn_ptr_call(
         &mut self,
@@ -272,7 +279,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         ret: &Ty,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String>;
+    ) -> Result<(), CompileError>;
     /// `Simd`'s or `Mask`'s `op` of `args` into `d`, on lanes `n` of type `t`, with the vector
     /// instructions this backend chooses itself: whether it did. If not, it is done lane by
     /// lane.
@@ -284,24 +291,25 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         _args: &[Operand],
         _d: &PlaceRef<Self>,
         _range: TextRange,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         Ok(false)
     }
 
     // ----- what follows ----------------------------------------------------------------------
 
     /// `ty`'s layout.
-    fn layout(&mut self, ty: &Ty) -> Result<Arc<Layout>, String> {
-        self.layouts_mut().of(ty)
+    fn layout(&mut self, ty: &Ty) -> Result<Arc<Layout>, CompileError> {
+        Ok(self.layouts_mut().of(ty)?)
     }
 
     /// The scalar a `ty` is, if it is one with bytes.
-    fn scalar(&self, ty: &Ty) -> Result<Scalar, String> {
-        scalar_of(ty, self.layouts().word())?.ok_or_else(|| format!("a `{ty}` as a scalar"))
+    fn scalar(&self, ty: &Ty) -> Result<Scalar, CompileError> {
+        scalar_of(ty, self.layouts().word())?
+            .ok_or_else(|| CompileError::unsupported(format!("a `{ty}` as a scalar")))
     }
 
     /// How a `ty` crosses a call.
-    fn pass(&mut self, ty: &Ty) -> Result<Pass, String> {
+    fn pass(&mut self, ty: &Ty) -> Result<Pass, CompileError> {
         Ok(pass_of(&*self.layout(ty)?))
     }
 

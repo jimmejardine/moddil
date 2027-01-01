@@ -38,6 +38,7 @@
 //! As WASM the host does each (Node's `fs`, or a browser's origin-private file system),
 //! suspending the run through JSPI until its promise settles.
 
+use crate::asked::FileSet;
 use crate::run::with_os;
 
 /// The file system's error code for none (`os.file.2`): under a test.
@@ -60,7 +61,7 @@ mod native {
     use moddil_os::aio::{self, Op, Pending};
     use moddil_os::files::{Handle, Paths};
 
-    use super::{NO_FS, OTHER, with_os};
+    use super::{FileSet, NO_FS, OTHER, with_os};
     use crate::baton::{self, Began};
     use crate::run::{call_begin, call_end, ctx, me, parallel};
 
@@ -280,14 +281,13 @@ mod native {
         }
     }
 
-    /// Sets file `id`'s times (`what` 0: modified `a`, accessed `b`), whether it is read-only
-    /// (1: `a`) or its mode (2: `a`).
-    pub(crate) fn set_open(what: u64, id: i64, a: i64, b: i64) -> i64 {
+    /// Sets what `what` says of file `id`, as [`super::set_open`].
+    pub(crate) fn set_open(what: FileSet, id: i64, a: i64, b: i64) -> i64 {
         match handle(id) {
             Ok(h) => given_way(|| match what {
-                0 => h.set_times(a, b),
-                1 => h.set_read_only(a != 0),
-                _ => h.set_mode(a),
+                FileSet::Times | FileSet::TimesOpen => h.set_times(a, b),
+                FileSet::ReadOnly | FileSet::ReadOnlyOpen => h.set_read_only(a != 0),
+                FileSet::Mode | FileSet::ModeOpen => h.set_mode(a),
             }),
             Err(c) => c,
         }
@@ -378,7 +378,7 @@ pub(crate) type Fs = moddil_os::files::Paths;
 
 #[cfg(target_arch = "wasm32")]
 mod host {
-    use super::{NO_FS, with_os};
+    use super::{FileSet, NO_FS, with_os};
 
     /// The host's file system: the run's OS, whose functions each call the host.
     pub(crate) type Fs = crate::os::Os;
@@ -417,8 +417,14 @@ mod host {
         with_os(|os| os.map_or(NO_FS, |os| os.file_stat_open(id, out)))
     }
 
-    pub(crate) fn set_open(what: u64, id: i64, a: i64, b: i64) -> i64 {
-        with_os(|os| os.map_or(NO_FS, |os| os.file_set_open(what as u32, id, [a, b])))
+    pub(crate) fn set_open(what: FileSet, id: i64, a: i64, b: i64) -> i64 {
+        // As the host numbers them (`moddil_host_fs_fset`).
+        let what = match what {
+            FileSet::Times | FileSet::TimesOpen => 0,
+            FileSet::ReadOnly | FileSet::ReadOnlyOpen => 1,
+            FileSet::Mode | FileSet::ModeOpen => 2,
+        };
+        with_os(|os| os.map_or(NO_FS, |os| os.file_set_open(what, id, [a, b])))
     }
 
     pub(crate) fn stat(at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
@@ -480,9 +486,9 @@ pub(crate) fn stat_open(id: i64, out: &mut [u8]) -> i64 {
     imp::stat_open(id, out)
 }
 
-/// Sets file `id`'s times (`what` 0: modified `a`, accessed `b`), whether it is read-only
-/// (1: `a`) or its mode (2: `a`).
-pub(crate) fn set_open(what: u64, id: i64, a: i64, b: i64) -> i64 {
+/// Sets what `what` says of open file `id`: its times (modified `a`, accessed `b`), whether it is
+/// read-only (`a`) or its mode (`a`).
+pub(crate) fn set_open(what: FileSet, id: i64, a: i64, b: i64) -> i64 {
     if cancelled() {
         return CANCELLED;
     }
@@ -691,7 +697,7 @@ mod tests {
     /// of its own, with the blocking executor's threads (`MODDIL_FILE_IO=threads`).
     #[test]
     fn a_task_waiting_for_a_read_holds_no_turn() {
-        if std::env::var_os("MODDIL_RT_FILES_CHILD").is_some() {
+        if moddil_env::RT_FILES_CHILD.is_set() {
             assert_eq!(moddil_os::aio::backend(), "threads");
             readers_give_way();
             return;
@@ -704,8 +710,8 @@ mod tests {
                 "files::tests::a_task_waiting_for_a_read_holds_no_turn",
                 "--nocapture",
             ])
-            .env("MODDIL_RT_FILES_CHILD", "1")
-            .env("MODDIL_FILE_IO", "threads")
+            .env(moddil_env::RT_FILES_CHILD.name(), "1")
+            .env(moddil_env::FILE_IO.name(), "threads")
             .output()
             .expect("the test runs again");
         assert!(
@@ -762,7 +768,7 @@ mod tests {
     /// thread of the blocking executor (`MODDIL_FILE_IO=threads`), whose call is interrupted.
     #[test]
     fn a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled() {
-        if std::env::var_os("MODDIL_RT_FILES_CHILD").is_some() {
+        if moddil_env::RT_FILES_CHILD.is_set() {
             assert_eq!(moddil_os::aio::backend(), "threads");
             cancelled_reader_is_woken();
             return;
@@ -775,8 +781,8 @@ mod tests {
                 "files::tests::a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled",
                 "--nocapture",
             ])
-            .env("MODDIL_RT_FILES_CHILD", "1")
-            .env("MODDIL_FILE_IO", "threads")
+            .env(moddil_env::RT_FILES_CHILD.name(), "1")
+            .env(moddil_env::FILE_IO.name(), "threads")
             .output()
             .expect("the test runs again");
         assert!(

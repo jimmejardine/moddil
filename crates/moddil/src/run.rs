@@ -8,9 +8,6 @@ use moddil_sema::ItemTree;
 use crate::program::Checked;
 use crate::report::Stopped;
 
-/// The exit code for a trap: 70 (`EX_SOFTWARE`), as a built program's (`lifecycle.md`).
-const TRAPPED: u8 = 70;
-
 /// What runs a program or its tests.
 #[derive(Clone, Copy)]
 pub(crate) enum Runner {
@@ -84,7 +81,7 @@ pub(crate) fn run(
         Err(stopped) => {
             stopped.report(&mut std::io::stderr(), &checked.files);
             Ok(match stopped {
-                Stopped::Trap { .. } => ExitCode::from(TRAPPED),
+                Stopped::Trap { .. } => ExitCode::from(moddil_interp::TRAPPED),
                 _ => ExitCode::FAILURE,
             })
         }

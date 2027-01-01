@@ -4,6 +4,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -284,7 +285,9 @@ impl Loaded<'_> {
                     crate::backend::trace_steps(self.sites, &record.trace),
                     shown_suppressed,
                 )),
-                _ => Err(Native::Unsupported("an error without a site".to_string())),
+                _ => Err(Native::Unsupported(CompileError::internal(
+                    "an error without a site",
+                ))),
             },
             _ => match record.trap {
                 // A failed `assert`'s parts, if it is reported where it is (not in its caller).
@@ -299,7 +302,9 @@ impl Loaded<'_> {
                     }
                     other => other,
                 }),
-                None => Err(Native::Unsupported("a trap without a site".to_string())),
+                None => Err(Native::Unsupported(CompileError::internal(
+                    "a trap without a site",
+                ))),
             },
         };
         (observed, result, exit)

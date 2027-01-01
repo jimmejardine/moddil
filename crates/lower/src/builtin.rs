@@ -2,6 +2,7 @@
 //! pointers, atomics, and the `core` mod's `ffi` module.
 
 use moddil_layout::{Scalar, Shape, scalar_of, vtable, wide};
+use moddil_mir::CompileError;
 use moddil_mir::{AtomicOp, FfiOp, Intrinsic, MemOp, Operand, PackedOp, PtrOp, SliceOp, TrapClass};
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
@@ -33,7 +34,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Catch,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let out = match which {
             Intrinsic::Runtime(op) => return self.runtime_op(op, targs, args, d, range, catch),
             Intrinsic::Ffi(op) => return self.ffi(op, targs, args, d),
@@ -44,7 +45,9 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
             Intrinsic::Packed(op) => {
                 let self_ty = targs.first().cloned().unwrap_or(Ty::Unit);
                 let Shape::Scalar(s) = self.layout(&self_ty)?.shape else {
-                    return Err("a packed struct that is not an integer".to_string());
+                    return Err(CompileError::unsupported(
+                        "a packed struct that is not an integer",
+                    ));
                 };
                 let v = self.value(&args[0])?;
                 Val::Scalar(match op {
@@ -78,16 +81,16 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The address the pointer `o` holds: a wide one's first word.
-    fn address(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn address(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         Ok(match self.operand(o)? {
             Val::Scalar(p) => self.as_ptr(p),
             Val::Mem(w) => self.load_word(w, 0),
-            Val::Unit => return Err("a pointer without bytes".to_string()),
+            Val::Unit => return Err(CompileError::internal("a pointer without bytes")),
         })
     }
 
     /// The pointer `o`, which is not a wide one, as an address.
-    fn pointer(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn pointer(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         let v = self.value(o)?;
         Ok(self.as_ptr(v))
     }
@@ -102,13 +105,13 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         let Some(s) = atomic_scalar(targs, self.layouts().word()) else {
             return Ok(false);
         };
         let t = &targs[0];
         let p = self.pointer(&args[0])?;
-        let arg = |lw: &mut Self, k: usize| -> Result<Self::V, String> {
+        let arg = |lw: &mut Self, k: usize| -> Result<Self::V, CompileError> {
             let v = lw.value(&args[k])?;
             Ok(lw.as_scalar(v, t, s))
         };
@@ -140,10 +143,10 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let of = || {
             let t = targs.first().cloned();
-            t.ok_or_else(|| format!("`{}` without its type", op.name()))
+            t.ok_or_else(|| CompileError::internal(format!("`{}` without its type", op.name())))
         };
         let v = match op {
             PtrOp::Null | PtrOp::NullMut => self.null(),
@@ -152,7 +155,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
                 let t = of()?;
                 if let Ty::Dyn(..) = t {
                     let Val::Mem(w) = self.operand(&args[0])? else {
-                        return Err("a `dyn` pointer not in memory".to_string());
+                        return Err(CompileError::unsupported("a `dyn` pointer not in memory"));
                     };
                     let p = self.load_word(w, 0);
                     let vt = self.load_word(w, self.wide_at(wide::META));
@@ -214,7 +217,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match op {
             // The memory `into_raw` gave, freed as the box's would be, its value already gone:
             // for a struct whose last field is a `dyn`, its size and alignment from the vtable
@@ -226,7 +229,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
                 let align = self.int(i64::from(l.align.max(1)));
                 let (p, size, align) = if self.layouts().unsized_adt(t) {
                     let Val::Mem(w) = self.operand(&args[0])? else {
-                        return Err("a wide pointer not in memory".to_string());
+                        return Err(CompileError::unsupported("a wide pointer not in memory"));
                     };
                     let p = self.load_word(w, self.wide_at(wide::DATA));
                     let vt = self.load_word(w, self.wide_at(wide::META));
@@ -255,7 +258,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             FfiOp::IntoRaw => {
                 let Val::Mem(b) = self.operand(&args[0])? else {
-                    return Err("a box not in memory".to_string());
+                    return Err(CompileError::unsupported("a box not in memory"));
                 };
                 let p = self.load_word(b, 0);
                 self.write(d, Val::Scalar(p))
@@ -305,10 +308,10 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
         let Val::Mem(s) = self.operand(&args[0])? else {
-            return Err("a slice without its length".to_string());
+            return Err(CompileError::internal("a slice without its length"));
         };
         Ok(match op {
             SliceOp::Len => Val::Scalar(self.load_len(s, self.wide_at(wide::META))),
@@ -356,7 +359,7 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
         Ok(match op {
             MemOp::Swap => {

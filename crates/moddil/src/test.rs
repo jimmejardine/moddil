@@ -158,6 +158,10 @@ pub(crate) fn test(
             })
             .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
                 Stopped::Broken(why) => why,
+                refused @ Stopped::NotCompiled(_) => {
+                    refused.report(&mut std::io::stderr(), files);
+                    "the tests cannot be compiled to WASM yet".to_string()
+                }
                 _ => unreachable!("a test's own stop is its run's"),
             })?;
             runs.into_iter().map(|r| r.expect("a seed")).collect()
@@ -274,6 +278,7 @@ fn judged(
             stopped.report(&mut err, files);
             match stopped {
                 Stopped::Trap { .. } => "trapped",
+                Stopped::NotCompiled(_) => "not compiled",
                 _ => "failed",
             }
             .to_string()

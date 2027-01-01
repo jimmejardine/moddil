@@ -21,6 +21,7 @@ runners: drops elaborated, instances made, checks a condition proves removed.
 - `src/elaborate.rs`, `src/instance.rs`, `src/inline.rs`, `src/proven.rs`: drops, instances,
   inlining, and the checks removed.
 - `src/validate.rs`: what a body must satisfy at each phase.
+- `CompileError` in `src/error.rs`: why a backend did not compile a program, and where.
 
 ## What must stay true
 

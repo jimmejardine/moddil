@@ -28,6 +28,7 @@ use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, Linkage, Module};
 use moddil_layout::Data;
+use moddil_mir::CompileError;
 use moddil_rt::frames::{DEPTH, FRAME, LINK, SITES};
 
 use super::abi::stack_slot;
@@ -48,7 +49,10 @@ pub(super) struct Frames {
 
 impl Frames {
     /// For `module`'s code; `too_deep` is the runtime's function for a call too deep.
-    pub(super) fn declare<M: Target>(module: &mut M, too_deep: FuncId) -> Result<Frames, String> {
+    pub(super) fn declare<M: Target>(
+        module: &mut M,
+        too_deep: FuncId,
+    ) -> Result<Frames, CompileError> {
         if M::UNWIND_TABLES {
             return Ok(Frames {
                 word: None,
@@ -97,10 +101,10 @@ impl Frames {
         name: &str,
         sig: ir::Signature,
         build: impl FnOnce(Frames, &mut M, &mut FunctionBuilder<'_>),
-    ) -> Result<FuncId, String> {
+    ) -> Result<FuncId, CompileError> {
         let id = module
             .declare_function(name, Linkage::Local, &sig)
-            .map_err(|e| e.to_string())?;
+            .map_err(CompileError::internal)?;
         let mut ctx = module.make_context();
         ctx.func.signature = sig;
         let mut fctx = FunctionBuilderContext::new();
@@ -113,7 +117,7 @@ impl Frames {
         b.finalize(module.target_config());
         module
             .define(id, &mut ctx, Returns::Value)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+            .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
         Ok(id)
     }
 

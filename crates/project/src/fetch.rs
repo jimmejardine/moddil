@@ -19,7 +19,7 @@ pub fn cache_dir() -> PathBuf {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    if let Some(d) = var("MODDIL_CACHE") {
+    if let Some(d) = moddil_env::CACHE.path() {
         return d;
     }
     if cfg!(windows) {

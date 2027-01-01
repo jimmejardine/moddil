@@ -1,6 +1,7 @@
 //! Operands: their types and values, constants, and `const` items' values.
 
 use moddil_layout::{Scalar, scalar_of, statics, wide};
+use moddil_mir::CompileError;
 use moddil_mir::{Const, Operand};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Num, Ty};
@@ -12,7 +13,7 @@ use crate::{Calls, Cmp, Emit, PlaceRef, Places, Run, Threads, Val, odd_width, si
 pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     /// The type of `o` as arithmetic and comparisons see it: a refined type as its base, so a
     /// refined integer compares as signed (`refine.1`).
-    fn number_ty(&mut self, o: &Operand) -> Result<Ty, String> {
+    fn number_ty(&mut self, o: &Operand) -> Result<Ty, CompileError> {
         let mut t = self.operand_ty(o)?;
         while matches!(t, Ty::Refined(..)) {
             t = self.items().base(&t);
@@ -21,7 +22,7 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The type of `o`.
-    fn operand_ty(&mut self, o: &Operand) -> Result<Ty, String> {
+    fn operand_ty(&mut self, o: &Operand) -> Result<Ty, CompileError> {
         Ok(match o {
             Operand::Copy(p) | Operand::Move(p) => self.place(p)?.ty,
             Operand::Const(Const::Int(_)) => Ty::Int,
@@ -34,7 +35,7 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The value of `o`.
-    fn operand(&mut self, o: &Operand) -> Result<Val<Self>, String> {
+    fn operand(&mut self, o: &Operand) -> Result<Val<Self>, CompileError> {
         Ok(match o {
             Operand::Copy(p) | Operand::Move(p) => {
                 let r = self.place(p)?;
@@ -60,7 +61,7 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The constant of type `n` of these bits.
-    fn num_const(&mut self, n: Num, bits: u128) -> Result<Self::V, String> {
+    fn num_const(&mut self, n: Num, bits: u128) -> Result<Self::V, CompileError> {
         let ty = Ty::Num(n);
         let s = scalar_of(&ty, self.layouts().word())?.ok_or("a number without bytes")?;
         // A `usize` or `isize` computed when compiling, which this target's word does not
@@ -73,7 +74,10 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
                 u32::try_from(v).is_ok()
             };
             if !fits {
-                return Err(format!("a `{}` constant, {v}, past 32 bits", n.name()));
+                return Err(CompileError::limit(format!(
+                    "a `{}` constant, {v}, past 32 bits",
+                    n.name()
+                )));
             }
         }
         let v = self.bits(s, bits);
@@ -81,7 +85,7 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// A `&str` of `text`, in a new slot.
-    fn text_const(&mut self, text: &str) -> Result<Self::V, String> {
+    fn text_const(&mut self, text: &str) -> Result<Self::V, CompileError> {
         let p = self.text_data(text)?;
         let n = self.int(text.len() as i64);
         Ok(self.wide(p, n))
@@ -98,22 +102,24 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The scalar `o` is.
-    fn value(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn value(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         match self.operand(o)? {
             Val::Scalar(v) => Ok(v),
-            _ => Err("an operator on a value that is not a scalar".to_string()),
+            _ => Err(CompileError::unsupported(
+                "an operator on a value that is not a scalar",
+            )),
         }
     }
 
     /// The address and the length (an `int`) of the text `o`, a borrow of it (or a borrow of
     /// such a borrow).
-    fn text(&mut self, o: &Operand) -> Result<(Self::V, Self::V), String> {
+    fn text(&mut self, o: &Operand) -> Result<(Self::V, Self::V), CompileError> {
         let ty = self.operand_ty(o)?;
         let w = match (self.operand(o)?, &ty) {
             (Val::Mem(w), _) => w,
             // `&&str`: the borrow it points to.
             (Val::Scalar(p), Ty::Ref(_, inner)) if matches!(**inner, Ty::Ref(..)) => self.as_ptr(p),
-            _ => return Err(format!("text from a `{ty}`")),
+            _ => return Err(CompileError::unsupported(format!("text from a `{ty}`"))),
         };
         let at = self.wide_at(wide::META);
         Ok((self.load_word(w, 0), self.load_len(w, at)))
@@ -121,14 +127,14 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The const item a call of `callee` reads, and its instance's type arguments: a trait's
     /// const found for the type it is called for.
-    fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), String> {
+    fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), CompileError> {
         let found = self.mono().constant(callee, &[]);
-        found.ok_or_else(|| "a trait's const for a type without it".to_string())
+        found.ok_or_else(|| CompileError::unsupported("a trait's const for a type without it"))
     }
 
     /// The address of `const` item `f`'s value for `targs`, computed the first time it is
     /// asked for.
-    fn static_ref(&mut self, f: u32, targs: &[Ty]) -> Result<Self::V, String> {
+    fn static_ref(&mut self, f: u32, targs: &[Ty]) -> Result<Self::V, CompileError> {
         // Computed when compiling, and written as data (`comptime.static.1`): a generic one
         // for each instance.
         let ret = &self.items().fns[f as usize].ret;

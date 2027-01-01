@@ -2,6 +2,7 @@
 //! whether the type converted to holds the value exactly, and the value. What is checked, and
 //! how the value is made, follow from how the two types are held ([`Held`]) and their ranges.
 
+use moddil_mir::CompileError;
 use moddil_mir::{CharOp, ConvertOp, Operand};
 use moddil_sema::{Num, Ty};
 use naga::{
@@ -29,13 +30,17 @@ enum Held {
 }
 
 impl Held {
-    fn of(t: &Ty) -> Result<Held, String> {
+    fn of(t: &Ty) -> Result<Held, CompileError> {
         Ok(match t {
             Ty::Int => Held::Wide,
             Ty::Num(Num::F32) => Held::Float,
             Ty::Num(n @ (Num::I8 | Num::I16 | Num::I32)) => Held::Signed(n.bits()),
             Ty::Num(n @ (Num::U8 | Num::U16 | Num::U32)) => Held::Unsigned(n.bits()),
-            t => return Err(format!("a conversion of a `{t}` in a kernel")),
+            t => {
+                return Err(CompileError::unsupported(format!(
+                    "a conversion of a `{t}` in a kernel"
+                )));
+            }
         })
     }
 
@@ -60,7 +65,7 @@ pub(super) struct Converted {
 
 impl FnLowering<'_, '_, '_> {
     /// `v`, of number type `from`, as the type `to` that holds it (`num.widen.1`).
-    pub(super) fn widened(&mut self, v: E, from: &Ty, to: &Ty) -> Result<E, String> {
+    pub(super) fn widened(&mut self, v: E, from: &Ty, to: &Ty) -> Result<E, CompileError> {
         Ok(self.converted(ConvertOp::CheckedTo, v, from, to)?.value)
     }
 
@@ -72,7 +77,7 @@ impl FnLowering<'_, '_, '_> {
         args: &[Operand],
         vals: &[E],
         targs: &[Ty],
-    ) -> Result<Converted, String> {
+    ) -> Result<Converted, CompileError> {
         let to = targs.last().ok_or("a conversion's type")?;
         let from = self.operand_ty(&args[0]);
         let v = *vals.first().ok_or("a number to convert")?;
@@ -81,7 +86,13 @@ impl FnLowering<'_, '_, '_> {
 
     /// `v`, of number type `from`, converted to type `to` as `how` does: `checked_to` (and so
     /// `to`), `truncate`, `wrap` or `saturate`.
-    fn converted(&mut self, how: ConvertOp, v: E, from: &Ty, to: &Ty) -> Result<Converted, String> {
+    fn converted(
+        &mut self,
+        how: ConvertOp,
+        v: E,
+        from: &Ty,
+        to: &Ty,
+    ) -> Result<Converted, CompileError> {
         let (from, to) = (self.l.types.plain(from), self.l.types.plain(to));
         let (hf, ht) = (Held::of(&from)?, Held::of(&to)?);
         let always = |value| Converted { fits: None, value };
@@ -90,10 +101,10 @@ impl FnLowering<'_, '_, '_> {
             (ConvertOp::CheckedTo, Held::Float, _) => self.float_to_int(v, ht)?,
             (ConvertOp::CheckedTo, _, Held::Float) => self.int_to_float(v, hf),
             (_, Held::Float, _) | (_, _, Held::Float) => {
-                return Err(format!(
+                return Err(CompileError::unsupported(format!(
                     "`{}` from `{from}` to `{to}` in a kernel: it is the integers'",
                     how.name()
-                ));
+                )));
             }
             (ConvertOp::Truncate | ConvertOp::Wrap, ..) => always(self.int_bits(v, hf, ht)?),
             (ConvertOp::CheckedTo | ConvertOp::Saturate, ..) => {
@@ -216,7 +227,7 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// Integer `v`, held as `from`, as the integer type held as `to`, which holds its value.
-    fn int_value(&mut self, v: E, from: Held, to: Held) -> Result<E, String> {
+    fn int_value(&mut self, v: E, from: Held, to: Held) -> Result<E, CompileError> {
         Ok(match (from, to) {
             (Held::Wide, Held::Signed(_)) => self.w.wide_i32(v),
             (Held::Wide, Held::Unsigned(_)) => self.w.member(v, 0),
@@ -239,7 +250,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// `truncate` and `wrap`: the bits of integer `v`, held as `from`, that the type held as
     /// `to` has room for, read as one of it. The bits are those of `from`'s own width.
-    fn int_bits(&mut self, v: E, from: Held, to: Held) -> Result<E, String> {
+    fn int_bits(&mut self, v: E, from: Held, to: Held) -> Result<E, CompileError> {
         let (lo, hi) = match from {
             Held::Wide => (self.w.member(v, 0), Some(self.w.member(v, 1))),
             Held::Signed(bits) => {
@@ -372,7 +383,7 @@ impl FnLowering<'_, '_, '_> {
     /// range, which a NaN and the infinities are not. Worked out from `x`'s bits, as integers,
     /// so that it is the CPU's whatever the GPU's own arithmetic makes of a float (one too
     /// small for an exponent may be 0 to it).
-    fn float_to_int(&mut self, x: E, to: Held) -> Result<Converted, String> {
+    fn float_to_int(&mut self, x: E, to: Held) -> Result<Converted, CompileError> {
         let bits = self.w.bits_as(x, ScalarKind::Uint);
         let lit = |f: &mut Self, v: u32| f.u32_lit(v);
         let (zero, word) = (lit(self, 0), lit(self, 32));
@@ -455,7 +466,11 @@ impl FnLowering<'_, '_, '_> {
 
     /// A `char`'s `code`, and `from_code`'s `char` of a code, the code an `int`: whether there
     /// is a value, and the value.
-    pub(super) fn char_converted(&mut self, op: CharOp, vals: &[E]) -> Result<Converted, String> {
+    pub(super) fn char_converted(
+        &mut self,
+        op: CharOp,
+        vals: &[E],
+    ) -> Result<Converted, CompileError> {
         let v = *vals.first().ok_or("a `char`'s method's argument")?;
         Ok(match op {
             CharOp::Code => Converted {
@@ -492,7 +507,12 @@ impl FnLowering<'_, '_, '_> {
                     value: self.wide_of_u32(n)?,
                 }
             }
-            other => return Err(format!("`{}` of a `char` in a kernel", other.name())),
+            other => {
+                return Err(CompileError::unsupported(format!(
+                    "`{}` of a `char` in a kernel",
+                    other.name()
+                )));
+            }
         })
     }
 }

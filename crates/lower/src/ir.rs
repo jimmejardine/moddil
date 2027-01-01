@@ -1,5 +1,6 @@
 //! The instructions a backend emits ([`Ir`]), as far as the shared lowering needs them.
 
+use moddil_mir::CompileError;
 use std::fmt;
 
 use moddil_layout::{Layout, Scalar};
@@ -329,8 +330,8 @@ pub trait Ir: Sized {
     fn each(
         &mut self,
         n: Self::V,
-        body: impl FnOnce(&mut Self, Self::V) -> Result<(), String>,
-    ) -> Result<(), String> {
+        body: impl FnOnce(&mut Self, Self::V) -> Result<(), CompileError>,
+    ) -> Result<(), CompileError> {
         let zero = self.int(0);
         let head = self.loop_head(zero);
         let i = head.1;

@@ -9,6 +9,7 @@
 //! The block holds the code the call returns to, as an `if` holds a branch's; the code the
 //! exception lands at follows it.
 
+use moddil_mir::CompileError;
 /// How a node's code ends, as the emitter reports it.
 pub(crate) enum Exit {
     /// It goes on at this node.
@@ -27,10 +28,10 @@ pub(crate) enum Exit {
 /// What writes the code: each node's own, and the structure around it.
 pub(crate) trait Emit {
     /// Node `n`'s code, and how it ends.
-    fn node(&mut self, n: usize) -> Result<Exit, String>;
+    fn node(&mut self, n: usize) -> Result<Exit, CompileError>;
     /// What goes along edge `k` (0 for the first successor, 1 for the second) out of node
     /// `from`, before control goes on: a block's arguments.
-    fn edge(&mut self, from: usize, k: usize) -> Result<(), String>;
+    fn edge(&mut self, from: usize, k: usize) -> Result<(), CompileError>;
     fn block(&mut self);
     fn loop_(&mut self);
     /// An `if` on the condition on the stack.
@@ -40,7 +41,7 @@ pub(crate) trait Emit {
     /// Ends the block node `from` left open for its call ([`Exit::Try`]), which no code leaves
     /// by its end, and writes the code an exception from the call lands at, before the edge to
     /// its handler.
-    fn landing(&mut self, from: usize) -> Result<(), String>;
+    fn landing(&mut self, from: usize) -> Result<(), CompileError>;
     /// A branch to the label `depth` out.
     fn br(&mut self, depth: u32);
 }
@@ -69,7 +70,7 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(succs: &'a [Vec<usize>]) -> Result<Self, String> {
+    fn new(succs: &'a [Vec<usize>]) -> Result<Self, CompileError> {
         let n = succs.len();
         // Reverse postorder, from a depth-first search.
         let mut post = Vec::new();
@@ -156,7 +157,9 @@ impl<'a> Graph<'a> {
                 if rpo[p] >= rpo[x] {
                     // A back edge goes to a node that dominates where it comes from.
                     if !dominates(x, p) {
-                        return Err("control flow that is not reducible".to_string());
+                        return Err(CompileError::unsupported(
+                            "control flow that is not reducible",
+                        ));
                     }
                     loop_header[x] = true;
                 }
@@ -191,7 +194,7 @@ enum Todo {
 }
 
 /// Writes the structured code of the graph whose node `n` goes on at `succs[n]`.
-pub(crate) fn structure(succs: &[Vec<usize>], e: &mut dyn Emit) -> Result<(), String> {
+pub(crate) fn structure(succs: &[Vec<usize>], e: &mut dyn Emit) -> Result<(), CompileError> {
     let g = Graph::new(succs)?;
     let _ = (&g.succs, &g.idom);
     let mut ctx = Vec::new();
@@ -291,7 +294,7 @@ mod tests {
     }
 
     impl Emit for Text {
-        fn node(&mut self, n: usize) -> Result<Exit, String> {
+        fn node(&mut self, n: usize) -> Result<Exit, CompileError> {
             self.out.push(format!("n{n}"));
             Ok(match self.ends[n] {
                 Goto(t) => Exit::Goto(t),
@@ -303,7 +306,7 @@ mod tests {
                 Done => Exit::Done,
             })
         }
-        fn edge(&mut self, _: usize, _: usize) -> Result<(), String> {
+        fn edge(&mut self, _: usize, _: usize) -> Result<(), CompileError> {
             Ok(())
         }
         fn block(&mut self) {
@@ -324,7 +327,7 @@ mod tests {
         fn br(&mut self, depth: u32) {
             self.out.push(format!("br{depth}"));
         }
-        fn landing(&mut self, _: usize) -> Result<(), String> {
+        fn landing(&mut self, _: usize) -> Result<(), CompileError> {
             self.out.push("landed".into());
             Ok(())
         }

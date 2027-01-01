@@ -8,6 +8,7 @@ mod structure;
 mod types;
 mod write;
 
+use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 
 use moddil_layout::{Layouts, Scalar, Shape, Tag};
@@ -105,7 +106,7 @@ pub fn wgsl(
     program: Program,
     kernel: u32,
     offsets: Offsets<'_>,
-) -> Result<String, String> {
+) -> Result<String, CompileError> {
     wgsl_sites(db, program, kernel, offsets).map(|(text, _)| text)
 }
 
@@ -119,13 +120,14 @@ pub fn wgsl_sites(
     program: Program,
     kernel: u32,
     offsets: Offsets<'_>,
-) -> Result<(String, Vec<Site>), String> {
-    let lowered = lower(db, program, kernel, offsets).map_err(|(why, _)| why)?;
+) -> Result<(String, Vec<Site>), CompileError> {
+    let lowered = lower(db, program, kernel, offsets)?;
     let module = &lowered.module;
-    let info = validate(module).map_err(|e| format!("the kernel's WGSL does not validate: {e}"))?;
+    let info = validate(module)
+        .map_err(|e| CompileError::internal(format!("the kernel's WGSL does not validate: {e}")))?;
     let text =
         naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::empty())
-            .map_err(|e| format!("writing the kernel's WGSL: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("writing the kernel's WGSL: {e}")))?;
     Ok((text, lowered.sites))
 }
 
@@ -142,7 +144,7 @@ pub fn memory_slots(
     program: Program,
     params: &Ty,
     offsets: Offsets<'_>,
-) -> Result<Vec<Slot>, String> {
+) -> Result<Vec<Slot>, CompileError> {
     let types = Types::new(moddil_sema::item_tree(db, program));
     let mut found = Vec::new();
     memory::find(&types, offsets, params, 0, &mut found)?;
@@ -185,13 +187,13 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         // The parameters' layout does not matter here, only that they can be read: a native
         // target's.
         let mut layouts = Layouts::new(items, Scalar::I64);
-        let Err((why, at)) = lower(db, program, k as u32, &mut layouts).and_then(|lowered| {
+        let Err(why) = lower(db, program, k as u32, &mut layouts).and_then(|lowered| {
             validate(&lowered.module)
-                .map_err(|e| (format!("its WGSL does not validate: {e}"), None))
+                .map_err(|e| CompileError::internal(format!("its WGSL does not validate: {e}")))
         }) else {
             continue;
         };
-        let (range, file) = match at {
+        let (range, file) = match why.place() {
             Some((Src::File(f), r)) => (r, f),
             _ => (sig.name_range, file),
         };
@@ -217,17 +219,15 @@ pub fn module(
     program: Program,
     kernel: u32,
     offsets: Offsets<'_>,
-) -> Result<Module, String> {
-    lower(db, program, kernel, offsets)
-        .map(|lowered| lowered.module)
-        .map_err(|(why, _)| why)
+) -> Result<Module, CompileError> {
+    lower(db, program, kernel, offsets).map(|lowered| lowered.module)
 }
 
 /// What naga's validator finds of `module`, or why it refuses it.
-fn validate(module: &Module) -> Result<ModuleInfo, String> {
+fn validate(module: &Module) -> Result<ModuleInfo, CompileError> {
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(module)
-        .map_err(|e| format!("{:?}", e.as_inner()))
+        .map_err(|e| CompileError::internal(format!("{:?}", e.as_inner())))
 }
 
 /// A kernel, lowered.
@@ -244,7 +244,7 @@ fn lower(
     program: Program,
     kernel: u32,
     offsets: Offsets<'_>,
-) -> Result<Lowered, (String, At)> {
+) -> Result<Lowered, CompileError> {
     let items = moddil_sema::item_tree(db, program);
     let mut module = Module::default();
     let mut types = Types::new(items);
@@ -275,16 +275,19 @@ fn lower(
                 sites: l.sites,
             })
         }
-        Err(why) => Err((why, l.at)),
+        Err(why) => Err(match l.at {
+            Some((src, range)) => why.or_at(src, range),
+            None => why,
+        }),
     }
 }
 
 /// The MIR of `item`'s body.
-fn body_of(db: &dyn Db, program: Program, item: Item) -> Result<&Body, String> {
+fn body_of(db: &dyn Db, program: Program, item: Item) -> Result<&Body, CompileError> {
     let owner = Owner::new(db, program, item);
     moddil_mir::mir_for(db, owner, moddil_syntax::target::Target::host())
         .as_ref()
-        .ok_or_else(|| "a program with errors".to_string())
+        .ok_or_else(|| CompileError::internal("a program with errors"))
 }
 
 /// How a function that fails tells its caller (`err.fail.1`): each thread's own variables,
@@ -381,7 +384,7 @@ impl Lowering<'_> {
         targs: &[Ty],
         caps: &[Option<Cap>],
         from: Tracked,
-    ) -> Result<Handle<Function>, String> {
+    ) -> Result<Handle<Function>, CompileError> {
         // The instance's own body, in its own types, its drops elaborated for them: a
         // kernel's values have nothing to drop, so there are no drops and no drop flags in it.
         let instance = moddil_mir::Instance::new(item, targs.to_vec());

@@ -1,5 +1,6 @@
 //! What an assignment computes: each rvalue's value, if it has one.
 
+use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, BinOp, Operand, Place, Projection, Rvalue, UnOp};
 use moddil_sema::{Num, Ty};
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, UnaryOperator};
@@ -9,7 +10,7 @@ use super::{Cap, FnLowering};
 use crate::types::ERROR_TYPE;
 
 /// An rvalue's value, or `None` for one with no value.
-type Value = Result<Option<Handle<Expression>>, String>;
+type Value = Result<Option<Handle<Expression>>, CompileError>;
 
 impl FnLowering<'_, '_, '_> {
     /// The value of `rv`, assigned to a place of type `ty`.
@@ -39,7 +40,9 @@ impl FnLowering<'_, '_, '_> {
             }
             Rvalue::Repeat(op, n) => {
                 let Ty::Len(n) = n else {
-                    return Err("an array of unknown length in a kernel".to_string());
+                    return Err(CompileError::unsupported(
+                        "an array of unknown length in a kernel",
+                    ));
                 };
                 let Some(th) = self.l.types.ty(ty)? else {
                     return Ok(None);
@@ -54,7 +57,7 @@ impl FnLowering<'_, '_, '_> {
             }
             Rvalue::ConstArg(n) => {
                 let Ty::Len(n) = n else {
-                    return Err("a length not known in a kernel".to_string());
+                    return Err(CompileError::unsupported("a length not known in a kernel"));
                 };
                 Some(self.const_wide(*n)?)
             }
@@ -62,7 +65,9 @@ impl FnLowering<'_, '_, '_> {
                 let n = self.len_of(place)?;
                 Some(self.wide_of_i32(n)?)
             }
-            Rvalue::Holds(_) => return Err("a linear value in a kernel".to_string()),
+            Rvalue::Holds(_) => {
+                return Err(CompileError::unsupported("a linear value in a kernel"));
+            }
             // Whether the error is of struct or enum `adt`: an error of several types says
             // which it is, and one type's is what it is.
             Rvalue::ErrorIs(place, adt) => {
@@ -98,7 +103,7 @@ impl FnLowering<'_, '_, '_> {
             Rvalue::Aggregate(kind, ops) => self.aggregate(kind, ops, ty)?,
             Rvalue::Discriminant(place) => {
                 let Some((ptr, _)) = self.place(place)? else {
-                    return Err("a variant of `()`".to_string());
+                    return Err(CompileError::unsupported("a variant of `()`"));
                 };
                 let tag = self.w.member(ptr, 0);
                 let tag = self.w.load(tag);
@@ -111,7 +116,11 @@ impl FnLowering<'_, '_, '_> {
                 };
                 Some(self.widened(v, &from, to)?)
             }
-            other => return Err(format!("`{other:?}` in a kernel")),
+            other => {
+                return Err(CompileError::unsupported(format!(
+                    "`{other:?}` in a kernel"
+                )));
+            }
         })
     }
 
@@ -128,9 +137,9 @@ impl FnLowering<'_, '_, '_> {
                 let which = match (&from, v) {
                     (Ty::Errors(_), Some(v)) => self.w.member(v, ERROR_TYPE),
                     _ => {
-                        let adt = from
-                            .adt()
-                            .ok_or_else(|| format!("an error of type `{from}`"))?;
+                        let adt = from.adt().ok_or_else(|| {
+                            CompileError::unsupported(format!("an error of type `{from}`"))
+                        })?;
                         self.w.lit(Literal::U32(adt))
                     }
                 };
@@ -158,8 +167,9 @@ impl FnLowering<'_, '_, '_> {
                 })))
             }
             (Ty::Errors(members), _) => {
-                let k = (members.iter().position(|m| *m == to))
-                    .ok_or_else(|| format!("an error of `{from}` as a `{to}`"))?;
+                let k = (members.iter().position(|m| *m == to)).ok_or_else(|| {
+                    CompileError::unsupported(format!("an error of `{from}` as a `{to}`"))
+                })?;
                 let index = self.l.types.error_member(&from, k)?;
                 Ok(index.and_then(|index| v.map(|v| self.w.member(v, index))))
             }
@@ -185,14 +195,18 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// The length of the array or slice at `place`, as a `u32`.
-    fn len_u32(&mut self, place: &Place) -> Result<Handle<Expression>, String> {
+    fn len_u32(&mut self, place: &Place) -> Result<Handle<Expression>, CompileError> {
         let n = self.len_of(place)?;
         Ok(self.w.bits_as(n, ScalarKind::Uint))
     }
 
     /// Whether `int` index `i` is in the bounds of the array or slice at `place`: its high word
     /// is 0 and its low below the length.
-    fn in_bounds(&mut self, i: &Operand, place: &Place) -> Result<Handle<Expression>, String> {
+    fn in_bounds(
+        &mut self,
+        i: &Operand,
+        place: &Place,
+    ) -> Result<Handle<Expression>, CompileError> {
         let i = self.operand(i)?.ok_or("an index")?;
         let n = self.len_u32(place)?;
         let (lo, hi) = (self.w.member(i, 0), self.w.member(i, 1));
@@ -209,7 +223,7 @@ impl FnLowering<'_, '_, '_> {
         a: &Operand,
         b: &Operand,
         place: &Place,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let a = self.operand(a)?.ok_or("an index")?;
         let b = self.operand(b)?.ok_or("an index")?;
         let n = self.len_u32(place)?;
@@ -251,10 +265,10 @@ impl FnLowering<'_, '_, '_> {
         &mut self,
         a: &Operand,
         b: &Operand,
-    ) -> Result<(Ty, Handle<Expression>, Handle<Expression>), String> {
+    ) -> Result<(Ty, Handle<Expression>, Handle<Expression>), CompileError> {
         let t = self.l.types.plain(&self.operand_ty(a));
         let (Some(a), Some(b)) = (self.operand(a)?, self.operand(b)?) else {
-            return Err("an operator on `()` in a kernel".to_string());
+            return Err(CompileError::unsupported("an operator on `()` in a kernel"));
         };
         Ok((t, a, b))
     }
@@ -264,7 +278,7 @@ impl FnLowering<'_, '_, '_> {
         op: BinOp,
         a: &Operand,
         b: &Operand,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let (t, a, b) = self.operands(a, b)?;
         if t == Ty::Int {
             return self.wide_binary(op, a, b);
@@ -296,7 +310,7 @@ impl FnLowering<'_, '_, '_> {
         op: BinOp,
         a: &Operand,
         b: &Operand,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let (t, a, b) = self.operands(a, b)?;
         Ok(match t {
             Ty::Int => {
@@ -353,7 +367,9 @@ impl FnLowering<'_, '_, '_> {
                 && self.l.types.slice_elem(&self.operand_ty(op)).is_some()
                 && self.cap_of(p) != Some(Cap::Memory)
             {
-                return Err("a slice of an array kept in a value, in a kernel".to_string());
+                return Err(CompileError::unsupported(
+                    "a slice of an array kept in a value, in a kernel",
+                ));
             }
             let v = self.operand(op)?;
             let v = match fields.as_ref().and_then(|fs| fs.get(k)) {
@@ -383,7 +399,7 @@ impl FnLowering<'_, '_, '_> {
         variant: u32,
         variants: &[Vec<Ty>],
         vals: Vec<Handle<Expression>>,
-    ) -> Result<Vec<Handle<Expression>>, String> {
+    ) -> Result<Vec<Handle<Expression>>, CompileError> {
         let mut members = vec![self.w.lit(Literal::I32(variant as i32))];
         let mut vals = vals.into_iter();
         for (v, fields) in variants.iter().enumerate() {

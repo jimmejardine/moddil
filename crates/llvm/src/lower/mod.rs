@@ -31,6 +31,7 @@ mod emit;
 mod frozen;
 pub(crate) mod shim;
 
+use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -208,9 +209,12 @@ impl<'db> Compiler<'db> {
         link: Link,
         threads: Threads,
         part: Option<Part>,
-    ) -> Result<Compiler<'db>, String> {
+    ) -> Result<Compiler<'db>, CompileError> {
         if spec.word() != Scalar::I64 {
-            return Err(format!("LLVM's lowering for {}", spec.name()));
+            return Err(CompileError::internal(format!(
+                "LLVM's lowering for {}",
+                spec.name()
+            )));
         }
         let items = moddil_sema::item_tree(db, program);
         Ok(Compiler {
@@ -274,12 +278,12 @@ impl<'db> Compiler<'db> {
         }
     }
 
-    pub(crate) fn pass(&mut self, ty: &Ty) -> Result<Pass, String> {
+    pub(crate) fn pass(&mut self, ty: &Ty) -> Result<Pass, CompileError> {
         Ok(pass_of(&*self.layouts.of(ty)?))
     }
 
     /// What a function whose result is a `ret` returns, with a status first if `status`.
-    pub(crate) fn result_type(&mut self, ret: &Ty, status: bool) -> Result<Type, String> {
+    pub(crate) fn result_type(&mut self, ret: &Ty, status: bool) -> Result<Type, CompileError> {
         let mut parts = Vec::new();
         if status {
             parts.push(self.ir.i8);
@@ -306,7 +310,7 @@ impl<'db> Compiler<'db> {
         ret: &Ty,
         closure: bool,
         status: bool,
-    ) -> Result<Type, String> {
+    ) -> Result<Type, CompileError> {
         let mut types = vec![self.ir.ptr];
         for (i, p) in params.iter().enumerate() {
             if closure && i == 0 {
@@ -501,29 +505,29 @@ impl<'db> Compiler<'db> {
 
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the
     /// first time it is named.
-    pub(crate) fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, String> {
+    pub(crate) fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, CompileError> {
         if !matches!(self.mono.kind(f), FnKind::Body(_)) {
-            return Err(format!(
+            return Err(CompileError::unsupported(format!(
                 "the built-in function `{}`",
                 self.items.fns[f as usize].name
-            ));
+            )));
         }
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
     }
 
     /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]).
-    pub(crate) fn declare_once(&mut self, c: &ClosureTy) -> Result<Func, String> {
+    pub(crate) fn declare_once(&mut self, c: &ClosureTy) -> Result<Func, CompileError> {
         let code = self.mono.once(c);
         self.declare_body(&code)
     }
 
-    pub(crate) fn declare(&mut self, inst: &Instance) -> Result<Func, String> {
+    pub(crate) fn declare(&mut self, inst: &Instance) -> Result<Func, CompileError> {
         self.declare_body(&Code::Item(inst.clone()))
     }
 
     /// `code`'s function, with the parameters' and the result's types its body has: declared
     /// (and queued to be compiled) the first time it is named.
-    pub(crate) fn declare_body(&mut self, code: &Code) -> Result<Func, String> {
+    pub(crate) fn declare_body(&mut self, code: &Code) -> Result<Func, CompileError> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].clone());
         }
@@ -551,7 +555,7 @@ impl<'db> Compiler<'db> {
         params: Vec<Ty>,
         ret: Ty,
         status: bool,
-    ) -> Result<Func, String> {
+    ) -> Result<Func, CompileError> {
         let ty = self.signature(&params, &ret, Self::is_closure(code), status)?;
         // In a part of the program's code it is the part's if the part has it, and
         // another's to define if not, under the name every part calls it by.
@@ -603,16 +607,20 @@ impl<'db> Compiler<'db> {
     /// `code`'s function as a vtable's slot calls it, one whose calls expect a status if
     /// `fails`: its own function where the two agree, and the body compiled a second time,
     /// returning a status that is always 0, where its own returns none.
-    pub(crate) fn declare_for_slot(&mut self, code: &Code, fails: bool) -> Result<Func, String> {
+    pub(crate) fn declare_for_slot(
+        &mut self,
+        code: &Code,
+        fails: bool,
+    ) -> Result<Func, CompileError> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
         if self.mono.returns_status(code) == fails {
             return self.declare_body(code);
         }
         if !fails {
-            return Err(format!(
+            return Err(CompileError::unsupported(format!(
                 "`{}`, which can fail, in a vtable's slot for a method that cannot",
                 body.name
-            ));
+            )));
         }
         if let Some(f) = self.in_slots.get(code) {
             return Ok(f.clone());
@@ -652,15 +660,17 @@ impl<'db> Compiler<'db> {
     }
 
     /// `ty`'s drop glue, `fn(*mut T)`.
-    pub(crate) fn glue(&mut self, ty: &Ty) -> Result<Func, String> {
+    pub(crate) fn glue(&mut self, ty: &Ty) -> Result<Func, CompileError> {
         if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts.unsized_adt(ty) {
-            return Err(format!("dropping a `{ty}` as a whole"));
+            return Err(CompileError::unsupported(format!(
+                "dropping a `{ty}` as a whole"
+            )));
         }
         self.glue_fn(&Code::Drop(ty.clone()))
     }
 
     /// The function of `code`, a type's glue, `fn(*mut T)`.
-    pub(crate) fn glue_fn(&mut self, code: &Code) -> Result<Func, String> {
+    pub(crate) fn glue_fn(&mut self, code: &Code) -> Result<Func, CompileError> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].clone());
         }
@@ -669,7 +679,7 @@ impl<'db> Compiler<'db> {
 
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
     /// nothing is left.
-    pub(crate) fn compile_queued(&mut self) -> Result<(), String> {
+    pub(crate) fn compile_queued(&mut self) -> Result<(), CompileError> {
         loop {
             if let Some(i) = self.queue.pop() {
                 let code = self.instances.code(i).clone();
@@ -764,7 +774,12 @@ impl<'db> Compiler<'db> {
     }
 
     /// The slot of `const` item `f` for `targs`, whose value is laid out as `ty`'s.
-    pub(crate) fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Value, String> {
+    pub(crate) fn static_slot(
+        &mut self,
+        f: u32,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<Value, CompileError> {
         let key = (f, targs.to_vec());
         if let Some(g) = self.statics.get(&key) {
             return Ok(*g);
@@ -797,7 +812,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The `Error` vtables of the members of error set (or error type) `errors`.
-    pub(crate) fn error_vtables(&mut self, errors: &Ty) -> Result<Value, String> {
+    pub(crate) fn error_vtables(&mut self, errors: &Ty) -> Result<Value, CompileError> {
         let table = self
             .mono
             .error_vtables(errors, self.layouts.word_bytes())
@@ -808,7 +823,7 @@ impl<'db> Compiler<'db> {
 
     /// The vtable of `ty` for `tr` ([`Mono::vtable`]): declared the first time it is asked
     /// for. Its number is its place in [`Compiler::dyn_types`].
-    pub(crate) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Value, String> {
+    pub(crate) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Value, CompileError> {
         let key = (ty.clone(), tr.clone());
         if let Some(d) = self.vtables.get(&key) {
             return Ok(*d);
@@ -845,7 +860,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// What a datum's word is the address of, declared in the module.
-    fn addr_of(&mut self, of: DataRef) -> Result<Value, String> {
+    fn addr_of(&mut self, of: DataRef) -> Result<Value, CompileError> {
         Ok(match of {
             DataRef::Vtable(ty, tr) => self.vtable(&ty, &tr)?,
             DataRef::Code(Code::Item(instance)) => self.declare(&instance)?.f,
@@ -858,17 +873,17 @@ impl<'db> Compiler<'db> {
     }
 
     /// The prelude's struct or enum `key`, as a type without arguments.
-    pub(crate) fn prelude_ty(&self, key: Lang) -> Result<Ty, String> {
+    pub(crate) fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
         let name = key.name();
         let a = self
             .items
             .lang(key)
-            .ok_or_else(|| format!("the prelude's `{name}`"))?;
+            .ok_or_else(|| CompileError::unsupported(format!("the prelude's `{name}`")))?;
         Ok(Ty::Adt(a, name.into(), std::sync::Arc::from([])))
     }
 
     /// The types of the errors entry point `item` can fail with.
-    pub(crate) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, String> {
+    pub(crate) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, CompileError> {
         let code = Code::Item(Instance::new(item, Vec::new()));
         let body = self.mono.code(&code).ok_or("a program with errors")?;
         Ok(body.fails.members())

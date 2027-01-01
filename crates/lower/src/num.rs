@@ -2,6 +2,7 @@
 //! the runtime, widening, conversions, and the numbers' built-in functions.
 
 use moddil_layout::{Scalar, Shape, word_num};
+use moddil_mir::CompileError;
 use moddil_mir::{BinOp, ConvertOp, FloatOp, IntOp, Operand, Rvalue, UnOp};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -19,7 +20,7 @@ fn any_float(ty: &Ty) -> bool {
 /// Operators and conversions.
 pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     /// An operator's value, or a widening's.
-    fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Self::V, String> {
+    fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Self::V, CompileError> {
         Ok(match r {
             Rvalue::Unary(op, a) => {
                 let ty = self.number_ty(a)?;
@@ -61,7 +62,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
                     BinOp::Le => Cmp::Sle,
                     BinOp::Gt => Cmp::Sgt,
                     BinOp::Ge => Cmp::Sge,
-                    op => return Err(format!("`{op:?}` on text")),
+                    op => return Err(CompileError::unsupported(format!("`{op:?}` on text"))),
                 };
                 let holds = self.cmp_int(by, c, 0);
                 self.boolean(holds)
@@ -99,12 +100,12 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
                 let v = self.value(a)?;
                 self.widen(&from, to, v)?
             }
-            _ => return Err(format!("this operation (`{r}`)")),
+            _ => return Err(CompileError::unsupported(format!("this operation (`{r}`)"))),
         })
     }
 
     /// The least value of signed integer type `ty`.
-    fn min(&mut self, ty: &Ty) -> Result<Self::V, String> {
+    fn min(&mut self, ty: &Ty) -> Result<Self::V, CompileError> {
         let s = self.scalar(ty)?;
         let least = match ty {
             Ty::Num(n) if n.is_odd() => n.int_range().0 as u128,
@@ -114,7 +115,13 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// `x op y`, of values of type `ty`: a comparison's is a `bool`.
-    fn binary(&mut self, op: BinOp, ty: &Ty, x: Self::V, y: Self::V) -> Result<Self::V, String> {
+    fn binary(
+        &mut self,
+        op: BinOp,
+        ty: &Ty,
+        x: Self::V,
+        y: Self::V,
+    ) -> Result<Self::V, CompileError> {
         // A 16-bit float's, on the `f64`s it is, rounded back once.
         if let Some(code) = half_code(ty) {
             let (a, b) = (self.half_to_f64(code, x), self.half_to_f64(code, y));
@@ -149,7 +156,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
                 BinOp::Le => FloatCmp::Le,
                 BinOp::Gt => FloatCmp::Gt,
                 BinOp::Ge => FloatCmp::Ge,
-                op => return Err(format!("`{op:?}` on floats")),
+                op => return Err(CompileError::unsupported(format!("`{op:?}` on floats"))),
             };
             let holds = self.fcmp(by, x, y);
             return Ok(self.boolean(holds));
@@ -214,7 +221,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         ty: &Ty,
         x: Self::V,
         y: Self::V,
-    ) -> Result<Self::Cond, String> {
+    ) -> Result<Self::Cond, CompileError> {
         if any_float(ty) {
             return Ok(self.always(false));
         }
@@ -293,7 +300,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// `v` of type `from` as the wider `to` (`num.widen.1`).
-    fn widen(&mut self, from: &Ty, to: &Ty, v: Self::V) -> Result<Self::V, String> {
+    fn widen(&mut self, from: &Ty, to: &Ty, v: Self::V) -> Result<Self::V, CompileError> {
         // A 16-bit float widens through the `f64` it is; a small integer to one, through the
         // `f64` it is too (both exact).
         if let Some(code) = half_code(from) {
@@ -316,12 +323,12 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
             (true, true) => self.float_to(v, t),
             (false, true) => self.float_of(v, t, signed(from)),
             (false, false) => self.resize(v, t, signed(from)),
-            (true, false) => return Err("a float as an integer".to_string()),
+            (true, false) => return Err(CompileError::unsupported("a float as an integer")),
         })
     }
 
     /// Splits scalar `v` of type `ty`, a number, a `bool` or a `char`, into two words of bits.
-    fn number_words(&mut self, v: Self::V, ty: &Ty) -> Result<(Self::V, Self::V), String> {
+    fn number_words(&mut self, v: Self::V, ty: &Ty) -> Result<(Self::V, Self::V), CompileError> {
         let lo = match self.scalar(ty)? {
             Scalar::I128 => return Ok(self.split(v)),
             Scalar::F64 => self.bitcast(v, Scalar::I64),
@@ -335,7 +342,12 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The scalar of number type `ty` with the bits in words `lo` and `hi`.
-    fn number_of_words(&mut self, lo: Self::V, hi: Self::V, ty: &Ty) -> Result<Self::V, String> {
+    fn number_of_words(
+        &mut self,
+        lo: Self::V,
+        hi: Self::V,
+        ty: &Ty,
+    ) -> Result<Self::V, CompileError> {
         let v = match self.scalar(ty)? {
             Scalar::I128 => self.join(lo, hi),
             Scalar::F64 => self.bitcast(lo, Scalar::F64),
@@ -367,7 +379,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
         let from = self.operand_ty(&args[0])?;
         let to = targs.last().cloned().ok_or("the type converted to")?;
@@ -412,7 +424,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         x: Self::V,
         from: &Ty,
         to: &Ty,
-    ) -> Result<(Self::Cond, Self::V), String> {
+    ) -> Result<(Self::Cond, Self::V), CompileError> {
         let (sf, st) = (self.scalar(from)?, self.scalar(to)?);
         // `truncate` and `wrap` keep the bits `to`'s width holds, of `x`'s bits read as
         // unsigned; the others, the value `x` is, where `to` is the wider.
@@ -460,7 +472,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         x: Self::V,
         (from, fc): (&Ty, u32),
         (to, tc): (&Ty, u32),
-    ) -> Result<(Self::Cond, Self::V), String> {
+    ) -> Result<(Self::Cond, Self::V), CompileError> {
         let name = op.name();
         let (lo, hi) = self.number_words(x, from)?;
         let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
@@ -486,7 +498,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         n: Num,
         op: FloatOp,
         args: &[Operand],
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let x = self.value(&args[0])?;
         Ok(match op {
             FloatOp::ToBits | FloatOp::FromBits => Val::Scalar(x),
@@ -504,7 +516,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         n: Num,
         op: FloatOp,
         args: &[Operand],
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let x = self.value(&args[0])?;
         if let Some(f) = FloatFn::of(op) {
             return Ok(Val::Scalar(self.float_fn(f, x)));
@@ -550,7 +562,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         op: FloatOp,
         x: Self::V,
         y: Self::V,
-    ) -> Result<Self::V, String> {
+    ) -> Result<Self::V, CompileError> {
         let name = op.name();
         let Some(k) = moddil_rt::FLOAT_FNS.iter().position(|f| *f == name) else {
             return unsupported(name);
@@ -565,7 +577,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// A built-in of `int`: rotation.
-    fn int_intrinsic(&mut self, op: IntOp, args: &[Operand]) -> Result<Val<Self>, String> {
+    fn int_intrinsic(&mut self, op: IntOp, args: &[Operand]) -> Result<Val<Self>, CompileError> {
         Ok(match op {
             IntOp::RotateLeft => {
                 let (x, y) = (self.value(&args[0])?, self.value(&args[1])?);

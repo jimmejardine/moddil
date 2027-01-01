@@ -1,0 +1,18 @@
+[package]
+name = "moddil-env"
+description = "The environment variables moddil reads: each named, described and read in one place"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+moddil-test-support.workspace = true
+
+[lints]
+workspace = true

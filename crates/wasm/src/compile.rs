@@ -8,6 +8,7 @@
 //! types, the sites by their numbers, and the types its vtables are of.
 
 use moddil_layout::Layouts;
+use moddil_mir::CompileError;
 use moddil_native::backend::Site;
 use moddil_sema::{Database, Db, Item, ItemTree, Program, Ty};
 
@@ -53,7 +54,7 @@ pub fn compile_kept<'db>(
     db: &'db Database,
     program: Program,
     entries: &[Item],
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     kept(db, program, &format!("a run's {entries:?}"), || {
         compile(db, program, entries)
     })
@@ -68,7 +69,7 @@ pub fn compile_main_kept(
     db: &Database,
     program: Program,
     main: u32,
-) -> Result<Compiled<'_>, String> {
+) -> Result<Compiled<'_>, CompileError> {
     kept(db, program, &format!("a build's `main` {main}"), || {
         compile_main(db, program, main)
     })
@@ -80,13 +81,13 @@ fn kept<'db>(
     db: &'db Database,
     program: Program,
     of: &str,
-    compile: impl FnOnce() -> Result<Compiled<'db>, String>,
-) -> Result<Compiled<'db>, String> {
+    compile: impl FnOnce() -> Result<Compiled<'db>, CompileError>,
+) -> Result<Compiled<'db>, CompileError> {
     if !moddil_interp::checked::keeps() {
         return compile();
     }
     // All the code depends on beside the program and this compiler.
-    let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
+    let verifying = moddil_env::VERIFY_ELIDED.is_set();
     let how = format!("a WebAssembly module, {of}, verifying {verifying}");
     if let Some(parts) = moddil_interp::checked::made(db, program, &how)
         && let Ok([beside, bytes]) = <[Vec<u8>; 2]>::try_from(parts)
@@ -109,7 +110,7 @@ fn kept<'db>(
         sites: c.sites,
         dyn_types: c.dyn_types,
     };
-    let written = postcard::to_stdvec(&beside).map_err(|e| e.to_string())?;
+    let written = postcard::to_stdvec(&beside).map_err(CompileError::internal)?;
     let parts = [written, c.bytes];
     moddil_interp::checked::keep_made(db, program, &how, &parts);
     let [_, bytes] = parts;
@@ -133,7 +134,7 @@ pub fn compile<'db>(
     db: &'db dyn Db,
     program: Program,
     entries: &[Item],
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     finish(moddil_native::backend::lower(
         db,
         program,
@@ -148,7 +149,11 @@ pub fn compile<'db>(
 /// # Errors
 ///
 /// As [`compile`], and if `main` gives something other than `()` or `ExitCode`.
-pub fn compile_main(db: &dyn Db, program: Program, main: u32) -> Result<Compiled<'_>, String> {
+pub fn compile_main(
+    db: &dyn Db,
+    program: Program,
+    main: u32,
+) -> Result<Compiled<'_>, CompileError> {
     finish(moddil_native::backend::lower_main(
         db,
         program,
@@ -159,7 +164,7 @@ pub fn compile_main(db: &dyn Db, program: Program, main: u32) -> Result<Compiled
 
 fn finish(
     lowered: moddil_native::backend::Lowered<'_, WasmModule>,
-) -> Result<Compiled<'_>, String> {
+) -> Result<Compiled<'_>, CompileError> {
     // Room for any entry's result and any error, after its id.
     let mut layouts = Layouts::new(lowered.items, moddil_layout::WASM32_WORD);
     let mut out = 0;

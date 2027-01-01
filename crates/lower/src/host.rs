@@ -2,8 +2,10 @@
 //! scope, a `catch` arm's errors, the log, the GPU and the OS.
 
 use moddil_layout::wide;
+use moddil_mir::CompileError;
 use moddil_mir::{AllocOp, CatchOp, GpuOp, Helper, LogOp, Operand, OsOp, RuntimeOp, TrapClass};
 use moddil_rt::RtFn;
+use moddil_rt::asked::{Channel as Kind, FileAt, FileCtl, FilePath, FilePaths, FileSet};
 use moddil_sema::{Src, Ty};
 use moddil_syntax::TextRange;
 
@@ -64,10 +66,10 @@ fn os_call(op: OsOp) -> (RtFn, &'static [Arg], Gives) {
         OsOp::TermRaw => (RtFn::OsTermRaw, &[V(0)], Result),
         OsOp::Connect => (RtFn::OsConnect, &[T(0), V(1)], Result),
         OsOp::Fetch => (RtFn::OsFetch, &[T(0), T(1), T(2), T(3)], Result),
-        OsOp::Incoming => (RtFn::OsChannel, &[N(0), V(0)], Channel),
-        OsOp::Arrivals => (RtFn::OsChannel, &[N(1), V(0)], Channel),
-        OsOp::Signals => (RtFn::OsChannel, &[N(2), N(0)], Channel),
-        OsOp::Room => (RtFn::OsChannel, &[N(3), V(0)], Channel),
+        OsOp::Incoming => (RtFn::OsChannel, &[N(Kind::Incoming as i64), V(0)], Channel),
+        OsOp::Arrivals => (RtFn::OsChannel, &[N(Kind::Arrivals as i64), V(0)], Channel),
+        OsOp::Signals => (RtFn::OsChannel, &[N(Kind::Signals as i64), N(0)], Channel),
+        OsOp::Room => (RtFn::OsChannel, &[N(Kind::Room as i64), V(0)], Channel),
         OsOp::Take => (RtFn::OsTake, &[V(0), T(1)], Result),
         OsOp::TakeLine => (RtFn::OsTakeLine, &[V(0), T(1)], Result),
         OsOp::Unsent => (RtFn::OsUnsent, &[V(0)], Result),
@@ -79,41 +81,128 @@ fn os_call(op: OsOp) -> (RtFn, &'static [Arg], Gives) {
         OsOp::FileRead => (RtFn::OsFileRead, &[V(0), T(1)], Result),
         OsOp::FileWrite => (RtFn::OsFileWrite, &[V(0), T(1)], Result),
         OsOp::FileClose => (RtFn::OsFileClose, &[V(0)], Result),
-        OsOp::FileSeek => (RtFn::OsFileCtl, &[N(0), V(0), V(1), V(2)], Result),
-        OsOp::FileSync => (RtFn::OsFileCtl, &[N(1), V(0), N(0), N(0)], Result),
-        OsOp::FileSyncData => (RtFn::OsFileCtl, &[N(2), V(0), N(0), N(0)], Result),
-        OsOp::FileReadAt => (RtFn::OsFileAt, &[N(0), V(0), V(1), T(2)], Result),
-        OsOp::FileWriteAt => (RtFn::OsFileAt, &[N(1), V(0), V(1), T(2)], Result),
-        OsOp::FileStatOpen => (RtFn::OsFileAt, &[N(2), V(0), N(0), T(1)], Result),
-        OsOp::FileSetTimes => (RtFn::OsFileSet, &[N(0), V(0), T(1), V(2), Or0(3)], Result),
-        OsOp::FileSetReadOnly => (RtFn::OsFileSet, &[N(1), V(0), T(1), V(2), Or0(3)], Result),
-        OsOp::FileSetMode => (RtFn::OsFileSet, &[N(2), V(0), T(1), V(2), Or0(3)], Result),
+        OsOp::FileSeek => (
+            RtFn::OsFileCtl,
+            &[N(FileCtl::Seek as i64), V(0), V(1), V(2)],
+            Result,
+        ),
+        OsOp::FileSync => (
+            RtFn::OsFileCtl,
+            &[N(FileCtl::Sync as i64), V(0), N(0), N(0)],
+            Result,
+        ),
+        OsOp::FileSyncData => (
+            RtFn::OsFileCtl,
+            &[N(FileCtl::SyncData as i64), V(0), N(0), N(0)],
+            Result,
+        ),
+        OsOp::FileReadAt => (
+            RtFn::OsFileAt,
+            &[N(FileAt::Read as i64), V(0), V(1), T(2)],
+            Result,
+        ),
+        OsOp::FileWriteAt => (
+            RtFn::OsFileAt,
+            &[N(FileAt::Write as i64), V(0), V(1), T(2)],
+            Result,
+        ),
+        OsOp::FileStatOpen => (
+            RtFn::OsFileAt,
+            &[N(FileAt::Stat as i64), V(0), N(0), T(1)],
+            Result,
+        ),
+        OsOp::FileSetTimes => (
+            RtFn::OsFileSet,
+            &[N(FileSet::Times as i64), V(0), T(1), V(2), Or0(3)],
+            Result,
+        ),
+        OsOp::FileSetReadOnly => (
+            RtFn::OsFileSet,
+            &[N(FileSet::ReadOnly as i64), V(0), T(1), V(2), Or0(3)],
+            Result,
+        ),
+        OsOp::FileSetMode => (
+            RtFn::OsFileSet,
+            &[N(FileSet::Mode as i64), V(0), T(1), V(2), Or0(3)],
+            Result,
+        ),
         OsOp::FileSetTimesOpen => (
             RtFn::OsFileSet,
-            &[N(3), V(0), Null, N(0), V(1), Or0(2)],
+            &[N(FileSet::TimesOpen as i64), V(0), Null, N(0), V(1), Or0(2)],
             Result,
         ),
         OsOp::FileSetReadOnlyOpen => (
             RtFn::OsFileSet,
-            &[N(4), V(0), Null, N(0), V(1), Or0(2)],
+            &[
+                N(FileSet::ReadOnlyOpen as i64),
+                V(0),
+                Null,
+                N(0),
+                V(1),
+                Or0(2),
+            ],
             Result,
         ),
         OsOp::FileSetModeOpen => (
             RtFn::OsFileSet,
-            &[N(5), V(0), Null, N(0), V(1), Or0(2)],
+            &[N(FileSet::ModeOpen as i64), V(0), Null, N(0), V(1), Or0(2)],
             Result,
         ),
-        OsOp::FileSize => (RtFn::OsFilePath, &[N(0), V(0), T(1)], Result),
-        OsOp::FileRemove => (RtFn::OsFilePath, &[N(1), V(0), T(1)], Result),
-        OsOp::DirCreate => (RtFn::OsFilePath, &[N(2), V(0), T(1)], Result),
-        OsOp::FileRoot => (RtFn::OsFilePath, &[N(3), V(0), T(1)], Result),
-        OsOp::FileRename => (RtFn::OsFilePaths, &[N(0), V(0), T(1), T(2)], Result),
-        OsOp::DirList => (RtFn::OsFilePaths, &[N(1), V(0), T(1), T(2)], Result),
-        OsOp::FileStat => (RtFn::OsFilePaths, &[N(2), V(0), T(1), T(2)], Result),
-        OsOp::LinkStat => (RtFn::OsFilePaths, &[N(3), V(0), T(1), T(2)], Result),
-        OsOp::Symlink => (RtFn::OsFilePaths, &[N(4), V(0), T(1), T(2)], Result),
-        OsOp::ReadLink => (RtFn::OsFilePaths, &[N(5), V(0), T(1), T(2)], Result),
-        OsOp::HardLink => (RtFn::OsFilePaths, &[N(6), V(0), T(1), T(2)], Result),
+        OsOp::FileSize => (
+            RtFn::OsFilePath,
+            &[N(FilePath::Size as i64), V(0), T(1)],
+            Result,
+        ),
+        OsOp::FileRemove => (
+            RtFn::OsFilePath,
+            &[N(FilePath::Remove as i64), V(0), T(1)],
+            Result,
+        ),
+        OsOp::DirCreate => (
+            RtFn::OsFilePath,
+            &[N(FilePath::CreateDir as i64), V(0), T(1)],
+            Result,
+        ),
+        OsOp::FileRoot => (
+            RtFn::OsFilePath,
+            &[N(FilePath::Root as i64), V(0), T(1)],
+            Result,
+        ),
+        OsOp::FileRename => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::Rename as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::DirList => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::List as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::FileStat => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::Stat as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::LinkStat => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::LinkStat as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::Symlink => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::Symlink as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::ReadLink => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::ReadLink as i64), V(0), T(1), T(2)],
+            Result,
+        ),
+        OsOp::HardLink => (
+            RtFn::OsFilePaths,
+            &[N(FilePaths::HardLink as i64), V(0), T(1), T(2)],
+            Result,
+        ),
     }
 }
 
@@ -128,7 +217,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Catch,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match op {
             RuntimeOp::Os(op) => self.os(op, args, d),
             RuntimeOp::Gpu(op) => self.gpu(op, targs, args, d),
@@ -147,7 +236,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         texts: &[usize],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let mut vals = Vec::new();
         for (k, a) in args.iter().enumerate() {
             if texts.contains(&k) {
@@ -164,7 +253,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The handle the runtime gave, as the value (of one field, or one in each) at `d`.
-    fn handle_into(&mut self, id: Self::V, d: &PlaceRef<Self>) -> Result<(), String> {
+    fn handle_into(&mut self, id: Self::V, d: &PlaceRef<Self>) -> Result<(), CompileError> {
         let a = self.addr_of(d)?;
         self.store(id, a, 0);
         Ok(())
@@ -172,7 +261,12 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The ambient log (`obs.log.1`): the message's text to standard error, then the message
     /// dropped.
-    fn log(&mut self, op: LogOp, args: &[Operand], range: TextRange) -> Result<Val<Self>, String> {
+    fn log(
+        &mut self,
+        op: LogOp,
+        args: &[Operand],
+        range: TextRange,
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.level();
         let msg_ty = self.operand_ty(&args[1])?;
         let Val::Mem(msg) = self.operand(&args[1])? else {
@@ -199,9 +293,11 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The two words of the `&dyn Alloc` or `&dyn Logger` that `o` is, as numbers: its data and
     /// its vtable.
-    fn dyn_words(&mut self, o: &Operand) -> Result<[Self::V; 2], String> {
+    fn dyn_words(&mut self, o: &Operand) -> Result<[Self::V; 2], CompileError> {
         let Val::Mem(w) = self.operand(o)? else {
-            return Err("an allocator not as a `&dyn Alloc`".to_string());
+            return Err(CompileError::unsupported(
+                "an allocator not as a `&dyn Alloc`",
+            ));
         };
         let data = self.load_word(w, 0);
         let vt = self.load_word(w, self.wide_at(wide::META));
@@ -209,7 +305,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The address a range of an allocator's starts at, `o`, as a number.
-    fn range_start(&mut self, o: &Operand) -> Result<Self::V, String> {
+    fn range_start(&mut self, o: &Operand) -> Result<Self::V, CompileError> {
         let p = self.value(o)?;
         Ok(self.as_int(p))
     }
@@ -222,7 +318,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         op: AllocOp,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // Those the runtime does as they are: the allocators, the observers, the trace the
         // task is in (`obs.trace.1`) and its spans (`obs.span.1`), and memory itself.
         let f = match op {
@@ -301,7 +397,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         op: CatchOp,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let f = match op {
             CatchOp::Begin => RtFn::CatchBegin,
             CatchOp::End => RtFn::CatchEnd,
@@ -330,7 +426,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let (db, program) = self.program();
         let kernel = || {
             moddil_gpu::kernel_of(db, program, &targs[0]).ok_or_else(|| {
@@ -398,7 +494,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
             // `Receiver`'s, as for a channel the OS feeds.
             GpuOp::Completion => {
                 let launch = self.value(&args[0])?;
-                let kind = self.int(4);
+                let kind = self.int(Kind::Launch as i64);
                 let c = self
                     .rt_call(RtFn::OsChannel, &[kind, launch])
                     .expect("a channel");
@@ -442,7 +538,7 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// A call of the `core` mod's `os` module, `op`, into `d` (`os.1`): the runtime's function
     /// for it, with each `&str` and `&[u8]` as its address and length.
-    fn os(&mut self, op: OsOp, args: &[Operand], d: &PlaceRef<Self>) -> Result<(), String> {
+    fn os(&mut self, op: OsOp, args: &[Operand], d: &PlaceRef<Self>) -> Result<(), CompileError> {
         let (f, given, gives) = os_call(op);
         let mut vals = Vec::new();
         for a in given.iter().copied() {

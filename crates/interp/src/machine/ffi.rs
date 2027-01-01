@@ -299,7 +299,7 @@ impl Machine<'_> {
                         "moddil: it was in {what}: the run ends there, the rest of it unreported"
                     );
                 }
-                std::process::exit(70);
+                std::process::exit(moddil_sched::TRAPPED.into());
             }
             Err(stop) => *stopped = Some(stop),
         }

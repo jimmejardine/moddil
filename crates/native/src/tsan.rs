@@ -16,6 +16,7 @@
 //!
 //! The JIT binds the entry points from `moddil_rt::symbols`.
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 
 use cranelift_codegen::CodegenError;
@@ -117,11 +118,17 @@ pub(crate) fn instrument<M: Module>(module: &mut M, func: &mut ir::Function) -> 
 
 /// The call instruction `inst` needs, if any; or what it does that the sanitizer has no entry
 /// point for.
-fn call_for(func: &ir::Function, inst: ir::Inst, words: &[DataId]) -> Result<Option<Call>, String> {
+fn call_for(
+    func: &ir::Function,
+    inst: ir::Inst,
+    words: &[DataId],
+) -> Result<Option<Call>, CompileError> {
     let dfg = &func.dfg;
     let plain = |write: bool, bytes: u32, addr: ir::Value, offset: i32| {
         if !matches!(bytes, 1 | 2 | 4 | 8 | 16) {
-            return Err(format!("an access of {bytes} bytes"));
+            return Err(CompileError::unsupported(format!(
+                "an access of {bytes} bytes"
+            )));
         }
         if in_frame(dfg, addr) || is_word(func, addr, words) {
             return Ok(None);
@@ -136,7 +143,7 @@ fn call_for(func: &ir::Function, inst: ir::Inst, words: &[DataId]) -> Result<Opt
     };
     let atomic = |op: &str, ty: ir::Type, args: Vec<ir::Value>, orders: usize| {
         if !matches!(ty, types::I8 | types::I16 | types::I32 | types::I64) {
-            return Err(format!("an atomic `{ty}`"));
+            return Err(CompileError::unsupported(format!("an atomic `{ty}`")));
         }
         Ok(Some(Call {
             name: format!("__tsan_atomic{}_{op}", ty.bits()),
@@ -205,7 +212,7 @@ fn call_for(func: &ir::Function, inst: ir::Inst, words: &[DataId]) -> Result<Opt
             || data.opcode().can_store()
             || data.opcode() == Opcode::Fence =>
         {
-            Err(format!("`{}`", data.opcode()))
+            Err(CompileError::unsupported(format!("`{}`", data.opcode())))
         }
         _ => Ok(None),
     }

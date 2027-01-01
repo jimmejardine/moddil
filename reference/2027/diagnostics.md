@@ -177,4 +177,5 @@ program from running, and conformance tests expect them like errors.
 | W0202 | A field of an odd-width integer outside a packed struct | [num.types.3](numbers.md) |
 
 Implementations may add codes of their own outside the `E` series. The stage-0 compiler reports
-`I0001` for valid Moddil it does not support yet.
+`I0001` for valid Moddil it does not support yet, and `I0002` for a program a backend did not
+compile because it is past a limit of the backend's, or by a fault of the compiler's own.

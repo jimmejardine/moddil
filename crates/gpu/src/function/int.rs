@@ -3,6 +3,7 @@
 //! function for it.
 
 use moddil_mir::BinOp;
+use moddil_mir::CompileError;
 use moddil_sema::{Def, Item};
 use naga::{Expression, Handle, Literal, UnaryOperator};
 
@@ -10,7 +11,7 @@ use super::FnLowering;
 
 impl FnLowering<'_, '_, '_> {
     /// The `int` `i`, as its two words.
-    pub(super) fn const_wide(&mut self, i: i64) -> Result<Handle<Expression>, String> {
+    pub(super) fn const_wide(&mut self, i: i64) -> Result<Handle<Expression>, CompileError> {
         let ty = self.l.types.wide()?;
         let lo = self.w.lit(Literal::U32(i as u32));
         let hi = self.w.lit(Literal::U32((i >> 32) as u32));
@@ -21,7 +22,7 @@ impl FnLowering<'_, '_, '_> {
     pub(super) fn wide_of_i32(
         &mut self,
         x: Handle<Expression>,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let ty = self.l.types.wide()?;
         Ok(self.w.wide_of_i32(ty, x))
     }
@@ -30,7 +31,7 @@ impl FnLowering<'_, '_, '_> {
     pub(super) fn wide_of_u32(
         &mut self,
         x: Handle<Expression>,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let ty = self.l.types.wide()?;
         let hi = self.w.lit(Literal::U32(0));
         Ok(self.w.wide(ty, x, hi))
@@ -41,9 +42,11 @@ impl FnLowering<'_, '_, '_> {
         &mut self,
         name: &str,
         args: Vec<Handle<Expression>>,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let Some(Def::Fn(id)) = self.l.items.core_item("gpu", name) else {
-            return Err(format!("`core::gpu::{name}`, for `int` in a kernel"));
+            return Err(CompileError::unsupported(format!(
+                "`core::gpu::{name}`, for `int` in a kernel"
+            )));
         };
         let h = self.function(Item::Fn(id), &[], &[])?;
         Ok(self.call_value(h, args))
@@ -55,7 +58,7 @@ impl FnLowering<'_, '_, '_> {
         op: BinOp,
         a: Handle<Expression>,
         b: Handle<Expression>,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         // The function, its arguments, and whether the result is its opposite.
         let (name, args, negated) = match op {
             BinOp::Add => ("wide_add", vec![a, b], false),

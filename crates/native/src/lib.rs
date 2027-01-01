@@ -12,6 +12,7 @@ pub mod show;
 #[cfg(moddil_tsan)]
 mod tsan;
 
+use moddil_mir::CompileError;
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, Program};
 use moddil_syntax::TextRange;
@@ -20,7 +21,7 @@ use moddil_syntax::TextRange;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Native {
     /// Something the program reaches is not compiled natively yet: what.
-    Unsupported(String),
+    Unsupported(CompileError),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
     /// `assert`, each part of its condition with its value if it was evaluated; and, for a
     /// deadlock, what each task waits for.

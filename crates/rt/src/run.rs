@@ -15,10 +15,12 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
+use crate::asked::{Channel, FileAt, FileCtl, FilePath, FilePaths, FileSet};
 use crate::baton::{self, Baton, DropFn, TaskFn};
 use crate::sched::{Failure, Op, Outcome, Scheduler, Wait};
 use crate::turns::Turns;
@@ -133,9 +135,7 @@ impl Ctx {
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         #[cfg(not(target_arch = "wasm32"))]
         crate::executors::entered();
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state.lock().held()
     }
 }
 
@@ -442,10 +442,7 @@ pub(crate) fn ctx() -> Arc<Ctx> {
 /// The run's state, locked. What `f` makes ready gets a turn if one is free.
 pub(crate) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let c = ctx();
-    let mut s = c
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = c.state.lock().held();
     let r = f(&mut s);
     let s = &mut *s;
     if s.turns.can_hand_out(&s.sched) && s.turns.hand_out(&mut s.sched) {
@@ -457,10 +454,7 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// The run's [`Report`], locked.
 pub(crate) fn report<R>(f: impl FnOnce(&mut Report) -> R) -> R {
     let c = ctx();
-    let mut r = c
-        .report
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut r = c.report.lock().held();
     f(&mut r)
 }
 
@@ -468,9 +462,7 @@ pub(crate) fn report<R>(f: impl FnOnce(&mut Report) -> R) -> R {
 pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
     let c = ctx();
     match c.os.get() {
-        Some(os) => f(Some(
-            &mut os.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-        )),
+        Some(os) => f(Some(&mut os.lock().held())),
         None => f(None),
     }
 }
@@ -1098,10 +1090,7 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
     let spec = unsafe { &*spec };
     let c = ctx();
     let me = me();
-    let mut s = c
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = c.state.lock().held();
     let t = s
         .sched
         .spawn(scope as usize, false, baton::drop_of(spec.drop));
@@ -1793,7 +1782,7 @@ pub extern "C" fn trapped() -> i32 {
 pub extern "C" fn callback_trapped() {
     crate::os::flush_stdout();
     eprintln!("moddil: a trap in a Moddil function called from C; the process ends");
-    std::process::exit(70);
+    std::process::exit(crate::TRAPPED.into());
 }
 
 /// `core::gpu::frame` (`gpu.1`): the next frame's 8 words into `out`. Outside a run of `main`
@@ -1898,17 +1887,16 @@ pub unsafe extern "C" fn os_fetch(
     id as u64
 }
 
-/// `core::os::incoming`, `arrivals`, `signals` and `room` (kinds 0 to 3), and
-/// `core::gpu::completion` (4): the channel the OS feeds for `id`.
+/// The channel the OS feeds for `id`, of the kind [`Channel`] numbers.
 #[unsafe(export_name = "moddil_rt_os_channel")]
 pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
     use crate::sched::OsSource;
-    let kind = match kind {
-        0 => OsSource::Incoming,
-        1 => OsSource::Arrivals,
-        3 => OsSource::Room,
-        4 => OsSource::Launch,
-        _ => OsSource::Signals,
+    let kind = match Channel::of(kind) {
+        Channel::Incoming => OsSource::Incoming,
+        Channel::Arrivals => OsSource::Arrivals,
+        Channel::Signals => OsSource::Signals,
+        Channel::Room => OsSource::Room,
+        Channel::Launch => OsSource::Launch,
     };
     // A connection is served from the reactor of the worker whose task asks for its bytes.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2078,20 +2066,18 @@ pub extern "C" fn os_file_close(id: u64) -> u64 {
     crate::files::close(id as i64) as u64
 }
 
-/// `core::os::file_seek`, `file_sync` and `file_sync_data` (`what` 0, 1 and 2) of file `id`: a
-/// seek to `a` from `b`.
+/// What [`FileCtl`] numbers, of file `id`: a seek to `a` from `b`.
 #[unsafe(export_name = "moddil_rt_os_file_ctl")]
 pub extern "C" fn os_file_ctl(what: u64, id: u64, a: u64, b: u64) -> u64 {
     let id = id as i64;
-    (match what {
-        0 => crate::files::seek(id, a as i64, b as i64),
-        1 => crate::files::sync(id, false),
-        _ => crate::files::sync(id, true),
+    (match FileCtl::of(what) {
+        FileCtl::Seek => crate::files::seek(id, a as i64, b as i64),
+        FileCtl::Sync => crate::files::sync(id, false),
+        FileCtl::SyncData => crate::files::sync(id, true),
     }) as u64
 }
 
-/// `core::os::file_read_at`, `file_write_at` and `file_stat_open` (`what` 0, 1 and 2): file `id`
-/// at `offset`, and the `n` bytes at `p`.
+/// What [`FileAt`] numbers: file `id` at `offset`, and the `n` bytes at `p`.
 ///
 /// # Safety
 ///
@@ -2101,15 +2087,14 @@ pub unsafe extern "C" fn os_file_at(what: u64, id: u64, offset: u64, p: *mut u8,
     // SAFETY: as the caller says.
     let buf = unsafe { std::slice::from_raw_parts_mut(p, n as usize) };
     let (id, offset) = (id as i64, Some(offset as i64));
-    (match what {
-        0 => crate::files::read(id, offset, buf),
-        1 => crate::files::write(id, offset, buf),
-        _ => crate::files::stat_open(id, buf),
+    (match FileAt::of(what) {
+        FileAt::Read => crate::files::read(id, offset, buf),
+        FileAt::Write => crate::files::write(id, offset, buf),
+        FileAt::Stat => crate::files::stat_open(id, buf),
     }) as u64
 }
 
-/// `core::os::file_size`, `file_remove`, `dir_create` and `file_root` (`what` 0 to 3), of the
-/// path in the `n` bytes of text at `p`, resolved at root `at`.
+/// What [`FilePath`] numbers, of the path in the `n` bytes of text at `p`, resolved at root `at`.
 ///
 /// # Safety
 ///
@@ -2122,8 +2107,8 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
     let paths = |io: fn(&crate::files::Fs, i64, &str) -> i64| {
         crate::files::on_paths(|fs| io(fs, at, &path))
     };
-    (match what {
-        0 => {
+    (match FilePath::of(what) {
+        FilePath::Size => {
             // What is at the path, as `file_stat` asks: a directory has no size.
             let mut st = [0u8; 56];
             match crate::files::stat(at, &path, true, &mut st) {
@@ -2137,14 +2122,13 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
                 c => c,
             }
         }
-        1 => paths(|fs, at, p| fs.remove(at, p)),
-        2 => paths(|fs, at, p| fs.create_dir(at, p)),
-        _ => crate::files::root(at, &path),
+        FilePath::Remove => paths(|fs, at, p| fs.remove(at, p)),
+        FilePath::CreateDir => paths(|fs, at, p| fs.create_dir(at, p)),
+        FilePath::Root => crate::files::root(at, &path),
     }) as u64
 }
 
-/// `core::os::file_rename`, `dir_list`, `file_stat`, `link_stat`, `symlink`, `read_link` and
-/// `hard_link` (`what` 0 to 6), at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
+/// What [`FilePaths`] numbers, at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
 /// bytes at `q`, the second path's text (the link's, for `symlink`, whose target is the first)
 /// or where the result goes.
 ///
@@ -2164,27 +2148,22 @@ pub unsafe extern "C" fn os_file_paths(
     let path = unsafe { text_at(p, n) };
     // SAFETY: as the caller says.
     let out = unsafe { std::slice::from_raw_parts_mut(q, m as usize) };
-    let second = match what {
-        0 | 4 | 6 => String::from_utf8_lossy(out).into_owned(),
-        _ => String::new(),
-    };
+    let second = || String::from_utf8_lossy(out).into_owned();
     let at = at as i64;
-    if what == 2 || what == 3 {
-        return crate::files::stat(at, &path, what == 2, out) as u64;
-    }
-    crate::files::on_paths(|fs| match what {
-        0 => fs.rename(at, &path, &second),
-        1 => fs.list(at, &path, out),
-        4 => fs.symlink(at, &path, &second),
-        5 => fs.read_link(at, &path, out),
-        _ => fs.hard_link(at, &path, &second),
+    (match FilePaths::of(what) {
+        FilePaths::Rename => crate::files::on_paths(|fs| fs.rename(at, &path, &second())),
+        FilePaths::List => crate::files::on_paths(|fs| fs.list(at, &path, out)),
+        FilePaths::Stat => crate::files::stat(at, &path, true, out),
+        FilePaths::LinkStat => crate::files::stat(at, &path, false, out),
+        FilePaths::Symlink => crate::files::on_paths(|fs| fs.symlink(at, &path, &second())),
+        FilePaths::ReadLink => crate::files::on_paths(|fs| fs.read_link(at, &path, out)),
+        FilePaths::HardLink => crate::files::on_paths(|fs| fs.hard_link(at, &path, &second())),
     }) as u64
 }
 
-/// `core::os::file_set_times`, `file_set_read_only` and `file_set_mode` (`what` 0 to 2), of the
-/// path in the `n` bytes of text at `p`, resolved at root `at`: the times modified and accessed
-/// `a` and `b`, whether it is read-only `a`, or the mode `a`. And the three of an open file
-/// (`what` 3 to 5), `at` its number, with no path.
+/// What [`FileSet`] numbers, of the path in the `n` bytes of text at `p`, resolved at root `at`:
+/// the times modified and accessed `a` and `b`, whether it is read-only `a`, or the mode `a`. Of
+/// an open file `at` is its number, and there is no path.
 ///
 /// # Safety
 ///
@@ -2199,15 +2178,19 @@ pub unsafe extern "C" fn os_file_set(
     b: u64,
 ) -> u64 {
     let (at, a, b) = (at as i64, a as i64, b as i64);
-    if what >= 3 {
-        return crate::files::set_open(what - 3, at, a, b) as u64;
+    let what = FileSet::of(what);
+    if matches!(
+        what,
+        FileSet::TimesOpen | FileSet::ReadOnlyOpen | FileSet::ModeOpen
+    ) {
+        return crate::files::set_open(what, at, a, b) as u64;
     }
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
     crate::files::on_paths(|fs| match what {
-        0 => fs.set_times(at, &path, a, b),
-        1 => fs.set_read_only(at, &path, a != 0),
-        _ => fs.set_mode(at, &path, a),
+        FileSet::Times | FileSet::TimesOpen => fs.set_times(at, &path, a, b),
+        FileSet::ReadOnly | FileSet::ReadOnlyOpen => fs.set_read_only(at, &path, a != 0),
+        FileSet::Mode | FileSet::ModeOpen => fs.set_mode(at, &path, a),
     }) as u64
 }
 

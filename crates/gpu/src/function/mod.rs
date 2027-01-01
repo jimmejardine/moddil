@@ -26,6 +26,7 @@ mod text;
 mod tile;
 mod trap;
 
+use moddil_mir::CompileError;
 use moddil_mir::{Body, Statement, Terminator, TrapClass};
 use moddil_sema::Ty;
 use naga::{
@@ -66,7 +67,7 @@ pub(crate) fn lower(
     body: &Body,
     arg_caps: &[Option<Cap>],
     caller: Tracked,
-) -> Result<(Function, bool, Outs), String> {
+) -> Result<(Function, bool, Outs), CompileError> {
     // Until its statements: an error is the kernel's, not a statement's.
     l.at = None;
     let mut f = FnLowering {
@@ -132,16 +133,16 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// The naga type of local `i`'s value: a slice's from what it is a slice of.
-    fn local_naga_ty(&mut self, i: usize) -> Result<Option<Handle<Type>>, String> {
+    fn local_naga_ty(&mut self, i: usize) -> Result<Option<Handle<Type>>, CompileError> {
         let t = self.local_ty(i);
         if let Some(elem) = self.l.types.slice_elem(&t) {
             return match self.caps[i] {
                 Some(Cap::Array(cap)) => Ok(Some(self.l.types.slice(&elem, cap)?)),
                 Some(Cap::Memory) => Ok(Some(self.l.types.memory())),
-                None => Err(format!(
+                None => Err(CompileError::unsupported(format!(
                     "a slice of `{elem}` in a kernel that is not of an array of the kernel's, \
                      nor of a `Vec` of its parameters"
-                )),
+                ))),
             };
         }
         self.l.types.ty(&t)
@@ -163,7 +164,7 @@ impl FnLowering<'_, '_, '_> {
         item: moddil_sema::Item,
         targs: &[Ty],
         caps: &[Option<Cap>],
-    ) -> Result<Handle<Function>, String> {
+    ) -> Result<Handle<Function>, CompileError> {
         let from = self.calls_from();
         let h = self.l.function(item, targs, caps, from)?;
         self.sited |= self.tracked.is_some() && self.l.sited.contains(&h);
@@ -171,7 +172,7 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// The function's result (local 0's type), and a variable for each local with a value.
-    fn declare_locals(&mut self) -> Result<(), String> {
+    fn declare_locals(&mut self) -> Result<(), CompileError> {
         if let Some(ty) = self.local_naga_ty(0)? {
             self.w.result(ty);
         }
@@ -186,7 +187,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// The function's arguments (the locals after the result's), each stored into its local's
     /// variable: the statements that do.
-    fn take_arguments(&mut self) -> Result<Vec<S>, String> {
+    fn take_arguments(&mut self) -> Result<Vec<S>, CompileError> {
         for i in 1..=self.body.arg_count {
             if let Some(ty) = self.local_naga_ty(i)? {
                 let k = self.w.argument(format!("a{i}"), ty, None);
@@ -201,7 +202,7 @@ impl FnLowering<'_, '_, '_> {
     /// Each block's statements, and where it goes after them. A block control never reaches
     /// (one a call unwinds to: a kernel's calls do not; the error edge of a call of what the
     /// GPU has itself that does not fail there) has none, and makes no check.
-    fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), String> {
+    fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), CompileError> {
         let body = self.body;
         let reached = self.reached();
         let mut stmts = Vec::new();
@@ -349,7 +350,7 @@ impl FnLowering<'_, '_, '_> {
         self.w.when(condition, accept);
     }
 
-    fn statement(&mut self, s: &Statement) -> Result<(), String> {
+    fn statement(&mut self, s: &Statement) -> Result<(), CompileError> {
         match s {
             Statement::Assert {
                 cond,
@@ -374,7 +375,7 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// Where a block with terminator `t` goes; a call's statements are written first.
-    fn exit(&mut self, t: &Terminator) -> Result<Exit, String> {
+    fn exit(&mut self, t: &Terminator) -> Result<Exit, CompileError> {
         Ok(match t {
             Terminator::Goto(b) | Terminator::Drop { target: b, .. } => Exit::Goto(b.index()),
             Terminator::SwitchBool { cond, then, else_ } => {
@@ -393,7 +394,9 @@ impl FnLowering<'_, '_, '_> {
             Terminator::Unreachable | Terminator::Resume | Terminator::Escape { .. } => {
                 self.abort(TrapClass::Unreachable)
             }
-            Terminator::Select { .. } => return Err("a `select` in a kernel".to_string()),
+            Terminator::Select { .. } => {
+                return Err(CompileError::unsupported("a `select` in a kernel"));
+            }
             Terminator::Call {
                 callee,
                 args,

@@ -17,6 +17,7 @@
 //!
 //! Its locks and its threads' parking are [`crate::sync`]'s, which `ci.py loom` checks.
 
+use moddil_sched::Held as _;
 use std::sync::Arc;
 
 use crate::sync::{Mutex, MutexGuard, thread};
@@ -111,9 +112,7 @@ impl Sleepers {
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Sleeper>> {
-        self.asleep
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.asleep.lock().held()
     }
 
     /// Wakes one worker asleep: whether one was.
@@ -136,6 +135,7 @@ impl Sleepers {
 /// which they report as a deadlock.
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
 mod model {
+    use moddil_sched::Held as _;
     use std::collections::VecDeque;
 
     use super::Sleepers;
@@ -149,8 +149,8 @@ mod model {
             .map(|_| {
                 let (queue, sleepers) = (queue.clone(), sleepers.clone());
                 thread::spawn(move || {
-                    let take = || queue.lock().unwrap().pop_front();
-                    let queued = || !queue.lock().unwrap().is_empty();
+                    let take = || queue.lock().held().pop_front();
+                    let queued = || !queue.lock().held().is_empty();
                     loop {
                         if let Some(t) = take().or_else(|| sleepers.sleep(take, queued, None)) {
                             return t;
@@ -160,7 +160,7 @@ mod model {
             })
             .collect();
         for t in 0..2 {
-            queue.lock().unwrap().push_back(t);
+            queue.lock().held().push_back(t);
             sleepers.wake_one();
         }
         let mut got: Vec<i32> = workers.into_iter().map(|w| w.join().unwrap()).collect();
@@ -182,15 +182,15 @@ mod model {
 
     impl Reactor {
         fn wait(&self) {
-            *self.waiter.lock().unwrap() = Some(thread::current());
-            while !std::mem::take(&mut *self.woken.lock().unwrap()) {
+            *self.waiter.lock().held() = Some(thread::current());
+            while !std::mem::take(&mut *self.woken.lock().held()) {
                 thread::park();
             }
         }
 
         fn wake(&self) {
-            *self.woken.lock().unwrap() = true;
-            if let Some(t) = self.waiter.lock().unwrap().as_ref() {
+            *self.woken.lock().held() = true;
+            if let Some(t) = self.waiter.lock().held().as_ref() {
                 t.unpark();
             }
         }
@@ -213,14 +213,14 @@ mod model {
                 let (brought, reactor) = (brought.clone(), reactors[w].clone());
                 let arrived = arrived.clone();
                 thread::spawn(move || {
-                    let own = || (w == 0).then(|| brought.lock().unwrap().take()).flatten();
-                    let take = || own().or_else(|| queue.lock().unwrap().pop_front());
+                    let own = || (w == 0).then(|| brought.lock().held().take()).flatten();
+                    let take = || own().or_else(|| queue.lock().held().pop_front());
                     // As a worker's look: a task, or the run's end.
-                    let look = || match *left.lock().unwrap() {
+                    let look = || match *left.lock().held() {
                         0 => Some(None),
                         _ => take().map(Some),
                     };
-                    let queued = || !queue.lock().unwrap().is_empty();
+                    let queued = || !queue.lock().held().is_empty();
                     let wake: super::Wake = {
                         let reactor = reactor.clone();
                         std::sync::Arc::new(move || reactor.wake())
@@ -228,9 +228,9 @@ mod model {
                     // The worker itself brings what arrived at its reactor, in its wait.
                     let wait = || {
                         reactor.wait();
-                        let came = w == 0 && std::mem::take(&mut *arrived.lock().unwrap());
+                        let came = w == 0 && std::mem::take(&mut *arrived.lock().held());
                         if came {
-                            *brought.lock().unwrap() = Some(1);
+                            *brought.lock().held() = Some(1);
                         }
                         came
                     };
@@ -241,7 +241,7 @@ mod model {
                         match found {
                             Some(Some(t)) => {
                                 taken += 1;
-                                let mut left = left.lock().unwrap();
+                                let mut left = left.lock().held();
                                 *left -= 1;
                                 if *left == 0 {
                                     drop(left);
@@ -262,11 +262,11 @@ mod model {
         let os = {
             let (arrived, reactor) = (arrived.clone(), reactors[0].clone());
             thread::spawn(move || {
-                *arrived.lock().unwrap() = true;
+                *arrived.lock().held() = true;
                 reactor.wake();
             })
         };
-        queue.lock().unwrap().push_back(0);
+        queue.lock().held().push_back(0);
         sleepers.wake_one();
         os.join().unwrap();
         let taken: i32 = workers.into_iter().map(|w| w.join().unwrap()).sum();

@@ -3,6 +3,7 @@
 //! element of the CPU's memory is read into a variable of its own, which the place goes on
 //! into: a kernel only reads that memory.
 
+use moddil_mir::CompileError;
 use moddil_mir::{Const, Local, Operand, Place, Projection};
 use moddil_sema::{Num, Ty};
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, Statement as S};
@@ -41,7 +42,7 @@ impl FnLowering<'_, '_, '_> {
     pub(super) fn place(
         &mut self,
         place: &Place,
-    ) -> Result<Option<(Handle<Expression>, Ty)>, String> {
+    ) -> Result<Option<(Handle<Expression>, Ty)>, CompileError> {
         let i = place.local.index();
         if self.vars[i].is_none() {
             return Ok(None);
@@ -79,7 +80,9 @@ impl FnLowering<'_, '_, '_> {
                     p = self.element(p, &of, *l)?;
                 }
                 Projection::Subslice(..) => {
-                    return Err("a part of an array, other than borrowed, in a kernel".to_string());
+                    return Err(CompileError::unsupported(
+                        "a part of an array, other than borrowed, in a kernel",
+                    ));
                 }
             }
         }
@@ -94,7 +97,7 @@ impl FnLowering<'_, '_, '_> {
         p: Handle<Expression>,
         of: &Place,
         index: Local,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let ip = self.var(index.index());
         let wide = self.w.load(ip);
         let index = self.w.wide_i32(wide);
@@ -130,23 +133,29 @@ impl FnLowering<'_, '_, '_> {
                     index: at,
                 }))
             }
-            other => Err(format!("indexing a `{other}` in a kernel")),
+            other => Err(CompileError::unsupported(format!(
+                "indexing a `{other}` in a kernel"
+            ))),
         }
     }
 
     /// The length of the array or slice at `place`, as an `i32`.
-    pub(super) fn len_of(&mut self, place: &Place) -> Result<Handle<Expression>, String> {
+    pub(super) fn len_of(&mut self, place: &Place) -> Result<Handle<Expression>, CompileError> {
         let (p, t) = self.place(place)?.ok_or("the length of `()`")?;
         match self.l.types.plain(&t) {
             Ty::Array(_, n) => match *n {
                 Ty::Len(n) => Ok(self.w.lit(Literal::I32(n as i32))),
-                _ => Err(format!("an array of `{t}` in a kernel")),
+                _ => Err(CompileError::unsupported(format!(
+                    "an array of `{t}` in a kernel"
+                ))),
             },
             Ty::Slice(_) => {
                 let lp = self.w.member(p, SLICE_LEN);
                 Ok(self.w.load(lp))
             }
-            t => Err(format!("the length of a `{t}` in a kernel")),
+            t => Err(CompileError::unsupported(format!(
+                "the length of a `{t}` in a kernel"
+            ))),
         }
     }
 
@@ -156,14 +165,18 @@ impl FnLowering<'_, '_, '_> {
         base: &Place,
         a: Local,
         b: Local,
-    ) -> Result<Option<Handle<Expression>>, String> {
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         let Some((bp, bt)) = self.place(base)? else {
             return Ok(None);
         };
         let bt = self.l.types.plain(&bt);
         let elem = match &bt {
             Ty::Array(e, _) | Ty::Slice(e) => (**e).clone(),
-            t => return Err(format!("a part of a `{t}` in a kernel")),
+            t => {
+                return Err(CompileError::unsupported(format!(
+                    "a part of a `{t}` in a kernel"
+                )));
+            }
         };
         let cap = self
             .cap_of(base)
@@ -195,7 +208,10 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// `op`'s value, if it has one.
-    pub(super) fn operand(&mut self, op: &Operand) -> Result<Option<Handle<Expression>>, String> {
+    pub(super) fn operand(
+        &mut self,
+        op: &Operand,
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => self.place_value(p),
             Operand::Const(c) => Ok(match c {
@@ -229,14 +245,22 @@ impl FnLowering<'_, '_, '_> {
                         Literal::I32(((*bits as u32) << above) as i32 >> above)
                     }
                     Num::U8 | Num::U16 | Num::U32 => Literal::U32(*bits as u32),
-                    n => return Err(format!("a `{n:?}` constant in a kernel")),
+                    n => {
+                        return Err(CompileError::unsupported(format!(
+                            "a `{n:?}` constant in a kernel"
+                        )));
+                    }
                 })),
                 // A literal: its bytes are the kernel's own (`gpu.text.1`).
                 Const::Str(k) => {
                     let text = (self.body.strs.get(*k as usize)).ok_or("a literal's text")?;
                     Some(self.l.text_literal(&mut self.w, text)?)
                 }
-                Const::Target(_) => return Err("an undecided `if const` in a kernel".to_string()),
+                Const::Target(_) => {
+                    return Err(CompileError::unsupported(
+                        "an undecided `if const` in a kernel",
+                    ));
+                }
             }),
         }
     }
@@ -245,7 +269,7 @@ impl FnLowering<'_, '_, '_> {
     pub(super) fn place_value(
         &mut self,
         place: &Place,
-    ) -> Result<Option<Handle<Expression>>, String> {
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         Ok(self.place(place)?.map(|(ptr, _)| self.w.load(ptr)))
     }
 }

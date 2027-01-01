@@ -2,6 +2,7 @@
 //! as `moddil-mir` describes them, each slot's code returning a status if a call through the
 //! slot expects one.
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 
 use cranelift_module::DataId;
@@ -22,7 +23,7 @@ impl<M: Target> Compiler<'_, M> {
     /// The `Error` vtables of the members of error set (or error type) `errors`, as the runtime
     /// finds a suppressed error's by its id (`err.suppressed.1`; `moddil-mir`'s
     /// [`moddil_mir::Mono::error_vtables`]).
-    pub(super) fn error_vtables(&mut self, errors: &Ty) -> Result<DataId, String> {
+    pub(super) fn error_vtables(&mut self, errors: &Ty) -> Result<DataId, CompileError> {
         let table = self
             .mono
             .error_vtables(errors, self.layouts.word_bytes())
@@ -36,7 +37,7 @@ impl<M: Target> Compiler<'_, M> {
     /// The vtable of `ty` for `tr`, as `moddil-mir` describes it
     /// ([`moddil_mir::Mono::vtable`]): declared, with what its words are the addresses of,
     /// the first time it is asked for. Its number is its place in [`Compiled::dyn_types`].
-    pub(super) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<DataId, String> {
+    pub(super) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<DataId, CompileError> {
         let key = (ty.clone(), tr.clone());
         if let Some(d) = self.vtables.get(&key) {
             return Ok(*d);
@@ -83,7 +84,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// What a datum's word is the address of, declared in the module.
-    fn addr_of(&mut self, of: DataRef) -> Result<Addr, String> {
+    fn addr_of(&mut self, of: DataRef) -> Result<Addr, CompileError> {
         Ok(match of {
             DataRef::Vtable(ty, tr) => Addr::Data(self.vtable(&ty, &tr)?),
             DataRef::Code(Code::Item(instance)) => Addr::Func(self.declare(&instance)?.0),

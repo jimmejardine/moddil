@@ -18,9 +18,10 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 /// Called with each line standard input brings while it has no other reader: whether to go on.
 pub(crate) type OnLine = Box<dyn FnMut(&str) -> bool + Send>;
@@ -77,7 +78,7 @@ static CHANGED: Condvar = Condvar::new();
 const READ: usize = 1 << 14;
 
 fn input() -> MutexGuard<'static, Input> {
-    INPUT.lock().unwrap_or_else(PoisonError::into_inner)
+    INPUT.lock().held()
 }
 
 impl Input {
@@ -171,7 +172,7 @@ fn pump() {
                     i.running = false;
                     return;
                 }
-                i = CHANGED.wait(i).unwrap_or_else(PoisonError::into_inner);
+                i = CHANGED.wait(i).held();
             }
         }
         // Not held while it waits: who reads may change meanwhile.

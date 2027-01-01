@@ -4,6 +4,7 @@
 //! which comes first, and parts of it, each checked as on the CPU. Comparing and the check of
 //! a part are `core::gpu`'s functions for them, ordinary Moddil, as an `int`'s operations are.
 
+use moddil_mir::CompileError;
 use moddil_mir::{BinOp, Operand, StrOp, TrapClass};
 use moddil_sema::{Def, Item, Num, Ty};
 use moddil_syntax::TextRange;
@@ -22,7 +23,7 @@ impl FnLowering<'_, '_, '_> {
         args: &[Operand],
         vals: &[Handle<Expression>],
         to: &Ty,
-    ) -> Result<Option<Handle<Expression>>, String> {
+    ) -> Result<Option<Handle<Expression>>, CompileError> {
         let arg = |k: usize| vals.get(k).copied().ok_or("text");
         Ok(Some(match op {
             StrOp::Len => {
@@ -34,7 +35,9 @@ impl FnLowering<'_, '_, '_> {
             // Bytes as text: of memory, as text is.
             StrOp::View => {
                 if self.arg_caps(args).first() != Some(&Some(Cap::Memory)) {
-                    return Err("text made of an array's bytes, in a kernel".to_string());
+                    return Err(CompileError::unsupported(
+                        "text made of an array's bytes, in a kernel",
+                    ));
                 }
                 let (bytes, len) = (arg(0)?, self.w.wide_i32(arg(1)?));
                 self.part(bytes, None, len)
@@ -117,9 +120,12 @@ impl FnLowering<'_, '_, '_> {
 
     /// The character that starts at byte `vals[1]` of text `vals[0]`: whether one does, and
     /// it (`core::gpu::text_char`, ordinary Moddil).
-    pub(super) fn char_at(&mut self, vals: &[Handle<Expression>]) -> Result<Converted, String> {
+    pub(super) fn char_at(
+        &mut self,
+        vals: &[Handle<Expression>],
+    ) -> Result<Converted, CompileError> {
         let (Some(text), Some(at)) = (vals.first(), vals.get(1)) else {
-            return Err("text and a byte".to_string());
+            return Err(CompileError::unsupported("text and a byte"));
         };
         let caps = [Some(Cap::Memory), None];
         let value = self.call_text("text_char", vec![*text, *at], &caps)?;
@@ -137,7 +143,7 @@ impl FnLowering<'_, '_, '_> {
         op: BinOp,
         a: Handle<Expression>,
         b: Handle<Expression>,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let op = match op {
             BinOp::Eq => BinaryOperator::Equal,
             BinOp::Ne => BinaryOperator::NotEqual,
@@ -145,7 +151,11 @@ impl FnLowering<'_, '_, '_> {
             BinOp::Le => BinaryOperator::LessEqual,
             BinOp::Gt => BinaryOperator::Greater,
             BinOp::Ge => BinaryOperator::GreaterEqual,
-            other => return Err(format!("`{other:?}` on text in a kernel")),
+            other => {
+                return Err(CompileError::unsupported(format!(
+                    "`{other:?}` on text in a kernel"
+                )));
+            }
         };
         let caps = [Some(Cap::Memory), Some(Cap::Memory)];
         let c = self.call_text("text_cmp", vec![a, b], &caps)?;
@@ -194,9 +204,11 @@ impl FnLowering<'_, '_, '_> {
         name: &str,
         args: Vec<Handle<Expression>>,
         caps: &[Option<Cap>],
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let Some(Def::Fn(id)) = self.l.items.core_item("gpu", name) else {
-            return Err(format!("`core::gpu::{name}`, for text in a kernel"));
+            return Err(CompileError::unsupported(format!(
+                "`core::gpu::{name}`, for text in a kernel"
+            )));
         };
         let h = self.function(Item::Fn(id), &[], caps)?;
         Ok(self.call_value(h, args))

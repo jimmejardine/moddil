@@ -1,7 +1,8 @@
 //! The scheduler (`task.sched.1`): `moddil-sched`'s, the MIR interpreter's too, with values as
 //! their bytes, traps as [`Trapped`], and drop glue for the values nobody takes.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use moddil_sched::Held as _;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::Trapped;
 use crate::baton::DropFn;
@@ -48,7 +49,7 @@ impl RunOs {
     }
 
     fn os(&self) -> MutexGuard<'_, crate::os::Os> {
-        self.os.lock().unwrap_or_else(PoisonError::into_inner)
+        self.os.lock().held()
     }
 }
 

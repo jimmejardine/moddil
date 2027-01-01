@@ -34,6 +34,7 @@ mod workers {
 
     use corosensei::stack::DefaultStack;
     use corosensei::{Coroutine, CoroutineResult, Yielder};
+    use moddil_sched::Held as _;
 
     use crate::executors::{Group, Queues};
     use crate::sync::{AtomicBool, RwLock};
@@ -207,18 +208,13 @@ mod workers {
 
     /// A stack for a task: a spare one, or one reserved.
     fn stack() -> DefaultStack {
-        let spare = STACKS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop();
+        let spare = STACKS.lock().held().pop();
         spare.unwrap_or_else(|| DefaultStack::new(TASK_STACK).expect("a task's stack"))
     }
 
     /// Keeps the stack of a task that has ended, if fewer than [`SPARE_STACKS`] are kept.
     fn spare(stack: DefaultStack) {
-        let mut stacks = STACKS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stacks = STACKS.lock().held();
         if stacks.len() < SPARE_STACKS {
             stacks.push(stack);
         }
@@ -515,10 +511,7 @@ mod workers {
         crate::executors::taking_next(false);
         if !on_worker() {
             while !s.turns.has(me) && !s.aborted {
-                s = c
-                    .turn
-                    .wait(s)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                s = c.turn.wait(s).held();
             }
             running(me);
             if s.aborted {
@@ -722,11 +715,7 @@ mod workers {
         s.baton.over.store(true, Ordering::Release);
         s.baton.slots.clear();
         // Each lending executor's queues hold the list of them: emptied, they go.
-        s.baton
-            .lenders
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        s.baton.lenders.write().held().clear();
         let mut workers = Vec::new();
         for (_, g) in s.baton.groups.drain() {
             g.queues.wake_all();

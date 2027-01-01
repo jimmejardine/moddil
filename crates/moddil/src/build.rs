@@ -60,11 +60,22 @@ pub(crate) fn c_code(
 
 /// A build command's outcome as the process's exit code: on failure, its message, printed here
 /// for every command.
-/// Native code built for `name`, or why it could not be.
-fn native_object<T>(name: &str, built: Result<T, moddil_native::Native>) -> Result<T, String> {
+/// Native code built for `name`, whose sources are `files`, or why it could not be: what the
+/// backend refused is shown on the source here, where it is in a file of the program.
+fn native_object<T>(
+    name: &str,
+    files: &[(String, String)],
+    built: Result<T, moddil_native::Native>,
+) -> Result<T, String> {
     match built {
         Ok(o) => Ok(o),
         Err(moddil_native::Native::Unsupported(what)) => {
+            if let Some(d) = what.diagnostic()
+                && let Some((file, text)) = files.get(d.file as usize)
+            {
+                report::diagnostic(file, text, &d);
+                return Err(format!("`{name}` cannot be built yet"));
+            }
             Err(format!("`{name}` cannot be built yet: {what}"))
         }
         // Building gives no other failure: anything else is the compiler's own.
@@ -169,11 +180,11 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
     // All the code depends on beside the program and this compiler: the build's options,
     // what generates it, and the checks a verifying build keeps.
     let by = if llvm { moddil_llvm::version() } else { None };
-    let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
+    let verifying = moddil_env::VERIFY_ELIDED.is_set();
     let made_as = format!("objects {build:?} llvm {llvm} {by:?} verifying {verifying}");
     // A build that shows LLVM's IR generates it, and one by an LLVM that is not there fails
     // as it says.
-    let kept = std::env::var_os("MODDIL_LLVM_IR").is_none() && (by.is_some() || !llvm);
+    let kept = !moddil_env::LLVM_IR.is_set() && (by.is_some() || !llvm);
     let started = std::time::Instant::now();
     if kept && let Some(objects) = moddil_interp::checked::made(db, program, &made_as) {
         if crate::program::TIMINGS.get() == Some(&true) {
@@ -189,7 +200,7 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         } else {
             moddil_native::build_parts(db, program, main, build, &made_as)
         };
-        if let Some(built) = native_object(&checked.name, built)? {
+        if let Some(built) = native_object(&checked.name, &checked.files, built)? {
             if crate::program::TIMINGS.get() == Some(&true) {
                 let took = crate::program::took(started.elapsed());
                 if built.kept {
@@ -228,7 +239,7 @@ fn generated(
         match moddil_llvm::build_object(db, program, main, build) {
             Ok(objects) => return Ok(objects),
             Err(why) => {
-                let Err(why) = native_object::<()>(name, Err(why)) else {
+                let Err(why) = native_object::<()>(name, &checked.files, Err(why)) else {
                     unreachable!("an error is given back")
                 };
                 return Err(if how.backend == Some(Backend::Llvm) {
@@ -243,7 +254,7 @@ fn generated(
         }
     }
     let built = moddil_native::build_object(db, program, main, build);
-    Ok(vec![native_object(name, built)?])
+    Ok(vec![native_object(name, &checked.files, built)?])
 }
 
 /// `moddil build`: `main` compiled ahead of time for `how.target`, linked into an
@@ -340,6 +351,7 @@ pub(crate) fn wheel(
     let exports = exports(shim_items, shim_mod);
     let object = native_object(
         &name,
+        &checked.files,
         moddil_native::build_library(db, with_shims, &exports, *target),
     )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
@@ -431,6 +443,7 @@ pub(crate) fn library(
     }
     let object = native_object(
         &name,
+        &checked.files,
         moddil_native::build_library(db, program, &exports, *target),
     )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);

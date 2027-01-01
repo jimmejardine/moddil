@@ -3,6 +3,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_lower::{Emit, Ir};
+use moddil_mir::CompileError;
 use moddil_rt::RtFn;
 use moddil_rt::unwind::{ABORT, UNWIND};
 use moddil_syntax::TextRange;
@@ -125,7 +126,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// Fills the blocks of the shared paths the body's code jumps to ([`ColdPaths`]), once it
     /// is lowered.
-    pub(super) fn cold_paths(&mut self) -> Result<(), String> {
+    pub(super) fn cold_paths(&mut self) -> Result<(), CompileError> {
         while let Some((path, block, loc)) = self.cold.unfilled() {
             self.b.switch_to_block(block);
             self.loc = loc;

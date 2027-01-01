@@ -25,6 +25,7 @@ use cranelift_codegen::{LabelOrOffset, MachExceptionHandler};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module};
 use moddil_layout::Data;
+use moddil_mir::CompileError;
 use moddil_rt::unwind::{NONE, UNWIND};
 
 use super::data::{self, Addr};
@@ -57,7 +58,10 @@ struct Function {
 
 impl Unwinding {
     /// Declares the table in `module`, under `name`.
-    pub(super) fn declare<M: Module>(module: &mut M, name: &str) -> Result<Unwinding, String> {
+    pub(super) fn declare<M: Module>(
+        module: &mut M,
+        name: &str,
+    ) -> Result<Unwinding, CompileError> {
         let table = data::declare(module, Some(name), true)?;
         Ok(Unwinding {
             name: name.to_string(),
@@ -136,7 +140,7 @@ impl Unwinding {
 
     /// Defines the table in `module` (as [`moddil_rt::unwind`] reads it), each function's
     /// address relocated.
-    pub(super) fn define<M: Module>(&mut self, module: &mut M) -> Result<(), String> {
+    pub(super) fn define<M: Module>(&mut self, module: &mut M) -> Result<(), CompileError> {
         let mut bytes = (self.fns.len() as u64).to_le_bytes().to_vec();
         let mut starts = Vec::new();
         for f in &self.fns {

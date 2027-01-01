@@ -123,7 +123,7 @@ pub(crate) fn prelude() -> &'static ItemTree {
 #[salsa::tracked(returns(copy))]
 pub(crate) fn layer(db: &dyn Db, program: Program) -> Option<Program> {
     static OFF: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("MODDIL_LAYERS").is_some_and(|v| v == "off"));
+        std::sync::LazyLock::new(|| moddil_env::LAYERS.is("off"));
     let under = program.under(db).filter(|_| !*OFF)?;
     let files = program.files(db);
     if under.files(db).len() != files.len() || under.mods(db).len() != program.mods(db).len() {

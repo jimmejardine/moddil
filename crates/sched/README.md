@@ -4,7 +4,8 @@
 
 The task scheduler that the runtimes written in Rust share: the MIR interpreter's and `moddil-rt`'s,
 natively and in WebAssembly. It holds the tasks and scopes, who is ready and what the others wait
-for, the channels, the timers and the OS's events.
+for, the channels, the timers and the OS's events. What those runtimes agree on beside it is here too: how a lock is
+taken (`Held`), and a trap's exit code (`TRAPPED`).
 
 ## What it does not do
 
@@ -15,6 +16,7 @@ for, the channels, the timers and the OS's events.
 ## Where to start reading
 
 - `Scheduler` in `src/lib.rs`, and what it is generic over: `Item`, `Host`.
+- `Held` in `src/lock.rs`: how the runtimes take a lock, a poisoned one too.
 - `Wait` and `Op`: what a task waits for, and what it asked.
 
 ## What must stay true

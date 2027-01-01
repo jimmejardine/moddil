@@ -4,6 +4,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 use std::ffi::{CString, c_uint};
 
 use crate::ffi::{self, Api, Attribute, Block, Builder, Context, Module, Type, Value};
@@ -681,7 +682,7 @@ impl Ir {
     /// # Errors
     ///
     /// What LLVM's verifier says of it.
-    pub(crate) fn verify(&self) -> Result<(), String> {
+    pub(crate) fn verify(&self) -> Result<(), CompileError> {
         let mut why = std::ptr::null_mut();
         // SAFETY: the verifier reads the module, and gives a message to dispose of.
         let broken = unsafe { (self.api.LLVMVerifyModule)(self.module, 2, &raw mut why) };
@@ -689,7 +690,7 @@ impl Ir {
         if broken == 0 {
             Ok(())
         } else {
-            Err(format!("LLVM's verifier: {why}"))
+            Err(CompileError::internal(format!("LLVM's verifier: {why}")))
         }
     }
 }

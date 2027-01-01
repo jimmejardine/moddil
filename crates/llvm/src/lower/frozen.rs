@@ -2,6 +2,7 @@
 //! blocks'.
 
 use moddil_interp::FrozenRef;
+use moddil_mir::CompileError;
 use moddil_sema::{Item, Ty};
 
 use super::Compiler;
@@ -10,12 +11,24 @@ use crate::ffi::Value;
 impl Compiler<'_> {
     /// `item`'s value for the instance of type arguments `targs` (named `name` in errors),
     /// of type `ty`, evaluated when compiling and written as data: its address.
-    fn freeze(&mut self, item: Item, name: &str, targs: &[Ty], ty: &Ty) -> Result<Value, String> {
+    fn freeze(
+        &mut self,
+        item: Item,
+        name: &str,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<Value, CompileError> {
         let value =
             match moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec()) {
                 Ok(Ok(v)) => v,
-                Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
-                Err(_) => return Err(format!("evaluating `{name}` when compiling fails")),
+                Ok(Err(what)) => {
+                    return Err(CompileError::unsupported(format!("`{name}` holds {what}")));
+                }
+                Err(_) => {
+                    return Err(CompileError::unsupported(format!(
+                        "evaluating `{name}` when compiling fails"
+                    )));
+                }
             };
         let data = value.data(&mut self.layouts, ty)?;
         // Each declared before any is filled, as they point to each other. Writable where
@@ -42,7 +55,7 @@ impl Compiler<'_> {
         f: u32,
         targs: &[Ty],
         ty: &Ty,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<Value>, CompileError> {
         let key = (Item::Fn(f), targs.to_vec());
         if let Some(d) = self.frozen.get(&key) {
             return Ok(Some(*d));
@@ -73,7 +86,7 @@ impl Compiler<'_> {
         item: Item,
         targs: &[Ty],
         ty: &Ty,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, CompileError> {
         let key = (item, targs.to_vec());
         if let Some(d) = self.frozen.get(&key) {
             return Ok(*d);

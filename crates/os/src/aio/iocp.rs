@@ -12,10 +12,11 @@
 //! thread that issues the rest of a write looks at the mark after it has, and cancels that step
 //! if it is set: so no step stays under way that nothing has asked to end.
 
+use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{
     ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, GetLastError, HANDLE,
@@ -90,10 +91,7 @@ pub(super) fn able(file: &crate::files::Handle, sync: bool) -> bool {
 /// Starts operation `s`.
 pub(super) fn start(s: &Arc<Shared>) {
     let p = port().expect("a completion port, as `able` said");
-    p.ops
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(s.ov.get() as usize, s.clone());
+    p.ops.lock().held().insert(s.ov.get() as usize, s.clone());
     p.issue(s);
 }
 
@@ -111,10 +109,7 @@ pub(super) fn cancel(s: &Shared) {
 pub(super) fn completes(s: &Arc<Shared>, n: usize, failed: Option<u32>) {
     let p = port().expect("a completion port");
     let key = s.ov.get() as usize;
-    p.ops
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, s.clone());
+    p.ops.lock().held().insert(key, s.clone());
     p.complete(key, n, failed);
 }
 
@@ -126,7 +121,7 @@ impl Port {
         let at = match (s.at, open.appends) {
             (Some(a), _) => a + done as u64,
             (None, true) if s.kind == Kind::Write => END,
-            (None, _) => *open.pos.lock().unwrap_or_else(PoisonError::into_inner) + done as u64,
+            (None, _) => *open.pos.lock().held() + done as u64,
         };
         let h = open.file.as_raw_handle();
         let ov: *mut OVERLAPPED = s.ov.get();
@@ -178,13 +173,7 @@ impl Port {
     /// The step of the operation whose `OVERLAPPED` is at `key` has completed, having moved
     /// `n` bytes, with the error `failed` if it did not succeed.
     fn complete(&self, key: usize, n: usize, failed: Option<u32>) {
-        let Some(s) = self
-            .ops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned()
-        else {
+        let Some(s) = self.ops.lock().held().get(&key).cloned() else {
             return;
         };
         let open = s.file.open();
@@ -199,7 +188,7 @@ impl Port {
         let result = if s.kind == Kind::Read {
             // The bytes it read are given, though it was asked to end: they have left the file.
             if positional {
-                *open.pos.lock().unwrap_or_else(PoisonError::into_inner) += n as u64;
+                *open.pos.lock().held() += n as u64;
             }
             match failed {
                 Some(ERROR_OPERATION_ABORTED) if n > 0 => n as i64,
@@ -227,7 +216,7 @@ impl Port {
             };
             // The position is past what was written, whether or not that is all of it.
             if positional {
-                let mut pos = open.pos.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut pos = open.pos.lock().held();
                 *pos = if open.appends {
                     open.file.metadata().map_or(*pos, |m| m.len())
                 } else {
@@ -236,10 +225,7 @@ impl Port {
             }
             result
         };
-        self.ops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key);
+        self.ops.lock().held().remove(&key);
         s.finish(result);
     }
 }

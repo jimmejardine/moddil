@@ -9,6 +9,7 @@
 use moddil_layout::c_abi::{self, CLayout, Part};
 use moddil_layout::{Pass, Scalar, Shape};
 use moddil_lower::{Emit, Ir, Operands, PlaceRef, Places, Threads, Val, signed};
+use moddil_mir::CompileError;
 use moddil_mir::{Does, FnKind, OnTrap, Operand, Shim};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
@@ -45,7 +46,7 @@ pub(super) struct CSig {
 impl Compiler<'_> {
     /// How the target's C passes structs.
     #[allow(clippy::unused_self)]
-    fn c_target(&self) -> Result<c_abi::Target, String> {
+    fn c_target(&self) -> Result<c_abi::Target, CompileError> {
         if cfg!(all(target_arch = "x86_64", windows)) {
             Ok(c_abi::Target::Win64)
         } else if cfg!(target_arch = "x86_64") {
@@ -53,19 +54,21 @@ impl Compiler<'_> {
         } else if cfg!(target_arch = "aarch64") {
             Ok(c_abi::Target::AArch64)
         } else {
-            Err("C code on this machine".to_string())
+            Err(CompileError::unsupported("C code on this machine"))
         }
     }
 
     /// `ty` as C takes or gives it.
-    fn c_type(&mut self, ty: &Ty) -> Result<C, String> {
+    fn c_type(&mut self, ty: &Ty) -> Result<C, CompileError> {
         if matches!(ty, Ty::Adt(..)) {
             let l = self.layouts.of(ty)?;
             let flat = CLayout::flatten(l.size, l.align, ty, |t| {
                 Ok(match &self.layouts.of(t)?.shape {
                     Shape::Fields(fs) => Part::Fields(fs.clone()),
                     Shape::Scalar(c) => Part::Scalar(*c),
-                    _ => return Err(format!("a `{ty}` in a struct given to C by value")),
+                    _ => {
+                        return Err(format!("a `{ty}` in a struct given to C by value"));
+                    }
                 })
             })?;
             return Ok(C::Struct(flat));
@@ -87,7 +90,7 @@ impl Compiler<'_> {
 
     /// The C signature of a function taking `params` and giving `ret`, and more arguments
     /// after them if `variadic`.
-    fn c_sig(&mut self, params: &[Ty], ret: &Ty, variadic: bool) -> Result<CSig, String> {
+    fn c_sig(&mut self, params: &[Ty], ret: &Ty, variadic: bool) -> Result<CSig, CompileError> {
         let on = self.c_target()?;
         let cparams = (params.iter())
             .map(|p| self.c_type(p))
@@ -116,7 +119,11 @@ impl Compiler<'_> {
         };
         for p in &cparams {
             match p {
-                C::Void => return Err("a C function's parameter of type `()`".to_string()),
+                C::Void => {
+                    return Err(CompileError::unsupported(
+                        "a C function's parameter of type `()`",
+                    ));
+                }
                 C::Scalar(s) => tys.push(self.c_scalar(*s)),
                 C::Struct(l) => match c_abi::arg(on, l) {
                     c_abi::Arg::Parts(parts) => {
@@ -171,7 +178,7 @@ impl Compiler<'_> {
 
     /// C function `f` (`ffi.extern.1`), declared by its symbol with the platform's C
     /// signature the first time it is named.
-    fn foreign_fn(&mut self, f: u32) -> Result<(Value, CSig), String> {
+    fn foreign_fn(&mut self, f: u32) -> Result<(Value, CSig), CompileError> {
         if let Some(known) = self.foreigns.get(&f) {
             return Ok(known.clone());
         }
@@ -192,7 +199,7 @@ impl Compiler<'_> {
     /// The address a function pointer to function `f` holds (`type.fnptr.1`): the C
     /// function itself, or a Moddil function's C-ABI wrapper, made the first time it is
     /// named.
-    pub(crate) fn fn_pointer(&mut self, f: u32) -> Result<Value, String> {
+    pub(crate) fn fn_pointer(&mut self, f: u32) -> Result<Value, CompileError> {
         if self.mono.kind(f) == FnKind::Foreign {
             return Ok(self.foreign_fn(f)?.0);
         }
@@ -243,9 +250,11 @@ impl Compiler<'_> {
     /// 16-bit integers as 32; structs as `c_abi` says) in the platform's C convention. It
     /// starts the runtime, calls `target`, and if that traps, does as the shim says
     /// ([`moddil_mir::Mono::shim`]).
-    fn c_wrapper(&mut self, target: &Func, shim: &Shim) -> Result<Value, String> {
+    fn c_wrapper(&mut self, target: &Func, shim: &Shim) -> Result<Value, CompileError> {
         let Does::Wrap(_, on_trap) = self.mono.shim(shim) else {
-            return Err("a shim that is no wrapper of C's".to_string());
+            return Err(CompileError::unsupported(
+                "a shim that is no wrapper of C's",
+            ));
         };
         let on = self.c_target()?;
         let cs = self.c_sig(&target.params, &target.ret, false)?;
@@ -357,7 +366,7 @@ impl Compiler<'_> {
                                 _ => ir.zero(ir.tuple(&ts)),
                             }));
                         }
-                        _ => return Err("the hidden result pointer".to_string()),
+                        _ => return Err(CompileError::internal("the hidden result pointer")),
                     },
                     C::Scalar(s) => {
                         let t = self.c_scalar(*s);
@@ -397,7 +406,7 @@ impl Compiler<'_> {
                         }
                     }));
                 }
-                _ => return Err("the hidden result pointer".to_string()),
+                _ => return Err(CompileError::internal("the hidden result pointer")),
             },
             C::Scalar(s) => {
                 let _ = ret_pass;
@@ -426,7 +435,7 @@ impl Lower<'_, '_> {
         f: u32,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let (callee, cs) = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
         let blocking = sig.blocking && self.c.threads == Threads::Many;
@@ -467,7 +476,7 @@ impl Lower<'_, '_> {
         callee: Value,
         cs: &CSig,
         given: Vec<(Ty, Val<Self>)>,
-    ) -> Result<(Value, Option<Value>), String> {
+    ) -> Result<(Value, Option<Value>), CompileError> {
         let on = self.c.c_target()?;
         let mut vals = Vec::new();
         let rslot = match &cs.ret {
@@ -486,7 +495,11 @@ impl Lower<'_, '_> {
                 None => self.c.c_type(&ty)?,
             };
             match c {
-                C::Void => return Err("an argument of type `()` given to C".to_string()),
+                C::Void => {
+                    return Err(CompileError::unsupported(
+                        "an argument of type `()` given to C",
+                    ));
+                }
                 C::Struct(l) => {
                     let at = self.spilled(v, &ty)?;
                     let copy = self.scratch(l.padded() + 8);
@@ -509,7 +522,9 @@ impl Lower<'_, '_> {
                             let t = self.c.scalar(&ty, s);
                             self.c.ir.load(t, at, 1)
                         }
-                        Val::Unit => return Err("a scalar argument given to C".to_string()),
+                        Val::Unit => {
+                            return Err(CompileError::unsupported("a scalar argument given to C"));
+                        }
                     };
                     let ir = &self.c.ir;
                     let want = self.c.c_scalar(s);
@@ -543,7 +558,7 @@ impl Lower<'_, '_> {
         ret: &Ty,
         cs: &CSig,
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match (&cs.ret, rslot) {
             (C::Struct(l), Some(r)) => {
                 let on = self.c.c_target()?;
@@ -586,7 +601,7 @@ impl Lower<'_, '_> {
         ret: &Ty,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let f = self.value(&args[0])?;
         let f = self.as_ptr(f);
         // The arguments: the tuple's fields, or the one there is.
@@ -597,7 +612,7 @@ impl Lower<'_, '_> {
             let tuple = Ty::tuple(params.to_vec());
             let l = self.layout(&tuple)?;
             let (Val::Mem(at), Shape::Fields(fs)) = (self.operand(&args[1])?, &l.shape) else {
-                return Err("the arguments of a `fn` value".to_string());
+                return Err(CompileError::unsupported("the arguments of a `fn` value"));
             };
             for (off, t) in fs.clone() {
                 let at = self.c.ir.offset(at, u64::from(off));

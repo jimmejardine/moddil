@@ -8,6 +8,7 @@
 //! is dropped at once: one task of a run runs at a time, or the task it is for has ended, and
 //! neither then changes what the value's glue reads.
 
+use moddil_sched::Held as _;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,9 +28,7 @@ pub(crate) struct Deferred {
 
 impl Deferred {
     fn queues(&self) -> std::sync::MutexGuard<'_, HashMap<usize, Vec<Value>>> {
-        self.queues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.queues.lock().held()
     }
 
     /// Task `t` has started: values may be queued to it until it ends.

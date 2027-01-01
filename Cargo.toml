@@ -39,6 +39,7 @@ todo = "warn"
 # when a slice first needs it; entries no crate uses are never resolved or built.
 [workspace.dependencies]
 # Internal crates.
+moddil-env = { path = "crates/env", version = "0.0.0" }
 moddil-grammar = { path = "crates/grammar", version = "0.0.0" }
 moddil-syntax = { path = "crates/syntax", version = "0.0.0" }
 moddil-fmt = { path = "crates/fmt", version = "0.0.0" }
@@ -93,7 +94,7 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }  # decoding them; t
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }  # its bytes
 libloading = "0.9.1"        # loading C libraries for the JIT and the MIR interpreter (`moddil-ffi`)
 sha2 = "0.11.1"             # the hashes in a wheel's RECORD (`moddil build --wheel`), and fetched C sources' pins
-rusqlite = { version = "0.37", features = ["bundled"] }  # the cache of checked mods, a database a compiler (`moddil-interp`)
+rusqlite = { version = "0.44", features = ["bundled"] }  # the cache of checked mods, a database a compiler (`moddil-interp`)
 flate2 = "1.1"              # unpacking a fetched C library's `.tar.gz` (`moddil-project`)
 tar = "0.4"
 cranelift-codegen = "0.138.0"   # native code generation (M1, `moddil-native`)

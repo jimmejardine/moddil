@@ -11,6 +11,7 @@
 //! parts and stops at each.
 
 use moddil_layout::vtable;
+use moddil_mir::CompileError;
 use moddil_mir::{Code, Helper, Place, Rebias};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
@@ -40,7 +41,7 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// A `Drop` of `place`, which holds a value: a call of its type's drop glue, or of the glue
     /// in its vtable for a `dyn` value.
-    fn drop_place(&mut self, place: &Place) -> Result<(), String> {
+    fn drop_place(&mut self, place: &Place) -> Result<(), CompileError> {
         let r = self.place(place)?;
         if !self.needs_drop(&r.ty) {
             return Ok(());
@@ -54,35 +55,37 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Drops the value of type `ty` at `addr`: calls its drop glue.
-    fn drop_value(&mut self, addr: Self::V, ty: &Ty) -> Result<(), String> {
+    fn drop_value(&mut self, addr: Self::V, ty: &Ty) -> Result<(), CompileError> {
         if !self.needs_drop(ty) {
             return Ok(());
         }
         // Its argument is a pointer to the value, not a wide one: no program drops one of
         // these as a whole, as none names a pointer to it (E0901).
         if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts().unsized_adt(ty) {
-            return Err(format!("dropping a `{ty}` as a whole"));
+            return Err(CompileError::unsupported(format!(
+                "dropping a `{ty}` as a whole"
+            )));
         }
         self.run_glue(&Code::Drop(ty.clone()), addr)
     }
 
     /// Drops the `dyn` value at `addr` whose vtable is `vt`: calls the drop glue of the type it
     /// holds, the vtable's second word.
-    fn drop_dyn(&mut self, addr: Self::V, vt: Self::V) -> Result<(), String> {
+    fn drop_dyn(&mut self, addr: Self::V, vt: Self::V) -> Result<(), CompileError> {
         let at = self.vtable_at(vtable::DROP);
         let glue = self.load_word(vt, at);
         self.run_glue_at(glue, addr)
     }
 
     /// Calls glue `code` on the value at `addr`.
-    fn run_glue(&mut self, code: &Code, addr: Self::V) -> Result<(), String> {
+    fn run_glue(&mut self, code: &Code, addr: Self::V) -> Result<(), CompileError> {
         let f = self.glue_fn(code)?;
         let span = self.cx().span;
         self.emit_call(Run::Direct(f), vec![addr], None, span)
     }
 
     /// Calls the glue at address `glue` on the value at `addr`.
-    fn run_glue_at(&mut self, glue: Self::V, addr: Self::V) -> Result<(), String> {
+    fn run_glue_at(&mut self, glue: Self::V, addr: Self::V) -> Result<(), CompileError> {
         let params = vec![Ty::reference(true, Ty::Unit)];
         let span = self.cx().span;
         let run = Run::Indirect(glue, params, Ty::Unit, false);
@@ -90,7 +93,7 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// A C-ABI drop of `ty` for the runtime, or null if it needs no dropping.
-    fn drop_fn(&mut self, ty: &Ty) -> Result<Self::V, String> {
+    fn drop_fn(&mut self, ty: &Ty) -> Result<Self::V, CompileError> {
         if self.needs_drop(ty) {
             self.c_drop(ty)
         } else {
@@ -104,7 +107,7 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
     /// allocator in scope's (`alloc.make.1`), and storage is grown and freed by the allocator
     /// it came from (`alloc.keep.1`): through the prelude's `__heap_*` if the program installs
     /// an allocator, by the runtime if not.
-    fn heap(&mut self, op: Heap, args: &[Self::V]) -> Result<Option<Self::V>, String> {
+    fn heap(&mut self, op: Heap, args: &[Self::V]) -> Result<Option<Self::V>, CompileError> {
         let (prelude, rt) = match op {
             Heap::Alloc => (Helper::HeapAlloc, RtFn::Alloc),
             Heap::Realloc => (Helper::HeapRealloc, RtFn::Realloc),
@@ -120,7 +123,12 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// Frees the memory of a `Buf<dyn Trait>` (of `cap` values, or one) at `p`, by its vtable's
     /// size and alignment.
-    fn free_dyn(&mut self, p: Self::V, vt: Self::V, cap: Option<Self::V>) -> Result<(), String> {
+    fn free_dyn(
+        &mut self,
+        p: Self::V,
+        vt: Self::V,
+        cap: Option<Self::V>,
+    ) -> Result<(), CompileError> {
         let at = self.vtable_at(vtable::SIZE);
         let size = self.load_len(vt, at);
         let at = self.vtable_at(vtable::ALIGN);
@@ -138,22 +146,24 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
     /// Tells the scheduler of the channel ends in the value of type `ty` at `addr`, which an
     /// `Rc` the running task was moved shares ([`moddil_mir::Mono::shared`]): nothing, for a
     /// type that can own none there.
-    fn shared(&mut self, addr: Self::V, ty: &Ty) -> Result<(), String> {
+    fn shared(&mut self, addr: Self::V, ty: &Ty) -> Result<(), CompileError> {
         let does = self.mono().shared(ty);
         self.hand_over(does, addr)
     }
 
     /// Hands the running task the bias of each `Rc` the value of type `ty` at `addr` owns
     /// (`rc.task.2`): nothing, for a type that cannot own one.
-    fn rebias(&mut self, addr: Self::V, ty: &Ty) -> Result<(), String> {
+    fn rebias(&mut self, addr: Self::V, ty: &Ty) -> Result<(), CompileError> {
         match self.mono().rebias(ty) {
-            Some(Rebias::Dyn) => Err("a `dyn` value moved to a task by itself".to_string()),
+            Some(Rebias::Dyn) => Err(CompileError::unsupported(
+                "a `dyn` value moved to a task by itself",
+            )),
             does => self.hand_over(does, addr),
         }
     }
 
     /// Runs `does` on the value at `addr`.
-    fn hand_over(&mut self, does: Option<Rebias>, addr: Self::V) -> Result<(), String> {
+    fn hand_over(&mut self, does: Option<Rebias>, addr: Self::V) -> Result<(), CompileError> {
         match does {
             Some(Rebias::Claim(claim)) => {
                 let f = self.declare(&claim)?;
@@ -168,7 +178,7 @@ pub trait Drops<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The same of the `dyn` value at `addr` whose vtable is `vt`: the rebias glue of the type
     /// it holds, its vtable's [`vtable::MOVED`] word, if the type has any.
-    fn rebias_dyn(&mut self, addr: Self::V, vt: Self::V) -> Result<(), String> {
+    fn rebias_dyn(&mut self, addr: Self::V, vt: Self::V) -> Result<(), CompileError> {
         let at = self.vtable_at(vtable::MOVED);
         let glue = self.load_word(vt, at);
         let (some, after) = (self.new_block(), self.new_block());

@@ -25,10 +25,7 @@ const TRIPLES: [&str; 3] = [
 /// The `clang` to compile with, if one is installed.
 fn clang() -> Option<PathBuf> {
     let name = if cfg!(windows) { "clang.exe" } else { "clang" };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("MODDIL_LLVM_DIR")
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
+    let mut dirs: Vec<PathBuf> = moddil_env::LLVM_DIR.path().into_iter().collect();
     dirs.extend(
         [
             "C:/Program Files/LLVM",
@@ -66,8 +63,7 @@ fn objects(out: &Path) -> Result<PathBuf, String> {
         }
         return Ok(out.to_path_buf());
     }
-    let dir = std::env::var_os("MODDIL_LLVM_FIXTURES").ok_or("no clang")?;
-    let dir = PathBuf::from(dir);
+    let dir = moddil_env::LLVM_FIXTURES.path().ok_or("no clang")?;
     println!("cargo::rerun-if-changed={}", dir.display());
     match TRIPLES.iter().find(|t| !object(&dir, t).is_file()) {
         Some(triple) => Err(format!("no fixtures for {triple} in {}", dir.display())),

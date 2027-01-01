@@ -2,6 +2,7 @@
 //! (`gpu.trap.2`), and the instance stops, each function returning to its caller, which returns
 //! in turn. The host reads the words back and traps there, on the CPU, naming the tile.
 
+use moddil_mir::CompileError;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -19,7 +20,7 @@ impl FnLowering<'_, '_, '_> {
         expected: bool,
         class: TrapClass,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let c = self.operand(cond)?.ok_or("a condition")?;
         let fails = if expected {
             self.w.emit(Expression::Unary {
@@ -73,7 +74,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// A block that ends in `fail(error)` (`err.fail.1`): the error is left where the caller
     /// reads it, and the function returns, having failed.
-    pub(super) fn fail(&mut self, error: &Operand) -> Result<Exit, String> {
+    pub(super) fn fail(&mut self, error: &Operand) -> Result<Exit, CompileError> {
         let ty = self.l.types.plain(&self.operand_ty(error));
         let value = self.operand(error)?;
         // Which type the error is of, for a caller that catches several: an error set says,
@@ -108,7 +109,7 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// Leaves `value`, an error of type `ty`, where a caller reads one of its type.
-    fn pass_error(&mut self, ty: &Ty, value: Handle<Expression>) -> Result<(), String> {
+    fn pass_error(&mut self, ty: &Ty, value: Handle<Expression>) -> Result<(), CompileError> {
         let ty = self.error_ty(ty)?;
         let g = self.l.error(ty);
         let to = self.w.global(g);
@@ -119,7 +120,10 @@ impl FnLowering<'_, '_, '_> {
     /// After a call that can fail: whether it did. If so its error is in `error`, the place the
     /// call's error edge reads it from, and no function has failed any more. A place for an
     /// error of several types is given which it is, and what was left of each.
-    pub(super) fn failed_into(&mut self, error: &Place) -> Result<Handle<Expression>, String> {
+    pub(super) fn failed_into(
+        &mut self,
+        error: &Place,
+    ) -> Result<Handle<Expression>, CompileError> {
         let g = self.l.failed();
         let failed = self.w.global_value(g);
         let to = self.place(error)?;
@@ -160,11 +164,13 @@ impl FnLowering<'_, '_, '_> {
 
     /// The type of the variable an error of type `ty` is passed in. A slice is of what its
     /// function was given, which the variable, the same for every function, cannot say.
-    fn error_ty(&mut self, ty: &Ty) -> Result<Handle<Type>, String> {
+    fn error_ty(&mut self, ty: &Ty) -> Result<Handle<Type>, CompileError> {
         if self.l.types.slice_elem(ty).is_some() {
-            return Err(format!("a failure with a `{ty}` in a kernel"));
+            return Err(CompileError::unsupported(format!(
+                "a failure with a `{ty}` in a kernel"
+            )));
         }
-        (self.l.types.ty(ty)?).ok_or_else(|| "an error with no value".to_string())
+        (self.l.types.ty(ty)?).ok_or_else(|| CompileError::unsupported("an error with no value"))
     }
 
     /// After a call: this function stops too if the callee trapped.

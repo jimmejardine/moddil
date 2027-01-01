@@ -2,6 +2,7 @@
 //! imported, the queue of instances and drop glue compiled until it is empty, and each entry's
 //! trampoline.
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::Signature;
@@ -25,7 +26,7 @@ pub(crate) fn build<'db, M: Target>(
     lines: bool,
     threads: Threads,
     spec: TargetSpec,
-) -> Result<Built<'db, M>, String> {
+) -> Result<Built<'db, M>, CompileError> {
     let mono = std::rc::Rc::new(moddil_mir::Mono::new(db, program, spec.target));
     let values = std::rc::Rc::default();
     let mut c = Compiler::new(
@@ -58,9 +59,12 @@ impl<'db, M: Target> Compiler<'db, M> {
         mono: std::rc::Rc<moddil_mir::Mono<'db>>,
         values: std::rc::Rc<super::frozen::Values>,
         part: Option<super::units::Part>,
-    ) -> Result<Compiler<'db, M>, String> {
+    ) -> Result<Compiler<'db, M>, CompileError> {
         if super::abi::word_of(module.target_config().pointer_type()) != spec.word() {
-            return Err(format!("a module whose pointers are not {}'s", spec.name()));
+            return Err(CompileError::unsupported(format!(
+                "a module whose pointers are not {}'s",
+                spec.name()
+            )));
         }
         let rt = Rt::import(&mut module, threads)?;
         let unwinding = if M::UNWIND_TABLES {
@@ -118,7 +122,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// Declares the entry points `entries`, each with what drops its result.
-    pub(super) fn declare_roots(&mut self, entries: &[Item]) -> Result<Vec<Pending>, String> {
+    pub(super) fn declare_roots(&mut self, entries: &[Item]) -> Result<Vec<Pending>, CompileError> {
         let c = self;
         let mut pending = Vec::new();
         for (k, &item) in entries.iter().enumerate() {
@@ -133,11 +137,13 @@ impl<'db, M: Target> Compiler<'db, M> {
                         .iter()
                         .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));
                     if !roots {
-                        return Err("an entry point with parameters".to_string());
+                        return Err(CompileError::unsupported("an entry point with parameters"));
                     }
                     (id, params, ret)
                 }
-                Item::Closure(..) => return Err("a closure as an entry point".to_string()),
+                Item::Closure(..) => {
+                    return Err(CompileError::unsupported("a closure as an entry point"));
+                }
             };
             let drop_result = c.drop_result(&ret, k)?;
             let errors = c.errors_of(item)?;
@@ -147,7 +153,10 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// Makes the trampoline of each entry point declared ([`Compiler::declare_roots`]).
-    pub(super) fn trampolines(&mut self, pending: Vec<Pending>) -> Result<Vec<Entry>, String> {
+    pub(super) fn trampolines(
+        &mut self,
+        pending: Vec<Pending>,
+    ) -> Result<Vec<Entry>, CompileError> {
         let mut entries = Vec::new();
         for (k, (target, params, ret, drop_result, errors)) in pending.into_iter().enumerate() {
             let entry = self.trampoline(target, &params, &ret, k)?;
@@ -168,7 +177,7 @@ pub(super) const LISTED: usize = 100_000;
 impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
     /// nothing is left: the instances and the glue, each a MIR body.
-    pub(super) fn compile_queued(&mut self) -> Result<(), String> {
+    pub(super) fn compile_queued(&mut self) -> Result<(), CompileError> {
         loop {
             if let Some(i) = self.queue.pop() {
                 let code = self.instances.code(i).clone();
@@ -187,7 +196,7 @@ impl<M: Target> Compiler<'_, M> {
     /// calls, and each shim its code needs. Lowering a body then finds each thing it names
     /// declared. (It would declare one that is not, as it does everything of a program too
     /// large to list; [`Compiler::reached_all`] checks that there is none.)
-    pub(super) fn declare_listed(&mut self) -> Result<(), String> {
+    pub(super) fn declare_listed(&mut self) -> Result<(), CompileError> {
         let does = super::frozen::Does {
             db: self.db,
             program: self.program,
@@ -300,8 +309,8 @@ impl<M: Target> Compiler<'_, M> {
         id: FuncId,
         sig: Signature,
         returns: Returns,
-        build: impl FnOnce(&mut Self, &mut FunctionBuilder<'_>) -> Result<T, String>,
-    ) -> Result<T, String> {
+        build: impl FnOnce(&mut Self, &mut FunctionBuilder<'_>) -> Result<T, CompileError>,
+    ) -> Result<T, CompileError> {
         let mut ctx = self.module.make_context();
         ctx.func.signature = sig;
         let mut fctx = FunctionBuilderContext::new();
@@ -320,7 +329,7 @@ impl<M: Target> Compiler<'_, M> {
         id: FuncId,
         ctx: &mut cranelift_codegen::Context,
         returns: Returns,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.module.define(id, ctx, returns).map_err(|e| match e {
             // The module's memory has no room for it, and says how much it had.
             ModuleError::Allocation { err } => err.to_string(),
@@ -335,7 +344,7 @@ impl<M: Target> Compiler<'_, M> {
 
     /// Where code unwinds by exceptions, defines the table of its handlers, once every
     /// function is: its data.
-    pub(super) fn unwind_table(&mut self) -> Result<Option<DataId>, String> {
+    pub(super) fn unwind_table(&mut self) -> Result<Option<DataId>, CompileError> {
         let Some(mut u) = self.unwinding.take() else {
             return Ok(None);
         };

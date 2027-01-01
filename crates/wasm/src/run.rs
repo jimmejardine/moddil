@@ -16,6 +16,7 @@
 //! timers, a stack the engine unwound) is not the next program's to find, so such a host runs
 //! that program only.
 
+use moddil_mir::CompileError;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, IsTerminal, Write};
@@ -37,7 +38,7 @@ use crate::module::RECORD_WORDS;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wasm {
     /// Something the program reaches is not compiled to WASM yet: what.
-    Unsupported(String),
+    Unsupported(CompileError),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
     /// `assert`, each part of its condition with its value if it was evaluated; and, for a
     /// deadlock, what each task waits for.
@@ -175,7 +176,9 @@ fn unhex(s: &str) -> Vec<u8> {
 
 /// The Node to run modules with: `MODDIL_NODE`, or `node` on the path.
 fn node() -> String {
-    std::env::var("MODDIL_NODE").unwrap_or_else(|_| "node".to_string())
+    moddil_env::NODE
+        .text()
+        .unwrap_or_else(|| "node".to_string())
 }
 
 /// Whether there is a Node to run modules with.
@@ -265,7 +268,7 @@ impl Host {
                 // What a run writes to standard output comes at each line, for a terminal.
                 std::io::stdout()
                     .is_terminal()
-                    .then_some(("MODDIL_STDOUT_LINES", "1")),
+                    .then_some((moddil_env::STDOUT_LINES.name(), "1")),
             )
             .spawn()
             .map_err(|e| Wasm::NoHost(format!("running {}: {e}", node())))?;
@@ -735,7 +738,9 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                 moddil_native::backend::trace_steps(&c.sites, &trace),
                 end.suppressed,
             )),
-            _ => Err(Wasm::Unsupported("an error without a site".to_string())),
+            _ => Err(Wasm::Unsupported(CompileError::internal(
+                "an error without a site",
+            ))),
         },
         (
             _,

@@ -13,9 +13,10 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 /// Told once the thread that writes what the program sends the terminal to standard output
 /// has written it all.
@@ -68,7 +69,7 @@ pub(crate) fn open() -> std::io::Result<TcpStream> {
         raw(false);
         let _ = done.send(());
     });
-    *WRITTEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(written);
+    *WRITTEN.lock().held() = Some(written);
     Ok(ours)
 }
 
@@ -76,10 +77,7 @@ pub(crate) fn open() -> std::io::Result<TcpStream> {
 /// to be as it was found: once the program's end is closed, at the end of a run. It is put
 /// back even if standard output takes nothing.
 pub(crate) fn end() {
-    let written = WRITTEN
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
+    let written = WRITTEN.lock().held().take();
     if let Some(w) = written {
         let _ = w.recv_timeout(END);
     }
@@ -104,7 +102,9 @@ pub fn raw(on: bool) -> bool {
 
 #[cfg(windows)]
 mod sys {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::Mutex;
+
+    use moddil_sched::Held as _;
 
     use windows_sys::Win32::System::Console::{
         CONSOLE_SCREEN_BUFFER_INFO, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
@@ -131,7 +131,7 @@ mod sys {
     }
 
     pub(super) fn raw(on: bool) -> bool {
-        let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut found = FOUND.lock().held();
         // SAFETY: the handles are the process's own; a mode is read into a `u32` of ours.
         unsafe {
             let (input, output) = (
@@ -169,7 +169,9 @@ mod sys {
 
 #[cfg(unix)]
 mod sys {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::Mutex;
+
+    use moddil_sched::Held as _;
 
     /// Standard input's settings as they were found, while raw mode is on.
     static FOUND: Mutex<Option<libc::termios>> = Mutex::new(None);
@@ -186,7 +188,7 @@ mod sys {
     }
 
     pub(super) fn raw(on: bool) -> bool {
-        let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut found = FOUND.lock().held();
         // SAFETY: the settings are read into a `termios` of ours, and set from one read.
         unsafe {
             if !on {

@@ -36,11 +36,12 @@
 //!   reactors wait so, where they can;
 //!   `MODDIL_NET_IO=epoll` in the environment makes them wait for readiness.
 
+use moddil_sched::Held as _;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use mio::net::{TcpListener, TcpStream};
@@ -162,7 +163,7 @@ const fn data(id: usize, kind: u64) -> u64 {
 
 /// `MODDIL_NET_IO=epoll`: no reactor waits for completions.
 fn readiness_asked() -> bool {
-    std::env::var_os("MODDIL_NET_IO").is_some_and(|v| v == "epoll")
+    moddil_env::NET_IO.is("epoll")
 }
 
 #[cfg(unix)]
@@ -174,10 +175,6 @@ fn fd(socket: &impl std::os::fd::AsRawFd) -> i32 {
 #[cfg(not(unix))]
 fn fd<T>(_: &T) -> i32 {
     -1
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Bytes a ring's kernel reads or writes while an operation is under way: lent with the
@@ -568,7 +565,7 @@ impl Reactor {
 
     /// Has `id` looked at in its next turn, which a wait under way ends for.
     fn again(&self, id: usize) {
-        lock(&self.again).push(id);
+        self.again.lock().held().push(id);
         self.wake();
     }
 }
@@ -670,7 +667,7 @@ impl Net {
     /// worker reads it ([`Net::settle`]). The number of the first, which the others follow; 0
     /// if there are none (`n` is 0, or there are as many groups as there can be).
     pub fn more(&self, n: usize) -> usize {
-        let _held = lock(&self.adding);
+        let _held = self.adding.lock().held();
         let first = self.reactors();
         let Some(group) = self.groups.iter().find(|g| g.get().is_none()) else {
             return 0;
@@ -705,19 +702,14 @@ impl Net {
     }
 
     fn slot(&self, id: usize) -> Option<Arc<Mutex<Conn>>> {
-        match self
-            .table
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-        {
+        match self.table.read().held().get(id) {
             Some(Slot::Conn(c)) => Some(c.clone()),
             _ => None,
         }
     }
 
     fn add(&self, slot: impl FnOnce(usize) -> Result<Slot, String>) -> Result<usize, String> {
-        let mut table = self.table.write().unwrap_or_else(PoisonError::into_inner);
+        let mut table = self.table.write().held();
         let id = table.len();
         table.push(slot(id)?);
         Ok(id)
@@ -760,13 +752,8 @@ impl Net {
 
     /// The port listener `id` listens on (the one the OS chose, for port 0).
     pub fn port(&self, id: usize) -> Option<u16> {
-        match self
-            .table
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-        {
-            Some(Slot::Listener(l)) => lock(l).socket.local_addr().ok().map(|a| a.port()),
+        match self.table.read().held().get(id) {
+            Some(Slot::Listener(l)) => l.lock().held().socket.local_addr().ok().map(|a| a.port()),
             _ => None,
         }
     }
@@ -791,7 +778,7 @@ impl Net {
         let stream = crate::term::open().map_err(|e| e.to_string())?;
         stream.set_nonblocking(true).map_err(|e| e.to_string())?;
         let id = self.add_conn(TcpStream::from_std(stream), None)?;
-        *lock(&self.terminal) = Some(id);
+        *self.terminal.lock().held() = Some(id);
         Ok(id)
     }
 
@@ -803,14 +790,14 @@ impl Net {
     ///
     /// That the run has it open already, or its terminal, which reads standard input too.
     pub fn stdin(self: &Arc<Net>) -> Result<usize, String> {
-        let mut stdin = lock(&self.stdin);
+        let mut stdin = self.stdin.lock().held();
         let net = Arc::downgrade(self);
         let wake = Box::new(move || {
             if let Some(net) = net.upgrade() {
                 net.wake(0);
             }
         });
-        if stdin.is_some() || lock(&self.terminal).is_some() || !crate::stdin::open(wake) {
+        if stdin.is_some() || self.terminal.lock().held().is_some() || !crate::stdin::open(wake) {
             return Err("standard input has a reader".to_string());
         }
         let id = self.add(|_| Ok(Slot::Stdin))?;
@@ -821,7 +808,7 @@ impl Net {
     /// Copies into `out` what standard input has, as [`Net::take`] does for its handle `id`,
     /// but no further than its first line feed; how many bytes. Nothing, for another handle.
     pub fn take_line(&self, id: usize, out: &mut [u8]) -> usize {
-        match *lock(&self.stdin) {
+        match *self.stdin.lock().held() {
             Some((s, _)) if s == id => crate::stdin::take(out, Some(b'\n')),
             _ => 0,
         }
@@ -829,7 +816,7 @@ impl Net {
 
     /// A task begins to wait for what `id` brings ([`crate::Os::waits`]).
     pub(crate) fn waits(&self, id: usize) {
-        if matches!(*lock(&self.stdin), Some((s, _)) if s == id) {
+        if matches!(*self.stdin.lock().held(), Some((s, _)) if s == id) {
             crate::stdin::before_wait();
         }
     }
@@ -837,14 +824,14 @@ impl Net {
     /// The run has the event that connection `id` has something for it: of standard input,
     /// its token.
     pub(crate) fn brought(&self, id: usize) {
-        if matches!(*lock(&self.stdin), Some((s, _)) if s == id) {
+        if matches!(*self.stdin.lock().held(), Some((s, _)) if s == id) {
             crate::stdin::delivered();
         }
     }
 
     /// Closes the program's handle on standard input, if it is open: for the end of a run.
     pub(crate) fn end_stdin(&self) {
-        let id = lock(&self.stdin).map(|(id, _)| id);
+        let id = self.stdin.lock().held().map(|(id, _)| id);
         if let Some(id) = id {
             self.close(id);
         }
@@ -854,7 +841,7 @@ impl Net {
     /// and the terminal is as it was found, when this returns. For the end of a run, once
     /// the connections have sent what they held.
     pub(crate) fn end_terminal(&self) {
-        let Some(id) = lock(&self.terminal).take() else {
+        let Some(id) = self.terminal.lock().held().take() else {
             return;
         };
         self.close(id);
@@ -895,7 +882,7 @@ impl Net {
     /// ([`Net::try_turn`]); left alone, its next turn does.
     pub fn settle(&self, conn: usize, k: usize) -> Option<usize> {
         let c = self.slot(conn)?;
-        self.settled(conn, &mut lock(&c), k)
+        self.settled(conn, &mut c.lock().held(), k)
     }
 
     fn settled(&self, conn: usize, c: &mut Conn, k: usize) -> Option<usize> {
@@ -950,15 +937,15 @@ impl Net {
 
     /// Which reactor connection `conn` is with.
     pub fn reactor_of(&self, conn: usize) -> Option<usize> {
-        self.slot(conn).map(|c| lock(&c).reactor)
+        self.slot(conn).map(|c| c.lock().held().reactor)
     }
 
     /// From now on, `id`'s events are wanted: a listener's connections, or a connection's bytes.
     pub fn watch(&self, id: usize) {
-        let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
+        let table = self.table.read().held();
         match table.get(id) {
             Some(Slot::Listener(l)) => {
-                let mut l = lock(l);
+                let mut l = l.lock().held();
                 if !l.watched {
                     l.watched = true;
                     self.expecting.fetch_add(1, Ordering::AcqRel);
@@ -968,7 +955,7 @@ impl Net {
                 self.run.again(id);
             }
             Some(Slot::Stdin) => {
-                if let Some((_, counted)) = &mut *lock(&self.stdin)
+                if let Some((_, counted)) = &mut *self.stdin.lock().held()
                     && !std::mem::replace(counted, true)
                 {
                     self.expecting.fetch_add(1, Ordering::AcqRel);
@@ -977,7 +964,7 @@ impl Net {
                 crate::stdin::rewatch();
             }
             Some(Slot::Conn(c)) => {
-                let mut c = lock(c);
+                let mut c = c.lock().held();
                 c.watched = true;
                 self.expect(&mut c);
                 let r = self.reactor(c.reactor);
@@ -996,7 +983,7 @@ impl Net {
     /// From now on, signals are wanted: Ctrl-C and termination, and a `stop` line on standard
     /// input.
     pub fn watch_signals(self: &Arc<Net>) {
-        let mut signals = lock(&self.signals);
+        let mut signals = self.signals.lock().held();
         if signals.is_some() {
             return;
         }
@@ -1042,7 +1029,7 @@ impl Net {
         here: Option<usize>,
     ) -> (usize, Option<usize>) {
         let Some(c) = self.slot(conn) else {
-            let stdin = matches!(*lock(&self.stdin), Some((s, _)) if s == conn);
+            let stdin = matches!(*self.stdin.lock().held(), Some((s, _)) if s == conn);
             let n = if stdin {
                 crate::stdin::take(out, None)
             } else {
@@ -1050,7 +1037,7 @@ impl Net {
             };
             return (n, None);
         };
-        let mut c = lock(&c);
+        let mut c = c.lock().held();
         let left = here.and_then(|k| self.settled(conn, &mut c, k));
         let n = out.len().min(c.buf.len());
         let (a, b) = c.buf.as_slices();
@@ -1084,7 +1071,7 @@ impl Net {
         let Some(c) = self.slot(conn) else {
             return Err("not a connection".to_string());
         };
-        let mut c = lock(&c);
+        let mut c = c.lock().held();
         if c.closing || c.gone {
             return Err("the connection is closed".to_string());
         }
@@ -1134,14 +1121,14 @@ impl Net {
     /// How many bytes written to connection `conn` its socket has not taken yet: past
     /// [`WRITE_BOUND`], a program waits for [`Event::Room`] before it writes on.
     pub fn unsent(&self, conn: usize) -> usize {
-        self.slot(conn).map_or(0, |c| lock(&c).unsent())
+        self.slot(conn).map_or(0, |c| c.lock().held().unsent())
     }
 
     /// Closes listener or connection `id`; a connection with bytes still to write, once a turn
     /// has written them.
     pub fn close(&self, id: usize) {
         let slot = {
-            let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
+            let table = self.table.read().held();
             match table.get(id) {
                 Some(Slot::Listener(l)) => Slot::Listener(l.clone()),
                 Some(Slot::Conn(c)) => Slot::Conn(c.clone()),
@@ -1152,12 +1139,12 @@ impl Net {
         match slot {
             Slot::Stdin => {
                 crate::stdin::close();
-                if let Some((_, true)) = lock(&self.stdin).take() {
+                if let Some((_, true)) = self.stdin.lock().held().take() {
                     self.expecting.fetch_sub(1, Ordering::AcqRel);
                 }
             }
             Slot::Conn(c) => {
-                let mut c = lock(&c);
+                let mut c = c.lock().held();
                 if c.gone {
                     return;
                 }
@@ -1183,7 +1170,7 @@ impl Net {
                 }
             }
             Slot::Listener(l) => {
-                let mut l = lock(&l);
+                let mut l = l.lock().held();
                 if let Back::Ready { registry, .. } = &self.run.back {
                     let _ = registry.deregister(&mut l.socket);
                 }
@@ -1211,12 +1198,7 @@ impl Net {
     }
 
     fn forget(&self, id: usize) {
-        if let Some(s) = self
-            .table
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(id)
-        {
+        if let Some(s) = self.table.write().held().get_mut(id) {
             *s = Slot::Closed;
         }
     }
@@ -1297,7 +1279,7 @@ impl Net {
         then: impl FnOnce(Vec<Event>) -> R,
     ) -> R {
         let r = self.reactor(k);
-        let mut turn = lock(&r.turn);
+        let mut turn = r.turn.lock().held();
         self.turned(k, r, &mut turn, wait, then)
     }
 
@@ -1361,18 +1343,18 @@ impl Net {
             // A wake during the wait is this turn's, which returns for it.
             woken |= waits && r.woken.swap(false, Ordering::SeqCst);
             // First what was queued to be looked at, whatever the OS says of it.
-            let again = std::mem::take(&mut *lock(&r.again));
+            let again = std::mem::take(&mut *r.again.lock().held());
             on &= !woken && again.is_empty();
             let looks = again.into_iter().map(|id| (id, Look::Again)).chain(named);
             if k == 0
-                && let Some(rx) = &*lock(&self.signals)
+                && let Some(rx) = &*self.signals.lock().held()
             {
                 while let Ok(s) = rx.try_recv() {
                     out.push(Event::Signal(s));
                 }
             }
             if k == 0
-                && let Some((id, counted)) = &mut *lock(&self.stdin)
+                && let Some((id, counted)) = &mut *self.stdin.lock().held()
             {
                 let (token, ended) = crate::stdin::events();
                 if token {
@@ -1386,7 +1368,7 @@ impl Net {
             }
             for (id, look) in looks {
                 let slot = {
-                    let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
+                    let table = self.table.read().held();
                     match table.get(id) {
                         Some(Slot::Listener(l)) => Slot::Listener(l.clone()),
                         Some(Slot::Conn(c)) => Slot::Conn(c.clone()),
@@ -1396,7 +1378,7 @@ impl Net {
                 match slot {
                     Slot::Listener(l) => self.accept(id, &l, &mut out),
                     Slot::Conn(conn) => {
-                        let mut c = lock(&conn);
+                        let mut c = conn.lock().held();
                         let events = out.len();
                         // The reactor it is with now: what this one says of a connection
                         // that has moved on is done there ([`Net::settle`]).
@@ -1440,7 +1422,7 @@ impl Net {
         r.turned.store(self.now(), Ordering::Release);
         let result = then(out);
         for c in settled {
-            self.expect(&mut lock(&c));
+            self.expect(&mut c.lock().held());
         }
         if stdin_settled {
             self.expecting.fetch_sub(1, Ordering::AcqRel);
@@ -1450,7 +1432,7 @@ impl Net {
 
     /// Accepts what listener `l` has, if it is watched.
     fn accept(&self, id: usize, l: &Mutex<Listener>, out: &mut Vec<Event>) {
-        let l = lock(l);
+        let l = l.lock().held();
         if !l.watched {
             return;
         }
@@ -1615,7 +1597,7 @@ impl Net {
         let conns: Vec<(usize, Arc<Mutex<Conn>>)> = self
             .table
             .read()
-            .unwrap_or_else(PoisonError::into_inner)
+            .held()
             .iter()
             .enumerate()
             .filter_map(|(id, s)| match s {
@@ -1625,7 +1607,7 @@ impl Net {
             .collect();
         let mut left = false;
         for (id, c) in conns {
-            let mut c = lock(&c);
+            let mut c = c.lock().held();
             if c.gone || c.unsent() == 0 {
                 continue;
             }
@@ -1932,7 +1914,7 @@ pub(crate) mod tests {
         net.watch(conn);
         let state = |net: &Net| {
             let c = net.slot(conn).unwrap();
-            let c = lock(&c);
+            let c = c.lock().held();
             (c.receiving, c.staying, c.chunk.len())
         };
         let mut out = vec![0u8; 1 << 16];

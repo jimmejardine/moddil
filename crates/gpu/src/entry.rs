@@ -3,6 +3,7 @@
 //! and its tile (for a kernel without `Tile::each`, only the first).
 
 use moddil_layout::Tag;
+use moddil_mir::CompileError;
 use moddil_mir::Terminator;
 use moddil_sema::{Callee, Item, Num, Ty};
 use naga::{
@@ -61,19 +62,22 @@ impl Bytes {
 
 impl Lowering<'_> {
     /// Lowers kernel `kernel` and what it calls, and writes the entry point that calls it.
-    pub(crate) fn entry(&mut self, kernel: u32) -> Result<(), String> {
+    pub(crate) fn entry(&mut self, kernel: u32) -> Result<(), CompileError> {
         let sig = &self.items.fns[kernel as usize];
         if !sig.kernel {
-            return Err(format!("`{}` is not a `#[kernel]`", sig.name));
+            return Err(CompileError::unsupported(format!(
+                "`{}` is not a `#[kernel]`",
+                sig.name
+            )));
         }
         let param_ty = sig.params[0].ty.clone();
         let tile_ty = sig.params[1].ty.clone();
         let (_, tw, th) = self.types.tile_shape(&tile_ty)?;
         if tw * th > MAX_WORKGROUP {
-            return Err(format!(
+            return Err(CompileError::limit(format!(
                 "a tile of {tw} x {th} pixels is a workgroup of {} threads, more than a GPU's {MAX_WORKGROUP}",
                 tw * th
-            ));
+            )));
         }
         let each = self.draws_each(kernel)?;
         self.declare_memory(&param_ty)?;
@@ -123,7 +127,7 @@ impl Lowering<'_> {
     }
 
     /// Whether kernel `kernel` draws with `Tile::each`, so each thread of a tile draws a pixel.
-    fn draws_each(&self, kernel: u32) -> Result<bool, String> {
+    fn draws_each(&self, kernel: u32) -> Result<bool, CompileError> {
         let body = self
             .mono
             .body(Item::Fn(kernel))
@@ -201,7 +205,7 @@ impl Lowering<'_> {
         t: &Ty,
         from: Bytes,
         at: u64,
-    ) -> Result<Vec<Handle<Expression>>, String> {
+    ) -> Result<Vec<Handle<Expression>>, CompileError> {
         let t = self.types.plain(t);
         Ok(match &t {
             Ty::Unit => Vec::new(),
@@ -234,45 +238,49 @@ impl Lowering<'_> {
             // An enum: which variant it is, then every variant's fields, read where they are
             // (those of the variants it is not are bytes nothing looks at).
             Ty::Adt(..) if self.types.variants(&t).is_some() => {
-                let (tag, variants) =
-                    (self.offsets.variants(&t)).ok_or_else(|| format!("the layout of `{t}`"))?;
+                let (tag, variants) = (self.offsets.variants(&t))
+                    .ok_or_else(|| CompileError::unsupported(format!("the layout of `{t}`")))?;
                 let mut components = vec![self.decode_tag(w, &tag, variants.len(), from, at)?];
                 let outer = std::mem::replace(&mut self.in_variant, true);
                 for (offset, field) in variants.iter().flatten() {
                     components.extend(self.decode(w, field, from, at + offset)?);
                 }
                 self.in_variant = outer;
-                let ty = (self.types.ty(&t)?).ok_or_else(|| format!("a `{t}` with no value"))?;
+                let ty = (self.types.ty(&t)?)
+                    .ok_or_else(|| CompileError::unsupported(format!("a `{t}` with no value")))?;
                 vec![w.emit(Expression::Compose { ty, components })]
             }
             // The program gives a memory's bytes from where the parameters say it is, which
             // a variant the value is not does not say.
             Ty::Buf(_) | Ty::Slice(_) | Ty::Str if self.in_variant => {
-                return Err(format!(
+                return Err(CompileError::unsupported(format!(
                     "a `{t}` in a variant of an enum, in a kernel's parameters"
-                ));
+                )));
             }
             Ty::Buf(_) | Ty::Slice(_) | Ty::Str if from.from.is_none() => {
                 vec![self.memory_value(w)?]
             }
             Ty::Str => {
-                return Err(
-                    "text in the elements of a `Vec` or a slice, in a kernel's parameters"
-                        .to_string(),
-                );
+                return Err(CompileError::unsupported(
+                    "text in the elements of a `Vec` or a slice, in a kernel's parameters",
+                ));
             }
             Ty::Buf(elem) | Ty::Slice(elem) => {
-                return Err(format!(
+                return Err(CompileError::unsupported(format!(
                     "a `Vec` or a slice of `{elem}` in the elements of one, in a kernel's \
                      parameters"
-                ));
+                )));
             }
             Ty::Adt(..) | Ty::Tuple(_) if self.types.fields(&t).is_some() => {
                 let fields = self.types.fields(&t).expect("fields");
                 let offsets = self.layout(&t)?;
                 vec![self.decode_parts(w, &t, &fields, &offsets, from, at)?]
             }
-            t => return Err(format!("a `{t}` in a kernel's parameters")),
+            t => {
+                return Err(CompileError::unsupported(format!(
+                    "a `{t}` in a kernel's parameters"
+                )));
+            }
         })
     }
 
@@ -285,7 +293,7 @@ impl Lowering<'_> {
         variants: usize,
         from: Bytes,
         at: u64,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         // The integer at an offset: its low 32 bits, and the rest of one of 64.
         let mut read = |w: &mut Writer, offset: u32, ty: moddil_layout::Scalar| {
             let at = at + u64::from(offset);
@@ -294,7 +302,9 @@ impl Lowering<'_> {
                 2 => Ok((self.decode_small(w, &Ty::Num(Num::U16), from, at), None)),
                 4 => Ok((from.word(w, at), None)),
                 8 => Ok((from.word(w, at), Some(from.word(w, at + 4)))),
-                n => Err(format!("an enum told apart by {n} bytes")),
+                n => Err(CompileError::unsupported(format!(
+                    "an enum told apart by {n} bytes"
+                ))),
             }
         };
         let index = match tag {
@@ -307,7 +317,9 @@ impl Lowering<'_> {
                 let (first, rest) = (niche.first as u32, (niche.first >> 32) as u32);
                 let others = variants.saturating_sub(1) as u32;
                 if high.is_some() && u64::from(first) + u64::from(others) > 1 << 32 {
-                    return Err("an enum whose niche is past a word's end".to_string());
+                    return Err(CompileError::unsupported(
+                        "an enum whose niche is past a word's end",
+                    ));
                 }
                 let first = w.lit(Literal::U32(first));
                 let k = w.bin(BinaryOperator::Subtract, low, first);
@@ -367,10 +379,10 @@ impl Lowering<'_> {
     }
 
     /// The byte offsets of the parts of a value of type `t`, in Moddil's own layout.
-    pub(crate) fn layout(&mut self, t: &Ty) -> Result<Vec<u64>, String> {
+    pub(crate) fn layout(&mut self, t: &Ty) -> Result<Vec<u64>, CompileError> {
         self.offsets
             .parts(t)
-            .ok_or_else(|| format!("the layout of `{t}`"))
+            .ok_or_else(|| CompileError::unsupported(format!("the layout of `{t}`")))
     }
 
     /// The value of type `t` at byte `at` of `from`'s, from its parts: each a value of its type
@@ -383,12 +395,13 @@ impl Lowering<'_> {
         offsets: &[u64],
         from: Bytes,
         at: u64,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let mut components = Vec::new();
         for (part, offset) in parts.iter().zip(offsets) {
             components.extend(self.decode(w, part, from, at + offset)?);
         }
-        let ty = (self.types.ty(t)?).ok_or_else(|| format!("a `{t}` with no value"))?;
+        let ty = (self.types.ty(t)?)
+            .ok_or_else(|| CompileError::unsupported(format!("a `{t}` with no value")))?;
         Ok(w.emit(Expression::Compose { ty, components }))
     }
 }

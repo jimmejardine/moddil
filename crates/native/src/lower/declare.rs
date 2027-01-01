@@ -2,6 +2,7 @@
 //! instance and a type's drop glue (queued to be compiled), a text's data; and what it asks of
 //! an item: the errors it raises, a prelude type by name.
 
+use moddil_mir::CompileError;
 use moddil_sema::Lang;
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ use crate::backend::Target;
 impl<'db, M: Target> Compiler<'db, M> {
     /// The types of the errors entry point `item` can fail with: its body's error set
     /// ([`Body::fails`]).
-    pub(super) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, String> {
+    pub(super) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, CompileError> {
         let code = Code::Item(Instance::new(item, Vec::new()));
         let body = self.mono.code(&code).ok_or("a program with errors")?;
         Ok(body.fails.members())
@@ -29,32 +30,41 @@ impl<'db, M: Target> Compiler<'db, M> {
         &mut self,
         f: u32,
         targs: &[Ty],
-    ) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+    ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
         if !matches!(self.mono.kind(f), FnKind::Body(_)) {
-            return Err(format!(
+            return Err(CompileError::unsupported(format!(
                 "the built-in function `{}`",
                 self.items.fns[f as usize].name
-            ));
+            )));
         }
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
     }
 
     /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]): a
     /// task's closure is called so.
-    pub(super) fn declare_once(&mut self, c: &ClosureTy) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+    pub(super) fn declare_once(
+        &mut self,
+        c: &ClosureTy,
+    ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
         let code = self.mono.once(c);
         self.declare_body(&code)
     }
 
     /// Instance `inst`'s function, with its parameters' and result's types: declared (and
     /// queued to be compiled) the first time it is named.
-    pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+    pub(super) fn declare(
+        &mut self,
+        inst: &Instance,
+    ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
         self.declare_body(&Code::Item(inst.clone()))
     }
 
     /// `code`'s function, with the parameters' and the result's types its body has: declared
     /// (and queued to be compiled) the first time it is named.
-    pub(super) fn declare_body(&mut self, code: &Code) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+    pub(super) fn declare_body(
+        &mut self,
+        code: &Code,
+    ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].clone());
         }
@@ -81,16 +91,20 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// second time, returning a status that is always 0, under its name with `$status`: so
     /// a call through the vtable costs what any does, and a call that names the function
     /// passes no error pointer.
-    pub(super) fn declare_for_slot(&mut self, code: &Code, fails: bool) -> Result<FuncId, String> {
+    pub(super) fn declare_for_slot(
+        &mut self,
+        code: &Code,
+        fails: bool,
+    ) -> Result<FuncId, CompileError> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
         if self.mono.returns_status(code) == fails {
             return Ok(self.declare_body(code)?.0);
         }
         if !fails {
-            return Err(format!(
+            return Err(CompileError::unsupported(format!(
                 "`{}`, which can fail, in a vtable's slot for a method that cannot",
                 body.name
-            ));
+            )));
         }
         if let Some(&f) = self.in_slots.get(code) {
             return Ok(f);
@@ -118,7 +132,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         let id = self
             .module
             .declare_function(&name, linkage, &sig)
-            .map_err(|e| format!("{name}: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
         self.fallible.insert(id);
         self.in_slots.insert(code.clone(), id);
         if mine {
@@ -145,18 +159,20 @@ impl<'db, M: Target> Compiler<'db, M> {
 
     /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T)`: declared
     /// (and queued to be compiled) the first time it is needed.
-    pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
+    pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, CompileError> {
         // Its argument is a pointer to the value, not a wide one: no program drops one of
         // these as a whole, as none names a pointer to it (E0901).
         if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts.unsized_adt(ty) {
-            return Err(format!("dropping a `{ty}` as a whole"));
+            return Err(CompileError::unsupported(format!(
+                "dropping a `{ty}` as a whole"
+            )));
         }
         self.glue_fn(&Code::Drop(ty.clone()))
     }
 
     /// The function of `code`, a type's glue, `fn(*mut T)`: declared (and queued to be
     /// compiled) the first time it is needed.
-    pub(in crate::lower) fn glue_fn(&mut self, code: &Code) -> Result<FuncId, String> {
+    pub(in crate::lower) fn glue_fn(&mut self, code: &Code) -> Result<FuncId, CompileError> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].0);
         }
@@ -172,7 +188,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// The rebias glue of `ty`, whose values can own an `Rc`, `fn(*mut T) -> i8`: declared (and
     /// queued to be compiled) the first time it is needed. `None` for a type that owns none, or
     /// is an `Rc`.
-    pub(super) fn rebias_glue(&mut self, ty: &Ty) -> Result<Option<FuncId>, String> {
+    pub(super) fn rebias_glue(&mut self, ty: &Ty) -> Result<Option<FuncId>, CompileError> {
         match self.mono.rebias(ty) {
             Some(Rebias::Glue(code)) => self.glue_fn(&code).map(Some),
             _ => Ok(None),
@@ -187,7 +203,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         ret: &Ty,
         closure: bool,
         status: bool,
-    ) -> Result<FuncId, String> {
+    ) -> Result<FuncId, CompileError> {
         let sig = self.signature(params, ret, closure, status)?;
         // Under its own name, which a profile, a debugger and a linker's map show: it is this
         // module's alone. In a part of the program's code it is the part's if the part has
@@ -207,7 +223,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         let id = self
             .module
             .declare_function(self.instances.symbol(i), linkage, &sig)
-            .map_err(|e| format!("{}: {e}", self.instances.symbol(i)))?;
+            .map_err(|e| CompileError::internal(format!("{}: {e}", self.instances.symbol(i))))?;
         if status {
             self.fallible.insert(id);
         }
@@ -227,7 +243,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         f: u32,
         targs: &[Ty],
         layout: &moddil_layout::Layout,
-    ) -> Result<DataId, String> {
+    ) -> Result<DataId, CompileError> {
         let key = (f, targs.to_vec());
         if let Some(d) = self.statics.get(&key) {
             return Ok(*d);
@@ -245,7 +261,7 @@ impl<'db, M: Target> Compiler<'db, M> {
                 } else {
                     self.module
                         .declare_data(&name, Linkage::Import, true, false)
-                        .map_err(|e| format!("{name}: {e}"))?
+                        .map_err(|e| CompileError::internal(format!("{name}: {e}")))?
                 }
             }
         };
@@ -254,7 +270,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// The data holding text `t`'s bytes.
-    pub(super) fn text_data(&mut self, t: &str) -> Result<DataId, String> {
+    pub(super) fn text_data(&mut self, t: &str) -> Result<DataId, CompileError> {
         if let Some(d) = self.strs.get(t) {
             return Ok(*d);
         }
@@ -267,12 +283,12 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// The prelude's struct or enum `name`, as a type without arguments.
-    pub(super) fn prelude_ty(&self, key: Lang) -> Result<Ty, String> {
+    pub(super) fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
         let name = key.name();
         let a = self
             .items
             .lang(key)
-            .ok_or_else(|| format!("the prelude's `{name}`"))?;
+            .ok_or_else(|| CompileError::unsupported(format!("the prelude's `{name}`")))?;
         Ok(Ty::Adt(a, name.into(), Arc::from([])))
     }
 }

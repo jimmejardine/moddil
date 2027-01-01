@@ -17,6 +17,7 @@ use moddil_lower::{
     Emit, FloatFn, Home, Ir as _, Lanes as _, Numbers, Operands, PlaceRef, Places, Val, is_float,
     signed,
 };
+use moddil_mir::CompileError;
 use moddil_mir::{BinOp, LanePair, Lanewise, Operand, SimdOp, TrapClass, tree};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -56,7 +57,7 @@ enum Lanes {
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// Where operand `o`'s lanes are.
-    fn lanes_in(&mut self, o: &Operand) -> Result<Lanes, String> {
+    fn lanes_in(&mut self, o: &Operand) -> Result<Lanes, CompileError> {
         if let Operand::Copy(p) | Operand::Move(p) = o
             && p.projection.is_empty()
             && let Loc::Vecs { vars, .. } = &self.locs[p.local.index()]
@@ -67,7 +68,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// Where the lanes written to `d` go.
-    fn lanes_out(&mut self, d: &PlaceRef<Self>) -> Result<Lanes, String> {
+    fn lanes_out(&mut self, d: &PlaceRef<Self>) -> Result<Lanes, CompileError> {
         if let Home::Kept(Kept::Vecs(i)) = d.home
             && let Loc::Vecs { vars, .. } = &self.locs[i]
         {
@@ -183,7 +184,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         b: ir::Value,
         wrapping: bool,
         range: TextRange,
-    ) -> Result<ir::Value, String> {
+    ) -> Result<ir::Value, CompileError> {
         let r = if op == BinOp::Add {
             self.b.ins().iadd(a, b)
         } else {
@@ -246,7 +247,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         b: ir::Value,
         wrapping: bool,
         range: TextRange,
-    ) -> Result<ir::Value, String> {
+    ) -> Result<ir::Value, CompileError> {
         let bits = vt.lane_bits();
         let s = signed(t);
         let wide = if bits == 8 || !wrapping {
@@ -489,7 +490,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         chunks: usize,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let per = vt.lane_count() as usize;
         let a = self.lanes_in(&args[0])?;
         let xs: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&a, vt, j)).collect();
@@ -577,7 +578,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         op: SimdOp,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         let Some(Operand::Copy(p) | Operand::Move(p)) = args.first() else {
             return Ok(false);
         };
@@ -667,7 +668,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         x: ir::Value,
         y: ir::Value,
         range: TextRange,
-    ) -> Result<ir::Value, String> {
+    ) -> Result<ir::Value, CompileError> {
         let (op, wrapping) = match pair {
             LanePair::Min => return Ok(self.vector_minmax(t, vt, true, x, y)),
             LanePair::Max => return Ok(self.vector_minmax(t, vt, false, x, y)),
@@ -695,7 +696,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         let Some(vt) = vector_of(lt) else {
             return Ok(false);
         };

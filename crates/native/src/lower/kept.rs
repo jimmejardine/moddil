@@ -11,6 +11,7 @@
 
 use cranelift_module::Module;
 use moddil_layout::TargetSpec;
+use moddil_mir::CompileError;
 use moddil_sema::{Database, Item, Program, Ty};
 
 use super::build::build;
@@ -35,7 +36,7 @@ pub(crate) fn compile_kept<'db>(
     program: Program,
     entries: &[Item],
     threads: Threads,
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     if !Image::loads() || cfg!(moddil_tsan) || !moddil_interp::checked::keeps() {
         return compile(db, program, entries, threads);
     }
@@ -44,7 +45,7 @@ pub(crate) fn compile_kept<'db>(
     let isa = isa(&spec, false)?;
     let cpu: Vec<String> = isa.isa_flags().iter().map(ToString::to_string).collect();
     // All the code depends on beside the program and this compiler.
-    let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
+    let verifying = moddil_env::VERIFY_ELIDED.is_set();
     let how = format!(
         "code {entries:?} {threads:?} {} verifying {verifying}",
         cpu.join(" ")
@@ -68,7 +69,7 @@ pub(crate) fn compile_kept<'db>(
         "moddil",
         cranelift_module::default_libcall_names(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(CompileError::internal)?;
     let module = cranelift_object::ObjectModule::new(builder);
     let b = build(db, program, entries, module, false, threads, spec)?;
     let mut c = b.c;
@@ -87,8 +88,8 @@ pub(crate) fn compile_kept<'db>(
         sites: c.sites,
         dyn_types: c.dyn_types,
     };
-    let object = c.module.finish().emit().map_err(|e| e.to_string())?;
-    let written = postcard::to_stdvec(&beside).map_err(|e| e.to_string())?;
+    let object = c.module.finish().emit().map_err(CompileError::internal)?;
+    let written = postcard::to_stdvec(&beside).map_err(CompileError::internal)?;
     let compiled = load(db, program, beside, &object, false)?;
     moddil_interp::checked::keep_made(db, program, &how, &[written, object]);
     Ok(compiled)
@@ -97,9 +98,8 @@ pub(crate) fn compile_kept<'db>(
 /// Whether a run's code is kept as one object of the program whole, as it is for a program
 /// too large to list: `MODDIL_CODE_PARTS=off` says so, for measuring one against the other.
 pub(crate) fn whole() -> bool {
-    static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var_os("MODDIL_CODE_PARTS").is_some_and(|v| v == "off")
-    });
+    static OFF: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| moddil_env::CODE_PARTS.is("off"));
     *OFF
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn build_parts(
     main: Item,
     how: crate::Build,
     made_as: &str,
-) -> Result<Option<crate::BuiltParts>, String> {
+) -> Result<Option<crate::BuiltParts>, CompileError> {
     if whole() || how.release || !moddil_interp::checked::keeps() {
         return Ok(None);
     }
@@ -125,7 +125,7 @@ fn load<'db>(
     beside: Beside,
     object: &[u8],
     kept: bool,
-) -> Result<Compiled<'db>, String> {
+) -> Result<Compiled<'db>, CompileError> {
     let image = Image::load(object)?;
     let entries = beside
         .entries
@@ -138,7 +138,7 @@ fn load<'db>(
                 errors,
             })
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<_, CompileError>>()?;
     let table = image.symbol(super::unwind::TABLE)?;
     // SAFETY: the lowering wrote the table as the runtime reads it, its functions' addresses
     // relocated as the image was loaded; the image, and so its code, lives as long as the

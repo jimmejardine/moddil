@@ -9,8 +9,9 @@
 //! Standard output that takes no more (a pipe whose reader is gone, a full disk) ends the
 //! process, with [`GONE`]: a program that writes to nobody stops, as one a signal ends does.
 
+use moddil_sched::Held as _;
 use std::io::{IsTerminal, Write};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 /// How many bytes standard output holds before it writes them, unless it is a terminal.
 pub const BLOCK: usize = 1 << 16;
@@ -54,7 +55,7 @@ static HELD: Mutex<Held> = Mutex::new(Held {
 });
 
 fn held() -> MutexGuard<'static, Held> {
-    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+    HELD.lock().held()
 }
 
 /// What is run before the process ends for standard output ([`when_gone`]).
@@ -65,16 +66,14 @@ static LAST: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
 /// temporary files). It runs on the thread that found standard output gone, so it is to
 /// wait for nothing.
 pub fn when_gone(f: impl FnOnce() + Send + 'static) {
-    LAST.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Box::new(f));
+    LAST.lock().held().push(Box::new(f));
 }
 
 /// Ends the process, standard output having failed with `e`: quietly if its reader is gone,
 /// and saying why otherwise. The terminal is put back first, if it was raw.
 fn gone(e: &std::io::Error) -> ! {
     crate::term::raw(false);
-    let last = std::mem::take(&mut *LAST.lock().unwrap_or_else(PoisonError::into_inner));
+    let last = std::mem::take(&mut *LAST.lock().held());
     for f in last {
         f();
     }
@@ -148,7 +147,7 @@ thread_local! {
 fn keeps(text: &str, err: bool) -> bool {
     KEPT.with_borrow(|k| match k {
         Some(k) => {
-            let mut k = k.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut k = k.0.lock().held();
             let k = &mut *k;
             if err { &mut k.1 } else { &mut k.0 }.extend_from_slice(text.as_bytes());
             true
@@ -179,7 +178,7 @@ pub fn capture<R>(f: impl FnOnce() -> R) -> R {
 #[must_use]
 pub fn captured() -> (Vec<u8>, Vec<u8>) {
     KEPT.with_borrow(|k| match k {
-        Some(k) => std::mem::take(&mut *k.0.lock().unwrap_or_else(PoisonError::into_inner)),
+        Some(k) => std::mem::take(&mut *k.0.lock().held()),
         None => Default::default(),
     })
 }

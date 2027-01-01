@@ -17,6 +17,7 @@
 //!   with a handler has a frame of its own. (How deep the calls are the code writes back
 //!   itself, `moddil_rt::frames`.)
 
+use moddil_mir::CompileError;
 use std::borrow::Cow;
 
 use cranelift_codegen::entity::SecondaryMap;
@@ -85,13 +86,13 @@ pub(crate) enum Callee {
 /// What a translation asks of the module.
 pub(crate) trait Env {
     /// How function `f` is called, or why it cannot be.
-    fn callee(&mut self, f: FuncId) -> Result<Callee, String>;
+    fn callee(&mut self, f: FuncId) -> Result<Callee, CompileError>;
     /// The index of the function type with these parameters and results.
     fn type_index(&mut self, params: &[ValType], results: &[ValType]) -> u32;
 }
 
 /// The wasm values a CLIF value of type `t` is.
-pub(crate) fn vals(t: Type) -> Result<&'static [ValType], String> {
+pub(crate) fn vals(t: Type) -> Result<&'static [ValType], CompileError> {
     Ok(match t {
         types::I8 | types::I16 | types::I32 => &[ValType::I32],
         types::I64 => &[ValType::I64],
@@ -100,12 +101,16 @@ pub(crate) fn vals(t: Type) -> Result<&'static [ValType], String> {
         types::F64 => &[ValType::F64],
         // A 128-bit vector (`simd.*`).
         t if t.is_vector() && t.bits() == 128 => &[ValType::V128],
-        t => return Err(format!("a value of Cranelift type `{t}`")),
+        t => {
+            return Err(CompileError::internal(format!(
+                "a value of Cranelift type `{t}`"
+            )));
+        }
     })
 }
 
 /// A signature's wasm parameters and results.
-pub(crate) fn signature(sig: &ir::Signature) -> Result<(Vec<ValType>, Vec<ValType>), String> {
+pub(crate) fn signature(sig: &ir::Signature) -> Result<(Vec<ValType>, Vec<ValType>), CompileError> {
     let mut ps = Vec::new();
     for p in &sig.params {
         ps.extend_from_slice(vals(p.value_type)?);
@@ -140,7 +145,7 @@ pub(crate) fn translate(
     func: &Function,
     returns: Returns,
     env: &mut dyn Env,
-) -> Result<Body, String> {
+) -> Result<Body, CompileError> {
     let (params, results) = signature(&func.signature)?;
     let mut t = Translator {
         func,
@@ -208,7 +213,7 @@ impl Translator<'_> {
     }
 
     /// Value `v`'s locals, made the first time it is seen.
-    fn slot_of(&mut self, v: Value) -> Result<(u32, Option<u32>), String> {
+    fn slot_of(&mut self, v: Value) -> Result<(u32, Option<u32>), CompileError> {
         let v = self.func.dfg.resolve_aliases(v);
         if let Some(l) = self.values[v] {
             return Ok(l);
@@ -225,7 +230,7 @@ impl Translator<'_> {
     }
 
     /// Pushes `v` (an `i128`'s low word, then its high one).
-    fn get(&mut self, v: Value) -> Result<(), String> {
+    fn get(&mut self, v: Value) -> Result<(), CompileError> {
         let (lo, hi) = self.slot_of(v)?;
         self.e(I::LocalGet(lo));
         if let Some(h) = hi {
@@ -235,20 +240,20 @@ impl Translator<'_> {
     }
 
     /// Pushes an `i128`'s low word or high one.
-    fn get_lo(&mut self, v: Value) -> Result<(), String> {
+    fn get_lo(&mut self, v: Value) -> Result<(), CompileError> {
         let (lo, _) = self.slot_of(v)?;
         self.e(I::LocalGet(lo));
         Ok(())
     }
 
-    fn get_hi(&mut self, v: Value) -> Result<(), String> {
+    fn get_hi(&mut self, v: Value) -> Result<(), CompileError> {
         let (_, hi) = self.slot_of(v)?;
         self.e(I::LocalGet(hi.ok_or("the high word of a narrow value")?));
         Ok(())
     }
 
     /// Stores what is on the stack in `v`.
-    fn set(&mut self, v: Value) -> Result<(), String> {
+    fn set(&mut self, v: Value) -> Result<(), CompileError> {
         let (lo, hi) = self.slot_of(v)?;
         if let Some(h) = hi {
             self.e(I::LocalSet(h));
@@ -258,7 +263,7 @@ impl Translator<'_> {
     }
 
     /// Pushes narrow `v` sign-extended to 32 bits (an `i32`, as it is).
-    fn get_signed(&mut self, v: Value) -> Result<(), String> {
+    fn get_signed(&mut self, v: Value) -> Result<(), CompileError> {
         self.get(v)?;
         match self.ty(v) {
             types::I8 => self.e(I::I32Extend8S),
@@ -276,7 +281,7 @@ impl Translator<'_> {
         }
     }
 
-    fn body(&mut self) -> Result<(), String> {
+    fn body(&mut self) -> Result<(), CompileError> {
         let entry = self
             .func
             .layout
@@ -355,7 +360,7 @@ impl Translator<'_> {
     /// first). A function of Moddil code throws it; a shim the host or the runtime calls
     /// returns its status; in one that returns none (C's convention: its first result is its
     /// value), the engine stops the run.
-    fn no_room(&mut self) -> Result<(), String> {
+    fn no_room(&mut self) -> Result<(), CompileError> {
         let results = match self.returns {
             Returns::Moddil => {
                 self.code.push(Op::CallRuntime("moddil_wasm_no_room"));
@@ -387,7 +392,7 @@ impl Translator<'_> {
     }
 
     /// The blocks block `b`'s terminator goes on at.
-    fn successors(&self, b: ir::Block) -> Result<Vec<usize>, String> {
+    fn successors(&self, b: ir::Block) -> Result<Vec<usize>, CompileError> {
         let Some(last) = self.func.layout.last_inst(b) else {
             return Ok(Vec::new());
         };
@@ -417,7 +422,7 @@ impl Translator<'_> {
     fn handlers(
         &self,
         exception: ir::ExceptionTable,
-    ) -> Result<(BlockCall, BlockCall, Vec<u32>), String> {
+    ) -> Result<(BlockCall, BlockCall, Vec<u32>), CompileError> {
         let pool = &self.func.dfg.value_lists;
         let table = &self.func.dfg.exception_tables[exception];
         let mut handler: Option<BlockCall> = None;
@@ -427,13 +432,19 @@ impl Translator<'_> {
                 ExceptionTableItem::Tag(tag, call) => match tag.as_u32() {
                     t if t == u32::from(ABORT) => (vec![ABORT_TAG], call),
                     t if t == u32::from(UNWIND) => (vec![UNWIND_TAG], call),
-                    t => return Err(format!("a handler for exception tag {t}")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a handler for exception tag {t}"
+                        )));
+                    }
                 },
                 ExceptionTableItem::Default(call) => (vec![ABORT_TAG, UNWIND_TAG], call),
                 ExceptionTableItem::Context(_) => continue,
             };
             if handler.is_some_and(|h| h.block(pool) != call.block(pool)) {
-                return Err("a call whose exceptions land in more than one block".to_string());
+                return Err(CompileError::unsupported(
+                    "a call whose exceptions land in more than one block",
+                ));
             }
             handler = Some(call);
             for t in these {
@@ -462,7 +473,7 @@ impl Translator<'_> {
 
     /// The runtime's `throw` of status `status`: WASM's, with the status's tag, which is known
     /// where the status is a constant, as the lowering makes it.
-    fn throw(&mut self, status: Value) -> Result<(), String> {
+    fn throw(&mut self, status: Value) -> Result<(), CompileError> {
         let dfg = &self.func.dfg;
         let known = match dfg.value_def(dfg.resolve_aliases(status)) {
             ValueDef::Result(i, 0) => match dfg.insts[i] {
@@ -494,7 +505,7 @@ impl Translator<'_> {
     /// Block `n`'s call with a handler, `last`: in a `try_table` catching the tags its handlers
     /// name, inside a `block` (left open) that an exception leaves with its status; its results
     /// in locals of its own, for the edge to where it returns to.
-    fn try_call(&mut self, n: usize, last: ir::Inst) -> Result<Exit, String> {
+    fn try_call(&mut self, n: usize, last: ir::Inst) -> Result<Exit, CompileError> {
         let func = self.func;
         let dfg = &func.dfg;
         let pool = &dfg.value_lists;
@@ -505,7 +516,7 @@ impl Translator<'_> {
                 ..
             } => (exception, Some(func_ref)),
             InstructionData::TryCallIndirect { exception, .. } => (exception, None),
-            _ => return Err("a call with a handler".to_string()),
+            _ => return Err(CompileError::unsupported("a call with a handler")),
         };
         let (normal, handler, tags) = self.handlers(exception)?;
         let catches: Vec<Catch> = tags
@@ -521,7 +532,9 @@ impl Translator<'_> {
                 let (_, index) = self.user_name(&dfg.ext_funcs[func_ref].name)?;
                 let f = FuncId::from_u32(index);
                 if !matches!(self.env.callee(f)?, Callee::AsDeclared) {
-                    return Err("a call with a handler of the runtime".to_string());
+                    return Err(CompileError::unsupported(
+                        "a call with a handler of the runtime",
+                    ));
                 }
                 for &a in args {
                     self.get(a)?;
@@ -577,7 +590,7 @@ impl Translator<'_> {
 
     /// Pushes the address `p` (an `i64`) plus `offset`, as an `i32`, and the offset left for
     /// the access.
-    fn address(&mut self, p: Value, offset: i32) -> Result<u64, String> {
+    fn address(&mut self, p: Value, offset: i32) -> Result<u64, CompileError> {
         self.get(p)?;
         if self.ty(p) == types::I64 {
             self.e(I::I32WrapI64);
@@ -592,7 +605,7 @@ impl Translator<'_> {
     }
 
     /// The address `p` plus `offset` in a new local, for more than one access.
-    fn address_local(&mut self, p: Value, offset: i32) -> Result<u32, String> {
+    fn address_local(&mut self, p: Value, offset: i32) -> Result<u32, CompileError> {
         let off = self.address(p, offset)?;
         if off > 0 {
             self.e(I::I32Const(off as i32));
@@ -603,7 +616,7 @@ impl Translator<'_> {
         Ok(a)
     }
 
-    fn inst(&mut self, inst: ir::Inst) -> Result<(), String> {
+    fn inst(&mut self, inst: ir::Inst) -> Result<(), CompileError> {
         let func = self.func;
         let dfg = &func.dfg;
         let data = dfg.insts[inst];
@@ -707,7 +720,11 @@ impl Translator<'_> {
                     (types::I32, types::F32) => self.e(I::F32ReinterpretI32),
                     (types::F32, types::I32) => self.e(I::I32ReinterpretF32),
                     (a, b) if a == b => {}
-                    (a, b) => return Err(format!("a bit cast of `{a}` to `{b}`")),
+                    (a, b) => {
+                        return Err(CompileError::unsupported(format!(
+                            "a bit cast of `{a}` to `{b}`"
+                        )));
+                    }
                 }
                 self.set(results[0])?;
             }
@@ -784,7 +801,9 @@ impl Translator<'_> {
                 let GlobalValueData::Symbol { name, offset, .. } =
                     &func.global_values[global_value]
                 else {
-                    return Err("a global value that is not a symbol".to_string());
+                    return Err(CompileError::unsupported(
+                        "a global value that is not a symbol",
+                    ));
                 };
                 let (ns, index) = self.user_name(name)?;
                 let off = offset.bits();
@@ -824,13 +843,17 @@ impl Translator<'_> {
                 self.e(I::Unreachable);
                 self.e(I::End);
             }
-            (op, _) => return Err(format!("the Cranelift instruction `{op}`")),
+            (op, _) => {
+                return Err(CompileError::unsupported(format!(
+                    "the Cranelift instruction `{op}`"
+                )));
+            }
         }
         Ok(())
     }
 
     /// `r = -x`.
-    fn ineg(&mut self, x: Value, r: Value) -> Result<(), String> {
+    fn ineg(&mut self, x: Value, r: Value) -> Result<(), CompileError> {
         match self.ty(x) {
             types::I128 => {
                 // 0 - x: lo = -x.lo; hi = -x.hi - (x.lo != 0).
@@ -862,7 +885,7 @@ impl Translator<'_> {
     }
 
     /// `r = !x`.
-    fn bnot(&mut self, x: Value, r: Value) -> Result<(), String> {
+    fn bnot(&mut self, x: Value, r: Value) -> Result<(), CompileError> {
         match self.ty(x) {
             types::I128 => {
                 self.get_lo(x)?;
@@ -888,11 +911,13 @@ impl Translator<'_> {
     }
 
     /// `r` is `x`'s count `op`: its ones, or its leading or trailing zeros.
-    fn count_bits(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+    fn count_bits(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), CompileError> {
         let t = self.ty(x);
         let w = t.bits() as i32;
         match (op, t) {
-            (_, types::I128) => return Err(format!("`{op}` on an `i128`")),
+            (_, types::I128) => {
+                return Err(CompileError::unsupported(format!("`{op}` on an `i128`")));
+            }
             (Opcode::Popcnt, types::I64) => {
                 self.get(x)?;
                 self.e(I::I64Popcnt);
@@ -929,7 +954,7 @@ impl Translator<'_> {
     }
 
     /// `r` is `x` if `c`, else `y`.
-    fn select(&mut self, c: Value, x: Value, y: Value, r: Value) -> Result<(), String> {
+    fn select(&mut self, c: Value, x: Value, y: Value, r: Value) -> Result<(), CompileError> {
         if self.ty(x) == types::I128 {
             self.get_lo(x)?;
             self.get_lo(y)?;
@@ -949,7 +974,7 @@ impl Translator<'_> {
     }
 
     /// `r` is `x` zero-extended to `r`'s type.
-    fn uextend(&mut self, x: Value, r: Value) -> Result<(), String> {
+    fn uextend(&mut self, x: Value, r: Value) -> Result<(), CompileError> {
         let (from, to) = (self.ty(x), self.ty(r));
         self.get(x)?;
         match (from, to) {
@@ -967,7 +992,7 @@ impl Translator<'_> {
     }
 
     /// `r` is `x` sign-extended to `r`'s type.
-    fn sextend(&mut self, x: Value, r: Value) -> Result<(), String> {
+    fn sextend(&mut self, x: Value, r: Value) -> Result<(), CompileError> {
         let (from, to) = (self.ty(x), self.ty(r));
         self.get_signed(x)?;
         match (from, to) {
@@ -989,7 +1014,13 @@ impl Translator<'_> {
     }
 
     /// `r = x op y`, on floats.
-    fn float_binary(&mut self, op: Opcode, x: Value, y: Value, r: Value) -> Result<(), String> {
+    fn float_binary(
+        &mut self,
+        op: Opcode,
+        x: Value,
+        y: Value,
+        r: Value,
+    ) -> Result<(), CompileError> {
         let f64_ = self.ty(r) == types::F64;
         self.get(x)?;
         self.get(y)?;
@@ -1013,7 +1044,7 @@ impl Translator<'_> {
     }
 
     /// `r = op x`, on a float.
-    fn float_unary(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+    fn float_unary(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), CompileError> {
         let f64_ = self.ty(r) == types::F64;
         self.get(x)?;
         self.e(match (op, f64_) {
@@ -1036,7 +1067,7 @@ impl Translator<'_> {
     }
 
     /// `r` is the integer `x` as a float: `op` says whether `x` is signed.
-    fn int_to_float(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+    fn int_to_float(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), CompileError> {
         let from = self.ty(x);
         let to64 = self.ty(r) == types::F64;
         let s = op == Opcode::FcvtFromSint;
@@ -1046,7 +1077,7 @@ impl Translator<'_> {
             self.get(x)?;
         }
         self.e(match (from, to64, s) {
-            (types::I128, ..) => return Err("an `i128` as a float".to_string()),
+            (types::I128, ..) => return Err(CompileError::unsupported("an `i128` as a float")),
             (types::I64, true, true) => I::F64ConvertI64S,
             (types::I64, true, false) => I::F64ConvertI64U,
             (types::I64, false, true) => I::F32ConvertI64S,
@@ -1061,7 +1092,7 @@ impl Translator<'_> {
 
     /// `r` is the float `x` as an integer: `op` says whether signed, and whether a value out of
     /// range saturates or traps.
-    fn float_to_int(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+    fn float_to_int(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), CompileError> {
         let from64 = self.ty(x) == types::F64;
         let to = self.ty(r);
         let s = matches!(op, Opcode::FcvtToSint | Opcode::FcvtToSintSat);
@@ -1084,14 +1115,14 @@ impl Translator<'_> {
             (types::I32, true, false, true) => I::I32TruncSatF64U,
             (types::I32, false, true, true) => I::I32TruncSatF32S,
             (types::I32, false, false, true) => I::I32TruncSatF32U,
-            (t, ..) => return Err(format!("a float as a `{t}`")),
+            (t, ..) => return Err(CompileError::unsupported(format!("a float as a `{t}`"))),
         };
         self.e(i);
         self.set(r)
     }
 
     /// `r` is what is at `p + offset`, read as `op` says.
-    fn load(&mut self, op: Opcode, p: Value, offset: i32, r: Value) -> Result<(), String> {
+    fn load(&mut self, op: Opcode, p: Value, offset: i32, r: Value) -> Result<(), CompileError> {
         let t = self.ty(r);
         if t == types::I128 {
             let a = self.address_local(p, offset)?;
@@ -1116,7 +1147,7 @@ impl Translator<'_> {
                 (Opcode::Sload16, _) => I::I32Load16S(mem(off, 1)),
                 (Opcode::Uload32, _) => I::I64Load32U(mem(off, 2)),
                 (Opcode::Sload32, _) => I::I64Load32S(mem(off, 2)),
-                (op, t) => return Err(format!("`{op}` of a `{t}`")),
+                (op, t) => return Err(CompileError::unsupported(format!("`{op}` of a `{t}`"))),
             };
             self.e(i);
             if matches!(op, Opcode::Sload8 | Opcode::Sload16) {
@@ -1127,7 +1158,7 @@ impl Translator<'_> {
     }
 
     /// Stores `x` at `p + offset`, as `op` says.
-    fn store(&mut self, op: Opcode, x: Value, p: Value, offset: i32) -> Result<(), String> {
+    fn store(&mut self, op: Opcode, x: Value, p: Value, offset: i32) -> Result<(), CompileError> {
         let t = self.ty(x);
         if t == types::I128 {
             let a = self.address_local(p, offset)?;
@@ -1150,7 +1181,7 @@ impl Translator<'_> {
                 (Opcode::Store, types::F32) => I::F32Store(mem(off, 2)),
                 (Opcode::Store, types::F64) => I::F64Store(mem(off, 3)),
                 (Opcode::Istore32, _) => I::I64Store32(mem(off, 2)),
-                (op, t) => return Err(format!("`{op}` of a `{t}`")),
+                (op, t) => return Err(CompileError::unsupported(format!("`{op}` of a `{t}`"))),
             };
             self.e(i);
         }
@@ -1158,7 +1189,12 @@ impl Translator<'_> {
     }
 
     /// `r` is the address `offset` into stack slot `slot`.
-    fn stack_addr(&mut self, slot: ir::StackSlot, offset: i32, r: Value) -> Result<(), String> {
+    fn stack_addr(
+        &mut self,
+        slot: ir::StackSlot,
+        offset: i32,
+        r: Value,
+    ) -> Result<(), CompileError> {
         let at = i64::from(self.slots[slot]) + i64::from(offset);
         self.e(I::LocalGet(self.fp));
         if at != 0 {
@@ -1179,7 +1215,7 @@ impl Translator<'_> {
         func_ref: ir::FuncRef,
         args: &[Value],
         results: &[Value],
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let func = self.func;
         let ext = &func.dfg.ext_funcs[func_ref];
         let (_, index) = self.user_name(&ext.name)?;
@@ -1216,7 +1252,7 @@ impl Translator<'_> {
                     }
                 }
                 if wants.len() != rs.len() {
-                    return Err("a runtime call's results".to_string());
+                    return Err(CompileError::unsupported("a runtime call's results"));
                 }
                 let mut k = rs.len();
                 for &r in results.iter().rev() {
@@ -1242,7 +1278,7 @@ impl Translator<'_> {
         sig_ref: ir::SigRef,
         args: &[Value],
         results: &[Value],
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let (ps, rs) = signature(&self.func.dfg.signatures[sig_ref])?;
         let ty = self.env.type_index(&ps, &rs);
         for &a in &args[1..] {
@@ -1263,9 +1299,9 @@ impl Translator<'_> {
     }
 
     /// A user name's namespace (0 for functions, 1 for data) and index.
-    fn user_name(&self, name: &ExternalName) -> Result<(u32, u32), String> {
+    fn user_name(&self, name: &ExternalName) -> Result<(u32, u32), CompileError> {
         let ExternalName::User(r) = name else {
-            return Err(format!("a call of `{name:?}`"));
+            return Err(CompileError::unsupported(format!("a call of `{name:?}`")));
         };
         let n = &self.func.params.user_named_funcs()[*r];
         Ok((n.namespace, n.index))
@@ -1282,7 +1318,7 @@ impl Translator<'_> {
     }
 
     /// Pushes condition `v` as an `i32` that is not zero when it holds.
-    fn cond(&mut self, v: Value) -> Result<(), String> {
+    fn cond(&mut self, v: Value) -> Result<(), CompileError> {
         match self.ty(v) {
             types::I64 => {
                 self.get(v)?;
@@ -1301,7 +1337,7 @@ impl Translator<'_> {
         Ok(())
     }
 
-    fn int_binary(&mut self, op: Opcode, args: &[Value], r: Value) -> Result<(), String> {
+    fn int_binary(&mut self, op: Opcode, args: &[Value], r: Value) -> Result<(), CompileError> {
         let t = self.ty(args[0]);
         let (x, y) = (args[0], args[1]);
         if matches!(
@@ -1315,7 +1351,7 @@ impl Translator<'_> {
                 _ => IntCC::UnsignedGreaterThan,
             };
             if t == types::I128 {
-                return Err(format!("`{op}` on an `i128`"));
+                return Err(CompileError::unsupported(format!("`{op}` on an `i128`")));
             }
             self.get(x)?;
             self.get(y)?;
@@ -1398,7 +1434,7 @@ impl Translator<'_> {
     }
 
     /// Pushes the shift amount `v` as a value of `x`'s wasm type.
-    fn amount(&mut self, v: Value, wide: bool) -> Result<(), String> {
+    fn amount(&mut self, v: Value, wide: bool) -> Result<(), CompileError> {
         let t = self.ty(v);
         self.get_lo(v)?;
         let have = if t == types::I128 || t == types::I64 {
@@ -1410,7 +1446,7 @@ impl Translator<'_> {
         Ok(())
     }
 
-    fn shift(&mut self, op: Opcode, args: &[Value], r: Value) -> Result<(), String> {
+    fn shift(&mut self, op: Opcode, args: &[Value], r: Value) -> Result<(), CompileError> {
         let (x, y) = (args[0], args[1]);
         let t = self.ty(x);
         match t {
@@ -1420,7 +1456,7 @@ impl Translator<'_> {
                     Opcode::Ushr => 6,
                     Opcode::Sshr => 7,
                     Opcode::Rotl => 8,
-                    _ => return Err("rotating an `i128` right".to_string()),
+                    _ => return Err(CompileError::unsupported("rotating an `i128` right")),
                 };
                 // The amount, as an `i128`.
                 let b = self.local(ValType::I64);
@@ -1504,7 +1540,7 @@ impl Translator<'_> {
 
     /// Calls the runtime's `i128` operation `code` on `x` and `y`: its flag on the stack, its
     /// result at [`I128_OUT`].
-    fn i128_call(&mut self, code: i32, x: Value, y: Value) -> Result<(), String> {
+    fn i128_call(&mut self, code: i32, x: Value, y: Value) -> Result<(), CompileError> {
         self.e(I::I32Const(code));
         self.get(x)?;
         self.get(y)?;
@@ -1514,7 +1550,7 @@ impl Translator<'_> {
     }
 
     /// Pushes the `i128` at [`I128_OUT`].
-    fn i128_result(&mut self) -> Result<(), String> {
+    fn i128_result(&mut self) -> Result<(), CompileError> {
         self.e(I::GlobalGet(I128_OUT));
         self.e(I::I64Load(mem(0, 3)));
         self.e(I::GlobalGet(I128_OUT));
@@ -1523,7 +1559,7 @@ impl Translator<'_> {
     }
 
     /// Pushes `x + y` (`i128`s).
-    fn add128(&mut self, x: Value, y: Value) -> Result<(), String> {
+    fn add128(&mut self, x: Value, y: Value) -> Result<(), CompileError> {
         // lo = x.lo + y.lo; hi = x.hi + y.hi + (lo < x.lo).
         let lo = self.local(ValType::I64);
         self.get_lo(x)?;
@@ -1542,7 +1578,7 @@ impl Translator<'_> {
     }
 
     /// Pushes `x - y` (`i128`s).
-    fn sub128(&mut self, x: Value, y: Value) -> Result<(), String> {
+    fn sub128(&mut self, x: Value, y: Value) -> Result<(), CompileError> {
         // lo = x.lo - y.lo; hi = x.hi - y.hi - (x.lo < y.lo).
         self.get_lo(x)?;
         self.get_lo(y)?;
@@ -1559,7 +1595,7 @@ impl Translator<'_> {
     }
 
     /// Pushes whether `x cond y` holds, as an `i32` 0 or 1.
-    fn icmp(&mut self, cond: IntCC, x: Value, y: Value) -> Result<(), String> {
+    fn icmp(&mut self, cond: IntCC, x: Value, y: Value) -> Result<(), CompileError> {
         let t = self.ty(x);
         let signed = matches!(
             cond,
@@ -1583,7 +1619,7 @@ impl Translator<'_> {
         Ok(())
     }
 
-    fn icmp128(&mut self, cond: IntCC, x: Value, y: Value) -> Result<(), String> {
+    fn icmp128(&mut self, cond: IntCC, x: Value, y: Value) -> Result<(), CompileError> {
         match cond {
             IntCC::Equal | IntCC::NotEqual => {
                 self.get_lo(x)?;
@@ -1639,7 +1675,7 @@ impl Translator<'_> {
         Ok(())
     }
 
-    fn fcmp(&mut self, cond: FloatCC, x: Value, y: Value) -> Result<(), String> {
+    fn fcmp(&mut self, cond: FloatCC, x: Value, y: Value) -> Result<(), CompileError> {
         let f64_ = self.ty(x) == types::F64;
         let op = |c: FloatCC| -> I<'static> {
             match (c, f64_) {
@@ -1657,7 +1693,7 @@ impl Translator<'_> {
                 _ => I::F32Ge,
             }
         };
-        let simple = |s: &mut Self, c: FloatCC| -> Result<(), String> {
+        let simple = |s: &mut Self, c: FloatCC| -> Result<(), CompileError> {
             s.get(x)?;
             s.get(y)?;
             s.e(op(c));
@@ -1720,7 +1756,7 @@ impl Translator<'_> {
         y: Value,
         r: Value,
         flag: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let t = self.ty(x);
         let signed = matches!(
             op,
@@ -1781,7 +1817,7 @@ impl Translator<'_> {
         y: Value,
         r: Value,
         flag: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match op {
             Opcode::SaddOverflow
             | Opcode::UaddOverflow
@@ -1874,7 +1910,7 @@ impl Translator<'_> {
         y: Value,
         r: Value,
         flag: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match op {
             Opcode::SmulOverflow | Opcode::UmulOverflow => {
                 let code = if op == Opcode::SmulOverflow { 9 } else { 10 };
@@ -1948,7 +1984,7 @@ fn cmp(cond: IntCC, wide: bool) -> I<'static> {
 }
 
 impl cfg::Emit for Translator<'_> {
-    fn node(&mut self, n: usize) -> Result<Exit, String> {
+    fn node(&mut self, n: usize) -> Result<Exit, CompileError> {
         let b = self.order[n];
         let func = self.func;
         let Some(last) = func.layout.last_inst(b) else {
@@ -1993,12 +2029,14 @@ impl cfg::Emit for Translator<'_> {
             }
             _ => {
                 let op = dfg.insts[last].opcode();
-                Err(format!("a block that ends in `{op}`"))
+                Err(CompileError::unsupported(format!(
+                    "a block that ends in `{op}`"
+                )))
             }
         }
     }
 
-    fn edge(&mut self, from: usize, k: usize) -> Result<(), String> {
+    fn edge(&mut self, from: usize, k: usize) -> Result<(), CompileError> {
         let b = self.order[from];
         let func = self.func;
         let last = func.layout.last_inst(b).ok_or("an edge from nothing")?;
@@ -2032,7 +2070,7 @@ impl cfg::Emit for Translator<'_> {
                     self.e(I::LocalGet(l));
                 }
                 BlockArg::TryCallExn(_) => {
-                    return Err("an exception's second payload".to_string());
+                    return Err(CompileError::unsupported("an exception's second payload"));
                 }
             }
         }
@@ -2061,7 +2099,7 @@ impl cfg::Emit for Translator<'_> {
         self.e(I::Br(depth));
     }
 
-    fn landing(&mut self, from: usize) -> Result<(), String> {
+    fn landing(&mut self, from: usize) -> Result<(), CompileError> {
         // Code reaches the block's end only by the exception, which leaves its status.
         self.e(I::Unreachable);
         self.e(I::End);
@@ -2071,7 +2109,9 @@ impl cfg::Emit for Translator<'_> {
         let (InstructionData::TryCall { exception, .. }
         | InstructionData::TryCallIndirect { exception, .. }) = func.dfg.insts[last]
         else {
-            return Err("a landing of a block without a call".to_string());
+            return Err(CompileError::unsupported(
+                "a landing of a block without a call",
+            ));
         };
         let (_, handler, _) = self.handlers(exception)?;
         let pool = &func.dfg.value_lists;

@@ -27,8 +27,9 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
 use io_uring::{IoUring, Probe, cqueue, opcode, squeue, types};
+use moddil_sched::Held as _;
 
-use super::{Lent, lock};
+use super::Lent;
 
 /// The `user_data` of a cancellation's own completion, which says nothing: what it cancelled
 /// has a completion of its own.
@@ -233,7 +234,7 @@ impl Ring {
     /// What `e` points to stays where it is, and is not read or written, until the completion
     /// with its `user_data` has come.
     unsafe fn push(&self, e: &squeue::Entry) {
-        let _held = lock(&self.push);
+        let _held = self.push.lock().held();
         loop {
             // SAFETY: only the holder of `push` uses the submission queue; the entry's buffer
             // is the caller's promise.

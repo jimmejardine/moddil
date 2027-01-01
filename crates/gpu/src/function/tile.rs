@@ -1,6 +1,7 @@
 //! The tile (`gpu.tile.1`): `Tile::set` writes a pixel of the image, and `Tile::each` runs its
 //! closure for the pixel of the tile this thread draws.
 
+use moddil_mir::CompileError;
 use moddil_mir::{Call, Operand};
 use moddil_sema::{Def, Ty};
 use naga::{BinaryOperator, Expression, Handle, ScalarKind};
@@ -9,7 +10,7 @@ use super::FnLowering;
 
 impl FnLowering<'_, '_, '_> {
     /// The pixel type of the tile `tile`.
-    pub(super) fn pixel_ty(&self, tile: &Operand) -> Result<Ty, String> {
+    pub(super) fn pixel_ty(&self, tile: &Operand) -> Result<Ty, CompileError> {
         let (pixel, _, _) = self
             .l
             .types
@@ -24,14 +25,16 @@ impl FnLowering<'_, '_, '_> {
         tile: &Operand,
         closure: &Operand,
         vals: &[Handle<Expression>],
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let g = self.l.bindings;
         let ct = self
             .l
             .types
             .plain(&self.concrete(&self.operand_ty(closure)));
         let Ty::Closure(c) = &ct else {
-            return Err("a tile's `each` of other than a closure".to_string());
+            return Err(CompileError::unsupported(
+                "a tile's `each` of other than a closure",
+            ));
         };
         let closure = moddil_mir::Instance::closure(c);
         let h = self.function(closure.item, &closure.targs, &[])?;
@@ -59,10 +62,10 @@ impl FnLowering<'_, '_, '_> {
         &mut self,
         colour: Handle<Expression>,
         pixel: &Ty,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         let items = self.l.items;
         let Some(Def::Trait(t)) = items.core_item("gpu", "Pixel") else {
-            return Err("`core::gpu::Pixel`".to_string());
+            return Err(CompileError::unsupported("`core::gpu::Pixel`"));
         };
         let func = items
             .fns
@@ -72,7 +75,9 @@ impl FnLowering<'_, '_, '_> {
             .map(|(i, _)| i as u32)
             .ok_or("`Pixel::word`")?;
         let Call::Direct(word, _) = &*self.l.mono.method(func, vec![pixel.clone()]) else {
-            return Err(format!("a pixel of type `{pixel}`, which is not `Pixel`"));
+            return Err(CompileError::unsupported(format!(
+                "a pixel of type `{pixel}`, which is not `Pixel`"
+            )));
         };
         let h = self.function(word.item, &word.targs, &[])?;
         Ok(self.call_value(h, vec![colour]))
@@ -84,10 +89,12 @@ impl FnLowering<'_, '_, '_> {
         &mut self,
         vals: &[Handle<Expression>],
         pixel: &Ty,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let g = self.l.bindings;
         let &[tile, px, py, colour] = vals else {
-            return Err("a tile's `set` with other arguments".to_string());
+            return Err(CompileError::unsupported(
+                "a tile's `set` with other arguments",
+            ));
         };
         let tx = self.w.member(tile, 0);
         let ty = self.w.member(tile, 1);

@@ -4,6 +4,13 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::time::Duration;
 
+mod lock;
+
+pub use lock::Held;
+
+/// What a program exits with after a trap (`EX_SOFTWARE`), on every runtime (`lifecycle.md`).
+pub const TRAPPED: u8 = 70;
+
 /// A value of a task or a channel.
 pub trait Item: Clone {
     /// `()`, which a timer's channel delivers.

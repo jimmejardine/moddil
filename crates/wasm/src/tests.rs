@@ -629,8 +629,11 @@ fn only_a_function_said_to_return_a_status_returns_the_overflow_s() {
 
     struct NoCalls;
     impl Env for NoCalls {
-        fn callee(&mut self, _: cranelift_module::FuncId) -> Result<Callee, String> {
-            Err("a call".to_string())
+        fn callee(
+            &mut self,
+            _: cranelift_module::FuncId,
+        ) -> Result<Callee, moddil_mir::CompileError> {
+            Err("a call".into())
         }
         fn type_index(&mut self, _: &[ValType], _: &[ValType]) -> u32 {
             0

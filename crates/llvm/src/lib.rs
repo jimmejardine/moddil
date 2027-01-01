@@ -11,6 +11,7 @@ mod parts;
 pub use parts::build_parts;
 
 use moddil_layout::TargetSpec;
+use moddil_mir::CompileError;
 use moddil_mir::Site;
 use moddil_native::{Loaded, Native, Observed, Options, Threads};
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
@@ -22,8 +23,8 @@ pub use emit::Opt;
 /// # Errors
 ///
 /// No library found, or one of another major version.
-pub fn available() -> Result<(), String> {
-    ffi::api().map(|_| ())
+pub fn available() -> Result<(), CompileError> {
+    ffi::api().map(|_| ()).map_err(CompileError::host)
 }
 
 /// The version of the LLVM this backend uses, if one is installed: what its code is of.
@@ -76,8 +77,8 @@ impl<'db> Compiled<'db> {
         entries: &[Item],
         threads: Threads,
         opt: Opt,
-    ) -> Result<Compiled<'db>, String> {
-        let api = ffi::api()?;
+    ) -> Result<Compiled<'db>, CompileError> {
+        let api = ffi::api().map_err(CompileError::host)?;
         // It runs here: for this machine's own processor.
         let spec = TargetSpec::host().native();
         let machine = emit::Machine::new(api, &spec, opt)?;
@@ -149,8 +150,8 @@ pub fn build_object(
     index: u32,
     how: moddil_native::Build,
 ) -> Result<Vec<Vec<u8>>, Native> {
-    let built = || -> Result<Vec<Vec<u8>>, String> {
-        let api = ffi::api()?;
+    let built = || -> Result<Vec<Vec<u8>>, CompileError> {
+        let api = ffi::api().map_err(CompileError::host)?;
         // A release build is not a debug one (`target.debug`).
         let spec = how.target.release();
         let machine = emit::Machine::new(api, &spec, Opt::Speed)?;
@@ -171,7 +172,7 @@ pub fn build_object(
         c.run_options(how.parallel, how.workers);
         c.no_unwind_table();
         let object = machine.object(&c.ir)?;
-        let frames = eh::table(&object, lower::shim::FRAMES)?;
+        let frames = eh::table(&object, lower::shim::FRAMES).map_err(CompileError::internal)?;
         Ok(vec![object, frames])
     };
     built().map_err(Native::Unsupported)

@@ -3,6 +3,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 use std::ffi::{CStr, CString};
 
 use moddil_layout::TargetSpec;
@@ -55,8 +56,12 @@ impl Machine {
     /// # Errors
     ///
     /// A target this LLVM has no code generator for.
-    pub(crate) fn new(api: &'static Api, spec: &TargetSpec, opt: Opt) -> Result<Machine, String> {
-        let triple = CString::new(spec.triple()).map_err(|e| e.to_string())?;
+    pub(crate) fn new(
+        api: &'static Api,
+        spec: &TargetSpec,
+        opt: Opt,
+    ) -> Result<Machine, CompileError> {
+        let triple = CString::new(spec.triple()).map_err(CompileError::internal)?;
         let mut target = ffi::Target::NULL;
         let mut why = std::ptr::null_mut();
         // SAFETY: the triple is a C string, and the two places take a target and a message.
@@ -64,20 +69,20 @@ impl Machine {
             (api.LLVMGetTargetFromTriple)(triple.as_ptr(), &raw mut target, &raw mut why)
         };
         if failed != 0 {
-            return Err(format!(
+            return Err(CompileError::host(format!(
                 "this LLVM has no code generator for {}: {}",
                 spec.name(),
                 ffi::message(api, why)
-            ));
+            )));
         }
         let (cpu, features) = match spec.cpu {
             Cpu::Native => {
                 if !spec.is_host() {
-                    return Err(format!(
+                    return Err(CompileError::host(format!(
                         "`+native` is the processor of this machine ({}), not one of {}",
                         TargetSpec::host().name(),
                         spec.name()
-                    ));
+                    )));
                 }
                 // SAFETY: both give a message to dispose of.
                 unsafe {
@@ -91,8 +96,8 @@ impl Machine {
                 let features: Vec<String> =
                     spec.features().iter().map(|f| format!("+{f}")).collect();
                 (
-                    CString::new(spec.cpu_name()).map_err(|e| e.to_string())?,
-                    CString::new(features.join(",")).map_err(|e| e.to_string())?,
+                    CString::new(spec.cpu_name()).map_err(CompileError::internal)?,
+                    CString::new(features.join(",")).map_err(CompileError::internal)?,
                 )
             }
         };
@@ -114,7 +119,10 @@ impl Machine {
             )
         };
         if machine.is_null() {
-            return Err(format!("LLVM made no code generator for {}", spec.name()));
+            return Err(CompileError::host(format!(
+                "LLVM made no code generator for {}",
+                spec.name()
+            )));
         }
         Ok(Machine {
             api,
@@ -141,8 +149,8 @@ impl Machine {
     /// # Errors
     ///
     /// A module LLVM's verifier refuses, and what its passes or its code generator say.
-    pub(crate) fn object(&self, ir: &Ir) -> Result<Vec<u8>, String> {
-        if std::env::var_os("MODDIL_LLVM_IR").is_some() {
+    pub(crate) fn object(&self, ir: &Ir) -> Result<Vec<u8>, CompileError> {
+        if moddil_env::LLVM_IR.is_set() {
             eprintln!("{}", ir.text());
         }
         ir.verify()?;
@@ -164,7 +172,7 @@ impl Machine {
                     (api.LLVMDisposeErrorMessage)(text);
                     own
                 };
-                return Err(format!("LLVM's passes: {why}"));
+                return Err(CompileError::internal(format!("LLVM's passes: {why}")));
             }
         }
         let mut why = std::ptr::null_mut();
@@ -180,7 +188,10 @@ impl Machine {
             )
         };
         if failed != 0 {
-            return Err(format!("LLVM's code generator: {}", ffi::message(api, why)));
+            return Err(CompileError::internal(format!(
+                "LLVM's code generator: {}",
+                ffi::message(api, why)
+            )));
         }
         // SAFETY: the buffer holds the object's bytes until it is disposed of.
         unsafe {

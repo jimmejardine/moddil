@@ -22,6 +22,7 @@ use gimli::write::{
     Sections, Writer,
 };
 use gimli::{Encoding, Format, LineEncoding, RunTimeEndian, SectionId};
+use moddil_mir::CompileError;
 use object::write::{Object, Relocation, SymbolId};
 use object::{BinaryFormat, RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
@@ -119,7 +120,7 @@ pub(crate) fn write(
     symbol: impl Fn(FuncId) -> SymbolId,
     places: &[(u32, u32)],
     files: &[(String, String)],
-) -> Result<(), String> {
+) -> Result<(), CompileError> {
     let format = obj.format();
     if !matches!(format, BinaryFormat::Elf | BinaryFormat::MachO) || fns.is_empty() {
         return Ok(());
@@ -239,7 +240,7 @@ pub(crate) fn write(
         .to_vec();
     let mut ids = std::collections::HashMap::new();
     let mut written = Vec::new();
-    sections.for_each(|id, s| -> Result<(), String> {
+    sections.for_each(|id, s| -> Result<(), CompileError> {
         if s.data.len() == 0 {
             return Ok(());
         }
@@ -278,7 +279,7 @@ pub(crate) fn write(
                     },
                 },
             )
-            .map_err(|e| format!("writing line tables: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("writing line tables: {e}")))?;
         }
     }
     Ok(())

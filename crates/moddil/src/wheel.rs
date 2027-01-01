@@ -26,8 +26,8 @@ pub(crate) struct Python {
 /// library are this machine's.
 pub(crate) fn find_python(target: &TargetSpec) -> Result<Python, String> {
     let mut tried = Vec::new();
-    let candidates: Vec<String> = std::env::var("MODDIL_PYTHON")
-        .ok()
+    let candidates: Vec<String> = moddil_env::PYTHON
+        .text()
         .into_iter()
         .chain(["python3".to_string(), "python".to_string()])
         .collect();

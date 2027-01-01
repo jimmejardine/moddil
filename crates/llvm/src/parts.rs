@@ -22,6 +22,7 @@
 //!   options) is in one more module, made on every build of a changed program, with the
 //!   function that registers every part's table of frames, which the entry calls.
 
+use moddil_mir::CompileError;
 use std::rc::Rc;
 
 use moddil_mir::Site;
@@ -99,7 +100,7 @@ fn built(
     index: u32,
     how: Build,
     made_as: &str,
-) -> Result<Option<BuiltParts>, String> {
+) -> Result<Option<BuiltParts>, CompileError> {
     let made_as = format!("parts {made_as}");
     let keys = |whole: &[u8]| {
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
@@ -121,12 +122,12 @@ fn built(
             parts: Vec::new(),
         }));
     }
-    let api = ffi::api()?;
+    let api = ffi::api().map_err(CompileError::host)?;
     // A release build is not a debug one (`target.debug`).
     let spec = how.target.release();
     let machine = Machine::new(api, &spec, Opt::Speed)?;
     let main = Item::Fn(index);
-    let compiler = |part: Option<Part>| -> Result<Compiler<'_>, String> {
+    let compiler = |part: Option<Part>| -> Result<Compiler<'_>, CompileError> {
         let ir = Ir::new(api, "moddil");
         machine.describe(&ir);
         Compiler::new(db, program, spec, ir, Link::Object, how.threads, part)
@@ -224,7 +225,8 @@ fn built(
             Some(kept) => kept,
             None => {
                 let object = machine.object(&c.ir)?;
-                let frames = eh::table(&object, &format!("{FRAMES}${}", tag(&name)))?;
+                let frames = eh::table(&object, &format!("{FRAMES}${}", tag(&name)))
+                    .map_err(CompileError::internal)?;
                 moddil_interp::checked::keep_unit(&key, &name, &[packed(&object, &frames)]);
                 [object, frames]
             }
@@ -264,7 +266,7 @@ fn built(
         parts: linked,
         tables: tables.clone(),
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(CompileError::internal)?;
     moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
     objects.push(tables);
     Ok(Some(BuiltParts {

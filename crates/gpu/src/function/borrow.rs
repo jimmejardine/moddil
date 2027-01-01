@@ -17,6 +17,7 @@
 //! place would no longer be the same when it is written back (an element whose index has
 //! changed, a variable assigned again).
 
+use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, Operand, Place, Projection, Rvalue, Statement, Terminator};
 use moddil_sema::Ty;
 use naga::{GlobalVariable, Handle};
@@ -70,7 +71,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// Finds the body's `&mut` borrows, before any of it is lowered: where each copy goes back.
     /// The error is a borrow that cannot be followed.
-    pub(super) fn find_borrows(&mut self) -> Result<(), String> {
+    pub(super) fn find_borrows(&mut self) -> Result<(), CompileError> {
         let body = self.body;
         let mut assigned = vec![0; body.locals.len()];
         let through = |p: &Place| p.projection.contains(&Projection::Deref);
@@ -101,7 +102,9 @@ impl FnLowering<'_, '_, '_> {
             if let Terminator::Call { dest, .. } = &block.terminator
                 && self.carries(&self.place_ty(dest))
             {
-                return Err("a function that gives a `&mut` borrow, in a kernel".to_string());
+                return Err(CompileError::unsupported(
+                    "a function that gives a `&mut` borrow, in a kernel",
+                ));
             }
         }
         self.l.at = None;
@@ -109,18 +112,17 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// What `place = rv` says of where copies go back.
-    fn find_borrow(&mut self, place: &Place, rv: &Rvalue) -> Result<(), String> {
+    fn find_borrow(&mut self, place: &Place, rv: &Rvalue) -> Result<(), CompileError> {
         let ty = self.place_ty(place);
         match rv {
             Rvalue::Ref(true, of) if !self.l.types.is_tile(&self.place_ty(of)) => {
                 let slice = self.l.types.slice_elem(&self.place_ty(of)).is_some()
                     || matches!(of.projection.last(), Some(Projection::Subslice(..)));
                 if slice {
-                    return Err(
+                    return Err(CompileError::unsupported(
                         "a `&mut` borrow of a slice in a kernel: a slice there is a \
-                                copy of its array"
-                            .to_string(),
-                    );
+                                copy of its array",
+                    ));
                 }
                 self.goes_back(place, of, false)
             }
@@ -139,7 +141,9 @@ impl FnLowering<'_, '_, '_> {
                     let k = k as u32;
                     let held = match kind {
                         AggregateKind::Array => {
-                            return Err("an array of `&mut` borrows in a kernel".to_string());
+                            return Err(CompileError::unsupported(
+                                "an array of `&mut` borrows in a kernel",
+                            ));
                         }
                         AggregateKind::Adt { variant, .. }
                             if self.l.types.variants(&ty).is_some() =>
@@ -152,36 +156,36 @@ impl FnLowering<'_, '_, '_> {
                 }
                 Ok(())
             }
-            _ if self.carries(&ty) => Err(format!(
+            _ if self.carries(&ty) => Err(CompileError::unsupported(format!(
                 "a `&mut` borrow made by `{rv:?}` in a kernel: where it is written back is \
                  not known"
-            )),
+            ))),
             _ => Ok(()),
         }
     }
 
     /// The copy at `held` goes back to `to`: the place it borrows, or (`same`) the place it
     /// was moved from, which holds the same borrow.
-    fn goes_back(&mut self, held: &Place, to: &Place, same: bool) -> Result<(), String> {
+    fn goes_back(&mut self, held: &Place, to: &Place, same: bool) -> Result<(), CompileError> {
         let again = |l: moddil_mir::Local| self.borrows.assigned[l.index()] > 1;
         if (to.projection.iter()).any(|p| matches!(p, Projection::Index(l) if again(*l))) {
-            return Err(
+            return Err(CompileError::unsupported(
                 "a `&mut` borrow of an element whose index is assigned again, in a \
-                        kernel"
-                    .to_string(),
-            );
+                        kernel",
+            ));
         }
         if same && !to.projection.contains(&Projection::Deref) && again(to.local) {
-            return Err(
+            return Err(CompileError::unsupported(
                 "a value holding a `&mut` borrow, moved from a variable that is \
-                        assigned again, in a kernel"
-                    .to_string(),
-            );
+                        assigned again, in a kernel",
+            ));
         }
         let held = direct(held);
         match self.borrows.back.iter().find(|(h, _)| *h == held) {
             Some((_, was)) if was == to => Ok(()),
-            Some(_) => Err("a `&mut` borrow of one of several places in a kernel".to_string()),
+            Some(_) => Err(CompileError::unsupported(
+                "a `&mut` borrow of one of several places in a kernel",
+            )),
             None => {
                 self.borrows.back.push((held, to.clone()));
                 Ok(())
@@ -191,16 +195,18 @@ impl FnLowering<'_, '_, '_> {
 
     /// After a write to `place`: each copy it is part of, or that is part of it, is written
     /// back, and what that writes in turn.
-    pub(super) fn written(&mut self, place: &Place) -> Result<(), String> {
+    pub(super) fn written(&mut self, place: &Place) -> Result<(), CompileError> {
         self.written_from(place, 0)
     }
 
-    fn written_from(&mut self, place: &Place, depth: u32) -> Result<(), String> {
+    fn written_from(&mut self, place: &Place, depth: u32) -> Result<(), CompileError> {
         if self.borrows.back.is_empty() {
             return Ok(());
         }
         if depth > 32 {
-            return Err("`&mut` borrows that go back to each other, in a kernel".to_string());
+            return Err(CompileError::unsupported(
+                "`&mut` borrows that go back to each other, in a kernel",
+            ));
         }
         let at = direct(place);
         let part = |a: &Place, b: &Place| {
@@ -228,7 +234,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// A variable of the thread's own for each parameter that holds a `&mut`, which the
     /// function leaves it in as it returns.
-    pub(super) fn declare_outs(&mut self) -> Result<(), String> {
+    pub(super) fn declare_outs(&mut self) -> Result<(), CompileError> {
         for i in 1..=self.body.arg_count {
             if !self.carries(&self.local_ty(i)) {
                 continue;
@@ -260,17 +266,16 @@ impl FnLowering<'_, '_, '_> {
         &mut self,
         function: Handle<naga::Function>,
         args: &[Operand],
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let Some(outs) = self.l.outs.get(&function).cloned() else {
             return Ok(());
         };
         for (i, g) in outs {
             let Some(Operand::Move(arg) | Operand::Copy(arg)) = args.get(i - 1) else {
-                return Err(
+                return Err(CompileError::unsupported(
                     "a `&mut` borrow given to a function, not from a place, in a \
-                            kernel"
-                        .to_string(),
-                );
+                            kernel",
+                ));
             };
             let value = self.w.global_value(g);
             if let Some((to, _)) = self.place(arg)? {

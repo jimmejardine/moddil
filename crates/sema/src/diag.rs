@@ -424,6 +424,9 @@ codes! {
     W0202 = "odd-width field outside a packed struct",
     /// Valid Moddil that this implementation does not support yet.
     I0001 = "not supported yet",
+    /// Valid Moddil a backend did not compile: the program is past a limit of its, or the fault
+    /// is the compiler's own.
+    I0002 = "not compiled: past a limit, or a fault of moddil's own",
 }
 
 /// How serious a diagnostic is.

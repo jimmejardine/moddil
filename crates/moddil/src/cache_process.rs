@@ -269,7 +269,7 @@ fn ask(request: &Value) -> Option<Value> {
 ///
 /// How many diagnostics the program has, each shown, if any is an error.
 pub(crate) fn check(file: &Path) -> Option<Result<ExitCode, String>> {
-    if std::env::var_os("MODDIL_CACHE_DAEMON").is_some_and(|v| v == "off") {
+    if moddil_env::CACHE_DAEMON.is("off") {
         return None;
     }
     let dir = std::env::current_dir().ok()?;
@@ -353,8 +353,8 @@ pub(crate) fn command(what: &What) -> Result<ExitCode, String> {
 
 /// [`IDLE`], or the seconds `MODDIL_CACHE_DAEMON_IDLE` gives.
 fn idle() -> Duration {
-    std::env::var("MODDIL_CACHE_DAEMON_IDLE")
-        .ok()
+    moddil_env::CACHE_DAEMON_IDLE
+        .text()
         .and_then(|s| s.parse().ok())
         .map_or(IDLE, Duration::from_secs)
 }

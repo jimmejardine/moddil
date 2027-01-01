@@ -1,5 +1,6 @@
 //! Statements and terminators.
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use moddil_layout::{Pass, Scalar};
@@ -14,7 +15,7 @@ use crate::{Assigns, Calls, Cmp, Drops, Emit, Errors, Operands, Places, Tasks, V
 /// Lowering a block's statements and its terminator.
 pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
     /// Lowers a statement.
-    fn statement(&mut self, s: &Statement) -> Result<(), String> {
+    fn statement(&mut self, s: &Statement) -> Result<(), CompileError> {
         match s {
             Statement::Assign(place, r) => self.assign(place, r)?,
             Statement::Suppressed(e) => {
@@ -140,7 +141,7 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Lowers a block's terminator, which is at `span`.
-    fn terminator(&mut self, t: &Terminator, span: TextRange) -> Result<(), String> {
+    fn terminator(&mut self, t: &Terminator, span: TextRange) -> Result<(), CompileError> {
         self.cx_mut().span = span;
         match t {
             Terminator::Goto(b) => {
@@ -167,7 +168,9 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
             } => {
                 if *glue_only {
                     // An instance's body has none: its fields' drops stand for it.
-                    return Err("a drop of a value's fields alone".to_string());
+                    return Err(CompileError::unsupported(
+                        "a drop of a value's fields alone",
+                    ));
                 }
                 self.drop_place(place)?;
                 let b = self.block(*target)?;
@@ -245,12 +248,12 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Returns the function's result.
-    fn ret(&mut self) -> Result<(), String> {
+    fn ret(&mut self) -> Result<(), CompileError> {
         let r = self.place(&Place::local(Local::RETURN))?;
         let parts = match self.pass(&r.ty)? {
             Pass::Scalar(_) => match self.read(&r)? {
                 Val::Scalar(v) => vec![v],
-                _ => return Err("a result without a value".to_string()),
+                _ => return Err(CompileError::internal("a result without a value")),
             },
             Pass::Words(ts) => {
                 let a = self.addr_of(&r)?;
@@ -265,7 +268,7 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Returns status 2, failed, with a zero result (the caller does not read it).
-    fn return_failed(&mut self) -> Result<(), String> {
+    fn return_failed(&mut self) -> Result<(), CompileError> {
         let ty = self.cx().body.locals[0].ty.clone();
         let parts = match self.pass(&ty)? {
             Pass::Scalar(s) => {

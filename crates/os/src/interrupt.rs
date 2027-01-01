@@ -26,9 +26,10 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 /// A call under way, shared by its thread and whoever may end it.
@@ -43,7 +44,7 @@ struct Inner {
 impl Inner {
     /// Has the OS end what the thread waits in, if the call has not ended: whether it has not.
     fn send(&self) -> bool {
-        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = self.ended.lock().held();
         if !*ended {
             self.thread.interrupt();
         }
@@ -51,7 +52,7 @@ impl Inner {
     }
 
     fn end(&self) {
-        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        *self.ended.lock().held() = true;
     }
 }
 
@@ -179,28 +180,22 @@ fn again() -> &'static Again {
 
 impl Again {
     fn add(&self, call: Arc<Inner>) {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(call);
+        self.calls.lock().held().push(call);
         self.some.notify_one();
     }
 
     fn run(&self) {
         let mut every = EVERY;
         loop {
-            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut calls = self.calls.lock().held();
             while calls.is_empty() {
                 every = EVERY;
-                calls = self
-                    .some
-                    .wait(calls)
-                    .unwrap_or_else(PoisonError::into_inner);
+                calls = self.some.wait(calls).held();
             }
             drop(calls);
             std::thread::sleep(every);
             every = (every * 2).min(AT_MOST);
-            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut calls = self.calls.lock().held();
             calls.retain(|c| c.send());
         }
     }

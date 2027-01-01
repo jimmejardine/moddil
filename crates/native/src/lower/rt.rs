@@ -3,6 +3,7 @@
 
 use cranelift_codegen::ir::{AbiParam, types};
 use cranelift_module::{DataId, FuncId, Linkage, Module};
+use moddil_mir::CompileError;
 use moddil_rt::{Abi, RtData, RtFn};
 
 use super::Threads;
@@ -18,7 +19,7 @@ pub(super) struct Rt {
 
 impl Rt {
     /// Imports the runtime into `module`, for code that runs on `threads`.
-    pub(super) fn import<M: Module>(module: &mut M, threads: Threads) -> Result<Rt, String> {
+    pub(super) fn import<M: Module>(module: &mut M, threads: Threads) -> Result<Rt, CompileError> {
         let ptr = module.target_config().pointer_type();
         let ty = |a: Abi| match a {
             Abi::I8 => types::I8,
@@ -36,13 +37,13 @@ impl Rt {
             sig.returns.extend(f.result().map(|r| AbiParam::new(ty(r))));
             let id = module
                 .declare_function(f.symbol(), Linkage::Import, &sig)
-                .map_err(|e| e.to_string())?;
+                .map_err(CompileError::internal)?;
             fns.push(id);
         }
         let mut word = |d: RtData| {
             module
                 .declare_data(d.symbol(), Linkage::Import, false, false)
-                .map_err(|e| e.to_string())
+                .map_err(CompileError::internal)
         };
         let words = match threads {
             Threads::One => None,

@@ -3,6 +3,7 @@
 
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use moddil_layout::{Data, Init};
+use moddil_mir::CompileError;
 
 /// What a word of a datum is the address of, declared in the module.
 #[derive(Clone, Copy)]
@@ -21,12 +22,12 @@ pub(super) fn declare<M: Module>(
     module: &mut M,
     name: Option<&str>,
     writable: bool,
-) -> Result<DataId, String> {
+) -> Result<DataId, CompileError> {
     match name {
         Some(name) => module.declare_data(name, Linkage::Export, writable, false),
         None => module.declare_anonymous_data(writable, false),
     }
-    .map_err(|e| e.to_string())
+    .map_err(CompileError::internal)
 }
 
 /// Defines `id`, declared as `data` is (its name, and whether it is written), as `data`.
@@ -34,7 +35,7 @@ pub(super) fn define<M: Module>(
     module: &mut M,
     id: DataId,
     data: &Data<Addr>,
-) -> Result<(), String> {
+) -> Result<(), CompileError> {
     let mut desc = DataDescription::new();
     match data.init() {
         Init::Bytes(bytes) => desc.define(bytes.clone().into_boxed_slice()),
@@ -57,11 +58,13 @@ pub(super) fn define<M: Module>(
             }
         }
     }
-    module.define_data(id, &desc).map_err(|e| e.to_string())
+    module
+        .define_data(id, &desc)
+        .map_err(CompileError::internal)
 }
 
 /// Declares and defines `data`: its id.
-pub(super) fn emit<M: Module>(module: &mut M, data: &Data<Addr>) -> Result<DataId, String> {
+pub(super) fn emit<M: Module>(module: &mut M, data: &Data<Addr>) -> Result<DataId, CompileError> {
     let id = declare(module, data.name(), data.is_writable())?;
     define(module, id, data)?;
     Ok(id)

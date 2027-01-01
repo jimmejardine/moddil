@@ -6,6 +6,8 @@
 //! - `name.html`, a page that runs it and shows what it writes (to standard output, and the
 //!   log and a trap) and its exit code.
 
+use moddil_mir::CompileError;
+use moddil_rt::TRAPPED;
 use moddil_sema::{Database, Db, Program};
 
 use crate::compile::{Compiled, compile_main, compile_main_kept};
@@ -50,7 +52,12 @@ fn base64(bytes: &[u8]) -> String {
 ///
 /// What the program reaches that is not compiled to WASM yet, and a `main` that gives other
 /// than `()` or `ExitCode`.
-pub fn package(db: &dyn Db, program: Program, main: u32, name: &str) -> Result<Package, String> {
+pub fn package(
+    db: &dyn Db,
+    program: Program,
+    main: u32,
+    name: &str,
+) -> Result<Package, CompileError> {
     Ok(packaged(compile_main(db, program, main)?, name))
 }
 
@@ -66,7 +73,7 @@ pub fn package_kept(
     program: Program,
     main: u32,
     name: &str,
-) -> Result<(Package, bool), String> {
+) -> Result<(Package, bool), CompileError> {
     let c = compile_main_kept(db, program, main)?;
     let kept = c.kept;
     Ok((packaged(c, name), kept))
@@ -100,7 +107,7 @@ const SHIM = '{shim}';
 const PROGRAM = '{wasm}';
 const RUNTIME = '{RUNTIME_FILE}';
 /** The exit code of a run that trapped (`EX_SOFTWARE`, as a native build's). */
-const TRAPPED = 70;
+const TRAPPED = {TRAPPED};
 
 const inNode = typeof process === 'object' && !!process.versions?.node;
 

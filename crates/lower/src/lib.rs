@@ -34,6 +34,7 @@ pub use step::Steps;
 pub use task::{Catch, Tasks};
 pub use text::Texts;
 
+use moddil_mir::CompileError;
 use moddil_sema::{Num, Ty};
 
 /// For an integer of an odd width (`num.types.3`): its width.
@@ -69,6 +70,8 @@ pub fn half_code(ty: &Ty) -> Option<u32> {
 }
 
 /// A built-in function the lowering does not have for what it is called with.
-fn unsupported<T>(name: &str) -> Result<T, String> {
-    Err(format!("the built-in function `{name}`"))
+fn unsupported<T>(name: &str) -> Result<T, CompileError> {
+    Err(CompileError::unsupported(format!(
+        "the built-in function `{name}`"
+    )))
 }

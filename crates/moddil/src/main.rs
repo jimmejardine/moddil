@@ -374,7 +374,7 @@ const BUG: u8 = 101;
 fn run() -> ExitCode {
     // For the test of what a panic of our own looks like.
     assert!(
-        std::env::var_os("MODDIL_TEST_PANIC").is_none(),
+        !moddil_env::TEST_PANIC.is_set(),
         "asked to panic, by MODDIL_TEST_PANIC"
     );
     let cli = Cli::parse();

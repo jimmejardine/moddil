@@ -361,8 +361,7 @@ pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
 #[must_use]
 pub fn verifying() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(debug_assertions)
-        && *SET.get_or_init(|| std::env::var_os("MODDIL_VERIFY_ELIDED").is_some())
+    cfg!(debug_assertions) && *SET.get_or_init(|| moddil_env::VERIFY_ELIDED.is_set())
 }
 
 /// Takes the checks `proven` names out of `body`: each an `Assert` by its block and index,

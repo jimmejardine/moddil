@@ -1,6 +1,7 @@
 //! The C side of `ffi`: C's types and signatures, the C functions imported, and the C-ABI
 //! wrappers C calls a Moddil function through (a callback, an `#[export]`).
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
@@ -21,7 +22,7 @@ use moddil_layout::Shape;
 
 impl<M: Target> Compiler<'_, M> {
     /// `ty` as C takes or gives it (`ffi.types.1`, `ffi.types.2`).
-    pub(super) fn c_type(&mut self, ty: &Ty) -> Result<CType, String> {
+    pub(super) fn c_type(&mut self, ty: &Ty) -> Result<CType, CompileError> {
         if matches!(ty, Ty::Adt(..)) {
             return Ok(CType::Struct(Arc::new(self.c_layout(ty)?)));
         }
@@ -40,25 +41,30 @@ impl<M: Target> Compiler<'_, M> {
 
     /// The C layout of `#[repr(C)]` struct type `ty`: its scalars by offset, nested structs
     /// flattened.
-    fn c_layout(&mut self, ty: &Ty) -> Result<CLayout, String> {
+    fn c_layout(&mut self, ty: &Ty) -> Result<CLayout, CompileError> {
         let l = self.layouts.of(ty)?;
-        CLayout::flatten(l.size, l.align, ty, |t| {
+        let flat = CLayout::flatten(l.size, l.align, ty, |t| {
             Ok(match &self.layouts.of(t)?.shape {
                 Shape::Fields(fs) => Part::Fields(fs.clone()),
                 Shape::Scalar(c) => Part::Scalar(*c),
-                _ => return Err(format!("a `{ty}` in a struct given to C by value")),
+                _ => {
+                    return Err(format!("a `{ty}` in a struct given to C by value"));
+                }
             })
-        })
+        })?;
+        Ok(flat)
     }
 
     /// The C signature of a function taking `params` and giving `ret`.
-    pub(super) fn c_sig(&mut self, params: &[Ty], ret: &Ty) -> Result<Signature, String> {
+    pub(super) fn c_sig(&mut self, params: &[Ty], ret: &Ty) -> Result<Signature, CompileError> {
         let cparams = params
             .iter()
             .map(|p| self.c_type(p))
             .collect::<Result<Vec<_>, _>>()?;
         if cparams.contains(&CType::Void) {
-            return Err("a C function's parameter of type `()`".to_string());
+            return Err(CompileError::unsupported(
+                "a C function's parameter of type `()`",
+            ));
         }
         let cret = self.c_type(ret)?;
         let cc = self.module.isa().default_call_conv();
@@ -67,22 +73,22 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// How the target's C passes structs.
-    pub(super) fn c_target(&self) -> Result<c_abi::Target, String> {
+    pub(super) fn c_target(&self) -> Result<c_abi::Target, CompileError> {
         self.spec
             .c_abi()
-            .ok_or_else(|| format!("C code on {}", self.spec.name()))
+            .ok_or_else(|| CompileError::unsupported(format!("C code on {}", self.spec.name())))
     }
 
     /// How the target's C passes a variadic function's further arguments.
-    pub(super) fn c_varargs(&self) -> Result<c_abi::VarArgs, String> {
+    pub(super) fn c_varargs(&self) -> Result<c_abi::VarArgs, CompileError> {
         self.spec
             .c_varargs()
-            .ok_or_else(|| format!("C code on {}", self.spec.name()))
+            .ok_or_else(|| CompileError::unsupported(format!("C code on {}", self.spec.name())))
     }
 
     /// The thunk a call of variadic C function `f`, imported as `id`, goes through where the
     /// call must set `al` (System V x86-64, `moddil_ffi::variadic`): made the first time.
-    pub(super) fn variadic_thunk(&mut self, f: u32, id: FuncId) -> Result<FuncId, String> {
+    pub(super) fn variadic_thunk(&mut self, f: u32, id: FuncId) -> Result<FuncId, CompileError> {
         if let Some(&thunk) = self.va_thunks.get(&f) {
             return Ok(thunk);
         }
@@ -91,7 +97,7 @@ impl<M: Target> Compiler<'_, M> {
         let thunk = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+            .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
         let reloc = cranelift_module::ModuleReloc {
             offset: moddil_ffi::variadic::SYSV_THUNK_GOT,
             kind: cranelift_codegen::binemit::Reloc::X86GOTPCRel4,
@@ -100,7 +106,7 @@ impl<M: Target> Compiler<'_, M> {
         };
         self.module
             .define_function_bytes(thunk, 16, &moddil_ffi::variadic::SYSV_THUNK, &[reloc])
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+            .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
         self.va_thunks.insert(f, thunk);
         Ok(thunk)
     }
@@ -108,7 +114,7 @@ impl<M: Target> Compiler<'_, M> {
     /// C function `f` (`ffi.extern.1`), imported by its symbol with the platform's C signature
     /// (8- and 16-bit integers as 32, structs as [`moddil_ffi::abi`] says), the first time it is
     /// called.
-    pub(super) fn foreign_fn(&mut self, f: u32) -> Result<FuncId, String> {
+    pub(super) fn foreign_fn(&mut self, f: u32) -> Result<FuncId, CompileError> {
         if let Some(&id) = self.foreigns.get(&f) {
             return Ok(id);
         }
@@ -122,14 +128,14 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(&name, Linkage::Import, &s)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+            .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
         self.foreigns.insert(f, id);
         Ok(id)
     }
 
     /// The C-ABI wrapper of Moddil function `f`, through which C calls it when it is given C as
     /// a function pointer (`type.fnptr.1`): made the first time it is.
-    pub(super) fn callback_fn(&mut self, f: u32) -> Result<FuncId, String> {
+    pub(super) fn callback_fn(&mut self, f: u32) -> Result<FuncId, CompileError> {
         if let Some(&id) = self.callbacks.get(&f) {
             return Ok(id);
         }
@@ -145,7 +151,7 @@ impl<M: Target> Compiler<'_, M> {
             let sig = self.c_sig(&params, &ret)?;
             self.module
                 .declare_function(&name, Linkage::Import, &sig)
-                .map_err(|e| format!("{name}: {e}"))?
+                .map_err(|e| CompileError::internal(format!("{name}: {e}")))?
         } else {
             self.c_wrapper(target, &params, &ret, &Shim::Callback(f))?
         };
@@ -161,7 +167,7 @@ impl<M: Target> Compiler<'_, M> {
         target: FuncId,
         params: &[Ty],
         ret: &Ty,
-    ) -> Result<FuncId, String> {
+    ) -> Result<FuncId, CompileError> {
         self.c_wrapper(target, params, ret, &Shim::Export(f))
     }
 
@@ -175,9 +181,11 @@ impl<M: Target> Compiler<'_, M> {
         params: &[Ty],
         ret: &Ty,
         shim: &Shim,
-    ) -> Result<FuncId, String> {
+    ) -> Result<FuncId, CompileError> {
         let Does::Wrap(_, on_trap) = self.mono.shim(shim) else {
-            return Err("a shim that is no wrapper of C's".to_string());
+            return Err(CompileError::unsupported(
+                "a shim that is no wrapper of C's",
+            ));
         };
         let name = &shim.symbol(self.items, &self.instances);
         let shared = self.part.is_some() && matches!(shim, Shim::Callback(_));
@@ -198,7 +206,7 @@ impl<M: Target> Compiler<'_, M> {
         let id = self
             .module
             .declare_function(name, linkage, &sig)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+            .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
         let begin = self.rt.func(RtFn::ExportBegin);
         // Where code finds the handlers of exceptions through a table, the table, which a
         // library's first call registers.

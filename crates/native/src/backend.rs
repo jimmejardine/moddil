@@ -4,6 +4,7 @@
 
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_module::{FuncId, Module, ModuleResult};
+use moddil_mir::CompileError;
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
 use moddil_syntax::TextRange;
@@ -113,7 +114,7 @@ pub fn lower<'db, M: Target>(
     program: Program,
     items: &[Item],
     module: M,
-) -> Result<Lowered<'db, M>, String> {
+) -> Result<Lowered<'db, M>, CompileError> {
     lower_with(db, program, items, module, false)
 }
 
@@ -128,7 +129,7 @@ pub fn lower_main<M: Target>(
     program: Program,
     main: u32,
     module: M,
-) -> Result<Lowered<'_, M>, String> {
+) -> Result<Lowered<'_, M>, CompileError> {
     lower_with(db, program, &[Item::Fn(main)], module, true)
 }
 
@@ -138,7 +139,7 @@ fn lower_with<'db, M: Target>(
     items: &[Item],
     module: M,
     exit: bool,
-) -> Result<Lowered<'db, M>, String> {
+) -> Result<Lowered<'db, M>, CompileError> {
     // The modules this lowers for run one thread (WASM): atomics are plain reads and writes.
     let mut b = crate::lower::build(
         db,
@@ -170,7 +171,7 @@ fn lower_with<'db, M: Target>(
 /// # Errors
 ///
 /// If Cranelift does not support the host.
-pub fn isa() -> Result<OwnedTargetIsa, String> {
+pub fn isa() -> Result<OwnedTargetIsa, CompileError> {
     crate::lower::isa(&moddil_layout::TargetSpec::host(), false)
 }
 
@@ -220,7 +221,7 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
             Site::Trap(class, file, range) => (*class, *file, *range),
             Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range),
             Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
-                return Native::Unsupported("a trap at an observation".to_string());
+                return Native::Unsupported(CompileError::internal("a trap at an observation"));
             }
         };
         let at = t.reported_at(|s| matches!(sites.get(s as usize), Some(Site::Call(_, _, false))));

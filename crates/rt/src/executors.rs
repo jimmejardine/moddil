@@ -15,6 +15,7 @@
 //! lent, and how workers are woken, under `loom` and `shuttle` (`ci.py loom`), with
 //! `crossbeam-deque`'s deques swapped for locked ones ([`crate::sync::deque`]).
 
+use moddil_sched::Held as _;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
@@ -264,10 +265,7 @@ impl Queues {
             grow: None,
         });
         if lends {
-            lenders
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(queues.clone());
+            lenders.write().held().push(queues.clone());
         }
         (queues, locals)
     }
@@ -326,12 +324,7 @@ impl Queues {
         if self.grow.is_some() {
             self.start_one();
         } else if self.lends {
-            for q in self
-                .lenders
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-            {
+            for q in self.lenders.read().held().iter() {
                 if q.wake_one() {
                     break;
                 }
@@ -365,12 +358,7 @@ impl Queues {
         loop {
             let mut s = self.take(local, true);
             if !s.is_success() && self.lends {
-                for q in self
-                    .lenders
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .iter()
-                {
+                for q in self.lenders.read().held().iter() {
                     if q.id != self.id {
                         s = s.or_else(|| q.take(local, false));
                         if s.is_success() {
@@ -390,14 +378,7 @@ impl Queues {
     /// Whether a task waits in its queues, or, if it lends, in a lender's.
     fn queued(&self) -> bool {
         let here = |q: &Queues| !q.shared.is_empty() || q.stealers.iter().any(|s| !s.is_empty());
-        here(self)
-            || self.lends
-                && self
-                    .lenders
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .iter()
-                    .any(|q| here(q))
+        here(self) || self.lends && self.lenders.read().held().iter().any(|q| here(q))
     }
 
     /// Wakes one of its workers asleep: whether one was.
@@ -410,10 +391,7 @@ impl Queues {
     /// than it needed, which sleeps.
     fn start_one(&self) {
         let Some(g) = &self.grow else { return };
-        let mut started = g
-            .started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut started = g.started.lock().held();
         let Some(q) = g.me.upgrade() else { return };
         if started.len() >= g.max || self.over.load(Ordering::Acquire) {
             return;
@@ -433,14 +411,9 @@ impl Queues {
 
     /// The workers it started as they were needed, for the run's end to wait for.
     pub(crate) fn grown(&self) -> Vec<JoinHandle<()>> {
-        self.grow.as_ref().map_or_else(Vec::new, |g| {
-            std::mem::take(
-                &mut *g
-                    .started
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            )
-        })
+        self.grow
+            .as_ref()
+            .map_or_else(Vec::new, |g| std::mem::take(&mut *g.started.lock().held()))
     }
 
     /// Wakes every worker asleep: the run has ended.
@@ -642,6 +615,7 @@ fn set_priority(p: i64) {
 
 #[cfg(all(test, not(any(moddil_loom, moddil_shuttle))))]
 mod tests {
+    use moddil_sched::Held as _;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -676,7 +650,7 @@ mod tests {
     /// How many workers a growing executor has started.
     fn started(q: &super::Queues) -> usize {
         let g = q.grow.as_ref().expect("an executor that grows");
-        g.started.lock().unwrap().len()
+        g.started.lock().held().len()
     }
 
     /// An executor for blocking calls has no thread until a task is queued on it, and never
@@ -717,6 +691,7 @@ mod tests {
 /// task lost would leave the workers asleep, which they report as a deadlock; each is taken once.
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
 mod model {
+    use moddil_sched::Held as _;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -752,7 +727,7 @@ mod model {
         /// The queues of the run's next executor, with `n` workers, lending them if `lends`;
         /// with its workers' own queues.
         fn executor(&self, n: usize, lends: bool) -> (Arc<Queues>, Vec<Worker<usize>>) {
-            let mut executors = self.executors.write().unwrap();
+            let mut executors = self.executors.write().held();
             let id = executors.len() as i64;
             let (q, locals) = Queues::new(id, n, false, lends, &self.lenders, &self.over);
             executors.push(q.clone());
@@ -761,13 +736,13 @@ mod model {
 
         /// Queues task `t` on executor `e`, as a task given a turn is.
         fn push(&self, e: usize, t: usize) {
-            let q = self.executors.read().unwrap()[e].clone();
+            let q = self.executors.read().held()[e].clone();
             q.push(t);
         }
 
         /// Queues task `t` on executor `e`, as a task that waited and was given a turn is.
         fn wake(&self, e: usize, t: usize) {
-            let q = self.executors.read().unwrap()[e].clone();
+            let q = self.executors.read().held()[e].clone();
             q.push_woken(t);
         }
 
@@ -787,7 +762,7 @@ mod model {
                     task(&run, t);
                     if run.ended.fetch_add(1, Ordering::AcqRel) + 1 == run.taken.len() {
                         run.over.store(true, Ordering::Release);
-                        for e in run.executors.read().unwrap().iter() {
+                        for e in run.executors.read().held().iter() {
                             e.wake_all();
                         }
                     }
@@ -801,7 +776,7 @@ mod model {
                 w.join().unwrap();
             }
             // As the run's end does: each lender's queues hold the list of them.
-            self.lenders.write().unwrap().clear();
+            self.lenders.write().held().clear();
             for n in &self.taken {
                 assert_eq!(n.load(Ordering::Acquire), 1, "a task taken once");
             }

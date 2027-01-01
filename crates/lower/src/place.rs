@@ -1,5 +1,6 @@
 //! Places: where one is ([`PlaceRef`]), reading and writing it, and a packed struct's fields.
 
+use moddil_mir::CompileError;
 use std::sync::Arc;
 
 use moddil_layout::{ERROR_VALUE, Layout, Scalar, Shape, scalar_of, vtable, wide};
@@ -80,7 +81,7 @@ impl<I: Ir> Copy for Val<I> {}
 /// Finding, reading and writing places.
 pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     /// Where place `p` is, and its type.
-    fn place(&mut self, p: &Place) -> Result<PlaceRef<Self>, String> {
+    fn place(&mut self, p: &Place) -> Result<PlaceRef<Self>, CompileError> {
         let i = p.local.index();
         let ty = self.cx().body.locals[i].ty.clone();
         let mut r = PlaceRef::new(self.local(i, p.projection.is_empty())?, ty);
@@ -95,7 +96,7 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
         &mut self,
         mut r: PlaceRef<Self>,
         proj: &Projection,
-    ) -> Result<PlaceRef<Self>, String> {
+    ) -> Result<PlaceRef<Self>, CompileError> {
         Ok(match proj {
             Projection::Deref => self.pointed_to(&r)?,
             // A member of an error set: the value after its id.
@@ -150,7 +151,7 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
                     (Shape::Enum { variants, .. }, None) if variants.len() == 1 => {
                         variants[0][*i as usize].clone()
                     }
-                    _ => return Err(format!("a field of `{}`", r.ty)),
+                    _ => return Err(CompileError::unsupported(format!("a field of `{}`", r.ty))),
                 };
                 let base = self.addr_of(&r)?;
                 PlaceRef::at(self.offset(base, off), ty)
@@ -160,7 +161,10 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
                 // An element of a `[dyn Trait]`: its size is in the vtable.
                 if let Some(vt) = r.vtable {
                     let Ty::Slice(elem) = &r.ty else {
-                        return Err(format!("an element of `{}`", r.ty));
+                        return Err(CompileError::unsupported(format!(
+                            "an element of `{}`",
+                            r.ty
+                        )));
                     };
                     let index = self.bound(*i)?;
                     let at = self.vtable_at(vtable::SIZE);
@@ -189,14 +193,17 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// What the borrow or pointer at place `r` points to.
-    fn pointed_to(&mut self, r: &PlaceRef<Self>) -> Result<PlaceRef<Self>, String> {
+    fn pointed_to(&mut self, r: &PlaceRef<Self>) -> Result<PlaceRef<Self>, CompileError> {
         // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
         let mut ty = r.ty.clone();
         while matches!(ty, Ty::Refined(..)) {
             ty = self.items().base(&ty);
         }
         let (Ty::Ref(_, inner) | Ty::Ptr(_, inner)) = ty else {
-            return Err(format!("dereferencing a `{}`", r.ty));
+            return Err(CompileError::unsupported(format!(
+                "dereferencing a `{}`",
+                r.ty
+            )));
         };
         Ok(match self.read(r)? {
             Val::Scalar(p) => PlaceRef::at(self.as_ptr(p), (*inner).clone()),
@@ -219,39 +226,42 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
                 }
                 to
             }
-            Val::Unit => return Err("a borrow of a value without bytes".to_string()),
+            Val::Unit => return Err(CompileError::internal("a borrow of a value without bytes")),
         })
     }
 
     /// The index or bound local `i` holds.
-    fn bound(&mut self, i: Local) -> Result<Self::V, String> {
+    fn bound(&mut self, i: Local) -> Result<Self::V, CompileError> {
         match self.read_local(i)? {
             Val::Scalar(v) => Ok(v),
-            _ => Err("an index without a value".to_string()),
+            _ => Err(CompileError::internal("an index without a value")),
         }
     }
 
     /// The element type of an array or slice type, and its stride.
-    fn element(&mut self, ty: &Ty) -> Result<(Ty, u32), String> {
+    fn element(&mut self, ty: &Ty) -> Result<(Ty, u32), CompileError> {
         if let Ty::Slice(e) = ty {
             let l = self.layout(e)?;
             return Ok(((**e).clone(), l.size.div_ceil(l.align) * l.align));
         }
         let l = self.layout(ty)?;
         let Shape::Array { elem, stride, .. } = &l.shape else {
-            return Err(format!("an element of `{ty}`"));
+            return Err(CompileError::unsupported(format!("an element of `{ty}`")));
         };
         Ok((elem.clone(), *stride))
     }
 
     /// The length of the array or slice at a place, as an `int`.
-    fn length(&mut self, r: &PlaceRef<Self>) -> Result<Self::V, String> {
+    fn length(&mut self, r: &PlaceRef<Self>) -> Result<Self::V, CompileError> {
         if let Some(m) = r.meta {
             return Ok(m);
         }
         let l = self.layout(&r.ty)?;
         let Shape::Array { len, .. } = l.shape else {
-            return Err(format!("the length of a `{}`", r.ty));
+            return Err(CompileError::unsupported(format!(
+                "the length of a `{}`",
+                r.ty
+            )));
         };
         Ok(self.int(i64::from(len)))
     }
@@ -280,30 +290,32 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The address of a place.
-    fn addr_of(&mut self, r: &PlaceRef<Self>) -> Result<Self::V, String> {
+    fn addr_of(&mut self, r: &PlaceRef<Self>) -> Result<Self::V, CompileError> {
         match r.home {
             Home::At(a) => Ok(a),
             Home::Kept(k) => self.kept_addr(k),
-            Home::Bits(..) => {
-                Err("the address of a packed struct's field, which has none".to_string())
-            }
+            Home::Bits(..) => Err(CompileError::unsupported(
+                "the address of a packed struct's field, which has none",
+            )),
         }
     }
 
     /// The value of local `l`.
-    fn read_local(&mut self, l: Local) -> Result<Val<Self>, String> {
+    fn read_local(&mut self, l: Local) -> Result<Val<Self>, CompileError> {
         let r = self.place(&Place::local(l))?;
         self.read(&r)
     }
 
     /// The value at a place.
-    fn read(&mut self, r: &PlaceRef<Self>) -> Result<Val<Self>, String> {
+    fn read(&mut self, r: &PlaceRef<Self>) -> Result<Val<Self>, CompileError> {
         let at = match &r.home {
             Home::At(a) => *a,
             Home::Kept(k) => return self.read_kept(*k, &r.ty),
             Home::Bits(base, at) => {
                 let Val::Scalar(x) = self.read(base)? else {
-                    return Err("a packed struct that is not an integer".to_string());
+                    return Err(CompileError::unsupported(
+                        "a packed struct that is not an integer",
+                    ));
                 };
                 return Ok(Val::Scalar(self.packed_get(x, *at, &r.ty)?));
             }
@@ -319,7 +331,7 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The value of type `ty` at `at`, taken out: a scalar loaded, or a copy in a slot of its
     /// own (the memory it was in is about to change).
-    fn take_at(&mut self, at: Self::V, ty: &Ty) -> Result<Val<Self>, String> {
+    fn take_at(&mut self, at: Self::V, ty: &Ty) -> Result<Val<Self>, CompileError> {
         let r = PlaceRef::at(at, ty.clone());
         Ok(match self.read(&r)? {
             Val::Mem(a) => {
@@ -333,13 +345,15 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Stores `v` at the place.
-    fn write(&mut self, r: &PlaceRef<Self>, v: Val<Self>) -> Result<(), String> {
+    fn write(&mut self, r: &PlaceRef<Self>, v: Val<Self>) -> Result<(), CompileError> {
         let dest = match &r.home {
             Home::At(a) => *a,
             Home::Kept(k) => return self.write_kept(*k, v),
             Home::Bits(base, at) => {
                 let (Val::Scalar(x), Val::Scalar(f)) = (self.read(base)?, v) else {
-                    return Err("a packed struct's field that is not a scalar".to_string());
+                    return Err(CompileError::unsupported(
+                        "a packed struct's field that is not a scalar",
+                    ));
                 };
                 let x = self.packed_set(x, *at, &r.ty, f)?;
                 return self.write(base, Val::Scalar(x));
@@ -358,7 +372,7 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The address of value `v` of type `ty`: its memory, a slot it is stored in, or null for
     /// one without bytes.
-    fn spilled(&mut self, v: Val<Self>, ty: &Ty) -> Result<Self::V, String> {
+    fn spilled(&mut self, v: Val<Self>, ty: &Ty) -> Result<Self::V, CompileError> {
         Ok(match v {
             Val::Mem(a) => a,
             Val::Scalar(x) => {
@@ -375,7 +389,7 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// Field `ty`'s value at bit `at` of packed struct `x` (`num.packed.1`): its bits, as its
     /// storage holds them (sign-extended for a signed integer).
-    fn packed_get(&mut self, x: Self::V, at: u32, ty: &Ty) -> Result<Self::V, String> {
+    fn packed_get(&mut self, x: Self::V, at: u32, ty: &Ty) -> Result<Self::V, CompileError> {
         let w = self.packed_width(ty)?;
         // What its storage is read as.
         let word = self.layouts().word();
@@ -391,7 +405,13 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// Packed struct `x` with field `ty` at bit `at` made `f` (`num.packed.1`).
-    fn packed_set(&mut self, x: Self::V, at: u32, ty: &Ty, f: Self::V) -> Result<Self::V, String> {
+    fn packed_set(
+        &mut self,
+        x: Self::V,
+        at: u32,
+        ty: &Ty,
+        f: Self::V,
+    ) -> Result<Self::V, CompileError> {
         let w = self.packed_width(ty)?;
         // Its bits alone, zero above them.
         let f = self.narrowed(f, w, false);
@@ -408,9 +428,9 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// How many bits a packed struct's field of type `ty` has.
-    fn packed_width(&self, ty: &Ty) -> Result<u32, String> {
+    fn packed_width(&self, ty: &Ty) -> Result<u32, CompileError> {
         let w = self.items().packed_width(ty);
-        w.ok_or_else(|| "a packed field's width".to_string())
+        w.ok_or_else(|| CompileError::unsupported("a packed field's width"))
     }
 
     /// The low `w` bits of `v`, the bits above copies of their sign if `signed`, zero if not.

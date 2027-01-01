@@ -7,6 +7,7 @@
 //! captures. A field with no value (a `()`, a closure that captures
 //! nothing) is no member of its struct: [`Types::member`] says which member each field is.
 
+use moddil_mir::CompileError;
 use moddil_sema::Lang;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -125,13 +126,15 @@ impl<'a> Types<'a> {
     }
 
     /// The naga type of `int`: `core::gpu::WideInt`, its two words.
-    pub(crate) fn wide(&mut self) -> Result<Handle<Type>, String> {
+    pub(crate) fn wide(&mut self) -> Result<Handle<Type>, CompileError> {
         let Some(Def::Adt(a)) = self.items.core_item("gpu", "WideInt") else {
-            return Err("`core::gpu::WideInt`, for `int` in a kernel".to_string());
+            return Err(CompileError::unsupported(
+                "`core::gpu::WideInt`, for `int` in a kernel",
+            ));
         };
         let t = Ty::Adt(a, "WideInt".into(), std::sync::Arc::from([]));
         self.ty(&t)?
-            .ok_or_else(|| "a `WideInt` with no value".to_string())
+            .ok_or_else(|| CompileError::unsupported("a `WideInt` with no value"))
     }
 
     /// `t` with refinements as their bases and borrows as what they borrow: how a kernel holds a
@@ -151,9 +154,9 @@ impl<'a> Types<'a> {
     }
 
     /// Tile type `t`'s pixel type, width and height.
-    pub(crate) fn tile_shape(&self, t: &Ty) -> Result<(Ty, u32, u32), String> {
+    pub(crate) fn tile_shape(&self, t: &Ty) -> Result<(Ty, u32, u32), CompileError> {
         let Ty::Adt(_, _, args) = self.plain(t) else {
-            return Err(format!("`{t}` is not a tile"));
+            return Err(CompileError::unsupported(format!("`{t}` is not a tile")));
         };
         let len = |a: Option<&Ty>| match a {
             Some(Ty::Len(n)) => u32::try_from(*n).ok().filter(|n| *n > 0),
@@ -161,7 +164,9 @@ impl<'a> Types<'a> {
         };
         match (args.first(), len(args.get(1)), len(args.get(2))) {
             (Some(p), Some(w), Some(h)) => Ok((p.clone(), w, h)),
-            _ => Err(format!("a tile, `{t}`, whose size is not known")),
+            _ => Err(CompileError::unsupported(format!(
+                "a tile, `{t}`, whose size is not known"
+            ))),
         }
     }
 
@@ -202,7 +207,7 @@ impl<'a> Types<'a> {
         t: &Ty,
         variant: Option<u32>,
         k: u32,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let plain = match self.plain(t) {
             Ty::Closure(c) => Ty::tuple(c.captures.to_vec()),
             plain => plain,
@@ -222,7 +227,7 @@ impl<'a> Types<'a> {
         let member = members.and_then(|ms| ms.get(before + k as usize));
         member
             .copied()
-            .ok_or_else(|| format!("a field of `{plain}`"))
+            .ok_or_else(|| CompileError::unsupported(format!("a field of `{plain}`")))
     }
 
     /// The element type of `t` if it is a slice (behind borrows).
@@ -234,7 +239,7 @@ impl<'a> Types<'a> {
     }
 
     /// The naga type of a value of `t`, or `None` for `()`.
-    pub(crate) fn ty(&mut self, t: &Ty) -> Result<Option<Handle<Type>>, String> {
+    pub(crate) fn ty(&mut self, t: &Ty) -> Result<Option<Handle<Type>>, CompileError> {
         let t = self.plain(t);
         if let Some(h) = self.made.get(&t) {
             return Ok(*h);
@@ -249,7 +254,11 @@ impl<'a> Types<'a> {
                 Num::F32 => Scalar::F32,
                 Num::I8 | Num::I16 | Num::I32 => Scalar::I32,
                 Num::U8 | Num::U16 | Num::U32 => Scalar::U32,
-                _ => return Err(format!("a `{t}` in a kernel: no GPU has it")),
+                _ => {
+                    return Err(CompileError::unsupported(format!(
+                        "a `{t}` in a kernel: no GPU has it"
+                    )));
+                }
             })),
             // The tile: where it is.
             t if self.is_tile(t) => {
@@ -258,18 +267,19 @@ impl<'a> Types<'a> {
             }
             // A `String` is made and changed where there is memory to give it.
             Ty::Adt(a, ..) if self.items.lang(Lang::String) == Some(*a) => {
-                return Err(
+                return Err(CompileError::unsupported(
                     "a `String` in a kernel: a kernel only reads text, a `&str` of its \
-                     parameters or a literal"
-                        .to_string(),
-                );
+                     parameters or a literal",
+                ));
             }
             // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
             Ty::Adt(a, ..)
                 if [self.items.lang(Lang::Simd), self.items.lang(Lang::Mask)]
                     .contains(&Some(*a)) =>
             {
-                return Err(format!("a `{t}` in a kernel: `Simd` is for the CPU"));
+                return Err(CompileError::unsupported(format!(
+                    "a `{t}` in a kernel: `Simd` is for the CPU"
+                )));
             }
             Ty::Adt(a, ..) if self.items.adts[*a as usize].is_enum => Some(self.enum_ty(*a, &t)?),
             Ty::Adt(..) | Ty::Tuple(_) => self.struct_ty(&t)?,
@@ -283,13 +293,13 @@ impl<'a> Types<'a> {
             // A kernel's code is specialised to concrete types (`gpu.kernel.2`): a GPU calls no
             // function by a value, so nothing there says which type a `dyn` holds.
             Ty::Dyn(..) => {
-                return Err(format!(
+                return Err(CompileError::unsupported(format!(
                     "a `{t}` in a kernel: a kernel's code is for the types it names, and a \
                      `dyn` holds a value of a type known only when it runs; an enum holds \
                      values of several kinds"
-                ));
+                )));
             }
-            t => return Err(format!("a `{t}` in a kernel")),
+            t => return Err(CompileError::unsupported(format!("a `{t}` in a kernel"))),
         };
         self.made.insert(t, h);
         Ok(h)
@@ -297,7 +307,7 @@ impl<'a> Types<'a> {
 
     /// An error of several types, `t`, one of `members` (`err.set.1`): which it is, the number
     /// of its struct or enum, and a value of each member that has one.
-    fn errors_ty(&mut self, t: &Ty, members: &[Ty]) -> Result<Handle<Type>, String> {
+    fn errors_ty(&mut self, t: &Ty, members: &[Ty]) -> Result<Handle<Type>, CompileError> {
         let tag = self.scalar(Scalar::U32);
         let mut parts = vec![("type".to_string(), tag)];
         let mut which = Vec::new();
@@ -312,15 +322,16 @@ impl<'a> Types<'a> {
 
     /// Which member of its naga struct member `k` of error set `t` is: `None` for one with no
     /// value.
-    pub(crate) fn error_member(&mut self, t: &Ty, k: usize) -> Result<Option<u32>, String> {
+    pub(crate) fn error_member(&mut self, t: &Ty, k: usize) -> Result<Option<u32>, CompileError> {
         let plain = self.plain(t);
         self.ty(&plain)?;
         let members = self.members.get(&plain);
-        (members.and_then(|ms| ms.get(k)).copied()).ok_or_else(|| format!("a member of `{plain}`"))
+        (members.and_then(|ms| ms.get(k)).copied())
+            .ok_or_else(|| CompileError::unsupported(format!("a member of `{plain}`")))
     }
 
     /// Enum `t` (ADT `a`): a struct of its tag and every variant's fields.
-    fn enum_ty(&mut self, a: u32, t: &Ty) -> Result<Handle<Type>, String> {
+    fn enum_ty(&mut self, a: u32, t: &Ty) -> Result<Handle<Type>, CompileError> {
         let variants = self.variants(t).expect("an enum");
         let tag = self.scalar(Scalar::I32);
         let mut members = vec![("tag".to_string(), tag)];
@@ -338,10 +349,10 @@ impl<'a> Types<'a> {
     }
 
     /// Struct or tuple `t`: a struct of its fields; one without fields has no value, as `()`.
-    fn struct_ty(&mut self, t: &Ty) -> Result<Option<Handle<Type>>, String> {
+    fn struct_ty(&mut self, t: &Ty) -> Result<Option<Handle<Type>>, CompileError> {
         let fields = self
             .fields(t)
-            .ok_or_else(|| format!("a `{t}` in a kernel"))?;
+            .ok_or_else(|| CompileError::unsupported(format!("a `{t}` in a kernel")))?;
         let mut members = Vec::new();
         let mut which = Vec::new();
         for (k, f) in fields.iter().enumerate() {
@@ -358,13 +369,15 @@ impl<'a> Types<'a> {
     }
 
     /// Array type `t`, of `n` elements of type `elem`.
-    fn array_ty(&mut self, t: &Ty, elem: &Ty, n: &Ty) -> Result<Handle<Type>, String> {
+    fn array_ty(&mut self, t: &Ty, elem: &Ty, n: &Ty) -> Result<Handle<Type>, CompileError> {
         let Ty::Len(n) = *n else {
-            return Err(format!("an array of `{t}` in a kernel"));
+            return Err(CompileError::unsupported(format!(
+                "an array of `{t}` in a kernel"
+            )));
         };
-        let base = self
-            .ty(elem)?
-            .ok_or_else(|| format!("an array of `{elem}` in a kernel"))?;
+        let base = self.ty(elem)?.ok_or_else(|| {
+            CompileError::unsupported(format!("an array of `{elem}` in a kernel"))
+        })?;
         let (size, align) = self.size_align(base);
         let len = u32::try_from(n)
             .ok()
@@ -382,14 +395,14 @@ impl<'a> Types<'a> {
 
     /// A slice of `elem` whose array has `cap` elements: the array, where the slice starts in
     /// it, and its length ([`SLICE_DATA`], [`SLICE_START`], [`SLICE_LEN`]).
-    pub(crate) fn slice(&mut self, elem: &Ty, cap: u32) -> Result<Handle<Type>, String> {
+    pub(crate) fn slice(&mut self, elem: &Ty, cap: u32) -> Result<Handle<Type>, CompileError> {
         let key = (self.plain(elem), cap);
         if let Some(h) = self.slices.get(&key) {
             return Ok(*h);
         }
         let array = self
             .ty(&Ty::array(elem.clone(), Ty::Len(i64::from(cap))))?
-            .ok_or_else(|| format!("a slice of `{elem}` in a kernel"))?;
+            .ok_or_else(|| CompileError::unsupported(format!("a slice of `{elem}` in a kernel")))?;
         let i = self.scalar(Scalar::I32);
         let h = self.structure(
             "Slice",

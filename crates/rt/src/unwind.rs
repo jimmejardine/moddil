@@ -37,6 +37,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::sync::{Mutex, RwLock};
 
 /// An exception's status and tag for unwinding: the frames run their cleanup (a cancelled task,
@@ -118,9 +119,7 @@ impl Code {
 /// or not compiled code's.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn called(pc: usize) -> Called {
-    let code = CODE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let code = CODE.read().held();
     for c in code.iter() {
         match c.called(pc) {
             Called::Unknown => {}
@@ -162,9 +161,7 @@ pub struct Registration(u64);
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        let mut code = CODE
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut code = CODE.write().held();
         code.retain(|c| c.id != self.0);
     }
 }
@@ -239,15 +236,11 @@ type Read = (Vec<(usize, usize)>, Vec<Site>, Vec<(usize, u32)>);
 
 fn add(table: usize, (fns, sites, calls): Read) -> u64 {
     let id = {
-        let mut next = NEXT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut next = NEXT.lock().held();
         *next += 1;
         *next - 1
     };
-    let mut code = CODE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut code = CODE.write().held();
     code.push(Code {
         id,
         table,
@@ -294,11 +287,7 @@ pub unsafe fn register_from(table: *const u8, base: u32) -> Registration {
 /// As [`register_table`]'s.
 pub unsafe fn register_table_from(table: *const u8, base: u32) {
     let at = table as usize;
-    let known = CODE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .any(|c| c.table == at);
+    let known = CODE.read().held().iter().any(|c| c.table == at);
     if at != 0 && !known {
         // SAFETY: as the caller promises.
         let (fns, sites, mut calls) = unsafe { read(table) };
@@ -326,11 +315,7 @@ pub unsafe extern "C" fn register_table(table: *const u8) {
         return;
     }
     LAST.with(|l| l.set(at));
-    let known = CODE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .any(|c| c.table == at);
+    let known = CODE.read().held().iter().any(|c| c.table == at);
     if !known {
         // SAFETY: as the caller promises.
         add(at, unsafe { read(table) });
@@ -407,9 +392,7 @@ unsafe fn walk(
 #[unsafe(export_name = "moddil_rt_throw")]
 pub unsafe extern "C" fn throw(status: u8, fp: *const u8) {
     let landing = {
-        let code = CODE
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let code = CODE.read().held();
         let find = |pc: usize| {
             for c in code.iter() {
                 match c.find(pc) {

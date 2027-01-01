@@ -2,6 +2,7 @@
 //! closure, a built-in), how arguments are passed, the call itself with its error edge, and
 //! calls of the prelude's functions.
 
+use moddil_mir::CompileError;
 use std::rc::Rc;
 
 use moddil_layout::{ERROR_VALUE, Pass, Scalar, Shape, vtable, wide};
@@ -28,7 +29,7 @@ pub enum Resolved<I: Ir> {
 /// Making calls.
 pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
     /// The arguments' values, as a function with these parameter types takes them.
-    fn arguments(&mut self, args: &[Operand], params: &[Ty]) -> Result<Vec<Self::V>, String> {
+    fn arguments(&mut self, args: &[Operand], params: &[Ty]) -> Result<Vec<Self::V>, CompileError> {
         let mut vals = Vec::new();
         for (a, pty) in args.iter().zip(params) {
             let from = self.operand_ty(a)?;
@@ -40,7 +41,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The values that pass `v` as a parameter of type `pty`.
-    fn pass_value(&mut self, v: Val<Self>, pty: &Ty) -> Result<Vec<Self::V>, String> {
+    fn pass_value(&mut self, v: Val<Self>, pty: &Ty) -> Result<Vec<Self::V>, CompileError> {
         Ok(match (self.pass(pty)?, v) {
             (Pass::Nothing, _) => Vec::new(),
             (Pass::Scalar(s), Val::Scalar(x)) => vec![self.as_scalar(x, pty, s)],
@@ -52,7 +53,11 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 self.copy(copy, addr, l.size);
                 vec![copy]
             }
-            _ => return Err(format!("an argument of an unexpected kind, a `{pty}`")),
+            _ => {
+                return Err(CompileError::unsupported(format!(
+                    "an argument of an unexpected kind, a `{pty}`"
+                )));
+            }
         })
     }
 
@@ -79,7 +84,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         target: BlockId,
         catch: Option<(Place, BlockId)>,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let what = self.mono().call(callee, &[]);
         let d = self.place(dest)?;
         // A number's `to` between integer types: the value, where the type holds it, with no
@@ -117,7 +122,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         &mut self,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<Option<Self::Block>, String> {
+    ) -> Result<Option<Self::Block>, CompileError> {
         let from = self.operand_ty(&args[0])?;
         let integer = |t: &Ty| match t {
             Ty::Int => true,
@@ -148,7 +153,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Option<(Place, BlockId)>,
-    ) -> Result<Resolved<Self>, String> {
+    ) -> Result<Resolved<Self>, CompileError> {
         Ok(match what {
             Call::Foreign(f) => {
                 self.foreign(*f, args, d)?;
@@ -249,13 +254,17 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                         let vals = self.arguments(&args, Self::params(&f))?;
                         Resolved::Run(Run::Direct(f), vals, None)
                     }
-                    _ => return Err("a comparison of what a borrow points to".to_string()),
+                    _ => {
+                        return Err(CompileError::unsupported(
+                            "a comparison of what a borrow points to",
+                        ));
+                    }
                 }
             }
             // The built-in `Clone` of a borrow or tuple: a copy.
             Call::Copy { .. } => {
                 let Val::Scalar(p) = self.operand(&args[0])? else {
-                    return Err("`clone` of a value without bytes".to_string());
+                    return Err(CompileError::internal("`clone` of a value without bytes"));
                 };
                 let from = PlaceRef::at(self.as_ptr(p), d.ty.clone());
                 let v = self.read(&from)?;
@@ -274,10 +283,12 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         method: u32,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<Resolved<Self>, String> {
+    ) -> Result<Resolved<Self>, CompileError> {
         let self_ty = self.operand_ty(&args[0])?;
         let Val::Mem(w) = self.operand(&args[0])? else {
-            return Err("a `dyn` call without a `dyn` borrow".to_string());
+            return Err(CompileError::unsupported(
+                "a `dyn` call without a `dyn` borrow",
+            ));
         };
         let wb = self.wb();
         let (thin, vt, free_after) = if matches!(self_ty, Ty::Adt(..)) {
@@ -319,7 +330,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         vals: Vec<Self::V>,
         dest: Option<&PlaceRef<Self>>,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.emit_call_catching(run, vals, dest, range, None)
     }
 
@@ -332,7 +343,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         dest: Option<&PlaceRef<Self>>,
         range: TextRange,
         catch: Option<(Place, BlockId)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let (ret, fails) = match &run {
             Run::Direct(f) => (Self::result(f).clone(), self.fails(f)),
             Run::Indirect(_, _, r, fails) => (r.clone(), *fails),
@@ -394,7 +405,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The arguments `args` as a tuple of type `ty`, in a new slot.
-    fn tuple_of(&mut self, args: &[Operand], ty: &Ty) -> Result<Val<Self>, String> {
+    fn tuple_of(&mut self, args: &[Operand], ty: &Ty) -> Result<Val<Self>, CompileError> {
         let l = self.layout(ty)?;
         if l.size == 0 {
             for a in args {
@@ -403,7 +414,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
             return Ok(Val::Unit);
         }
         let Shape::Fields(fs) = &l.shape else {
-            return Err(format!("arguments as a `{ty}`"));
+            return Err(CompileError::unsupported(format!("arguments as a `{ty}`")));
         };
         let slot = self.slot(&l);
         for ((off, t), a) in fs.iter().zip(args) {
@@ -423,12 +434,12 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Option<(Place, BlockId)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let recv_ty = self.operand_ty(&args[0])?;
         let base = match self.operand(&args[0])? {
             Val::Scalar(p) => self.as_ptr(p),
             Val::Mem(p) => p,
-            Val::Unit => return Err("an error without bytes".to_string()),
+            Val::Unit => return Err(CompileError::internal("an error without bytes")),
         };
         let id = self.load(Scalar::I64, base, 0);
         let payload = self.offset(base, ERROR_VALUE);
@@ -440,12 +451,15 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 // No impl of the member's has it.
                 Call::Copy { .. } => continue,
                 Call::Intrinsic(which, _) => {
-                    return Err(format!("the built-in function `{}`", which.name()));
+                    return Err(CompileError::unsupported(format!(
+                        "the built-in function `{}`",
+                        which.name()
+                    )));
                 }
                 _ => {
-                    return Err(format!(
+                    return Err(CompileError::unsupported(format!(
                         "a method of the error `{m}` that is not a function's"
-                    ));
+                    )));
                 }
             };
             let (yes, no) = (self.new_block(), self.new_block());
@@ -477,10 +491,10 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         &mut self,
         helper: Helper,
         args: &[Self::V],
-    ) -> Result<Option<Self::V>, String> {
-        let f = helper
-            .func(self.items())
-            .ok_or_else(|| format!("the prelude's `{}`", helper.name()))?;
+    ) -> Result<Option<Self::V>, CompileError> {
+        let f = helper.func(self.items()).ok_or_else(|| {
+            CompileError::unsupported(format!("the prelude's `{}`", helper.name()))
+        })?;
         let f = self.declare_fn(f, &[])?;
         let mut vals = Vec::new();
         for (a, p) in args.iter().zip(Self::params(&f)) {
@@ -496,10 +510,10 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         self.emit_call(Run::Direct(f), vals, Some(&at), TextRange::default())?;
         match self.read(&at)? {
             Val::Scalar(v) => Ok(Some(v)),
-            _ => Err(format!(
+            _ => Err(CompileError::unsupported(format!(
                 "the result of the prelude's `{}`, not a scalar",
                 helper.name()
-            )),
+            ))),
         }
     }
 }

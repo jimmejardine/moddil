@@ -1058,7 +1058,8 @@ fn another_targets_code_is_refused_by_name() {
         .err()
         .expect("another machine's processor");
     assert!(
-        why.starts_with("`+native` is the processor of this machine"),
+        why.to_string()
+            .starts_with("`+native` is the processor of this machine"),
         "{why}"
     );
     let mut arch = host;
@@ -1070,8 +1071,9 @@ fn another_targets_code_is_refused_by_name() {
     let why = lower::isa(&arch, true)
         .err()
         .expect("an architecture Cranelift is built without");
+    assert_eq!(why.fault(), moddil_mir::Fault::Host);
     assert_eq!(
-        why,
+        why.to_string(),
         format!("this moddil has no code generator for {}", arch.name())
     );
 }
@@ -1116,7 +1118,8 @@ mod arena {
             &[Item::Fn(main)],
             crate::Threads::default(),
             Arena::reserve(part).expect("address space"),
-        )?;
+        )
+        .map_err(|why| why.to_string())?;
         let (_, result, _) = compiled.run(0, Some(Vec::new()), crate::Options::default());
         result.map_err(|e| format!("{e:?}"))
     }

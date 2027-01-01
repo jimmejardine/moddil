@@ -13,6 +13,9 @@ publish.workspace = true
 moddil-sched.workspace = true
 libm.workspace = true
 
+[dev-dependencies]
+moddil-env.workspace = true
+
 [lints]
 workspace = true
 

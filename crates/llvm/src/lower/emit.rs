@@ -1,6 +1,7 @@
 //! What LLVM emits for the lowering `moddil-lower` writes once: its instructions ([`Ir`]), and
 //! what this backend does in its own way ([`Emit`]).
 
+use moddil_mir::CompileError;
 use std::convert::Infallible;
 
 use moddil_layout::{Layout, Layouts, Pass, Scalar, TargetSpec};
@@ -584,31 +585,31 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         self.c.uses_alloc
     }
 
-    fn text_data(&mut self, text: &str) -> Result<Value, String> {
+    fn text_data(&mut self, text: &str) -> Result<Value, CompileError> {
         Ok(self.c.text_data(text))
     }
 
-    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Value, String> {
+    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Value, CompileError> {
         self.c.vtable(ty, tr)
     }
 
-    fn error_vtables(&mut self, errors: &Ty) -> Result<Value, String> {
+    fn error_vtables(&mut self, errors: &Ty) -> Result<Value, CompileError> {
         self.c.error_vtables(errors)
     }
 
-    fn fn_pointer(&mut self, f: u32) -> Result<Value, String> {
+    fn fn_pointer(&mut self, f: u32) -> Result<Value, CompileError> {
         self.c.fn_pointer(f)
     }
 
-    fn c_drop(&mut self, ty: &Ty) -> Result<Value, String> {
+    fn c_drop(&mut self, ty: &Ty) -> Result<Value, CompileError> {
         self.c.c_drop(ty)
     }
 
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Value, String> {
+    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Value, CompileError> {
         self.c.static_slot(f, targs, ty)
     }
 
-    fn task_code(&mut self, c: &ClosureTy) -> Result<Value, String> {
+    fn task_code(&mut self, c: &ClosureTy) -> Result<Value, CompileError> {
         self.c.task_tramp(c)
     }
 
@@ -616,27 +617,32 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         (self.c.threads == Threads::Many).then(|| self.c.rt_word(RtData::Task))
     }
 
-    fn frozen_static(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Option<Value>, String> {
+    fn frozen_static(
+        &mut self,
+        f: u32,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<Option<Value>, CompileError> {
         self.c.frozen_static(f, targs, ty)
     }
 
-    fn frozen_block(&mut self, item: Item, targs: &[Ty], ty: &Ty) -> Result<Value, String> {
+    fn frozen_block(&mut self, item: Item, targs: &[Ty], ty: &Ty) -> Result<Value, CompileError> {
         self.c.frozen_block(item, targs, ty)
     }
 
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, String> {
+    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, CompileError> {
         self.c.declare_fn(f, targs)
     }
 
-    fn declare(&mut self, instance: &Instance) -> Result<Func, String> {
+    fn declare(&mut self, instance: &Instance) -> Result<Func, CompileError> {
         self.c.declare(instance)
     }
 
-    fn declare_body(&mut self, code: &Code) -> Result<Func, String> {
+    fn declare_body(&mut self, code: &Code) -> Result<Func, CompileError> {
         self.c.declare_body(code)
     }
 
-    fn glue_fn(&mut self, code: &Code) -> Result<Func, String> {
+    fn glue_fn(&mut self, code: &Code) -> Result<Func, CompileError> {
         self.c.glue_fn(code)
     }
 
@@ -649,7 +655,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         run: Run<Self>,
         vals: Vec<Value>,
         range: TextRange,
-    ) -> Result<Given<Self>, String> {
+    ) -> Result<Given<Self>, CompileError> {
         // Its task's block first.
         let mut all = vec![self.task];
         all.extend(vals);
@@ -715,24 +721,24 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         }
     }
 
-    fn local(&mut self, i: usize, _whole: bool) -> Result<Home<Self>, String> {
+    fn local(&mut self, i: usize, _whole: bool) -> Result<Home<Self>, CompileError> {
         Ok(Home::At(self.locs[i]))
     }
 
-    fn read_kept(&mut self, k: Infallible, _ty: &Ty) -> Result<Val<Self>, String> {
+    fn read_kept(&mut self, k: Infallible, _ty: &Ty) -> Result<Val<Self>, CompileError> {
         match k {}
     }
 
-    fn write_kept(&mut self, k: Infallible, _v: Val<Self>) -> Result<(), String> {
+    fn write_kept(&mut self, k: Infallible, _v: Val<Self>) -> Result<(), CompileError> {
         match k {}
     }
 
-    fn kept_addr(&mut self, k: Infallible) -> Result<Value, String> {
+    fn kept_addr(&mut self, k: Infallible) -> Result<Value, CompileError> {
         match k {}
     }
 
-    fn block(&self, b: BlockId) -> Result<Block, String> {
-        self.blocks[b.index()].ok_or_else(|| "unwinding".to_string())
+    fn block(&self, b: BlockId) -> Result<Block, CompileError> {
+        self.blocks[b.index()].ok_or_else(|| CompileError::internal("unwinding"))
     }
 
     fn error_out(&self) -> Option<Value> {
@@ -782,7 +788,12 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         (self.cx.safe_points).then(|| self.c.rt_word(RtData::Limit))
     }
 
-    fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef<Self>) -> Result<(), String> {
+    fn foreign(
+        &mut self,
+        f: u32,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<(), CompileError> {
         self.call_c(f, args, d)
     }
 
@@ -792,7 +803,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         ret: &Ty,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.call_c_pointer(params, ret, args, d)
     }
 }

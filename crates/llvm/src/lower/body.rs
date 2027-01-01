@@ -4,6 +4,7 @@
 
 use moddil_layout::{Pass, Shape, pass_of};
 use moddil_lower::{Ctx, Emit, Ir, Steps, Threads};
+use moddil_mir::CompileError;
 use moddil_mir::{BlockId, Code, Site};
 use moddil_rt::RtFn;
 use moddil_rt::frames::{DEPTH, SITES};
@@ -37,7 +38,7 @@ pub(super) struct Lower<'a, 'db> {
 
 impl Compiler<'_> {
     /// Compiles `code`'s body as function `func`.
-    pub(super) fn body_of(&mut self, code: &Code, func: &Func) -> Result<(), String> {
+    pub(super) fn body_of(&mut self, code: &Code, func: &Func) -> Result<(), CompileError> {
         let body = self.mono.code(code).ok_or("a program with errors")?;
         let entry = self.ir.block(func.f);
         let task = self.ir.param(func.f, 0);
@@ -59,7 +60,7 @@ impl Compiler<'_> {
 }
 
 impl Lower<'_, '_> {
-    fn function(&mut self) -> Result<(), String> {
+    fn function(&mut self) -> Result<(), CompileError> {
         let ir_param = |c: &Compiler<'_>, f: Value, k: usize| c.ir.param(f, k);
         let start = self.new_block();
         self.c.ir.at(start);
@@ -145,10 +146,12 @@ impl Lower<'_, '_> {
             }
             for (k, s) in bb.statements.iter().enumerate() {
                 self.cx.point = (i, k);
-                self.statement(s)?;
+                let span = bb.spans.get(k).copied().unwrap_or_default();
+                (self.statement(s)).map_err(|e| e.or_at(self.cx.body.src, span))?;
             }
             self.cx.point = (i, bb.statements.len());
-            self.terminator(&bb.terminator, bb.terminator_span)?;
+            (self.terminator(&bb.terminator, bb.terminator_span))
+                .map_err(|e| e.or_at(self.cx.body.src, bb.terminator_span))?;
         }
         // Where an exception lands: the calls of the frames it left are over.
         for (cleanup, pad) in std::mem::take(&mut self.landings) {

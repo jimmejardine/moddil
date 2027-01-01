@@ -56,6 +56,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`rt-wasm/`](rt-wasm/README.md) | `moddil-rt-wasm` | `moddil-rt` built for wasm32: the runtime a WASM module shares its memory with |
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
 | [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
+| [`env/`](env/README.md) | `moddil-env` | The environment variables moddil reads (`MODDIL_CACHE`, …): each named, described and read in one place, and the page of the reference that lists them |
 | [`test-support/`](test-support/README.md) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
 
 Each crate's README opens with the same five sections: what the crate is for, what it does not
@@ -71,31 +72,32 @@ Each crate, and the crates of the workspace it depends on, those that depend on 
 
 <!-- crate-graph:start -->
 ```text
+moddil-env           (no crate of the workspace)
 moddil-grammar       (no crate of the workspace)
-moddil-os            (no crate of the workspace)
 moddil-sched         (no crate of the workspace)
 moddil-sources       (no crate of the workspace)
 moddil-syntax        (no crate of the workspace)
 moddil-test-support  (no crate of the workspace)
 moddil-fmt           syntax
-moddil-project       syntax
+moddil-os            env, sched
+moddil-project       env, syntax
 moddil-rt            os, sched
-moddil-rt-wasm       rt
-moddil-sema          project, sources, syntax
-moddil-show          rt
+moddil-sema          env, project, sources, syntax
 moddil-layout        sema, syntax
 moddil-py            sema
-moddil-rt-main       rt, show
+moddil-rt-wasm       rt
+moddil-show          rt
 moddil-ffi           layout
-moddil-mir           layout, rt, sema, syntax
+moddil-mir           env, layout, rt, sema, syntax
+moddil-rt-main       rt, show
 moddil-gpu           layout, mir, sema, syntax
-moddil-interp        ffi, gpu, layout, mir, os, project, sched, sema, syntax
+moddil-interp        env, ffi, gpu, layout, mir, os, project, sched, sema, syntax
 moddil-lower         gpu, layout, mir, rt, sema, syntax
 moddil-lsp           fmt, interp, project, sema, sources, syntax
-moddil-native        ffi, gpu, interp, layout, lower, mir, os, project, rt, sema, show, syntax
-moddil-llvm          gpu, interp, layout, lower, mir, native, rt, sema, syntax
-moddil-wasm          interp, layout, mir, native, os, rt, sema, syntax
-moddil               ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
+moddil-native        env, ffi, gpu, interp, layout, lower, mir, os, project, rt, sema, show, syntax
+moddil-llvm          env, gpu, interp, layout, lower, mir, native, rt, sema, syntax
+moddil-wasm          env, interp, layout, mir, native, os, rt, sema, syntax
+moddil               env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
 moddil-conformance   ffi, interp, llvm, mir, native, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->

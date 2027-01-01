@@ -35,6 +35,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_sched::Held as _;
 use std::sync::RwLock;
 
 use crate::unwind::UNWIND;
@@ -147,9 +148,7 @@ unsafe fn read(table: *const u8) -> Vec<Frame> {
 #[unsafe(export_name = "moddil_rt_register_frames")]
 pub unsafe extern "C" fn register_frames(table: *const u8) {
     let at = table as usize;
-    let mut modules = MODULES
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut modules = MODULES.write().held();
     if at == 0 || modules.iter().any(|m| m.table == at) {
         return;
     }
@@ -166,10 +165,7 @@ pub unsafe extern "C" fn register_frames(table: *const u8) {
 /// None of those functions is running, on any thread.
 pub unsafe fn unregister_frames(table: *const u8) {
     let at = table as usize;
-    MODULES
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|m| m.table != at);
+    MODULES.write().held().retain(|m| m.table != at);
 }
 
 /// The function a return address `pc` is in: a call's return address is the instruction
@@ -238,9 +234,7 @@ fn walk<'a>(
 #[cfg(target_arch = "x86_64")]
 unsafe extern "C" fn raise_from(status: u8, regs: *mut Regs) -> ! {
     let found = {
-        let modules = MODULES
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let modules = MODULES.read().held();
         // SAFETY: as the caller promises, the frames are compiled code's, whose slots the
         // table gives; `regs` is `raise`'s own.
         unsafe {

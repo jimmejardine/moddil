@@ -8,6 +8,7 @@ use moddil_layout::{Layout, Layouts, Scalar, TargetSpec};
 use moddil_lower::{
     Cmp, Ctx, Emit, FloatCmp, FloatFn, Given, Home, Ir, PlaceRef, Run, Threads, Val,
 };
+use moddil_mir::CompileError;
 use moddil_mir::{BlockId, Code, FnKind, Instance, Mono, Operand, Place, SimdOp, Site};
 use moddil_rt::RtFn;
 use moddil_rt::unwind::UNWIND;
@@ -580,22 +581,22 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         self.c.uses_alloc
     }
 
-    fn text_data(&mut self, text: &str) -> Result<ir::Value, String> {
+    fn text_data(&mut self, text: &str) -> Result<ir::Value, CompileError> {
         let data = self.c.text_data(text)?;
         Ok(self.data_addr(data))
     }
 
-    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<ir::Value, String> {
+    fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<ir::Value, CompileError> {
         let data = self.c.vtable(ty, tr)?;
         Ok(self.data_addr(data))
     }
 
-    fn error_vtables(&mut self, errors: &Ty) -> Result<ir::Value, String> {
+    fn error_vtables(&mut self, errors: &Ty) -> Result<ir::Value, CompileError> {
         let data = self.c.error_vtables(errors)?;
         Ok(self.data_addr(data))
     }
 
-    fn fn_pointer(&mut self, f: u32) -> Result<ir::Value, String> {
+    fn fn_pointer(&mut self, f: u32) -> Result<ir::Value, CompileError> {
         let id = if self.c.mono.kind(f) == FnKind::Foreign {
             self.c.foreign_fn(f)?
         } else {
@@ -604,18 +605,18 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         Ok(self.func_addr(id))
     }
 
-    fn c_drop(&mut self, ty: &Ty) -> Result<ir::Value, String> {
+    fn c_drop(&mut self, ty: &Ty) -> Result<ir::Value, CompileError> {
         let id = self.c.c_drop(ty)?;
         Ok(self.func_addr(id))
     }
 
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<ir::Value, String> {
+    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<ir::Value, CompileError> {
         let l = self.c.layouts.of(ty)?;
         let data = self.c.static_slot(f, targs, &l)?;
         Ok(self.data_addr(data))
     }
 
-    fn task_code(&mut self, c: &ClosureTy) -> Result<ir::Value, String> {
+    fn task_code(&mut self, c: &ClosureTy) -> Result<ir::Value, CompileError> {
         let id = self.c.task_tramp(c)?;
         Ok(self.func_addr(id))
     }
@@ -630,29 +631,34 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         f: u32,
         targs: &[Ty],
         ty: &Ty,
-    ) -> Result<Option<ir::Value>, String> {
+    ) -> Result<Option<ir::Value>, CompileError> {
         let data = self.c.frozen_static(f, targs, ty)?;
         Ok(data.map(|d| self.data_addr(d)))
     }
 
-    fn frozen_block(&mut self, item: Item, targs: &[Ty], ty: &Ty) -> Result<ir::Value, String> {
+    fn frozen_block(
+        &mut self,
+        item: Item,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<ir::Value, CompileError> {
         let data = self.c.frozen_block(item, targs, ty)?;
         Ok(self.data_addr(data))
     }
 
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, String> {
+    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, CompileError> {
         self.c.declare_fn(f, targs)
     }
 
-    fn declare(&mut self, instance: &Instance) -> Result<Self::Func, String> {
+    fn declare(&mut self, instance: &Instance) -> Result<Self::Func, CompileError> {
         self.c.declare(instance)
     }
 
-    fn declare_body(&mut self, code: &Code) -> Result<Self::Func, String> {
+    fn declare_body(&mut self, code: &Code) -> Result<Self::Func, CompileError> {
         self.c.declare_body(code)
     }
 
-    fn glue_fn(&mut self, code: &Code) -> Result<Self::Func, String> {
+    fn glue_fn(&mut self, code: &Code) -> Result<Self::Func, CompileError> {
         let f = self.c.glue_fn(code)?;
         Ok((f, vec![Ty::reference(true, Ty::Unit)], Ty::Unit))
     }
@@ -666,7 +672,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         run: Run<Self>,
         vals: Vec<ir::Value>,
         range: TextRange,
-    ) -> Result<Given<Self>, String> {
+    ) -> Result<Given<Self>, CompileError> {
         let (site, count) = self.count_call(range);
         // An exception from the call runs this point's cleanup, if it has any, or passes
         // through; the status says only whether it failed. (Nothing unwinds out of a function
@@ -705,12 +711,16 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         self.b.ins().return_(&all);
     }
 
-    fn local(&mut self, i: usize, whole: bool) -> Result<Home<Self>, String> {
+    fn local(&mut self, i: usize, whole: bool) -> Result<Home<Self>, CompileError> {
         Ok(match &self.locs[i] {
             Loc::Var(v) => Home::Kept(Kept::Var(*v)),
             Loc::Mem(a) => Home::At(*a),
             Loc::Vecs { .. } if whole => Home::Kept(Kept::Vecs(i)),
-            Loc::Vecs { .. } => return Err("a part of a `Simd` kept in registers".to_string()),
+            Loc::Vecs { .. } => {
+                return Err(CompileError::unsupported(
+                    "a part of a `Simd` kept in registers",
+                ));
+            }
             // A value of no bytes is at a dangling address, as aligned as its type: nothing
             // is ever read or written there.
             Loc::Nothing => {
@@ -720,7 +730,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         })
     }
 
-    fn read_kept(&mut self, k: Kept, ty: &Ty) -> Result<Val<Self>, String> {
+    fn read_kept(&mut self, k: Kept, ty: &Ty) -> Result<Val<Self>, CompileError> {
         match k {
             Kept::Var(v) => Ok(Val::Scalar(self.b.use_var(v))),
             // Copied to memory of its own.
@@ -733,28 +743,34 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         }
     }
 
-    fn write_kept(&mut self, k: Kept, v: Val<Self>) -> Result<(), String> {
+    fn write_kept(&mut self, k: Kept, v: Val<Self>) -> Result<(), CompileError> {
         match (k, v) {
             (Kept::Var(var), Val::Scalar(x)) => self.b.def_var(var, x),
             (Kept::Vecs(i), Val::Mem(src)) => self.vecs_from(i, src),
             // (Of a call that never returns.)
             (Kept::Var(_), Val::Unit) => {}
-            (Kept::Var(_), Val::Mem(_)) => return Err("a scalar that is in memory".to_string()),
-            (Kept::Vecs(_), _) => return Err("a `Simd` that is not in memory".to_string()),
+            (Kept::Var(_), Val::Mem(_)) => {
+                return Err(CompileError::unsupported("a scalar that is in memory"));
+            }
+            (Kept::Vecs(_), _) => {
+                return Err(CompileError::unsupported("a `Simd` that is not in memory"));
+            }
         }
         Ok(())
     }
 
     /// A `Simd` in vector variables is written through its slot, and read back from it once
     /// the write is done.
-    fn kept_addr(&mut self, k: Kept) -> Result<ir::Value, String> {
+    fn kept_addr(&mut self, k: Kept) -> Result<ir::Value, CompileError> {
         if let Kept::Vecs(i) = k
             && let Loc::Vecs { slot, .. } = &self.locs[i]
         {
             self.through_slot.insert(i);
             return Ok(*slot);
         }
-        Err("the address of a value kept in a register".to_string())
+        Err(CompileError::unsupported(
+            "the address of a value kept in a register",
+        ))
     }
 
     /// One `Simd` in vector variables copied to another of the same vectors: the variables
@@ -787,8 +803,8 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         }
     }
 
-    fn block(&self, b: BlockId) -> Result<ir::Block, String> {
-        self.blocks[b.index()].ok_or_else(|| "unwinding".to_string())
+    fn block(&self, b: BlockId) -> Result<ir::Block, CompileError> {
+        self.blocks[b.index()].ok_or_else(|| CompileError::internal("unwinding"))
     }
 
     fn error_out(&self) -> Option<ir::Value> {
@@ -845,7 +861,12 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         self.cx.safe_points.then(|| self.data_addr(word))
     }
 
-    fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef<Self>) -> Result<(), String> {
+    fn foreign(
+        &mut self,
+        f: u32,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<(), CompileError> {
         self.call_c(f, args, d)
     }
 
@@ -855,7 +876,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         ret: &Ty,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.call_c_pointer(params, ret, args, d)
     }
 
@@ -867,7 +888,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         self.with_vectors(op, t, n, args, d, range)
     }
 }

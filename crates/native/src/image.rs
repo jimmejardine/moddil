@@ -14,6 +14,7 @@
 
 #![allow(unsafe_code)]
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 
 use object::read::{File, Object, ObjectSection, ObjectSymbol, RelocationTarget};
@@ -102,7 +103,7 @@ impl Image {
     /// # Errors
     ///
     /// An object that is not read, a symbol found nowhere, or a relocation not applied.
-    pub fn load(object: &[u8]) -> Result<Image, String> {
+    pub fn load(object: &[u8]) -> Result<Image, CompileError> {
         Image::load_all(&[object], &|_, _| None)
     }
 
@@ -117,12 +118,16 @@ impl Image {
     pub fn load_all(
         objects: &[&[u8]],
         given: &dyn Fn(usize, &str) -> Option<usize>,
-    ) -> Result<Image, String> {
+    ) -> Result<Image, CompileError> {
         let mut files = Vec::with_capacity(objects.len());
         for object in objects {
-            let file = File::parse(*object).map_err(|e| format!("reading an object: {e}"))?;
+            let file = File::parse(*object)
+                .map_err(|e| CompileError::internal(format!("reading an object: {e}")))?;
             if file.architecture() != object::Architecture::X86_64 {
-                return Err(format!("loading an object for {:?}", file.architecture()));
+                return Err(CompileError::internal(format!(
+                    "loading an object for {:?}",
+                    file.architecture()
+                )));
             }
             files.push(file);
         }
@@ -179,7 +184,7 @@ impl Image {
             }
         }
         let mut memory = region::alloc(size.max(1), region::Protection::READ_WRITE_EXECUTE)
-            .map_err(|e| format!("memory for an object's code: {e}"))?;
+            .map_err(|e| CompileError::internal(format!("memory for an object's code: {e}")))?;
         let base = memory.as_mut_ptr::<u8>();
         // SAFETY: the block is `size` bytes, written here and nowhere else yet.
         let bytes = unsafe { std::slice::from_raw_parts_mut(base, size) };
@@ -190,32 +195,34 @@ impl Image {
                 }
                 let data = section
                     .uncompressed_data()
-                    .map_err(|e| format!("reading an object: {e}"))?;
+                    .map_err(|e| CompileError::internal(format!("reading an object: {e}")))?;
                 let at = offsets[&(k, section.index())];
                 bytes[at..at + data.len()].copy_from_slice(&data);
             }
         }
         // Where a symbol an object defines is.
-        let own = |k: usize, index: SymbolIndex| -> Result<usize, String> {
+        let own = |k: usize, index: SymbolIndex| -> Result<usize, CompileError> {
             let file = &files[k];
             let symbol = file
                 .symbol_by_index(index)
-                .map_err(|e| format!("reading an object: {e}"))?;
+                .map_err(|e| CompileError::internal(format!("reading an object: {e}")))?;
             let name = symbol.name().unwrap_or("");
-            let section = symbol
-                .section_index()
-                .ok_or_else(|| format!("the symbol `{name}`, in no section"))?;
-            let at = offsets
-                .get(&(k, section))
-                .ok_or_else(|| format!("the symbol `{name}`, in a section that is not loaded"))?;
+            let section = symbol.section_index().ok_or_else(|| {
+                CompileError::internal(format!("the symbol `{name}`, in no section"))
+            })?;
+            let at = offsets.get(&(k, section)).ok_or_else(|| {
+                CompileError::internal(format!(
+                    "the symbol `{name}`, in a section that is not loaded"
+                ))
+            })?;
             let start = file.section_by_index(section).map_or(0, |s| s.address());
             Ok(base as usize + at + (symbol.address() - start) as usize)
         };
         // Each symbol's address, and whether it is outside the block.
-        let address = |k: usize, index: SymbolIndex| -> Result<(usize, bool), String> {
+        let address = |k: usize, index: SymbolIndex| -> Result<(usize, bool), CompileError> {
             let symbol = files[k]
                 .symbol_by_index(index)
-                .map_err(|e| format!("reading an object: {e}"))?;
+                .map_err(|e| CompileError::internal(format!("reading an object: {e}")))?;
             if !symbol.is_undefined() {
                 return Ok((own(k, index)?, false));
             }
@@ -226,9 +233,9 @@ impl Image {
             if let Some(value) = given(k, name) {
                 return Ok((value, true));
             }
-            outside(name)
-                .map(|at| (at, true))
-                .ok_or_else(|| format!("`{name}`, which the code calls, is not found"))
+            outside(name).map(|at| (at, true)).ok_or_else(|| {
+                CompileError::internal(format!("`{name}`, which the code calls, is not found"))
+            })
         };
         for (&(k, index), &at) in &slots {
             let (to, _) = address(k, index)?;
@@ -241,15 +248,15 @@ impl Image {
                 let start = offsets[&(k, section.index())];
                 for (offset, r) in section.relocations() {
                     let RelocationTarget::Symbol(index) = r.target() else {
-                        return Err("a relocation against no symbol".to_string());
+                        return Err(CompileError::internal("a relocation against no symbol"));
                     };
                     let at = start + offset as usize;
                     let place = base as usize + at;
-                    let far = || Ok::<usize, String>(address(k, index)?.0);
+                    let far = || Ok::<usize, CompileError>(address(k, index)?.0);
                     // A symbol outside the block is reached through its slot: its jump
                     // for a call or an address near the code, its word for the address
                     // itself.
-                    let near = || -> Result<usize, String> {
+                    let near = || -> Result<usize, CompileError> {
                         let (to, outside) = address(k, index)?;
                         Ok(match slots.get(&(k, index)) {
                             Some(slot) if outside => base as usize + slot,
@@ -272,7 +279,11 @@ impl Image {
                                     false,
                                 )
                             }
-                            typ => return Err(format!("a COFF relocation of type {typ}")),
+                            typ => {
+                                return Err(CompileError::internal(format!(
+                                    "a COFF relocation of type {typ}"
+                                )));
+                            }
                         },
                         RelocationFlags::Elf { r_type } => {
                             use object::elf;
@@ -290,17 +301,24 @@ impl Image {
                                 }
                                 elf::R_X86_64_PC64 => (far()? as i64 + addend - place as i64, true),
                                 r_type => {
-                                    return Err(format!("an ELF relocation of type {r_type}"));
+                                    return Err(CompileError::internal(format!(
+                                        "an ELF relocation of type {r_type}"
+                                    )));
                                 }
                             }
                         }
-                        flags => return Err(format!("a relocation of kind {flags:?}")),
+                        flags => {
+                            return Err(CompileError::internal(format!(
+                                "a relocation of kind {flags:?}"
+                            )));
+                        }
                     };
                     if wide {
                         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
                     } else {
-                        let near = i32::try_from(value)
-                            .map_err(|_| "a symbol out of its code's reach".to_string())?;
+                        let near = i32::try_from(value).map_err(|_| {
+                            CompileError::internal("a symbol out of its code's reach")
+                        })?;
                         bytes[at..at + 4].copy_from_slice(&near.to_le_bytes());
                     }
                 }
@@ -338,10 +356,10 @@ impl Image {
     /// # Errors
     ///
     /// If the object defines no such symbol.
-    pub fn symbol(&self, name: &str) -> Result<usize, String> {
+    pub fn symbol(&self, name: &str) -> Result<usize, CompileError> {
         (self.symbols.iter())
             .find_map(|of| of.get(name).copied())
-            .ok_or_else(|| format!("the object has no symbol `{name}`"))
+            .ok_or_else(|| CompileError::internal(format!("the object has no symbol `{name}`")))
     }
 
     /// The address of global symbol `name` of the `k`th object loaded.
@@ -349,9 +367,9 @@ impl Image {
     /// # Errors
     ///
     /// If that object defines no such symbol.
-    pub fn symbol_of(&self, k: usize, name: &str) -> Result<usize, String> {
+    pub fn symbol_of(&self, k: usize, name: &str) -> Result<usize, CompileError> {
         (self.symbols.get(k))
             .and_then(|of| of.get(name).copied())
-            .ok_or_else(|| format!("the object has no symbol `{name}`"))
+            .ok_or_else(|| CompileError::internal(format!("the object has no symbol `{name}`")))
     }
 }

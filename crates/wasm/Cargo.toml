@@ -11,6 +11,7 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+moddil-env.workspace = true
 moddil-interp.workspace = true
 moddil-mir.workspace = true
 moddil-layout.workspace = true

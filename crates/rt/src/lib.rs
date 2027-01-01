@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod allocs;
+pub mod asked;
 mod baton;
 mod deferred;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +38,7 @@ mod whereabouts;
 pub use baton::task;
 pub use baton::{DropFn, TaskFn};
 pub use hash::set_hash_seed;
+pub use moddil_sched::TRAPPED;
 pub use run::{
     NO_TASK, TaskSpec, begin_run, chan_held, channel, clone_sender, detach, drop_in, drop_receiver,
     drop_sender, elapsed, end_run, host, join, join_now, keep_text, last_trapped, park, recv,

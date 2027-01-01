@@ -25,6 +25,7 @@ pub(crate) use loom_thread_local as thread_local;
 /// lock, and waits on a condition variable, which `loom` checks as it does any.
 #[cfg(moddil_loom)]
 pub(crate) mod thread {
+    use moddil_sched::Held as _;
     use std::sync::Arc;
 
     use loom::sync::{Condvar, Mutex};
@@ -56,7 +57,7 @@ pub(crate) mod thread {
         }
 
         pub(crate) fn unpark(&self) {
-            *self.parker.unparked.lock().unwrap() = true;
+            *self.parker.unparked.lock().held() = true;
             self.parker.woken.notify_one();
         }
     }
@@ -71,7 +72,7 @@ pub(crate) mod thread {
     /// Waits until the thread is unparked, unless it has been since it last parked.
     pub(crate) fn park() {
         PARKER.with(|p| {
-            let mut unparked = p.unparked.lock().unwrap();
+            let mut unparked = p.unparked.lock().held();
             while !*unparked {
                 unparked = p.woken.wait(unparked).unwrap();
             }
@@ -106,6 +107,7 @@ pub(crate) mod deque {
 
 #[cfg(any(moddil_loom, moddil_shuttle))]
 pub(crate) mod deque {
+    use moddil_sched::Held as _;
     use std::collections::VecDeque;
     use std::sync::Arc;
 
@@ -132,27 +134,27 @@ pub(crate) mod deque {
         }
 
         pub(crate) fn push(&self, t: T) {
-            self.0.lock().unwrap().push_back(t);
+            self.0.lock().held().push_back(t);
         }
 
         pub(crate) fn pop(&self) -> Option<T> {
-            self.0.lock().unwrap().pop_front()
+            self.0.lock().held().pop_front()
         }
 
         pub(crate) fn is_empty(&self) -> bool {
-            self.0.lock().unwrap().is_empty()
+            self.0.lock().held().is_empty()
         }
     }
 
     impl<T> Stealer<T> {
         pub(crate) fn is_empty(&self) -> bool {
-            self.0.lock().unwrap().is_empty()
+            self.0.lock().held().is_empty()
         }
 
         pub(crate) fn steal(&self) -> Steal<T> {
             self.0
                 .lock()
-                .unwrap()
+                .held()
                 .pop_front()
                 .map_or(Steal::Empty, Steal::Success)
         }
@@ -164,30 +166,30 @@ pub(crate) mod deque {
         }
 
         pub(crate) fn push(&self, t: T) {
-            self.0.lock().unwrap().push_back(t);
+            self.0.lock().held().push_back(t);
         }
 
         pub(crate) fn is_empty(&self) -> bool {
-            self.0.lock().unwrap().is_empty()
+            self.0.lock().held().is_empty()
         }
 
         pub(crate) fn steal(&self) -> Steal<T> {
             self.0
                 .lock()
-                .unwrap()
+                .held()
                 .pop_front()
                 .map_or(Steal::Empty, Steal::Success)
         }
 
         /// The task first in, with half the others moved to `dest`.
         pub(crate) fn steal_batch_and_pop(&self, dest: &Worker<T>) -> Steal<T> {
-            let mut tasks = self.0.lock().unwrap();
+            let mut tasks = self.0.lock().held();
             let Some(t) = tasks.pop_front() else {
                 return Steal::Empty;
             };
             let n = tasks.len().div_ceil(2);
             if n > 0 {
-                dest.0.lock().unwrap().extend(tasks.drain(..n));
+                dest.0.lock().held().extend(tasks.drain(..n));
             }
             Steal::Success(t)
         }

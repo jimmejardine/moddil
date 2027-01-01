@@ -1,6 +1,7 @@
 //! The built-in functions of `str` and `char`, and what `Display` writes.
 
 use moddil_layout::{Scalar, Shape, Tag};
+use moddil_mir::CompileError;
 use moddil_mir::{CharOp, Operand, Prim, StrOp, TextOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -39,7 +40,7 @@ pub trait Texts<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
         let (p, n) = self.text(&args[0])?;
         Ok(match op {
@@ -141,7 +142,7 @@ pub trait Texts<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// Checks that `ty` is laid out as an `Option<char>` whose `None` is [`NO_CHAR`], as the
     /// built-ins that give one write it.
-    fn char_option(&mut self, ty: &Ty, name: &str) -> Result<(), String> {
+    fn char_option(&mut self, ty: &Ty, name: &str) -> Result<(), CompileError> {
         match &self.layout(ty)?.shape {
             Shape::Enum {
                 tag: Tag::Niche { niche, .. },
@@ -157,7 +158,7 @@ pub trait Texts<'a, 'db: 'a>: Emit<'a, 'db> {
         op: CharOp,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let c = self.value(&args[0])?;
         let which = match op {
             CharOp::IsAlphabetic => 0,
@@ -201,7 +202,7 @@ pub trait Texts<'a, 'db: 'a>: Emit<'a, 'db> {
         of: Prim,
         op: TextOp,
         args: &[Operand],
-    ) -> Result<Val<Self>, String> {
+    ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
         let ty = self.operand_ty(&args[0])?;
         // The impl's own type: a refined number's is its base (`Small` is an `int`).

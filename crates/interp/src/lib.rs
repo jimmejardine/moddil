@@ -24,6 +24,8 @@ use moddil_mir::TrapClass;
 use moddil_sema::{Database, Db, Diagnostic, Item, Program};
 use moddil_syntax::TextRange;
 
+pub use moddil_sched::TRAPPED;
+
 pub use frozen::{Frozen, FrozenValue};
 pub use frozen_data::FrozenRef;
 pub use tags::TagEvaluator;

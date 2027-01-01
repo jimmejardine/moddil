@@ -14,6 +14,7 @@
 //!   program gathers the memory from them (`core::gpu::memory`); the kernel reads only the
 //!   length, and never the address.
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -76,12 +77,12 @@ pub(crate) fn find(
     t: &Ty,
     at: u64,
     found: &mut Vec<(Slot, Ty)>,
-) -> Result<(), String> {
+) -> Result<(), CompileError> {
     let t = types.plain(t);
     let layout = |offsets: Offsets<'_>, t: &Ty| {
         offsets
             .parts(t)
-            .ok_or_else(|| format!("the layout of `{t}`"))
+            .ok_or_else(|| CompileError::unsupported(format!("the layout of `{t}`")))
     };
     match &t {
         Ty::Buf(_) | Ty::Slice(_) | Ty::Str => {
@@ -91,12 +92,13 @@ pub(crate) fn find(
                 _ => &byte,
             };
             let &[address, length, stride] = &layout(offsets, &t)?[..] else {
-                return Err(format!("the layout of `{t}`"));
+                return Err(CompileError::unsupported(format!("the layout of `{t}`")));
             };
             let slot = Slot {
                 address: at + address,
                 length: at + length,
-                stride: u32::try_from(stride).map_err(|_| format!("a `Vec` of `{elem}`"))?,
+                stride: u32::try_from(stride)
+                    .map_err(|_| CompileError::unsupported(format!("a `Vec` of `{elem}`")))?,
             };
             found.push((slot, types.plain(elem)));
         }
@@ -181,7 +183,7 @@ pub(crate) fn mark_read(
 impl Lowering<'_> {
     /// Declares a buffer for each `Vec` in the kernel's parameters, of type `params`, and makes
     /// what reads their elements.
-    pub(crate) fn declare_memory(&mut self, params: &Ty) -> Result<(), String> {
+    pub(crate) fn declare_memory(&mut self, params: &Ty) -> Result<(), CompileError> {
         let mut found = Vec::new();
         find(&self.types, &mut *self.offsets, params, 0, &mut found)?;
         if found.is_empty() {
@@ -200,7 +202,7 @@ impl Lowering<'_> {
     }
 
     /// Makes the function that reads an element of type `elem`, if there is none yet.
-    fn declare_reader(&mut self, elem: &Ty) -> Result<(), String> {
+    fn declare_reader(&mut self, elem: &Ty) -> Result<(), CompileError> {
         if !self.memory.readers.contains_key(elem) {
             let name = format!("memory_{}", self.memory.readers.len());
             let reader = self.reader(elem, name, None)?;
@@ -216,7 +218,7 @@ impl Lowering<'_> {
         &mut self,
         w: &mut Writer,
         text: &str,
-    ) -> Result<Handle<Expression>, String> {
+    ) -> Result<Handle<Expression>, CompileError> {
         // What reads a byte of text reads the literals' too, once they are all known
         // ([`Self::finish_texts`]).
         self.declare_reader(&Ty::Num(Num::U8))?;
@@ -242,7 +244,7 @@ impl Lowering<'_> {
     /// Once the kernel is lowered: its literals' bytes as a constant array of the module's,
     /// words in Moddil's own layout as a buffer's are, which each thread has for itself, and
     /// the function that reads a byte made again to read them too.
-    pub(crate) fn finish_texts(&mut self) -> Result<(), String> {
+    pub(crate) fn finish_texts(&mut self) -> Result<(), CompileError> {
         if self.memory.text_at.is_empty() {
             return Ok(());
         }
@@ -288,7 +290,10 @@ impl Lowering<'_> {
     /// the kernel holds it: its buffer, all of it. Its length is the parameters', and no more
     /// elements than the buffer holds, so the kernel reads none the host did not give it. Its
     /// address in the parameters is not read: the host has none to give.
-    pub(crate) fn memory_value(&mut self, w: &mut Writer) -> Result<Handle<Expression>, String> {
+    pub(crate) fn memory_value(
+        &mut self,
+        w: &mut Writer,
+    ) -> Result<Handle<Expression>, CompileError> {
         let k = self.memory.read;
         let buffer = self.memory.buffers.get(k).ok_or("a `Vec` of no buffer")?;
         let (slot, global) = (buffer.slot, buffer.global);
@@ -327,10 +332,13 @@ impl Lowering<'_> {
 
     /// The function that reads an element of type `elem` of the CPU's memory: of the buffer
     /// its first argument numbers, at the index its second is.
-    pub(crate) fn memory_reader(&self, elem: &Ty) -> Result<Handle<Function>, String> {
+    pub(crate) fn memory_reader(&self, elem: &Ty) -> Result<Handle<Function>, CompileError> {
         let elem = self.types.plain(elem);
-        (self.memory.readers.get(&elem).copied())
-            .ok_or_else(|| format!("a slice of `{elem}` of the CPU's memory in a kernel"))
+        (self.memory.readers.get(&elem).copied()).ok_or_else(|| {
+            CompileError::unsupported(format!(
+                "a slice of `{elem}` of the CPU's memory in a kernel"
+            ))
+        })
     }
 
     /// The function, named `name`, that reads an element of type `elem`, of each buffer of
@@ -340,7 +348,7 @@ impl Lowering<'_> {
         elem: &Ty,
         name: String,
         texts: Option<Handle<GlobalVariable>>,
-    ) -> Result<Function, String> {
+    ) -> Result<Function, CompileError> {
         let no_value = || format!("a `Vec` of `{elem}` in a kernel's parameters");
         let ty = self.types.ty(elem)?.ok_or_else(no_value)?;
         let mut w = Writer::new(name);

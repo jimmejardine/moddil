@@ -1,6 +1,7 @@
 //! `Buf`'s built-in functions.
 
 use moddil_layout::{Shape, wide};
+use moddil_mir::CompileError;
 use moddil_mir::{BufOp, Operand, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -8,13 +9,15 @@ use moddil_syntax::TextRange;
 use crate::{Assigns, Cmp, Drops, Emit, Heap, Operands, PlaceRef, Places, Val};
 
 /// How many elements array type `ty` has.
-fn array_len(ty: &Ty) -> Result<i64, String> {
+fn array_len(ty: &Ty) -> Result<i64, CompileError> {
     match ty {
         Ty::Array(_, k) => match **k {
             Ty::Len(k) => Ok(k),
-            _ => Err("an array of unknown length".to_string()),
+            _ => Err(CompileError::unsupported("an array of unknown length")),
         },
-        t => Err(format!("a `{t}` that is not an array")),
+        t => Err(CompileError::unsupported(format!(
+            "a `{t}` that is not an array"
+        ))),
     }
 }
 
@@ -54,7 +57,7 @@ fn new_buf<'a, 'db: 'a, E: Emit<'a, 'db>>(
     len: E::V,
     from: Option<E::V>,
     d: &PlaceRef<E>,
-) -> Result<(), String> {
+) -> Result<(), CompileError> {
     let a = lw.addr_of(d)?;
     let w = lw.wb();
     let bytes = elem.bytes(lw, n);
@@ -82,7 +85,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let name = op.name();
         let ty = targs.first().cloned().ok_or("a `Buf` without its type")?;
         let dynamic = matches!(ty, Ty::Dyn(..));
@@ -92,7 +95,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
                 BufOp::Len | BufOp::AsSlice | BufOp::AsMutSlice | BufOp::Free
             )
         {
-            return Err(format!("`Buf<{ty}>::{name}`"));
+            return Err(CompileError::unsupported(format!("`Buf<{ty}>::{name}`")));
         }
         let elem = if dynamic {
             Elem {
@@ -138,7 +141,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
             BufOp::IntoArray => {
                 let k = array_len(&d.ty)?;
                 let Val::Mem(src) = self.operand(&args[0])? else {
-                    return Err("a `Buf` not in memory".to_string());
+                    return Err(CompileError::unsupported("a `Buf` not in memory"));
                 };
                 let p = self.load_word(src, 0);
                 let cap = self.load_len(src, 2 * w);
@@ -154,7 +157,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
         }
         // The others take the `Buf` by borrow.
         let Val::Scalar(b) = self.operand(&args[0])? else {
-            return Err("a `Buf` not by borrow".to_string());
+            return Err(CompileError::unsupported("a `Buf` not by borrow"));
         };
         let b = self.as_ptr(b);
         let p = self.load_word(b, 0);
@@ -245,7 +248,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
             // The slice's elements' bytes, after the buffer's: one copy.
             BufOp::ExtendFromSlice => {
                 let Val::Mem(items) = self.operand(&args[1])? else {
-                    return Err("a slice without its length".to_string());
+                    return Err(CompileError::internal("a slice without its length"));
                 };
                 let from = self.load_word(items, self.wide_at(wide::DATA));
                 let k = self.load_len(items, self.wide_at(wide::META));
@@ -282,7 +285,10 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
             BufOp::Pop => {
                 let l = self.layout(&d.ty)?;
                 let Shape::Enum { tag, variants } = &l.shape else {
-                    return Err(format!("`pop` into a `{}`", d.ty));
+                    return Err(CompileError::unsupported(format!(
+                        "`pop` into a `{}`",
+                        d.ty
+                    )));
                 };
                 let a = self.addr_of(d)?;
                 let (none, some, join) = (self.new_block(), self.new_block(), self.new_block());
@@ -336,7 +342,7 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             // Made or given up above.
             BufOp::WithCapacity | BufOp::FromArray | BufOp::IntoArray | BufOp::Unmade => {
-                return Err(format!("`Buf::{name}`"));
+                return Err(CompileError::unsupported(format!("`Buf::{name}`")));
             }
         };
         self.write(d, out)

@@ -2,6 +2,7 @@
 //! variables, and the operations done with vector instructions. The rest are lowered lane by
 //! lane ([`moddil_lower::Lanes`]).
 
+use moddil_mir::CompileError;
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -106,7 +107,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         n: usize,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let mut words = Vec::new();
         let mut at = 0;
         while n - at >= 8 {
@@ -203,7 +204,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CompileError> {
         if matches!(
             op,
             SimdOp::MaskNot

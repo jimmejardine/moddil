@@ -3,6 +3,7 @@
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstructionData, Opcode, Type, Value, types};
+use moddil_mir::CompileError;
 use wasm_encoder::{Instruction as I, MemArg};
 
 use super::Translator;
@@ -24,7 +25,7 @@ impl Translator<'_> {
         data: InstructionData,
         args: &[Value],
         results: &[Value],
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let ty = |t: Type| t;
         let vt = match results.first() {
             Some(r) if self.ty(*r).is_vector() => self.ty(*r),
@@ -51,7 +52,7 @@ impl Translator<'_> {
                     types::I64 => I::I64x2Splat,
                     types::F32 => I::F32x4Splat,
                     types::F64 => I::F64x2Splat,
-                    t => return Err(format!("a splat of `{t}`")),
+                    t => return Err(CompileError::unsupported(format!("a splat of `{t}`"))),
                 });
             }
             (Opcode::Extractlane, InstructionData::BinaryImm8 { imm, .. }) => {
@@ -64,7 +65,7 @@ impl Translator<'_> {
                     types::I64 => I::I64x2ExtractLane(l),
                     types::F32 => I::F32x4ExtractLane(l),
                     types::F64 => I::F64x2ExtractLane(l),
-                    t => return Err(format!("a lane of `{t}`")),
+                    t => return Err(CompileError::unsupported(format!("a lane of `{t}`"))),
                 });
             }
             (Opcode::Shuffle, InstructionData::Shuffle { imm, .. }) => {
@@ -87,7 +88,11 @@ impl Translator<'_> {
                     types::I16 => I::I16x8Bitmask,
                     types::I32 => I::I32x4Bitmask,
                     types::I64 => I::I64x2Bitmask,
-                    t => return Err(format!("the sign bits of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "the sign bits of `{t}` lanes"
+                        )));
+                    }
                 });
                 if self.ty(results[0]) == types::I64 {
                     self.e(I::I64ExtendI32U);
@@ -104,7 +109,11 @@ impl Translator<'_> {
                     types::I16 => I::I16x8AllTrue,
                     types::I32 => I::I32x4AllTrue,
                     types::I64 => I::I64x2AllTrue,
-                    t => return Err(format!("whether all `{t}` lanes are set")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "whether all `{t}` lanes are set"
+                        )));
+                    }
                 });
             }
             (Opcode::Bnot, _) => {
@@ -153,7 +162,11 @@ impl Translator<'_> {
                     (types::I64, C::SignedLessThanOrEqual) => I::I64x2LeS,
                     (types::I64, C::SignedGreaterThan) => I::I64x2GtS,
                     (types::I64, C::SignedGreaterThanOrEqual) => I::I64x2GeS,
-                    (t, c) => return Err(format!("a vector `icmp {c}` of `{t}` lanes")),
+                    (t, c) => {
+                        return Err(CompileError::unsupported(format!(
+                            "a vector `icmp {c}` of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::Fcmp, InstructionData::FloatCompare { cond, .. }) => {
@@ -174,7 +187,9 @@ impl Translator<'_> {
                     (true, C::LessThanOrEqual) => I::F64x2Le,
                     (true, C::GreaterThan) => I::F64x2Gt,
                     (true, C::GreaterThanOrEqual) => I::F64x2Ge,
-                    (_, c) => return Err(format!("a vector `fcmp {c}`")),
+                    (_, c) => {
+                        return Err(CompileError::unsupported(format!("a vector `fcmp {c}`")));
+                    }
                 });
             }
             // A vector's bits as another's: `v128` either way.
@@ -186,7 +201,11 @@ impl Translator<'_> {
                     types::I16 => I::I16x8Neg,
                     types::I32 => I::I32x4Neg,
                     types::I64 => I::I64x2Neg,
-                    t => return Err(format!("a negation of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a negation of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::Snarrow, _) => {
@@ -195,7 +214,11 @@ impl Translator<'_> {
                 self.e(match self.ty(args[0]).lane_type() {
                     types::I16 => I::I8x16NarrowI16x8S,
                     types::I32 => I::I16x8NarrowI32x4S,
-                    t => return Err(format!("a narrowing of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a narrowing of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::Unarrow, _) => {
@@ -204,7 +227,11 @@ impl Translator<'_> {
                 self.e(match self.ty(args[0]).lane_type() {
                     types::I16 => I::I8x16NarrowI16x8U,
                     types::I32 => I::I16x8NarrowI32x4U,
-                    t => return Err(format!("a narrowing of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a narrowing of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::SwidenHigh | Opcode::UwidenLow | Opcode::UwidenHigh, _) => {
@@ -220,7 +247,11 @@ impl Translator<'_> {
                     (Opcode::UwidenHigh, types::I8) => I::I16x8ExtendHighI8x16U,
                     (Opcode::UwidenHigh, types::I16) => I::I32x4ExtendHighI16x8U,
                     (Opcode::UwidenHigh, types::I32) => I::I64x2ExtendHighI32x4U,
-                    (_, t) => return Err(format!("a widening of `{t}` lanes")),
+                    (_, t) => {
+                        return Err(CompileError::unsupported(format!(
+                            "a widening of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::Imul, _) => {
@@ -230,7 +261,11 @@ impl Translator<'_> {
                     types::I16 => I::I16x8Mul,
                     types::I32 => I::I32x4Mul,
                     types::I64 => I::I64x2Mul,
-                    t => return Err(format!("a product of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a product of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::SwidenLow, _) => {
@@ -239,7 +274,11 @@ impl Translator<'_> {
                     types::I8 => I::I16x8ExtendLowI8x16S,
                     types::I16 => I::I32x4ExtendLowI16x8S,
                     types::I32 => I::I64x2ExtendLowI32x4S,
-                    t => return Err(format!("a widening of `{t}` lanes")),
+                    t => {
+                        return Err(CompileError::unsupported(format!(
+                            "a widening of `{t}` lanes"
+                        )));
+                    }
                 });
             }
             (Opcode::Bitselect, _) => {
@@ -261,7 +300,7 @@ impl Translator<'_> {
                     types::I64 => I::I64x2ReplaceLane(l),
                     types::F32 => I::F32x4ReplaceLane(l),
                     types::F64 => I::F64x2ReplaceLane(l),
-                    t => return Err(format!("a lane of `{t}`")),
+                    t => return Err(CompileError::unsupported(format!("a lane of `{t}`"))),
                 });
             }
             (Opcode::Band | Opcode::Bor | Opcode::Bxor, _) => {
@@ -286,7 +325,9 @@ impl Translator<'_> {
                     (types::I32, false) => I::I32x4Sub,
                     (types::I64, true) => I::I64x2Add,
                     (types::I64, false) => I::I64x2Sub,
-                    (t, _) => return Err(format!("`{op}` of `{t}` lanes")),
+                    (t, _) => {
+                        return Err(CompileError::unsupported(format!("`{op}` of `{t}` lanes")));
+                    }
                 });
             }
             (Opcode::Fadd | Opcode::Fsub | Opcode::Fmul | Opcode::Fdiv, _) => {
@@ -330,7 +371,11 @@ impl Translator<'_> {
                     _ => I::F64x2Sqrt,
                 });
             }
-            (op, _) => return Err(format!("the Cranelift instruction `{op}` on vectors")),
+            (op, _) => {
+                return Err(CompileError::unsupported(format!(
+                    "the Cranelift instruction `{op}` on vectors"
+                )));
+            }
         }
         self.set(results[0])
     }

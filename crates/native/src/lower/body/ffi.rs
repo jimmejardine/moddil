@@ -2,6 +2,7 @@
 
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_ffi::CType;
+use moddil_mir::CompileError;
 use moddil_mir::Operand;
 use moddil_sema::Ty;
 
@@ -23,7 +24,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         f: u32,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let id = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
         let blocking = sig.blocking && self.c.rt.preempt().is_some();
@@ -45,7 +46,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         for (a, ty) in args.iter().zip(&tys) {
             if let CType::Struct(l) = self.c.c_type(ty)? {
                 let Val::Mem(at) = self.operand(a)? else {
-                    return Err("a struct not in memory".to_string());
+                    return Err(CompileError::unsupported("a struct not in memory"));
                 };
                 self.c_struct_arg(at, &l, on, &mut vals);
                 continue;
@@ -130,7 +131,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         cret: &CType,
         rslot: Option<ir::Value>,
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let flags = ir::MemFlagsData::trusted();
         if let (CType::Struct(l), Some(r)) = (cret, rslot) {
             let on = self.c.c_target()?;
@@ -166,7 +167,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         fixed: usize,
         cret: &CType,
         mut vals: Vec<ir::Value>,
-    ) -> Result<ir::Inst, String> {
+    ) -> Result<ir::Inst, CompileError> {
         let ctys = tys
             .iter()
             .map(|t| self.c.c_type(t))
@@ -203,7 +204,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         ret: &Ty,
         args: &[Operand],
         d: &PlaceRef<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let flags = ir::MemFlagsData::trusted();
         let f = self.value(&args[0])?;
         let on = self.c.c_target()?;
@@ -218,7 +219,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let tuple = Ty::tuple(params.to_vec());
             let l = self.layout(&tuple)?;
             let (Val::Mem(at), Shape::Fields(fs)) = (self.operand(&args[1])?, &l.shape) else {
-                return Err("the arguments of a `fn` value".to_string());
+                return Err(CompileError::unsupported("the arguments of a `fn` value"));
             };
             for (off, t) in fs.clone() {
                 let v = match clif_type(&t, self.ptr()) {
@@ -241,7 +242,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             match (self.c.c_type(&ty)?, v) {
                 (CType::Struct(l), Val::Mem(at)) => self.c_struct_arg(at, &l, on, &mut vals),
                 (CType::Struct(_) | CType::Void, _) => {
-                    return Err("an argument of a `fn` value".to_string());
+                    return Err(CompileError::unsupported("an argument of a `fn` value"));
                 }
                 (_, Val::Scalar(v)) => {
                     let small = matches!(clif_type(&ty, self.ptr())?,
@@ -252,7 +253,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         (false, _) => v,
                     });
                 }
-                _ => return Err("a scalar argument of a `fn` value".to_string()),
+                _ => {
+                    return Err(CompileError::unsupported(
+                        "a scalar argument of a `fn` value",
+                    ));
+                }
             }
         }
         let sig = self.c.c_sig(params, ret)?;

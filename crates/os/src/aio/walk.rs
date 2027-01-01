@@ -4,11 +4,12 @@
 //! there (`RESOLVE_BENEATH`): a symbolic link that leads out, or to an absolute path, fails the
 //! step (`EXDEV`, [`OUTSIDE`]).
 
+use moddil_sched::Held as _;
 use std::ffi::CString;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use io_uring::{opcode, squeue, types};
 
@@ -79,7 +80,7 @@ impl WalkShared {
 
     /// What is called once the walk has ended.
     pub(crate) fn on_end(&self, wake: Box<dyn FnOnce() + Send>) {
-        *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+        *self.wake.lock().held() = Some(wake);
     }
 
     /// Marks it as asked to end: whether it has not ended yet, and the kernel is to be asked.
@@ -98,7 +99,7 @@ impl WalkShared {
 
     /// The entry of the step under way.
     pub(super) fn entry(&self, id: u64) -> squeue::Entry {
-        let at = self.at.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = self.at.lock().held();
         let step = &self.steps[at.0];
         let dir = at.1.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
         opcode::OpenAt2::new(types::Fd(dir), step.path.as_ptr(), &raw const step.how)
@@ -123,7 +124,7 @@ impl WalkShared {
         } else {
             // SAFETY: the kernel opened it for this walk, which owns it from here.
             let fd = unsafe { OwnedFd::from_raw_fd(r) };
-            let mut at = self.at.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut at = self.at.lock().held();
             let last = at.0 + 1 == self.steps.len();
             if !last && !cancelling {
                 // The directory before is closed as this one takes its place.
@@ -143,14 +144,10 @@ impl WalkShared {
 
     /// The walk has ended with `r`: its caller is woken.
     fn finish(&self, r: Result<File, i64>) {
-        self.at.lock().unwrap_or_else(PoisonError::into_inner).1 = None;
-        *self.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
+        self.at.lock().held().1 = None;
+        *self.result.lock().held() = Some(r);
         self.ended.store(true, Ordering::Release);
-        let wake = self
-            .wake
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let wake = self.wake.lock().held().take();
         if let Some(w) = wake {
             w();
         }
@@ -158,9 +155,6 @@ impl WalkShared {
 
     /// What the walk ended with, once: none before it has.
     pub(crate) fn take(&self) -> Option<Result<File, i64>> {
-        self.result
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        self.result.lock().held().take()
     }
 }

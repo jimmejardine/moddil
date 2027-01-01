@@ -221,6 +221,7 @@ impl Reactor {
 /// return, whenever the stop comes.
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
 mod model {
+    use moddil_sched::Held as _;
     use std::sync::atomic::Ordering;
 
     use super::serve;
@@ -235,15 +236,15 @@ mod model {
 
     impl Waker {
         fn wait(&self) {
-            *self.waiter.lock().unwrap() = Some(thread::current());
-            while !std::mem::take(&mut *self.woken.lock().unwrap()) {
+            *self.waiter.lock().held() = Some(thread::current());
+            while !std::mem::take(&mut *self.woken.lock().held()) {
                 thread::park();
             }
         }
 
         fn wake(&self) {
-            *self.woken.lock().unwrap() = true;
-            if let Some(t) = self.waiter.lock().unwrap().as_ref() {
+            *self.woken.lock().held() = true;
+            if let Some(t) = self.waiter.lock().held().as_ref() {
                 t.unpark();
             }
         }

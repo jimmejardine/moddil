@@ -12,6 +12,7 @@
 //! ([`shim`]) can call the functions the runtime is given the addresses of: a task's code and a
 //! value's drop glue.
 
+use moddil_mir::CompileError;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -111,7 +112,7 @@ pub struct WasmModule {
     data: HashMap<DataId, DataDescription>,
     types: Vec<(Vec<ValType>, Vec<ValType>)>,
     /// The first thing that could not be translated.
-    problem: Option<String>,
+    problem: Option<CompileError>,
 }
 
 /// What a translation asks of the module, answered from its declarations.
@@ -134,7 +135,7 @@ fn type_index(
 }
 
 impl Env for Answers<'_> {
-    fn callee(&mut self, f: FuncId) -> Result<Callee, String> {
+    fn callee(&mut self, f: FuncId) -> Result<Callee, CompileError> {
         let d = self.decls.get_function_decl(f);
         if d.linkage != Linkage::Import {
             return Ok(Callee::AsDeclared);
@@ -150,7 +151,7 @@ impl Env for Answers<'_> {
             .runtime
             .funcs
             .get(&*name)
-            .ok_or_else(|| format!("the runtime's `{name}`"))?;
+            .ok_or_else(|| CompileError::internal(format!("the runtime's `{name}`")))?;
         Ok(Callee::Adapted(ps, rs))
     }
 
@@ -166,7 +167,7 @@ impl WasmModule {
     ///
     /// If Cranelift does not support the host (whose 64-bit target the lowering's IR is made
     /// for).
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, CompileError> {
         Ok(WasmModule {
             isa: moddil_native::backend::isa()?,
             decls: ModuleDeclarations::default(),
@@ -183,7 +184,7 @@ impl WasmModule {
     /// # Errors
     ///
     /// The first thing in it that could not be translated.
-    pub fn finish(mut self, out: u32, err: u32) -> Result<(Vec<u8>, Layout), String> {
+    pub fn finish(mut self, out: u32, err: u32) -> Result<(Vec<u8>, Layout), CompileError> {
         if let Some(p) = self.problem.take() {
             return Err(p);
         }
@@ -255,7 +256,7 @@ impl WasmModule {
                     rt.funcs
                         .get(name)
                         .cloned()
-                        .ok_or_else(|| format!("the runtime's `{name}`"))?
+                        .ok_or_else(|| CompileError::internal(format!("the runtime's `{name}`")))?
                 };
                 let ty = type_index(&mut self.types, &ps, &rs);
                 let module = if host { "host" } else { "rt" };
@@ -275,7 +276,7 @@ impl WasmModule {
                 .funcs
                 .get(name)
                 .cloned()
-                .ok_or_else(|| format!("the runtime's `{name}`"))?;
+                .ok_or_else(|| CompileError::internal(format!("the runtime's `{name}`")))?;
             let ty = type_index(&mut self.types, &ps, &rs);
             import_list.push(("rt", name.to_string(), ty));
             rt_index.insert(name.to_string(), n);
@@ -286,10 +287,9 @@ impl WasmModule {
             if *linkage == Linkage::Import {
                 continue;
             }
-            let body = self
-                .bodies
-                .remove(id)
-                .ok_or_else(|| format!("`{name}`, declared but not defined"))?;
+            let body = self.bodies.remove(id).ok_or_else(|| {
+                CompileError::internal(format!("`{name}`, declared but not defined"))
+            })?;
             index.insert(*id, n);
             n += 1;
             defined.push((*id, *linkage, name.clone(), body));
@@ -300,7 +300,9 @@ impl WasmModule {
         // Imports the code names but does not call (their addresses) are not imported.
         for f in &used {
             if !index.contains_key(f) {
-                return Err("the address of a runtime function".to_string());
+                return Err(CompileError::unsupported(
+                    "the address of a runtime function",
+                ));
             }
         }
         let mut fs = FunctionSection::new();
@@ -342,7 +344,9 @@ impl WasmModule {
             let mut bytes = match &d.init {
                 Init::Bytes { contents } => contents.to_vec(),
                 Init::Zeros { size } => vec![0; *size],
-                Init::Uninitialized => return Err("a data object without contents".to_string()),
+                Init::Uninitialized => {
+                    return Err(CompileError::unsupported("a data object without contents"));
+                }
             };
             // An address is a 32-bit word (`num.types.2`).
             let mut write = |off: u32, v: u64| {
@@ -353,7 +357,9 @@ impl WasmModule {
             };
             for (off, fr) in &d.function_relocs {
                 let ModuleRelocTarget::User { index: f, .. } = d.function_decls[*fr] else {
-                    return Err("a data object naming a library function".to_string());
+                    return Err(CompileError::unsupported(
+                        "a data object naming a library function",
+                    ));
                 };
                 let f = FuncId::from_u32(f);
                 let slot = index
@@ -363,7 +369,9 @@ impl WasmModule {
             }
             for (off, gv, addend) in &d.data_relocs {
                 let ModuleRelocTarget::User { index: t, .. } = d.data_decls[*gv] else {
-                    return Err("a data object naming a library symbol".to_string());
+                    return Err(CompileError::unsupported(
+                        "a data object naming a library symbol",
+                    ));
                 };
                 let a = data_at[&DataId::from_u32(t)];
                 write(*off, (i64::from(a) + addend) as u64);
@@ -605,7 +613,7 @@ impl cranelift_module::Module for WasmModule {
         _: &[ModuleReloc],
     ) -> ModuleResult<()> {
         self.problem
-            .get_or_insert_with(|| "a function as machine code".to_string());
+            .get_or_insert_with(|| CompileError::internal("a function as machine code"));
         Ok(())
     }
 
@@ -642,7 +650,9 @@ impl Target for WasmModule {
         // word where an `int` is wanted would otherwise be translated as it is.
         #[cfg(debug_assertions)]
         if let Err(e) = cranelift_codegen::verify_function(&ctx.func, self.isa.flags()) {
-            self.problem = Some(format!("the lowering's IR does not verify: {e}"));
+            self.problem = Some(CompileError::internal(format!(
+                "the lowering's IR does not verify: {e}"
+            )));
             return Ok(());
         }
         match clif::translate(&ctx.func, returns, &mut answers) {

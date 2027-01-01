@@ -33,8 +33,8 @@ fn library_name(t: &TargetSpec) -> String {
 /// machine this runs on, so another target is refused.
 fn library(t: &TargetSpec) -> Result<PathBuf, String> {
     t.host_only("the runtime library")?;
-    if let Some(p) = std::env::var_os("MODDIL_RT_LIB") {
-        return Ok(PathBuf::from(p));
+    if let Some(p) = moddil_env::RT_LIB.path() {
+        return Ok(p);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("the moddil executable's directory")?;
