@@ -38,10 +38,13 @@ use std::time::Duration;
 
 pub mod aio;
 pub mod files;
+pub mod interrupt;
 pub mod net;
 mod out;
 mod stdin;
 pub mod term;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod win;
 

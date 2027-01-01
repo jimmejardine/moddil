@@ -20,7 +20,9 @@
 //! the run's lock, so a cancellation and a wait beginning cannot miss each other), and the task
 //! is woken by the operation's own completion, as ever, with what the OS says became of it: its
 //! result, if the OS had done it, or `CANCELLED`. One on a thread of the blocking executor, or
-//! where it is, cannot be interrupted: the call ends first. Either way the task then unwinds at
+//! where it is, has its thread's call ended, where the OS ends one (`moddil_os::interrupt`: a
+//! signal that interrupts it, `CancelSynchronousIo`): a read of a pipe, the opening of a FIFO;
+//! seldom anything of a file on a disk, which ends first. Either way the task then unwinds at
 //! its next suspension point, the next file function being one.
 //!
 //! In a run a trap ends, a task waiting on the OS's side is woken to end, and the operation is
@@ -79,6 +81,11 @@ mod native {
     /// Does `io` where the task gives way meanwhile: under the parallel runtime, as a blocking
     /// call, on a thread of the run's blocking executor and with no turn; under the
     /// deterministic runtime, at once.
+    ///
+    /// The call is one the OS can be asked to end (`moddil_os::interrupt`), by its thread:
+    /// the scheduler is left what asks, to call if the task is cancelled meanwhile
+    /// (`os.file.cancel.2`), and so is the run, for a trap that ends it. `io` then gives what
+    /// the OS says: its result if the OS had done it, `CANCELLED` if it ended it.
     fn given_way(io: impl FnOnce() -> i64) -> i64 {
         if parallel() == 0 {
             return io();
@@ -86,8 +93,41 @@ mod native {
         if call_begin() != 0 {
             return OTHER;
         }
+        // On the thread the call is made on, which `call_begin` may have moved the task to.
+        let call = moddil_os::interrupt::begin();
+        let c = ctx();
+        let me = me();
+        {
+            let mut s = c.lock();
+            if s.aborted {
+                call.interrupter().interrupt();
+            }
+            s.calls.insert(me, call.interrupter());
+            let at_cancel = call.interrupter();
+            s.sched
+                .on_cancel(me, Box::new(move || at_cancel.interrupt()));
+        }
         let r = io();
+        {
+            let mut s = c.lock();
+            s.sched.forget_cancel(me);
+            s.calls.remove(&me);
+        }
+        drop(call);
         // An aborted run: the task stops at its next safe point.
+        let _ = call_end();
+        r
+    }
+
+    /// As [`given_way`], for a call nothing ends before it is done: closing a file.
+    fn given_way_whole(io: impl FnOnce() -> i64) -> i64 {
+        if parallel() == 0 {
+            return io();
+        }
+        if call_begin() != 0 {
+            return OTHER;
+        }
+        let r = io();
         let _ = call_end();
         r
     }
@@ -261,7 +301,7 @@ mod native {
             None => Err(NO_FS),
         });
         match taken {
-            Ok(h) => given_way(move || {
+            Ok(h) => given_way_whole(move || {
                 drop(h);
                 0
             }),
@@ -714,16 +754,40 @@ mod tests {
         2
     }
 
-    /// A task that waits for the OS's side to read a pipe nothing writes to has its read ended
-    /// when its scope is cancelled (`os.file.cancel.2`): the read gives `CANCELLED`, and so
-    /// does the next, which asks nothing of the OS (`os.file.cancel.1`), while the closing is
-    /// done. Without it the task would wait for ever, and the run with it.
+    /// A task that waits for a read of a pipe nothing writes to has its read ended when its
+    /// scope is cancelled (`os.file.cancel.2`): the read gives `CANCELLED`, and so does the
+    /// next, which asks nothing of the OS (`os.file.cancel.1`), while the closing is done.
+    /// Without it the task would wait for ever, and the run with it. With the OS's side
+    /// (`io_uring`, a completion port) where there is one, and in a process of its own, on a
+    /// thread of the blocking executor (`MODDIL_FILE_IO=threads`), whose call is interrupted.
     #[test]
     fn a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled() {
-        if moddil_os::aio::backend() == "threads" {
-            eprintln!("skipped: this OS does file I/O on threads");
+        if std::env::var_os("MODDIL_RT_FILES_CHILD").is_some() {
+            assert_eq!(moddil_os::aio::backend(), "threads");
+            cancelled_reader_is_woken();
             return;
         }
+        eprintln!("file I/O: {}", moddil_os::aio::backend());
+        cancelled_reader_is_woken();
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "files::tests::a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled",
+                "--nocapture",
+            ])
+            .env("MODDIL_RT_FILES_CHILD", "1")
+            .env("MODDIL_FILE_IO", "threads")
+            .output()
+            .expect("the test runs again");
+        assert!(
+            out.status.success(),
+            "with threads: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The waiter and the failer, under the parallel runtime with two turns.
+    fn cancelled_reader_is_woken() {
         let dir = std::env::temp_dir().join(format!("moddil-rt-cancel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a directory");

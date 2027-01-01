@@ -3,6 +3,10 @@
 //! writes. A file opened so has no position of the OS's, and `std`'s reads and writes refuse to
 //! wait for it, so a read or write done here, where the caller waits, says where, and waits on
 //! an event of its thread's: one whose low bit is set, so that no completion goes to the port.
+//!
+//! A read or write the thread's call is asked to end meanwhile ([`crate::interrupt`]) is
+//! cancelled (`CancelIoEx`), and still waited for: its completion says whether the OS had done
+//! it, or ended it (`ERROR_OPERATION_ABORTED`).
 
 #![allow(unsafe_code)]
 
@@ -11,11 +15,17 @@ use std::io::{Error, ErrorKind, Result};
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_HANDLE_EOF, ERROR_IO_PENDING, GetLastError, HANDLE, WAIT_OBJECT_0,
+    ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, GetLastError, HANDLE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
-use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, INFINITE, WaitForMultipleObjects, WaitForSingleObject,
+};
+
+/// The error of an operation the OS ended because it was asked to.
+pub(crate) const ABORTED: i32 = ERROR_OPERATION_ABORTED as i32;
 
 /// `FILE_FLAG_OVERLAPPED`, for `OpenOptionsExt::custom_flags`.
 pub(crate) const OVERLAPPED: u32 = 0x4000_0000;
@@ -55,6 +65,10 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
     if event.is_null() {
         return Err(Error::last_os_error());
     }
+    // Asked to end before it began: the OS is not asked.
+    if crate::interrupt::asked() {
+        return Err(Error::from_raw_os_error(ABORTED));
+    }
     let h = f.as_raw_handle();
     // The low bit set: no completion is queued to a port the file is tied to.
     let mut ov = overlapped(offset, (event as usize | 1) as HANDLE);
@@ -79,7 +93,22 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
             if e != ERROR_IO_PENDING {
                 return Err(Error::from_raw_os_error(e as i32));
             }
-            if WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 {
+            // Until it completes, or the thread's call is asked to end: it is then
+            // cancelled, and its completion, which says what became of it, waited for.
+            let stop = crate::interrupt::event();
+            let first = match stop {
+                Some(stop) => WaitForMultipleObjects(2, [event, stop].as_ptr(), 0, INFINITE),
+                None => WaitForSingleObject(event, INFINITE),
+            };
+            let completed = match first {
+                WAIT_OBJECT_0 => true,
+                r if r == WAIT_OBJECT_0 + 1 => {
+                    CancelIoEx(h, &raw const ov);
+                    WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0
+                }
+                _ => false,
+            };
+            if !completed {
                 return Err(Error::last_os_error());
             }
         }
@@ -100,20 +129,21 @@ pub(crate) fn read_at(f: &File, offset: u64, out: &mut [u8]) -> Result<usize> {
     transfer(f, false, offset, out.as_mut_ptr(), out.len())
 }
 
-/// Writes all of `bytes` at `offset` of `f` ([`END`]: at its end).
-pub(crate) fn write_all_at(f: &File, offset: u64, bytes: &[u8]) -> Result<()> {
-    let mut done = 0;
-    while done < bytes.len() {
+/// Writes all of `bytes` at `offset` of `f` ([`END`]: at its end). `done` is how many of them
+/// are written, whether or not all are.
+pub(crate) fn write_all_at(f: &File, offset: u64, bytes: &[u8], done: &mut usize) -> Result<()> {
+    *done = 0;
+    while *done < bytes.len() {
         let at = if offset == END {
             END
         } else {
-            offset + done as u64
+            offset + *done as u64
         };
-        let rest = &bytes[done..];
+        let rest = &bytes[*done..];
         // The OS only reads the bytes.
         match transfer(f, true, at, rest.as_ptr().cast_mut(), rest.len())? {
             0 => return Err(ErrorKind::WriteZero.into()),
-            n => done += n,
+            n => *done += n,
         }
     }
     Ok(())

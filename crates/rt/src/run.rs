@@ -45,6 +45,10 @@ pub(crate) struct State {
     /// The parallel runtime's reactor, for a run of `main`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reactor: Option<crate::reactor::Reactor>,
+    /// What ends the file function each task is in on its own thread, by its number
+    /// (`crate::files`): asked of the OS when a trap ends the run.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) calls: std::collections::HashMap<usize, moddil_os::interrupt::Interrupter>,
 }
 
 // SAFETY: what the baton keeps of a task is used only by the thread running that task.
@@ -378,6 +382,8 @@ fn new_ctx() -> Arc<Ctx> {
             baton: Baton::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reactor: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            calls: std::collections::HashMap::new(),
         }),
         report: Mutex::new(Report {
             failed: None,
@@ -645,6 +651,11 @@ fn abort(c: &Ctx, s: &mut State) {
         ask(true);
     }
     s.aborted = true;
+    // A task in a file function on its own thread is not woken: the OS is asked to end it.
+    #[cfg(not(target_arch = "wasm32"))]
+    for call in s.calls.values() {
+        call.interrupt();
+    }
     baton::pass_on(c, s);
 }
 

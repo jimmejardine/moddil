@@ -82,6 +82,8 @@ const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
 #[must_use]
 pub fn code(e: &std::io::Error) -> i64 {
     match e.kind() {
+        // The OS ended it because this thread's call was asked to end.
+        _ if interrupted(e) && crate::interrupt::asked() => CANCELLED,
         ErrorKind::NotFound => NOT_FOUND,
         // `cap-std`'s for a path that would lead out, where the OS's own has a number.
         ErrorKind::PermissionDenied
@@ -97,6 +99,47 @@ pub fn code(e: &std::io::Error) -> i64 {
         _ if cfg!(windows) && e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => DENIED,
         _ => OTHER,
     }
+}
+
+/// Whether the OS says it ended the call undone: interrupted by a signal, or, on Windows,
+/// cancelled.
+fn interrupted(e: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    if e.raw_os_error() == Some(crate::win::ABORTED) {
+        return true;
+    }
+    e.kind() == ErrorKind::Interrupted
+}
+
+/// Whether a call the OS ended undone is asked of it again: unless this thread's call is
+/// asked to end (`os.file.cancel.2`).
+#[cfg(not(windows))]
+fn again(e: &std::io::Error) -> bool {
+    e.kind() == ErrorKind::Interrupted && !crate::interrupt::asked()
+}
+
+/// `step` (which writes the first of the bytes it is given, at the place of the byte whose
+/// number it is given: how many) until all of `bytes` are written. One the OS interrupts is
+/// asked again, unless this thread's call is asked to end: the bytes written by then are
+/// written.
+#[cfg(not(windows))]
+fn write_all(
+    bytes: &[u8],
+    mut step: impl FnMut(usize, &[u8]) -> std::io::Result<usize>,
+) -> std::io::Result<()> {
+    let mut done = 0;
+    while done < bytes.len() {
+        if crate::interrupt::asked() {
+            return Err(ErrorKind::Interrupted.into());
+        }
+        match step(done, &bytes[done..]) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => done += n,
+            Err(e) if again(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn status(r: std::io::Result<()>) -> i64 {
@@ -226,6 +269,7 @@ impl Handle {
         }))
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn open(&self) -> &Open {
         &self.0
     }
@@ -294,8 +338,11 @@ impl Handle {
         }
         #[cfg(not(windows))]
         loop {
+            if crate::interrupt::asked() {
+                break CANCELLED;
+            }
             match (&self.0.file).read(out) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if again(&e) => {}
                 r => break count(r),
             }
         }
@@ -313,16 +360,18 @@ impl Handle {
             } else {
                 *pos
             };
-            let r = crate::win::write_all_at(&self.0.file, at, bytes);
+            let mut done = 0;
+            let r = crate::win::write_all_at(&self.0.file, at, bytes, &mut done);
+            // Past what is written, of a write that failed part of the way too.
             if self.0.appends {
                 *pos = self.0.file.metadata().map_or(*pos, |m| m.len());
-            } else if r.is_ok() {
-                *pos += bytes.len() as u64;
+            } else {
+                *pos += done as u64;
             }
             status(r)
         }
         #[cfg(not(windows))]
-        status((&self.0.file).write_all(bytes))
+        status(write_all(bytes, |_, rest| (&self.0.file).write(rest)))
     }
 
     /// Moves the position to `offset` from `from` ([`START`], [`CURRENT`] or [`END`]): the new
@@ -386,9 +435,17 @@ impl Handle {
         let Ok(offset) = u64::try_from(offset) else {
             return OTHER;
         };
+        #[cfg(windows)]
+        {
+            count(read_at(&self.0.file, offset, out))
+        }
+        #[cfg(not(windows))]
         loop {
+            if crate::interrupt::asked() {
+                break CANCELLED;
+            }
             match read_at(&self.0.file, offset, out) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if again(&e) => {}
                 r => break count(r),
             }
         }
@@ -679,17 +736,10 @@ impl Paths {
     pub fn open(&self, at: i64, path: &str, mode: i64) -> Result<Handle, i64> {
         let opened = match self.locate(at, path) {
             Ok((Base::Ambient, p)) => {
-                let mut o = OpenOptions::new();
-                match mode {
-                    READ => o.read(true),
-                    WRITE => o.write(true).create(true).truncate(true),
-                    APPEND => o.append(true).create(true),
-                    CREATE_NEW => o.write(true).create_new(true),
-                    _ => return Err(OTHER),
-                };
-                #[cfg(windows)]
-                std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
-                o.open(p)
+                if !matches!(mode, READ | WRITE | APPEND | CREATE_NEW) {
+                    return Err(OTHER);
+                }
+                open_ambient(&p, mode)
             }
             Ok((Base::Beneath(d), p)) => {
                 let mut o = cap_std::fs::OpenOptions::new();
@@ -707,7 +757,11 @@ impl Paths {
             Err(c) => return Err(c),
         };
         match opened {
-            Ok(file) => Handle::opened(file, mode),
+            Ok(file) => {
+                // It is open, and made if it was to be: what is left is done.
+                crate::interrupt::finish();
+                Handle::opened(file, mode)
+            }
             Err(e) => Err(code(&e)),
         }
     }
@@ -1114,6 +1168,23 @@ fn cap_mode(_: &cap_std::fs::Metadata) -> i64 {
     -1
 }
 
+/// Opens the file at `path`, as the OS resolves it, in `mode`, for overlapped I/O.
+#[cfg(windows)]
+fn open_ambient(path: &Path, mode: i64) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    match mode {
+        READ => o.read(true),
+        WRITE => o.write(true).create(true).truncate(true),
+        APPEND => o.append(true).create(true),
+        _ => o.write(true).create_new(true),
+    };
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
+    o.open(path)
+}
+
+#[cfg(unix)]
+use crate::unix::open_ambient;
+
 #[cfg(unix)]
 fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(f, out, offset)
@@ -1121,7 +1192,9 @@ fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
 
 #[cfg(unix)]
 fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-    std::os::unix::fs::FileExt::write_all_at(f, bytes, offset)
+    write_all(bytes, |done, rest| {
+        std::os::unix::fs::FileExt::write_at(f, rest, offset + done as u64)
+    })
 }
 
 /// Windows reads and writes at an offset with overlapped I/O, which leaves the position (this
@@ -1133,7 +1206,7 @@ fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
 
 #[cfg(windows)]
 fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-    crate::win::write_all_at(f, offset, bytes)
+    crate::win::write_all_at(f, offset, bytes, &mut 0)
 }
 
 #[cfg(unix)]

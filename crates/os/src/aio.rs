@@ -150,12 +150,14 @@ impl Shared {
     }
 
     /// The buffer's length.
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn len(&self) -> usize {
         // SAFETY: its length does not change while the operation is under way.
         unsafe { (*self.buf.get()).len() }
     }
 
     /// Where the buffer's bytes from `from` are.
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn ptr(&self, from: usize) -> *mut u8 {
         // SAFETY: `from` is within the buffer, which does not move while the operation is
         // under way.
