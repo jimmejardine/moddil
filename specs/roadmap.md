@@ -875,17 +875,12 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   (`moddil_interp::checked::diagnostics`); the suite checks everything itself. To decide:
   whether the suite may trust that cache for the mods a test depends on, or collects them
   once a process for its tests to share (`Program::under`).
-- `moddil test mods/trace/tests` fails now and then when its code is read from the cache of
-  what a compiler made (a second run of a compiler that did not change; 5 of 14 runs, the
-  same hash seed passing and failing; none of 6 with `MODDIL_CACHE_CHECKED=off`): `a task's
-  spans begin in the span it was started in` counts 4 spans of other tasks, not 7. So
-  `trace::native` fails in a `test` step now and then. Not looked into: what a span's task
-  is, in code loaded from an object (`crates/native` `image.rs`, `lower/kept.rs`).
+- `trace::native` fails in a `test` step now and then: P162.
 - A project's `native` and `parallel` tests (`crates/moddil/tests/projects.rs`) are two
   `moddil test` processes that generate the same code at the same time (the code kept is one:
   the runtime is no part of its key), each with a process a core. One after the other (a
   lock on a file a project, measured: `moddil::projects` 1,270 test-seconds to 1,030), the
-  second reads what the first kept: once the failure above is mended, as the second run is
+  second reads what the first kept: once P162 is mended, as the second run is
   then always from kept code.
 - `moddil test --interp` runs a project's tests one after another on one thread:
   `compress` takes 21 s alone (43 tests), near 60 s beside the others, and is the longest
@@ -976,6 +971,35 @@ a `dyn` of it, a bound. Left:
   dropping `o` gives its memory back): right, and the message does not say which value
   still holds the memory;
 - a message names a field by its number (`p.0` for `p.a`).
+
+**P162. A test of `mods/trace` that fails now and then** (`mods/trace`, `mods/runtime` or
+`crates/native`, `crates/rt`, where the cause is; M once it is found). `moddil test
+mods/trace/tests` fails some runs natively: `a task's spans begin in the span it was started
+in` (`mods/trace/tests/src/lib.moddil`) counts fewer spans of other tasks than the 7 it
+expects, and the count is not one number (3, 4 and 6 were seen). So `trace::native`
+(`crates/moddil/tests/projects.rs`) fails a `test` step now and then, for a change that
+has nothing to do with it. What was measured, each a small sample:
+- 5 of 14 runs failed with the code read from the cache of what a compiler made, the same
+  hash seed passing and failing, and none of 6 with `MODDIL_CACHE_CHECKED=off` (main at
+  `2f8fc57f`).
+- Of 11 runs each, later: 4 failed before a mod's code was kept a mod at a time, 1 after,
+  2 after with `MODDIL_CODE_PARTS=off`.
+- Not seen on the interpreter or as WASM, and not looked for there.
+Two causes were guessed and neither was looked into: code loaded from a kept object
+(what a span's task is there: `crates/native` `image.rs`, `lower/kept.rs`), and the order
+the test's tasks run in (a count that varies is what an order gives; code read from the
+cache starts the tasks sooner, which would change how often and not whether). To do:
+- A way to make it fail every time: many runs under each of kept code, generated code and
+  the cache off, with `--seed` and `--seeds`, the `parallel` runtime and the `sim` one, to
+  say which of them it needs. A seed it fails under each time is the start.
+- The cause, and which it is: the test counting spans before the tasks that make them have
+  ended, `mods/trace` giving a span to the wrong task, or compiled code that differs from
+  the interpreter's.
+- The mend where the cause is, and a test that fails each time without it (the seed, or
+  the order written out).
+- 200 runs of `moddil test mods/trace/tests` with no failure, natively and on the
+  `parallel` runtime, from kept code and from generated code.
+- Then P157's project tests in turn, which wait for this.
 
 ## Potential roadmap
 
