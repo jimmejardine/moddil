@@ -1,0 +1,4 @@
+[mod]
+name = "bytes_errors"
+edition = "2027"
+capabilities = ["os"]

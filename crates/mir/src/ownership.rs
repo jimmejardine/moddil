@@ -363,6 +363,9 @@ struct Checker<'a> {
     /// What [`ItemTree::may_borrow_of`] said of two types, which is asked of each borrow a
     /// call is given and each place it could put it.
     borrows_of: std::cell::RefCell<std::collections::HashMap<(Ty, Ty), bool>>,
+    /// While a call's places take what it may keep: the loans of the arguments whose types
+    /// the callee does not know ([`Checker::unknown_to`]).
+    unknown_to_callee: BTreeSet<usize>,
     /// Locals live on exit from each point.
     live_out: Vec<Vec<HashSet<Local>>>,
     /// The locals named on some path from each block's entry before being defined again: a
@@ -839,6 +842,7 @@ impl<'a> Checker<'a> {
             loan_at,
             loans_on,
             borrows_of: Default::default(),
+            unknown_to_callee: BTreeSet::new(),
             live_out,
             mentioned,
             frees_out,
@@ -2081,6 +2085,7 @@ impl<'a> Checker<'a> {
                         return false;
                     }
                     if loan.param.is_none()
+                        && !self.unknown_to_callee.contains(&g)
                         && fits.as_ref().is_some_and(|holder| {
                             let of = self.body.place_ty(self.items, &loan.place);
                             let key = (holder.clone(), of);
@@ -2701,6 +2706,11 @@ impl<'a> Checker<'a> {
                         .collect()
                 };
                 let before = flows(self, h);
+                let unknown = self.unknown_to(callee, count, merged);
+                self.unknown_to_callee = (before.iter().zip(&unknown))
+                    .filter(|(_, u)| **u)
+                    .flat_map(|(f, _)| f.iter().copied())
+                    .collect();
                 // A place that holds borrows, changed through a `&mut` borrow the call is
                 // given, in an argument or in what one holds, keeps what the signature
                 // permits of each argument (`view.borrow.3`): `v.push(&x)`.
@@ -2746,6 +2756,7 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
+                self.unknown_to_callee.clear();
                 // The result and the error hold what the signature permits of each argument,
                 // where their types, as the body has them, can hold a borrow. A task's
                 // result is what its closure gave: it holds what the closure held, and not
@@ -2774,7 +2785,7 @@ impl<'a> Checker<'a> {
                             _ => permits.error(i),
                         };
                         for li in self.carried(&route, i, flow, f, h) {
-                            if self.may_hold(&ty, li)
+                            if (unknown[i] || self.may_hold(&ty, li))
                                 && self.may_carry(&ty, li)
                                 && !(joins && self.of_scope(li))
                             {
@@ -3013,6 +3024,29 @@ impl<'a> Checker<'a> {
     fn of_scope(&self, l: usize) -> bool {
         matches!(self.param_ty(l), Some(Ty::Ref(_, to))
             if to.adt().is_some_and(|a| self.items.lang(Lang::Scope) == Some(a)))
+    }
+
+    /// For each argument of a call of `callee`: whether the callee does not know its type,
+    /// which is or holds a type parameter, an associated type or a `dyn` or `impl Trait`
+    /// value as the callee declares it. What the types the call is made with say a borrow
+    /// can be of ([`ItemTree::may_borrow_of`]) says nothing of such an argument: the callee
+    /// is written for every type, and may give the bytes of any (`core::gpu::bytes`, a
+    /// `&[u8]` of a `&T`).
+    fn unknown_to(&self, callee: &moddil_sema::Callee, count: usize, merged: bool) -> Vec<bool> {
+        let sig = &self.items.fns[callee.func() as usize];
+        (0..count)
+            .map(|i| {
+                !merged
+                    && sig.params.get(i).is_some_and(|p| {
+                        self.items.holds_where(&p.ty, &|t| {
+                            matches!(
+                                t,
+                                Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Dyn(..)
+                            )
+                        })
+                    })
+            })
+            .collect()
     }
 
     /// Whether a value of type `ty` can hold loan `l`: a borrow of the loan's place, or of

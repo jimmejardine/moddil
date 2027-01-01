@@ -66,6 +66,13 @@ signature a body's callers see is its own; for an impl's method, the trait's
   by each argument whose declared type can reach the result's (**view.borrow.4**):
   `fn first<T>(xs: &Vec<T>) -> T` gives what an element holds, never the borrow of `xs`. An
   `impl Trait` result may hold what any argument of a type parameter's type holds.
+- **What a borrow can be of.** Where a call is made, a borrow it gives or keeps is of an
+  argument only if the types there allow it: a `&str` a call gives is no borrow of an `int`
+  it was lent, which holds no text. That says nothing of an argument whose type the function
+  does not know, as it is declared (a type parameter, an associated type, a `dyn` or `impl
+  Trait` value, or a type that holds one): the function is written for every type, and what it
+  gives may be of any. `core::gpu::bytes(&x)`, a `&[u8]` of a `&T`, borrows `x` whatever `x`
+  is.
 - **The error.** What a function fails with (`with fail(E)`) holds what a result of type `E`
   with no `from` would; an `E` declared with no borrow holds, of a parameter declared a borrow,
   only what the value it points to holds. A call's error is followed like its result, and so is

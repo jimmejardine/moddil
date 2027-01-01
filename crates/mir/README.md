@@ -42,7 +42,9 @@ bound says which borrows it lends). What a closure's `escape` values hold of its
 part of what its check gives (`Checked::escapes`), and the function it is written in checks
 that as a value it returns (`view.borrow.8`). A local is live at its drop only if dropping it
 may read a borrow it holds (`drop_reads`, `view.borrow.9`). A local that holds a loan of
-itself is not moved (`view.borrow.10`, in `access`): the loan would go with it.
+itself is not moved (`view.borrow.10`, in `access`): the loan would go with it. What the
+types at a call say a borrow can be of (`may_hold`, `ItemTree::may_borrow_of`) is not asked
+of an argument whose declared type the callee does not know (`unknown_to`).
 Nothing is changed through a `&mut` borrow reached through a shared one (E0302, in
 `access`), so a shared borrow of a place shows all that may change through it. Every question
 the check asks of a type (is it a view, may it hold a `dyn` value, does its drop read a

@@ -1,0 +1,36 @@
+// covers: gpu.1, view.borrow.3
+//
+// A value's bytes borrow the value, whatever its type: it is not changed, dropped or left
+// behind while they are used.
+
+use core::gpu;
+
+fn changed() -> u8 {
+    let mut x: int = 7;
+    let b = gpu::bytes(&x);
+    x = 8;  //~ E0306
+    b[0]
+}
+
+fn grown() -> u8 {
+    let mut v: Vec<int> = [7];
+    let b = gpu::bytes(&v);
+    v.push(1);  //~ E0305
+    b[8]
+}
+
+fn left() -> &[u8] {
+    let x: [int; 4] = [7, 7, 7, 7];
+    gpu::bytes(&x)  //~ E0308
+}
+
+fn of<T>(v: &T) -> &[u8] {
+    gpu::bytes(v)
+}
+
+fn through() -> u8 {
+    let mut x: int = 7;
+    let b = of(&x);
+    x = 8;  //~ E0306
+    b[0]
+}
