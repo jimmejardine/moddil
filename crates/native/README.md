@@ -87,7 +87,8 @@ so both are the same code.
   passes structs. A target whose architecture this Cranelift is built without (any but the
   host's) is refused by name.
 - **`unsafe`** is confined to `jit.rs`, which calls the finished code, `arena.rs`, which
-  maps its memory, and `image.rs` and `lower/kept.rs`, which load an object's.
+  maps its memory, and `image.rs`, `lower/kept.rs` and `lower/units.rs`, which load an
+  object's.
 - **A run's code, kept** ([`lower/kept.rs`](src/lower/kept.rs)): `Tests::compile_kept` and
   `run_main_kept`, which `moddil test` and `moddil run` use, compile what the entries reach
   into an object file (Cranelift's, for this machine's own processor, not position
@@ -101,6 +102,23 @@ so both are the same code.
   the next run of the program as it is loads it and generates nothing. Where objects are
   not loaded (AArch64, macOS), under ThreadSanitizer, or with the cache off, the JIT compiles
   as before. `moddil-llvm` loads its objects with the same `Image`.
+- **A run's code, kept a mod at a time** ([`lower/units.rs`](src/lower/units.rs)): where the
+  program's functions are listed before any is compiled, the code is an object for each mod
+  that has some of it and one of the prelude's, loaded together (`Image::load_all`: a symbol
+  one object names and another defines is the other's address, and each object's
+  `moddil_unwind_table` is registered, its sites counted from where the object's begin).
+  An instance that names anything of the program's own mod is in that mod's object; any
+  other in the object of the mod its item is written in. A module that wraps Cranelift's
+  (`Unit`) hashes each function's IR, each datum and each declaration into the object's key
+  and compiles nothing until the key is known: an object kept under it
+  (`moddil_interp::checked::made_units`) is read in place of the compiling. So that an
+  object is the same whatever the rest of the program is, its functions are compiled in the
+  order of their names, another object's function and a `const`'s slot are symbols, and a
+  site's number and a vtable's type number are the object's own, added to a symbol the
+  loader gives its value (`moddil_site_base`, `moddil_dyn_base`). The program as it was run
+  before is found whole, by a row that names its objects. `CodePart` says of each object
+  whether it was read or generated, which `--timings` shows. `MODDIL_CODE_PARTS=off` keeps
+  the code as one object, as a program too large to list is kept.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address
   space, reserved and given back with the module, in three parts (code, constants, data)
   committed 64 KiB at a time as they fill. A function takes the address of another of its

@@ -270,6 +270,22 @@ pub unsafe fn register(table: *const u8) -> Registration {
     Registration(add(table as usize, unsafe { read(table) }))
 }
 
+/// As [`register`], for a module whose sites are numbered from `base` among those of the
+/// code it is loaded with (a program's code in several objects, each numbering its own
+/// from 0): each counted call's site is the table's plus `base`.
+///
+/// # Safety
+///
+/// As [`register`]'s.
+pub unsafe fn register_from(table: *const u8, base: u32) -> Registration {
+    // SAFETY: as the caller promises.
+    let (fns, sites, mut calls) = unsafe { read(table) };
+    for (_, site) in &mut calls {
+        *site += base;
+    }
+    Registration(add(table as usize, (fns, sites, calls)))
+}
+
 /// Registers, for as long as the process runs, the module whose table is at `table`, unless it
 /// is already: a built program's, as it starts, or a library's, as C first calls it.
 ///

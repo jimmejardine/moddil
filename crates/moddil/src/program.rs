@@ -54,6 +54,34 @@ pub(crate) fn timings(
     ]
 }
 
+/// What `--timings` says of code compiled and kept a mod at a time (`parts`): the mods whose
+/// code was generated, and those whose code was read from the cache, each with how many
+/// functions it has. `None` for code that is not in parts.
+pub(crate) fn code_parts(parts: &[moddil_native::CodePart]) -> Option<String> {
+    if parts.is_empty() {
+        return None;
+    }
+    let of = |kept: bool| {
+        let parts: Vec<_> = parts.iter().filter(|p| p.kept == kept).collect();
+        let functions: usize = parts.iter().map(|p| p.functions).sum();
+        let functions = match functions {
+            1 => "1 function".to_string(),
+            n => format!("{n} functions"),
+        };
+        let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+        match names.len() {
+            0 => "of no mod".to_string(),
+            1 => format!("of 1 mod ({}: {functions})", names[0]),
+            n => format!("of {n} mods ({}: {functions})", names.join(", ")),
+        }
+    };
+    Some(format!(
+        "the code {} generated, {} from the cache",
+        of(false),
+        of(true)
+    ))
+}
+
 /// `--timings`: whether the command shows how long reading and checking took, and what the
 /// cache of checked mods gave.
 pub(crate) static TIMINGS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

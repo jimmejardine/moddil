@@ -156,15 +156,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         let (id, _, ret) = self.c.declare_fn(f, targs)?;
         let l = self.layout(&ret)?;
-        let key = (f, targs.to_vec());
-        let data = match self.c.statics.get(&key) {
-            Some(d) => *d,
-            None => {
-                let d = crate::lower::data::emit(&mut self.c.module, &statics::slot(&l))?;
-                self.c.statics.insert(key, d);
-                d
-            }
-        };
+        let data = self.c.static_slot(f, targs, &l)?;
         let gv = self.c.module.declare_data_in_func(data, self.b.func);
         let ptr = self.ptr();
         let base = self.b.ins().symbol_value(ptr, gv);

@@ -368,8 +368,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Some(at) => Some((at, self.import(self.c.rt.func(moddil_rt::RtFn::AtLimit)))),
             None => None,
         };
-        let (counting, refused) =
-            frames.call(&mut self.c.module, &mut self.b, site, tracked, limit);
+        let base = self
+            .c
+            .part
+            .as_ref()
+            .map(crate::lower::units::Part::site_base);
+        let (counting, refused) = frames.call(
+            &mut self.c.module,
+            &mut self.b,
+            &|module, b| crate::lower::units::site_value(module, b, base, site),
+            tracked,
+            limit,
+        );
         match refused {
             // The runtime was called for it already (by the module's function that counts,
             // or at the limit word), and recorded a trap.

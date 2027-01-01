@@ -172,15 +172,15 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let block = self
             .cold
             .block(&mut self.b, ColdPath::TooDeep(cleanup), self.loc);
-        let site = self.b.ins().iconst(types::I32, i64::from(site));
+        let site = self.c.site_value(&mut self.b, site);
         self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
     }
 
     /// A new site, and its number as a constant.
     pub(super) fn site(&mut self, s: Site) -> ir::Value {
         self.c.sites.push(s);
-        let n = (self.c.sites.len() - 1) as i64;
-        self.b.ins().iconst(types::I32, n)
+        let n = (self.c.sites.len() - 1) as u32;
+        self.c.site_value(&mut self.b, n)
     }
 
     /// Records a trap at `site` and returns the trapped status.
@@ -233,7 +233,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         if class.ends_the_program() {
             n |= moddil_rt::UNCONTAINED;
         }
-        let site = self.b.ins().iconst(types::I32, i64::from(n));
+        let site = self.c.site_value(&mut self.b, n);
         let rt = if tracked {
             RtFn::TrapTracked
         } else {

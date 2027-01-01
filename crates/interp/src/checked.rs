@@ -103,7 +103,10 @@ impl Store {
                  key TEXT PRIMARY KEY, named TEXT NOT NULL, parts BLOB NOT NULL,
                  used INTEGER NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS made_named ON made (named, used);",
+             CREATE INDEX IF NOT EXISTS made_named ON made (named, used);
+             CREATE TABLE IF NOT EXISTS units (
+                 key TEXT PRIMARY KEY, parts BLOB NOT NULL, used INTEGER NOT NULL
+             ) WITHOUT ROWID;",
         )
         .ok()?;
         Some(Store(db))
@@ -199,6 +202,33 @@ impl Store {
         )
         .ok()?;
         tx.commit().ok()
+    }
+
+    /// The code kept under `key`, a part of a program's ([`made_unit`]), marked as read now.
+    fn unit(&self, key: &str) -> Option<Vec<u8>> {
+        let row = self
+            .0
+            .query_row("SELECT parts, used FROM units WHERE key = ?1", [key], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+            });
+        let (parts, used) = row.ok()?;
+        if now() - used > PRUNED_EVERY.as_secs() as i64 {
+            let _ = self
+                .0
+                .execute("UPDATE units SET used = ?1 WHERE key = ?2", (now(), key));
+        }
+        Some(parts)
+    }
+
+    /// Keeps `parts` under `key`, a part of a program's code.
+    fn keep_unit(&self, key: &str, parts: &[u8]) -> Option<()> {
+        self.0
+            .execute(
+                "INSERT OR REPLACE INTO units (key, parts, used) VALUES (?1, ?2, ?3)",
+                (key, parts, now()),
+            )
+            .ok()
+            .map(|_| ())
     }
 
     /// What the mod `id` names was made of when it was last checked whole.
@@ -701,6 +731,10 @@ fn prune(dir: &std::path::Path, store: &Store) {
         "DELETE FROM made WHERE used < ?1",
         [now() - KEPT_FOR.as_secs() as i64],
     );
+    let _ = store.0.execute(
+        "DELETE FROM units WHERE used < ?1",
+        [now() - KEPT_FOR.as_secs() as i64],
+    );
     // This compiler ran now, whatever its database's file says.
     let own = Store::path(dir);
     if let Ok(f) = std::fs::File::options().write(true).open(&own) {
@@ -731,8 +765,8 @@ pub struct Held {
     pub mods: (u64, u64),
     /// The programs kept whole, and the dependencies of programs: likewise.
     pub programs: (u64, u64),
-    /// What builds, runs and tests made (objects, modules, what is read beside them):
-    /// likewise.
+    /// What builds, runs and tests made (objects, modules, what is read beside them, and
+    /// the code of each mod a run or a test reached): likewise.
     pub made: (u64, u64),
 }
 
@@ -765,6 +799,8 @@ pub fn held() -> Held {
             let (n, b) = of(table, bytes);
             *sum = (sum.0 + n, sum.1 + b);
         }
+        let (n, b) = of("units", "parts");
+        held.made = (held.made.0 + n, held.made.1 + b);
         held.compilers += 1;
         let at = e.metadata().and_then(|m| m.modified());
         let age = at
@@ -797,9 +833,12 @@ pub fn keeps() -> bool {
 /// ([`keep_made`]): of this very program, by this compiler. The program is one that checked.
 pub fn made(db: &Database, program: Program, how: &str) -> Option<Vec<Vec<u8>>> {
     let store = Store::open(&dir()?)?;
-    let bytes = store.made(&made_key(db, program, how).0)?;
-    // Each part after its length.
-    let (mut parts, mut rest) = (Vec::new(), &bytes[..]);
+    parts_of(&store.made(&made_key(db, program, how).0)?)
+}
+
+/// The parts `bytes` hold, each after its length.
+fn parts_of(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let (mut parts, mut rest) = (Vec::new(), bytes);
     while !rest.is_empty() {
         let (n, after) = rest.split_first_chunk::<8>()?;
         let n = usize::try_from(u64::from_le_bytes(*n)).ok()?;
@@ -810,17 +849,61 @@ pub fn made(db: &Database, program: Program, how: &str) -> Option<Vec<Vec<u8>>> 
     Some(parts)
 }
 
+/// `parts`, each after its length.
+fn joined(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(parts.iter().map(|p| p.len() + 8).sum());
+    for p in parts {
+        bytes.extend_from_slice(&(p.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(p);
+    }
+    bytes
+}
+
+/// The parts of programs' code this compiler kept under `keys` ([`keep_unit`]), each `None`
+/// if it has none: a part is a mod's code, and its key is of all the code is made from, so
+/// every program whose part is made from the same has the same.
+pub fn made_units(keys: &[String]) -> Vec<Option<Vec<Vec<u8>>>> {
+    let store = dir().and_then(|dir| Store::open(&dir));
+    keys.iter()
+        .map(|key| parts_of(&store.as_ref()?.unit(key)?))
+        .collect()
+}
+
+/// What a build of `program` kept as `how` says ([`made`]: its one part), with the parts of
+/// programs' code kept under the keys it names (`keys`, [`made_units`]: the one part of
+/// each): all of them, or `None`. Read from the database opened once.
+pub fn made_of_units(
+    db: &Database,
+    program: Program,
+    how: &str,
+    keys: &dyn Fn(&[u8]) -> Option<Vec<String>>,
+) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+    let store = Store::open(&dir()?)?;
+    let [whole] =
+        <[Vec<u8>; 1]>::try_from(parts_of(&store.made(&made_key(db, program, how).0)?)?).ok()?;
+    let units = (keys(&whole)?.iter())
+        .map(|key| {
+            let [unit] = <[Vec<u8>; 1]>::try_from(parts_of(&store.unit(key)?)?).ok()?;
+            Some(unit)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((whole, units))
+}
+
+/// Keeps `parts` under `key`, for [`made_units`].
+pub fn keep_unit(key: &str, parts: &[Vec<u8>]) {
+    if let Some(store) = dir().and_then(|dir| Store::open(&dir)) {
+        let _ = store.keep_unit(key, &joined(parts));
+    }
+}
+
 /// Keeps the objects `parts` that a build of `program` made as `how` says, for [`made`].
 pub fn keep_made(db: &Database, program: Program, how: &str, parts: &[Vec<u8>]) {
     let Some(dir) = dir() else { return };
     let Some(mut store) = Store::open(&dir) else {
         return;
     };
-    let mut bytes = Vec::with_capacity(parts.iter().map(|p| p.len() + 8).sum());
-    for p in parts {
-        bytes.extend_from_slice(&(p.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(p);
-    }
+    let bytes = joined(parts);
     let (key, named) = made_key(db, program, how);
     if store.keep_made(&key, &named, &bytes).is_some() {
         prune(&dir, &store);

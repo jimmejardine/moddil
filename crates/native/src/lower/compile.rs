@@ -170,8 +170,9 @@ pub(crate) fn compile_in<'db>(
         items: c.items,
         dyn_types: c.dyn_types,
         files: files_of(db, program),
-        _unwinding: unwinding,
+        _unwinding: vec![unwinding],
         kept: false,
+        parts: Vec::new(),
     })
 }
 

@@ -135,7 +135,21 @@ impl<M: Target> Compiler<'_, M> {
             return Ok(id);
         }
         let (target, params, ret) = self.declare_fn(f, &[])?;
-        let id = self.c_wrapper(target, &params, &ret, &Shim::Callback(f))?;
+        // One for the whole program, as C may compare what it is given: in a part of the
+        // program's code, the wrapper is of the part that has the function.
+        let code = moddil_mir::Code::Item(moddil_mir::Instance::new(
+            moddil_sema::Item::Fn(f),
+            Vec::new(),
+        ));
+        let id = if self.part.as_ref().is_some_and(|part| !part.has(&code)) {
+            let name = Shim::Callback(f).symbol(self.items, &self.instances);
+            let sig = self.c_sig(&params, &ret)?;
+            self.module
+                .declare_function(&name, Linkage::Import, &sig)
+                .map_err(|e| format!("{name}: {e}"))?
+        } else {
+            self.c_wrapper(target, &params, &ret, &Shim::Callback(f))?
+        };
         self.callbacks.insert(f, id);
         Ok(id)
     }
@@ -167,7 +181,8 @@ impl<M: Target> Compiler<'_, M> {
             return Err("a shim that is no wrapper of C's".to_string());
         };
         let name = &shim.symbol(self.items, &self.instances);
-        let linkage = if shim.exported() {
+        let shared = self.part.is_some() && matches!(shim, Shim::Callback(_));
+        let linkage = if shim.exported() || shared {
             Linkage::Export
         } else {
             Linkage::Local

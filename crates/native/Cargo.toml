@@ -34,6 +34,8 @@ libloading.workspace = true
 # What is kept with a run's code (`kept`).
 serde.workspace = true
 postcard.workspace = true
+# The key of a mod's code (`lower/units`).
+sha2.workspace = true
 wasmtime-internal-jit-icache-coherence.workspace = true
 gimli.workspace = true
 object.workspace = true

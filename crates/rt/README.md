@@ -101,7 +101,9 @@ the host takes it once a run ends.
 - **Unwinding natively** ([`src/unwind.rs`](src/unwind.rs)): compiled code throws a trap that
   ends the run, or unwinding, by calling `throw` with its frame pointer; the frames are walked
   by their frame pointers, each return address looked up in the tables registered for the
-  JIT's modules and a built program's, and execution goes on at the first handler (a frame's
+  JIT's modules and a built program's (`register`; `register_from` for one object of
+  several loaded together, whose sites are counted from where its own begin), and execution
+  goes on at the first handler (a frame's
   cleanup, or a shim's catch), its stack and frame pointers restored, in inline assembly for
   x86-64 and AArch64, with the pinned register pointing at the task's block again. On WASM
   the engine unwinds, by its own exceptions.

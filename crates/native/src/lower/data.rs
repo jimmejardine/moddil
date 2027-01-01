@@ -11,6 +11,8 @@ pub(super) enum Addr {
     Func(FuncId),
     /// Another datum.
     Data(DataId),
+    /// So many bytes past another datum's start.
+    Offset(DataId, i64),
 }
 
 /// Declares a datum in `module`: exported under `name` if it has one, local and nameless
@@ -48,6 +50,10 @@ pub(super) fn define<M: Module>(
             Addr::Data(d) => {
                 let d = module.declare_data_in_data(d, &mut desc);
                 desc.write_data_addr(at, d, 0);
+            }
+            Addr::Offset(d, by) => {
+                let d = module.declare_data_in_data(d, &mut desc);
+                desc.write_data_addr(at, d, by);
             }
         }
     }

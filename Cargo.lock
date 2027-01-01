@@ -1375,6 +1375,7 @@ dependencies = [
  "postcard",
  "region",
  "serde",
+ "sha2",
  "wasmtime-internal-jit-icache-coherence",
  "windows-sys 0.61.2",
 ]

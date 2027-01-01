@@ -59,6 +59,24 @@ impl Instances {
         (i, true)
     }
 
+    /// `code`'s index here, under the symbol `names` has for it: for a set that is a part
+    /// of `names`, compiled apart from the rest (a mod's code, an object of its own), whose
+    /// symbols the other parts call by the same names. Its own name, if `names` has none.
+    pub fn reach_as(&mut self, items: &ItemTree, code: &Code, names: &Instances) -> usize {
+        if let Some(&i) = self.index.get(code) {
+            return i;
+        }
+        let Some(k) = names.index_of(code) else {
+            return self.reach(items, code).0;
+        };
+        let name = names.symbol(k).to_string();
+        self.taken.insert(name.clone());
+        let i = self.list.len();
+        self.list.push((code.clone(), name));
+        self.index.insert(code.clone(), i);
+        i
+    }
+
     /// The name of the second form of `code`'s function, the one a vtable's slot holds where
     /// its calls expect a status the function does not return: the function's own name with
     /// `$status`, which no other symbol has.

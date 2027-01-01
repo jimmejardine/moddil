@@ -62,6 +62,9 @@ pub(crate) fn serve(
                 let from = if tests.kept() { "kept" } else { "made" };
                 let took = crate::program::took(began.elapsed());
                 say(&format!("code {from} {} {took}", share.len()));
+                if let Some(line) = crate::program::code_parts(tests.parts()) {
+                    say(&format!("parts {line}"));
+                }
             }
             for (k, &index) in share.iter().enumerate() {
                 let t = &items.tests[index as usize];
@@ -338,6 +341,12 @@ impl Batch<'_> {
                         _ => "generated",
                     };
                     eprintln!("timings: the code of {tests} tests {how} in {took}");
+                }
+                ["parts", ..] if crate::program::TIMINGS.get() == Some(&true) => {
+                    let line = said
+                        .and_then(|s| s.strip_prefix("parts "))
+                        .unwrap_or_default();
+                    eprintln!("timings: {line}");
                 }
                 ["start", i, seed] => {
                     if let (Ok(i), Ok(seed)) = (i.parse::<u32>(), seed.parse::<u64>()) {

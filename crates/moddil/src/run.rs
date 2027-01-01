@@ -52,9 +52,18 @@ pub(crate) fn run(
             }
         }
     };
+    // And of which mods, where it is kept a mod at a time.
+    let ready_parts = |kept: bool, parts: &[moddil_native::CodePart]| {
+        ready(kept);
+        if crate::program::TIMINGS.get() == Some(&true)
+            && let Some(line) = crate::program::code_parts(parts)
+        {
+            eprintln!("timings: {line}");
+        }
+    };
     let result = match runner {
         Runner::Native(options) => {
-            moddil_native::run_main_kept(db, program, main, args, options, &ready)
+            moddil_native::run_main_kept(db, program, main, args, options, &ready_parts)
                 .map_err(|stop| Stopped::native(db, program, stop))
         }
         Runner::Interp => interpreted(checked, main, args),

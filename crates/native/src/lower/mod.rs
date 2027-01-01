@@ -36,6 +36,7 @@ mod frozen;
 mod header;
 mod kept;
 mod rt;
+mod units;
 mod unwind;
 mod vtable;
 
@@ -62,9 +63,9 @@ use rt::Rt;
 /// with the module's memory ([`crate::arena::Arena`]): a run borrows it until all its tasks
 /// have ended.
 pub(crate) struct Compiled<'db> {
-    /// Its unwinding table, registered with the runtime while it lives: forgotten before the
-    /// code is freed.
-    pub(crate) _unwinding: moddil_rt::unwind::Registration,
+    /// Its unwinding tables (one, or one for each part of its code kept apart), registered
+    /// with the runtime while it lives: forgotten before the code is freed.
+    pub(crate) _unwinding: Vec<moddil_rt::unwind::Registration>,
     pub(crate) _code: Code,
     /// The entry points, in the order they were asked for.
     pub(crate) entries: Vec<Ready>,
@@ -76,6 +77,9 @@ pub(crate) struct Compiled<'db> {
     pub(crate) files: Vec<(String, String)>,
     /// Whether the code was read from the cache of what the compiler made ([`kept`]).
     pub(crate) kept: bool,
+    /// The parts its code was compiled in, where it was a mod at a time ([`units`]): which
+    /// were generated, and which read from the cache.
+    pub(crate) parts: Vec<crate::CodePart>,
 }
 
 /// A compiled program's code, which lives as long as it is held.
@@ -108,7 +112,7 @@ pub(crate) struct Compiler<'db, M: Target> {
     spec: moddil_layout::TargetSpec,
     pub(crate) items: &'db ItemTree,
     /// The program's instances: types made concrete and calls resolved, for the target.
-    mono: Mono<'db>,
+    mono: std::rc::Rc<Mono<'db>>,
     layouts: Layouts<'db>,
     pub(crate) module: M,
     rt: Rt,
@@ -175,7 +179,7 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// ([`Compiler::returns_status`]).
     fallible: std::collections::HashSet<FuncId>,
     /// The values computed when compiling.
-    values: frozen::Values,
+    values: std::rc::Rc<frozen::Values>,
     /// What the program compiles to, as [`moddil_mir::collect_for`] lists it: the lowering
     /// goes down it ([`Compiler::declare_listed`]). `None` for a program too large to list,
     /// whose functions are found as it is lowered.
@@ -183,6 +187,8 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// The functions that cannot unwind ([`moddil_mir::Mono::effects`]): a call of one has
     /// no landing pad.
     quiet: std::collections::HashSet<FuncId>,
+    /// Where the module is one part of the program's code, which part ([`units`]).
+    part: Option<units::Part>,
 }
 
 /// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a

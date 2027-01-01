@@ -49,6 +49,13 @@ pub(crate) fn compile_kept<'db>(
         "code {entries:?} {threads:?} {} verifying {verifying}",
         cpu.join(" ")
     );
+    // A mod's code an object, where the program's functions are listed.
+    if !whole()
+        && let Some(compiled) =
+            super::units::compile(db, program, entries, threads, spec, &isa, &how)?
+    {
+        return Ok(compiled);
+    }
     if let Some(parts) = moddil_interp::checked::made(db, program, &how)
         && let [beside, object] = &parts[..]
         && let Ok(beside) = postcard::from_bytes::<Beside>(beside)
@@ -87,6 +94,15 @@ pub(crate) fn compile_kept<'db>(
     Ok(compiled)
 }
 
+/// Whether a run's code is kept as one object of the program whole, as it is for a program
+/// too large to list: `MODDIL_CODE_PARTS=off` says so, for measuring one against the other.
+fn whole() -> bool {
+    static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("MODDIL_CODE_PARTS").is_some_and(|v| v == "off")
+    });
+    *OFF
+}
+
 /// The code of `object` loaded, with what is `beside` it: `kept` if it was read from the cache.
 fn load<'db>(
     db: &'db Database,
@@ -114,7 +130,8 @@ fn load<'db>(
     // registration, which is dropped first.
     let unwinding = unsafe { moddil_rt::unwind::register(table as *const u8) };
     Ok(Compiled {
-        _unwinding: unwinding,
+        parts: Vec::new(),
+        _unwinding: vec![unwinding],
         _code: Code::Loaded(image),
         entries,
         sites: beside.sites,

@@ -21,102 +21,145 @@ pub(crate) fn build<'db, M: Target>(
     db: &'db dyn Db,
     program: Program,
     entries: &[Item],
-    mut module: M,
+    module: M,
     lines: bool,
     threads: Threads,
     spec: TargetSpec,
 ) -> Result<Built<'db, M>, String> {
-    if super::abi::word_of(module.target_config().pointer_type()) != spec.word() {
-        return Err(format!("a module whose pointers are not {}'s", spec.name()));
-    }
-    let rt = Rt::import(&mut module, threads)?;
-    let unwinding = if M::UNWIND_TABLES {
-        Some(super::unwind::Unwinding::declare(&mut module)?)
-    } else {
-        None
-    };
-    let frames = super::frames::Frames::declare(&mut module, rt.func(moddil_rt::RtFn::TooDeep))?;
-    let items = moddil_sema::item_tree(db, program);
-    let mut c = Compiler {
-        db,
-        program,
-        spec,
-        items,
-        mono: moddil_mir::Mono::new(db, program, spec.target),
-        layouts: Layouts::new(items, spec.word()),
-        module,
-        rt,
-        instances: moddil_mir::Instances::default(),
-        fns: Vec::new(),
-        roots: Vec::new(),
-        queue: Vec::new(),
-        in_slots: HashMap::new(),
-        slot_queue: Vec::new(),
-        sites: Vec::new(),
-        strs: HashMap::new(),
-        vtables: HashMap::new(),
-        dyn_types: Vec::new(),
-        statics: HashMap::new(),
-        blocks: HashMap::new(),
-        tramps: HashMap::new(),
-        c_drops: HashMap::new(),
-        foreigns: HashMap::new(),
-        va_thunks: HashMap::new(),
-        callbacks: HashMap::new(),
-        places: Vec::new(),
-        place_ids: HashMap::new(),
-        lines: lines.then(Vec::new),
-        threads,
-        uses_alloc: *moddil_sema::installs_alloc(db, program),
-        unwinding,
-        frames,
-        counted: HashMap::new(),
-        fallible: std::collections::HashSet::new(),
-        values: super::frozen::Values::default(),
-        listed: None,
-        quiet: std::collections::HashSet::new(),
-    };
-    let mut pending = Vec::new();
-    for (k, &item) in entries.iter().enumerate() {
-        c.roots.push(moddil_mir::Instance::new(item, Vec::new()));
-        let (target, params, ret) = match item {
-            Item::Test(_) => c.declare(&moddil_mir::Instance::new(item, Vec::new()))?,
-            Item::Fn(f) => {
-                let (id, params, ret) = c.declare_fn(f, &[])?;
-                // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made with
-                // its handle zero, as the interpreter makes it.
-                let roots = params
-                    .iter()
-                    .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));
-                if !roots {
-                    return Err("an entry point with parameters".to_string());
-                }
-                (id, params, ret)
-            }
-            Item::Closure(..) => return Err("a closure as an entry point".to_string()),
-        };
-        let drop_result = c.drop_result(&ret, k)?;
-        let errors = c.errors_of(item)?;
-        pending.push((target, params, ret, drop_result, errors));
-    }
+    let mono = std::rc::Rc::new(moddil_mir::Mono::new(db, program, spec.target));
+    let values = std::rc::Rc::default();
+    let mut c = Compiler::new(
+        db, program, module, lines, threads, spec, mono, values, None,
+    )?;
+    let pending = c.declare_roots(entries)?;
     c.declare_listed()?;
     c.compile_queued()?;
-    let mut entries = Vec::new();
-    for (k, (target, params, ret, drop_result, errors)) in pending.into_iter().enumerate() {
-        let entry = c.trampoline(target, &params, &ret, k)?;
-        entries.push(Entry {
-            entry,
-            drop_result,
-            ret,
-            errors,
-        });
-    }
+    let entries = c.trampolines(pending)?;
     c.reached_all();
     Ok(Built { c, entries })
 }
 
+/// An entry point declared, its trampoline still to make: what it calls, its parameters' and
+/// its result's types, what drops its result, and the errors it can fail with.
+pub(super) type Pending = (FuncId, Vec<Ty>, Ty, FuncId, Vec<Ty>);
+
+impl<'db, M: Target> Compiler<'db, M> {
+    /// A compiler of `program` into `module`, for target `spec`, with nothing declared but
+    /// the runtime: `mono` and `values` are the program's, which several modules of its
+    /// code share; `part` says which part of the code the module is, if it is one.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        db: &'db dyn Db,
+        program: Program,
+        mut module: M,
+        lines: bool,
+        threads: Threads,
+        spec: TargetSpec,
+        mono: std::rc::Rc<moddil_mir::Mono<'db>>,
+        values: std::rc::Rc<super::frozen::Values>,
+        part: Option<super::units::Part>,
+    ) -> Result<Compiler<'db, M>, String> {
+        if super::abi::word_of(module.target_config().pointer_type()) != spec.word() {
+            return Err(format!("a module whose pointers are not {}'s", spec.name()));
+        }
+        let rt = Rt::import(&mut module, threads)?;
+        let unwinding = if M::UNWIND_TABLES {
+            Some(super::unwind::Unwinding::declare(&mut module)?)
+        } else {
+            None
+        };
+        let frames =
+            super::frames::Frames::declare(&mut module, rt.func(moddil_rt::RtFn::TooDeep))?;
+        let items = moddil_sema::item_tree(db, program);
+        Ok(Compiler {
+            db,
+            program,
+            spec,
+            items,
+            mono,
+            layouts: Layouts::new(items, spec.word()),
+            module,
+            rt,
+            instances: moddil_mir::Instances::default(),
+            fns: Vec::new(),
+            roots: Vec::new(),
+            queue: Vec::new(),
+            in_slots: HashMap::new(),
+            slot_queue: Vec::new(),
+            sites: Vec::new(),
+            strs: HashMap::new(),
+            vtables: HashMap::new(),
+            dyn_types: Vec::new(),
+            statics: HashMap::new(),
+            blocks: HashMap::new(),
+            tramps: HashMap::new(),
+            c_drops: HashMap::new(),
+            foreigns: HashMap::new(),
+            va_thunks: HashMap::new(),
+            callbacks: HashMap::new(),
+            places: Vec::new(),
+            place_ids: HashMap::new(),
+            lines: lines.then(Vec::new),
+            threads,
+            uses_alloc: *moddil_sema::installs_alloc(db, program),
+            unwinding,
+            frames,
+            counted: HashMap::new(),
+            fallible: std::collections::HashSet::new(),
+            values,
+            listed: None,
+            quiet: std::collections::HashSet::new(),
+            part,
+        })
+    }
+
+    /// Declares the entry points `entries`, each with what drops its result.
+    pub(super) fn declare_roots(&mut self, entries: &[Item]) -> Result<Vec<Pending>, String> {
+        let c = self;
+        let mut pending = Vec::new();
+        for (k, &item) in entries.iter().enumerate() {
+            c.roots.push(moddil_mir::Instance::new(item, Vec::new()));
+            let (target, params, ret) = match item {
+                Item::Test(_) => c.declare(&moddil_mir::Instance::new(item, Vec::new()))?,
+                Item::Fn(f) => {
+                    let (id, params, ret) = c.declare_fn(f, &[])?;
+                    // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made with
+                    // its handle zero, as the interpreter makes it.
+                    let roots = params
+                        .iter()
+                        .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));
+                    if !roots {
+                        return Err("an entry point with parameters".to_string());
+                    }
+                    (id, params, ret)
+                }
+                Item::Closure(..) => return Err("a closure as an entry point".to_string()),
+            };
+            let drop_result = c.drop_result(&ret, k)?;
+            let errors = c.errors_of(item)?;
+            pending.push((target, params, ret, drop_result, errors));
+        }
+        Ok(pending)
+    }
+
+    /// Makes the trampoline of each entry point declared ([`Compiler::declare_roots`]).
+    pub(super) fn trampolines(&mut self, pending: Vec<Pending>) -> Result<Vec<Entry>, String> {
+        let mut entries = Vec::new();
+        for (k, (target, params, ret, drop_result, errors)) in pending.into_iter().enumerate() {
+            let entry = self.trampoline(target, &params, &ret, k)?;
+            entries.push(Entry {
+                entry,
+                drop_result,
+                ret,
+                errors,
+            });
+        }
+        Ok(entries)
+    }
+}
+
 /// The most instances a program is listed to ([`Compiler::declare_listed`]).
-const LISTED: usize = 100_000;
+pub(super) const LISTED: usize = 100_000;
 
 impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until

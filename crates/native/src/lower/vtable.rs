@@ -69,13 +69,21 @@ impl<M: Target> Compiler<'_, M> {
             }
         }
         let l = self.layouts.of(ty)?;
-        let table = self
+        // In a part of the program's code the number is the part's own, counted from where
+        // the part's begin among the program's, which its loader says: a word it fills.
+        let based = self.part.as_ref().map(super::units::Part::dyn_base);
+        let word = self.layouts.word_bytes();
+        let mut table = self
             .mono
-            .vtable(ty, tr, n, &l, self.layouts.word_bytes())
+            .vtable(ty, tr, if based.is_some() { 0 } else { n }, &l, word)
             .map(|of| match of {
                 DataRef::Code(code) if slots.contains_key(&code) => Ok(Addr::Func(slots[&code])),
                 of => self.addr_of(of),
             })?;
+        if let Some(base) = based {
+            let at = word * moddil_layout::vtable::TYPE as u32;
+            table.point(at, Addr::Offset(base, n as i64));
+        }
         data::define(&mut self.module, id, &table)?;
         Ok(id)
     }

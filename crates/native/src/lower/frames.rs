@@ -202,8 +202,8 @@ impl Frames {
         b.ins().store(flags, before, at, DEPTH);
     }
 
-    /// Begins counting a call of a Moddil function at site `site` (in tracked code, if
-    /// `tracked`). The code goes on where the call is one frame too deep, so not to be made
+    /// Begins counting a call of a Moddil function at the site whose number `site` makes
+    /// (in tracked code, if `tracked`). The code goes on where the call is one frame too deep, so not to be made
     /// and not counted: with the status of the trap recorded for it, where the module's own
     /// function counts and has called the runtime's; with none, where the counting is inline
     /// and the runtime's function for it is still to call. Once that path is ended,
@@ -217,7 +217,7 @@ impl Frames {
         self,
         module: &mut M,
         b: &mut FunctionBuilder<'_>,
-        site: u32,
+        site: &dyn Fn(&mut M, &mut FunctionBuilder<'_>) -> ir::Value,
         tracked: bool,
         limit: Option<(ir::Value, ir::FuncRef)>,
     ) -> (Counting, Option<ir::Value>) {
@@ -226,7 +226,7 @@ impl Frames {
         b.set_cold_block(refused);
         let (counted, status) = match self.counting {
             Some((count, _)) => {
-                let at = b.ins().iconst(types::I32, i64::from(site));
+                let at = site(module, b);
                 let tracked = b.ins().iconst(types::I8, i64::from(tracked));
                 let f = module.declare_func_in_func(count, b.func);
                 let call = b.ins().call(f, &[at, tracked]);
@@ -242,7 +242,7 @@ impl Frames {
                     b.ins().brif(counted.too_deep, asked, &[], made, &[]);
                     b.switch_to_block(asked);
                     self.calls_out(module, b);
-                    let at = b.ins().iconst(types::I32, i64::from(site));
+                    let at = site(module, b);
                     let tracked = b.ins().iconst(types::I8, i64::from(tracked));
                     let call = b.ins().call(at_limit, &[at, tracked]);
                     let status = b.inst_results(call)[0];

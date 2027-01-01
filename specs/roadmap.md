@@ -728,12 +728,25 @@ second build of the program as it is links them (`moddil_interp::checked::made`)
 run` and each worker of `moddil test` keep theirs the same way and load them
 (`moddil_native::Image`), so a second run of a program generates nothing. A `--wasm` run
 and test keep their module, with what a run reads beside it (`moddil_wasm::compile_kept`):
-a second is Node's start and the read; a `moddil build --wasm` keeps its own. A program that
-changed makes all it reaches again. The layers left, in the order of what each gives:
+a second is Node's start and the read; a `moddil build --wasm` keeps its own. A run's and
+a test's code is an object a mod, each under the key of the IR it is compiled from
+(`moddil_native`'s `lower/units.rs`, `moddil_interp::checked::made_units`): a program that
+changed compiles the changed mods' code and reads the rest, after lowering all it reaches
+to IR. A build, LLVM and WASM make all a changed program reaches again. The layers left,
+in the order of what each gives:
+- **A debug build's objects, a mod each** (`crates/native` `lower/units.rs`, `kept.rs`,
+  `crates/moddil` `build.rs`; L): `moddil build` links the objects a run loads. What a run's
+  loader gives has to come from the link: where each object's sites and vtable types begin
+  (`moddil_site_base`, `moddil_dyn_base`, one value an object: a symbol named for the
+  object, defined absolute by a small object the build makes, or by the linker's own
+  options), the table of sites and the entry in the program's own object, and the objects'
+  unwinding tables found as one (a section each, or a list in the small object). Position
+  independent code where the executable is, which a run's objects are not.
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
   veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
   which reads COFF and ELF for x86-64.
-- **A test's code whatever the workers**: a worker's object is of its share of the tests, so
+- **A test's code whatever the workers**: a worker's objects are of its share of the tests
+  (the program's own object, and of each mod beneath what that share reaches of it), so
   a run of other tests (one run again alone after a crash or a time limit, another number
   of cores) generates its own. One object of every test of the program, which each worker
   loads, was built and measured on 32 cores, and is slower both ways: the first run
@@ -742,15 +755,29 @@ changed makes all it reaches again. The layers left, in the order of what each g
   loads the whole object in each worker (0.22 s to 0.39 s; 0.25 s to 0.55 s). Before it
   pays: the object generated on every core (functions compiled side by side into one
   module), and one image of the code that the workers share, each with its own data.
-- **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
-  that read other functions (inlining, the checks proven), the target and the options: a
-  release build after a change generates the changed mods' code and links.
-- **Cranelift's code**, a function, for a program that changed: `cranelift-codegen`'s
-  `incremental-cache` (`Context::compile_with_cache`, a `CacheKvStore` over the cache's
-  database), which keys a function by its IR. First the numbers that code holds of the whole
-  program have to be the function's own: a trap's and a call's site (`sites`,
-  `body/trap.rs`, `call.rs`, `frames.rs`) and a source location (`places`) are numbered in
-  the order compiled, so a change to one function changes the IR of every one after it.
+- **LLVM's objects**, a mod's instances an object (which mod an instance is of, as
+  `lower/units.rs` says), under the instances' MIR after the passes that read other
+  functions (inlining, the checks proven), the target and the options: a release build
+  after a change generates the changed mods' code and links. LLVM's IR is not hashed as
+  Cranelift's is (a module's text is slow to make and names what is numbered), so the key is
+  of the MIR, and inlining across objects is what the key has to say or the build gives up.
+- **Cranelift's code**, a function, for a mod that changed: a mod's object is compiled
+  whole when one of its functions changes or the program reaches one more of them (a
+  program's first use of a `Vec` method compiles the prelude's object again).
+  `cranelift-codegen`'s `incremental-cache` (`Context::compile_with_cache`, a `CacheKvStore`
+  over the cache's database) keys a function by its IR. First the numbers that code holds of
+  its object have to be the function's own: a trap's and a call's site (`sites`,
+  `body/trap.rs`, `call.rs`, `frames.rs`) is numbered in the object in the order compiled,
+  so a change to one function changes the IR of every one after it; and the object is then
+  put together from functions' bytes, its unwinding table from each one's rows.
+- **A mod's objects compiled side by side**: the objects of a program run first are
+  compiled one after another on one thread, when each is a module of its own (0.35 s of a
+  small program's first run).
+- **The key of a mod's code without its IR**: every function the program reaches is lowered
+  to MIR and to IR on every run that is not the program as it was (0.15 s of a small
+  program on the standard mods, of which the MIR is 0.12 s), to hash what the code is made
+  from. A key of a mod's own items and of what they name in the mods beneath, which says the
+  IR is the same, spares it; it is the same key the MIR kept (below) needs.
 - **A function's types and its MIR**, for every runner (the interpreter runs MIR, and all
   three compilers lower it): 0.1 s of a run of 600 functions, so after the others. Kept a
   function, under the key of its mod and of what it names; it needs MIR and `Inference` in a

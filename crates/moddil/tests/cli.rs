@@ -2849,6 +2849,192 @@ fn generic_code_of_a_mod_checked_before_is_checked_for_the_program() {
     assert!(!ok && stderr.contains("E0211"), "{stderr}");
 }
 
+/// A run's and a test's code is kept a mod at a time: after a change to the program's own
+/// mod, the code of the mod it depends on and the prelude's are read from the cache and its
+/// own is generated; after a change to the mod it depends on, that mod's is generated and
+/// its own read. Each time a trap is reported where it is now, in the code that was
+/// generated and in the code that was read: a trap of a mod's own, and one of the prelude's
+/// reported where the mod calls it, whose sites' numbers and lines the change moved.
+#[test]
+fn a_mods_code_is_kept_until_what_it_is_made_from_changes() {
+    if !cfg!(all(
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    )) {
+        return;
+    }
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-code-parts"));
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    std::fs::create_dir_all(app.join("src")).expect("a directory");
+    std::fs::create_dir_all(lib.join("src")).expect("a directory");
+    write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n\n\
+         [dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write(
+        lib.join("moddil.toml"),
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+    );
+    // `lib`: a trap of its own (line 2), and one of the prelude's reported where it calls
+    // (line 11). `before` is lines put before them, and `halved` what `halved` gives.
+    let lib_text = |before: &str, halved: &str| {
+        format!(
+            "{before}pub fn halved(n: int, by: int) -> int {{\n    {halved}\n}}\n\n\
+             pub fn through(n: int) -> int {{\n    let a = halved(n, 2);\n    halved(a, n - 4)\n}}\n\n\
+             pub fn past(xs: &Vec<int>) -> int {{\n    xs[xs.len()]\n}}\n\n\
+             pub fn apply<F: Fn(int) -> int>(f: F, n: int) -> int {{\n    f(n) + 1\n}}\n"
+        )
+    };
+    // `app`: each test calls `first`, whose checks are the sites before its own; a trap of
+    // its own (line 7), and one of the prelude's reported where it calls (line 35).
+    let app_text = |before: &str, first: &str| {
+        format!(
+            "{before}fn first(n: int) -> int {{\n    {first}\n}}\n\n\
+             fn own(n: int) -> int {{\n    let xs = [1, 2, 3];\n    xs[n]\n}}\n\n\
+             fn main() -> int {{\n    first(1) + lib::through(4)\n}}\n\n\
+             test \"in lib\" {{\n    first(1);\n    lib::through(4);\n}}\n\n\
+             test \"in app, called by lib\" {{\n    first(1);\n    lib::apply(|k: int| own(k), 7);\n}}\n\n\
+             test \"in the prelude, called by lib\" {{\n    first(1);\n    \
+             let mut xs: Vec<int> = Vec::new();\n    xs.push(1);\n    lib::past(&xs);\n}}\n\n\
+             test \"in the prelude, called by app\" {{\n    first(1);\n    \
+             let mut xs: Vec<int> = Vec::new();\n    xs.push(1);\n    xs[3];\n}}\n\n\
+             test \"observed\" {{\n    lib::apply(|k: int| k * 2, first(1)) // => 5\n}}\n"
+        )
+    };
+    // What a command says: where each trap is reported (a file's name and a line), and for
+    // each part of the code, the mods whose code was generated and those whose was read.
+    let moddil = |command: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["--timings", command])
+            .arg(&app)
+            .env("MODDIL_CACHE", root.join("cache"))
+            .output()
+            .expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        let mut traps: Vec<String> = (stdout.lines().chain(stderr.lines()))
+            .filter_map(|l| l.trim().strip_prefix("╭─[ ")?.strip_suffix(" ]"))
+            .map(|at| {
+                let mut parts = at.rsplitn(3, ':');
+                let (_, line, file) = (parts.next(), parts.next(), parts.next());
+                let file = file
+                    .unwrap_or_default()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default();
+                format!("{file}:{}", line.unwrap_or_default())
+            })
+            .collect();
+        traps.sort();
+        let mods = |part: &str| -> Vec<String> {
+            let inside = part.split_once('(').map_or("", |(_, rest)| rest);
+            let names = inside.split_once(':').map_or("", |(names, _)| names);
+            names
+                .split(", ")
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let (mut generated, mut read) = (Vec::new(), Vec::new());
+        for line in stderr.lines() {
+            if let Some(parts) = line.strip_prefix("timings: the code of ")
+                && let Some((made, kept)) = parts.split_once(" generated, of ")
+            {
+                generated.extend(mods(made));
+                read.extend(mods(kept));
+            }
+        }
+        for names in [&mut generated, &mut read] {
+            names.sort();
+            names.dedup();
+        }
+        (traps, generated, read, format!("{stdout}\n{stderr}"))
+    };
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    write(lib.join("src/lib.moddil"), &lib_text("", "n / by"));
+    write(app.join("src/main.moddil"), &app_text("", "n + 1"));
+    let (traps, generated, read, said) = moddil("test");
+    assert_eq!(
+        traps,
+        names(&[
+            "lib.moddil:11",
+            "lib.moddil:2",
+            "main.moddil:35",
+            "main.moddil:7"
+        ]),
+        "{said}"
+    );
+    assert_eq!(generated, names(&["app", "lib", "the prelude"]), "{said}");
+    assert!(said.contains("1 passed, 4 failed"), "{said}");
+    let _ = read;
+    // The program's own mod changed: three lines before, and `first` with checks of its
+    // own, so its sites are more and its lines later. Its code alone is generated.
+    write(
+        app.join("src/main.moddil"),
+        &app_text(
+            "// One,\n// two,\n// three.\n",
+            "let xs = [n, n]; xs[n] / n + 1",
+        ),
+    );
+    let (traps, generated, read, said) = moddil("test");
+    assert_eq!(
+        traps,
+        names(&[
+            "lib.moddil:11",
+            "lib.moddil:2",
+            "main.moddil:10",
+            "main.moddil:38"
+        ]),
+        "{said}"
+    );
+    assert_eq!(generated, names(&["app"]), "{said}");
+    assert_eq!(read, names(&["lib", "the prelude"]), "{said}");
+    assert!(said.contains("1 passed, 4 failed"), "{said}");
+    // The mod it depends on changed: two lines before, and `halved` as other code. That
+    // mod's code is generated, and the program's own is read.
+    write(
+        lib.join("src/lib.moddil"),
+        &lib_text("// One,\n// two.\n", "let m = n + 1; (m - 1) / by"),
+    );
+    let (traps, generated, read, said) = moddil("test");
+    assert_eq!(
+        traps,
+        names(&[
+            "lib.moddil:13",
+            "lib.moddil:4",
+            "main.moddil:10",
+            "main.moddil:38"
+        ]),
+        "{said}"
+    );
+    assert_eq!(generated, names(&["lib"]), "{said}");
+    // (And the other mod's own, for the test that reaches only a function of it whose
+    // lines moved and no more: where a site is goes with the program, not with the code.)
+    assert_eq!(read, names(&["app", "lib", "the prelude"]), "{said}");
+    assert!(said.contains("1 passed, 4 failed"), "{said}");
+    // A run: what it reaches of the same mods, its own entry. A second reads the program
+    // whole; and after its own mod's lines moved and no more, all its code is read: where
+    // a site is goes with the program, not with the code.
+    let (traps, _, _, said) = moddil("run");
+    assert_eq!(traps, names(&["lib.moddil:4"]), "{said}");
+    let (traps, generated, read, said) = moddil("run");
+    assert_eq!(traps, names(&["lib.moddil:4"]), "{said}");
+    assert!(generated.is_empty() && read.is_empty(), "{said}");
+    assert!(
+        said.contains("timings: the code from the cache, read in "),
+        "{said}"
+    );
+    write(
+        app.join("src/main.moddil"),
+        &app_text("// One.\n", "let xs = [n, n]; xs[n] / n + 1"),
+    );
+    let (traps, generated, read, said) = moddil("run");
+    assert_eq!(traps, names(&["lib.moddil:4"]), "{said}");
+    assert!(generated.is_empty(), "{said}");
+    assert_eq!(read, names(&["app", "lib"]), "{said}");
+}
+
 /// A mod checked before, the same to its last byte with the same dependencies, is not checked
 /// again: what was found in it is kept in the cache of checked mods, whatever directory it is
 /// read from, and shown as a check shows it. One that changed, or that depends on one that

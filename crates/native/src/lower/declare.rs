@@ -110,14 +110,33 @@ impl<'db, M: Target> Compiler<'db, M> {
             .collect();
         let ret = body.locals[0].ty.clone();
         let sig = self.signature(&params, &ret, closure, true)?;
-        let name = self.instances.in_slot(self.items, code);
+        // In a part of the program's code, it is of the part its function is in, under
+        // the name every part calls it by.
+        let (name, linkage, mine) = match &self.part {
+            Some(part) => {
+                let mine = part.has(code);
+                let linkage = if mine {
+                    Linkage::Export
+                } else {
+                    Linkage::Import
+                };
+                (part.in_slot(self.items, code), linkage, mine)
+            }
+            None => (
+                self.instances.in_slot(self.items, code),
+                Linkage::Local,
+                true,
+            ),
+        };
         let id = self
             .module
-            .declare_function(&name, Linkage::Local, &sig)
+            .declare_function(&name, linkage, &sig)
             .map_err(|e| format!("{name}: {e}"))?;
         self.fallible.insert(id);
         self.in_slots.insert(code.clone(), id);
-        self.slot_queue.push((code.clone(), id, params, ret));
+        if mine {
+            self.slot_queue.push((code.clone(), id, params, ret));
+        }
         Ok(id)
     }
 
@@ -174,18 +193,70 @@ impl<'db, M: Target> Compiler<'db, M> {
     ) -> Result<FuncId, String> {
         let sig = self.signature(params, ret, closure, status)?;
         // Under its own name, which a profile, a debugger and a linker's map show: it is this
-        // module's alone.
-        let (i, _) = self.instances.reach(self.items, code);
+        // module's alone. In a part of the program's code it is the part's if the part has
+        // it, and another's to define if not, under the name every part calls it by.
+        let (i, linkage, mine) = match &self.part {
+            Some(part) => {
+                let i = (self.instances).reach_as(self.items, code, part.names());
+                let mine = part.has(code);
+                let linkage = if mine {
+                    Linkage::Export
+                } else {
+                    Linkage::Import
+                };
+                (i, linkage, mine)
+            }
+            None => (
+                self.instances.reach(self.items, code).0,
+                Linkage::Local,
+                true,
+            ),
+        };
         let id = self
             .module
-            .declare_function(self.instances.symbol(i), Linkage::Local, &sig)
+            .declare_function(self.instances.symbol(i), linkage, &sig)
             .map_err(|e| format!("{}: {e}", self.instances.symbol(i)))?;
         if status {
             self.fallible.insert(id);
         }
         self.fns.push((id, params.to_vec(), ret.clone()));
-        self.queue.push(i);
+        if mine {
+            self.queue.push(i);
+        }
         Ok(id)
+    }
+
+    /// The slot of `const` item `f`'s value for type arguments `targs`, a value laid out
+    /// as `layout`: a flag (whether it is computed yet), then the value. One for the whole
+    /// program: in a part of its code, the slot is of the part that has the const's
+    /// function, under its name with `$slot`, and the other parts name it.
+    pub(super) fn static_slot(
+        &mut self,
+        f: u32,
+        targs: &[Ty],
+        layout: &moddil_layout::Layout,
+    ) -> Result<DataId, String> {
+        let key = (f, targs.to_vec());
+        if let Some(d) = self.statics.get(&key) {
+            return Ok(*d);
+        }
+        let slot = moddil_layout::statics::slot(layout);
+        let d = match &self.part {
+            None => data::emit(&mut self.module, &slot)?,
+            Some(part) => {
+                let code = Code::Item(Instance::new(Item::Fn(f), targs.to_vec()));
+                let name = format!("{}$slot", part.symbol(self.items, &code));
+                if part.has(&code) {
+                    data::emit(&mut self.module, &slot.named(&name))?
+                } else {
+                    self.module
+                        .declare_data(&name, Linkage::Import, true, false)
+                        .map_err(|e| format!("{name}: {e}"))?
+                }
+            }
+        };
+        self.statics.insert(key, d);
+        Ok(d)
     }
 
     /// The data holding text `t`'s bytes.

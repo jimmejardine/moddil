@@ -205,6 +205,12 @@ impl<'db> Tests<'db> {
         self.compiled.kept
     }
 
+    /// The parts the tests' code was compiled in, a mod's each, and which were read from
+    /// the cache: none where the code is one object, or made in memory.
+    pub fn parts(&self) -> &[CodePart] {
+        &self.compiled.parts
+    }
+
     /// Runs the `k`th of the tests compiled, with `options`: its observed values (those before
     /// a trap are given with it), and how it ended.
     pub fn run(&self, k: usize, options: Options) -> (Vec<Observed>, Result<(), Native>) {
@@ -212,6 +218,18 @@ impl<'db> Tests<'db> {
         let (observed, result, _) = self.compiled.run(k, os, options);
         (observed, result.map(|_| ()))
     }
+}
+
+/// A part of a run's code, where it is compiled and kept a mod at a time: a mod's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodePart {
+    /// The mod's name (`the prelude` for what is of no mod).
+    pub name: String,
+    /// How many functions it has.
+    pub functions: usize,
+    /// Whether its code was read from the cache of what the compiler made, and not
+    /// generated.
+    pub kept: bool,
 }
 
 /// Runs `fn main()` (function `index`) of `program` natively, with the program's arguments
@@ -236,7 +254,8 @@ pub fn run_main(
 }
 
 /// As [`run_main`], the code kept, as [`Tests::compile_kept`] keeps a test's. `ready` is told,
-/// once the code is there to run, whether it was read from the cache.
+/// once the code is there to run, whether it was read from the cache, and of each part it
+/// was compiled in.
 ///
 /// # Errors
 ///
@@ -247,11 +266,11 @@ pub fn run_main_kept(
     index: u32,
     args: Vec<String>,
     options: Options,
-    ready: &dyn Fn(bool),
+    ready: &dyn Fn(bool, &[CodePart]),
 ) -> Result<(String, Option<u8>), Native> {
     let compiled = lower::compile_kept(db, program, &[Item::Fn(index)], options.threads)
         .map_err(Native::Unsupported)?;
-    ready(compiled.kept);
+    ready(compiled.kept, &compiled.parts);
     let (_, result, exit) = compiled.run(0, Some(args), options);
     result.map(|shown| (shown, exit))
 }
