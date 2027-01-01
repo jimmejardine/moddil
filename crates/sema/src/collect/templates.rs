@@ -186,7 +186,8 @@ impl Collector<'_> {
 
     /// The methods of impl `index`, a derive of a trait whose derive function `f` is a
     /// template, or an impl `f`'s `#[derive_for]` makes (`for_types`): each of the template's
-    /// methods, collected where the template is, with its parameter and `Self` naming the type it is for.
+    /// methods, collected where the template is, with its parameter and `Self` naming the type it
+    /// is for.
     pub(super) fn template_methods(
         &mut self,
         f: FnId,

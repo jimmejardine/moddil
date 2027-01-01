@@ -238,7 +238,8 @@ def step_verify():
 # The crates every program goes through: a change to the sources of one reaches every
 # conformance area, unless `REACH` says which.
 COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-lower",
-            "moddil-interp", "moddil-native", "moddil-wasm", "moddil-llvm", "moddil-rt"}
+            "moddil-interp", "moddil-check", "moddil-backend", "moddil-native", "moddil-wasm",
+            "moddil-llvm", "moddil-num", "moddil-rt"}
 EVERY_AREA = "*"
 # What a change to a source file reaches, for `quick`: the conformance areas `tools/reach.json`
 # has for it, which `python tools/reach.py` measures (the areas whose tests run what few others

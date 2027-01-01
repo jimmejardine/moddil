@@ -3,9 +3,9 @@
 
 use super::{Regs, raise_from};
 
-/// Throws an exception of status `status` ([`crate::unwind::UNWIND`] or [`crate::unwind::ABORT`]) from code
-/// LLVM made: execution goes on at the landing pad of the nearest frame that has one for it,
-/// never here.
+/// Throws an exception of status `status` ([`crate::unwind::UNWIND`] or [`crate::unwind::ABORT`])
+/// from code LLVM made: execution goes on at the landing pad of the nearest frame that has one for
+/// it, never here.
 ///
 /// # Safety
 ///

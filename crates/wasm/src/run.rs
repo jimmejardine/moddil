@@ -1066,8 +1066,8 @@ impl Hosts {
         self.run_compiled(db, program, &c, plan, ran)
     }
 
-    /// The tests of `program` that `plan` has, compiled into `c`, run as [`Hosts::run_tests_within`]
-    /// says.
+    /// The tests of `program` that `plan` has, compiled into `c`, run as
+    /// [`Hosts::run_tests_within`] says.
     fn run_compiled(
         &self,
         db: &dyn Db,

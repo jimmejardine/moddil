@@ -1,10 +1,10 @@
 //! A completion port of the process's own, started at the first file operation that asks for
 //! it, with a thread waiting on it. A file is tied to it at its first read or write here; each
 //! operation under way is an [`Issued`], whose first field is its `OVERLAPPED`, kept in `ops` by
-//! its address, its number, until its completion comes. A file opened for overlapped I/O has no position of the OS's: a
-//! read or write at the position uses the one [`crate::files`] keeps, and moves it on once it
-//! has completed, past the bytes it read or wrote, those of a write that failed or was cancelled
-//! part of the way too.
+//! its address, its number, until its completion comes. A file opened for overlapped I/O has no
+//! position of the OS's: a read or write at the position uses the one [`crate::files`] keeps, and
+//! moves it on once it has completed, past the bytes it read or wrote, those of a write that failed
+//! or was cancelled part of the way too.
 //!
 //! An operation is cancelled by `CancelIoEx` of its `OVERLAPPED`, once it is marked as asked to
 //! end. What says how it went is its own completion: `ERROR_OPERATION_ABORTED` for one the OS
