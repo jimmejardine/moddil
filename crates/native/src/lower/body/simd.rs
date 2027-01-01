@@ -15,25 +15,9 @@ use moddil_syntax::TextRange;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::{clif_type, is_float, signed};
+use crate::lower::shared::lane_type;
 
 mod vector;
-
-/// A `Simd`'s lane type and lane count, from the call's type arguments.
-fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
-    let n = targs
-        .iter()
-        .find_map(|t| match t {
-            Ty::Len(n) => Some(*n as usize),
-            _ => None,
-        })
-        .ok_or("a `Simd` without its lane count")?;
-    let t = targs
-        .iter()
-        .find(|t| !matches!(t, Ty::Len(_)))
-        .cloned()
-        .unwrap_or(Ty::Bool);
-    Ok((t, n))
-}
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// For a `Simd` whose lanes fill 128-bit vectors exactly: the vector type, and how many.

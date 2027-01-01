@@ -36,6 +36,7 @@ mod frozen;
 mod header;
 mod kept;
 mod rt;
+pub mod shared;
 mod units;
 mod unwind;
 mod vtable;

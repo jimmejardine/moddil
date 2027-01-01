@@ -804,10 +804,11 @@ in.
 `crates/native` `lower/body/`, `crates/mir`; XL as a whole, each part M or L). Found by the
 codebase review of January 2027: 70 pairs of functions of the same name are half or more the
 same, about 1,850 lines, so a change to how MIR is lowered is written twice and can differ.
-- Eleven functions are the same line for line and read no backend's types. Move each to
-  `crates/mir` (or a crate both use): `os_fn` (48 lines) and `file_what` in `runtime.rs` and
-  `core_mod.rs`; `lane_type`, `reachable`, `char_option`, `heap`, `take_at`, `element`,
-  `operand_ty`, `drop_dyn` and `arguments` (S each).
+- Eight methods are the same line for line but for the type of a value (`ir::Value`, LLVM's
+  `Value`): `reachable`, `char_option`, `heap`, `take_at`, `element`, `operand_ty`, `drop_dyn`
+  and `arguments`. Each is written once, over a trait of what a backend emits, or as a
+  function of MIR alone where it emits nothing (`reachable`, `element`, `operand_ty`). What
+  reads no backend's types is in `moddil_native::shared` already (S each).
 - What each pair decides apart from the instructions it emits goes to `crates/mir`, as a plan
   the backend follows: which runtime function an operation calls and with what arguments
   (`buf`, 270 and 300 lines; `task`, 190 and 250; `str_intrinsic`, `mem_intrinsic`,

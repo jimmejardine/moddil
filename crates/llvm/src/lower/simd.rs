@@ -4,6 +4,7 @@
 //! a mask's a byte each; making vectors of the lanes is LLVM's to do.
 
 use moddil_mir::{BinOp, FloatOp, Operand, SimdOp, TrapClass};
+use moddil_native::shared::lane_type;
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
@@ -11,23 +12,6 @@ use moddil_syntax::TextRange;
 use super::body::{Lower, PlaceRef, Val};
 use super::place::{is_float, signed};
 use crate::ffi::{self, Type, Value};
-
-/// A `Simd`'s lane type and lane count, from the call's type arguments.
-fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
-    let n = targs
-        .iter()
-        .find_map(|t| match t {
-            Ty::Len(n) => Some(*n as usize),
-            _ => None,
-        })
-        .ok_or("a `Simd` without its lane count")?;
-    let t = targs
-        .iter()
-        .find(|t| !matches!(t, Ty::Len(_)))
-        .cloned()
-        .unwrap_or(Ty::Bool);
-    Ok((t, n))
-}
 
 impl Lower<'_, '_> {
     /// The address of a `Simd` or `Mask` operand: its value's, or what a borrow of one
