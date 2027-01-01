@@ -40,6 +40,9 @@ the CLI's tests (its commands, the projects on each runtime, the browser and Pyt
 `random_edits`, clippy, deny, links, `tour`, `examples` and `grammars`: run the steps
 themselves before committing.
 
+The `test` step checks the standard mods once with the `moddil` it built before the tests
+start (`prime`), so the tests' `moddil` processes find them in its cache of checked mods.
+
 There are no doc tests: the examples in the crates' documentation are text, not Rust.
 This script never installs anything; when a tool is missing it says how to install it.
 """
@@ -102,15 +105,20 @@ def toolchains():
 _cli = []
 
 
+def cli_path():
+    """Where Cargo puts the `moddil` command it builds."""
+    meta = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
+                          stdout=subprocess.PIPE, universal_newlines=True, cwd=str(ROOT)).stdout
+    exe = "moddil.exe" if os.name == "nt" else "moddil"
+    return Path(json.loads(meta)["target_directory"]) / "debug" / exe
+
+
 def moddil(*args):
     """The command line of the `moddil` command with `args`, the CLI built first (once)."""
     if not _cli:
         if not run("cargo", "build", "-q", "-p", "moddil"):
             sys.exit("the `moddil` command did not build")
-        meta = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
-                              stdout=subprocess.PIPE, universal_newlines=True, cwd=str(ROOT)).stdout
-        exe = "moddil.exe" if os.name == "nt" else "moddil"
-        _cli.append(str(Path(json.loads(meta)["target_directory"]) / "debug" / exe))
+        _cli.append(str(cli_path()))
     return [_cli[0], *args]
 
 
@@ -149,15 +157,39 @@ def step_deny():
     return run("cargo", "deny", "check")
 
 
+# The mods the CLI's tests' programs depend on, each checked once before the tests start:
+# the umbrella of the standard mods, and the mods it does not have.
+PRIMED = ["mods/moddil", "mods/remote", "mods/prop"]
+
+
+def prime():
+    """Checks the standard mods with the `moddil` the tests run, so its cache of checked mods
+    has them before the tests start. The cache is a compiler's own (`crates/interp`:
+    `checked`), so a `moddil` built again starts with none, and each of the tests that run at
+    once, a `moddil` process on a program of the standard mods, checked all of them itself:
+    ten seconds alone, near thirty beside the others. The tests' `moddil` is the one the
+    workspace's tests are built with, not `cargo build -p moddil`'s (their features differ),
+    so it is run where the tests' build left it. A check that fails here fails in the tests."""
+    exe = cli_path()
+    if exe.is_file():
+        for mod in PRIMED:
+            run(str(exe), "check", mod)
+
+
 def step_test():
     # The runtime library `moddil build` links with, which nothing else builds (its tests are
     # the CLI's).
     if not run("cargo", "build", "-q", "-p", "moddil-rt-main"):
         return False
     if nextest():
-        return run("cargo", "nextest", "run", "--workspace")
-    # The tests, not the benchmark `--all-targets` would run with them.
-    return run("cargo", "test", "--workspace", "--lib", "--bins", "--tests")
+        tests = ["cargo", "nextest", "run", "--workspace"]
+    else:
+        # The tests, not the benchmark `--all-targets` would run with them.
+        tests = ["cargo", "test", "--workspace", "--lib", "--bins", "--tests"]
+    if not run(*tests, "--no-run"):
+        return False
+    prime()
+    return run(*tests)
 
 
 # The packages whose tests run compiled code, for `verify`.
