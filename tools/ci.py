@@ -33,12 +33,15 @@ twice running (the tables are left in target/bench.csv and target/bench-compiled
 
 `quick` is not one of them: it checks what the uncommitted changes (`git status`) affect. It
 runs `cargo fmt`, the layout check on the changed `.moddil` files, the tests of each changed
-crate, and the conformance areas whose files changed (on every implementation). It cannot
-see which areas a change to the compiler or the prelude reaches, so name them:
-`ci.py quick borrows comparison`; a target may also be a package (`moddil-mir`). It leaves out
-the CLI's tests (its commands, the projects on each runtime, the browser and Python tests),
-`random_edits`, clippy, deny, links, `tour`, `examples` and `grammars`: run the steps
-themselves before committing.
+crate, and the conformance areas the changes reach (on every implementation): those whose
+files changed, those the table `REACH` below gives a changed file of the compiler (every
+area, for a file it has no line for, and for the prelude and the core mods), and those with a
+test that depends on a changed mod. For a changed mod, example or the tour it runs the CLI's
+tests of its projects too. It says what it chose; name more areas, or a package, after it:
+`ci.py quick borrows comparison moddil-mir`. It leaves out the CLI's other tests (its
+commands, the projects of what did not change, the browser and Python tests), `random_edits`,
+clippy, deny, links, `tour`, `examples` and `grammars`: run the steps themselves before
+committing.
 
 The `test` step checks the standard mods once with the `moddil` it built before the tests
 start (`prime`), so the tests' `moddil` processes find them in its cache of checked mods.
@@ -204,9 +207,70 @@ def step_verify():
     return run("cargo", "test", *packages, "--lib", "--bins", "--tests", env=env)
 
 
-# What `quick` cannot see the reach of: a change to these crates can affect any area.
+# The crates every program goes through: a change to the sources of one reaches every
+# conformance area, unless `REACH` says which.
 COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-interp",
-            "moddil-native", "moddil-wasm"}
+            "moddil-native", "moddil-wasm", "moddil-llvm", "moddil-rt"}
+EVERY_AREA = "*"
+# What a change reaches, for `quick`: the conformance areas that hold what is under a path
+# (a file, or a directory with all beneath it) to the reference. A changed file runs the
+# areas of every line it is under; a source file of a `COMPILER` crate under no line, every
+# area, as do the prelude and the core mods, which every program is built on. `quick` prints
+# what it chose. A line is a claim that a change there cannot break another area: add one
+# when that is known, and add an area to one when a change there broke it.
+REACH = {
+    "crates/mir/src/ownership": "borrows boxes closures iteration linear ownership rc "
+                                "refinements slices views",
+    "crates/mir/src/ownership.rs": "borrows boxes closures iteration linear ownership rc "
+                                   "refinements slices views",
+    "crates/mir/src/linear.rs": "linear ownership",
+    "crates/mir/src/effects.rs": "alloc concurrency effects",
+    "crates/mir/src/lengths.rs": "arrays comptime generics",
+    "crates/sema/src/exhaust.rs": "enums match patterns",
+    "crates/sema/src/units.rs": "numbers units",
+    "crates/sema/src/check/units.rs": "numbers units",
+    "crates/sema/src/collect/units.rs": "numbers units",
+    "crates/sema/src/derive.rs": "comptime derive",
+    "crates/sema/src/collect/templates.rs": "comptime derive",
+    "crates/sema/src/lower/templates.rs": "comptime derive",
+    "crates/sema/src/reflect.rs": "comptime derive",
+    "crates/sema/src/components.rs": "components",
+    "crates/sema/src/constfold.rs": "arrays comptime literals numbers",
+    "crates/sema/src/constvalue.rs": "arrays comptime literals numbers",
+    "crates/sema/src/check/comptime.rs": "arrays comptime literals numbers",
+    "crates/sema/src/collect/tags.rs": "comptime literals",
+    "crates/sema/src/collect/attrs.rs": "attributes",
+    "crates/sema/src/check/closures.rs": "closures",
+    "crates/sema/src/check/contracts.rs": "contracts refinements",
+    "crates/sema/src/check/errors.rs": "errors",
+    "crates/sema/src/check/linear.rs": "linear",
+    "crates/sema/src/check/lent.rs": "borrows views",
+    "crates/sema/src/check/operators.rs": "arithmetic bitwise comparison logic numbers operators",
+    "crates/sema/src/check/patterns.rs": "match patterns",
+    "crates/sema/src/lower/patterns.rs": "match patterns",
+    "crates/sema/src/check/placement.rs": "alloc boxes",
+    "crates/sema/src/modules.rs": "modules names",
+    "crates/sema/src/validate/modules.rs": "modules names",
+    "crates/sema/src/validate/effects.rs": "effects",
+    "crates/sema/src/validate/entry.rs": "items main",
+    "crates/sema/src/wrap.rs": "wrappers",
+    "crates/sema/src/lower/wrappers.rs": "wrappers",
+    "crates/sema/src/lower/property.rs": "items",
+    "crates/interp/src/natives/simd.rs": "simd",
+    "crates/interp/src/natives/text.rs": "text",
+    "crates/interp/src/machine/tasks.rs": "concurrency",
+    "crates/interp/src/machine/ffi.rs": "ffi",
+    "crates/wasm/src/clif_simd.rs": "simd",
+    "crates/layout/src/c_abi.rs": "ffi",
+    "crates/gpu/src": "gpu",
+    "crates/ffi/src": "ffi",
+    "crates/sched/src": "concurrency",
+    "crates/os/src": "main os",
+    "reference/2027/prelude": EVERY_AREA,
+    "reference/2027/core": EVERY_AREA,
+}
+# The CLI's tests of the projects, which name each project's test for its directory.
+PROJECTS = ROOT / "crates" / "moddil" / "tests" / "projects.rs"
 # Files every package depends on: a change to one runs every package's tests.
 WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
 SUITE = ROOT / "conformance" / "2027"
@@ -231,6 +295,46 @@ def areas():
     return sorted(p.name for p in SUITE.iterdir() if p.is_dir())
 
 
+def reach(path, crates):
+    """The conformance areas a change to `path` reaches by `REACH`, and why: `None` for a
+    path that is no source of the compiler and that `REACH` has no line for."""
+    under = [at for at in REACH if path == at or path.startswith(at + "/")]
+    if under:
+        found = set()
+        for at in under:
+            found |= set(areas()) if REACH[at] == EVERY_AREA else set(REACH[at].split())
+        return found, "`REACH` has {}".format(", ".join(sorted(under)))
+    parts = path.split("/")
+    source = (len(parts) > 3 and parts[0] == "crates" and parts[2] == "src"
+              and parts[-1] != "tests.rs" and "snapshots" not in parts)
+    if source and crates.get(parts[1]) in COMPILER:
+        return set(areas()), "`REACH` has no line for it"
+    return None
+
+
+def mod_users(mod):
+    """The conformance areas with a test that depends on the standard mod `mod`: by its
+    manifest, or through the umbrella `mods/moddil` if that has the mod."""
+    names = [mod]
+    umbrella = (ROOT / "mods" / "moddil" / "moddil.toml").read_text(encoding="utf-8")
+    if '"../{}"'.format(mod) in umbrella:
+        names.append("moddil")
+    found = set()
+    for manifest in SUITE.glob("*/**/moddil.toml"):
+        text = manifest.read_text(encoding="utf-8")
+        if any('mods/{}"'.format(n) in text for n in names):
+            found.add(manifest.relative_to(SUITE).parts[0])
+    return found
+
+
+def project_tests(path):
+    """The CLI's tests (`PROJECTS`) of the projects in the directory `path` is in: that of
+    a mod, an example or the tour."""
+    top = "/".join(path.split("/")[:2]) + "/"
+    listed = re.findall(r'(\w+) => "([^"]+)"', PROJECTS.read_text(encoding="utf-8"))
+    return {name for name, at in listed if (at + "/").startswith(top)}
+
+
 def changed_paths():
     """The paths `git status` lists, both sides of a rename, with forward slashes."""
     out = subprocess.run(["git", "status", "--porcelain", "-uall"], stdout=subprocess.PIPE,
@@ -244,13 +348,22 @@ def changed_paths():
 
 def affected(paths, targets):
     """What `quick` runs for the changed `paths` and the named `targets`: the packages whose
-    tests run, the conformance areas, the suite's own checks, the changed `.moddil` files, and
-    notes on what it leaves to other steps."""
+    tests run, the conformance areas, the suite's own checks, the changed `.moddil` files, the
+    CLI's tests of the changed projects, and notes: what reached which areas, and what it
+    leaves to other steps."""
     crates = packages()
     names = set(crates.values())
     pkgs, run_areas, meta, moddil_files, notes = set(), set(), set(), set(), set()
+    projects = set()
     for path in paths:
         parts = path.split("/")
+        reached = reach(path, crates)
+        if reached:
+            found, why = reached
+            run_areas |= found
+            every = len(found) == len(areas())
+            notes.add("{} reaches {} ({})".format(
+                path, "every area" if every else ", ".join(sorted(found)), why))
         if path.endswith(".moddil") and any(path.startswith(src + "/") for src in MODDIL_SOURCES):
             if (ROOT / path).is_file():
                 moddil_files.add(path)
@@ -272,23 +385,25 @@ def affected(paths, targets):
             meta.add(AREA_LIST_TEST)
         elif parts[:2] == ["reference", "grammar"]:
             pkgs |= {"moddil-grammar", "moddil-syntax"}
-        elif parts[:3] in (["reference", "2027", "prelude"], ["reference", "2027", "core"]):
-            notes.add("the prelude or a core mod changed: name the areas it affects, "
-                      "e.g. `ci.py quick iteration`")
         elif parts[:2] == ["reference", "2027"] and path.endswith(".md"):
             meta.add(COVERAGE_TEST)
-        elif parts[0] in ("mods", "tour", "examples"):
-            notes.add("{}/ changed: it runs in the `test`, `tour` and `examples` steps"
-                      .format(parts[0]))
+        elif parts[0] in ("mods", "tour", "examples") and len(parts) > 2:
+            # Its own projects' tests, with the CLI, and the areas whose tests depend on it.
+            mine = project_tests(path)
+            users = mod_users(parts[1]) if parts[0] == "mods" else set()
+            projects |= mine
+            run_areas |= users
+            notes.add("{}/{} changed: {} ran; what else depends on it runs in the `test`, "
+                      "`tour` and `examples` steps".format(
+                          parts[0], parts[1],
+                          ", ".join(["the CLI's tests " + t + "::" for t in sorted(mine)]
+                                    + ["area " + a for a in sorted(users)]) or "nothing"))
     for t in targets:
         if t in names:
             pkgs.add(t)
         else:
             run_areas.add(t)
-    if pkgs & COMPILER and not run_areas:
-        notes.add("no conformance areas ran: name the ones your change affects, "
-                  "e.g. `ci.py quick borrows`")
-    return pkgs, run_areas, meta, sorted(moddil_files), sorted(notes)
+    return pkgs, run_areas, meta, sorted(moddil_files), sorted(projects), sorted(notes)
 
 
 def bad_targets(targets):
@@ -298,17 +413,29 @@ def bad_targets(targets):
 
 
 def step_quick(targets=()):
-    # The CLI (`crates/moddil`) is never built: its tests build and run whole projects, in
+    # The CLI (`crates/moddil`) is built only for a change to a mod, an example or the tour,
+    # whose projects' tests it runs: its other tests build and run whole projects, in
     # browsers and Python too, and the layout check uses the formatter's example instead.
-    pkgs, run_areas, meta, moddil_files, notes = affected(changed_paths(), targets)
+    pkgs, run_areas, meta, moddil_files, projects, notes = affected(changed_paths(), targets)
     ok = run("cargo", "fmt", "--all", "--check")
     if moddil_files:
         ok = moddil_layout(moddil_files) and ok
     suite = sorted(run_areas) + sorted(meta)
-    if not pkgs and not suite:
+    if len(run_areas) == len(areas()):
+        print("quick: every conformance area")
+    elif run_areas:
+        print("quick: the conformance areas " + ", ".join(sorted(run_areas)))
+    if projects:
+        # The runtime library the projects' native tests link with.
+        ok = run("cargo", "build", "-q", "-p", "moddil-rt-main") and ok
+    if not pkgs and not suite and not projects:
         print("nothing the changes affect has tests here")
     elif nextest():
         filters = ["package({})".format(p) for p in sorted(pkgs)]
+        if projects:
+            filters.append("(package(moddil) & binary(projects) & test(/^({})::/))"
+                           .format("|".join(projects)))
+            pkgs = pkgs | {"moddil"}
         if suite:
             # An area is one test, or, a long one, a module of them (`main::part1`).
             filters.append("(package(moddil-conformance) & test(/^(r#)?({})(::.*)?$/))"
@@ -328,6 +455,9 @@ def step_quick(targets=()):
             # area whose name has another's in it runs with it.
             ok = run("cargo", "test", "-p", "moddil-conformance", "--test", "suite", "--",
                      *suite) and ok
+        if projects:
+            ok = run("cargo", "test", "-p", "moddil", "--test", "projects", "--",
+                     *[name + "::" for name in projects]) and ok
     for n in notes:
         print("note: " + n)
     return ok

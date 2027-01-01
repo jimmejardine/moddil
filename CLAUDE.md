@@ -4,9 +4,12 @@
 
 - **While working**, after each change: `python tools/ci.py quick [AREA...]`. It runs what the
   uncommitted changes affect: `cargo fmt`, the layout of the changed `.moddil` files, the tests
-  of each crate you changed, and the conformance areas whose files you changed, on every
-  implementation. It cannot see which areas a change to the compiler or the prelude reaches:
-  name them (`python tools/ci.py quick borrows comparison`), or a package (`moddil-mir`).
+  of each crate you changed, and the conformance areas the change reaches, on every
+  implementation: those whose files changed, and those the table `REACH` in `tools/ci.py`
+  gives a changed file of the compiler (every area, under a minute, for a file it has no line
+  for, and for the prelude). It prints what it chose: name more areas or a package after it
+  (`python tools/ci.py quick borrows moddil-mir`), and add a line to `REACH` when you know
+  what a file reaches.
 - **Before each commit**: `python tools/ci.py fmt clippy`, and `quick` with the areas or
   packages the change reaches. Not the steps below: they take minutes, and a piece of work is
   many commits.
@@ -16,8 +19,10 @@
   Python tests), `tour` and `examples`. If only `fmt` or `clippy` fails, fix it and run that
   step again, not the others. If a test fails, run the whole `test` step again once it is
   fixed: it stops at the first failure, so the tests after it did not run.
-- If the change touches the CLI (`crates/moddil`), `mods/`, `tour/` or `examples/`, `quick` does
-  not exercise them: while working, run the CLI's tests the change reaches
+- If the change touches `mods/`, `tour/` or `examples/`, `quick` runs the CLI's tests of the
+  changed project (`compress::native` and so on) and the conformance areas whose tests depend
+  on the mod, not what else depends on it. If it touches the CLI (`crates/moddil`), `quick`
+  does not exercise it: while working, run the CLI's tests the change reaches
   (`cargo nextest run -p moddil -E 'test(<name>)'`), not the whole `test` step.
 - If the change touches what removes checks from compiled code (`crates/mir/src/proven.rs` and
   the files under `proven/`, `marks.rs`, `inline.rs`), run `python tools/ci.py verify` too,
