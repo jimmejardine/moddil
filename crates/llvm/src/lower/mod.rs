@@ -37,6 +37,7 @@ pub(crate) mod shim;
 mod simd;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
 use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Site, Slot};
@@ -56,6 +57,58 @@ pub(crate) enum Link {
     /// It is an object a linker links with the runtime.
     Object,
 }
+
+/// Which part of a program's code a module is, where a release build's code is an object
+/// for each mod that has some of it (`crate::parts`, as `moddil_native`'s `lower/units.rs`
+/// has a debug build's): every function the program compiles to, with the name its symbol
+/// has in every part and the unit it is of, and the unit this module is.
+pub(crate) struct Part {
+    pub(crate) names: Rc<Instances>,
+    pub(crate) units: Rc<Vec<u32>>,
+    pub(crate) me: u32,
+    /// The part's name among those linked, which its symbols of the program's tables have.
+    pub(crate) tag: String,
+}
+
+/// Whose a function is, in a part of a program's code.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// This part's, which the others call by its name.
+    Mine,
+    /// Another part's.
+    Theirs,
+    /// One the program's list does not have: this part's alone.
+    Local,
+}
+
+impl Part {
+    fn whose(&self, code: &Code) -> Whose {
+        match self.names.index_of(code) {
+            Some(i) if self.units[i] == self.me => Whose::Mine,
+            Some(_) => Whose::Theirs,
+            None => Whose::Local,
+        }
+    }
+
+    /// The name of `code`'s symbol, in every part.
+    fn symbol(&self, items: &ItemTree, code: &Code) -> String {
+        match self.names.index_of(code) {
+            Some(i) => self.names.symbol(i).to_string(),
+            None => {
+                let mut own = Instances::default();
+                let (i, _) = own.reach(items, code);
+                own.symbol(i).to_string()
+            }
+        }
+    }
+}
+
+/// How deep the copies of other parts' functions go, each there for LLVM to inline: a
+/// function this part calls, and one that calls.
+const COPIED_DEEP: u8 = 2;
+
+/// The most statements and terminators a function of another part has to be copied.
+const COPIED_SIZE: usize = 48;
 
 /// A function with a MIR body, declared.
 #[derive(Clone)]
@@ -127,6 +180,14 @@ pub(crate) struct Compiler<'db> {
     pub(crate) uses_alloc: bool,
     /// The symbols in use, so that no two functions made here share one.
     names: HashSet<String>,
+    /// Where the module is one part of the program's code, which part.
+    pub(crate) part: Option<Part>,
+    /// In a part: the word that holds where its sites begin among the program's.
+    site_base: Option<Value>,
+    /// In a part: how far from the part's own code each copy of another part's function
+    /// is, and the function being compiled.
+    copies: HashMap<usize, u8>,
+    copy_depth: u8,
 }
 
 /// The LLVM type of a scalar that is not a pointer.
@@ -151,6 +212,7 @@ impl<'db> Compiler<'db> {
         ir: Ir,
         link: Link,
         threads: Threads,
+        part: Option<Part>,
     ) -> Result<Compiler<'db>, String> {
         if spec.word() != Scalar::I64 {
             return Err(format!("LLVM's lowering for {}", spec.name()));
@@ -191,6 +253,10 @@ impl<'db> Compiler<'db> {
             intrinsics: HashMap::new(),
             uses_alloc: *moddil_sema::installs_alloc(db, program),
             names: HashSet::new(),
+            part,
+            site_base: None,
+            copies: HashMap::new(),
+            copy_depth: 0,
         })
     }
 
@@ -306,6 +372,13 @@ impl<'db> Compiler<'db> {
     /// A function in the platform's C convention, `name`, of type `ty`: one the host, the
     /// runtime or C calls.
     pub(crate) fn c_fn(&mut self, name: &str, ty: Type, export: bool) -> Value {
+        // The wrapper C calls a function through is the program's; any other that is not
+        // exported, the module's alone.
+        let name = &if export || name.starts_with("moddil_callback_") {
+            name.to_string()
+        } else {
+            self.alone(name)
+        };
         let f = self.ir.function(name, ty);
         self.names.insert(name.to_string());
         self.made(f);
@@ -313,6 +386,16 @@ impl<'db> Compiler<'db> {
             self.ir.set_hidden(f);
         }
         f
+    }
+
+    /// The name of a function that is this module's alone, `name`: in a part of the
+    /// program's code, with the part's name after it, as each part may have one and a
+    /// function with a frame is a symbol of its object ([`crate::eh`]).
+    pub(crate) fn alone(&self, name: &str) -> String {
+        match &self.part {
+            Some(part) => format!("{name}${}", part.tag),
+            None => name.to_string(),
+        }
     }
 
     /// The personality of every function here: one nothing calls, since the runtime finds
@@ -323,9 +406,12 @@ impl<'db> Compiler<'db> {
 
     /// Declares what every module has: the personality.
     pub(crate) fn begin(&mut self) {
+        if self.personality.is_some() {
+            return;
+        }
         let ir = &self.ir;
         let ty = ir.variadic(ir.i32, &[]);
-        let f = ir.function("moddil_personality", ty);
+        let f = ir.function(&self.alone("moddil_personality"), ty);
         ir.attribute_fn(f, ffi::FUNCTION, ir.text_attribute("frame-pointer", "all"));
         ir.set_hidden(f);
         ir.at(ir.block(f));
@@ -477,8 +563,19 @@ impl<'db> Compiler<'db> {
         status: bool,
     ) -> Result<Func, String> {
         let ty = self.signature(&params, &ret, Self::is_closure(code), status)?;
-        let (i, _) = self.instances.reach(self.items, code);
-        let name = self.instances.symbol(i).to_string();
+        // In a part of the program's code it is the part's if the part has it, and
+        // another's to define if not, under the name every part calls it by.
+        let (i, whose) = match &self.part {
+            Some(part) => (
+                (self.instances).reach_as(self.items, code, &part.names),
+                part.whose(code),
+            ),
+            None => (self.instances.reach(self.items, code).0, Whose::Mine),
+        };
+        let name = match whose {
+            Whose::Local => self.alone(self.instances.symbol(i)),
+            _ => self.instances.symbol(i).to_string(),
+        };
         let f = self.moddil_fn(&name, ty);
         let func = Func {
             f,
@@ -489,8 +586,28 @@ impl<'db> Compiler<'db> {
             quiet: !self.mono.effects(code).unwinds,
         };
         self.fns.push(func.clone());
-        self.queue.push(i);
+        match whose {
+            Whose::Mine | Whose::Local => self.queue.push(i),
+            // A small one's body is here too, for LLVM to inline and not to emit: what
+            // the part's object is made from has it, so its key does.
+            Whose::Theirs if self.copied(code) => {
+                self.ir.set_linkage(f, ffi::AVAILABLE_EXTERNALLY);
+                self.copies.insert(i, self.copy_depth + 1);
+                self.queue.push(i);
+            }
+            Whose::Theirs => self.ir.no_personality(f),
+        }
         Ok(func)
+    }
+
+    /// Whether another part's function `code`, named by the function being compiled, has
+    /// its body here too: a small one, near enough the part's own code.
+    fn copied(&self, code: &Code) -> bool {
+        self.copy_depth < COPIED_DEEP
+            && self.mono.code(code).is_some_and(|body| {
+                let size: usize = body.blocks.iter().map(|b| b.statements.len() + 1).sum();
+                size <= COPIED_SIZE
+            })
     }
 
     /// `code`'s function as a vtable's slot calls it, one whose calls expect a status if
@@ -516,7 +633,17 @@ impl<'db> Compiler<'db> {
             .collect();
         let ret = body.locals[0].ty.clone();
         let ty = self.signature(&params, &ret, Self::is_closure(code), true)?;
-        let name = self.instances.in_slot(self.items, code);
+        let (name, whose) = match &self.part {
+            Some(part) => (
+                format!("{}$status", part.symbol(self.items, code)),
+                part.whose(code),
+            ),
+            None => (self.instances.in_slot(self.items, code), Whose::Mine),
+        };
+        let name = match whose {
+            Whose::Local => self.alone(&name),
+            _ => name,
+        };
         let f = self.moddil_fn(&name, ty);
         let func = Func {
             f,
@@ -527,7 +654,10 @@ impl<'db> Compiler<'db> {
             quiet: !self.mono.effects(code).unwinds,
         };
         self.in_slots.insert(code.clone(), func.clone());
-        self.slot_queue.push((code.clone(), func.clone()));
+        match whose {
+            Whose::Mine | Whose::Local => self.slot_queue.push((code.clone(), func.clone())),
+            Whose::Theirs => self.ir.no_personality(f),
+        }
         Ok(func)
     }
 
@@ -554,7 +684,9 @@ impl<'db> Compiler<'db> {
             if let Some(i) = self.queue.pop() {
                 let code = self.instances.code(i).clone();
                 let func = self.fns[i].clone();
+                self.copy_depth = self.copies.get(&i).copied().unwrap_or(0);
                 self.body_of(&code, &func)?;
+                self.copy_depth = 0;
             } else if let Some((code, func)) = self.slot_queue.pop() {
                 self.body_of(&code, &func)?;
             } else {
@@ -648,7 +780,23 @@ impl<'db> Compiler<'db> {
             return Ok(*g);
         }
         let l = self.layouts.of(ty)?;
-        let g = self.emit(&moddil_layout::statics::slot(&l));
+        let slot = moddil_layout::statics::slot(&l);
+        // One for the whole program: in a part of its code, the slot is of the part that
+        // has the const's function, under its name with `$slot`, and the others name it.
+        let code = Code::Item(Instance::new(Item::Fn(f), targs.to_vec()));
+        let g = match (self.part.as_ref()).map(|p| (p.whose(&code), p.symbol(self.items, &code))) {
+            None | Some((Whose::Local, _)) => self.emit(&slot),
+            Some((Whose::Mine, name)) => {
+                let g = self.emit(&slot.named(&format!("{name}$slot")));
+                self.ir.set_hidden(g);
+                g
+            }
+            Some((Whose::Theirs, name)) => {
+                let g = self.ir.extern_global(&format!("{name}$slot"));
+                self.ir.set_hidden(g);
+                g
+            }
+        };
         self.statics.insert(key, g);
         Ok(g)
     }
@@ -744,5 +892,42 @@ impl<'db> Compiler<'db> {
     pub(crate) fn site(&mut self, s: Site) -> u32 {
         self.sites.push(s);
         (self.sites.len() - 1) as u32
+    }
+
+    /// Site `n`'s number as code passes it to the runtime, an `i32` made where the code
+    /// is: the number itself (`n` may have `moddil_rt::UNCONTAINED` set), or in a part of
+    /// the program's code, whose sites are counted from where the part's begin, that and
+    /// the number.
+    pub(crate) fn site_value(&mut self, n: u32) -> Value {
+        let Some(part) = &self.part else {
+            return self.ir.i32(n);
+        };
+        let ir = &self.ir;
+        let base = *self.site_base.get_or_insert_with(|| {
+            let g = ir.extern_global(&format!("{}${}", crate::parts::SITE_BASE, part.tag));
+            ir.set_hidden(g);
+            ir.set_constant(g);
+            g
+        });
+        let flag = n & moddil_rt::UNCONTAINED;
+        let site = ir.add(
+            ir.load(ir.i32, base, 4),
+            ir.i32(n & !moddil_rt::UNCONTAINED),
+        );
+        if flag == 0 {
+            site
+        } else {
+            ir.or(site, ir.i32(flag))
+        }
+    }
+
+    /// The names of the functions compiled, each with its code, and of those compiled a
+    /// second time for a vtable's slot, and the functions C calls through a wrapper.
+    pub(crate) fn listed(self) -> (Instances, Vec<Code>, Vec<u32>) {
+        let mut in_slots: Vec<Code> = self.in_slots.into_keys().collect();
+        in_slots.sort_by_cached_key(|c| moddil_mir::symbol(self.items, c));
+        let mut callbacks: Vec<u32> = self.callbacks.into_keys().collect();
+        callbacks.sort_unstable();
+        (self.instances, in_slots, callbacks)
     }
 }

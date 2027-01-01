@@ -1,0 +1,262 @@
+//! A release build's code, an object for each mod that has some of it: what
+//! `moddil_native`'s `lower/units.rs` does for a debug build, with LLVM's modules.
+//!
+//! - The program is lowered once as it is for one object, and nothing of that is compiled:
+//!   it gives the list of the functions the program compiles to, each with the name its
+//!   symbol has. Each is of a unit as `moddil_native::parts::unit_of` says.
+//! - A module is then made for each unit, of the unit's functions in the order of their
+//!   names. A function of another unit is a declaration, and where it is small its body is
+//!   there too, for LLVM to inline and not to emit (`available_externally`): without, no
+//!   call across two mods would be inlined, which a release build is for.
+//! - A module's key is a hash of its text before any pass runs, which is all its object is
+//!   made from, with the machine and the options: what was copied in from other units is in
+//!   the text, so a change to a function another mod's code had inlined changes the key of
+//!   that mod's object too. An object kept under the key is read in place of the passes and
+//!   the code generation, which are nearly all a release build takes.
+//! - What the whole program's object has once (the tables of sites, `moddil_exit_code`, the
+//!   options) is in one more module, made on every build of a changed program, with for
+//!   each part the word that holds where its sites begin, and the function that registers
+//!   every part's table of frames, which the entry calls.
+
+use std::rc::Rc;
+
+use moddil_layout::Data;
+use moddil_native::parts::{OWN, name_of, tag, unit_of};
+use moddil_native::{Build, BuiltParts, CodePart, Native};
+use moddil_sema::{Database, Item, Lang, Program, Ty};
+use sha2::{Digest, Sha256};
+
+use crate::emit::{Machine, Opt};
+use crate::ir::Ir;
+use crate::lower::shim::FRAMES;
+use crate::lower::{Compiler, Link, Part};
+use crate::{eh, ffi, files_of};
+
+/// The word that holds where a part's sites begin among the program's, with the part's
+/// name after it.
+pub(crate) const SITE_BASE: &str = "moddil_site_base";
+
+/// The function that registers every part's table of frames.
+pub(crate) const REGISTER: &str = "moddil_register_frames_all";
+
+/// What is kept of a program built from parts, under the key of the program whole: each
+/// part's key, its name and how many functions it has, and the object of the program's
+/// tables.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Linked {
+    parts: Vec<(String, String, usize)>,
+    tables: Vec<u8>,
+}
+
+/// A part's object and the object of its table of frames, as one entry of the cache.
+fn packed(object: &[u8], frames: &[u8]) -> Vec<u8> {
+    let mut bytes = (object.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(object);
+    bytes.extend_from_slice(frames);
+    bytes
+}
+
+fn unpacked(bytes: &[u8]) -> Option<[Vec<u8>; 2]> {
+    let (n, rest) = bytes.split_first_chunk::<8>()?;
+    let (object, frames) = rest.split_at_checked(usize::try_from(u64::from_le_bytes(*n)).ok()?)?;
+    Some([object.to_vec(), frames.to_vec()])
+}
+
+/// As [`crate::build_object`], the code an object for each mod that has some of it (and the
+/// object of its frames' table after each), each kept in the cache under the key of what it
+/// is made from and read where the compiler made the same before; last, the object of the
+/// program's tables. `made_as` is what the objects depend on beside the program. `None` for
+/// a program built as one object: `MODDIL_CODE_PARTS=off`, or a `main` whose result has a
+/// `dyn` value the program shows (what shows it reads a vtable's type by its number in the
+/// program, which a part's vtable does not have).
+///
+/// # Errors
+///
+/// As [`crate::build_object`]'s.
+pub fn build_parts(
+    db: &Database,
+    program: Program,
+    index: u32,
+    how: Build,
+    made_as: &str,
+) -> Result<Option<BuiltParts>, Native> {
+    if moddil_native::parts::whole() || !moddil_interp::checked::keeps() {
+        return Ok(None);
+    }
+    built(db, program, index, how, made_as).map_err(Native::Unsupported)
+}
+
+fn built(
+    db: &Database,
+    program: Program,
+    index: u32,
+    how: Build,
+    made_as: &str,
+) -> Result<Option<BuiltParts>, String> {
+    let made_as = format!("parts {made_as}");
+    let keys = |whole: &[u8]| {
+        let whole = postcard::from_bytes::<Linked>(whole).ok()?;
+        Some(whole.parts.into_iter().map(|p| p.0).collect())
+    };
+    if let Some((whole, units)) =
+        moddil_interp::checked::made_of_units(db, program, &made_as, &keys)
+        && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
+        && let Some(units) = units
+            .iter()
+            .map(|u| unpacked(u))
+            .collect::<Option<Vec<_>>>()
+    {
+        let mut objects: Vec<Vec<u8>> = units.into_iter().flatten().collect();
+        objects.push(whole.tables);
+        return Ok(Some(BuiltParts {
+            objects,
+            kept: true,
+            parts: Vec::new(),
+        }));
+    }
+    let api = ffi::api()?;
+    // A release build is not a debug one (`target.debug`).
+    let spec = how.target.release();
+    let machine = Machine::new(api, &spec, Opt::Speed)?;
+    let main = Item::Fn(index);
+    let compiler = |part: Option<Part>| -> Result<Compiler<'_>, String> {
+        let ir = Ir::new(api, "moddil");
+        machine.describe(&ir);
+        Compiler::new(db, program, spec, ir, Link::Object, how.threads, part)
+    };
+    // The program as one module, for the list of what it compiles to.
+    let (names, in_slots, callbacks, ret) = {
+        let mut c = compiler(None)?;
+        let ret = c.build(&[main])?[0].ret.clone();
+        let (names, in_slots, callbacks) = c.listed();
+        (Rc::new(names), in_slots, callbacks, ret)
+    };
+    let items = moddil_sema::item_tree(db, program);
+    let files = program.files(db);
+    let units: Vec<u32> = (names.iter())
+        .map(|(code, _)| unit_of(items, files, code))
+        .collect();
+    let units = Rc::new(units);
+    let unit_of_code = |code: &moddil_mir::Code| names.index_of(code).map_or(OWN, |i| units[i]);
+    // The program's own first, which has the entry; then the others, in their order.
+    let mut order: Vec<u32> = units.iter().copied().filter(|u| *u != OWN).collect();
+    order.sort_unstable();
+    order.dedup();
+    order.insert(0, OWN);
+    let mut lowered = Vec::new();
+    for &me in &order {
+        let name = name_of(items, me);
+        let part = Part {
+            names: names.clone(),
+            units: units.clone(),
+            me,
+            tag: tag(&name),
+        };
+        let mut c = compiler(Some(part))?;
+        c.begin();
+        // Its functions, in the order of their names: the same module whatever order the
+        // program reaches them in.
+        let mut mine: Vec<usize> = (0..names.len()).filter(|&i| units[i] == me).collect();
+        mine.sort_unstable_by_key(|&i| names.symbol(i));
+        let mut functions = mine.len();
+        for i in mine {
+            c.declare_body(names.code(i))?;
+        }
+        for code in in_slots.iter().filter(|code| unit_of_code(code) == me) {
+            c.declare_for_slot(code, true)?;
+            functions += 1;
+        }
+        for &f in &callbacks {
+            let code = moddil_mir::Code::Item(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
+            if unit_of_code(&code) == me {
+                c.fn_pointer(f)?;
+            }
+        }
+        if me == OWN {
+            c.build(&[main])?;
+        } else {
+            c.compile_queued()?;
+        }
+        let mut key = Sha256::new();
+        key.update(format!("a part by LLVM {made_as} {spec:?}\n").as_bytes());
+        key.update(c.ir.text().as_bytes());
+        let key: String = (key.finalize().iter())
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        lowered.push((key, name, functions, c));
+    }
+    let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();
+    let before = moddil_interp::checked::made_units(&keys);
+    let (mut objects, mut parts, mut linked) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut sites, mut dyn_types, mut bases) = (Vec::new(), Vec::new(), Vec::new());
+    for ((key, name, functions, mut c), before) in lowered.into_iter().zip(before) {
+        bases.push((tag(&name), sites.len() as u32));
+        sites.append(&mut c.sites);
+        dyn_types.append(&mut c.dyn_types);
+        let before = before
+            .and_then(|mut parts| parts.pop())
+            .and_then(|bytes| unpacked(&bytes));
+        parts.push(CodePart {
+            name: name.clone(),
+            functions,
+            kept: before.is_some(),
+        });
+        let [object, frames] = match before {
+            Some(kept) => kept,
+            None => {
+                let object = machine.object(&c.ir)?;
+                let frames = eh::table(&object, &format!("{FRAMES}${}", tag(&name)))?;
+                moddil_interp::checked::keep_unit(&key, &name, &[packed(&object, &frames)]);
+                [object, frames]
+            }
+        };
+        objects.push(object);
+        objects.push(frames);
+        linked.push((key, name, functions));
+    }
+    if sites.len() >= moddil_rt::UNCONTAINED as usize {
+        return Err("a program with more sites than a number holds".to_string());
+    }
+    // What is the program's alone.
+    let mut c = compiler(None)?;
+    c.begin();
+    let exit = c.prelude_ty(Lang::ExitCode)?;
+    if ret != Ty::Unit && ret.adt() != exit.adt() && !dyn_types.is_empty() {
+        let show = moddil_native::show::Show::new(items, &dyn_types, c.layouts.word());
+        if !show.table(&ret).0.dyns.is_empty() {
+            return Ok(None);
+        }
+    }
+    c.sites = sites;
+    c.dyn_types = dyn_types;
+    c.exit_code(&ret)?;
+    c.site_tables(&files_of(db, program));
+    c.run_options(how.parallel, how.workers);
+    c.no_unwind_table();
+    let fty = c.ir.fn_type(c.ir.void, &[]);
+    let register = c.c_fn(REGISTER, fty, true);
+    let one = c.ir.fn_type(c.ir.void, &[c.ir.ptr]);
+    let rt = c.ir.function("moddil_rt_register_frames", one);
+    c.ir.at(c.ir.block(register));
+    for (tag, base) in &bases {
+        let word = Data::new(base.to_le_bytes().to_vec(), 4).named(&format!("{SITE_BASE}${tag}"));
+        let g = c.emit(&word);
+        c.ir.set_hidden(g);
+        let table = c.ir.extern_global(&format!("{FRAMES}${tag}"));
+        c.ir.call(one, rt, &[table]);
+    }
+    c.ir.ret(None);
+    let tables = machine.object(&c.ir)?;
+    let written = postcard::to_stdvec(&Linked {
+        parts: linked,
+        tables: tables.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
+    objects.push(tables);
+    Ok(Some(BuiltParts {
+        kept: parts.iter().all(|p| p.kept),
+        objects,
+        parts,
+    }))
+}

@@ -6,6 +6,9 @@ mod ffi;
 mod ir;
 mod load;
 mod lower;
+mod parts;
+
+pub use parts::build_parts;
 
 use moddil_layout::TargetSpec;
 use moddil_mir::Site;
@@ -80,7 +83,8 @@ impl<'db> Compiled<'db> {
         let machine = emit::Machine::new(api, &spec, opt)?;
         let ir = ir::Ir::new(api, "moddil");
         machine.describe(&ir);
-        let mut c = lower::Compiler::new(db, program, spec, ir, lower::Link::Process, threads)?;
+        let mut c =
+            lower::Compiler::new(db, program, spec, ir, lower::Link::Process, threads, None)?;
         let entries = c.build(entries)?;
         let object = machine.object(&c.ir)?;
         let image = load::Image::load(&object)?;
@@ -152,7 +156,15 @@ pub fn build_object(
         let machine = emit::Machine::new(api, &spec, Opt::Speed)?;
         let ir = ir::Ir::new(api, "moddil");
         machine.describe(&ir);
-        let mut c = lower::Compiler::new(db, program, spec, ir, lower::Link::Object, how.threads)?;
+        let mut c = lower::Compiler::new(
+            db,
+            program,
+            spec,
+            ir,
+            lower::Link::Object,
+            how.threads,
+            None,
+        )?;
         let entries = c.build(&[Item::Fn(index)])?;
         c.exit_code(&entries[0].ret)?;
         c.site_tables(&files_of(db, program));

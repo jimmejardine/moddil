@@ -1313,7 +1313,10 @@ dependencies = [
  "moddil-sema",
  "moddil-syntax",
  "object",
+ "postcard",
  "region",
+ "serde",
+ "sha2",
 ]
 
 [[package]]

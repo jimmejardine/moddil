@@ -16,6 +16,10 @@ moddil-interp.workspace = true
 moddil-layout.workspace = true
 moddil-mir.workspace = true
 moddil-native.workspace = true
+# The key of a mod's code, and what is kept of a program built from parts (`parts`).
+sha2.workspace = true
+postcard.workspace = true
+serde.workspace = true
 moddil-rt.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true

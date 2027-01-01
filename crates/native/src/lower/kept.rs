@@ -96,7 +96,7 @@ pub(crate) fn compile_kept<'db>(
 
 /// Whether a run's code is kept as one object of the program whole, as it is for a program
 /// too large to list: `MODDIL_CODE_PARTS=off` says so, for measuring one against the other.
-fn whole() -> bool {
+pub(crate) fn whole() -> bool {
     static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
         std::env::var_os("MODDIL_CODE_PARTS").is_some_and(|v| v == "off")
     });

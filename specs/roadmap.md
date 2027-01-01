@@ -614,8 +614,9 @@ unchanged, and 0.45 s after a change to its own mod. Left:
 `crates/interp`, `crates/moddil`; each L; layer 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). A run's, a test's and a debug
 build's native code is kept as an object a mod, so a changed program compiles only the changed
-mods' code. LLVM and WASM make everything a changed program reaches again. Left, in the order
-of what each gives:
+mods' code; a release build by LLVM links an object a mod too, each keyed by its module's text
+before the passes (`moddil_llvm`'s `parts.rs`). WASM makes everything a changed program reaches
+again. Left, in the order of what each gives:
 - **A build that is still one object**: a release build by Cranelift (its line tables are
   written from the whole object's functions), a library and a wheel (`compile_library`), and a
   program whose `main` gives a value with a `dyn` in it (what shows it reads a vtable's type by
@@ -630,9 +631,18 @@ of what each gives:
   5.1 s, a second 0.22 s to 0.39 s, on `mods/collections/tests`). Before it pays: the object
   generated on every core, and one image of the code that the workers share, each with its own
   data.
-- **LLVM's objects**, a mod's instances an object, keyed by the instances' MIR after the passes
-  that read other functions (inlining, the checks proven), the target and the options. The key
-  has to say what is inlined across objects, or the build gives up.
+- **A release build's list without lowering twice**: the program is lowered to LLVM's IR once
+  as one module, only to list what it compiles to, then again a module a unit (0.3 s of the
+  1.1 s a small program on the standard mods takes to generate after a change; its first build
+  generates in 2.9 s to the one object's 2.4 s). `moddil_mir::collect_for` lists the same for
+  Cranelift's lowering; LLVM's needs its own `Lowering`, and what it reaches that the list does
+  not have is compiled in each module that names it.
+- **What a release build copies into a mod's module, chosen by what it gains**: a function of
+  another mod is copied in for LLVM to inline by its size alone (48 statements, two calls
+  deep). A profile of the benchmarks built both ways says where that loses a call LLVM inlined
+  in one module, or copies what it never inlines.
+- **LLVM's code loaded, a mod an object**: a `--release` run and test by LLVM
+  (`Compiled::compile`, `crate::load`) compile one module in memory and keep nothing.
 - **Cranelift's code a function**, for a mod that changed: a mod's object is compiled whole
   when one of its functions changes, or the program reaches one more of them.
   `cranelift-codegen`'s `incremental-cache` keys a function by its IR. First a trap's and a

@@ -182,8 +182,12 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         return Ok(objects);
     }
     // A debug build's code is an object for each mod, each kept by what it is made from.
-    if kept && !llvm {
-        let built = moddil_native::build_parts(db, program, main, build, &made_as);
+    if kept {
+        let built = if llvm {
+            moddil_llvm::build_parts(db, program, main, build, &made_as)
+        } else {
+            moddil_native::build_parts(db, program, main, build, &made_as)
+        };
         if let Some(built) = native_object(&checked.name, built)? {
             if crate::program::TIMINGS.get() == Some(&true) {
                 let took = crate::program::took(started.elapsed());

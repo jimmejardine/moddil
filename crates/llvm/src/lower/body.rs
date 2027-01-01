@@ -361,7 +361,7 @@ impl Lower<'_, '_> {
             }
             Statement::Trace { step, range, note } => {
                 let site = self.c.site(Site::Trace(self.file, *range, None));
-                let site = self.c.ir.i32(site);
+                let site = self.c.site_value(site);
                 let start = self.c.ir.i8(step.code());
                 // The note's text, a `&str`: its address and length (none: null).
                 let (np, nn) = match note {
@@ -446,7 +446,7 @@ impl Lower<'_, '_> {
 
     /// Hands the value at `addr` to the run's observer, for `site`.
     fn observe_call(&mut self, site: u32, addr: Value) {
-        let site = self.c.ir.i32(site);
+        let site = self.c.site_value(site);
         self.rt_call(RtFn::Observe, &[site, addr]);
     }
 
@@ -546,7 +546,7 @@ impl Lower<'_, '_> {
                     let to = self.err_ptr.ok_or("an error with nowhere to go")?;
                     self.write_error(to, v, &ty)?;
                     let site = self.c.site(Site::Fail(self.file, span));
-                    let site = self.c.ir.i32(site);
+                    let site = self.c.site_value(site);
                     self.rt_call(RtFn::FailAt, &[site]);
                     self.return_failed()?;
                 }
@@ -738,7 +738,7 @@ impl Lower<'_, '_> {
         } else {
             RtFn::Trap
         };
-        let site = self.c.ir.i32(n);
+        let site = self.c.site_value(n);
         let status = self.rt_call(rt, &[site]).expect("a status");
         self.not_returned(status);
         Ok(())
@@ -768,6 +768,7 @@ impl Lower<'_, '_> {
     pub(super) fn count_call(&mut self, range: TextRange) -> Result<(), String> {
         let range = self.in_call.unwrap_or(range);
         let site = self.c.site(Site::Call(self.file, range, self.tracked));
+        let site = self.c.site_value(site);
         let limit = self.limit();
         let ir = &self.c.ir;
         let at = ir.offset(self.task, DEPTH as u64);
@@ -781,7 +782,7 @@ impl Lower<'_, '_> {
         let (made, refused) = (ir.block(self.f), ir.block(self.f));
         ir.cond_br(too_deep, refused, made);
         ir.at(refused);
-        let args = [ir.i32(site), ir.i8(u8::from(self.tracked))];
+        let args = [site, ir.i8(u8::from(self.tracked))];
         match limit {
             // The limit word is 0 when the task is to give way: the runtime says which it
             // is, and lets the call be made if it is that.
@@ -803,7 +804,7 @@ impl Lower<'_, '_> {
         ir.at(made);
         let index = ir.zext(depth, ir.i64);
         let off = ir.add(ir.shl(index, ir.i64(2)), ir.i64(i64::from(SITES)));
-        ir.store(ir.i32(site), ir.index(self.task, off), 4);
+        ir.store(site, ir.index(self.task, off), 4);
         ir.store(next, at, 4);
         Ok(())
     }

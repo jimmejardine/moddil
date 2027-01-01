@@ -11,7 +11,7 @@ use moddil_layout::{Pass, Scalar, Shape, vtable, wide};
 use moddil_mir::{Does, FfiOp, FnKind, OnTrap, Operand, Shim};
 use moddil_native::Threads;
 use moddil_rt::RtFn;
-use moddil_sema::Ty;
+use moddil_sema::{Item, Ty};
 
 use super::body::{Lower, PlaceRef, Val};
 use super::intrinsic::Heap;
@@ -194,7 +194,7 @@ impl Compiler<'_> {
     /// The address a function pointer to function `f` holds (`type.fnptr.1`): the C
     /// function itself, or a Moddil function's C-ABI wrapper, made the first time it is
     /// named.
-    pub(super) fn fn_pointer(&mut self, f: u32) -> Result<Value, String> {
+    pub(crate) fn fn_pointer(&mut self, f: u32) -> Result<Value, String> {
         if self.mono.kind(f) == FnKind::Foreign {
             return Ok(self.foreign_fn(f)?.0);
         }
@@ -202,7 +202,24 @@ impl Compiler<'_> {
             return Ok(made);
         }
         let target = self.declare_fn(f, &[])?;
-        let made = self.c_wrapper(&target, &Shim::Callback(f))?;
+        // One for the whole program, as C may compare what it is given: in a part of the
+        // program's code, the wrapper is of the part that has the function.
+        let code = moddil_mir::Code::Item(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
+        let theirs = (self.part.as_ref()).is_some_and(|part| {
+            part.names
+                .index_of(&code)
+                .is_some_and(|i| part.units[i] != part.me)
+        });
+        let made = if theirs {
+            let cs = self.c_sig(&target.params, &target.ret, false)?;
+            let name = Shim::Callback(f).symbol(self.items, &self.instances);
+            let made = self.ir.function(&name, cs.ty);
+            self.ir.set_hidden(made);
+            self.c_attributes(made, &cs, false);
+            made
+        } else {
+            self.c_wrapper(&target, &Shim::Callback(f))?
+        };
         self.callbacks.insert(f, made);
         Ok(made)
     }

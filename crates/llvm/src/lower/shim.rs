@@ -231,6 +231,16 @@ impl Compiler<'_> {
             return;
         }
         let ir = &self.ir;
+        // In a part of the program's code: every part's table, which the object of the
+        // program's tables has a function for.
+        if self.part.is_some() {
+            let fty = ir.fn_type(ir.void, &[]);
+            let f = *self
+                .register
+                .get_or_insert_with(|| ir.function(crate::parts::REGISTER, fty));
+            ir.call(fty, f, &[]);
+            return;
+        }
         let table = *self
             .frames_table
             .get_or_insert_with(|| ir.extern_global(FRAMES));

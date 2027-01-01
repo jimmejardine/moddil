@@ -3205,13 +3205,36 @@ fn traps_and_parts(stdout: &str, stderr: &str) -> (Vec<String>, Vec<String>, Vec
 /// and in the prelude's called from each, whatever lines and sites the change moved.
 #[test]
 fn a_builds_code_is_kept_a_mod_at_a_time() {
-    if !cfg!(all(
+    if cfg!(all(
         target_arch = "x86_64",
         any(windows, target_os = "linux")
     )) {
-        return;
+        builds_keep_a_mod_at_a_time(false);
     }
-    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-build-parts"));
+}
+
+/// A release build's is too, by LLVM (where one is installed): an object for each mod, and
+/// a small function of another mod copied into a mod's module for LLVM to inline, so the
+/// mod's object is made again when that function changes, and the program built does what
+/// the function does now.
+#[test]
+fn a_release_builds_code_is_kept_a_mod_at_a_time() {
+    let here = cfg!(all(
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ));
+    if here && moddil_llvm::version().is_some() {
+        builds_keep_a_mod_at_a_time(true);
+    }
+}
+
+fn builds_keep_a_mod_at_a_time(release: bool) {
+    let dir = if release {
+        "cli-release-parts"
+    } else {
+        "cli-build-parts"
+    };
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir));
     let exe = |name: &str| root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     // The program built from parts and as one object, and run: where it trapped, which
     // mods' code was generated and which read, and that both say and exit the same.
@@ -3225,6 +3248,9 @@ fn a_builds_code_is_kept_a_mod_at_a_time() {
                 .arg("-o")
                 .arg(exe(name))
                 .env("MODDIL_CACHE", root.join("cache"));
+            if release {
+                cmd.arg("--release");
+            }
             if whole {
                 cmd.env("MODDIL_CODE_PARTS", "off");
             }
@@ -3287,11 +3313,13 @@ fn a_builds_code_is_kept_a_mod_at_a_time() {
     );
     let (traps, generated, read) = build(&app);
     assert_eq!(traps, names(&["lib.moddil:3"]));
-    assert!(
-        has(&generated, "lib") && !has(&generated, "app"),
-        "{generated:?}"
-    );
-    assert!(has(&read, "app"), "{read:?}");
+    assert!(has(&generated, "lib"), "{generated:?}");
+    // (A release build's own object has the other's small functions copied in, so it is
+    // made again too.)
+    if !release {
+        assert!(!has(&generated, "app"), "{generated:?}");
+        assert!(has(&read, "app"), "{read:?}");
+    }
     // The prelude's traps, reported where each mod calls: in the other mod, then in its own.
     let past = "let xs = one(); lib::past(&xs);";
     let app = two_mods(&root, "// One.\n", past, "// One.\n", "n / by");
@@ -3306,6 +3334,16 @@ fn a_builds_code_is_kept_a_mod_at_a_time() {
         "{generated:?}"
     );
     assert!(has(&read, "lib"), "{read:?}");
+    // A small function of the other mod, which a release build inlines where the program's
+    // own mod calls it: once it changes, the program does what it does now.
+    let asks = "let xs = one(); if lib::halved(8, 4) == 2 { xs[5]; } lib::through(4);";
+    let app = two_mods(&root, "// One.\n", asks, "// One.\n", "n / by");
+    let (traps, ..) = build(&app);
+    assert_eq!(traps, names(&["main.moddil:14"]));
+    let app = two_mods(&root, "// One.\n", asks, "// One.\n", "n / by + 1");
+    let (traps, generated, _) = build(&app);
+    assert_eq!(traps, names(&["lib.moddil:3"]));
+    assert!(has(&generated, "lib"), "{generated:?}");
 }
 
 /// A mod checked before, the same to its last byte with the same dependencies, is not checked

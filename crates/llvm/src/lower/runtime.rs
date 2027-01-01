@@ -222,7 +222,10 @@ impl Lower<'_, '_> {
         let site = self
             .c
             .site(Site::Trap(TrapClass::Deadlock, self.file, range));
-        (self.c.ir.i32(site), self.c.ir.i8(u8::from(self.tracked)))
+        (
+            self.c.site_value(site),
+            self.c.ir.i8(u8::from(self.tracked)),
+        )
     }
 
     /// The handle's number at a borrow of a scope, task, sender or receiver (of type `ty`),

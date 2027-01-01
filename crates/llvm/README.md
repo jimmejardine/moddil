@@ -79,6 +79,19 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   Cranelift's does for `moddil-rt-main` (`moddil_entry`, `moddil_drop_result`,
   `moddil_exit_code` and the tables a trap is reported from), and the table its code is
   unwound by, which its entry registers (`moddil_rt_register_frames`).
+- **Built ahead of time, a mod an object** ([`src/parts.rs`](src/parts.rs), `build_parts`):
+  the units `moddil_native`'s debug build has (`moddil_native::parts`). The program is
+  lowered once as one module for the list of what it compiles to; then a module is made
+  for each unit, of its functions in the order of their names. A function of another unit
+  is a declaration, and a small one's body is there too, `available_externally`, for LLVM
+  to inline. A module's key is a hash of its text before the passes, with the machine and
+  the options; its object and the object of its frames' table (`moddil_frames$…`) are kept
+  under it and read in place of the passes and the code generation. A function that is one
+  module's alone (a shim, the personality, one the list does not have) has the part's name
+  after its own, as each part may have one and a function with a frame is a symbol. A site's
+  number is the part's own, added to a word (`moddil_site_base$…`) that one more module
+  defines, with the program's tables and the function the entry calls to register every
+  part's frames (`moddil_register_frames_all`).
 - **Frames from an object** ([`src/eh.rs`](src/eh.rs)). LLVM's code leaves by `invoke` and
   `landingpad`, with a personality of ours that nothing calls: for a personality it does not
   know, LLVM writes the Itanium ABI's call-site tables, on Windows too (with the MSVC triple,

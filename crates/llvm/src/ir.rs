@@ -277,6 +277,25 @@ impl Ir {
         unsafe { (self.api.LLVMAddFunction)(self.module, name.as_ptr(), ty) }
     }
 
+    /// Makes function `v` another module's with its body here
+    /// (`ffi::AVAILABLE_EXTERNALLY`).
+    pub(crate) fn set_linkage(&self, v: Value, linkage: std::ffi::c_int) {
+        // SAFETY: a global of this module.
+        unsafe { (self.api.LLVMSetLinkage)(v, linkage) }
+    }
+
+    /// Makes function `f` a declaration's: with no personality.
+    pub(crate) fn no_personality(&self, f: Value) {
+        // SAFETY: a function of this module; no personality is a null one.
+        unsafe { (self.api.LLVMSetPersonalityFn)(f, Value(std::ptr::null_mut())) }
+    }
+
+    /// Says the global another object defines is never written.
+    pub(crate) fn set_constant(&self, g: Value) {
+        // SAFETY: a global of this module.
+        unsafe { (self.api.LLVMSetGlobalConstant)(g, 1) }
+    }
+
     pub(crate) fn set_hidden(&self, v: Value) {
         // SAFETY: a global of this module.
         unsafe { (self.api.LLVMSetVisibility)(v, ffi::HIDDEN) }

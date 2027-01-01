@@ -70,11 +70,11 @@ const SITE_BASE: &str = "moddil_site_base";
 const DYN_BASE: &str = "moddil_dyn_base";
 
 /// The unit of the program's own mod: the program's first.
-const OWN: u32 = 0;
+pub(crate) const OWN: u32 = 0;
 
 /// The unit of what names no mod: the prelude's functions, and the glue of types no mod
 /// declares.
-const PRELUDE: u32 = u32::MAX;
+pub(crate) const PRELUDE: u32 = u32::MAX;
 
 /// Which part of a program's code a module is.
 pub(super) struct Part {
@@ -235,7 +235,7 @@ fn mods_of(items: &ItemTree, files: &[ProgramFile], ty: &Ty, mods: &mut Vec<u32>
 /// The unit `code`'s function is compiled in: the program's own mod's if it names anything
 /// of that mod; or else the mod its item is written in, or the last its type names; the
 /// prelude's if it names none.
-fn unit(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
+pub(crate) fn unit(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
     let mut named = Vec::new();
     let mut tys = |tys: &[Ty]| {
         for ty in tys {
@@ -561,8 +561,16 @@ struct Lowered<'db> {
     values: Rc<Values>,
 }
 
+/// The name of unit `unit`'s part: its mod's, or the prelude's.
+pub(crate) fn name_of(items: &ItemTree, unit: u32) -> String {
+    match unit {
+        PRELUDE => "the prelude".to_string(),
+        m => (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone()),
+    }
+}
+
 /// A part's name among those linked together: the mod's, as a symbol has it.
-fn tag(name: &str) -> String {
+pub(crate) fn tag(name: &str) -> String {
     let plain: String = (name.chars())
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
@@ -625,12 +633,7 @@ fn lower<'db>(
     let mut entered = Vec::new();
     let mut rets = Vec::new();
     for &me in &order {
-        let name = match me {
-            PRELUDE => "the prelude".to_string(),
-            m => {
-                (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone())
-            }
-        };
+        let name = name_of(items, me);
         let linked = linked.then(|| tag(&name));
         let mut module = Unit::new(isa.clone(), &made)?;
         let mut import = |name: &str| {

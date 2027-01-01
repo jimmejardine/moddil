@@ -59,6 +59,9 @@ type Str = *const c_char;
 
 /// Linkages (`LLVMLinkage`).
 pub(crate) const PRIVATE: c_int = 9;
+/// Another module's, with its body here to read and not to emit.
+pub(crate) const AVAILABLE_EXTERNALLY: c_int = 1;
+
 /// Visibilities (`LLVMVisibility`).
 pub(crate) const HIDDEN: c_int = 1;
 /// `LLVMIntPredicate`.

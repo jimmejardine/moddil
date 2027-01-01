@@ -182,6 +182,24 @@ deploys with compiler-checked compatibility between versions
   the program's in such an object: only showing `main`'s result reads it, so a program
   whose `main` gives a value with a `dyn` in it is built as one object, as a release
   build by Cranelift and a library are.
+- A release build's code, by LLVM, is an object a mod the same way, with two differences.
+  - **The list comes from lowering the program once as one module**, of which nothing is
+    compiled: LLVM's lowering names what it compiles as it goes, and a module for each unit
+    is then made of the unit's functions in the order of their names. The key of a module
+    is a hash of its text before any pass runs, with the machine and the options: the
+    passes and the code generation, which are nearly all the time, are what a hit spares.
+  - **Inlining across mods is kept**: where a unit's code calls a small function of another
+    unit (48 statements, and the small functions those call), the function's body is in
+    the unit's module too, for LLVM to inline and not to emit (`available_externally`, as a
+    build with ThinLTO imports one). What is copied in is in the module's text, so in its
+    key: a change to a function another mod's code had inlined makes that mod's object
+    again. So a change to a mod beneath the program's own makes its object and those of
+    the mods that had its small functions copied in, which is most often the program's
+    own too.
+  - Measured on five programs built both ways (two of the examples and three written for
+    it with hot loops over another mod's functions and the prelude's `Vec`), the run time
+    of a program built from parts was within 2% of the one object's, which is what two
+    runs of one program differ by here.
 - A run's and a test's code is objects, loaded into the compiler's process in place of code
   made in memory: one format for what is linked and what is run, and a loader small enough
   to own (the relocations of one code generator's objects). A `--wasm` run's and test's

@@ -272,6 +272,40 @@ pub fn run_main_kept(
     result.map(|shown| (shown, exit))
 }
 
+/// Which part of a program's code a function is compiled in, where the code is an object
+/// for each mod that has some of it: what `moddil-llvm` shares with the lowering here.
+pub mod parts {
+    use moddil_mir::Code;
+    use moddil_sema::{ItemTree, ProgramFile};
+
+    /// The unit of the program's own mod.
+    pub const OWN: u32 = crate::lower::OWN;
+    /// The unit of what names no mod.
+    pub const PRELUDE: u32 = crate::lower::PRELUDE;
+
+    /// The unit `code`'s function is compiled in: the program's own mod's if it names
+    /// anything of that mod; or else the mod its item is written in, or the last its type
+    /// names; the prelude's if it names none.
+    pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
+        crate::lower::unit(items, files, code)
+    }
+
+    /// The name of unit `unit`'s part, as `--timings` shows it.
+    pub fn name_of(items: &ItemTree, unit: u32) -> String {
+        crate::lower::name_of(items, unit)
+    }
+
+    /// A part's name among those linked together, as a symbol has it.
+    pub fn tag(name: &str) -> String {
+        crate::lower::tag(name)
+    }
+
+    /// Whether code is kept whole, not in parts: `MODDIL_CODE_PARTS=off`.
+    pub fn whole() -> bool {
+        crate::lower::code_whole()
+    }
+}
+
 /// The objects of a build whose code is a mod's an object ([`build_parts`]).
 pub struct BuiltParts {
     /// The objects to link: a part's each, and last the program's tables.
