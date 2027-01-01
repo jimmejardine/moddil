@@ -572,7 +572,7 @@ pub(crate) fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) ->
 pub(crate) fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
     let items = crate::typed_item_tree(db, program);
     let consts: Vec<u32> = (0..items.fns.len() as u32)
-        .filter(|&f| items.fns[f as usize].const_item && items.fns[f as usize].ret == Ty::Bool)
+        .filter(|&f| items.fns[f as usize].is_const_item() && items.fns[f as usize].ret == Ty::Bool)
         .collect();
     let mut known = HashMap::new();
     loop {
@@ -799,7 +799,9 @@ impl<'a> Checker<'a> {
         });
         self.out.local_types[index(slot)] = some;
         let leaves = match self.owner {
-            Item::Fn(i) => !items.fns[i as usize].const_item && !items.fns[i as usize].default_arg,
+            Item::Fn(i) => {
+                !items.fns[i as usize].is_const_item() && !items.fns[i as usize].is_default()
+            }
             _ => false,
         };
         if !leaves {
@@ -826,7 +828,7 @@ impl<'a> Checker<'a> {
         }
         // A trait's method's `ensures` function sees the olds it is given as they are: the
         // tuple its olds function gives (`contract.trait.1`).
-        if let Some((_, crate::items::ContractPart::Ensures)) = sig.contract {
+        if let Some((_, crate::items::ContractPart::Ensures)) = sig.contract() {
             for (&local, p) in body.params.iter().zip(&sig.params) {
                 if let Ty::Opaque(o) = &p.ty {
                     let olds = Owner::new(db, owner.program(db), Item::Fn(o.func));
@@ -931,7 +933,7 @@ impl<'a> Checker<'a> {
         // A default's type is what it is the default of's (`expr.call.default.1`,
         // `item.struct.default.1`).
         let why = match self.owner {
-            Item::Fn(i) if self.items.fns[i as usize].default_arg => "as it is the default of one",
+            Item::Fn(i) if self.items.fns[i as usize].is_default() => "as it is the default of one",
             _ => "because of the return type",
         };
         let mut d = Diagnostic::error(
@@ -1001,7 +1003,7 @@ impl<'a> Checker<'a> {
     /// (`gpu.kernel.1`). Function `i` is the body's.
     fn kernel_effects(&mut self, i: u32) {
         let sig = &self.items.fns[i as usize];
-        if sig.kernel
+        if sig.is_kernel()
             && (!self.out.escaping_needs.is_empty()
                 || !self.out.escaping_errors.is_empty()
                 || self.out.escaping_control != 0)
@@ -1523,7 +1525,7 @@ impl Checker<'_> {
         }
         // A C function named as a value was checked as a closure that calls it, which needs
         // `unsafe` (E0218); as a pointer it is its address, and nothing is called here.
-        if self.items.fns[func as usize].foreign || self.items.fns[func as usize].unsafe_call {
+        if self.items.fns[func as usize].is_c() || self.items.fns[func as usize].unsafe_call {
             let at = self.range(e);
             self.out
                 .diagnostics

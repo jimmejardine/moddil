@@ -1490,7 +1490,7 @@ impl Builder<'_> {
         // A default that cannot be copied is computed where it is used, each time
         // (`item.struct.default.1`): a call as any other.
         if let Some(Callee::Fn { func, .. }) = self.types.callee(e)
-            && self.items.fns[*func as usize].default_arg
+            && self.items.fns[*func as usize].is_default()
         {
             let ty = self.items.fns[*func as usize].ret.clone();
             if !self.is_copy(&ty) {
@@ -1499,7 +1499,7 @@ impl Builder<'_> {
         }
         match self.types.callee(e) {
             Some(c @ (Callee::Fn { func, .. } | Callee::Trait { func, .. }))
-                if args.is_empty() && self.items.fns[*func as usize].const_item =>
+                if args.is_empty() && self.items.fns[*func as usize].is_const_item() =>
             {
                 Some(c.clone())
             }
@@ -2335,7 +2335,7 @@ impl Builder<'_> {
         match callee {
             Callee::Fn { func, args } => {
                 let sig = &items.fns[*func as usize];
-                matches!(sig.refine, Some((_, true))).then(|| sig.ret.subst(args))
+                matches!(sig.refine(), Some((_, true))).then(|| sig.ret.subst(args))
             }
             Callee::Trait { func, args } => {
                 let refined = items.lang(Lang::Refined)?;

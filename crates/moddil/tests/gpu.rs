@@ -53,7 +53,7 @@ fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
     let kernel = items
         .fns
         .iter()
-        .position(|f| f.kernel && f.name == name)
+        .position(|f| f.is_kernel() && f.name == name)
         .unwrap_or_else(|| panic!("the kernel `{name}`")) as u32;
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
@@ -69,7 +69,7 @@ fn memory_of(root: &Path, name: &str) -> (Vec<moddil_gpu::Slot>, Vec<bool>) {
     let program = program(&db, root);
     let items = moddil_sema::item_tree(&db, program);
     let kernel = (items.fns.iter())
-        .find(|f| f.kernel && f.name == name)
+        .find(|f| f.is_kernel() && f.name == name)
         .unwrap_or_else(|| panic!("the kernel `{name}`"));
     let Ty::Ref(_, params) = &kernel.params[0].ty else {
         panic!("a kernel's parameters are borrowed")
@@ -385,7 +385,7 @@ fn a_function_a_kernel_calls_fails_to_its_caller() {
     let program = program(&db, &root);
     let items = moddil_sema::item_tree(&db, program);
     let kernel = (items.fns.iter())
-        .position(|f| f.kernel && f.name == "requires_even")
+        .position(|f| f.is_kernel() && f.name == "requires_even")
         .expect("the kernel") as u32;
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let (_, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)

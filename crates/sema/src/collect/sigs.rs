@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
-use crate::items::{Container, EffectSig, FnSig, Generics, ParamSig, SelfKind, Src, TestSig};
+use crate::items::{
+    CTrap, Container, EffectSig, FnKind, FnSig, Generics, ParamSig, SelfKind, Src, TestSig,
+};
 use crate::resolve::{Scope, effect_type, preds_of, resolve_type};
 use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Ty};
@@ -140,7 +142,7 @@ impl Collector<'_> {
                 .map(|a| a as u32);
             check_kernel(at, container, &params, &ret.ty, &effects, tile_adt, &mut ds);
         }
-        if foreign || attrs.export {
+        if foreign || attrs.export.is_some() {
             let sig = CSig {
                 foreign,
                 has_body,
@@ -195,6 +197,18 @@ impl Collector<'_> {
         });
         effect_names(&effects.effects, &mut names, &mut ds);
         self.reporter.report(src, origin, ds);
+        let kind = if foreign {
+            FnKind::C {
+                variadic,
+                blocking: attrs.blocking_at.is_some(),
+            }
+        } else if attrs.intrinsic {
+            FnKind::Intrinsic
+        } else if attrs.kernel_at.is_some() {
+            FnKind::Kernel
+        } else {
+            FnKind::Written
+        };
         FnSig {
             name,
             name_range,
@@ -214,6 +228,7 @@ impl Collector<'_> {
             fails: effects.fails,
             fails_range: effects.fails_range,
             effects: effects.effects,
+            kind,
             track_caller: attrs.track_caller,
             unsafe_call: attrs.unsafe_at.is_some(),
             no_alloc: attrs.no_alloc,
@@ -226,21 +241,9 @@ impl Collector<'_> {
             selectable: attrs.selectable_at.is_some(),
             rest,
             select_fns: None,
-            select_part: None,
-            kernel: attrs.kernel_at.is_some(),
-            foreign,
-            variadic,
-            blocking: foreign && attrs.blocking_at.is_some(),
             export: attrs.export,
-            export_status: attrs.export_status,
-            export_on_trap: attrs.on_trap,
             py_export: attrs.py_export,
-            default_arg: false,
-            intrinsic: attrs.intrinsic,
             is_const,
-            const_item: false,
-            refine: None,
-            contract: None,
             contract_fns: None,
             component_code: src == Src::Derived && self.reporter.component_code(node.text_range()),
             vis: match (src, container) {
@@ -355,7 +358,7 @@ impl Collector<'_> {
             ));
         }
         // `on_trap`'s value is one of the result's integer type (`ffi.export.3`).
-        if let Some(v) = attrs.on_trap {
+        if let Some(CTrap::Value(v)) = attrs.export {
             let range = match ret {
                 Ty::Int => Some((i64::MIN.into(), i64::MAX.into())),
                 Ty::Num(n) if !n.is_float() => Some(n.int_range()),
@@ -408,7 +411,7 @@ impl Collector<'_> {
                 ));
             }
         }
-        if attrs.export
+        if attrs.export.is_some()
             && (!matches!(sig.container, Container::Free)
                 || !sig.params.iter().all(|p| p.name.is_some()))
         {
@@ -494,7 +497,7 @@ impl Collector<'_> {
             has_body: node.children().any(|c| ast::Expr::can_cast(c.kind())),
             origin,
             is_const: true,
-            const_item: true,
+            kind: FnKind::Const,
             container,
             generics: generics.clone(),
             tag_fields,
@@ -710,11 +713,8 @@ struct FnAttrs {
     kernel_at: Option<TextRange>,
     /// Where `#[blocking]` is written (`ffi.blocking.1`).
     blocking_at: Option<TextRange>,
-    /// `#[export]` or `#[export(status)]`, for C.
-    export: bool,
-    export_status: bool,
-    /// `#[export(on_trap = v)]`'s `v` (`ffi.export.3`).
-    on_trap: Option<i128>,
+    /// `#[export]`, `#[export(status)]` or `#[export(on_trap = v)]`, for C.
+    export: Option<CTrap>,
     /// `#[export(python)]`.
     py_export: bool,
     /// Where `#[export…]` is written.
@@ -759,17 +759,14 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
                 .as_ref()
                 .map(|i| i.text().replace(char::is_whitespace, ""));
             match how.as_deref() {
-                None => a.export = true,
-                Some("(status)") => {
-                    a.export = true;
-                    a.export_status = true;
-                }
+                None => a.export = Some(CTrap::Zero),
+                Some("(status)") => a.export = Some(CTrap::Status),
                 Some("(python)") => a.py_export = true,
                 Some(s) if s.starts_with("(on_trap=") && s.ends_with(')') => {
-                    a.export = true;
+                    a.export = Some(CTrap::Zero);
                     let v = &s["(on_trap=".len()..s.len() - 1];
                     match v.replace('_', "").parse::<i128>() {
-                        Ok(v) => a.on_trap = Some(v),
+                        Ok(v) => a.export = Some(CTrap::Value(v)),
                         Err(_) => ds.push(Diagnostic::error(
                             Code::E0222,
                             at,

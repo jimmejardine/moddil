@@ -41,10 +41,10 @@ pub use diag::{CODES, Code, Diagnostic, Severity, settle};
 pub use explain::{Explained, explain};
 pub use held::{Held, Part, Via};
 pub use items::{
-    AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
-    FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Keep, Lang, ModDef,
-    ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, Seen, SelfKind,
-    Shape, Src, TestSig, TraitDef, VariantDef, Vis,
+    AdtDef, CTrap, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig,
+    Entry, FieldDef, FnKind, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Keep,
+    Lang, ModDef, ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND,
+    Seen, SelfKind, Shape, Src, TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};

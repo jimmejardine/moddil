@@ -637,7 +637,7 @@ impl Drops<'_> {
     fn fn_decide(&mut self, f: u32, k: u32) -> bool {
         let sig = &self.items.fns[f as usize];
         // The one intrinsic that drops: in place, through a pointer (`core.ptr.1`).
-        if sig.intrinsic || !sig.has_body {
+        if sig.is_intrinsic() || !sig.has_body {
             return self.items.core_item("ptr", "drop_in_place") == Some(moddil_sema::Def::Fn(f));
         }
         let owner = Owner::new(self.db, self.program, Item::Fn(f));

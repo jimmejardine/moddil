@@ -7,8 +7,8 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::{
-    Container, ContractPart, Def, FnSig, GenericParam, Generics, ImplDef, Origin, Pred, Src,
-    TraitDef, Vis,
+    Container, ContractPart, Def, FnKind, FnSig, GenericParam, Generics, ImplDef, Origin, Pred,
+    Src, TraitDef, Vis,
 };
 use crate::resolve::{Scope, bounds, preds_of, resolve_type, trait_path};
 use crate::ty::TraitRef;
@@ -320,7 +320,7 @@ impl Collector<'_> {
             ret,
             has_body: true,
             origin: sig.origin,
-            contract: Some((f, part)),
+            kind: FnKind::Contract { of: f, part },
             ..FnSig::free(
                 format!("{}::{name}", sig.name),
                 sig.src,

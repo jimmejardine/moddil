@@ -690,7 +690,7 @@ fn lower<'db>(
                     item: Item::Fn(f),
                     targs,
                 }) = code
-                    && items.fns[*f as usize].const_item
+                    && items.fns[*f as usize].is_const_item()
                 {
                     let layout = c.layouts.of(&ret)?;
                     c.static_slot(*f, targs, &layout)?;

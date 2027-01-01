@@ -165,7 +165,7 @@ pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Dia
         return Vec::new();
     };
     let sig = &items.fns[f as usize];
-    if !sig.src.is_file() || sig.template.is_some() || sig.const_item {
+    if !sig.src.is_file() || sig.template.is_some() || sig.is_const_item() {
         return Vec::new();
     }
     let Some(body) = mir(db, owner).as_ref() else {

@@ -53,7 +53,7 @@ pub fn built_reached(
         let exports: Vec<String> = items
             .fns
             .iter()
-            .filter(|f| f.foreign && items.mod_of(f.module) == i as u32)
+            .filter(|f| f.is_c() && items.mod_of(f.module) == i as u32)
             .map(|f| f.name.clone())
             .collect();
         // Each part fetched, in order: a later one may name an earlier one's files.

@@ -728,7 +728,7 @@ impl Collector<'_> {
             }
         };
         let sig = &self.tree.fns[func as usize];
-        match (konst, sig.const_item) {
+        match (konst, sig.is_const_item()) {
             (true, false) => {
                 return Some(format!(" is the path of a const: `{path}` is a function"));
             }

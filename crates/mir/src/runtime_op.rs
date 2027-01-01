@@ -243,7 +243,7 @@ impl RuntimeOp {
 /// The runtime's operation that built-in function `f` of the prelude stands for, if it is one.
 pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
     let sig = &items.fns[f as usize];
-    if !sig.intrinsic {
+    if !sig.is_intrinsic() {
         return None;
     }
     let name = sig.name.as_str();

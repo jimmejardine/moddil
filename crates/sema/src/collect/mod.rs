@@ -19,7 +19,7 @@ use moddil_syntax::{Parse, SyntaxKind as K, SyntaxNode, TextRange};
 use crate::db::Program;
 use crate::derive::{self, Expansion};
 use crate::items::{
-    Container, Counts, Def, Entry, FnSig, GenericParam, Generics, Import, ItemTree, ModDef,
+    Container, Counts, Def, Entry, FnKind, FnSig, GenericParam, Generics, Import, ItemTree, ModDef,
     ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, Src, Vis,
 };
 use crate::resolve::{Scope, resolve_type};
@@ -2045,7 +2045,10 @@ impl Collector<'_> {
             track_caller: true,
             no_alloc: false,
             is_const: !is_new,
-            refine: Some((k as u32, is_new)),
+            kind: FnKind::Refine {
+                of: k as u32,
+                new: is_new,
+            },
             generics: generics.clone(),
             ret_from: ret_from.clone(),
             ..FnSig::free(name.to_string(), src, def.module, def.vis)
@@ -2168,9 +2171,8 @@ impl Collector<'_> {
                         node: range,
                         ret: ty,
                         has_body: true,
-                        default_arg: true,
+                        kind: FnKind::Default,
                         is_const: true,
-                        const_item: true,
                         ..FnSig::free(hidden, src, module, Vis::Pub)
                     });
                     self.tree.adts[a].variants[v].fields[k].default_value =
@@ -2189,7 +2191,7 @@ impl Collector<'_> {
         for f in first..self.tree.fns.len() {
             let sig = &self.tree.fns[f];
             let skip = usize::from(sig.self_kind.is_some());
-            if sig.const_item || sig.default_arg || sig.params.len() <= skip {
+            if sig.is_const_item() || sig.is_default() || sig.params.len() <= skip {
                 continue;
             }
             let root = match sig.src {
@@ -2248,9 +2250,8 @@ impl Collector<'_> {
                     node: range,
                     ret: param.ty.clone(),
                     has_body: true,
-                    default_arg: true,
+                    kind: FnKind::Default,
                     is_const: true,
-                    const_item: true,
                     ..FnSig::free(hidden, src, module, vis)
                 });
             }

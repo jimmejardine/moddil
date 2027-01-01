@@ -367,7 +367,7 @@ impl Intrinsic {
 /// and `core`'s is one of [`Intrinsic`].
 pub fn intrinsic(items: &ItemTree, f: u32) -> Option<Intrinsic> {
     let sig = &items.fns[f as usize];
-    if !sig.intrinsic {
+    if !sig.is_intrinsic() {
         return None;
     }
     if let Some(op) = runtime_op(items, f) {
@@ -474,7 +474,7 @@ pub enum Builtin {
 /// Which function with a body a runner may do itself `f` is, if it is one.
 pub fn builtin(items: &ItemTree, f: u32) -> Option<Builtin> {
     let sig = &items.fns[f as usize];
-    if sig.intrinsic || !sig.has_body {
+    if sig.is_intrinsic() || !sig.has_body {
         return None;
     }
     let name = sig.name.as_str();

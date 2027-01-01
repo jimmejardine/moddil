@@ -235,7 +235,7 @@ impl ImplCheck<'_, '_> {
                 .iter()
                 .find(|&&m| tree.fns[m as usize].name == tsig.name)
             else {
-                if !tsig.has_body && !tsig.intrinsic {
+                if !tsig.has_body && !tsig.is_intrinsic() {
                     self.report(Diagnostic::error(
                         Code::E0407,
                         imp.range,

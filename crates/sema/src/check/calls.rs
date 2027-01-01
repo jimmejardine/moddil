@@ -464,7 +464,7 @@ impl Checker<'_> {
     ) {
         let sig = &self.items.fns[func as usize];
         let offset = sig.params.len().saturating_sub(params.len());
-        if sig.variadic {
+        if sig.is_variadic() {
             self.variadic_args(range, func, params, args);
             return;
         }
@@ -651,7 +651,7 @@ impl Checker<'_> {
         self.out.expr_types[index(callee)] = Ty::Unit;
         let func = target.func();
         // A path to a type's item, not called, is a const's value (`item.const.assoc.1`).
-        if self.body.const_paths.contains(&e) && !self.items.fns[func as usize].const_item {
+        if self.body.const_paths.contains(&e) && !self.items.fns[func as usize].is_const_item() {
             self.out
                 .diagnostics
                 .push(Diagnostic::unsupported(range, "a function used as a value"));
@@ -659,7 +659,7 @@ impl Checker<'_> {
         }
         self.not_drop(func, range);
         // A C function is called only in an `unsafe` block (`ffi.extern.1`).
-        if self.items.fns[func as usize].foreign && !self.body.in_unsafe.contains(&e) {
+        if self.items.fns[func as usize].is_c() && !self.body.in_unsafe.contains(&e) {
             self.report(
                 Code::E0218,
                 range,

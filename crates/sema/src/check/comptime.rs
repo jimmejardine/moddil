@@ -178,7 +178,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         // (`contract.trait.1`).
         let whole_contract = match item {
             Item::Fn(i) => matches!(
-                items.fns[i as usize].contract,
+                items.fns[i as usize].contract(),
                 Some((
                     _,
                     crate::items::ContractPart::Requires | crate::items::ContractPart::Olds

@@ -67,13 +67,15 @@ impl Lowerer<'_> {
                     );
                     self.missing(range)
                 }
-                Some(Resolved::Fn(func, args)) if !self.items.fns[func as usize].const_item => {
+                Some(Resolved::Fn(func, args))
+                    if !self.items.fns[func as usize].is_const_item() =>
+                {
                     let callee = self.alloc(ExprKind::Fn { func, args }, range);
                     self.fn_value(callee, func, range)
                 }
                 // A trait's const (`T::N`, `item.const.assoc.1`): its value, a call of it.
                 Some(r @ Resolved::TraitFn(_, func, ..))
-                    if self.items.fns[func as usize].const_item =>
+                    if self.items.fns[func as usize].is_const_item() =>
                 {
                     let callee = self.resolved(r, range);
                     self.const_use(callee, range)
@@ -85,7 +87,7 @@ impl Lowerer<'_> {
                 Some(Resolved::AssocFn(ty, name, at, args))
                     if self
                         .inherent_fn(&ty, &name)
-                        .is_some_and(|f| self.items.fns[f as usize].const_item) =>
+                        .is_some_and(|f| self.items.fns[f as usize].is_const_item()) =>
                 {
                     let callee = self.resolved(Resolved::AssocFn(ty, name, at, args), range);
                     self.const_use(callee, range)

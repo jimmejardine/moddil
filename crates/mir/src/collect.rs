@@ -341,7 +341,7 @@ pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
         }
     }
     for (f, sig) in items.fns.iter().enumerate() {
-        if (sig.export || sig.py_export) && root(sig.module) {
+        if (sig.export.is_some() || sig.py_export) && root(sig.module) {
             out.push(Instance::new(Item::Fn(f as u32), Vec::new()));
         }
     }
@@ -835,14 +835,14 @@ const C_CAP: usize = 100_000;
 /// method only the impls of the types it is called on, made a `dyn` of or dropped as.
 pub fn reached_c(db: &dyn Db, program: Program, target: moddil_syntax::target::Target) -> Vec<u32> {
     let items = moddil_sema::item_tree(db, program);
-    if !items.fns.iter().any(|f| f.foreign) {
+    if !items.fns.iter().any(|f| f.is_c()) {
         return Vec::new();
     }
     let mono = Mono::new(db, program, target);
     match collect(&mono, &roots(db, program), C_CAP) {
         Some(reached) => reached.foreign,
         None => (0..items.fns.len() as u32)
-            .filter(|&f| items.fns[f as usize].foreign)
+            .filter(|&f| items.fns[f as usize].is_c())
             .collect(),
     }
 }

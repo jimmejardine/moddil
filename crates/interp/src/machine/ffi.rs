@@ -91,7 +91,7 @@ impl Machine<'_> {
             .ok_or_else(|| format!("no C library this run has loaded defines `{}`", sig.name))?;
         let mut params: Vec<Ty> = sig.params.iter().map(|p| p.ty.clone()).collect();
         let ret = sig.ret.clone();
-        if !sig.variadic {
+        if !sig.is_variadic() {
             return self.c_call_at(addr, &params, &ret, values, None);
         }
         // The arguments after its parameters (`ffi.variadic.1`), of the types their values
@@ -121,7 +121,7 @@ impl Machine<'_> {
     /// Moddil function, which crosses to C as a callback.
     pub(super) fn fn_ptr(&self, f: u32) -> Value {
         let sig = &self.dispatch.items().fns[f as usize];
-        if sig.foreign {
+        if sig.is_c() {
             Value::Foreign(moddil_ffi::lookup(&sig.name).map_or(0, |a| a as u64))
         } else {
             Value::FnPtr(f)

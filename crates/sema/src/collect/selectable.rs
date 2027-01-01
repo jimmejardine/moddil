@@ -14,7 +14,7 @@ use std::sync::Arc;
 use moddil_syntax::ast::{self, AstNode};
 
 use super::Collector;
-use crate::items::{FnSig, ParamSig};
+use crate::items::{FnKind, FnSig, ParamSig};
 use crate::lower::selectable::receive_first;
 use crate::ty::AssocTy;
 use crate::{Code, Diagnostic, Ty};
@@ -122,7 +122,7 @@ impl Collector<'_> {
             params: sig.params.clone(),
             has_body: sig.has_body,
             origin: sig.origin,
-            select_part: Some((f, rest)),
+            kind: FnKind::SelectPart { of: f, rest },
             ..FnSig::free(
                 format!("{}::{name}", sig.name),
                 sig.src,

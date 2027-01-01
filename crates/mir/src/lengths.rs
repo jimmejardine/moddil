@@ -104,7 +104,7 @@ impl Lengths<'_> {
         if let Some(t) = written.into_iter().find(|t| self.bad(&t.subst(args))) {
             return Some(t.clone());
         }
-        if sig.intrinsic || depth == DEPTH {
+        if sig.is_intrinsic() || depth == DEPTH {
             return None;
         }
         let owner = Owner::new(self.db, self.program, Item::Fn(f));

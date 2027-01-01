@@ -27,8 +27,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     ) -> Result<(), CompileError> {
         let id = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
-        let blocking = sig.blocking && self.c.rt.preempt().is_some();
-        let variadic = sig.variadic;
+        let blocking = sig.is_blocking() && self.c.rt.preempt().is_some();
+        let variadic = sig.is_variadic();
         let (params, ret): (Vec<Ty>, Ty) = (
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),

@@ -183,17 +183,17 @@ impl<'a> Lowerer<'a> {
         self.signature_scope(sig);
         self.params(sig, node.as_ref());
         // A trait's method's contracts (`contract.trait.1`), in its hidden functions.
-        if let (Some((_, part)), Some(f)) = (sig.contract, &node) {
+        if let (Some((_, part)), Some(f)) = (sig.contract(), &node) {
             self.trait_contracts(f.syntax(), part);
             return;
         }
         // A part of a `#[selectable]` impl method, for a `select` through a bound
         // (`task.select.5`).
-        if let (Some((_, rest)), Some(f)) = (sig.select_part, &node) {
+        if let (Some((_, rest)), Some(f)) = (sig.select_part(), &node) {
             self.select_part(f, rest);
             return;
         }
-        if let Some((t, is_new)) = sig.refine {
+        if let Some((t, is_new)) = sig.refine() {
             let id = if is_new {
                 self.refinement_new(sig, t)
             } else {
@@ -202,7 +202,7 @@ impl<'a> Lowerer<'a> {
             self.out.body.root = Some(id);
             return;
         }
-        if sig.const_item {
+        if sig.is_const_item() {
             self.const_init(sig, root);
             return;
         }
@@ -470,7 +470,7 @@ impl<'a> Lowerer<'a> {
     /// A const item's body, which is its initialiser: `sig` is the item's, or a default
     /// argument's, whose expression is where the signature says.
     fn const_init(&mut self, sig: &FnSig, root: &SyntaxNode) {
-        let init = if sig.default_arg {
+        let init = if sig.is_default() {
             expr_at(root, sig.node)
         } else {
             node_at(root, K::CONST_ITEM, sig.node)

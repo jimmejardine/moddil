@@ -64,7 +64,7 @@ impl Lowering<'_> {
     /// Lowers kernel `kernel` and what it calls, and writes the entry point that calls it.
     pub(crate) fn entry(&mut self, kernel: u32) -> Result<(), CompileError> {
         let sig = &self.items.fns[kernel as usize];
-        if !sig.kernel {
+        if !sig.is_kernel() {
             return Err(CompileError::unsupported(format!(
                 "`{}` is not a `#[kernel]`",
                 sig.name

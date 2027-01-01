@@ -185,7 +185,7 @@ impl Compiler<'_> {
         let sig = &self.items.fns[f as usize];
         let (name, variadic, params, ret) = (
             sig.name.clone(),
-            sig.variadic,
+            sig.is_variadic(),
             sig.params.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
             sig.ret.clone(),
         );
@@ -438,7 +438,7 @@ impl Lower<'_, '_> {
     ) -> Result<(), CompileError> {
         let (callee, cs) = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
-        let blocking = sig.blocking && self.c.threads == Threads::Many;
+        let blocking = sig.is_blocking() && self.c.threads == Threads::Many;
         let (params, ret): (Vec<Ty>, Ty) = (
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),

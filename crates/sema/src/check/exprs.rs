@@ -1483,7 +1483,7 @@ impl Checker<'_> {
         if sig.selectable {
             return true;
         }
-        if !sig.intrinsic {
+        if !sig.is_intrinsic() {
             return false;
         }
         // The prelude's built-in operations that wait: a method of a channel's end or a task,

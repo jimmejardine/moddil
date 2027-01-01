@@ -920,7 +920,7 @@ impl Validator<'_> {
         };
         let predicate = match callee {
             moddil_sema::Callee::Fn { .. } => {
-                matches!(sig.refine, Some((_, false))) && sig.name != "holds"
+                matches!(sig.refine(), Some((_, false))) && sig.name != "holds"
             }
             moddil_sema::Callee::Trait { func, .. } => {
                 sig.name == "__keeps"
@@ -1299,7 +1299,7 @@ impl Validator<'_> {
         }
         let want = sig.params.len() + fx.needs.len();
         // A variadic C function takes more (`ffi.variadic.1`).
-        if args != want && !(sig.variadic && args > want) {
+        if args != want && !(sig.is_variadic() && args > want) {
             self.fail(
                 Rule::Call,
                 format!(

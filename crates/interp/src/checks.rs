@@ -31,7 +31,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     for (i, f) in items.fns.iter().enumerate() {
         // A generic or trait's const is checked for each instance (`comptime.static.1`).
-        if !f.const_item || !items.is_frozen_const(i as u32) {
+        if !f.is_const_item() || !items.is_frozen_const(i as u32) {
             continue;
         }
         if !f
@@ -974,7 +974,7 @@ fn generic_value(db: &dyn Db, program: Program, item: Item) -> Option<(Item, Tex
     match item {
         Item::Fn(f) => {
             let sig = &items.fns[f as usize];
-            (sig.const_item && sig.has_body && !items.is_frozen_const(f))
+            (sig.is_const_item() && sig.has_body && !items.is_frozen_const(f))
                 .then(|| (item, sig.name_range, format!("`{}`", sig.name)))
         }
         Item::Closure(i, test, e) => {

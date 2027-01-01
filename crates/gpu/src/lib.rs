@@ -91,7 +91,7 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
         Terminator::Call {
             callee: Callee::Fn { func, .. },
             ..
-        } if items.fns[*func as usize].kernel => Some(*func),
+        } if items.fns[*func as usize].is_kernel() => Some(*func),
         _ => None,
     })
 }
@@ -177,7 +177,7 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (k, sig) in items.fns.iter().enumerate() {
         let Src::File(file) = sig.src else { continue };
-        if !sig.kernel || !sig.has_body {
+        if !sig.is_kernel() || !sig.has_body {
             continue;
         }
         // Not one of a mod the program trusts: a check before found it sound.

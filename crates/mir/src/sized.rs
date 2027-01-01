@@ -95,7 +95,7 @@ impl Sized<'_> {
     fn decide(&mut self, f: u32, k: u32) -> bool {
         let sig = &self.items.fns[f as usize];
         // The intrinsics that take a pointer to an unsized value (`core.ptr.1`).
-        if sig.intrinsic {
+        if sig.is_intrinsic() {
             return match sig.name.as_str() {
                 "read" => false,
                 _ => {

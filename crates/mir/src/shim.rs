@@ -8,7 +8,7 @@
 //! [`crate::collect_for`] gives ([`crate::Reached::shims`]; an entry's and an export's are
 //! its roots', which the back end is given), and [`Mono::shim`].
 
-use moddil_sema::{Item, Ty};
+use moddil_sema::{CTrap, Item, Ty};
 
 use crate::collect::Instances;
 use crate::instance::{Code, Instance, Mono, Rebias};
@@ -117,10 +117,10 @@ impl Mono<'_> {
             Shim::Callback(f) => Does::Wrap(Instance::new(Item::Fn(*f), Vec::new()), OnTrap::End),
             Shim::Export(f) => {
                 let sig = &self.items().fns[*f as usize];
-                let on_trap = if sig.export_status {
-                    OnTrap::Status
-                } else {
-                    OnTrap::Give(sig.export_on_trap)
+                let on_trap = match sig.export {
+                    Some(CTrap::Status) => OnTrap::Status,
+                    Some(CTrap::Value(v)) => OnTrap::Give(Some(v)),
+                    Some(CTrap::Zero) | None => OnTrap::Give(None),
                 };
                 Does::Wrap(Instance::new(Item::Fn(*f), Vec::new()), on_trap)
             }

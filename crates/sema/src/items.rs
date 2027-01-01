@@ -524,11 +524,73 @@ pub enum SelfKind {
     RefMut,
 }
 
+/// What kind of function a [`FnSig`] is: one of these, and never two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum FnKind {
+    /// One written in Moddil, or derived: what a `fn` item is.
+    Written,
+    /// A const item (`const N: T = e;`), kept as a function with no parameters whose body is the
+    /// initialiser: a use of `N` calls it, and its value is computed when compiling.
+    Const,
+    /// The hidden const that is a parameter's default (`expr.call.default.1`) or a field's, whose
+    /// body is the default written at its `node`.
+    Default,
+    /// The prelude's and built in (`#[intrinsic]`): it has no body, and the implementations run
+    /// it themselves.
+    Intrinsic,
+    /// Marked `#[kernel]`: a GPU kernel, one instance per tile (`gpu.kernel.1`).
+    Kernel,
+    /// A C function, declared in an `extern "C"` block (`ffi.extern.1`): its name is its symbol,
+    /// and it has no body.
+    C {
+        /// Whether it takes more arguments than its parameters, its last parameter `...`
+        /// (`ffi.variadic.1`).
+        variadic: bool,
+        /// Whether it is marked `#[blocking]`: its call may block its thread, so the parallel
+        /// runtime makes it on a thread of its own (`ffi.blocking.1`).
+        blocking: bool,
+    },
+    /// A hidden function of a refinement (`type X = T where p;`).
+    Refine {
+        /// The refinement's index among the `type` items.
+        of: u32,
+        /// Whether this is `X::new`, or else `X::holds`, the predicate.
+        new: bool,
+    },
+    /// A hidden function of a trait's method's contracts (`contract.trait.1`).
+    Contract {
+        /// The method.
+        of: u32,
+        /// Which part of its contracts this is.
+        part: ContractPart,
+    },
+    /// A hidden part of a `#[selectable]` trait method, or of an impl's (`task.select.5`).
+    SelectPart {
+        /// The method.
+        of: u32,
+        /// Whether this is the rest of its body, or else the receiver it waits on.
+        rest: bool,
+    },
+}
+
+/// What an `#[export]` function gives C when it traps (`ffi.export.3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum CTrap {
+    /// Its result type's zero.
+    Zero,
+    /// This value: `#[export(on_trap = v)]`.
+    Value(i128),
+    /// 2, and not its result: `#[export(status)]`, for generated bindings (`ffi.export.2`).
+    Status,
+}
+
 /// A function's signature.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
     /// The name.
     pub name: String,
+    /// What kind of function it is.
+    pub kind: FnKind,
     /// Where the name is.
     pub name_range: TextRange,
     /// Which source it is in.
@@ -597,52 +659,19 @@ pub struct FnSig {
     /// the functions, which a `select` reaching it through a bound calls (`task.select.5`): the
     /// receiver it waits on, and the rest of its body with what was received.
     pub select_fns: Option<(u32, u32)>,
-    /// For one of those hidden parts: the method it is part of, and whether it is the rest.
-    pub select_part: Option<(u32, bool)>,
-    /// Whether it is marked `#[kernel]`: a GPU kernel, one instance per tile (`gpu.kernel.1`).
-    pub kernel: bool,
-    /// Whether it is a C function, declared in an `extern "C"` block (`ffi.extern.1`): its name
-    /// is its symbol, and it has no body.
-    pub foreign: bool,
-    /// Whether it is such a C function that takes more arguments than its parameters, its last
-    /// parameter `...` (`ffi.variadic.1`).
-    pub variadic: bool,
-    /// Whether it is such a C function marked `#[blocking]`: its call may block its thread, so
-    /// the parallel runtime makes it on a thread of its own (`ffi.blocking.1`).
-    pub blocking: bool,
-    /// Whether it is marked `#[export]`: callable from C under its own name (`ffi.export.1`).
-    pub export: bool,
-    /// `#[export(status)]`: an export whose trap makes it give 2 rather than end the process
-    /// (`ffi.export.2`), for generated bindings.
-    pub export_status: bool,
-    /// `#[export(on_trap = v)]`: the value an export gives C when it traps (`ffi.export.3`), not
-    /// its result type's zero.
-    pub export_on_trap: Option<i128>,
+    /// Whether it is marked `#[export]`, callable from C under its own name (`ffi.export.1`), and
+    /// what it then gives C when it traps.
+    pub export: Option<CTrap>,
     /// `#[export(python)]`: a function of the mod's Python module (`ffi.python.1`).
     pub py_export: bool,
-    /// Whether it is such a hidden const, whose body is the default written at `node`.
-    pub default_arg: bool,
-    /// Whether it is the prelude's and built in (`#[intrinsic]`): it has no body, and the
-    /// implementations run it themselves.
-    pub intrinsic: bool,
     /// Whether it may run at compile time: a `const fn`, or a const item.
     pub is_const: bool,
-    /// For the hidden functions of a refinement (`type X = T where p;`): its index among the
-    /// `type` items, and whether this is `X::new` (or else `X::holds`, the predicate).
-    pub refine: Option<(u32, bool)>,
-    /// For the hidden functions of a trait's method's contracts (`contract.trait.1`): the
-    /// method, and which part this is.
-    pub contract: Option<(u32, ContractPart)>,
     /// For a trait's method with contracts: its hidden functions, which each impl's method calls
     /// (`contract.trait.1`).
     pub contract_fns: Option<ContractFns>,
     /// Whether it is a component's generated code (`dist.remote.1`), whose private functions'
     /// effects are inferred as a file's are.
     pub component_code: bool,
-    /// Whether it is a const item (`const N: T = e;`), kept as a function with no parameters
-    /// whose body is the initialiser: a use of `N` calls it, and its value is computed when
-    /// compiling.
-    pub const_item: bool,
     /// Who can name it.
     pub vis: Vis,
     /// The module it is declared in (for a derived method, its type's; for a template's
@@ -714,6 +743,7 @@ impl FnSig {
         let none = TextRange::new(0, 0);
         FnSig {
             name,
+            kind: FnKind::Written,
             name_range: none,
             src,
             node: none,
@@ -743,27 +773,74 @@ impl FnSig {
             selectable: false,
             rest: None,
             select_fns: None,
-            select_part: None,
-            kernel: false,
-            foreign: false,
-            variadic: false,
-            blocking: false,
-            export: false,
-            export_status: false,
-            export_on_trap: None,
+            export: None,
             py_export: false,
-            default_arg: false,
-            intrinsic: false,
             is_const: false,
-            const_item: false,
-            refine: None,
-            contract: None,
             contract_fns: None,
             component_code: false,
             vis,
             module,
             deriver: None,
             template: None,
+        }
+    }
+
+    /// Whether it is a const item (`const N: T = e;`), or a default, which is a hidden one.
+    pub fn is_const_item(&self) -> bool {
+        matches!(self.kind, FnKind::Const | FnKind::Default)
+    }
+
+    /// Whether it is the hidden const that is a parameter's or a field's default.
+    pub fn is_default(&self) -> bool {
+        self.kind == FnKind::Default
+    }
+
+    /// Whether it is the prelude's and built in.
+    pub fn is_intrinsic(&self) -> bool {
+        self.kind == FnKind::Intrinsic
+    }
+
+    /// Whether it is a GPU kernel.
+    pub fn is_kernel(&self) -> bool {
+        self.kind == FnKind::Kernel
+    }
+
+    /// Whether it is a C function.
+    pub fn is_c(&self) -> bool {
+        matches!(self.kind, FnKind::C { .. })
+    }
+
+    /// Whether it is a C function that takes more arguments than its parameters.
+    pub fn is_variadic(&self) -> bool {
+        matches!(self.kind, FnKind::C { variadic: true, .. })
+    }
+
+    /// Whether it is a C function whose call may block its thread.
+    pub fn is_blocking(&self) -> bool {
+        matches!(self.kind, FnKind::C { blocking: true, .. })
+    }
+
+    /// For a hidden function of a refinement: the refinement, and whether this is its `new`.
+    pub fn refine(&self) -> Option<(u32, bool)> {
+        match self.kind {
+            FnKind::Refine { of, new } => Some((of, new)),
+            _ => None,
+        }
+    }
+
+    /// For a hidden function of a trait's method's contracts: the method, and which part.
+    pub fn contract(&self) -> Option<(u32, ContractPart)> {
+        match self.kind {
+            FnKind::Contract { of, part } => Some((of, part)),
+            _ => None,
+        }
+    }
+
+    /// For a hidden part of a selectable method: the method, and whether this is the rest.
+    pub fn select_part(&self) -> Option<(u32, bool)> {
+        match self.kind {
+            FnKind::SelectPart { of, rest } => Some((of, rest)),
+            _ => None,
         }
     }
 }
@@ -1692,7 +1769,7 @@ impl ItemTree {
             }
             for &m in &def.methods {
                 let f = &self.fns[m as usize];
-                if f.select_part.is_some() {
+                if f.select_part().is_some() {
                     continue;
                 }
                 let why = match f.self_kind {
@@ -1905,7 +1982,7 @@ impl ItemTree {
     /// and not a trait's, whose `Self` is not known.
     pub fn is_frozen_const(&self, f: u32) -> bool {
         let sig = &self.fns[f as usize];
-        sig.const_item
+        sig.is_const_item()
             && sig.generics.params.is_empty()
             && match sig.container {
                 Container::Trait(_) => false,
@@ -1923,7 +2000,7 @@ impl ItemTree {
             crate::Item::Test(_) => true,
             crate::Item::Fn(f) => {
                 let sig = &self.fns[f as usize];
-                !sig.const_item
+                !sig.is_const_item()
                     && sig.generics.params.is_empty()
                     && match sig.container {
                         Container::Trait(_) => false,
@@ -1949,14 +2026,14 @@ impl ItemTree {
     ) -> bool {
         let plain = |f: u32| {
             let sig = &self.fns[f as usize];
-            !sig.const_item && !matches!(sig.container, Container::Trait(_))
+            !sig.is_const_item() && !matches!(sig.container, Container::Trait(_))
         };
         // In a generic function, one value for each instance (`comptime.block.2`).
         self.freezes_blocks(item)
             || matches!(item, crate::Item::Fn(f) if plain(f))
             || (body.wrapper_args.contains(&e)
                 && !ty.has_param()
-                && matches!(item, crate::Item::Fn(f) if !self.fns[f as usize].const_item))
+                && matches!(item, crate::Item::Fn(f) if !self.fns[f as usize].is_const_item()))
     }
 
     /// Whether struct or enum `adt` is the prelude's `ExitCode` (`main.exit.1`).
@@ -2055,7 +2132,7 @@ impl ItemTree {
                         _ => None,
                     })
                     .collect();
-                if sig.const_item {
+                if sig.is_const_item() {
                     if holds(&sig.ret) {
                         return found(Unasked::Const);
                     }

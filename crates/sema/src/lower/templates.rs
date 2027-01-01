@@ -1036,7 +1036,7 @@ impl Lowerer<'_> {
                             args: given.unwrap_or_else(|| vec![Ty::Infer(Ty::HOLE); own]),
                         };
                         // A const's value: a call of it (`comptime.derive.reads.6`).
-                        if sig.const_item {
+                        if sig.is_const_item() {
                             let callee = self.alloc(callee, range);
                             ExprKind::Call {
                                 callee,

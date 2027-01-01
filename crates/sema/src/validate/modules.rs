@@ -72,7 +72,7 @@ pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     for f in &tree.fns[from.fns..] {
         // A default's hidden const is no item a program names.
         if !f.src.is_file()
-            || f.default_arg
+            || f.is_default()
             || f.vis == Vis::Private
             || !matches!(f.container, Container::Free | Container::Impl(_))
         {

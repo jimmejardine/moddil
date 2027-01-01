@@ -1403,7 +1403,7 @@ fn each_built_in_function_is_an_intrinsic() {
     let items = moddil_sema::item_tree(&db, program);
     let mut seen = std::collections::HashMap::new();
     for (f, sig) in items.fns.iter().enumerate() {
-        if !sig.intrinsic {
+        if !sig.is_intrinsic() {
             assert_eq!(intrinsic(items, f as u32), None, "`{}`", sig.name);
             continue;
         }

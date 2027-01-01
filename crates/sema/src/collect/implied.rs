@@ -117,12 +117,12 @@ fn plain(sig: &FnSig, tree: &ItemTree) -> bool {
         && sig.effects.is_empty()
         && sig.control == 0
         && sig.origin.is_none()
-        && sig.refine.is_none()
-        && sig.contract.is_none()
-        && sig.select_part.is_none()
+        && sig.refine().is_none()
+        && sig.contract().is_none()
+        && sig.select_part().is_none()
         && sig.deriver.is_none()
-        && !(sig.const_item || sig.default_arg || sig.intrinsic || sig.foreign)
-        && !(sig.unsafe_call || sig.kernel || sig.tag)
+        && !(sig.is_const_item() || sig.is_default() || sig.is_intrinsic() || sig.is_c())
+        && !(sig.unsafe_call || sig.is_kernel() || sig.tag)
 }
 
 /// Whether the function `node` is marked `#[prop(skip)]`.

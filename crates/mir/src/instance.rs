@@ -808,7 +808,7 @@ impl<'db> Mono<'db> {
             return k;
         }
         let sig = &self.items.fns[f as usize];
-        let kind = if sig.foreign {
+        let kind = if sig.is_c() {
             FnKind::Foreign
         } else if let Some(which) = intrinsic(self.items, f) {
             FnKind::Intrinsic(which)

@@ -89,7 +89,7 @@ fn exports(items: &ItemTree, mod_: u32) -> Vec<u32> {
     (0..items.fns.len() as u32)
         .filter(|&f| {
             let sig = &items.fns[f as usize];
-            sig.export && items.mod_of(sig.module) == mod_
+            sig.export.is_some() && items.mod_of(sig.module) == mod_
         })
         .collect()
 }
