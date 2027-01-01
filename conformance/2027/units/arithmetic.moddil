@@ -80,3 +80,13 @@ fn in_km(x: f64[km]) -> f64[km] {
 test "a sum takes the unit its parameter wants before adding" {
     in_km(0.1[km] + 0.1[m]).value_in::<[km]>()  // => 0.10010000000000001
 }
+
+// A negated quantity is a quantity: only a negated literal takes the other operand's type.
+test "a negated quantity is added and scaled" {
+    let a = 5.0[m];
+    let b = 2.0[m];
+    let d: f64[m] = a + -b;
+    let s: f64[m] = 2.0 * -b;
+    let l: f64[m] = a + -1.0[m];
+    (d.value_in::<[m]>(), s.value_in::<[m]>(), l.value_in::<[m]>())  // => (3.0, -4.0, 4.0)
+}

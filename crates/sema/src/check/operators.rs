@@ -49,40 +49,38 @@ impl Checker<'_> {
     }
 
     /// Whether `r` is a literal, or built of them, whose type an operator's other operand gives
-    /// (`num.lit.1`): checked against that type as it is.
+    /// (`num.lit.1`): checked against that type as it is. A unary operator's operand decides
+    /// for it: `-1` is a literal, and `-b` is as much one as `b` is.
     pub(super) fn literal_operand(&self, r: ExprId) -> bool {
-        matches!(
-            self.body.exprs[r].kind,
+        match self.body.exprs[r].kind {
+            ExprKind::Unary(_, x) => self.literal_operand(x),
             ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Char(_)
-                | ExprKind::Str(_)
-                | ExprKind::Array(_)
-                | ExprKind::Repeat(..)
-                | ExprKind::RepeatN(..)
-                | ExprKind::Unary(..)
-                | ExprKind::Closure { .. }
-        )
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Array(_)
+            | ExprKind::Repeat(..)
+            | ExprKind::RepeatN(..)
+            | ExprKind::Closure { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `r` is a literal with no unit written on it, under its unary operators: `-1.0`,
+    /// and not `-1.0[m]`, which is a quantity.
+    pub(super) fn plain_literal(&self, r: ExprId) -> bool {
+        match self.body.exprs[r].kind {
+            ExprKind::Unary(_, x) => self.plain_literal(x),
+            _ => self.literal_operand(r) && !self.body.units.contains_key(&r),
+        }
     }
 
     /// The right operand `r` of an arithmetic operator, checked against `expected` after it is
     /// read through its borrows. A literal is checked against `expected` as it is, so the
     /// type is the literal's from the start.
     fn check_operand(&mut self, r: ExprId, expected: &Ty) {
-        if matches!(
-            self.body.exprs[r].kind,
-            ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Char(_)
-                | ExprKind::Str(_)
-                | ExprKind::Array(_)
-                | ExprKind::Repeat(..)
-                | ExprKind::RepeatN(..)
-                | ExprKind::Unary(..)
-                | ExprKind::Closure { .. }
-        ) {
+        if self.literal_operand(r) {
             self.check(r, expected);
             return;
         }

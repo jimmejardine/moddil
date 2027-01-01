@@ -181,7 +181,7 @@ impl Checker<'_> {
         let lb = self.norm(&lb);
         let (rb, ru) = match rt {
             Some(t) => self.norm(&t).split_unit(),
-            None if self.literal_operand(r) && !self.body.units.contains_key(&r) => {
+            None if self.plain_literal(r) => {
                 // A plain literal: of the left's base, with no unit.
                 self.check(r, &lb);
                 (lb.clone(), UnitTy::one())
@@ -366,7 +366,7 @@ impl Checker<'_> {
             op,
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem
         );
-        if !arith || (self.literal_operand(r) && !self.body.units.contains_key(&r)) {
+        if !arith || self.plain_literal(r) {
             return None;
         }
         let t = self.infer(r);

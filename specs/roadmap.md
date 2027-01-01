@@ -29,14 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P184. A negated quantity is not a quantity to `+` and `*`** (`crates/sema` `check/operators.rs`,
-`check/units.rs`; S). Found by reading the checker line by line, January 2027. With `a` and `b` both
-`f64[m]`, `a + -b` is refused (`E0224`: "`+` needs one dimension, and these are `m` and a plain
-number"), and so is `2.0 * -x`. The cause: `literal_operand` and `check_operand` take any unary
-expression for a literal, so `-b` is checked as a plain number; `check/exprs.rs` already asks for a
-negated integer literal. The two functions are one list of ten kinds written twice: one function,
-which takes a negation only of a literal.
-
 **P185. A large exponent of a unit hangs the checker, and an overflow gives the wrong unit**
 (`crates/sema` `check/units.rs`, `units.rs`; S). Found by reading the checker line by line, January
 2027. With `a: f64[m]` and `b: f64[cm]`, `a.powi(4000000000) + b.powi(4000000000)` does not end
