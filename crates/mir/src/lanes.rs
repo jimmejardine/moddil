@@ -3,7 +3,9 @@
 //! wherever it runs.
 
 use crate::BinOp;
-use crate::intrinsic::{FloatOp, SimdOp};
+use moddil_num::MathFn;
+
+use crate::intrinsic::SimdOp;
 
 /// What a pair of lanes becomes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,7 +30,7 @@ pub enum Lanewise {
     Negates,
     /// This float function of each lane, a `Simd`. Of an integer's, `abs` is checked, and the
     /// others give the lane as it is.
-    Each(FloatOp),
+    Each(MathFn),
     /// Each lane of the first `Simd` compared with the second's, a `Mask`.
     Compares(BinOp),
     /// All the lanes combined to one, in [`tree`]'s order.
@@ -54,11 +56,11 @@ impl SimdOp {
             SimdOp::Min => Pairs(Min),
             SimdOp::Max => Pairs(Max),
             SimdOp::Neg => Negates,
-            SimdOp::Abs => Each(FloatOp::Abs),
-            SimdOp::Sqrt => Each(FloatOp::Sqrt),
-            SimdOp::Floor => Each(FloatOp::Floor),
-            SimdOp::Ceil => Each(FloatOp::Ceil),
-            SimdOp::Trunc => Each(FloatOp::Trunc),
+            SimdOp::Abs => Each(MathFn::Abs),
+            SimdOp::Sqrt => Each(MathFn::Sqrt),
+            SimdOp::Floor => Each(MathFn::Floor),
+            SimdOp::Ceil => Each(MathFn::Ceil),
+            SimdOp::Trunc => Each(MathFn::Trunc),
             SimdOp::Eq => Compares(BinOp::Eq),
             SimdOp::Ne => Compares(BinOp::Ne),
             SimdOp::Lt => Compares(BinOp::Lt),

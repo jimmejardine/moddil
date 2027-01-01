@@ -11,8 +11,6 @@ use crate::files::{AMBIENT, CANCELLED, Files, Handle, READ};
 
 /// How long a test waits for what must come.
 const LONG: Duration = Duration::from_secs(30);
-/// How long a test lets an operation be, for it to be under way at the OS.
-const SETTLE: Duration = Duration::from_millis(50);
 
 /// A pipe by its path, and its far end, which this test keeps open and writes to.
 pub(crate) struct Pipe {
@@ -79,7 +77,8 @@ fn near(files: &mut Files, p: &Pipe) -> (i64, Handle) {
     (id, files.handle(id).expect("open"))
 }
 
-/// Submits a read of up to `len` bytes of `h`: it, and what its waking sends to.
+/// Submits a read of up to `len` bytes of `h`: it, and what its waking sends to. It is under way
+/// at the OS once this returns.
 fn read(h: &Handle, len: usize) -> (Pending, mpsc::Receiver<()>) {
     assert!(super::able(h, false), "able, with {}", backend());
     let (tx, rx) = mpsc::channel();
@@ -113,13 +112,14 @@ fn threads() -> bool {
 
 /// Waits until only `n` hold `h`'s file open.
 fn held_by(h: &Handle, n: usize) {
+    until(&format!("only {n} hold the file"), || h.holders() == n);
+}
+
+/// Waits until `so`, which `what` says.
+pub(crate) fn until(what: &str, mut so: impl FnMut() -> bool) {
     let start = std::time::Instant::now();
-    while h.holders() != n {
-        assert!(
-            start.elapsed() < LONG,
-            "{} hold the file, not {n}",
-            h.holders()
-        );
+    while !so() {
+        assert!(start.elapsed() < LONG, "never: {what}");
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -135,7 +135,6 @@ fn a_read_cancelled_before_the_os_did_it_took_nothing() {
     let mut p = pipe("wins");
     let (_, h) = near(&mut files, &p);
     let (r, rx) = read(&h, 16);
-    std::thread::sleep(SETTLE);
     assert_eq!(r.result(), None, "under way");
     r.cancel();
     assert_eq!(ended(&r, &rx, 16), (CANCELLED, Vec::new()));
@@ -176,6 +175,22 @@ pub(crate) fn spin(i: u32) {
     while from.elapsed() < wait {
         std::hint::spin_loop();
     }
+}
+
+/// Waits until the pipe whose end is `far` is full.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn full(far: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    let fd = far.as_raw_fd();
+    // SAFETY: the far end's descriptor, open.
+    let room = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    until("the pipe is full", || {
+        let mut held = 0;
+        // SAFETY: as above; `held` is what it writes to.
+        let ok = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut held) };
+        ok == 0 && held >= room
+    });
 }
 
 /// What the pipe whose end is `far` holds, without waiting for more.
@@ -258,7 +273,6 @@ fn a_file_closed_while_a_read_waits_is_open_until_the_read_is_done() {
     let mut p = pipe("closed");
     let (id, h) = near(&mut files, &p);
     let (r, rx) = read(&h, 16);
-    std::thread::sleep(SETTLE);
     // The table's, this test's, and the read's.
     assert_eq!(h.holders(), 3);
     assert_eq!(files.close(id), 0);
@@ -273,7 +287,6 @@ fn a_file_closed_while_a_read_waits_is_open_until_the_read_is_done() {
     let p = pipe("closed-cancelled");
     let (id, h) = near(&mut files, &p);
     let (r, rx) = read(&h, 16);
-    std::thread::sleep(SETTLE);
     assert_eq!(files.close(id), 0);
     r.cancel();
     assert_eq!(ended(&r, &rx, 16), (CANCELLED, Vec::new()));
@@ -297,7 +310,6 @@ fn an_operation_whose_caller_is_gone_is_kept_until_its_completion() {
 
     // Cancelled as the run ends, and nothing waits for it.
     let (r, rx) = read(&h, 4096);
-    std::thread::sleep(SETTLE);
     r.cancel();
     drop(r);
     rx.recv_timeout(LONG).expect("its completion came");
@@ -305,7 +317,6 @@ fn an_operation_whose_caller_is_gone_is_kept_until_its_completion() {
 
     // Not cancelled: the OS writes to the bytes long after the caller went.
     let (r, rx) = read(&h, 4096);
-    std::thread::sleep(SETTLE);
     drop(r);
     assert_eq!(h.holders(), 3, "the OS's side holds the read");
     p.far.write_all(&[7; 4096]).expect("written");
@@ -376,7 +387,7 @@ fn a_write_cancelled_part_of_the_way_wrote_its_first_bytes() {
             let _ = tx.send(());
         }),
     );
-    std::thread::sleep(SETTLE);
+    full(&p.far);
     assert_eq!(w.result(), None, "under way: the pipe is full");
     w.cancel();
     rx.recv_timeout(LONG).expect("woken");

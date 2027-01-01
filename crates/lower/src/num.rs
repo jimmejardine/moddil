@@ -3,7 +3,7 @@
 
 use moddil_layout::{Scalar, Shape, word_num};
 use moddil_mir::CompileError;
-use moddil_mir::{BinOp, ConvertOp, FloatOp, IntOp, Operand, Rvalue, UnOp};
+use moddil_mir::{BinOp, ConvertOp, FloatOp, IntOp, MathFn, Operand, Rvalue, UnOp};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 
@@ -510,7 +510,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         })
     }
 
-    /// A float function (`num.float.fn.1`).
+    /// A float's bits, and what it is (`num.float.bits.1`).
     fn float_intrinsic(
         &mut self,
         n: Num,
@@ -518,9 +518,6 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
     ) -> Result<Val<Self>, CompileError> {
         let x = self.value(&args[0])?;
-        if let Some(f) = FloatFn::of(op) {
-            return Ok(Val::Scalar(self.float_fn(f, x)));
-        }
         let single = n == Num::F32;
         Ok(Val::Scalar(match op {
             FloatOp::IsNan => {
@@ -544,36 +541,31 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             // A 16-bit float's.
             FloatOp::Nearest => return unsupported(op.name()),
-            _ => {
-                let y = match args.get(1) {
-                    Some(a) => self.value(a)?,
-                    None => x,
-                };
-                self.host_float_fn(n, op, x, y)?
-            }
         }))
     }
 
-    /// The runtime's float function `op` of `x` (and `y`), by its number in the runtime's
-    /// table.
-    fn host_float_fn(
-        &mut self,
-        n: Num,
-        op: FloatOp,
-        x: Self::V,
-        y: Self::V,
-    ) -> Result<Self::V, CompileError> {
-        let name = op.name();
-        let Some(k) = moddil_num::FLOAT_FNS.iter().position(|f| *f == name) else {
-            return unsupported(name);
+    /// A float function (`num.float.fn.1`): an instruction, or the runtime's.
+    fn math(&mut self, n: Num, f: MathFn, args: &[Operand]) -> Result<Val<Self>, CompileError> {
+        let x = self.value(&args[0])?;
+        if let Some(f) = FloatFn::of(f) {
+            return Ok(Val::Scalar(self.float_fn(f, x)));
+        }
+        let y = match args.get(1) {
+            Some(a) => self.value(a)?,
+            None => x,
         };
-        let k = self.int32(k as u32);
+        Ok(Val::Scalar(self.host_float_fn(n, f, x, y)))
+    }
+
+    /// The runtime's float function `f` of `x` (and `y`).
+    fn host_float_fn(&mut self, n: Num, f: MathFn, x: Self::V, y: Self::V) -> Self::V {
+        let k = self.int32(f.number());
         let rt = if n == Num::F32 {
             RtFn::FloatFnF32
         } else {
             RtFn::FloatFn
         };
-        Ok(self.rt_call(rt, &[k, x, y]).expect("a float"))
+        self.rt_call(rt, &[k, x, y]).expect("a float")
     }
 
     /// A built-in of `int`: rotation.

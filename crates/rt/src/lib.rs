@@ -3,11 +3,13 @@
 mod allocs;
 pub mod asked;
 mod baton;
+mod channels;
 mod deferred;
 #[cfg(not(target_arch = "wasm32"))]
 mod executors;
 mod files;
 pub mod frames;
+mod gpu_calls;
 mod hash;
 pub mod host;
 #[cfg(target_arch = "x86_64")]
@@ -15,6 +17,7 @@ pub mod landing;
 #[cfg(not(target_arch = "wasm32"))]
 mod numa;
 mod os;
+mod os_calls;
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
 mod rc_model;
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,23 +38,29 @@ mod whereabouts;
 #[cfg(target_arch = "wasm32")]
 pub use baton::task;
 pub use baton::{DropFn, TaskFn};
+pub use channels::{
+    chan_held, channel, clone_sender, drop_receiver, drop_sender, recv, recv_now, select, send,
+    send_now, timer,
+};
+pub use gpu_calls::{
+    gpu_collect, gpu_frame, gpu_instance, gpu_instance_end, gpu_release, gpu_show, gpu_start,
+    gpu_trap_tile,
+};
 pub use hash::set_hash_seed;
 pub use moddil_sched::TRAPPED;
-pub use run::{
-    NO_TASK, TaskSpec, begin_run, chan_held, channel, clone_sender, detach, drop_in, drop_receiver,
-    drop_sender, elapsed, end_run, host, join, join_now, keep_text, last_trapped, park, recv,
-    recv_now, scope_open, scope_run, select, send, send_now, set_cores, set_host, set_os, set_seed,
-    set_trap_text, set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
+pub use os_calls::{
+    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_env_copy,
+    os_env_len, os_fetch, os_file_at, os_file_close, os_file_ctl, os_file_open, os_file_path,
+    os_file_paths, os_file_read, os_file_set, os_file_write, os_flush_stdout, os_listen, os_random,
+    os_send, os_stdin_open, os_take, os_take_line, os_term_open, os_term_raw, os_term_size,
+    os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, os_write_stdout,
 };
 pub use run::{
-    callback_trapped, export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance,
-    gpu_instance_end, gpu_release, gpu_show, gpu_start, gpu_trap_tile, os_arg_copy, os_arg_count,
-    os_arg_len, os_channel, os_close, os_connect, os_env_copy, os_env_len, os_fetch, os_file_at,
-    os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
-    os_file_set, os_file_write, os_flush_stdout, os_listen, os_random, os_send, os_stdin_open,
-    os_take, os_take_line, os_term_open, os_term_raw, os_term_size, os_unsent, os_wall_clock,
-    os_web_crypto, os_write_stderr, os_write_stdout, trapped,
+    NO_TASK, TaskSpec, begin_run, detach, drop_in, elapsed, end_run, host, join, join_now,
+    keep_text, last_trapped, park, scope_open, scope_run, set_cores, set_host, set_os, set_seed,
+    set_trap_text, set_workers, spawn, stop, stop_requested, task_id, unpark, yield_now,
 };
+pub use run::{callback_trapped, export_begin, export_trapped, trapped};
 pub use settings::{add_test_setting, set_test_settings};
 pub use symbols::{Abi, RtData, RtFn, symbols};
 
@@ -410,26 +419,18 @@ pub extern "C" fn fmodf(a: f32, b: f32) -> f32 {
     libm::fmodf(a, b)
 }
 
-/// The float functions, by number ([`moddil_num::FLOAT_FNS`]), on `f64`s.
+/// The float functions, by number ([`moddil_num::MathFn`]), on `f64`s.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_fn")]
 pub extern "C" fn float_fn(which: u32, x: f64, y: f64) -> f64 {
-    let name = moddil_num::FLOAT_FNS
-        .get(which as usize)
-        .copied()
-        .unwrap_or("");
-    moddil_num::float_f64(name, x, y).unwrap_or(f64::NAN)
+    moddil_num::MathFn::of(which).of_f64(x, y)
 }
 
 /// The same on `f32`s, by `libm`'s `f32` functions, as the interpreter computes them.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_fn_f32")]
 pub extern "C" fn float_fn_f32(which: u32, x: f32, y: f32) -> f32 {
-    let name = moddil_num::FLOAT_FNS
-        .get(which as usize)
-        .copied()
-        .unwrap_or("");
-    moddil_num::float_f32(name, x, y).unwrap_or(f32::NAN)
+    moddil_num::MathFn::of(which).of_f32(x, y)
 }
 
 /// The text at `ptr` (`len` bytes of UTF-8) as a `&str`.

@@ -257,21 +257,14 @@ pub(crate) fn text(n: Num, bits: u128) -> String {
 }
 
 /// A float function of the prelude (`num.float.fn.1`), on `x` and maybe `y` of float type `n`.
-pub(crate) fn float_fn(n: Num, op: moddil_mir::FloatOp, x: f64, y: f64) -> Option<Value> {
-    use moddil_mir::FloatOp;
-    let name = op.name();
-    Some(match op {
-        FloatOp::IsNan => Value::Bool(x.is_nan()),
-        FloatOp::IsFinite => Value::Bool(x.is_finite()),
-        // Not functions of two floats.
-        FloatOp::ToBits | FloatOp::FromBits | FloatOp::Nearest => return None,
-        // The same `libm` functions as native code's (`moddil-rt`).
-        _ if n == Num::F32 => from_float(
-            n,
-            f64::from(moddil_mir::float_f32(name, x as f32, y as f32)?),
-        ),
-        _ => from_float(n, moddil_mir::float_f64(name, x, y)?),
-    })
+pub(crate) fn float_fn(n: Num, f: moddil_mir::MathFn, x: f64, y: f64) -> Value {
+    // The same `libm` functions as native code's (`moddil-rt`).
+    let v = if n == Num::F32 {
+        f64::from(f.of_f32(x as f32, y as f32))
+    } else {
+        f.of_f64(x, y)
+    };
+    from_float(n, v)
 }
 
 /// `x.checked_to::<T>()` (as `Some` or `None`), `truncate`, `wrap` and `saturate`

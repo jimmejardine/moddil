@@ -4,8 +4,8 @@
 
 use moddil_mir::CompileError;
 use moddil_mir::{
-    BufOp, Builtin, Call, CatchOp, CharOp, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place,
-    RuntimeOp, SliceOp, TileOp,
+    BufOp, Builtin, Call, CatchOp, CharOp, ConvertOp, FloatOp, Instance, Intrinsic, MathFn,
+    Operand, Place, RuntimeOp, SliceOp, TileOp,
 };
 use moddil_sema::{Callee, Ty};
 use naga::{
@@ -79,7 +79,7 @@ impl FnLowering<'_, '_, '_> {
                         Some(self.w.bits_as(vals[0], ScalarKind::Float))
                     }
                     // The logarithm to base 2, which a GPU has, times that of 2 to base 10.
-                    Intrinsic::Float(_, FloatOp::Log10) => {
+                    Intrinsic::Math(_, MathFn::Log10) => {
                         let log2 = self.w.emit(Expression::Math {
                             fun: MathFunction::Log2,
                             arg: vals[0],
@@ -90,7 +90,7 @@ impl FnLowering<'_, '_, '_> {
                         let of_two = self.w.lit(Literal::F32(std::f32::consts::LOG10_2));
                         Some(self.w.bin(BinaryOperator::Multiply, log2, of_two))
                     }
-                    Intrinsic::Float(_, op) => math_function(op).map(|fun| {
+                    Intrinsic::Math(_, f) => math_function(f).map(|fun| {
                         self.w.emit(Expression::Math {
                             fun,
                             arg: vals[0],
@@ -130,6 +130,8 @@ impl FnLowering<'_, '_, '_> {
                     | Intrinsic::Packed(_)
                     | Intrinsic::Simd(_)
                     | Intrinsic::Log(_)
+                    // A 16-bit float's, which a kernel has none of.
+                    | Intrinsic::Float(_, FloatOp::Nearest)
                     | Intrinsic::DropHandle(_) => None,
                 };
                 let Some(v) = done else {
@@ -300,32 +302,27 @@ impl FnLowering<'_, '_, '_> {
     }
 }
 
-/// WGSL's built-in for float function `op`, if it has one.
-fn math_function(op: FloatOp) -> Option<MathFunction> {
-    Some(match op {
-        FloatOp::Sin => MathFunction::Sin,
-        FloatOp::Cos => MathFunction::Cos,
-        FloatOp::Tan => MathFunction::Tan,
-        FloatOp::Asin => MathFunction::Asin,
-        FloatOp::Acos => MathFunction::Acos,
-        FloatOp::Atan => MathFunction::Atan,
-        FloatOp::Atan2 => MathFunction::Atan2,
-        FloatOp::Sqrt => MathFunction::Sqrt,
-        FloatOp::Powf => MathFunction::Pow,
-        FloatOp::Ln => MathFunction::Log,
-        FloatOp::Log2 => MathFunction::Log2,
-        FloatOp::Exp => MathFunction::Exp,
-        FloatOp::Abs => MathFunction::Abs,
-        FloatOp::Floor => MathFunction::Floor,
-        FloatOp::Trunc => MathFunction::Trunc,
-        FloatOp::Ceil => MathFunction::Ceil,
-        FloatOp::Max => MathFunction::Max,
-        FloatOp::Min => MathFunction::Min,
-        FloatOp::ToBits
-        | FloatOp::FromBits
-        | FloatOp::Nearest
-        | FloatOp::IsFinite
-        | FloatOp::IsNan
-        | FloatOp::Log10 => return None,
+/// WGSL's built-in for float function `f`, if it has one.
+fn math_function(f: MathFn) -> Option<MathFunction> {
+    Some(match f {
+        MathFn::Sin => MathFunction::Sin,
+        MathFn::Cos => MathFunction::Cos,
+        MathFn::Tan => MathFunction::Tan,
+        MathFn::Asin => MathFunction::Asin,
+        MathFn::Acos => MathFunction::Acos,
+        MathFn::Atan => MathFunction::Atan,
+        MathFn::Atan2 => MathFunction::Atan2,
+        MathFn::Sqrt => MathFunction::Sqrt,
+        MathFn::Powf => MathFunction::Pow,
+        MathFn::Ln => MathFunction::Log,
+        MathFn::Log2 => MathFunction::Log2,
+        MathFn::Exp => MathFunction::Exp,
+        MathFn::Abs => MathFunction::Abs,
+        MathFn::Floor => MathFunction::Floor,
+        MathFn::Trunc => MathFunction::Trunc,
+        MathFn::Ceil => MathFunction::Ceil,
+        MathFn::Max => MathFunction::Max,
+        MathFn::Min => MathFunction::Min,
+        MathFn::Log10 => return None,
     })
 }

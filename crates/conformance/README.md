@@ -14,7 +14,8 @@ each test expects.
 ## Where to start reading
 
 - `tests/suite.rs`: one test an area (a directory of `conformance/2027`), run by `cargo nextest`.
-- `Implementation` in `src/lib.rs`, and the six of them.
+- `Implementation` in `src/lib.rs`, and `src/runners.rs`: the six of them, and the list the suite
+  runs.
 - `src/expect.rs`: a test's expectations read from its comments, and compared with a run's outcome.
 - `src/skips.rs`: the tests a runner is known not to run yet.
 

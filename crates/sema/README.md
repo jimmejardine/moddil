@@ -19,7 +19,8 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
 - `src/db.rs`: the database and `Program`, the input.
 - `src/collect/`: the items and their signatures. `src/lower/`: bodies to HIR. `src/check/`:
   inference and the checks of a body.
-- `src/items.rs` and `src/ty.rs`: the item tree's data and the types.
+- `src/items.rs` and `src/ty.rs`: the item tree's data and the types; `src/items/questions.rs`:
+  what is asked of the tree.
 - `src/diag.rs`: every diagnostic code (`CODES`).
 
 ## What must stay true

@@ -162,12 +162,23 @@ impl<'a> Natives<'a> {
                 other => unreachable!("an `f64`: {other:?}"),
             },
             // The float functions (`num.float.fn.1`).
-            Intrinsic::Float(n, op) => {
+            Intrinsic::Float(n, op @ (FloatOp::IsNan | FloatOp::IsFinite)) => {
+                let Value::Num(_, bits) = stack.deref(&args[0]) else {
+                    unreachable!("a float")
+                };
+                let x = crate::num::float(n, bits);
+                Value::Bool(if op == FloatOp::IsNan {
+                    x.is_nan()
+                } else {
+                    x.is_finite()
+                })
+            }
+            Intrinsic::Math(n, f) => {
                 let x = |i: usize| match args.get(i).map(|a| stack.deref(a)) {
                     Some(Value::Num(_, bits)) => crate::num::float(n, bits),
                     _ => 0.0,
                 };
-                crate::num::float_fn(n, op, x(0), x(1)).expect("a float function")
+                crate::num::float_fn(n, f, x(0), x(1))
             }
             // Rebias glue's: only compiled code claims an `Rc`'s bias where it is moved. No
             // mod names it (`names.reserved.2`).

@@ -96,6 +96,8 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
             // Until it completes, or the thread's call is asked to end: it is then
             // cancelled, and its completion, which says what became of it, waited for.
             let stop = crate::interrupt::event();
+            #[cfg(test)]
+            crate::interrupt::waits();
             let first = match stop {
                 Some(stop) => WaitForMultipleObjects(2, [event, stop].as_ptr(), 0, INFINITE),
                 None => WaitForSingleObject(event, INFINITE),

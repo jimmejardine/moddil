@@ -2,64 +2,125 @@
 
 pub mod half;
 
-/// The float functions [`float_f64`] computes, by the number compiled code names one by.
-pub const FLOAT_FNS: &[&str] = &[
-    "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "log10", "abs",
-    "floor", "ceil", "trunc", "atan2", "powf", "min", "max",
-];
+/// The float functions: each one's variant, its name in the prelude, and `libm`'s functions for
+/// an `f64` and an `f32`.
+macro_rules! math_fns {
+    (
+        of one { $($(#[$about:meta])* $what:ident = $name:literal: $f64:ident, $f32:ident;)+ }
+        of two { $($(#[$about2:meta])* $what2:ident = $name2:literal: $g64:ident, $g32:ident;)+ }
+    ) => {
+        /// A float function of the prelude (`num.float.fn.1`). Every runner computes it by
+        /// [`MathFn::of_f64`] and [`MathFn::of_f32`], so all give the same bits; compiled code
+        /// passes its number.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[repr(u8)]
+        pub enum MathFn {
+            $($(#[$about])* $what,)+
+            $($(#[$about2])* $what2,)+
+        }
 
-/// Float function `name` of the prelude (`num.float.fn.1`, one of [`FLOAT_FNS`]) on
-/// `f64`s, by `libm`, so every platform and runner gives the same bits; `y` is the second
-/// argument of those that take two. `None` for another name.
-pub fn float_f64(name: &str, x: f64, y: f64) -> Option<f64> {
-    Some(match name {
-        "sqrt" => libm::sqrt(x),
-        "sin" => libm::sin(x),
-        "cos" => libm::cos(x),
-        "tan" => libm::tan(x),
-        "asin" => libm::asin(x),
-        "acos" => libm::acos(x),
-        "atan" => libm::atan(x),
-        "exp" => libm::exp(x),
-        "ln" => libm::log(x),
-        "log2" => libm::log2(x),
-        "log10" => libm::log10(x),
-        "abs" => libm::fabs(x),
-        "floor" => libm::floor(x),
-        "ceil" => libm::ceil(x),
-        "trunc" => libm::trunc(x),
-        "atan2" => libm::atan2(x, y),
-        "powf" => libm::pow(x, y),
-        "min" => libm::fmin(x, y),
-        "max" => libm::fmax(x, y),
-        _ => return None,
-    })
+        impl MathFn {
+            /// Each, in the order of its number.
+            pub const ALL: &[MathFn] = &[$(MathFn::$what,)+ $(MathFn::$what2,)+];
+
+            /// Its name in the prelude.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(MathFn::$what => $name,)+
+                    $(MathFn::$what2 => $name2,)+
+                }
+            }
+
+            /// It of `x`, and of `y` if it takes two.
+            #[must_use]
+            pub fn of_f64(self, x: f64, y: f64) -> f64 {
+                match self {
+                    $(MathFn::$what => libm::$f64(x),)+
+                    $(MathFn::$what2 => libm::$g64(x, y),)+
+                }
+            }
+
+            /// [`MathFn::of_f64`] on `f32`s, by `libm`'s `f32` functions.
+            #[must_use]
+            pub fn of_f32(self, x: f32, y: f32) -> f32 {
+                match self {
+                    $(MathFn::$what => libm::$f32(x),)+
+                    $(MathFn::$what2 => libm::$g32(x, y),)+
+                }
+            }
+        }
+    };
 }
 
-/// [`float_f64`] on `f32`s, by `libm`'s `f32` functions.
-pub fn float_f32(name: &str, x: f32, y: f32) -> Option<f32> {
-    Some(match name {
-        "sqrt" => libm::sqrtf(x),
-        "sin" => libm::sinf(x),
-        "cos" => libm::cosf(x),
-        "tan" => libm::tanf(x),
-        "asin" => libm::asinf(x),
-        "acos" => libm::acosf(x),
-        "atan" => libm::atanf(x),
-        "exp" => libm::expf(x),
-        "ln" => libm::logf(x),
-        "log2" => libm::log2f(x),
-        "log10" => libm::log10f(x),
-        "abs" => libm::fabsf(x),
-        "floor" => libm::floorf(x),
-        "ceil" => libm::ceilf(x),
-        "trunc" => libm::truncf(x),
-        "atan2" => libm::atan2f(x, y),
-        "powf" => libm::powf(x, y),
-        "min" => libm::fminf(x, y),
-        "max" => libm::fmaxf(x, y),
-        _ => return None,
-    })
+math_fns! {
+    of one {
+        /// The square root.
+        Sqrt = "sqrt": sqrt, sqrtf;
+        /// The sine.
+        Sin = "sin": sin, sinf;
+        /// The cosine.
+        Cos = "cos": cos, cosf;
+        /// The tangent.
+        Tan = "tan": tan, tanf;
+        /// The angle whose sine it is.
+        Asin = "asin": asin, asinf;
+        /// The angle whose cosine it is.
+        Acos = "acos": acos, acosf;
+        /// The angle whose tangent it is.
+        Atan = "atan": atan, atanf;
+        /// e to its power.
+        Exp = "exp": exp, expf;
+        /// The logarithm to base e.
+        Ln = "ln": log, logf;
+        /// The logarithm to base 2.
+        Log2 = "log2": log2, log2f;
+        /// The logarithm to base 10.
+        Log10 = "log10": log10, log10f;
+        /// The sign taken off.
+        Abs = "abs": fabs, fabsf;
+        /// The integer below.
+        Floor = "floor": floor, floorf;
+        /// The integer above.
+        Ceil = "ceil": ceil, ceilf;
+        /// The integer towards zero.
+        Trunc = "trunc": trunc, truncf;
+    }
+    of two {
+        /// The angle whose tangent is `x / y`, in its quadrant.
+        Atan2 = "atan2": atan2, atan2f;
+        /// `x` to the power `y`.
+        Powf = "powf": pow, powf;
+        /// The lesser.
+        Min = "min": fmin, fminf;
+        /// The greater.
+        Max = "max": fmax, fmaxf;
+    }
+}
+
+impl MathFn {
+    /// Its number, as compiled code gives it.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        self as u32
+    }
+
+    /// The one with the number `number`.
+    ///
+    /// # Panics
+    ///
+    /// If none has it: the code was compiled for another runtime.
+    #[must_use]
+    pub fn of(number: u32) -> MathFn {
+        *(MathFn::ALL.get(number as usize))
+            .unwrap_or_else(|| panic!("no float function has the number {number}"))
+    }
+
+    /// The one the prelude calls `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<MathFn> {
+        MathFn::ALL.iter().copied().find(|f| f.name() == name)
+    }
 }
 
 /// The sized number types, by their codes from 1: their bits, and whether each is signed or a

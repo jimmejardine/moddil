@@ -529,8 +529,9 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
 
     #[cfg(unix)]
-    use crate::run::os_file_write;
-    use crate::run::{TaskSpec, os_file_close, os_file_open, os_file_read};
+    use crate::os_calls::os_file_write;
+    use crate::os_calls::{os_file_close, os_file_open, os_file_read};
+    use crate::run::TaskSpec;
     use crate::{alloc, begin_run, end_run, join, scope_open, set_os, set_workers, spawn};
 
     /// The pipes' paths, for the tasks.

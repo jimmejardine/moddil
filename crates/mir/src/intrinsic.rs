@@ -3,6 +3,7 @@
 //! runner matches on [`Intrinsic`] and none on a name. A runner that does not do one says so
 //! in its match.
 
+use moddil_num::MathFn;
 use moddil_sema::{Container, ItemTree, Lang, Num, Ty};
 
 use crate::runtime_op::{RuntimeOp, ops, runtime_op};
@@ -149,33 +150,14 @@ ops! {
 }
 
 ops! {
-    /// A method of a float type: its bits (`num.float.bits.1`), a 16-bit float's value nearest
-    /// an `f64`, and the float functions (`num.float.fn.1`).
+    /// A method of a float type that is not a float function ([`MathFn`]): its bits
+    /// (`num.float.bits.1`), a 16-bit float's value nearest an `f64`, and what it is.
     FloatOp {
         ToBits = "to_bits",
         FromBits = "from_bits",
         Nearest = "__nearest",
-        Abs = "abs",
-        Acos = "acos",
-        Asin = "asin",
-        Atan = "atan",
-        Atan2 = "atan2",
-        Ceil = "ceil",
-        Cos = "cos",
-        Exp = "exp",
-        Floor = "floor",
         IsFinite = "is_finite",
         IsNan = "is_nan",
-        Ln = "ln",
-        Log10 = "log10",
-        Log2 = "log2",
-        Max = "max",
-        Min = "min",
-        Powf = "powf",
-        Sin = "sin",
-        Sqrt = "sqrt",
-        Tan = "tan",
-        Trunc = "trunc",
     }
 }
 
@@ -329,6 +311,8 @@ pub enum Intrinsic {
     Text(Prim, TextOp),
     /// Of this float type.
     Float(Num, FloatOp),
+    /// A float function of this float type (`num.float.fn.1`).
+    Math(Num, MathFn),
     /// Of a packed struct.
     Packed(PackedOp),
     /// Of `Simd` or `Mask`.
@@ -355,6 +339,7 @@ impl Intrinsic {
             Intrinsic::Convert(op) => op.name(),
             Intrinsic::Text(_, op) => op.name(),
             Intrinsic::Float(_, op) => op.name(),
+            Intrinsic::Math(_, f) => f.name(),
             Intrinsic::Packed(op) => op.name(),
             Intrinsic::Simd(op) => op.name(),
             Intrinsic::Log(op) => op.name(),
@@ -408,7 +393,8 @@ pub fn intrinsic(items: &ItemTree, f: u32) -> Option<Intrinsic> {
             .or_else(|| IntOp::declared_as("", name).map(Intrinsic::Int)),
         Ty::Num(n) if n.is_float() => convert()
             .or_else(|| text(&[TextOp::Text, TextOp::Fixed, TextOp::Exp]))
-            .or_else(|| FloatOp::declared_as("", name).map(|op| Intrinsic::Float(*n, op))),
+            .or_else(|| FloatOp::declared_as("", name).map(|op| Intrinsic::Float(*n, op)))
+            .or_else(|| MathFn::named(name).map(|f| Intrinsic::Math(*n, f))),
         Ty::Num(_) => convert().or_else(|| text(&[TextOp::Text])),
         Ty::Adt(a, ..) => {
             let is = |key: Lang| items.lang(key) == Some(*a);

@@ -2,20 +2,58 @@
 //! ([`crate::interrupt`]), on what stays under way until something ends it: a pipe nothing
 //! has written to, and one nothing reads.
 
+#![allow(unsafe_code)]
+
 use std::io::Write;
 use std::sync::mpsc;
 use std::time::Duration;
 
 #[cfg(unix)]
 use crate::aio::cancel_tests::drained;
-use crate::aio::cancel_tests::{Pipe, pipe, spin};
+use crate::aio::cancel_tests::{Pipe, pipe, spin, until};
 use crate::files::{AMBIENT, CANCELLED, Files, Handle, READ};
 use crate::interrupt::{Interrupter, begin};
 
 /// How long a test waits for what must come.
 const LONG: Duration = Duration::from_secs(30);
-/// How long a test lets a call be, for its thread to be waiting at the OS.
-const SETTLE: Duration = Duration::from_millis(50);
+
+/// What ends a call on a thread of its own.
+struct Ender {
+    call: Interrupter,
+    #[cfg(target_os = "linux")]
+    thread: libc::pid_t,
+}
+
+impl Ender {
+    fn interrupt(&self) {
+        self.call.interrupt();
+    }
+
+    /// Waits until the call's thread waits at the OS: in the system call that reads, writes or
+    /// opens, as `/proc` says.
+    #[cfg(target_os = "linux")]
+    fn waits(&self) {
+        let of = format!("/proc/self/task/{}/syscall", self.thread);
+        let io = [
+            libc::SYS_read,
+            libc::SYS_write,
+            libc::SYS_openat,
+            libc::SYS_openat2,
+        ];
+        until("the call waits at the OS", || {
+            let said = std::fs::read_to_string(&of).expect("what the thread is in");
+            // `running` where it is in none.
+            let call = said.split(' ').next().and_then(|n| n.parse().ok());
+            call.is_some_and(|n| io.contains(&n))
+        });
+    }
+
+    /// Waits until the call's thread waits at the OS: its I/O is pending.
+    #[cfg(windows)]
+    fn waits(&self) {
+        until("the call waits at the OS", || self.call.waits());
+    }
+}
 
 /// The near end of `p`, open for reading.
 fn near(files: &mut Files, p: &Pipe) -> Handle {
@@ -28,12 +66,18 @@ fn near(files: &mut Files, p: &Pipe) -> Handle {
 /// result.
 fn called<R: Send + 'static>(
     io: impl FnOnce() -> R + Send + 'static,
-) -> (Interrupter, mpsc::Receiver<R>) {
+) -> (Ender, mpsc::Receiver<R>) {
     let (told, ender) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let call = begin();
-        told.send(call.interrupter()).expect("told");
+        let ender = Ender {
+            call: call.interrupter(),
+            #[cfg(target_os = "linux")]
+            // SAFETY: it only says this thread's id.
+            thread: unsafe { libc::gettid() },
+        };
+        told.send(ender).expect("told");
         let r = io();
         drop(call);
         let _ = tx.send(r);
@@ -42,7 +86,7 @@ fn called<R: Send + 'static>(
 }
 
 /// A read of one byte of `h`, on a thread of its own: its result and the byte.
-fn read(h: &Handle) -> (Interrupter, mpsc::Receiver<(i64, u8)>) {
+fn read(h: &Handle) -> (Ender, mpsc::Receiver<(i64, u8)>) {
     let h = h.clone();
     called(move || {
         let mut b = [0u8];
@@ -58,7 +102,7 @@ fn a_read_asked_to_end_took_nothing() {
     let mut p = pipe("interrupt-read");
     let h = near(&mut files, &p);
     let (end, r) = read(&h);
-    std::thread::sleep(SETTLE);
+    end.waits();
     assert!(r.try_recv().is_err(), "under way: the pipe is empty");
     end.interrupt();
     assert_eq!(r.recv_timeout(LONG).expect("ended").0, CANCELLED);
@@ -94,8 +138,7 @@ fn a_byte_written_as_its_read_is_asked_to_end_is_read_once() {
     for i in 0..400u32 {
         let byte = (i % 251) as u8;
         let (end, r) = read(&h);
-        // Its thread is waiting at the OS, or about to.
-        std::thread::sleep(Duration::from_micros(300));
+        end.waits();
         let go = std::sync::Barrier::new(2);
         std::thread::scope(|s| {
             s.spawn(|| {
@@ -129,7 +172,7 @@ fn a_byte_written_as_its_read_is_asked_to_end_is_read_once() {
 fn the_opening_of_a_fifo_asked_to_end_opened_nothing() {
     let path = crate::aio::cancel_tests::fifo("interrupt-open");
     let (end, r) = called(move || Files::default().open(AMBIENT, &path, READ));
-    std::thread::sleep(SETTLE);
+    end.waits();
     assert!(r.try_recv().is_err(), "under way: no other end");
     end.interrupt();
     assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
@@ -152,7 +195,7 @@ fn the_opening_of_a_fifo_beneath_a_root_asked_to_end_opened_nothing() {
         assert!(root >= 0, "a root: {root}");
         files.open(root, &path, READ)
     });
-    std::thread::sleep(SETTLE);
+    end.waits();
     let got = r.try_recv();
     assert!(got.is_err(), "under way: no other end: {got:?}");
     end.interrupt();
@@ -172,7 +215,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253) as u8).collect();
     let all = bytes.clone();
     let (end, r) = called(move || h.write(&all));
-    std::thread::sleep(SETTLE);
+    end.waits();
     assert!(r.try_recv().is_err(), "under way: the pipe is full");
     end.interrupt();
     assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
@@ -222,7 +265,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     let bytes: Vec<u8> = (0..1usize << 20).map(|i| (i % 253) as u8).collect();
     let all = bytes.clone();
     let (end, r) = called(move || h.write(&all));
-    std::thread::sleep(SETTLE);
+    end.waits();
     let early = r.try_recv();
     assert!(
         early.is_err(),
@@ -230,7 +273,6 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     );
     let mut got = vec![0u8; 1000];
     far.read_exact(&mut got).expect("the first bytes");
-    std::thread::sleep(SETTLE);
     assert!(r.try_recv().is_err(), "under way: nothing reads the rest");
     end.interrupt();
     assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);

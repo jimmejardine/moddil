@@ -64,6 +64,9 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
             Intrinsic::Slice(op) => self.slice_intrinsic(op, args, d, range)?,
             Intrinsic::Float(n @ (Num::F32 | Num::F64), op) => self.float_intrinsic(n, op, args)?,
             Intrinsic::Float(n, op) => self.half_intrinsic(n, op, args)?,
+            Intrinsic::Math(n @ (Num::F32 | Num::F64), f) => self.math(n, f, args)?,
+            // A 16-bit float's are the prelude's, on `f64`s.
+            Intrinsic::Math(_, f) => return unsupported(f.name()),
             Intrinsic::Char(op) => self.char_intrinsic(op, args, d)?,
             Intrinsic::Int(op) => self.int_intrinsic(op, args)?,
             Intrinsic::Mem(op) => self.mem_intrinsic(op, targs, args, d)?,

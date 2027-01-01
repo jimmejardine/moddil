@@ -1,7 +1,7 @@
 //! `Simd<T, N>` and `Mask<N>` (`simd.*`): each operation lane by lane, with each lane's scalar
 //! rules (an integer lane traps as its scalar would), and reductions in the fixed tree order.
 
-use moddil_mir::{BinOp, FloatOp, LanePair, Lanewise, SimdOp, TrapClass, UnOp, tree};
+use moddil_mir::{BinOp, LanePair, Lanewise, MathFn, SimdOp, TrapClass, UnOp, tree};
 use moddil_sema::Ty;
 
 use super::{Natives, pointer};
@@ -12,8 +12,8 @@ use crate::value::Value;
 /// Lanes `a` and `b` as `pair` says, an integer's checked as its scalar operator is.
 fn lane(pair: LanePair, a: Value, b: Value) -> Result<Value, TrapClass> {
     let op = match pair {
-        LanePair::Min => return Ok(least(FloatOp::Min, a, b)),
-        LanePair::Max => return Ok(least(FloatOp::Max, a, b)),
+        LanePair::Min => return Ok(least(MathFn::Min, a, b)),
+        LanePair::Max => return Ok(least(MathFn::Max, a, b)),
         LanePair::Checked(op) | LanePair::Wrapping(op) => op,
     };
     if !is_float(&a) && pair == LanePair::Checked(op) {
@@ -37,10 +37,10 @@ fn less(a: &Value, b: &Value) -> bool {
 }
 
 /// The lesser (`op` is `Min`) or the greater (`Max`) of lanes `a` and `b`.
-fn least(op: FloatOp, a: Value, b: Value) -> Value {
+fn least(op: MathFn, a: Value, b: Value) -> Value {
     if is_float(&a) {
         float_lane(op, &a, Some(&b))
-    } else if less(&a, &b) == (op == FloatOp::Min) {
+    } else if less(&a, &b) == (op == MathFn::Min) {
         a
     } else {
         b
@@ -52,7 +52,7 @@ fn is_float(x: &Value) -> bool {
 }
 
 /// The scalar float function `op` on a float lane.
-fn float_lane(op: FloatOp, x: &Value, y: Option<&Value>) -> Value {
+fn float_lane(op: MathFn, x: &Value, y: Option<&Value>) -> Value {
     let (n, a) = match x {
         Value::Num(n, a) => (*n, *a),
         other => unreachable!("a float lane: {other:?}"),
@@ -61,7 +61,7 @@ fn float_lane(op: FloatOp, x: &Value, y: Option<&Value>) -> Value {
         Some(Value::Num(_, b)) => crate::num::float(n, *b),
         _ => 0.0,
     };
-    crate::num::float_fn(n, op, crate::num::float(n, a), b).expect("a float function")
+    crate::num::float_fn(n, op, crate::num::float(n, a), b)
 }
 
 /// Lane `x` negated, an integer's checked.
@@ -74,7 +74,7 @@ fn negated(x: Value) -> Result<Value, TrapClass> {
 
 /// The float function `f` of lane `x`; of an integer's, `abs` is checked and the others give it
 /// as it is.
-fn each(f: FloatOp, x: Value) -> Result<Value, TrapClass> {
+fn each(f: MathFn, x: Value) -> Result<Value, TrapClass> {
     if is_float(&x) {
         return Ok(float_lane(f, &x, None));
     }
@@ -82,7 +82,7 @@ fn each(f: FloatOp, x: Value) -> Result<Value, TrapClass> {
         Value::Num(k, _) => crate::num::int(*k, 0),
         _ => Value::Int(0),
     };
-    if f == FloatOp::Abs && less(&x, &zero) {
+    if f == MathFn::Abs && less(&x, &zero) {
         negated(x)
     } else {
         Ok(x)

@@ -17,6 +17,81 @@ pub(crate) struct Reflected<'a> {
     pub ty: &'a Ty,
 }
 
+/// What an `if const` asks a predicate of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Subject {
+    /// The template's type `t`.
+    Type,
+    /// A variant `v` of `variants(t)`.
+    Variant,
+    /// A field `f` of `fields(t)` or `fields(v)`.
+    Field,
+    /// A type a block named, `const W: type = …;` (`comptime.type.2`).
+    Named,
+}
+
+/// The predicates: each one's variant, its name, how it is written, and what it is asked of.
+macro_rules! predicates {
+    ($($(#[$about:meta])* $what:ident = $name:literal, $written:literal: $($of:ident)+;)+) => {
+        /// A method a template's `if const` decides by (`comptime.template.if.1`).
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub(crate) enum Predicate {
+            $($(#[$about])* $what,)+
+        }
+
+        impl Predicate {
+            /// Each: its name, how it is written, and what it is asked of.
+            const TABLE: &[(Predicate, &str, &str, &[Subject])] =
+                &[$((Predicate::$what, $name, $written, &[$(Subject::$of),+]),)+];
+        }
+    };
+}
+
+predicates! {
+    /// Whether it is an enum.
+    IsEnum = "is_enum", "is_enum()": Type;
+    /// Whether it has no fields.
+    IsUnit = "is_unit", "is_unit()": Type Variant;
+    /// Whether its fields have no names.
+    IsPositional = "is_positional", "is_positional()": Type Variant;
+    /// Whether a key of an attribute its derive reads is written on it
+    /// (`comptime.template.attrs.1`, `comptime.template.field.4`).
+    HasAttr = "has_attr", "has_attr(\"k\")": Type Variant Field;
+    /// Whether it is marked `#[default]` (`attr.derive.default.1`, `comptime.template.field.3`).
+    IsDefault = "is_default", "is_default()": Variant Field;
+    /// Whether its type is a refinement.
+    IsRefined = "is_refined", "is_refined()": Field Named;
+    /// Whether it is public.
+    IsPub = "is_pub", "is_pub()": Field;
+    /// Whether its type is the prelude's `Option` (`comptime.template.field.3`).
+    IsOption = "is_option", "is_option()": Field Named;
+    /// Whether it has a default value (`item.struct.default.1`).
+    HasDefault = "has_default", "has_default()": Field;
+    /// Whether its type, as declared, implements the trait (`comptime.template.if.1`).
+    Implements = "implements", "implements(Trait)": Field Named;
+    /// Whether its type is a refinement that has the trait from its base, by no impl of its own
+    /// (`refine.own.1`).
+    Inherits = "inherits", "inherits(Trait)": Field Named;
+}
+
+impl Predicate {
+    /// The one called `name`, asked of `of`.
+    pub(crate) fn named(name: &str, of: Subject) -> Option<Predicate> {
+        (Predicate::TABLE.iter())
+            .find(|(_, n, _, on)| *n == name && on.contains(&of))
+            .map(|(p, ..)| *p)
+    }
+
+    /// Those asked of `of`, as a diagnostic lists them on `var`.
+    pub(crate) fn listed(var: &str, of: Subject) -> String {
+        let of: Vec<String> = (Predicate::TABLE.iter())
+            .filter(|(.., on)| on.contains(&of))
+            .map(|(_, _, written, _)| format!("`{var}.{written}`"))
+            .collect();
+        of.join(", ")
+    }
+}
+
 /// Why a condition decides nothing: where, and what it should be.
 pub(crate) type NotDecided = (TextRange, String);
 
@@ -75,10 +150,10 @@ impl Reflected<'_> {
         };
         let is_enum = adt.is_some_and(|a| a.is_enum);
         let fields = adt.filter(|a| !a.is_enum).map(|a| &a.variants[0]);
-        Some(Ok(match method.as_str() {
-            "is_enum" => is_enum,
-            "is_unit" => fields.is_some_and(|v| v.fields.is_empty()),
-            "is_positional" => {
+        Some(Ok(match Predicate::named(&method, Subject::Type)? {
+            Predicate::IsEnum => is_enum,
+            Predicate::IsUnit => fields.is_some_and(|v| v.fields.is_empty()),
+            Predicate::IsPositional => {
                 fields.is_some_and(|v| !v.fields.is_empty() && v.shape != Shape::Named)
             }
             _ => return None,
@@ -181,5 +256,25 @@ fn integer(e: &ast::Expr) -> Option<i128> {
     match e {
         ast::Expr::Literal(_) | ast::Expr::Prefix(_) => text.parse().ok(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Predicate, Subject};
+
+    /// A predicate is found by its name only on what it is asked of, and a diagnostic lists
+    /// those of one subject.
+    #[test]
+    fn a_predicate_is_of_what_it_is_asked_of() {
+        assert_eq!(
+            Predicate::named("is_pub", Subject::Field),
+            Some(Predicate::IsPub)
+        );
+        assert_eq!(Predicate::named("is_pub", Subject::Type), None);
+        assert_eq!(
+            Predicate::listed("v", Subject::Variant),
+            "`v.is_unit()`, `v.is_positional()`, `v.has_attr(\"k\")`, `v.is_default()`"
+        );
     }
 }

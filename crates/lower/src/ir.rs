@@ -4,7 +4,7 @@ use moddil_mir::CompileError;
 use std::fmt;
 
 use moddil_layout::{Layout, Scalar};
-use moddil_mir::FloatOp;
+use moddil_mir::MathFn;
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
@@ -74,13 +74,13 @@ pub enum FloatFn {
 impl FloatFn {
     /// The function of a float's that is `op`, if an instruction gives the bits its library's
     /// does (`num.float.fn.1`): it is exact, or correctly rounded.
-    pub fn of(op: FloatOp) -> Option<FloatFn> {
+    pub fn of(op: MathFn) -> Option<FloatFn> {
         Some(match op {
-            FloatOp::Abs => FloatFn::Abs,
-            FloatOp::Sqrt => FloatFn::Sqrt,
-            FloatOp::Floor => FloatFn::Floor,
-            FloatOp::Ceil => FloatFn::Ceil,
-            FloatOp::Trunc => FloatFn::Trunc,
+            MathFn::Abs => FloatFn::Abs,
+            MathFn::Sqrt => FloatFn::Sqrt,
+            MathFn::Floor => FloatFn::Floor,
+            MathFn::Ceil => FloatFn::Ceil,
+            MathFn::Trunc => FloatFn::Trunc,
             _ => return None,
         })
     }

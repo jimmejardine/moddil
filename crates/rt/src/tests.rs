@@ -47,7 +47,7 @@ fn records_and_takes() {
     trap(7);
     assert_eq!(take().waits, None);
     assert_eq!(fmod(7.5, 2.0), 1.5);
-    assert_eq!(float_fn(0, 9.0, 0.0), 3.0);
+    assert_eq!(float_fn(moddil_num::MathFn::Sqrt.number(), 9.0, 0.0), 3.0);
 }
 
 #[test]
@@ -203,4 +203,19 @@ fn a_const_whose_computing_traps_is_left_for_the_next_reader() {
         assert_eq!(state, 2);
         assert_eq!(static_begin(&mut state), 0, "computed: read as it is");
     }
+}
+
+/// A float function's number and its name each give it back, and its two widths agree where the
+/// result is exact.
+#[test]
+fn a_float_functions_number_and_name_give_it_back() {
+    use moddil_num::MathFn;
+    for (k, &f) in MathFn::ALL.iter().enumerate() {
+        assert_eq!(f.number() as usize, k);
+        assert_eq!(MathFn::of(f.number()), f);
+        assert_eq!(MathFn::named(f.name()), Some(f));
+    }
+    assert_eq!(MathFn::named("to_bits"), None);
+    assert_eq!(MathFn::Powf.of_f64(2.0, 10.0), 1024.0);
+    assert_eq!(MathFn::Powf.of_f32(2.0, 10.0), 1024.0);
 }

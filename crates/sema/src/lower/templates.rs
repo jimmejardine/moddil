@@ -11,6 +11,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::Lowerer;
 use crate::hir::{Arm, ExprId, ExprKind, Local, PatKind, Stmt};
+use crate::reflect::{Predicate, Subject};
 use crate::{Code, Ty};
 
 /// A field: of variant `variant` (0 for a struct or a tuple), the `k`th.
@@ -1479,87 +1480,78 @@ impl Lowerer<'_> {
                 let receiver = subs.first()?;
                 // `t.is_enum()`: whether the template is instantiated for an enum; and the
                 // shape of a struct `t` or a variant `v` (`comptime.template.variant.1`).
-                let shape = |this: &Self, adt: u32, variant: u32| {
+                let shape = |this: &Self, asked: Predicate, adt: u32, variant: u32| {
                     let def = this.items.variant(adt, variant);
-                    match method.as_str() {
-                        "is_unit" => Some(def.fields.is_empty()),
-                        "is_positional" => {
+                    match asked {
+                        Predicate::IsUnit => Some(def.fields.is_empty()),
+                        Predicate::IsPositional => {
                             Some(!def.fields.is_empty() && def.shape != crate::items::Shape::Named)
                         }
                         _ => None,
                     }
                 };
+                // Whether the key it names is among `attrs`.
+                let has = |this: &mut Self, attrs: &[crate::items::AttrUse]| {
+                    let key = this.attr_key(&first_arg(node)?)?;
+                    Some(this.attr_value(attrs, &key).is_some())
+                };
                 if self.names_template(receiver.syntax()) {
-                    match method.as_str() {
-                        "is_enum" => Some(self.template_enum().is_some()),
-                        // Whether a key is written on the type (`comptime.template.attrs.1`).
-                        "has_attr" => {
+                    match self.predicate(node, receiver, &method, Subject::Type)? {
+                        Predicate::IsEnum => Some(self.template_enum().is_some()),
+                        Predicate::HasAttr => {
                             let attrs = self.type_attrs();
-                            let key = self.attr_key(&first_arg(node)?)?;
-                            Some(self.attr_value(&attrs, &key).is_some())
+                            return has(self, &attrs);
                         }
-                        _ => match self.template.and_then(|t| t.adt) {
-                            Some(adt) if self.template_enum().is_none() => shape(self, adt, 0),
+                        asked => match self.template.and_then(|t| t.adt) {
+                            Some(adt) if self.template_enum().is_none() => {
+                                shape(self, asked, adt, 0)
+                            }
                             _ => None,
                         },
                     }
                 } else if let Some(v) = self.reflected_variant(receiver.syntax()) {
                     let adt = self.template_enum()?;
-                    if method == "is_default" {
-                        // Marked `#[default]` (`attr.derive.default.1`).
-                        Some(self.items.variant(adt, v).default)
-                    } else if method == "has_attr" {
-                        let attrs = self.items.variant(adt, v).attrs.clone();
-                        let key = self.attr_key(&first_arg(node)?)?;
-                        Some(self.attr_value(&attrs, &key).is_some())
-                    } else {
-                        shape(self, adt, v)
+                    match self.predicate(node, receiver, &method, Subject::Variant)? {
+                        Predicate::IsDefault => Some(self.items.variant(adt, v).default),
+                        Predicate::HasAttr => {
+                            let attrs = self.items.variant(adt, v).attrs.clone();
+                            return has(self, &attrs);
+                        }
+                        asked => shape(self, asked, adt, v),
                     }
                 } else if let Some(ty) = self.named_type(receiver.syntax()) {
                     // A type a block named, `const W: type = …;` (`comptime.type.2`): what
                     // is asked of a field's type is asked of it.
-                    match method.as_str() {
-                        "is_refined" => Some(matches!(ty, Ty::Refined(..))),
-                        "is_option" => Some(
+                    match self.predicate(node, receiver, &method, Subject::Named)? {
+                        Predicate::IsRefined => Some(matches!(ty, Ty::Refined(..))),
+                        Predicate::IsOption => Some(
                             matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
                         ),
-                        "implements" => self.implements(node, &ty, false),
-                        "inherits" => self.implements(node, &ty, true),
+                        Predicate::Implements => self.implements(node, &ty, false),
+                        Predicate::Inherits => self.implements(node, &ty, true),
                         _ => None,
                     }
                 } else {
                     let k = self.reflected(receiver.syntax())?;
                     let (_, ty) = self.field_of(k);
-                    match method.as_str() {
-                        "is_refined" => Some(matches!(ty, Ty::Refined(..))),
-                        "is_pub" => Some(self.field_is_pub(k)),
-                        // Whether its type is the prelude's `Option`, and whether it is marked
-                        // `#[default]` (`comptime.template.field.3`).
-                        "is_option" => Some(
+                    match self.predicate(node, receiver, &method, Subject::Field)? {
+                        Predicate::IsRefined => Some(matches!(ty, Ty::Refined(..))),
+                        Predicate::IsPub => Some(self.field_is_pub(k)),
+                        Predicate::IsOption => Some(
                             matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
                         ),
-                        "is_default" => Some(self.field_def(k).is_some_and(|f| f.default)),
-                        // Whether it has a default value (`item.struct.default.1`).
-                        "has_default" => Some(self.field_default(k).is_some()),
-                        // Whether a key of an attribute its derive reads is written on it
-                        // (`comptime.template.field.4`).
-                        "has_attr" => {
-                            let attrs = self
-                                .field_def(k)
+                        Predicate::IsDefault => Some(self.field_def(k).is_some_and(|f| f.default)),
+                        Predicate::HasDefault => Some(self.field_default(k).is_some()),
+                        Predicate::HasAttr => {
+                            let attrs = (self.field_def(k))
                                 .map(|f| f.attrs.clone())
                                 .unwrap_or_default();
-                            let key = self.attr_key(&first_arg(node)?)?;
-                            Some(self.attr_value(&attrs, &key).is_some())
+                            return has(self, &attrs);
                         }
-                        // `f.implements(Trait)`: whether the field's type, as declared, does
-                        // (`comptime.template.if.1`); a type parameter does where every type
-                        // does.
-                        "implements" => self.implements(node, &ty, false),
-                        // `f.inherits(Trait)`: whether the field's type is a refinement that
-                        // has the trait from its base, by no impl of its own
-                        // (`refine.own.1`).
-                        "inherits" => self.implements(node, &ty, true),
-                        _ => None,
+                        // A type parameter does where every type does.
+                        Predicate::Implements => self.implements(node, &ty, false),
+                        Predicate::Inherits => self.implements(node, &ty, true),
+                        Predicate::IsEnum | Predicate::IsUnit | Predicate::IsPositional => None,
                     }
                 }
             }
@@ -1569,16 +1561,50 @@ impl Lowerer<'_> {
             self.report(
                 Code::E1007,
                 node.text_range(),
-                "`if const` decides by reflection: `f.is_refined()`, `f.is_pub()`, \
-                 `f.implements(Trait)`, `f.inherits(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, \
-                 `has_attr(\"k\")`, an attribute's text compared (`t.attr(\"k\") == \"…\"`), \
-                 `t.is_enum()`, \
-                 `t.variant_count()` or `field_count()` of `t` or a variant `v` compared \
-                 with an integer, `is_unit()` and `is_positional()` of `t` or `v`, `true` and \
-                 `false`, with `!`, `&&` and `||`",
+                format!(
+                    "`if const` decides by reflection: of the type, {}; of a variant, {}; of a \
+                     field, {}; of a type a block named, {}; `t.variant_count()` or `field_count()` of `t` or `v` compared \
+                     with an integer; a name compared (`f.name == \"…\"`, `f.type_name == \
+                     \"…\"`), or an attribute's text (`t.attr(\"k\") == \"…\"`); `true` and \
+                     `false`; with `!`, `&&` and `||`",
+                    Predicate::listed("t", Subject::Type),
+                    Predicate::listed("v", Subject::Variant),
+                    Predicate::listed("f", Subject::Field),
+                    Predicate::listed("W", Subject::Named),
+                ),
             );
         }
         value
+    }
+
+    /// The predicate `method` that the call `node` asks of `receiver`, `of` its kind; `None`,
+    /// reported with those there are, if it has none of that name.
+    fn predicate(
+        &mut self,
+        node: &SyntaxNode,
+        receiver: &ast::Expr,
+        method: &str,
+        of: Subject,
+    ) -> Option<Predicate> {
+        let found = Predicate::named(method, of);
+        if found.is_none() {
+            let var = receiver.syntax().text().trim().to_string();
+            let what = match of {
+                Subject::Type => "the template's type",
+                Subject::Variant => "a variant",
+                Subject::Field => "a field",
+                Subject::Named => "a type a block named",
+            };
+            self.report(
+                Code::E1007,
+                node.text_range(),
+                format!(
+                    "`if const` asks {what} for no `{method}`: it asks {}",
+                    Predicate::listed(&var, of)
+                ),
+            );
+        }
+        found
     }
 
     /// `f.implements(Trait)`, the method call `node`: whether `ty`, the field's type, implements

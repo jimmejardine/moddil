@@ -18,7 +18,9 @@ JIT-compiled code is given these functions' addresses; a built program links the
 - `src/symbols.rs`: `RtFn`, every function compiled code may call, with its signature. Start here
   when adding one.
 - `src/lib.rs`: `trap`, `observe`, and what a run records.
-- `src/run.rs`: tasks, scopes, channels and the OS's functions.
+- `src/run.rs`: a run, its tasks and scopes. What compiled code asks beside them is in
+  `src/channels.rs`, `src/os_calls.rs` and `src/gpu_calls.rs`, which ask the scheduler only through
+  `run`.
 - `src/unwind.rs` and `src/landing.rs`: how a trap unwinds compiled frames.
 - `src/baton.rs`, `src/executors.rs`: how tasks take turns, on one thread or several.
 
@@ -58,7 +60,7 @@ JIT-compiled code is given the addresses of these functions.
   called it.
 - Text and float functions the code needs and Cranelift has no instruction for.
 
-- Tasks, scopes and channels (`run`): each task is a thread, and one runs at a time.
+- Tasks and scopes (`run`) and channels (`channels`): each task is a thread, and one runs at a time.
 
 What they record is kept per run, shared by its threads, until the host `take`s it.
 

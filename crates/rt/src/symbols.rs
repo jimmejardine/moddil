@@ -8,21 +8,30 @@ use crate::allocs::{
     span_top_of_task, trace_fresh, trace_part, trace_set, tracer_pop, tracer_push, tracer_top,
 };
 use crate::baton::DropFn;
+use crate::channels::{
+    chan_held, channel, clone_sender, drop_receiver, drop_sender, recv, recv_now, select, send,
+    send_now, timer,
+};
 use crate::frames::frames;
+use crate::gpu_calls::{
+    gpu_collect, gpu_frame, gpu_instance, gpu_instance_end, gpu_release, gpu_show, gpu_start,
+    gpu_trap_tile,
+};
 use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
+use crate::os_calls::{
+    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_env_copy,
+    os_env_len, os_fetch, os_file_at, os_file_close, os_file_ctl, os_file_open, os_file_path,
+    os_file_paths, os_file_read, os_file_set, os_file_write, os_flush_stdout, os_listen, os_random,
+    os_send, os_stdin_open, os_take, os_take_line, os_task_tree_copy, os_task_tree_len,
+    os_term_open, os_term_raw, os_term_size, os_unsent, os_wall_clock, os_web_crypto,
+    os_write_stderr, os_write_stdout,
+};
 use crate::run::{
-    TaskSpec, call_begin, call_end, callback_trapped, chan_held, channel, clone_sender, detach,
-    drop_in, drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
-    export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance, gpu_instance_end,
-    gpu_release, gpu_show, gpu_start, gpu_trap_tile, install_runtime, join, join_now, os_arg_copy,
-    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_env_copy, os_env_len, os_fetch,
-    os_file_at, os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths,
-    os_file_read, os_file_set, os_file_write, os_flush_stdout, os_listen, os_random, os_send,
-    os_stdin_open, os_take, os_take_line, os_task_tree_copy, os_task_tree_len, os_term_open,
-    os_term_raw, os_term_size, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr,
-    os_write_stdout, parallel, park, recv, recv_now, safe_point, scope_open, scope_run, select,
-    send, send_now, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
+    TaskSpec, call_begin, call_end, callback_trapped, detach, drop_in, elapsed, executor_new,
+    executor_of_task, executor_workers, export_begin, export_trapped, install_runtime, join,
+    join_now, parallel, park, safe_point, scope_open, scope_run, spawn, stop, stop_requested,
+    task_id, unpark, yield_now,
 };
 use crate::settings::test_setting;
 use crate::unwind::{register_table, throw};

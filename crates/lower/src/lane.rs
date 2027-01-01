@@ -5,7 +5,7 @@
 
 use moddil_layout::Scalar;
 use moddil_mir::CompileError;
-use moddil_mir::{BinOp, FloatOp, LanePair, Lanewise, Operand, SimdOp, TrapClass, tree};
+use moddil_mir::{BinOp, LanePair, Lanewise, MathFn, Operand, SimdOp, TrapClass, tree};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -80,8 +80,8 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         range: TextRange,
     ) -> Result<Self::V, CompileError> {
         let op = match pair {
-            LanePair::Min => return self.lane_least(t, FloatOp::Min, x, y),
-            LanePair::Max => return self.lane_least(t, FloatOp::Max, x, y),
+            LanePair::Min => return self.lane_least(t, MathFn::Min, x, y),
+            LanePair::Max => return self.lane_least(t, MathFn::Max, x, y),
             LanePair::Wrapping(op) => op,
             LanePair::Checked(op) => {
                 if !is_float(t) {
@@ -119,18 +119,18 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
     fn lane_least(
         &mut self,
         t: &Ty,
-        op: FloatOp,
+        op: MathFn,
         x: Self::V,
         y: Self::V,
     ) -> Result<Self::V, CompileError> {
         if let Ty::Num(n) = t
             && is_float(t)
         {
-            return self.host_float_fn(*n, op, x, y);
+            return Ok(self.host_float_fn(*n, op, x, y));
         }
         let less = self.binary(BinOp::Lt, t, x, y)?;
         let less = self.truth(less);
-        Ok(if op == FloatOp::Min {
+        Ok(if op == MathFn::Min {
             self.pick(less, x, y)
         } else {
             self.pick(less, y, x)
@@ -140,7 +140,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
     /// Lane `x` negated (`f` is none) or its float function `f`.
     fn lane_each(
         &mut self,
-        f: Option<FloatOp>,
+        f: Option<MathFn>,
         t: &Ty,
         x: Self::V,
         range: TextRange,
@@ -153,7 +153,7 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
             return Ok(self.float_fn(f, x));
         }
         match f {
-            None | Some(FloatOp::Abs) if signed(t) => {
+            None | Some(MathFn::Abs) if signed(t) => {
                 let min = self.min(t)?;
                 let ok = self.cmp(Cmp::Ne, x, min);
                 self.check(ok, TrapClass::Overflow, range);

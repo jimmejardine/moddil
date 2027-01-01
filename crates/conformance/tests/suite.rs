@@ -7,29 +7,13 @@
 //! takes long is several tests, `main::part1` and so on, each a part of its tests: the longest
 //! test is how long the whole suite takes.
 
-use moddil_conformance::{
-    EDITION, Implementation, MirInterpreter, Native, Skips, Wasm, areas, coverage, run_area_part,
-};
-use moddil_syntax::Runner;
+use moddil_conformance::{EDITION, Skips, areas, coverage, run_area_part, runners};
 use moddil_test_support::repo;
-
-/// The runners, given to `then`. `skips.toml` has a section for each that skips tests.
-fn with_runners<R>(then: impl FnOnce(&[&dyn Implementation]) -> R) -> R {
-    then(&[
-        &MirInterpreter,
-        &Native(Runner::Native),
-        &Native(Runner::Parallel),
-        &Native(Runner::OneThread),
-        &Native(Runner::Llvm),
-        &Wasm::default(),
-    ])
-}
 
 /// Runs part `part` (from 0) of the `parts` of `area`'s tests: all of them, with one part.
 fn run(area: &str, part: usize, parts: usize) {
     let area = area.trim_start_matches("r#");
-    let report =
-        with_runners(|runners| run_area_part(&repo(), EDITION, area, (part, parts), runners));
+    let report = run_area_part(&repo(), EDITION, area, (part, parts), &runners());
     println!(
         "{area}: {} files, {} disputed",
         report.files,
@@ -165,10 +149,9 @@ fn every_area_has_a_test() {
 #[test]
 fn the_skip_list_names_runners_and_tests() {
     let skips = Skips::read(&repo(), EDITION).unwrap_or_else(|why| panic!("{why}"));
-    let stale = with_runners(|runners| {
-        let names: Vec<&str> = runners.iter().map(|r| r.name()).collect();
-        skips.stale(&repo(), EDITION, &names)
-    });
+    let runners = runners();
+    let names: Vec<&str> = runners.iter().map(|r| r.name()).collect();
+    let stale = skips.stale(&repo(), EDITION, &names);
     assert!(stale.is_empty(), "skips.toml:\n{}", stale.join("\n"));
 }
 

@@ -38,6 +38,9 @@ struct Inner {
     asked: AtomicBool,
     /// Whether it has ended: nothing is sent to its thread from then on.
     ended: Mutex<bool>,
+    /// Whether its thread has waited for I/O that was pending.
+    #[cfg(all(test, windows))]
+    waited: AtomicBool,
     thread: Thread,
 }
 
@@ -71,6 +74,8 @@ pub fn begin() -> Call {
     let inner = Arc::new(Inner {
         asked: AtomicBool::new(false),
         ended: Mutex::new(false),
+        #[cfg(all(test, windows))]
+        waited: AtomicBool::new(false),
         thread: Thread::current(),
     });
     CURRENT.with(|c| {
@@ -133,11 +138,28 @@ pub(crate) fn event() -> Option<windows_sys::Win32::Foundation::HANDLE> {
     CURRENT.with(|c| c.borrow().as_ref().map(|i| i.thread.event))
 }
 
+/// This thread's call waits for I/O that is pending, which a test waits to be told
+/// ([`Interrupter::waits`]).
+#[cfg(all(test, windows))]
+pub(crate) fn waits() {
+    CURRENT.with(|c| {
+        if let Some(i) = c.borrow().as_ref() {
+            i.waited.store(true, Ordering::SeqCst);
+        }
+    });
+}
+
 /// What ends a [`Call`].
 #[derive(Clone)]
 pub struct Interrupter(Arc<Inner>);
 
 impl Interrupter {
+    /// Whether the call's thread has waited for I/O that was pending.
+    #[cfg(all(test, windows))]
+    pub(crate) fn waits(&self) -> bool {
+        self.0.waited.load(Ordering::SeqCst)
+    }
+
     /// Asks the OS to end what the call's thread waits in, now and until the call has ended.
     /// It waits for nothing: it may be called with a lock held.
     pub fn interrupt(&self) {
