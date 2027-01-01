@@ -418,21 +418,16 @@ fn first_ok<A: FnOnce() -> T with EA, B: FnOnce() -> T with EB, T, EA, EB>(a: A,
     let mut first: Option<EA | EB> = None;
     let mut second: Option<EA | EB> = None;
     scope(|s| {
-        s.spawn(|| match try { __widened::<A, T, EB>(a)? } {
+        s.spawn(|| match try { a()? } {
             Ok(v)  => escape v,
             Err(e) => first = Some(e),
         });
-        s.spawn(|| match try { __widened::<B, T, EA>(b)? } {
+        s.spawn(|| match try { b()? } {
             Ok(v)  => escape v,
             Err(e) => second = Some(e),
         });
     });
     fail(AllFailed { errors: [first ?! "the task did not succeed", second ?! "the task did not succeed"] })
-}
-
-// `f()`, its errors among those of a wider set: `F`'s own and `W`.
-fn __widened<F: FnOnce() -> T, T, W>(f: F) -> T with fail(F::Fails | W) {
-    f()?
 }
 
 // Runs `body` as a task for no longer than `limit` (`task.timeout.1`): its result, if it ends in

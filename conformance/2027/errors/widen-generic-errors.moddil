@@ -1,0 +1,36 @@
+// covers: err.set.2
+// A type parameter is a member of a set only where the set lists it.
+
+struct Low;
+struct High;
+
+fn not_listed<E>(e: E) {
+    let held: Option<Low | High> = Some(e);  //~ E0201
+}
+
+fn another<EA, EB, EC>(e: EC) {
+    let held: Option<EA | EB> = Some(e);  //~ E0201
+}
+
+fn wider<EA, EB>(e: EA | EB | Low) {
+    let held: Option<EA | EB> = Some(e);  //~ E0201
+}
+
+fn back<EA, EB>(e: EA | EB) -> EA {
+    e  //~ E0201
+}
+
+fn closures<F: FnOnce(), G: FnOnce()>(f: F, g: G) -> Option<F::Fails | Low>
+    where F::Fails: Debug, G::Fails: Debug
+{
+    let mut found: Option<F::Fails | Low> = None;
+    if let Err(e) = try { g()? } {
+        found = Some(e);  //~ E0201
+    }
+    found
+}
+
+// A borrow of a member is no borrow of the set: the two are not held alike.
+fn borrowed<EA, EB>(e: &EA) {
+    let held: Option<&(EA | EB)> = Some(e);  //~ E0201
+}

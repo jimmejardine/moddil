@@ -578,8 +578,11 @@ impl Checker<'_> {
     /// of `e` (and the bound), and says whether it is one.
     pub(super) fn unsize(&mut self, e: ExprId, found: &Ty, expected: &Ty) -> bool {
         let (f, x) = (self.norm(found), self.norm(expected));
-        // A member of an error set, or a smaller set, where the set is wanted (`err.set.2`).
-        if let (Ty::Adt(..) | Ty::Errors(_), Ty::Errors(ms)) = (&f, &x)
+        // A member of an error set, or a smaller set, where the set is wanted (`err.set.2`). A
+        // type parameter, or a closure's `F::Fails`, is a member where the set lists it: what
+        // it stands for, be it a set or `!`, is then among the set's.
+        if let (Ty::Adt(..) | Ty::Errors(_) | Ty::Param(..) | Ty::Assoc(..), Ty::Errors(ms)) =
+            (&f, &x)
             && f != x
             && f.members().iter().all(|m| ms.contains(m))
         {

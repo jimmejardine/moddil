@@ -36,6 +36,13 @@ of another refinement that has its `Default` from its base (`type A = int where 
 = A where self >= 2;`), reading a text that leaves the field out traps: making the `A` breaks it,
 before the `B` is tried. It should be a `DecodeError`, as for a refinement of a plain type.
 
+**P197. An error is not widened in what a block, an `if` or a `match` ends in** (`crates/sema`;
+S). `fn f() -> Option<A | B> { Some(A) }` is E0201, as is `Some(A)` at the end of a branch of an
+`if` or an arm of a `match`, where `return Some(A);` and `let x: Option<A | B> = Some(A);` are
+widened (`err.set.2`); so is `Kept { error: A }` for a generic `struct Kept<E> { error: E | B }`,
+also in a `let`. The type expected reaches what is built (`hints.built` in `check/mod.rs`) only
+where it is checked against it itself, and only if the type names a set, not its fields' types.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -377,9 +384,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 - `Split`, by which hash maps and trees take part.
 - An anonymous impl's methods borrow each local they read, even a `Copy` one that never
   changes, where a closure holds a copy (`expr.closure.capture.2`).
-- An error whose type is a type parameter does not widen to a set that lists it (`Some(e)`,
-  `e` an `EA`, as an `Option<EA | EB>`), so `first_ok` keeps its `__widened`. A member's error
-  does (`err.set.2`).
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,

@@ -1,0 +1,143 @@
+// covers: err.set.2
+// An error whose type is a type parameter, or a closure's errors, is a member of a set that
+// lists it, whatever it stands for: a struct, a set, the same type as another member, or `!`.
+
+#[derive(Debug, Clone, PartialEq)]
+struct Low {
+    n: int,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct High {
+    why: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Odd {
+    One,
+    Many(int),
+}
+
+// Each part in which an error is built where the set is wanted.
+fn both<A: FnOnce() -> T with EA, B: FnOnce() -> T with EB, T, EA, EB>(a: A, b: B) -> (Vec<EA | EB>, Option<EA | EB>) {
+    let mut all: Vec<EA | EB> = [];
+    let mut last: Option<EA | EB> = None;
+    if let Err(e) = try { a()? } {
+        all.push(e);
+    }
+    if let Err(e) = try { b()? } {
+        last = Some(e);
+    }
+    (all, last)
+}
+
+fn low(n: int) -> int with fail(Low) {
+    if n < 0 { fail(Low { n }) }
+    n
+}
+
+fn high(n: int) -> int with fail(High) {
+    if n > 9 { fail(High { why: fmt"{n} is too high" }) }
+    n
+}
+
+fn odd(n: int) -> int with fail(Odd) {
+    if n == 1 { fail(Odd::One) }
+    if n % 2 == 1 { fail(Odd::Many(n)) }
+    n
+}
+
+fn checked(n: int) -> int with fail(Low | High) {
+    high(low(n)?)?
+}
+
+test "of two types" {
+    both(|| low(-1)?, || high(10)?)  // => ([Low { n: -1 }], Some(High { why: "10 is too high" }))
+    ;
+    both(|| high(10)?, || low(-1)?)  // => ([High { why: "10 is too high" }], Some(Low { n: -1 }))
+    ;
+    both(|| low(1)?, || high(1)?)  // => ([], None)
+}
+
+test "of one type" {
+    both(|| low(-1)?, || low(-2)?)  // => ([Low { n: -1 }], Some(Low { n: -2 }))
+}
+
+test "of a set, and of one that shares a member with it" {
+    both(|| checked(-1)?, || odd(3)?)  // => ([Low { n: -1 }], Some(Odd::Many(3)))
+    ;
+    both(|| odd(1)?, || checked(12)?)  // => ([Odd::One], Some(High { why: "12 is too high" }))
+    ;
+    both(|| checked(12)?, || low(-3)?)  // => ([High { why: "12 is too high" }], Some(Low { n: -3 }))
+    ;
+    both(|| checked(-4)?, || checked(40)?)  // => ([Low { n: -4 }], Some(High { why: "40 is too high" }))
+}
+
+test "of a closure that cannot fail" {
+    both(|| 1, || low(-2)?)  // => ([], Some(Low { n: -2 }))
+    ;
+    both(|| low(-2)?, || 1)  // => ([Low { n: -2 }], None)
+}
+
+// Beside an error the function names: in a variant, a tuple and an array, and bound by a `let`.
+fn kept<E>(a: E, b: E) -> (Option<E | Odd>, [E | Odd; 2]) {
+    let all: (Option<E | Odd>, [E | Odd; 2]) = (Some(a), [Odd::One, b]);
+    all
+}
+
+fn paired<E>(e: E) -> (int, E | Odd) {
+    let wide: E | Odd = e;
+    (1, wide)
+}
+
+fn fails<F: FnOnce() -> T, T>(f: F) -> Option<F::Fails | Odd>
+    where F::Fails: Debug
+{
+    let mut found: Option<F::Fails | Odd> = None;
+    if let Err(e) = try { f()? } {
+        found = Some(e);
+    }
+    found
+}
+
+test "beside a type the function names" {
+    kept(Low { n: 1 }, Low { n: 2 })  // => (Some(Low { n: 1 }), [Odd::One, Low { n: 2 }])
+    ;
+    paired(High { why: "up".to_string() })  // => (1, High { why: "up" })
+    ;
+    paired(Odd::Many(5))  // => (1, Odd::Many(5))
+    ;
+    (fails(|| checked(-7)?), fails(|| odd(5)?), fails(|| 3))  // => (Some(Low { n: -7 }), Some(Odd::Many(5)), None)
+}
+
+struct Shared {
+    held: Rc<int>,
+}
+
+fn give(held: Rc<int>) -> int with fail(Shared) {
+    fail(Shared { held })
+}
+
+fn count<F: FnOnce() with EA, G: FnOnce() with EB, EA, EB>(f: F, g: G, held: &Rc<int>) -> (int, int) {
+    let mut kept: Option<EA | EB> = None;
+    if let Err(e) = try { f()? } {
+        kept = Some(e);
+    }
+    let one = Rc::strong_count(held);
+    if let Err(e) = try { g()? } {
+        kept = Some(e);
+    }
+    (one, Rc::strong_count(held))
+}
+
+test "what it holds is dropped once" {
+    let held = 1.to_rc();
+    let (a, b) = (held.share(), held.share());
+    count(|| {
+        give(a)?;
+    }, || {
+        give(b)?;
+    }, &held)  // => (3, 2)
+    ;
+    Rc::strong_count(&held)  // => 1
+}
