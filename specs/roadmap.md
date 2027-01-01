@@ -16,6 +16,7 @@ each area's document ([index](README.md)); what was built is in the git history,
   says otherwise.
 - When an item is done, remove it; when part of one is, remove that part. A part left for later
   goes into its item, or becomes a new one.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
@@ -182,8 +183,8 @@ rustdoc's JSON) and **`moddil migrate rust`**
 [`adoption.md`: Adopting inside existing codebases](adoption.md#adopting-inside-existing-codebases); XL).
 
 **P55. The mechanised core model** in Lean ([`model/`](../model/README.md)), from which the
-reference's core rules are generated and against which the conformance suite's core tests are validated
-([`definition.md`](definition.md); XL).
+reference's core rules are generated and against which the conformance suite's core tests are
+validated ([`definition.md`](definition.md); XL).
 
 **P56. Packaging** (XL): registry dependencies (`moddil.lock` exists; P76 extends it), profiles,
 targets beyond `when."<pred>".dependencies`, executables with dependencies of their own, `mod name;`
@@ -231,7 +232,8 @@ each)
   lanes, exact for 32-bit integers), a checked `*` of 64-bit lanes, and lanes past the last
   whole 128 bits, all lane by lane today.
 - AVX2 and AVX-512 through P43's LLVM backend, whose lowering gives LLVM a `Simd`'s lanes one
-  by one today: Cranelift's x64 backend has no 256- or 512-bit registers. Without contracting `*` and `+` into FMA, so results stay the same bits.
+  by one today: Cranelift's x64 backend has no 256- or 512-bit registers. Without contracting
+  `*` and `+` into FMA, so results stay the same bits.
 - `#[multiversion]` for binaries built ahead of time; relaxed SIMD under `nondet`; `Simd` in
   GPU kernels; `#[vectorise]`.
 
@@ -527,8 +529,9 @@ broken` trap. Left, before the checks pass trusts a refined place by its type:
 - what a refined value cannot be used as, though its base can, all older than P135's checks:
   a refined `Vec` or array is not iterated by borrow (`for x in &h`: `&Head` is no
   `IntoIterator`), nor is a `&Head` a `&[int]` (E0201); a refined struct's fields are not
-  read (`g.x` is E0107) nor is it destructured (E0201); `swap(&mut p, &mut z)` is E0201 where `swap(&mut z, &mut p)` is
-  accepted, the type parameter being taken from the first argument; a literal is taken as a
+  read (`g.x` is E0107) nor is it destructured (E0201); `swap(&mut p, &mut z)` is E0201
+  where `swap(&mut z, &mut p)` is accepted, the type parameter being taken from the first
+  argument; a literal is taken as a
   refinement in a `Vec` (`let v: Vec<Pos> = [1, 2];`) and not in an array, an `Option` or a
   `Box` (`[Pos; 2] = [1, 2]`, `Some(3)`, `Box::new(3)`: E0201);
 - no isolated scope takes the two traps wherever they are raised, also for a value made and
@@ -730,7 +733,8 @@ second build of the program as it is links them (`moddil_interp::checked::made`)
 run` and each worker of `moddil test` keep theirs the same way and load them
 (`moddil_native::Image`), so a second run of a program generates nothing. A `--wasm` run
 and test keep their module, with what a run reads beside it (`moddil_wasm::compile_kept`):
-a second is Node's start and the read; a `moddil build --wasm` keeps its own. A program that changed makes all it reaches again. The layers left, in the order of what each gives:
+a second is Node's start and the read; a `moddil build --wasm` keeps its own. A program that
+changed makes all it reaches again. The layers left, in the order of what each gives:
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
   veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
   which reads COFF and ELF for x86-64.
@@ -954,8 +958,8 @@ a `dyn` of it, a bound. Left:
 ## Potential roadmap
 
 Work that is well enough understood to list, with nothing yet showing it is needed: none is
-planned. An item moves to "On the horizon", with a number, when a program or a measurement asks
-for it.
+planned. An item moves to the [Roadmap](#roadmap), with a number, when a program or a
+measurement asks for it.
 
 **Checks a condition proves, further** (`crates/mir`;
 [`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). The pass

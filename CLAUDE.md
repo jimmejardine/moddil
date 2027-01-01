@@ -44,7 +44,7 @@
 an order). It is not a history: git keeps that.
 - When you build something the roadmap lists, remove it from the roadmap: a whole item (`P4`,
   `P42`, …) once it is done, or the parts of one you finished.
-- When something you build leaves a part for later, add it to the list "On the horizon": to the
+- When something you build leaves a part for later, add it to the section "Roadmap": to the
   item it belongs to, or as a new item with the next free number (an M or L item is one an agent
   can finish in one go: a small set of crates, no decision needed first, tests on every runner).
 - Do not add an entry describing a slice you finished. The commit message, the reference and
