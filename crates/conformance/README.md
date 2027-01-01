@@ -74,8 +74,8 @@ The runner for the [conformance suite](../../conformance/README.md).
   also give what its `(in parallel, …)` lists (`item.test.value.2`).
 - Holds each backend's skips to a list,
   [`conformance/2027/skips.toml`](../../conformance/2027/skips.toml) (`src/skips.rs`): a section
-  a runner, named as it names itself (`[native]`, `["native, parallel"]`,
-  `["native, one thread"]`, `[llvm]`, `[wasm]`; a new backend is a new section), and in it each test the
+  a runner, named as it names itself (`[native]`, `[parallel]`,
+  `[one-thread]`, `[llvm]`, `[wasm]`; a new backend is a new section), and in it each test the
   runner does not compile yet, by its path from the edition's directory, with what the runner
   says of it, word for word. A backend runs every test that expects no diagnostics, and
   - a test it refuses that its section does not name fails, with the line to add;

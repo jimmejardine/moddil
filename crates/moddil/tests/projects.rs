@@ -6,23 +6,28 @@
 
 use std::path::Path;
 
+use moddil_syntax::Runner;
 use moddil_test_support::{Run, node, repo};
 
 mod common;
-use common::moddil;
+use common::{flags, moddil};
 
-/// Runs the tests of the project at `dir` (from the repository's root) the way `how` says (no
-/// flag: natively): they all pass, at least one of them, and none falls back to the interpreter.
-fn passes(dir: &str, how: Option<&str>) {
-    if how == Some("--wasm") && node().is_none() {
+/// Runs the tests of the project at `dir` (from the repository's root) on `runner`: they all pass,
+/// at least one of them, and none falls back to the interpreter.
+fn passes(dir: &str, runner: Runner) {
+    if runner == Runner::Wasm && node().is_none() {
         eprintln!("skipped: no Node");
         return;
     }
-    if how == Some("--runtime=parallel") && ONE_TASK_AT_A_TIME.contains(&dir) {
+    if runner == Runner::Parallel && ONE_TASK_AT_A_TIME.contains(&dir) {
         eprintln!("skipped: it simulates with `moddil/sim`, under the deterministic runtime only");
         return;
     }
-    let out = moddil().arg("test").args(how).arg(repo().join(dir)).ran();
+    let out = moddil()
+        .arg("test")
+        .args(flags(runner))
+        .arg(repo().join(dir))
+        .ran();
     let stdout = &out.stdout;
     let stderr = &out.stderr;
     assert!(out.ok(), "{stdout}{stderr}");
@@ -46,22 +51,22 @@ macro_rules! projects {
             mod $name {
                 #[test]
                 fn native() {
-                    super::passes($dir, None);
+                    super::passes($dir, super::Runner::Native);
                 }
 
                 #[test]
                 fn parallel() {
-                    super::passes($dir, Some("--runtime=parallel"));
+                    super::passes($dir, super::Runner::Parallel);
                 }
 
                 #[test]
                 fn interp() {
-                    super::passes($dir, Some("--interp"));
+                    super::passes($dir, super::Runner::Interp);
                 }
 
                 #[test]
                 fn wasm() {
-                    super::passes($dir, Some("--wasm"));
+                    super::passes($dir, super::Runner::Wasm);
                 }
             }
         )*
@@ -77,12 +82,12 @@ macro_rules! c_projects {
             mod $name {
                 #[test]
                 fn native() {
-                    super::passes($dir, None);
+                    super::passes($dir, super::Runner::Native);
                 }
 
                 #[test]
                 fn interp() {
-                    super::passes($dir, Some("--interp"));
+                    super::passes($dir, super::Runner::Interp);
                 }
 
                 #[test]

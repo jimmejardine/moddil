@@ -284,11 +284,11 @@ impl TargetSpec {
     /// The C calling convention its C code follows ([`c_abi`]), or `None` where there are no
     /// rules for one here (WASM, whose programs call no C).
     #[must_use]
-    pub fn c_abi(&self) -> Option<c_abi::Target> {
+    pub fn c_abi(&self) -> Option<c_abi::Convention> {
         match (self.target.arch, self.target.os) {
-            (Arch::Aarch64, _) => Some(c_abi::Target::AArch64),
-            (Arch::X86_64, Os::Windows) => Some(c_abi::Target::Win64),
-            (Arch::X86_64, _) => Some(c_abi::Target::SysV),
+            (Arch::Aarch64, _) => Some(c_abi::Convention::AArch64),
+            (Arch::X86_64, Os::Windows) => Some(c_abi::Convention::Win64),
+            (Arch::X86_64, _) => Some(c_abi::Convention::SysV),
             (Arch::Wasm32, _) => None,
         }
     }
@@ -451,7 +451,7 @@ mod tests {
         let other = |t: TargetSpec, env| TargetSpec { env, ..t };
         let w = other(spec(Os::Windows, Arch::X86_64), Env::Msvc);
         assert_eq!(w.triple(), "x86_64-pc-windows-msvc");
-        assert_eq!(w.c_abi(), Some(c_abi::Target::Win64));
+        assert_eq!(w.c_abi(), Some(c_abi::Convention::Win64));
         assert_eq!(w.object_format(), ObjectFormat::Coff);
         assert_eq!(w.linker(), Linker::Msvc);
         assert_eq!(w.cpu_name(), "x86-64-v2");
@@ -475,7 +475,7 @@ mod tests {
             "x86_64-unknown-linux-musl",
             "musl"
         );
-        assert_eq!(l.c_abi(), Some(c_abi::Target::SysV));
+        assert_eq!(l.c_abi(), Some(c_abi::Convention::SysV));
         assert_eq!(l.object_format(), ObjectFormat::Elf);
         assert_eq!(l.linker(), Linker::Gnu);
         assert_eq!((l.exe_suffix(), l.object_extension()), ("", "o"), "Linux");
@@ -486,7 +486,7 @@ mod tests {
 
         let la = other(spec(Os::Linux, Arch::Aarch64), Env::Gnu);
         assert_eq!(la.triple(), "aarch64-unknown-linux-gnu");
-        assert_eq!(la.c_abi(), Some(c_abi::Target::AArch64));
+        assert_eq!(la.c_abi(), Some(c_abi::Convention::AArch64));
         assert_eq!(la.cpu_name(), "generic");
         assert!(la.features().is_empty());
 

@@ -8,20 +8,20 @@
 //! test is how long the whole suite takes.
 
 use moddil_conformance::{
-    EDITION, Implementation, Llvm, MirInterpreter, Native, NativeOneThread, NativeParallel, Skips,
-    Wasm, areas, coverage, run_area_part,
+    EDITION, Implementation, MirInterpreter, Native, Skips, Wasm, areas, coverage, run_area_part,
 };
+use moddil_syntax::Runner;
 use moddil_test_support::repo;
 
 /// The runners, given to `then`. `skips.toml` has a section for each that skips tests.
 fn with_runners<R>(then: impl FnOnce(&[&dyn Implementation]) -> R) -> R {
     then(&[
         &MirInterpreter,
-        &Native,
-        &NativeParallel,
-        &NativeOneThread,
+        &Native(Runner::Native),
+        &Native(Runner::Parallel),
+        &Native(Runner::OneThread),
+        &Native(Runner::Llvm),
         &Wasm::default(),
-        &Llvm,
     ])
 }
 

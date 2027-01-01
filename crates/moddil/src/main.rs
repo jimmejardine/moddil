@@ -20,10 +20,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use moddil_backend::{Options, TargetSpec, Threads};
+use moddil_backend::{Backend, Options, TargetSpec, Threads};
+
+use moddil_syntax::Runner;
 
 use program::Checked;
-use run::Runner;
 
 /// Moddil: check and run programs.
 #[derive(Parser)]
@@ -179,8 +180,8 @@ enum Command {
         /// With `--release`, what generates the code: `llvm` (the default, which needs an
         /// LLVM 22 installed) or `cranelift`. A build LLVM cannot make fails; it is never
         /// Cranelift's unless this asks.
-        #[arg(long, requires = "release", value_parser = build::Backend::parse)]
-        backend: Option<build::Backend>,
+        #[arg(long, requires = "release", value_parser = backend_named)]
+        backend: Option<Backend>,
         /// Build the mod's `#[export]` functions as a C library instead (`ffi.export.1`): a
         /// shared library and its header, `name.h`, in the directory `-o` names (by default,
         /// here).
@@ -269,8 +270,9 @@ struct On {
 }
 
 impl On {
-    /// The runner these flags choose for `checked`, whose manifest says what they do not.
-    fn runner(&self, checked: &Checked) -> Result<Runner, String> {
+    /// The runner these flags choose for `checked`, whose manifest says what they do not,
+    /// and how native code runs on it.
+    fn runner(&self, checked: &Checked) -> Result<(Runner, Options), String> {
         let options = options(self.runtime.clone(), self.threads.clone(), checked)?;
         if options.parallel && (self.interp || self.wasm || options.threads == Threads::One) {
             return Err(
@@ -279,11 +281,12 @@ impl On {
                     .to_string(),
             );
         }
-        Ok(match (self.interp, self.wasm) {
+        let runner = match (self.interp, self.wasm) {
             (true, _) => Runner::Interp,
             (_, true) => Runner::Wasm,
-            _ => Runner::Native(options),
-        })
+            _ => options.runner(),
+        };
+        Ok((runner, options))
     }
 
     /// The flags, as a command line gives them.
@@ -303,6 +306,11 @@ impl On {
         }
         flags
     }
+}
+
+/// The code generator `--backend` names.
+fn backend_named(name: &str) -> Result<Backend, String> {
+    Backend::named(name).ok_or_else(|| "a backend is `llvm` or `cranelift`".to_string())
 }
 
 /// How native code runs (`task.runtime.1`): the runtime and the threads as asked, or as the
@@ -431,10 +439,10 @@ fn command(command: Command) -> Result<ExitCode, String> {
         } => topology::run(&file, &name, &on.flags(), &args),
         Command::Run { file, on, args, .. } => {
             let checked = Checked::new(&file)?;
-            let runner = on.runner(&checked)?;
+            let (runner, options) = on.runner(&checked)?;
             let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
-            run::run(&checked, runner, args)
+            run::run(&checked, (runner, options), args)
         }
         Command::Test {
             file,
@@ -446,7 +454,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             timeout,
         } => {
             let checked = Checked::new(&file)?;
-            let runner = on.runner(&checked)?;
+            let (runner, options) = on.runner(&checked)?;
             let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
             let seeds: Vec<u64> = if seeds > 0 {
@@ -457,7 +465,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             test::test(
                 &checked,
                 &file,
-                runner,
+                (runner, options),
                 &seeds,
                 test::hash_seed(hash_seed),
                 cases.unwrap_or(0),
@@ -527,7 +535,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 settings: test::settings(&checked, &file, cases),
                 ..options(runtime, threads, &checked)?
             };
-            build::load_c(&checked, Runner::Native(options))?;
+            build::load_c(&checked, options.runner())?;
             Ok(test::serve(&checked, &indices, &seeds, options))
         }
     }

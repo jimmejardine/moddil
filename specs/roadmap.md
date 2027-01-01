@@ -868,24 +868,6 @@ of January 2027.
   that no build reaches: it is removed, or the crate is made to build for `wasm32-wasip1` and a
   check builds it (M).
 
-**P175. One word for several things, and several for one** (`crates/moddil`,
-`crates/conformance`, `crates/syntax`, `tools/ci.py`; each S or M). Found by the codebase
-review of January 2027.
-- How a program is run has a type in each place that asks: `moddil_syntax::Runner` (two flags),
-  the CLI's own `Runner` (`run.rs`: native with its options, the interpreter, WASM) and `Backend`
-  (`build.rs`: LLVM or Cranelift), `moddil_lower::Threads`, the conformance suite's six
-  `Implementation`s known by their names as text (`"native, one thread"`, which `skips.toml`
-  repeats), and the CLI's tests' own words (`native`, `interp`, `parallel`, `built`). One type of
-  the ways to run, with each way's name, that all of them use.
-- Seven types are named `Target`: the platform (`moddil_syntax::target::Target`), and six
-  private ones that mean something else (`crates/layout` `c_abi.rs`, `crates/mir`
-  `build/errors.rs` and `ownership.rs`, `crates/native` `dwarf.rs`, `crates/os` `aio.rs`,
-  `crates/sema` `collect/attrs.rs`). Each of the six takes the name of what it is.
-- Comments are not held to the width the code is: 63 comment lines of Rust and 21 of Moddil
-  are over 100 columns (`rustfmt` and `moddil fmt` leave a comment as written), and the specs
-  have some thirty such lines each in `packages-and-supply-chain.md`, `ui.md`, `types.md` and
-  `correctness.md`. `ci.py fmt` checks the width, of the comments and of the specs' prose.
-
 **P177. Crate names that no longer say what the crate is** (`crates/`, `Cargo.toml`, every
 document that names a crate; L as one change, by a script; the choice of each name is the
 user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its

@@ -9,15 +9,17 @@ mod expected;
 mod grammar;
 mod lexer;
 mod parser;
+mod runner;
 pub mod target;
 mod text;
 mod tree;
 
 pub use components::{ComponentCode, REMOTE, component_code, serve_code};
 pub use doc::{DocExample, doc_examples, doc_links};
-pub use expected::{Expected, Runner, expected};
+pub use expected::{Expected, expected};
 pub use kinds::SyntaxKind;
 pub use lexer::{Token, lex};
+pub use runner::Runner;
 pub use text::{SyntaxError, Tagged, TextRange, line_col};
 pub use tree::{
     GreenBuilder, GreenElement, GreenNode, GreenToken, SyntaxElement, SyntaxNode, SyntaxToken,

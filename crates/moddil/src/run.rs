@@ -2,37 +2,19 @@
 
 use std::process::ExitCode;
 
+use moddil_backend::Options;
 use moddil_interp::Value;
 use moddil_sema::ItemTree;
+use moddil_syntax::Runner;
 
 use crate::program::Checked;
 use crate::report::Stopped;
 
-/// What runs a program or its tests.
-#[derive(Clone, Copy)]
-pub(crate) enum Runner {
-    /// Native code, compiled by Cranelift and run in process.
-    Native(moddil_backend::Options),
-    /// The MIR interpreter.
-    Interp,
-    /// WebAssembly, in Node.
-    Wasm,
-}
-
-impl Runner {
-    /// What it runs a program as: the machine this runs on, or WebAssembly.
-    pub(crate) fn target(self) -> moddil_syntax::target::Target {
-        match self {
-            Runner::Native(_) | Runner::Interp => moddil_syntax::target::Target::host(),
-            Runner::Wasm => moddil_syntax::target::Target::WASM,
-        }
-    }
-}
-
-/// `moddil run`: `main` run with the program's arguments `args`, its result printed.
+/// `moddil run`: `main` run on `runner`, native code with `options`, with the program's arguments
+/// `args`, its result printed.
 pub(crate) fn run(
     checked: &Checked,
-    runner: Runner,
+    (runner, options): (Runner, Options),
     args: Vec<String>,
 ) -> Result<ExitCode, String> {
     let main = checked.main_fn()?;
@@ -59,11 +41,12 @@ pub(crate) fn run(
         }
     };
     let result = match runner {
-        Runner::Native(options) => {
+        Runner::Native | Runner::Parallel | Runner::OneThread => {
             moddil_native::run_main_kept(db, program, main, args, options, &ready_parts)
                 .map_err(|stop| Stopped::native(db, program, stop))
         }
         Runner::Interp => interpreted(checked, main, args),
+        Runner::Llvm => unreachable!("no flag asks for it: LLVM's code is built"),
         Runner::Wasm => moddil_wasm::Hosts::new()
             .run_main_kept(db, program, main, &args, &ready)
             .map_err(|stop| Stopped::wasm(db, program, stop)),

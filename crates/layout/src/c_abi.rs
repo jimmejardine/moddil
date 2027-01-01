@@ -98,7 +98,7 @@ pub enum Ret {
 
 /// The C calling conventions there are rules for here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
+pub enum Convention {
     /// Windows on x86-64.
     Win64,
     /// The System V ABI on x86-64: Linux, the BSDs.
@@ -150,15 +150,15 @@ fn words(l: &CLayout) -> Vec<(u32, Scalar)> {
 }
 
 /// How a struct of layout `l` is passed as an argument on target `t`.
-pub fn arg(t: Target, l: &CLayout) -> Arg {
+pub fn arg(t: Convention, l: &CLayout) -> Arg {
     match t {
-        Target::Win64 => match l.size {
+        Convention::Win64 => match l.size {
             1 | 2 | 4 | 8 => Arg::Parts(vec![(0, Scalar::int(l.size))]),
             _ => Arg::Pointer,
         },
-        Target::SysV if l.size > 16 => Arg::Stack,
-        Target::SysV => Arg::Parts(eightbytes(l)),
-        Target::AArch64 => match hfa(l) {
+        Convention::SysV if l.size > 16 => Arg::Stack,
+        Convention::SysV => Arg::Parts(eightbytes(l)),
+        Convention::AArch64 => match hfa(l) {
             Some(f) => Arg::Parts(l.fields.iter().map(|(o, _)| (*o, f)).collect()),
             None if l.size > 16 => Arg::Pointer,
             None => Arg::Parts(words(l)),
@@ -167,15 +167,15 @@ pub fn arg(t: Target, l: &CLayout) -> Arg {
 }
 
 /// How a struct of layout `l` is given as a result on target `t`.
-pub fn ret(t: Target, l: &CLayout) -> Ret {
+pub fn ret(t: Convention, l: &CLayout) -> Ret {
     match t {
-        Target::Win64 => match l.size {
+        Convention::Win64 => match l.size {
             1 | 2 | 4 | 8 => Ret::Parts(vec![(0, Scalar::int(l.size))]),
             _ => Ret::Indirect,
         },
-        Target::SysV if l.size > 16 => Ret::Indirect,
-        Target::SysV => Ret::Parts(eightbytes(l)),
-        Target::AArch64 => match hfa(l) {
+        Convention::SysV if l.size > 16 => Ret::Indirect,
+        Convention::SysV => Ret::Parts(eightbytes(l)),
+        Convention::AArch64 => match hfa(l) {
             Some(f) => Ret::Parts(l.fields.iter().map(|(o, _)| (*o, f)).collect()),
             None if l.size > 16 => Ret::Indirect,
             None => Ret::Parts(words(l)),
@@ -236,30 +236,30 @@ mod tests {
         let mixed = layout(16, &[(0, Scalar::F64), (8, Scalar::I32)]);
         let big = layout(24, &[(0, Scalar::I64), (8, Scalar::I64), (16, Scalar::I64)]);
         assert_eq!(
-            arg(Target::Win64, &pair),
+            arg(Convention::Win64, &pair),
             Arg::Parts(vec![(0, Scalar::I64)])
         );
-        assert_eq!(arg(Target::Win64, &mixed), Arg::Pointer);
-        assert_eq!(ret(Target::Win64, &mixed), Ret::Indirect);
+        assert_eq!(arg(Convention::Win64, &mixed), Arg::Pointer);
+        assert_eq!(ret(Convention::Win64, &mixed), Ret::Indirect);
         assert_eq!(
-            arg(Target::SysV, &floats),
+            arg(Convention::SysV, &floats),
             Arg::Parts(vec![(0, Scalar::F64)])
         );
         assert_eq!(
-            arg(Target::SysV, &mixed),
+            arg(Convention::SysV, &mixed),
             Arg::Parts(vec![(0, Scalar::F64), (8, Scalar::I64)])
         );
-        assert_eq!(arg(Target::SysV, &big), Arg::Stack);
-        assert_eq!(ret(Target::SysV, &big), Ret::Indirect);
+        assert_eq!(arg(Convention::SysV, &big), Arg::Stack);
+        assert_eq!(ret(Convention::SysV, &big), Ret::Indirect);
         assert_eq!(
-            arg(Target::AArch64, &floats),
+            arg(Convention::AArch64, &floats),
             Arg::Parts(vec![(0, Scalar::F32), (4, Scalar::F32)])
         );
         assert_eq!(
-            arg(Target::AArch64, &mixed),
+            arg(Convention::AArch64, &mixed),
             Arg::Parts(vec![(0, Scalar::I64), (8, Scalar::I64)])
         );
-        assert_eq!(arg(Target::AArch64, &big), Arg::Pointer);
-        assert_eq!(ret(Target::AArch64, &big), Ret::Indirect);
+        assert_eq!(arg(Convention::AArch64, &big), Arg::Pointer);
+        assert_eq!(ret(Convention::AArch64, &big), Ret::Indirect);
     }
 }

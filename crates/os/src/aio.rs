@@ -203,7 +203,7 @@ impl Pending {
     /// What cancels it, for another thread to keep.
     #[must_use]
     pub fn canceller(&self) -> Canceller {
-        Canceller(Target::File(self.shared.clone(), self.id))
+        Canceller(Underway::File(self.shared.clone(), self.id))
     }
 }
 
@@ -224,10 +224,10 @@ fn cancel(s: &Arc<Shared>, id: u64) {
 /// do: kept by whoever may have to end it while its caller waits. Cancelling one that has
 /// completed does nothing.
 #[derive(Clone)]
-pub struct Canceller(Target);
+pub struct Canceller(Underway);
 
 #[derive(Clone)]
-enum Target {
+enum Underway {
     File(Arc<Shared>, u64),
     #[cfg(target_os = "linux")]
     Walk(Arc<walk::WalkShared>, u64),
@@ -237,9 +237,9 @@ impl Canceller {
     /// Asks the OS to end it soon.
     pub fn cancel(&self) {
         match &self.0 {
-            Target::File(s, id) => cancel(s, *id),
+            Underway::File(s, id) => cancel(s, *id),
             #[cfg(target_os = "linux")]
-            Target::Walk(w, id) => cancel_walk(w, *id),
+            Underway::Walk(w, id) => cancel_walk(w, *id),
         }
     }
 }
@@ -299,7 +299,7 @@ impl Walked {
     /// What cancels it, for another thread to keep.
     #[must_use]
     pub fn canceller(&self) -> Canceller {
-        Canceller(Target::Walk(self.shared.clone(), self.id))
+        Canceller(Underway::Walk(self.shared.clone(), self.id))
     }
 }
 

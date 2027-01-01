@@ -28,7 +28,7 @@ pub(super) struct Loan {
     /// For a closure's arguments, which arrive as one tuple: which of them.
     pub(super) elem: Option<u32>,
     /// For a parameter's: whether a borrow can be put where it reaches.
-    pub(super) target: Target,
+    pub(super) target: Keeps,
     /// For a parameter's: that it stands for what a value of a type not known here holds.
     pub(super) unknown: bool,
     /// That what it borrows may be an allocator, or give a way to one, by its type
@@ -49,7 +49,7 @@ pub(super) enum Part {
 /// Whether a borrow can be put in the place a loan borrows, or in what it holds
 /// (`view.borrow.1`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Target {
+pub(super) enum Keeps {
     No,
     /// Its type holds borrows.
     View,
@@ -170,13 +170,13 @@ fn arriving(
     let mut loans = Vec::new();
     let target = |ty: &Ty, writes: bool| {
         if !writes {
-            Target::No
+            Keeps::No
         } else if items.is_view(ty) {
-            Target::View
+            Keeps::View
         } else if items.may_be_view_but(ty, owned) {
-            Target::Unknown
+            Keeps::Unknown
         } else {
-            Target::No
+            Keeps::No
         }
     };
     let mut arrive = |i: usize, elem: Option<u32>, ty: &Ty| {
@@ -198,13 +198,13 @@ fn arriving(
         // What it holds can be changed through it, but not through a shared borrow of it.
         let held = |ty: &Ty, shared: bool| {
             let target = if shared {
-                Target::No
+                Keeps::No
             } else if items.may_take_borrow(ty) {
-                Target::View
+                Keeps::View
             } else if items.may_be_view_but(ty, owned) {
-                Target::Unknown
+                Keeps::Unknown
             } else {
-                Target::No
+                Keeps::No
             };
             Loan {
                 unknown: !items.is_view(ty),
@@ -272,7 +272,7 @@ fn loans_made(
                     guard,
                     part: Part::Passed,
                     elem: None,
-                    target: Target::No,
+                    target: Keeps::No,
                     unknown: false,
                     gives: items.may_allocate(&body.place_ty(items, place), allocators),
                 });

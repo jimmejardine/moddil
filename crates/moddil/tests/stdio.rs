@@ -8,19 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use moddil_syntax::Runner;
 use moddil_test_support::{Ran, Run, Running, all, node, repo, text};
 
 mod common;
-use common::{cannot_link, ensure_runtime, fresh, moddil};
-
-/// How `moddil` runs the program: natively, on the MIR interpreter, as WASM, and natively
-/// under the parallel runtime.
-const HOWS: [&[&str]; 4] = [
-    &["run"],
-    &["run", "--interp"],
-    &["run", "--wasm"],
-    &["run", "--runtime", "parallel"],
-];
+use common::{cannot_link, ensure_runtime, flags, fresh, moddil};
 
 fn project() -> PathBuf {
     repo().join("conformance/2027/main/stdio")
@@ -28,7 +20,7 @@ fn project() -> PathBuf {
 
 /// What runs case `case` of the program: `moddil` as `how` says, or a program built from it.
 enum Runs {
-    Moddil(&'static [&'static str]),
+    Moddil(Runner),
     /// A built program.
     Exe(PathBuf),
     /// One built as WASM: Node, and its glue.
@@ -40,7 +32,11 @@ impl Runs {
         match self {
             Runs::Moddil(how) => {
                 let mut c = moddil();
-                c.args(*how).arg(project()).arg("--").arg(case);
+                c.arg("run")
+                    .args(flags(*how))
+                    .arg(project())
+                    .arg("--")
+                    .arg(case);
                 c
             }
             Runs::Exe(exe) => {
@@ -58,7 +54,7 @@ impl Runs {
 
     fn name(&self) -> String {
         match self {
-            Runs::Moddil(how) => how.join(" "),
+            Runs::Moddil(how) => how.name().to_string(),
             Runs::Exe(_) => "built".to_string(),
             Runs::Node(..) => "built as WASM".to_string(),
         }
@@ -80,16 +76,14 @@ fn wasm_runs() -> bool {
 /// The way named `way` the program is run: `moddil run` on a runner, the program built, or built
 /// as WASM, each where it can be. `test` names the test, which builds its own.
 fn way(way: &str, test: &str) -> Option<Runs> {
-    let how: &'static [&'static str] = match way {
-        "native" => HOWS[0],
-        "interp" => HOWS[1],
-        "wasm" => HOWS[2],
-        "parallel" => HOWS[3],
-        "built" => return built(test),
-        "built_wasm" => return built_wasm(test),
-        _ => unreachable!("{way}"),
-    };
-    (!how.contains(&"--wasm") || wasm_runs()).then_some(Runs::Moddil(how))
+    match way {
+        "built" => built(test),
+        "built_wasm" => built_wasm(test),
+        _ => {
+            let runner = Runner::named(way).unwrap_or_else(|| unreachable!("{way}"));
+            (runner != Runner::Wasm || wasm_runs()).then_some(Runs::Moddil(runner))
+        }
+    }
 }
 
 /// `check` run the way named `way`, in a directory of its own: skipped where that way cannot

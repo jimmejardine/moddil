@@ -57,7 +57,7 @@ struct Backend {
 /// unless `--backends` names it.
 const BACKENDS: &[Backend] = &[
     Backend {
-        name: "cranelift",
+        name: moddil_backend::Backend::Cranelift.name(),
         compile: cranelift,
         compiles: true,
         runs: 15,
@@ -66,7 +66,7 @@ const BACKENDS: &[Backend] = &[
     },
     // A release build's code: LLVM's, optimised.
     Backend {
-        name: "llvm",
+        name: moddil_backend::Backend::Llvm.name(),
         compile: llvm,
         compiles: true,
         runs: 15,
@@ -76,7 +76,7 @@ const BACKENDS: &[Backend] = &[
     // The MIR interpreter: no backend, but what every backend's results must equal, and a
     // second column while there is one compiled backend.
     Backend {
-        name: "mir",
+        name: moddil_syntax::Runner::Interp.name(),
         compile: interpreter,
         compiles: false,
         runs: 1,

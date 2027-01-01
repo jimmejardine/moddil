@@ -7,14 +7,7 @@
 //! wasm32's last: `// => v (on wasm32, w)`. `moddil test` and the conformance suite read them
 //! alike.
 
-/// What runs a test, as far as the value of a `// =>` line depends on it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Runner {
-    /// The parallel runtime, whose tasks run in whatever order.
-    pub parallel: bool,
-    /// A wasm32 target, whose `usize` and `isize` are 32 bits wide.
-    pub wasm32: bool,
-}
+use crate::Runner;
 
 /// A `// =>` comment's expectation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,13 +37,14 @@ impl Expected<'_> {
             return seen.strip_prefix("Err(").and_then(|s| s.strip_suffix(')')) == Some(e);
         }
         let one = |v: &str| seen == v || self.any_order && parts(seen) == parts(v);
-        seen == value || runner.parallel && (one(value) || self.also.iter().any(|&a| one(a)))
+        seen == value
+            || runner == Runner::Parallel && (one(value) || self.also.iter().any(|&a| one(a)))
     }
 
     /// The value it says for `runner`: wasm32's on wasm32.
     fn value_on(&self, runner: Runner) -> &str {
         match self.wasm32 {
-            Some(w) if runner.wasm32 => w,
+            Some(w) if runner == Runner::Wasm => w,
             _ => self.value,
         }
     }
@@ -152,10 +146,7 @@ fn parts(v: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    const PARALLEL: Runner = Runner {
-        parallel: true,
-        wasm32: false,
-    };
+    const PARALLEL: Runner = Runner::Parallel;
 
     #[test]
     fn values_and_what_they_may_be_in_parallel() {
@@ -192,10 +183,7 @@ mod tests {
 
     #[test]
     fn a_value_of_its_own_on_wasm32() {
-        let wasm32 = Runner {
-            parallel: false,
-            wasm32: true,
-        };
+        let wasm32 = Runner::Wasm;
         let e = expected("// => 18446744073709551615 (on wasm32, 4294967295)")
             .unwrap()
             .unwrap();

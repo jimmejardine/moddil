@@ -428,7 +428,7 @@ struct Named {
     key: String,
     path: String,
     /// The function or the const, or the type and the name of a function of it.
-    target: Target,
+    target: NamedItem,
     /// The type arguments the path gives it.
     given: Option<Vec<Ty>>,
     /// Whether the key takes a const, not a function.
@@ -437,7 +437,7 @@ struct Named {
 
 /// A function or a const, a type and the name of a function of it, or a trait and a function
 /// it declares.
-enum Target {
+enum NamedItem {
     Free(u32),
     Assoc(Ty, String),
     Trait(u32, u32),
@@ -643,14 +643,14 @@ impl Collector<'_> {
         let mut of_trait = false;
         // The function, and the type arguments of the impl it is in.
         let (func, mut args) = match target {
-            Target::Free(f) => (*f, Vec::new()),
+            NamedItem::Free(f) => (*f, Vec::new()),
             // `Trait::name`: of whatever type the key's signature makes `Self`.
-            Target::Trait(t, f) => {
+            NamedItem::Trait(t, f) => {
                 of_trait = true;
                 let n = self.tree.traits[*t as usize].generics.params.len();
                 (*f, solver.fresh_n(n))
             }
-            Target::Assoc(ty, name) => {
+            NamedItem::Assoc(ty, name) => {
                 // The type as written, what it leaves out to be inferred.
                 fn open(t: &Ty, solver: &mut crate::traits::Solver) -> Ty {
                     match t {
@@ -780,7 +780,7 @@ impl Collector<'_> {
                 && solver.unify(&is.ret, &shape.ret)
                 && solver.unify(&is.fails, &shape.fails);
             // A trait's function is one of a type that has the trait.
-            if fits && let Target::Trait(t, _) = target {
+            if fits && let NamedItem::Trait(t, _) = target {
                 let def = &self.tree.traits[*t as usize];
                 let n = def.generics.params.len();
                 let self_ty = solver.deep(&args[0]);
@@ -983,7 +983,7 @@ impl Collector<'_> {
                 };
                 let free = before.iter().all(|(_, args)| args.is_none());
                 let target = match self.tree.path(self.module, &names) {
-                    Ok((Def::Fn(f), n)) if free && n == names.len() => Target::Free(f),
+                    Ok((Def::Fn(f), n)) if free && n == names.len() => NamedItem::Free(f),
                     // `Trait::name`: a function the trait declares, without a `self`.
                     Ok((Def::Trait(t), n)) if free && n + 1 == names.len() => {
                         let method = self.tree.traits[t as usize]
@@ -992,7 +992,7 @@ impl Collector<'_> {
                             .copied()
                             .find(|&f| self.tree.fns[f as usize].name == last.0);
                         match method {
-                            Some(f) => Target::Trait(t, f),
+                            Some(f) => NamedItem::Trait(t, f),
                             None => {
                                 ds.push(none());
                                 continue;
@@ -1017,7 +1017,7 @@ impl Collector<'_> {
                             })
                             .collect();
                         match written(&ty.join("::")).and_then(|t| resolved(&t, &scope)) {
-                            Some(ty) => Target::Assoc(ty, last.0.clone()),
+                            Some(ty) => NamedItem::Assoc(ty, last.0.clone()),
                             None => {
                                 ds.push(none());
                                 continue;
@@ -1030,11 +1030,11 @@ impl Collector<'_> {
                     }
                 };
                 *value = Some(match &target {
-                    Target::Free(f) => AttrValue::Fn(*f, given.clone()),
-                    Target::Assoc(ty, name) => {
+                    NamedItem::Free(f) => AttrValue::Fn(*f, given.clone()),
+                    NamedItem::Assoc(ty, name) => {
                         AttrValue::Assoc(ty.clone(), name.clone(), given.clone())
                     }
-                    Target::Trait(t, f) => AttrValue::TraitFn(*t, *f, given.clone()),
+                    NamedItem::Trait(t, f) => AttrValue::TraitFn(*t, *f, given.clone()),
                 });
                 let shapes = declared.iter().filter_map(|k| k.sig.clone()).collect();
                 fns.push((

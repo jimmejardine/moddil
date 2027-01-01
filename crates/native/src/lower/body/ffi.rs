@@ -85,7 +85,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     fn c_result_room(
         &mut self,
         cret: &CType,
-        on: c_abi::Target,
+        on: c_abi::Convention,
         vals: &mut Vec<ir::Value>,
     ) -> Option<ir::Value> {
         let CType::Struct(l) = cret else {
@@ -105,7 +105,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         &mut self,
         at: ir::Value,
         l: &c_abi::CLayout,
-        on: c_abi::Target,
+        on: c_abi::Convention,
         vals: &mut Vec<ir::Value>,
     ) {
         let flags = ir::MemFlagsData::trusted();

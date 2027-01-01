@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use moddil_syntax::Runner;
 use moddil_test_support::{fresh_dir, repo};
 
 /// The `moddil` under test.
@@ -75,4 +76,17 @@ pub(crate) fn ensure_runtime() {
         let status = cmd.status().expect("cargo runs");
         assert!(status.success(), "building the runtime library: {status}");
     });
+}
+
+/// The flags of `moddil run` and `moddil test` that choose `runner`: none of them chooses LLVM's
+/// code, which is built.
+pub(crate) fn flags(runner: Runner) -> &'static [&'static str] {
+    match runner {
+        Runner::Native => &[],
+        Runner::Parallel => &["--runtime", "parallel"],
+        Runner::OneThread => &["--threads", "one"],
+        Runner::Interp => &["--interp"],
+        Runner::Wasm => &["--wasm"],
+        Runner::Llvm => panic!("`moddil` runs no code of LLVM's"),
+    }
 }

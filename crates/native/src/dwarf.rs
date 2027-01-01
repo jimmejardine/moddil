@@ -37,7 +37,7 @@ pub(crate) struct FnLines {
 
 /// What a relocation in a debug section points to.
 #[derive(Clone, Copy)]
-enum Target {
+enum Referent {
     /// A function, by its index in the functions written.
     Symbol(usize),
     /// Another debug section.
@@ -48,7 +48,7 @@ enum Target {
 #[derive(Clone)]
 struct Section {
     data: EndianVec<RunTimeEndian>,
-    relocs: Vec<(u64, u8, Target, i64)>,
+    relocs: Vec<(u64, u8, Referent, i64)>,
 }
 
 impl Writer for Section {
@@ -75,7 +75,8 @@ impl Writer for Section {
             Address::Constant(v) => self.write_udata(v, size),
             Address::Symbol { symbol, addend } => {
                 let at = self.len() as u64;
-                self.relocs.push((at, size, Target::Symbol(symbol), addend));
+                self.relocs
+                    .push((at, size, Referent::Symbol(symbol), addend));
                 self.write_udata(0, size)
             }
         }
@@ -89,7 +90,7 @@ impl Writer for Section {
     ) -> gimli::write::Result<()> {
         let at = self.len() as u64;
         self.relocs
-            .push((at, size, Target::Section(section), val as i64));
+            .push((at, size, Referent::Section(section), val as i64));
         self.write_udata(val as u64, size)
     }
 
@@ -101,7 +102,7 @@ impl Writer for Section {
         size: u8,
     ) -> gimli::write::Result<()> {
         self.relocs
-            .push((offset as u64, size, Target::Section(section), val as i64));
+            .push((offset as u64, size, Referent::Section(section), val as i64));
         self.write_udata_at(offset, val as u64, size)
     }
 }
@@ -258,10 +259,10 @@ pub(crate) fn write(
     for (sec, relocs) in written {
         for (offset, size, target, addend) in relocs {
             let symbol = match target {
-                Target::Symbol(k) => symbols[k],
+                Referent::Symbol(k) => symbols[k],
                 // A Mach-O object's debug sections name each other by plain offsets.
-                Target::Section(_) if format == BinaryFormat::MachO => continue,
-                Target::Section(s) => match ids.get(&s) {
+                Referent::Section(_) if format == BinaryFormat::MachO => continue,
+                Referent::Section(s) => match ids.get(&s) {
                     Some(t) => obj.section_symbol(*t),
                     None => continue,
                 },

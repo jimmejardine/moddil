@@ -17,7 +17,7 @@ use crate::{
 
 /// Where an error raised in the code being built goes.
 #[derive(Clone, Copy)]
-pub(super) enum Target {
+pub(super) enum RaisedTo {
     /// Out of the function or test.
     Out,
     /// Into a `try` block's result: an `Err` (or `None`) in `dest`, then to `join`.
@@ -68,19 +68,19 @@ impl Builder<'_> {
         // The error is kept outside every scope, so dropping their values leaves it.
         let e = self.cfg.new_local(ty.clone(), None);
         self.cfg.assign(e, Rvalue::Use(err));
-        match *self.targets.last().expect("a target") {
-            Target::Out => {
+        match *self.raised_to.last().expect("a target") {
+            RaisedTo::Out => {
                 self.leave_scopes_as(0, true);
                 self.cfg
                     .terminate(Terminator::Fail(Operand::Move(Place::local(e))));
             }
-            Target::Try { dest, join, depth } => {
+            RaisedTo::Try { dest, join, depth } => {
                 self.leave_scopes_as(depth, true);
                 self.clear_trace();
                 self.wrap(dest, Lang::Result, 1, vec![Operand::Move(Place::local(e))]);
                 self.cfg.terminate(Terminator::Goto(join));
             }
-            Target::Catch {
+            RaisedTo::Catch {
                 err,
                 dispatch,
                 depth,
@@ -90,12 +90,12 @@ impl Builder<'_> {
                     .assign(err, Rvalue::Use(Operand::Move(Place::local(e))));
                 self.cfg.terminate(Terminator::Goto(dispatch));
             }
-            Target::Defer { depth } => {
+            RaisedTo::Defer { depth } => {
                 self.leave_scopes_as(depth, true);
                 self.cfg
                     .terminate(Terminator::Fail(Operand::Move(Place::local(e))));
             }
-            Target::Suppress { join, depth } => {
+            RaisedTo::Suppress { join, depth } => {
                 self.leave_scopes_as(depth, true);
                 self.cfg
                     .push(Statement::Suppressed(Operand::Copy(Place::local(e))));
@@ -171,8 +171,8 @@ impl Builder<'_> {
     /// `?` on `None`: the function returns `None`, or the `try` block is `None`. Absence is not
     /// an error, so `errdefer` blocks do not run.
     fn raise_none(&mut self) {
-        match *self.targets.last().expect("a target") {
-            Target::Try { dest, join, depth } => {
+        match *self.raised_to.last().expect("a target") {
+            RaisedTo::Try { dest, join, depth } => {
                 self.leave_scopes_as(depth, false);
                 self.wrap(dest, Lang::Option, 0, Vec::new());
                 self.cfg.terminate(Terminator::Goto(join));
@@ -283,14 +283,14 @@ impl Builder<'_> {
     /// give (`err.try.1`).
     pub(super) fn try_block(&mut self, dest: Local, body: ExprId, option: bool) {
         let join = self.cfg.new_block();
-        self.targets.push(Target::Try {
+        self.raised_to.push(RaisedTo::Try {
             dest,
             join,
             depth: self.scopes.depth(),
         });
         let t = self.temp(self.ty(body));
         self.eval_into(t, body);
-        self.targets.pop();
+        self.raised_to.pop();
         let ty = self.ty(body);
         let op = self.use_place(Place::local(t), &ty);
         if option {
@@ -310,13 +310,13 @@ impl Builder<'_> {
         let err = self.temp(set.clone());
         let dispatch = self.cfg.new_block();
         let join = self.cfg.new_block();
-        self.targets.push(Target::Catch {
+        self.raised_to.push(RaisedTo::Catch {
             err,
             dispatch,
             depth: self.scopes.depth(),
         });
         self.eval_into(dest, body);
-        self.targets.pop();
+        self.raised_to.pop();
         self.cfg.terminate_into(Terminator::Goto(join), dispatch);
         let place = Place::local(err);
         for arm in arms {
@@ -365,12 +365,12 @@ impl Builder<'_> {
 
     /// A `defer` block's body, run where its scope is left.
     pub(super) fn run_defer(&mut self, body: ExprId) {
-        self.targets.push(Target::Defer {
+        self.raised_to.push(RaisedTo::Defer {
             depth: self.scopes.depth(),
         });
         let t = self.temp(Ty::Unit);
         self.eval_into(t, body);
-        self.targets.pop();
+        self.raised_to.pop();
     }
 
     /// An `errdefer` block's body, run while its scope is left with an error: its own errors
@@ -386,13 +386,13 @@ impl Builder<'_> {
             self.cfg.assign(t, Rvalue::Holds(Place::local(l)));
             self.cfg.branch(Operand::Copy(Place::local(t)), join);
         }
-        self.targets.push(Target::Suppress {
+        self.raised_to.push(RaisedTo::Suppress {
             join,
             depth: self.scopes.depth(),
         });
         let t = self.temp(Ty::Unit);
         self.eval_into(t, body);
-        self.targets.pop();
+        self.raised_to.pop();
         self.cfg.terminate_into(Terminator::Goto(join), join);
         self.trace_step(TraceStep::Leave);
     }

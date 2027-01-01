@@ -39,10 +39,7 @@ pub(crate) fn serve(
     options: Options,
 ) -> ExitCode {
     let (program, files) = (checked.program, &checked.files[..]);
-    let runner = moddil_syntax::Runner {
-        parallel: options.parallel,
-        wasm32: false,
-    };
+    let runner = options.runner();
     let workers = workers().min(indices.len());
     in_parallel(
         workers,

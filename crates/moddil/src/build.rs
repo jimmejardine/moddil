@@ -10,8 +10,9 @@ use moddil_project::Project;
 use moddil_sema::{ItemTree, ModInfo, Program, ProgramFile, SourceFile};
 
 use crate::program::Checked;
-use crate::run::Runner;
 use crate::{link, report, wheel};
+use moddil_backend::Backend;
+use moddil_syntax::Runner;
 
 /// `moddil fetch`: every mod's pinned C source, whether or not a program calls its C.
 pub(crate) fn fetch(project: &Project) -> Result<ExitCode, String> {
@@ -35,7 +36,7 @@ pub(crate) fn fetch(project: &Project) -> Result<ExitCode, String> {
 /// What `runner` needs of the mods' C code (`ffi.native.1`) before it runs the program: built
 /// and loaded for native code and the interpreter; none reached, as WebAssembly.
 pub(crate) fn load_c(checked: &Checked, runner: Runner) -> Result<(), String> {
-    if matches!(runner, Runner::Wasm) {
+    if runner == Runner::Wasm {
         return checked.runs_as_wasm();
     }
     // It runs here: the C code is this machine's.
@@ -134,24 +135,6 @@ pub(crate) fn wasm(checked: &Checked, path: &Path, output: Option<&Path>) -> Res
         std::fs::write(&at, bytes).map_err(|e| format!("writing {}: {e}", at.display()))?;
     }
     Ok(())
-}
-
-/// What generates a release build's code (`moddil build --release --backend`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Backend {
-    Llvm,
-    Cranelift,
-}
-
-impl Backend {
-    /// The backend `--backend` names.
-    pub(crate) fn parse(name: &str) -> Result<Backend, String> {
-        match name {
-            "llvm" => Ok(Backend::Llvm),
-            "cranelift" => Ok(Backend::Cranelift),
-            _ => Err("a backend is `llvm` or `cranelift`".to_string()),
-        }
-    }
 }
 
 /// How an executable is built.

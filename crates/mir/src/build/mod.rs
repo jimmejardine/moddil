@@ -36,7 +36,7 @@ mod shown;
 mod units;
 
 use cfg::Cfg;
-use errors::{OnError, Target};
+use errors::{OnError, RaisedTo};
 use handlers::Handlers;
 use scopes::{ScopeItem, Scopes};
 use shown::Shown;
@@ -484,7 +484,7 @@ struct Builder<'a> {
     /// What the `assert`s being built show if they fail.
     shown: Shown,
     /// Where an error raised now goes, innermost last.
-    targets: Vec<Target>,
+    raised_to: Vec<RaisedTo>,
     /// For a call marked with `?` or `?!`: what happens to its error.
     on_error: HashMap<ExprId, OnError>,
     /// Where each parameter a function's source names is, in order: the locals from `_1`.
@@ -558,7 +558,7 @@ impl<'a> Builder<'a> {
             scopes: Scopes::new(),
             locals: vec![None; hir.locals.len()],
             shown: Shown::default(),
-            targets: vec![Target::Out],
+            raised_to: vec![RaisedTo::Out],
             on_error: HashMap::new(),
             selectables: selectables(db, program, hir, types),
             params: Vec::new(),

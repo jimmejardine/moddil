@@ -53,7 +53,7 @@ holds each to its ceilings; `ci.py scaling` runs the first across worker counts.
     it makes a kernel ready, whether that compiles, and how many runs it is timed over. Its
     column, its ratio and its rows of the CSV follow from the entry. Today: `cranelift` (the
     JIT), `llvm` (a release build's code, [`moddil-llvm`](../llvm/README.md), where an LLVM is
-    installed; it has no ceilings yet) and `mir`, the MIR interpreter, no backend but what
+    installed; it has no ceilings yet) and `interp`, the MIR interpreter, no backend but what
     every backend's results must equal.
   - **Every run's result is checked.** A kernel gives a checksum of all its work, and its
     `// =>` line says which: each run on each backend is compared with it, and another value

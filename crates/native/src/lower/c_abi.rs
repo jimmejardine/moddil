@@ -73,7 +73,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// How the target's C passes structs.
-    pub(super) fn c_target(&self) -> Result<c_abi::Target, CompileError> {
+    pub(super) fn c_target(&self) -> Result<c_abi::Convention, CompileError> {
         self.spec
             .c_abi()
             .ok_or_else(|| CompileError::unsupported(format!("C code on {}", self.spec.name())))

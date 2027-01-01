@@ -42,7 +42,7 @@ mod permits;
 
 use holders::Holders;
 use live::Live;
-use loans::{Loans, Part, Point, Target};
+use loans::{Keeps, Loans, Part, Point};
 use moved::{Moved, PlaceKey, held_on};
 use permits::{Flow, Permits, Reach};
 
@@ -1510,32 +1510,32 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a borrow can be put in the place loan `l` borrows, or in what it holds.
-    fn target(&self, l: usize) -> Target {
+    fn target(&self, l: usize) -> Keeps {
         let loan = &self.loans[l];
         if loan.param.is_some() {
             // What a parameter's value holds is changed through it only where the
             // function can: not through a value of a type parameter no bound is on.
-            if loan.target == Target::Unknown && loan.part == Part::Held && !self.of.closure {
+            if loan.target == Keeps::Unknown && loan.part == Part::Held && !self.of.closure {
                 let held = match &self.body.locals[loan.place.local.index()].ty {
                     Ty::Ref(_, to) => to,
                     ty => ty,
                 };
                 if self.graph.as_ref().is_some_and(|g| !g.changes(held)) {
-                    return Target::No;
+                    return Keeps::No;
                 }
             }
             return loan.target;
         }
         if !loan.mutable {
-            return Target::No;
+            return Keeps::No;
         }
         let ty = self.body.place_ty(self.items, &loan.place);
         if self.items.is_view(&ty) {
-            Target::View
+            Keeps::View
         } else if self.items.may_be_view_but(&ty, self.owned) {
-            Target::Unknown
+            Keeps::Unknown
         } else {
-            Target::No
+            Keeps::No
         }
     }
 
@@ -1745,7 +1745,7 @@ impl<'a> Checker<'a> {
         check: bool,
     ) {
         for &t in through {
-            if self.target(t) == Target::No {
+            if self.target(t) == Keeps::No {
                 continue;
             }
             let own = !same && self.keeps_of_itself(t, given);

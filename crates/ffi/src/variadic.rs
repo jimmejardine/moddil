@@ -44,7 +44,7 @@ pub struct Variadic {
 /// arguments' places depend on the registers the parameters take (Apple's AArch64).
 pub fn variadic(
     cc: CallConv,
-    target: abi::Target,
+    target: abi::Convention,
     how: VarArgs,
     params: &[CType],
     ret: &CType,

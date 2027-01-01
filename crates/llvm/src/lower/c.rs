@@ -46,13 +46,13 @@ pub(super) struct CSig {
 impl Compiler<'_> {
     /// How the target's C passes structs.
     #[allow(clippy::unused_self)]
-    fn c_target(&self) -> Result<c_abi::Target, CompileError> {
+    fn c_target(&self) -> Result<c_abi::Convention, CompileError> {
         if cfg!(all(target_arch = "x86_64", windows)) {
-            Ok(c_abi::Target::Win64)
+            Ok(c_abi::Convention::Win64)
         } else if cfg!(target_arch = "x86_64") {
-            Ok(c_abi::Target::SysV)
+            Ok(c_abi::Convention::SysV)
         } else if cfg!(target_arch = "aarch64") {
-            Ok(c_abi::Target::AArch64)
+            Ok(c_abi::Convention::AArch64)
         } else {
             Err(CompileError::unsupported("C code on this machine"))
         }

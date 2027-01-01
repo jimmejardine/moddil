@@ -192,7 +192,7 @@ fn with_made<R>(_hold: &Hold, f: impl FnOnce(&mut Made) -> Result<R, String>) ->
 
 /// The C calling convention of the machine this runs on, which the trampolines made here (and
 /// run here) follow.
-fn host_abi() -> abi::Target {
+fn host_abi() -> abi::Convention {
     moddil_layout::TargetSpec::host()
         .c_abi()
         .expect("a native host has a C ABI")
@@ -204,7 +204,7 @@ fn host_abi() -> abi::Target {
 /// in the stack's argument area ([`abi::arg`]).
 pub fn c_signature(
     cc: cranelift_codegen::isa::CallConv,
-    target: abi::Target,
+    target: abi::Convention,
     params: &[CType],
     ret: &CType,
 ) -> Signature {

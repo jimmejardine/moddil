@@ -7,10 +7,10 @@
 [native]
 "simd/shuffled.moddil" = "a value of type `[u8]`"
 
-["native, parallel"]
+[parallel]
 "simd/shuffled.moddil" = "a value of type `[u8]`"
 
-["native, one thread"]
+[one-thread]
 "simd/shuffled.moddil" = "a value of type `[u8]`"
 
 [llvm]

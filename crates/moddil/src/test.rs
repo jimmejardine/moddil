@@ -18,7 +18,7 @@ pub(crate) use failures::settings;
 
 use crate::program::Checked;
 use crate::report::{self, Stopped};
-use crate::run::Runner;
+use moddil_syntax::Runner;
 
 /// The hash seed for a run of tests (`coll.hash.2`): `--hash-seed`'s, or a fresh one. It fits
 /// in 52 bits, so the WASM host's numbers hold it exactly.
@@ -67,7 +67,7 @@ fn timed_out(limit: Duration) -> String {
 pub(crate) fn test(
     checked: &Checked,
     path: &Path,
-    runner: Runner,
+    (runner, options): (Runner, moddil_backend::Options),
     seeds: &[u64],
     hash_seed: u64,
     cases: i64,
@@ -95,7 +95,8 @@ pub(crate) fn test(
                 })
             },
         ),
-        Runner::Native(options) => {
+        Runner::Llvm => unreachable!("no flag asks for it: LLVM's code is built"),
+        Runner::Native | Runner::Parallel | Runner::OneThread => {
             let options = moddil_backend::Options {
                 hash_seed: Some(hash_seed),
                 ..options
@@ -104,11 +105,6 @@ pub(crate) fn test(
             child::run(path, &tests, seeds, options, cases, timeout, &name)
         }
         Runner::Wasm => {
-            // Its values as on wasm32 (`// => v (on wasm32, w)`).
-            let runner = moddil_syntax::Runner {
-                parallel: false,
-                wasm32: true,
-            };
             // Each test's run under the first seed it fails with, or the last (`under_seeds`).
             let mut runs: Vec<Option<TestRun>> = tests.iter().map(|_| None).collect();
             let hosts = moddil_wasm::Hosts::with_settings(settings);
@@ -262,7 +258,7 @@ fn judged(
     t: &TestSig,
     observed: &[Observed],
     result: Result<(), Stopped>,
-    runner: moddil_syntax::Runner,
+    runner: Runner,
 ) -> TestRun {
     let mut err = Vec::new();
     let mut passed = false;
@@ -325,7 +321,7 @@ fn interpreted(
             (moddil_interp::Stop::TimedOut, Some(limit)) => Stopped::Broken(timed_out(limit)),
             (stop, _) => Stopped::interpreted(stop, items),
         }),
-        moddil_syntax::Runner::default(),
+        Runner::Interp,
     );
     (run.out, run.said) = (out, said);
     run
@@ -338,7 +334,7 @@ fn wrong_values(
     files: &[(String, String)],
     t: &TestSig,
     observed: &[(u32, TextRange, String)],
-    runner: moddil_syntax::Runner,
+    runner: Runner,
 ) -> Vec<(TextRange, String)> {
     let file = &files[t.file as usize].1;
     // An example in a doc comment: its expectations are in its source (`test.doc.1`).

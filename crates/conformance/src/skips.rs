@@ -8,7 +8,7 @@
 //! [native]
 //! "simd/shuffled.moddil" = "a value of type `[u8]`"
 //!
-//! ["native, parallel"]
+//! [parallel]
 //! ```
 //!
 //! The suite holds the list to what happens, both ways: a test a runner refuses fails unless
@@ -171,20 +171,20 @@ mod tests {
     #[test]
     fn reads_sections_and_tests() {
         let text = "# Why.\n[native]\n\"simd/a.moddil\" = \"a value of type `[u8]`\"\n\n\
-                    [\"native, parallel\"]\n\"rc/dyn\" = \"a \\\"quoted\\\" word\\\\\"\n[wasm]\n";
+                    [parallel]\n\"rc/dyn\" = \"a \\\"quoted\\\" word\\\\\"\n[wasm]\n";
         let skips = Skips::parse(text).expect("valid");
         assert_eq!(
             skips.reason("native", "simd/a.moddil"),
             Some("a value of type `[u8]`")
         );
         assert_eq!(
-            skips.reason("native, parallel", "rc/dyn"),
+            skips.reason("parallel", "rc/dyn"),
             Some("a \"quoted\" word\\")
         );
         assert_eq!(skips.reason("wasm", "simd/a.moddil"), None);
         assert_eq!(skips.reason("llvm", "simd/a.moddil"), None);
         let names: Vec<&str> = skips.runners().map(|(r, _)| r).collect();
-        assert_eq!(names, ["native", "native, parallel", "wasm"]);
+        assert_eq!(names, ["native", "parallel", "wasm"]);
     }
 
     #[test]

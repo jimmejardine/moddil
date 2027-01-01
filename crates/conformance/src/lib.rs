@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use moddil_backend::{Backend, Options};
 use moddil_project::Project;
 use moddil_sema::{Database, Program, Severity};
 use moddil_syntax::target::Target;
@@ -228,8 +229,12 @@ impl Attempt {
 
 /// An implementation of Moddil the suite can run.
 pub trait Implementation: Sync {
+    /// Which way of running a program it is.
+    fn runner(&self) -> Runner;
     /// Its name, for reports, and for its section of `skips.toml`.
-    fn name(&self) -> &str;
+    fn name(&self) -> &'static str {
+        self.runner().name()
+    }
     /// Checks the program (or reads `checked`, the front end's check of it, where it is built
     /// on the front end) and, if it has no errors, runs all its tests.
     fn run(&self, program: &Loaded, checked: Option<Checked>) -> Outcome;
@@ -238,20 +243,10 @@ pub trait Implementation: Sync {
     fn attempt(&self, program: &Loaded, checked: Option<Checked>) -> Attempt {
         Attempt::Ran(self.run(program, checked))
     }
-    /// Whether it checks programs. One that does not (a backend, given the front end's check)
-    /// only runs tests that expect no diagnostics.
+    /// Whether it checks programs: the interpreter does. One that does not (a backend, given the
+    /// front end's check) only runs tests that expect no diagnostics.
     fn checks(&self) -> bool {
-        true
-    }
-    /// Whether it runs tasks in parallel, so that a `// =>` line may also have the values it
-    /// lists `in parallel`.
-    fn parallel(&self) -> bool {
-        false
-    }
-    /// Whether it runs wasm32 code, whose `usize` and `isize` are 32 bits wide, so that a `// =>`
-    /// line has the value it gives `on wasm32`.
-    fn wasm32(&self) -> bool {
-        false
+        self.runner() == Runner::Interp
     }
 }
 
@@ -265,8 +260,8 @@ fn line_of(project: &Project, file: u32, offset: u32) -> Line {
 pub struct MirInterpreter;
 
 impl Implementation for MirInterpreter {
-    fn name(&self) -> &str {
-        "MIR interpreter"
+    fn runner(&self) -> Runner {
+        Runner::Interp
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
@@ -337,22 +332,16 @@ impl Implementation for MirInterpreter {
     }
 }
 
-/// The native backend: the front end, then a file's tests compiled by Cranelift into one
-/// module and run in process. A file whose tests reach code it does not compile yet is refused
-/// ([`Attempt::Refused`]).
-pub struct Native;
-
-/// Native code under the parallel runtime (`task.runtime.1`): its tasks run at once.
-pub struct NativeParallel;
-
-/// Native code built for one thread (`--threads one`, `main.threads.1`): atomics as plain reads
-/// and writes, no safe points, the running task's number by a call. Under the deterministic
-/// runtime, it gives what the build for many threads gives.
-pub struct NativeOneThread;
+/// This machine's code: the front end, then a file's tests compiled into one module and run in
+/// process as the runner given says ([`Runner::Native`], [`Runner::Parallel`],
+/// [`Runner::OneThread`] or [`Runner::Llvm`]). A file whose tests reach code it does not compile
+/// yet is refused ([`Attempt::Refused`]); where no LLVM is installed, LLVM's has no host
+/// ([`Attempt::NoHost`]).
+pub struct Native(pub Runner);
 
 impl Implementation for Native {
-    fn name(&self) -> &str {
-        "native"
+    fn runner(&self) -> Runner {
+        self.0
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
@@ -360,111 +349,32 @@ impl Implementation for Native {
     }
 
     fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        run_native(loaded, checked, moddil_backend::Options::default())
-    }
-
-    fn checks(&self) -> bool {
-        false
-    }
-}
-
-impl Implementation for NativeParallel {
-    fn name(&self) -> &str {
-        "native, parallel"
-    }
-
-    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.attempt(loaded, checked).outcome()
-    }
-
-    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        let options = moddil_backend::Options {
-            parallel: true,
-            ..moddil_backend::Options::default()
+        let backend = match self.0 {
+            Runner::Llvm => Backend::Llvm,
+            _ => Backend::Cranelift,
         };
-        run_native(loaded, checked, options)
-    }
-
-    fn checks(&self) -> bool {
-        false
-    }
-
-    fn parallel(&self) -> bool {
-        true
-    }
-}
-
-impl Implementation for NativeOneThread {
-    fn name(&self) -> &str {
-        "native, one thread"
-    }
-
-    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.attempt(loaded, checked).outcome()
-    }
-
-    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        let options = moddil_backend::Options {
-            threads: moddil_backend::Threads::One,
-            ..moddil_backend::Options::default()
-        };
-        run_native(loaded, checked, options)
-    }
-
-    fn checks(&self) -> bool {
-        false
-    }
-}
-
-/// The LLVM release backend (`specs/compiler.md`: Backends): the front end, then a file's
-/// tests compiled by LLVM into one module, optimised as a release build is, loaded and run
-/// in process. A file whose tests reach code it does not compile yet is refused
-/// ([`Attempt::Refused`]); where no LLVM is installed it has no host ([`Attempt::NoHost`]).
-pub struct Llvm;
-
-impl Implementation for Llvm {
-    fn name(&self) -> &str {
-        "llvm"
-    }
-
-    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.attempt(loaded, checked).outcome()
-    }
-
-    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
-        if let Err(why) = moddil_llvm::available() {
+        if backend == Backend::Llvm
+            && let Err(why) = moddil_llvm::available()
+        {
             return Attempt::NoHost(why.to_string());
         }
-        run_compiled(loaded, checked, moddil_backend::Options::default(), true)
-    }
-
-    fn checks(&self) -> bool {
-        false
+        run_compiled(loaded, checked, Options::of(self.0), backend)
     }
 }
 
-/// A file's tests natively, with `options`, or native code's refusal of it.
-fn run_native(
-    loaded: &Loaded,
-    checked: Option<Checked>,
-    options: moddil_backend::Options,
-) -> Attempt {
-    run_compiled(loaded, checked, options, false)
-}
-
-/// A file's tests compiled to this machine's code, by LLVM if `llvm` and else by Cranelift.
+/// A file's tests compiled to this machine's code.
 enum Compiled<'db> {
     Cranelift(Box<moddil_native::Tests<'db>>),
     Llvm(moddil_llvm::Tests<'db>),
 }
 
-/// A file's tests as this machine's code, with `options`, compiled by LLVM if `llvm` and
-/// else by Cranelift; or the code generator's refusal of it.
+/// A file's tests as this machine's code, with `options`, compiled by `backend`; or its refusal
+/// of it.
 fn run_compiled(
     loaded: &Loaded,
     checked: Option<Checked>,
-    options: moddil_backend::Options,
-    llvm: bool,
+    options: Options,
+    backend: Backend,
 ) -> Attempt {
     let (Ok(project), Some(checked)) = (loaded, checked) else {
         return Attempt::Unchecked;
@@ -486,7 +396,7 @@ fn run_compiled(
             panic!("loading the C code: {why}");
         }
     }
-    let compiled = if llvm {
+    let compiled = if backend == Backend::Llvm {
         let opt = moddil_llvm::Opt::Speed;
         moddil_llvm::Tests::compile(&db, program, &indices, options.threads, opt)
             .map(Compiled::Llvm)
@@ -555,12 +465,8 @@ pub struct Wasm {
 }
 
 impl Implementation for Wasm {
-    fn name(&self) -> &str {
-        "wasm"
-    }
-
-    fn wasm32(&self) -> bool {
-        true
+    fn runner(&self) -> Runner {
+        Runner::Wasm
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
@@ -624,10 +530,6 @@ impl Implementation for Wasm {
             }
         }
         Attempt::Ran(outcome)
-    }
-
-    fn checks(&self) -> bool {
-        false
     }
 }
 
@@ -875,7 +777,7 @@ fn run_test(
         .iter()
         .map(|imp| {
             !((!imp.checks() && !expected.diagnostics.is_empty())
-                || (expected.native && imp.name() == "wasm"))
+                || (expected.native && imp.runner() == Runner::Wasm))
         })
         .collect();
     // Checked once, for every implementation that runs it.
@@ -950,11 +852,7 @@ fn run_test(
             }
         };
         r.ran.push(name.to_string());
-        let runner = Runner {
-            parallel: imp.parallel(),
-            wasm32: imp.wasm32(),
-        };
-        for p in compare_in(&expected, &outcome, runner) {
+        for p in compare_in(&expected, &outcome, imp.runner()) {
             r.failures.push(format!("{rel} ({}): {p}", imp.name()));
         }
     }
