@@ -843,7 +843,7 @@ its impls' are then too), or only the prelude and an allocator's own mod call th
 
 **P157. What the checks' time is spent on, what is left** (`tools/ci.py`, `crates/conformance`,
 `crates/moddil` `tests/`, `crates/wasm`; each M but where it says to decide). The `test` step
-is some 3,400 test-seconds on 32 cores: the projects on each runner 1,030
+is some 3,700 test-seconds on 32 cores: the projects on each runner 1,270
 (`moddil::projects`), the conformance suite 800, the CLI's commands 500 (`moddil::cli`),
 standard input and output 380 (`moddil::stdio`), the browser's 300 (`moddil::web`). Left:
 - A conformance test that depends on `mods/moddil` (eight in `main`, two in `items`) checks
@@ -852,6 +852,18 @@ standard input and output 380 (`moddil::stdio`), the browser's 300 (`moddil::web
   (`moddil_interp::checked::diagnostics`); the suite checks everything itself. To decide:
   whether the suite may trust that cache for the mods a test depends on, or collects them
   once a process for its tests to share (`Program::under`).
+- `moddil test mods/trace/tests` fails now and then when its code is read from the cache of
+  what a compiler made (a second run of a compiler that did not change; 5 of 14 runs, the
+  same hash seed passing and failing; none of 6 with `MODDIL_CACHE_CHECKED=off`): `a task's
+  spans begin in the span it was started in` counts 4 spans of other tasks, not 7. So
+  `trace::native` fails in a `test` step now and then. Not looked into: what a span's task
+  is, in code loaded from an object (`crates/native` `image.rs`, `lower/kept.rs`).
+- A project's `native` and `parallel` tests (`crates/moddil/tests/projects.rs`) are two
+  `moddil test` processes that generate the same code at the same time (the code kept is one:
+  the runtime is no part of its key), each with a process a core. One after the other (a
+  lock on a file a project, measured: `moddil::projects` 1,270 test-seconds to 1,030), the
+  second reads what the first kept: once the failure above is mended, as the second run is
+  then always from kept code.
 - `moddil test --interp` runs a project's tests one after another on one thread:
   `compress` takes 21 s alone (43 tests), near 60 s beside the others, and is the longest
   test but one. The tests of a project share nothing: a thread each.
