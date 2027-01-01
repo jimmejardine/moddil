@@ -994,6 +994,32 @@ the codebase review of January 2027.
   channels, files, the network, the GPU): modules by subject, joined when the package is
   made.
 
+**P172. What the checks do not reach, and what is kept by hand for them** (`tools/ci.py`,
+`crates/gpu`, `crates/py`, `crates/sema`, `mods/`; each M). Found by the codebase review of
+January 2027.
+- `ci.py quick` knows what a changed file reaches from a table written by hand (`REACH`): it
+  has 47 lines for the compiler's 267 files, so a change to any of the other 211 runs every
+  area (220 s, against a few seconds for a file with a line). The table is made by a command:
+  each area's tests run with coverage, and a file reaches the areas whose tests run its
+  lines. A file the table does not name still reaches every area.
+- `crates/gpu` (5,600 lines) and `crates/py` (1,850) have no test of their own: they are
+  tested only through the CLI's `tests/gpu.rs` and `tests/python.rs`, which `quick` leaves
+  out. Each gets tests of its parts (the shader it writes for a function; the stubs and the
+  wheel's layout it makes).
+- 68 functions are more visible than their use: `pub(crate)` or `pub(super)` and called only
+  in their own file (40 in `crates/sema`, 10 in `crates/mir`), 14 of them plainly `pub`. Rust's
+  `unreachable_pub` does not see these; a script in `ci.py clippy` does, and they become
+  private.
+- Fifteen functions are allowed more than seven arguments (`clippy::too_many_arguments`):
+  `simd_vector`, `vector_int` and `vector_mul` (`crates/native`), `quantity_binary` and
+  `quantity_method` (`crates/sema` `check/units.rs`), `fn_sig`, `template_methods`,
+  `closure_bound`, `called` (`crates/mir` `proven/certain.rs`), and `run_tests_within`,
+  `run_tests_kept` and `run_compiled` (`crates/wasm` `run.rs`). The arguments that travel
+  together become a struct.
+- Of the 29 mods only `mods/moddil` and `mods/aws-lc` have a README, and eight crates have none
+  (`ffi`, `gpu`, `lsp`, `os`, `py`, `sched`, `sources`, `test-support`): a mod's README is made
+  from its `lib.moddil`'s doc comment by `moddil doc`, so it cannot fall behind.
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
