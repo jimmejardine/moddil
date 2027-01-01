@@ -742,10 +742,14 @@ a second is Node's start and the read. A program that changed makes all it reach
   veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
   which reads COFF and ELF for x86-64.
 - **A test's code whatever the workers**: a worker's object is of its share of the tests, so
-  a run of other tests (a filter, another number of cores) generates its own. One object
-  of every test of the program, which each worker loads and runs its share of. A `--wasm`
-  test's module is of the tests chosen, so a filter makes another: one module of every
-  test, the same way.
+  a run of other tests (one run again alone after a crash or a time limit, another number
+  of cores) generates its own. One object of every test of the program, which each worker
+  loads, was built and measured on 32 cores, and is slower both ways: the first run
+  generates on one thread what the workers generated side by side (`mods/collections/tests`,
+  46 tests, 1.5 s to 5.1 s; `mods/serde/tests`, 78 tests, 4.1 s to 8.2 s), and a second
+  loads the whole object in each worker (0.22 s to 0.39 s; 0.25 s to 0.55 s). Before it
+  pays: the object generated on every core (functions compiled side by side into one
+  module), and one image of the code that the workers share, each with its own data.
 - **LLVM's objects**, a mod's instances an object, under the instances' MIR after the passes
   that read other functions (inlining, the checks proven), the target and the options: a
   release build after a change generates the changed mods' code and links.
