@@ -1,0 +1,311 @@
+---
+source: crates/gpu/src/tests.rs
+expression: "shader(\"struct P { scale: f32, bright: bool }\n#[kernel]\nfn k(p: &P, out: &mut Tile) {\n    let v = if p.bright { p.scale * 2.0 } else { p.scale };\n    out.each(|_x, _y| core::gpu::Rgba8::grey(v));\n}\n\")"
+---
+struct P {
+    f0_: f32,
+    f1_: bool,
+}
+
+struct WideInt {
+    f0_: u32,
+    f1_: u32,
+}
+
+struct Tile {
+    x: WideInt,
+    y: WideInt,
+}
+
+struct Tuple {
+    f0_: f32,
+}
+
+struct Rgba8_ {
+    f0_: u32,
+}
+
+struct Tuple_1 {
+    f0_: WideInt,
+    f1_: WideInt,
+}
+
+@group(0) @binding(0) 
+var<storage> params: array<u32>;
+@group(0) @binding(1) 
+var<storage, read_write> pixels: array<u32>;
+@group(0) @binding(2) 
+var<storage> size: array<u32>;
+var<private> px: i32;
+var<private> py: i32;
+@group(0) @binding(3) 
+var<storage, read_write> trap: array<atomic<u32>>;
+var<private> tile_index: u32;
+var<private> trapped: bool;
+
+fn f32_clamp(a1_: f32, a2_: f32, a3_: f32) -> f32 {
+    var l0_: f32;
+    var l1_: f32;
+    var l2_: f32;
+    var l3_: f32;
+    var l4_: bool;
+    var l5_: bool;
+
+    l1_ = a1_;
+    l2_ = a2_;
+    l3_ = a3_;
+    let _e8 = l1_;
+    let _e10 = l2_;
+    l4_ = (_e8 < _e10);
+    let _e13 = l4_;
+    if _e13 {
+        let _e16 = l2_;
+        l0_ = _e16;
+    } else {
+        let _e21 = l1_;
+        let _e23 = l3_;
+        l5_ = (_e21 > _e23);
+        let _e26 = l5_;
+        if _e26 {
+            let _e29 = l3_;
+            l0_ = _e29;
+        } else {
+            let _e32 = l1_;
+            l0_ = _e32;
+        }
+    }
+    let _e18 = l0_;
+    return _e18;
+}
+
+fn byte(a1_1: f32) -> u32 {
+    var l0_1: u32;
+    var l1_1: f32;
+    var l2_1: f32;
+    var l3_1: f32;
+    var l4_1: f32;
+    var l5_1: f32;
+    var l6_: f32;
+
+    l1_1 = a1_1;
+    let _e4 = l1_1;
+    let _e7 = f32_clamp(_e4, 0f, 1f);
+    let _e9 = trapped;
+    if _e9 {
+        let _e11 = l0_1;
+        return _e11;
+    }
+    l5_1 = _e7;
+    let _e14 = l5_1;
+    l4_1 = (_e14 * 255f);
+    let _e19 = l4_1;
+    l3_1 = (_e19 + 0.5f);
+    let _e24 = l3_1;
+    l2_1 = floor(_e24);
+    let _e28 = l2_1;
+    l6_ = _e28;
+    let _e31 = l6_;
+    let _e32 = bitcast<u32>(_e31);
+    let _e36 = (_e32 >= 2147483648u);
+    let _e38 = (_e32 & 2147483647u);
+    let _e39 = (_e38 == 0u);
+    let _e43 = ((_e38 >> 23u) & 255u);
+    let _e47 = ((_e32 & 8388607u) | 8388608u);
+    let _e49 = (_e43 >= 150u);
+    let _e50 = (_e43 - 150u);
+    let _e52 = (_e50 & 31u);
+    let _e53 = (_e50 < 32u);
+    let _e65 = min((150u - _e43), 31u);
+    let _e66 = (_e47 >> _e65);
+    let _e73 = select(select(_e66, select(0u, (_e47 << _e52), _e53), _e49), 0u, _e39);
+    let _e74 = select(select(0u, select((_e47 << _e52), ((_e47 >> 1u) >> (31u - _e52)), _e53), _e49), 0u, _e39);
+    let _e80 = select(0u, 0u, _e36);
+    l0_1 = select(_e73, (0u - _e73), _e36);
+    if !(((_e39 || select(((_e66 << _e65) == _e47), (_e50 <= 40u), _e49)) && ((_e74 < _e80) || ((_e74 == _e80) && (_e73 <= select(4294967295u, 0u, _e36)))))) {
+        let _e101 = tile_index;
+        atomicMax((&trap[_e101]), 1u);
+        trapped = true;
+        let _e107 = l0_1;
+        return _e107;
+    }
+    let _e98 = l0_1;
+    return _e98;
+}
+
+fn Rgba8_grey(a1_2: f32) -> Rgba8_ {
+    var l0_2: Rgba8_;
+    var l1_2: f32;
+    var l2_2: u32;
+    var l3_2: u32;
+    var l4_2: u32;
+    var l5_2: u32;
+    var l6_1: u32;
+    var l7_: u32;
+    var l8_: bool;
+    var l9_: u32;
+    var l10_: bool;
+    var l11_: u32;
+    var l12_: bool;
+
+    l1_2 = a1_2;
+    let _e4 = l1_2;
+    let _e5 = byte(_e4);
+    let _e7 = trapped;
+    if _e7 {
+        let _e9 = l0_2;
+        return _e9;
+    }
+    l2_2 = _e5;
+    let _e12 = l2_2;
+    l3_2 = _e12;
+    let _e15 = l3_2;
+    let _e17 = bitcast<u32>(8u);
+    l8_ = ((_e17 >= 32u) || ((((_e15 << _e17) >> _e17) != _e15) || false));
+    let _e27 = l8_;
+    if _e27 {
+        let _e30 = tile_index;
+        atomicMax((&trap[_e30]), 2u);
+        trapped = true;
+        let _e36 = l0_2;
+        return _e36;
+    }
+    let _e39 = l3_2;
+    l7_ = (_e39 << u32(8u));
+    let _e45 = l3_2;
+    let _e47 = l7_;
+    l6_1 = (_e45 | _e47);
+    let _e51 = l3_2;
+    let _e53 = bitcast<u32>(16u);
+    l10_ = ((_e53 >= 32u) || ((((_e51 << _e53) >> _e53) != _e51) || false));
+    let _e63 = l10_;
+    if _e63 {
+        let _e66 = tile_index;
+        atomicMax((&trap[_e66]), 3u);
+        trapped = true;
+        let _e72 = l0_2;
+        return _e72;
+    }
+    let _e75 = l3_2;
+    l9_ = (_e75 << u32(16u));
+    let _e81 = l6_1;
+    let _e83 = l9_;
+    l5_2 = (_e81 | _e83);
+    let _e88 = bitcast<u32>(24u);
+    l12_ = ((_e88 >= 32u) || ((((255u << _e88) >> _e88) != 255u) || false));
+    let _e98 = l12_;
+    if _e98 {
+        let _e101 = tile_index;
+        atomicMax((&trap[_e101]), 4u);
+        trapped = true;
+        let _e107 = l0_2;
+        return _e107;
+    }
+    l11_ = (255u << u32(24u));
+    let _e115 = l5_2;
+    let _e117 = l11_;
+    l4_2 = (_e115 | _e117);
+    let _e121 = l4_2;
+    l0_2 = Rgba8_(_e121);
+    let _e124 = l0_2;
+    return _e124;
+}
+
+fn k_closure(a1_3: Tuple, a2_1: Tuple_1) -> Rgba8_ {
+    var l0_3: Rgba8_;
+    var l1_3: Tuple;
+    var l2_3: Tuple_1;
+    var l3_3: WideInt;
+    var l4_3: WideInt;
+
+    l1_3 = a1_3;
+    l2_3 = a2_1;
+    let _e7 = l2_3.f0_;
+    l3_3 = _e7;
+    let _e11 = l2_3.f1_;
+    l4_3 = _e11;
+    let _e15 = l1_3.f0_;
+    let _e16 = Rgba8_grey(_e15);
+    let _e18 = trapped;
+    if _e18 {
+        let _e20 = l0_3;
+        return _e20;
+    }
+    l0_3 = _e16;
+    let _e30 = l0_3;
+    return _e30;
+}
+
+fn _Rgba8_as_Pixel_word(a1_4: Rgba8_) -> u32 {
+    var l0_4: u32;
+    var l1_4: Rgba8_;
+
+    l1_4 = a1_4;
+    let _e5 = l1_4.f0_;
+    l0_4 = _e5;
+    let _e7 = l0_4;
+    return _e7;
+}
+
+fn k(a1_5: P, a2_2: Tile) {
+    var l1_5: P;
+    var l2_4: Tile;
+    var l3_4: f32;
+    var l4_4: f32;
+    var l6_2: Tuple;
+    var l7_1: Tile;
+
+    l1_5 = a1_5;
+    l2_4 = a2_2;
+    let _e6 = l1_5.f1_;
+    if _e6 {
+        let _e10 = l1_5.f0_;
+        l3_4 = (_e10 * 2f);
+    } else {
+        let _e81 = l1_5.f0_;
+        l3_4 = _e81;
+    }
+    let _e15 = l3_4;
+    l4_4 = _e15;
+    let _e18 = l4_4;
+    l6_2 = Tuple(_e18);
+    let _e22 = l2_4;
+    l7_1 = _e22;
+    let _e24 = l7_1;
+    let _e26 = l6_2;
+    let _e28 = px;
+    let _e30 = py;
+    let _e37 = WideInt(bitcast<u32>(_e28), select(0u, 4294967295u, (_e28 < 0i)));
+    let _e44 = WideInt(bitcast<u32>(_e30), select(0u, 4294967295u, (_e30 < 0i)));
+    let _e46 = k_closure(_e26, Tuple_1(_e37, _e44));
+    let _e48 = trapped;
+    if _e48 {
+        return;
+    }
+    let _e61 = u32((bitcast<i32>(_e24.x.f0_) + bitcast<i32>(_e37.f0_)));
+    let _e62 = u32((bitcast<i32>(_e24.y.f0_) + bitcast<i32>(_e44.f0_)));
+    let _e65 = size[0];
+    let _e67 = size[1];
+    let _e71 = _Rgba8_as_Pixel_word(_e46);
+    let _e73 = trapped;
+    if _e73 {
+        return;
+    }
+    if ((_e61 < _e65) && (_e62 < _e67)) {
+        pixels[((_e62 * _e65) + _e61)] = _e71;
+    }
+    return;
+}
+
+@compute @workgroup_size(8, 8, 1) 
+fn main(@builtin(workgroup_id) tile: vec3<u32>, @builtin(local_invocation_id) pixel: vec3<u32>) {
+    let _e8 = i32((tile.x * 8u));
+    let _e9 = i32((tile.y * 8u));
+    let _e12 = size[0];
+    tile_index = ((tile.y * ((_e12 + 7u) / 8u)) + tile.x);
+    px = i32(pixel.x);
+    py = i32(pixel.y);
+    let _e30 = params[0];
+    let _e34 = params[1];
+    let _e44 = atomicAdd((&trap[0]), 0u);
+    k(P(bitcast<f32>(_e30), (((_e34 >> 0u) & 255u) != 0u)), Tile(WideInt(bitcast<u32>(_e8), select(0u, 4294967295u, (_e8 < 0i))), WideInt(bitcast<u32>(_e9), select(0u, 4294967295u, (_e9 < 0i)))));
+}

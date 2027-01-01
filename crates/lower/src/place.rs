@@ -52,7 +52,7 @@ impl<I: Ir> PlaceRef<I> {
     }
 
     /// The place of an unsized `ty` at address `at`, with its length or vtable.
-    pub fn unsized_at(at: I::V, ty: Ty, meta: I::V) -> Self {
+    fn unsized_at(at: I::V, ty: Ty, meta: I::V) -> Self {
         PlaceRef {
             meta: Some(meta),
             ..PlaceRef::at(at, ty)

@@ -130,7 +130,7 @@ impl Builder<'_> {
 
     /// A comparison chain on a type other than `int`, `bool` and `()`: each comparison calls
     /// `PartialEq` or `PartialOrd` with borrows of its operands, which are each evaluated once.
-    pub(super) fn compare_traits(
+    fn compare_traits(
         &mut self,
         e: ExprId,
         dest: Local,

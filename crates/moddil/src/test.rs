@@ -121,14 +121,17 @@ pub(crate) fn test(
                     eprintln!("timings: the code of {} tests {how} in {took}", tests.len());
                 }
             };
+            let plan = moddil_wasm::TestPlan {
+                tests: &tests,
+                seeds,
+                hash_seed,
+                timeout,
+            };
             moddil_os::capture(|| {
                 hosts.run_tests_kept(
                     &checked.db,
                     program,
-                    &tests,
-                    seeds,
-                    hash_seed,
-                    timeout,
+                    &plan,
                     &ready,
                     |k, seed, observed, result| {
                         // What the test wrote, which the host sent as it ran.

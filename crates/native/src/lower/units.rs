@@ -553,12 +553,14 @@ fn lower<'db>(
             db,
             program,
             module,
-            false,
-            threads,
-            spec,
-            mono,
-            values,
-            Some(part),
+            super::build::How {
+                lines: false,
+                threads,
+                spec,
+                mono,
+                values,
+                part: Some(part),
+            },
         )?;
         let pending = if me == OWN {
             Some(c.declare_roots(entries)?)
@@ -753,12 +755,14 @@ pub(crate) fn build(
         db,
         program,
         ObjectModule::new(builder),
-        false,
-        how.threads,
-        spec,
-        l.mono,
-        l.values,
-        None,
+        super::build::How {
+            lines: false,
+            threads: how.threads,
+            spec,
+            mono: l.mono,
+            values: l.values,
+            part: None,
+        },
     )?;
     let ret = &l.rets[0];
     c.dyn_types = l.whole.dyn_types;

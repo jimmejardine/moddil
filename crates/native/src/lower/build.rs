@@ -30,7 +30,17 @@ pub(crate) fn build<'db, M: Target>(
     let mono = std::rc::Rc::new(moddil_mir::Mono::new(db, program, spec.target));
     let values = std::rc::Rc::default();
     let mut c = Compiler::new(
-        db, program, module, lines, threads, spec, mono, values, None,
+        db,
+        program,
+        module,
+        How {
+            lines,
+            threads,
+            spec,
+            mono,
+            values,
+            part: None,
+        },
     )?;
     let pending = c.declare_roots(entries)?;
     c.declare_listed()?;
@@ -44,22 +54,37 @@ pub(crate) fn build<'db, M: Target>(
 /// its result's types, what drops its result, and the errors it can fail with.
 pub(super) type Pending = (FuncId, Vec<Ty>, Ty, FuncId, Vec<Ty>);
 
+/// How a program is compiled into a module.
+pub(super) struct How<'db> {
+    /// Whether the lines of the code are kept, for a debugger.
+    pub(super) lines: bool,
+    pub(super) threads: Threads,
+    pub(super) spec: TargetSpec,
+    /// The program's, which several modules of its code share.
+    pub(super) mono: std::rc::Rc<moddil_mir::Mono<'db>>,
+    /// As `mono`.
+    pub(super) values: std::rc::Rc<super::frozen::Values>,
+    /// Which part of the code the module is, if it is one.
+    pub(super) part: Option<super::units::Part>,
+}
+
 impl<'db, M: Target> Compiler<'db, M> {
-    /// A compiler of `program` into `module`, for target `spec`, with nothing declared but
-    /// the runtime: `mono` and `values` are the program's, which several modules of its
-    /// code share; `part` says which part of the code the module is, if it is one.
-    #[allow(clippy::too_many_arguments)]
+    /// A compiler of `program` into `module`, as `how` says, with nothing declared but the
+    /// runtime.
     pub(super) fn new(
         db: &'db dyn Db,
         program: Program,
         mut module: M,
-        lines: bool,
-        threads: Threads,
-        spec: TargetSpec,
-        mono: std::rc::Rc<moddil_mir::Mono<'db>>,
-        values: std::rc::Rc<super::frozen::Values>,
-        part: Option<super::units::Part>,
+        how: How<'db>,
     ) -> Result<Compiler<'db, M>, CompileError> {
+        let How {
+            lines,
+            threads,
+            spec,
+            mono,
+            values,
+            part,
+        } = how;
         if super::abi::word_of(module.target_config().pointer_type()) != spec.word() {
             return Err(CompileError::unsupported(format!(
                 "a module whose pointers are not {}'s",

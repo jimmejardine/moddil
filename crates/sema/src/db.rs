@@ -366,11 +366,7 @@ impl Program {
     }
 
     /// The program `project` describes, checked for `target`.
-    pub fn of_project_for(
-        db: &dyn Db,
-        project: &moddil_project::Project,
-        target: Target,
-    ) -> Program {
+    fn of_project_for(db: &dyn Db, project: &moddil_project::Project, target: Target) -> Program {
         let files: Vec<ProgramFile> = project
             .files
             .iter()

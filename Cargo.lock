@@ -1297,6 +1297,7 @@ dependencies = [
 name = "moddil-gpu"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "moddil-layout",
  "moddil-mir",
  "moddil-sema",
@@ -1473,6 +1474,7 @@ dependencies = [
 name = "moddil-py"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "moddil-sema",
 ]
 

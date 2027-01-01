@@ -194,7 +194,7 @@ pub fn in_file<'a>(
 
 /// Whether attribute node `attr` (an `OUTER_ATTR` or `INNER_ATTR`) is a doc comment, `///` or
 /// `//!` (`item.doc.1`): documentation, which the compiler does not read yet.
-pub(crate) fn is_doc(attr: &moddil_syntax::SyntaxNode) -> bool {
+fn is_doc(attr: &moddil_syntax::SyntaxNode) -> bool {
     attr.child_tokens().any(|t| {
         matches!(
             t.kind(),
@@ -259,7 +259,7 @@ fn reveal_in(db: &dyn Db, program: Program, t: &Ty, within: &mut Vec<u32>) -> Ty
 
 /// Whether function `f`'s `impl Trait` result is, through the hidden types of the functions its
 /// body's gives, itself (`type.impl.ret.4`): `f` gives `g()`, and `g` gives `f()`.
-pub fn opaque_cycle(db: &dyn Db, program: Program, f: u32) -> bool {
+fn opaque_cycle(db: &dyn Db, program: Program, f: u32) -> bool {
     let owner = Owner::new(db, program, Item::Fn(f));
     let Some(hidden) = infer(db, owner).hidden() else {
         return false;

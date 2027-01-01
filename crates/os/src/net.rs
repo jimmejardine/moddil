@@ -81,6 +81,7 @@ mod ring {
             None
         }
 
+        #[cfg(test)]
         pub(super) fn dirty(&self) -> bool {
             match *self {}
         }
@@ -525,7 +526,7 @@ impl Net {
 
     /// Sockets whose workers' reactors wait for completions, if `completions` and the kernel
     /// has them.
-    pub(crate) fn waiting_for(completions: bool) -> Net {
+    fn waiting_for(completions: bool) -> Net {
         Net {
             table: RwLock::new(Vec::new()),
             reactors: Reactors::new(completions),
@@ -804,7 +805,8 @@ impl Net {
     }
 
     /// Which reactor connection `conn` is with.
-    pub fn reactor_of(&self, conn: usize) -> Option<usize> {
+    #[cfg(test)]
+    fn reactor_of(&self, conn: usize) -> Option<usize> {
         self.slot(conn).map(|c| c.lock().held().reactor)
     }
 
@@ -1113,7 +1115,8 @@ impl Net {
     }
 
     /// Whether a [`Net::submit`] would hand the kernel anything.
-    pub fn unsubmitted(&self) -> bool {
+    #[cfg(test)]
+    fn unsubmitted(&self) -> bool {
         (0..self.reactors()).any(|k| self.reactor(k).ring().is_some_and(Ring::dirty))
     }
 

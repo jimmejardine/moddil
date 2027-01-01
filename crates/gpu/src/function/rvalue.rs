@@ -128,7 +128,7 @@ impl FnLowering<'_, '_, '_> {
     /// other a member of it or another set (`err.set.2`): the code's view of the errors, as the
     /// MIR gives it. A set says which type its error is of, and has a value of each member,
     /// those it is not being zero. Any other value is as it is.
-    pub(super) fn error_as(&mut self, v: Option<Handle<Expression>>, from: &Ty, to: &Ty) -> Value {
+    fn error_as(&mut self, v: Option<Handle<Expression>>, from: &Ty, to: &Ty) -> Value {
         let (from, to) = (self.l.types.plain(from), self.l.types.plain(to));
         match (&from, &to) {
             _ if from == to => Ok(v),

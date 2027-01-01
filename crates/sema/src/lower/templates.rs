@@ -1405,7 +1405,7 @@ impl Lowerer<'_> {
 
     /// The value of `if const`'s condition: reflection (`f.is_refined()`, `f.name == "x"`),
     /// `true`, `false`, `!`, `&&` and `||`. E1007 otherwise.
-    pub(super) fn comptime_bool(&mut self, e: &ast::Expr) -> Option<bool> {
+    fn comptime_bool(&mut self, e: &ast::Expr) -> Option<bool> {
         let node = e.syntax();
         // `t.variant_count() <= 8`: the enum's number of variants, compared with an integer.
         if let Some(t) = self.template {

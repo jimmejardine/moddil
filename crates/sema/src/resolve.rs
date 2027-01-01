@@ -98,7 +98,7 @@ impl<'a> Scope<'a> {
     /// Whether `cond`, an `if const` condition that chooses a type or items outside a
     /// template, holds for what the program is checked for: its target and its mod's
     /// configuration (`comptime.config.type.1`).
-    pub(crate) fn setting_holds(&self, cond: &ast::Expr) -> Result<bool, (TextRange, String)> {
+    fn setting_holds(&self, cond: &ast::Expr) -> Result<bool, (TextRange, String)> {
         setting_holds(self.tree, self.module, cond)
     }
 
@@ -612,12 +612,14 @@ pub(crate) fn dyn_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnos
             .filter(|p| p.kind() == K::EFFECT_TYPE)
             .and_then(|p| p.child(K::TYPE_EFFECTS));
         let preds = closure_bound(
-            &path,
-            &sugar,
-            effects.as_ref(),
+            ClosureBound {
+                path: &path,
+                sugar: &sugar,
+                effects: effects.as_ref(),
+                stored: true,
+                range: bound.text_range(),
+            },
             &Ty::Error,
-            true,
-            bound.text_range(),
             scope,
             diags,
         );
@@ -834,7 +836,7 @@ pub(crate) fn const_name(
 
 /// The value of the `int` const item path `segs` names in `scope`, if it names one
 /// (`generic.const.3`).
-pub(crate) fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
+fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
     match scope.tree.path(scope.module, &names) {
         Ok((Def::Fn(f), n)) if n == segs.len() => scope.tree.const_values.get(&f).cloned(),
@@ -1624,7 +1626,7 @@ pub(crate) fn qualified_args(
 }
 
 /// `<T as Trait>::Name`.
-pub(crate) fn qualified_type(path: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+fn qualified_type(path: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
     let range = path.text_range();
     if let Some(found) = qualified_args(path, scope, diags) {
         return match found {
@@ -1834,17 +1836,31 @@ pub(crate) fn preds_of(
     out
 }
 
+/// A closure trait written with its parameters, `Fn(A, B) -> R`.
+struct ClosureBound<'a> {
+    /// The trait's path.
+    path: &'a SyntaxNode,
+    /// Its parameters and its result.
+    sugar: &'a SyntaxNode,
+    /// The effects after it, if it names any.
+    effects: Option<&'a SyntaxNode>,
+    /// Whether the closure is stored: not a parameter of a function.
+    stored: bool,
+    range: TextRange,
+}
+
 /// `Fn(A, B) -> R` (or `FnMut`, `FnOnce`) as a bound on `ty` (`expr.closure.param.1`): the trait
 /// for the parameters' tuple, and `FnOnce` with its `Output` fixed (`()` if not written), and its
 /// `Fails` too if the bound names its effects (`expr.closure.effects.2`).
-#[allow(clippy::too_many_arguments)]
 fn closure_bound(
-    path: &SyntaxNode,
-    sugar: &SyntaxNode,
-    effects: Option<&SyntaxNode>,
+    ClosureBound {
+        path,
+        sugar,
+        effects,
+        stored,
+        range,
+    }: ClosureBound<'_>,
     ty: &Ty,
-    stored: bool,
-    range: TextRange,
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
 ) -> Vec<Pred> {
@@ -2014,11 +2030,7 @@ pub(crate) struct BoundEffects {
 }
 
 /// The effects of `with …` (a `TYPE_EFFECTS` node) on a closure's bound or type.
-pub(crate) fn bound_effects(
-    node: &SyntaxNode,
-    scope: &Scope,
-    diags: &mut Vec<Diagnostic>,
-) -> BoundEffects {
+fn bound_effects(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> BoundEffects {
     let mut members: Vec<Ty> = Vec::new();
     let mut control = 0;
     let mut needs = Vec::new();
@@ -2107,12 +2119,14 @@ pub(crate) fn bounds(
             let returned =
                 node.kind() == K::IMPL_TYPE && node.ancestors().any(|a| a.kind() == K::RET_TYPE);
             out.extend(closure_bound(
-                &path,
-                &sugar,
-                effects.as_ref(),
+                ClosureBound {
+                    path: &path,
+                    sugar: &sugar,
+                    effects: effects.as_ref(),
+                    stored: returned,
+                    range: b.text_range(),
+                },
                 ty,
-                returned,
-                b.text_range(),
                 scope,
                 diags,
             ));
@@ -2163,7 +2177,7 @@ pub(crate) fn bounds(
 
 /// Whether `cond`, an `if const` condition that chooses a type or items of `module` outside a
 /// template, holds for what `tree`'s program is checked for (`comptime.config.type.1`).
-pub(crate) fn setting_holds(
+fn setting_holds(
     tree: &ItemTree,
     module: u32,
     cond: &ast::Expr,

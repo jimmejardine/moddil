@@ -53,7 +53,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// The constant of type `t` whose bits are `bits`'s low ones.
-    pub(super) fn bits_const(&mut self, t: ir::Type, bits: u128) -> ir::Value {
+    fn bits_const(&mut self, t: ir::Type, bits: u128) -> ir::Value {
         match t {
             types::F32 => self
                 .b
@@ -96,7 +96,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// The address of `data`.
-    pub(super) fn data_addr(&mut self, data: DataId) -> ir::Value {
+    fn data_addr(&mut self, data: DataId) -> ir::Value {
         let gv = self.c.module.declare_data_in_func(data, self.b.func);
         let ptr = self.ptr();
         self.b.ins().symbol_value(ptr, gv)

@@ -301,7 +301,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Error value `v`, kept on the heap to be suppressed: its name, and what keeps it.
-    pub(crate) fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
+    fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
         let items = moddil_sema::item_tree(self.db, self.program);
         // Shown in full, as Moddil source, under an error that leaves a test.
         let name = self.stack.shown(v.clone()).render(items);
@@ -353,7 +353,7 @@ impl<'a> Machine<'a> {
 
     /// A scope's error comes back to the running task: a trace of its own begins, with the
     /// errors suppressed with it (`err.suppressed.1`).
-    pub(crate) fn scope_error(&mut self, kept: Vec<(String, Suppressed)>) {
+    fn scope_error(&mut self, kept: Vec<(String, Suppressed)>) {
         let (traces, values) = self.frames();
         let (names, kept): (Vec<String>, Vec<Suppressed>) = kept.into_iter().unzip();
         *traces.last_mut().expect("a trace") = crate::ErrorTrace {
@@ -384,7 +384,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Errors `kept` are suppressed with the running task's error itself (not an `errdefer`'s).
-    pub(crate) fn suppress_here(&mut self, kept: Vec<(String, Suppressed)>) {
+    fn suppress_here(&mut self, kept: Vec<(String, Suppressed)>) {
         let (traces, values) = self.frames();
         for (name, s) in kept {
             traces.last_mut().expect("a trace").suppressed.push(name);
@@ -393,7 +393,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Task `t`'s trace, if it is left, goes.
-    pub(crate) fn forget_trace(&mut self, t: usize) {
+    fn forget_trace(&mut self, t: usize) {
         self.traces.remove(&t);
         let gone: Vec<Suppressed> = self
             .sup_values

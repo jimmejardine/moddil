@@ -232,16 +232,6 @@ impl Pred {
         }
     }
 
-    /// Whether it asks about the target's operating system or architecture.
-    pub fn has_target(&self) -> bool {
-        match self {
-            Pred::Is(..) => true,
-            Pred::Not(p) => p.has_target(),
-            Pred::And(a, b) | Pred::Or(a, b) => a.has_target() || b.has_target(),
-            Pred::Bool(_) | Pred::Debug | Pred::Config(..) => false,
-        }
-    }
-
     /// Whether it names a value of the configuration.
     pub fn has_config(&self) -> bool {
         match self {

@@ -68,7 +68,7 @@ pub(crate) fn find_python(target: &TargetSpec) -> Result<Python, String> {
 }
 
 /// The platform tag of a wheel built for `target`.
-pub(crate) fn platform(target: &TargetSpec) -> String {
+fn platform(target: &TargetSpec) -> String {
     let arch = match target.target.arch {
         Arch::X86_64 => "x86_64",
         Arch::Aarch64 => "aarch64",
@@ -226,5 +226,78 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         assert_eq!(base64_url(b"\xfb\xff"), "-_8");
         assert_eq!(base64_url(b"abc"), "YWJj");
+    }
+
+    /// The files of the zip archive `zip`, by its directory, as a reader finds them.
+    fn unzipped(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let half = |at: usize| usize::from(u16::from_le_bytes([zip[at], zip[at + 1]]));
+        let word = |at: usize| half(at) | half(at + 2) << 16;
+        let end = zip.len() - 22;
+        assert_eq!(word(end), 0x0605_4b50, "the directory's end");
+        let mut at = word(end + 16);
+        let mut files = Vec::new();
+        for _ in 0..half(end + 10) {
+            assert_eq!(word(at), 0x0201_4b50, "a directory entry");
+            let (size, name) = (word(at + 24), half(at + 28));
+            let local = word(at + 42);
+            assert_eq!(word(local), 0x0403_4b50, "a file's header");
+            assert_eq!(half(local + 26), name, "both name it");
+            let text = &zip[at + 46..at + 46 + name];
+            assert_eq!(&zip[local + 30..local + 30 + name], text);
+            let data = &zip[local + 30 + name..local + 30 + name + size];
+            assert_eq!(word(at + 16), crc32(data) as usize);
+            let text = String::from_utf8(text.to_vec()).expect("a name");
+            files.push((text, data.to_vec()));
+            at += 46 + name;
+        }
+        assert_eq!(at, end, "nothing but the directory before its end");
+        files
+    }
+
+    /// What pip reads a wheel by: its name's tags are `WHEEL`'s, and `RECORD` lists every file
+    /// with its hash and size, itself without.
+    #[test]
+    fn a_wheel_has_its_module_its_stubs_and_a_record_of_every_file() {
+        let dir = moddil_test_support::fresh_dir(
+            std::env::temp_dir().join(format!("moddil-wheel-{}", std::process::id())),
+        );
+        let module = dir.join("built.bin");
+        std::fs::write(&module, b"the module").expect("writes");
+        let target = TargetSpec::host();
+        let path = write(
+            &dir,
+            "stats",
+            "0.2.0",
+            &module,
+            "stats.pyd",
+            "a: int\n",
+            &target,
+        )
+        .expect("a wheel");
+        let files = unzipped(&std::fs::read(&path).expect("the wheel"));
+        std::fs::remove_dir_all(&dir).expect("removes its own directory");
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "stats.pyd",
+                "stats.pyi",
+                "stats-0.2.0.dist-info/METADATA",
+                "stats-0.2.0.dist-info/WHEEL",
+                "stats-0.2.0.dist-info/RECORD",
+            ]
+        );
+        assert_eq!(files[0].1, b"the module");
+        let text = |k: usize| std::str::from_utf8(&files[k].1).expect("text");
+        let tag = format!("cp311-abi3-{}", platform(&target));
+        assert!(text(3).contains(&format!("Tag: {tag}\n")), "{}", text(3));
+        let name = path.file_name().expect("a name").to_string_lossy();
+        assert_eq!(name, format!("stats-0.2.0-{tag}.whl"));
+        let mut record = String::new();
+        for (name, data) in &files[..4] {
+            let hash = base64_url(&Sha256::digest(data));
+            record += &format!("{name},sha256={hash},{}\n", data.len());
+        }
+        assert_eq!(text(4), record + "stats-0.2.0.dist-info/RECORD,,\n");
     }
 }

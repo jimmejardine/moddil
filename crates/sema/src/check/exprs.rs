@@ -629,12 +629,7 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn break_expr(
-        &mut self,
-        range: TextRange,
-        target: ExprId,
-        value: Option<ExprId>,
-    ) -> Ty {
+    fn break_expr(&mut self, range: TextRange, target: ExprId, value: Option<ExprId>) -> Ty {
         let t = match value {
             Some(v) => self.infer(v),
             None => Ty::Unit,
@@ -1194,7 +1189,7 @@ impl Checker<'_> {
     }
 
     /// The prelude's `StrPos`, a position in text (`text.pos.1`).
-    pub(super) fn strpos_ty(&self) -> Ty {
+    fn strpos_ty(&self) -> Ty {
         match self.items.lang(Lang::StrPos) {
             Some(a) => Ty::Adt(a, "StrPos".into(), Vec::new().into()),
             None => Ty::Error,

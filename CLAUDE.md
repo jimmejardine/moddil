@@ -5,11 +5,12 @@
 - **While working**, after each change: `python tools/ci.py quick [AREA...]`. It runs what the
   uncommitted changes affect: `cargo fmt`, the layout of the changed `.moddil` files, the tests
   of each crate you changed, and the conformance areas the change reaches, on every
-  implementation: those whose files changed, and those the table `REACH` in `tools/ci.py`
-  gives a changed file of the compiler (every area, under a minute, for a file it has no line
-  for, and for the prelude). It prints what it chose: name more areas or a package after it
-  (`python tools/ci.py quick borrows moddil-mir`), and add a line to `REACH` when you know
-  what a file reaches.
+  implementation: those whose files changed, and those that `tools/reach.json` or the table
+  `REACH` in `tools/ci.py` gives a changed file of the compiler (every area, under a minute, for
+  a file in neither, and for the prelude). It prints what it chose: name more areas or a package
+  after it (`python tools/ci.py quick borrows moddil-mir`). `python tools/reach.py` measures
+  `tools/reach.json` again, after files are split or moved; add a line to `REACH` when a change
+  broke an area it did not choose.
 - **Before each commit**: `python tools/ci.py fmt clippy`, and `quick` with the areas or
   packages the change reaches. Not the steps below: they take minutes, and a piece of work is
   many commits.

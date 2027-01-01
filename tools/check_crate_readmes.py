@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks each crate's README, and the map of the crates in `crates/README.md`.
+"""Checks each crate's and each standard mod's README, and the map of the crates.
 
 A crate's README (`crates/<name>/README.md`) is what whoever changes the crate reads first. It
 opens with five sections, in this order: what the crate is for, what it does not do, where to
@@ -11,6 +11,10 @@ documentation is not its README, and for a file, a function or a type that "Wher
 reading" or "What must stay true" names and the repository does not have. `crates/README.md` has
 a row for each crate and the graph of what depends on what, made from `cargo metadata`:
 `python tools/check_crate_readmes.py --write` writes the graph.
+
+A standard mod's README (`mods/<name>/README.md`) opens with the same sections, and what it
+names is looked for in the mods' sources, the prelude's and the `core` mod's. `mods/README.md`
+has a row for each mod.
 """
 import json
 import re
@@ -20,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CRATES = ROOT / "crates"
+MODS = ROOT / "mods"
 SECTIONS = [
     "What it is for",
     "What it does not do",
@@ -43,45 +48,62 @@ def sections(text):
     return out
 
 
-def words_of(crate):
-    """Every identifier in the crate's Rust sources."""
+def words_of(files):
+    """Every identifier in the sources `files`."""
     words = set()
-    for f in crate.rglob("*.rs"):
+    for f in files:
         words.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", f.read_text(encoding="utf-8")))
     return words
 
 
-def check_crate(crate):
-    problems = []
-    readme = crate / "README.md"
+def check_readme(part, files):
+    """The problems of the README of `part`, a crate's or a mod's directory: its sections, and
+    what they name, looked for in the sources `files`."""
+    readme = part / "README.md"
     if not readme.exists():
-        return [f"{crate.name}: no README.md"]
-    text = readme.read_text(encoding="utf-8")
-    secs = sections(text)
+        return [f"{part.name}: no README.md"]
+    problems = []
+    secs = sections(readme.read_text(encoding="utf-8"))
     heads = [h for h, _ in secs[: len(SECTIONS)]]
     if heads != SECTIONS:
-        problems.append(f"{crate.name}: README.md opens with {heads}, not with {SECTIONS}")
-    root = crate / "src" / "lib.rs"
-    if not root.exists():
-        root = crate / "src" / "main.rs"
-    if '#![doc = include_str!("../README.md")]' not in root.read_text(encoding="utf-8"):
-        problems.append(f"{crate.name}: {root.name} does not take its documentation from README.md")
+        problems.append(f"{part.name}: README.md opens with {heads}, not with {SECTIONS}")
     words = None
     for head, body in secs:
         if head not in NAMED:
             continue
         for span in re.findall(r"`([^`\n]+)`", body):
-            if "/" in span or re.search(r"\.(rs|toml|mjs|cjs|md|ebnf)$", span):
-                if PATH.match(span) and not ((crate / span).exists() or (ROOT / span).exists()):
-                    problems.append(f"{crate.name}: README.md names `{span}`, which is not there")
+            if "/" in span or re.search(r"\w\.(rs|toml|mjs|cjs|md|ebnf|moddil)$", span):
+                if PATH.match(span) and not ((part / span).exists() or (ROOT / span).exists()):
+                    problems.append(f"{part.name}: README.md names `{span}`, which is not there")
             elif IDENT.match(span) and not span.startswith("moddil"):
                 if words is None:
-                    words = words_of(crate)
+                    words = words_of(files())
                 name = span.removesuffix("()").split("::")[-1]
                 if name not in words:
                     problems.append(
-                        f"{crate.name}: README.md names `{span}`, which the crate's sources do not"
+                        f"{part.name}: README.md names `{span}`, which its sources do not"
                     )
+    return problems
+
+
+def check_crate(crate):
+    problems = check_readme(crate, lambda: crate.rglob("*.rs"))
+    root = crate / "src" / "lib.rs"
+    if not root.exists():
+        root = crate / "src" / "main.rs"
+    if '#![doc = include_str!("../README.md")]' not in root.read_text(encoding="utf-8"):
+        problems.append(f"{crate.name}: {root.name} does not take its documentation from README.md")
+    return problems
+
+
+def check_mods():
+    rows = (MODS / "README.md").read_text(encoding="utf-8")
+    sources = [f for at in (MODS, ROOT / "reference" / "2027") for f in at.rglob("*.moddil")]
+    problems = []
+    for mod in sorted(p for p in MODS.iterdir() if (p / "moddil.toml").exists()):
+        problems += check_readme(mod, lambda: sources)
+        if f"({mod.name}/README.md)" not in rows:
+            problems.append(f"mods/README.md has no row linking to {mod.name}/README.md")
     return problems
 
 
@@ -143,10 +165,11 @@ def main():
     problems = []
     for crate in sorted(p for p in CRATES.iterdir() if (p / "Cargo.toml").exists()):
         problems += check_crate(crate)
+    problems += check_mods()
     problems += check_map("--write" in sys.argv)
     for p in problems:
         print(p)
-    print(f"crate README problems: {len(problems)}")
+    print(f"README problems: {len(problems)}")
     return 1 if problems else 0
 
 

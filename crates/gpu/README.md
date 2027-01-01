@@ -21,7 +21,10 @@ compute shader with a workgroup for each tile.
 
 ## What must stay true
 
-- Every module it writes is one naga validates (`module` in `src/lib.rs`).
+- Every module it writes is one naga validates (`module` in `src/lib.rs`); `src/tests.rs` keeps the
+  text of one whole.
+- A body whose shape does not fit gets no structure, never a wrong one (the tests of
+  `src/structure.rs` walk both graphs).
 - A kernel traps where the CPU would: `conformance/2027/gpu`.
 - An `int` is 64 bits, as on the CPU, though WGSL has none: two words.
 
@@ -29,8 +32,8 @@ compute shader with a workgroup for each tile.
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-gpu` runs
   this crate's own tests.
-- The crate has no tests of its own yet: `cargo nextest run -p moddil --test gpu` and `python
-  tools/ci.py quick gpu`.
+- `cargo nextest run -p moddil --test gpu` lowers the kernels of whole programs, and `python
+  tools/ci.py quick gpu` holds what they compute to the reference.
 
 ## In more detail
 

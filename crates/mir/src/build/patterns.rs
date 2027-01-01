@@ -536,7 +536,7 @@ impl Builder<'_> {
     }
 
     /// Continues if `place op c` holds, else goes to `fail`.
-    pub(super) fn test_cmp(&mut self, op: BinOp, place: &Place, c: Const, fail: BlockId) {
+    fn test_cmp(&mut self, op: BinOp, place: &Place, c: Const, fail: BlockId) {
         let t = self.temp(Ty::Bool);
         self.cfg.assign(
             t,

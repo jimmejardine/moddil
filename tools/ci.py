@@ -34,9 +34,9 @@ twice running (the tables are left in target/bench.csv and target/bench-compiled
 `quick` is not one of them: it checks what the uncommitted changes (`git status`) affect. It
 runs `cargo fmt`, the layout check on the changed `.moddil` files, the tests of each changed
 crate, and the conformance areas the changes reach (on every implementation): those whose
-files changed, those the table `REACH` below gives a changed file of the compiler (every
-area, for a file it has no line for, and for the prelude and the core mods), and those with a
-test that depends on a changed mod. For a changed mod, example or the tour it runs the CLI's
+files changed, those a changed file of the compiler reaches, measured by `tools/reach.py` or
+in the table `REACH` below (every area, for a file in neither, and for the prelude and the
+core mods), and those with a test that depends on a changed mod. For a changed mod, example or the tour it runs the CLI's
 tests of its projects too. It says what it chose; name more areas, or a package, after it:
 `ci.py quick borrows comparison moddil-mir`. It leaves out the CLI's other tests (its
 commands, the projects of what did not change, the browser and Python tests), `random_edits`,
@@ -154,7 +154,10 @@ def step_fmt():
 
 
 def step_clippy():
-    return run("cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+    # And no function is more visible than its use, which Rust has no lint for.
+    visible = run(sys.executable, "-X", "utf8", "tools/check_visibility.py")
+    return (run("cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+            and visible)
 
 
 def step_deny():
@@ -234,59 +237,33 @@ def step_verify():
 COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-lower",
             "moddil-interp", "moddil-native", "moddil-wasm", "moddil-llvm", "moddil-rt"}
 EVERY_AREA = "*"
-# What a change reaches, for `quick`: the conformance areas that hold what is under a path
-# (a file, or a directory with all beneath it) to the reference. A changed file runs the
-# areas of every line it is under; a source file of a `COMPILER` crate under no line, every
-# area, as do the prelude and the core mods, which every program is built on. `quick` prints
-# what it chose. A line is a claim that a change there cannot break another area: add one
-# when that is known, and add an area to one when a change there broke it.
+# What a change to a source file reaches, for `quick`: the conformance areas `tools/reach.json`
+# has for it, which `python tools/reach.py` measures (the areas whose tests run what few others
+# do of the file), and those of every line here that it is under. A source file of a `COMPILER`
+# crate in neither reaches every area, as do the prelude and the core mods, which every program
+# is built on. `quick` prints what it chose. A line here (a file, or a directory with all
+# beneath it) adds what the measure does not see: an area a change there broke, or one that is
+# about what the file does, whose lines many programs run.
+MEASURED = json.loads((ROOT / "tools" / "reach.json").read_text(encoding="utf-8"))
 REACH = {
-    "crates/mir/src/ownership": "borrows boxes closures iteration linear ownership rc "
-                                "refinements slices views",
-    "crates/mir/src/ownership.rs": "borrows boxes closures iteration linear ownership rc "
-                                   "refinements slices views",
+    "crates/mir/src/ownership": "borrows boxes closures iteration linear "
+                                "ownership rc refinements slices views",
     "crates/mir/src/linear.rs": "linear ownership",
     "crates/mir/src/effects.rs": "alloc concurrency effects",
-    "crates/mir/src/lengths.rs": "arrays comptime generics",
     "crates/sema/src/exhaust.rs": "enums match patterns",
     "crates/sema/src/units.rs": "numbers units",
     "crates/sema/src/check/units.rs": "numbers units",
     "crates/sema/src/collect/units.rs": "numbers units",
-    "crates/sema/src/derive.rs": "comptime derive",
-    "crates/sema/src/collect/templates.rs": "comptime derive",
-    "crates/sema/src/lower/templates.rs": "comptime derive",
     "crates/sema/src/reflect.rs": "comptime derive",
-    "crates/sema/src/components.rs": "components",
     "crates/sema/src/constfold.rs": "arrays comptime literals numbers",
     "crates/sema/src/constvalue.rs": "arrays comptime literals numbers",
     "crates/sema/src/check/comptime.rs": "arrays comptime literals numbers",
     "crates/sema/src/collect/tags.rs": "comptime literals",
-    "crates/sema/src/collect/attrs.rs": "attributes",
-    "crates/sema/src/check/closures.rs": "closures",
     "crates/sema/src/check/contracts.rs": "contracts refinements",
-    "crates/sema/src/check/errors.rs": "errors",
-    "crates/sema/src/check/linear.rs": "linear",
-    "crates/sema/src/check/lent.rs": "borrows views",
     "crates/sema/src/check/operators.rs": "arithmetic bitwise comparison logic numbers operators",
-    "crates/sema/src/check/patterns.rs": "match patterns",
-    "crates/sema/src/lower/patterns.rs": "match patterns",
     "crates/sema/src/check/placement.rs": "alloc boxes",
-    "crates/sema/src/modules.rs": "modules names",
-    "crates/sema/src/validate/modules.rs": "modules names",
-    "crates/sema/src/validate/effects.rs": "effects",
-    "crates/sema/src/validate/entry.rs": "items main",
-    "crates/sema/src/wrap.rs": "wrappers",
-    "crates/sema/src/lower/wrappers.rs": "wrappers",
-    "crates/sema/src/lower/property.rs": "items",
-    "crates/interp/src/natives/simd.rs": "simd",
-    "crates/interp/src/natives/text.rs": "text",
-    "crates/interp/src/machine/tasks.rs": "concurrency",
-    "crates/interp/src/machine/ffi.rs": "ffi",
-    "crates/wasm/src/clif_simd.rs": "simd",
-    "crates/layout/src/c_abi.rs": "ffi",
     "crates/rt/src/channels.rs": "concurrency gpu main os",
     "crates/rt/src/os_calls.rs": "concurrency gpu main os",
-    "crates/rt/src/gpu_calls.rs": "gpu",
     "crates/gpu/src": "gpu",
     "crates/ffi/src": "ffi",
     "crates/sched/src": "concurrency",
@@ -321,19 +298,22 @@ def areas():
 
 
 def reach(path, crates):
-    """The conformance areas a change to `path` reaches by `REACH`, and why: `None` for a
-    path that is no source of the compiler and that `REACH` has no line for."""
+    """The conformance areas a change to `path` reaches, measured (`MEASURED`) or by `REACH`,
+    and why: `None` for a path that is no source of the compiler and that neither has."""
     under = [at for at in REACH if path == at or path.startswith(at + "/")]
-    if under:
-        found = set()
+    if under or path in MEASURED:
+        found = set(MEASURED.get(path, "").split())
         for at in under:
             found |= set(areas()) if REACH[at] == EVERY_AREA else set(REACH[at].split())
-        return found, "`REACH` has {}".format(", ".join(sorted(under)))
+        why = ["measured"] if path in MEASURED else []
+        if under:
+            why.append("`REACH` has {}".format(", ".join(sorted(under))))
+        return found, "; ".join(why)
     parts = path.split("/")
     source = (len(parts) > 3 and parts[0] == "crates" and parts[2] == "src"
               and parts[-1] != "tests.rs" and "snapshots" not in parts)
     if source and crates.get(parts[1]) in COMPILER:
-        return set(areas()), "`REACH` has no line for it"
+        return set(areas()), "neither measured to reach few nor in `REACH`"
     return None
 
 
@@ -388,7 +368,7 @@ def affected(paths, targets):
             run_areas |= found
             every = len(found) == len(areas())
             notes.add("{} reaches {} ({})".format(
-                path, "every area" if every else ", ".join(sorted(found)), why))
+                path, "every area" if every else ", ".join(sorted(found)) or "no area", why))
         if path.endswith(".moddil") and any(path.startswith(src + "/") for src in LAID_OUT):
             if (ROOT / path).is_file():
                 moddil_files.add(path)

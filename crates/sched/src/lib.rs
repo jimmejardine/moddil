@@ -865,7 +865,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// Task `t` sends on channel `c` (`sends`), or receives from it: what a deadlock's report
     /// follows from a task waiting on the channel to those at its other end
-    /// ([`Scheduler::wait_cycle`]), with the tasks known to hold an end ([`Scheduler::holds`]).
+    /// (`wait_cycle`), with the tasks known to hold an end ([`Scheduler::holds`]).
     pub fn used(&mut self, c: usize, t: usize, sends: bool) {
         self.channels[c].used(t, sends);
     }
@@ -1085,7 +1085,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     }
 
     /// The task tree as text: a line for each of [`Scheduler::tasks`].
-    pub fn task_tree(&self) -> String {
+    #[cfg(test)]
+    fn task_tree(&self) -> String {
         self.tasks().iter().map(|t| format!("{t}\n")).collect()
     }
 
@@ -1096,7 +1097,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// the task that holds the receiver of one it sends on, or received from it:
     /// [`Scheduler::holds`], [`Scheduler::used`]). A `select`, which waits for any of several,
     /// is followed to none.
-    pub fn wait_cycle(&self) -> Option<Vec<usize>> {
+    fn wait_cycle(&self) -> Option<Vec<usize>> {
         let on = |t: usize| -> Vec<usize> {
             let others = |mut ts: Vec<usize>| {
                 ts.retain(|&o| o != t);
@@ -1343,7 +1344,7 @@ impl<V, D> TaskState<V, D> {
 /// The next number of the SplitMix64 generator whose state is `state` (Steele, Lea and Flood,
 /// 2014): what a seed's order of tasks is made from (`task.runtime.1`). The state never becomes
 /// 0, so a seeded scheduler stays seeded.
-pub fn split_mix(state: &mut u64) -> u64 {
+fn split_mix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
     if *state == 0 {
         *state = 0x9e37_79b9_7f4a_7c15;

@@ -276,7 +276,7 @@ impl Checker<'_> {
     }
 
     /// Whether `t` is a `Result`.
-    pub(super) fn is_result(&mut self, t: &Ty) -> bool {
+    fn is_result(&mut self, t: &Ty) -> bool {
         matches!(self.norm(t), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Result))
     }
 

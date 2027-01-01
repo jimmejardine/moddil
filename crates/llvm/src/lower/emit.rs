@@ -69,7 +69,7 @@ impl Lower<'_, '_> {
     }
 
     /// A new block of the function.
-    pub(super) fn fresh_block(&self) -> Block {
+    fn fresh_block(&self) -> Block {
         self.c.ir.block(self.f)
     }
 }

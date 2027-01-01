@@ -77,7 +77,7 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
 /// Each shared borrow of a packed struct's field (`num.packed.1`), which is some of its bits at
 /// no address of their own, made a borrow of a copy of it: `&h.len` borrows a new local holding
 /// `h.len`. (A `&mut` of one is refused when checked, E0231.)
-pub(crate) fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
+fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
     if items.adts.iter().all(|a| !a.packed) {
         return;
     }
@@ -778,7 +778,7 @@ impl Builder<'_> {
     }
 
     /// Calls the prelude's intrinsic `name`, which takes nothing: a stack's push or pop.
-    pub(super) fn pop_prelude(&mut self, name: &str) {
+    fn pop_prelude(&mut self, name: &str) {
         let unit = self.temp(Ty::Unit);
         let callee = Callee::Fn {
             func: self.prelude_fn(name),
@@ -840,7 +840,7 @@ impl Builder<'_> {
     }
 
     /// `Clone::clone`, if `ty` implements `Clone` (and is not `Copy`, which needs none).
-    pub(super) fn clone_fn(&mut self, ty: &Ty) -> Option<u32> {
+    fn clone_fn(&mut self, ty: &Ty) -> Option<u32> {
         if self.is_copy(ty) {
             return None;
         }
@@ -920,7 +920,7 @@ impl Builder<'_> {
     }
 
     /// Whether `ty` is a struct with invariants (`contract.invariant.1`).
-    pub(super) fn has_invariant(&mut self, ty: &Ty) -> bool {
+    fn has_invariant(&mut self, ty: &Ty) -> bool {
         let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
             return false;
         };
@@ -981,7 +981,7 @@ impl Builder<'_> {
     /// function of its own impls a struct may be changed in place with its invariants
     /// broken, but it is handed on holding them (`contract.invariant.1`): returned, itself
     /// or in another value, failed with, given to a call, a collection or a closure.
-    pub(super) fn handed_on(&mut self, place: &Place, ty: &Ty) {
+    fn handed_on(&mut self, place: &Place, ty: &Ty) {
         if self.asking || !self.own_struct(ty) {
             return;
         }
@@ -995,7 +995,7 @@ impl Builder<'_> {
     /// impls: each borrow of such a struct given to a function that is not of its impls is
     /// of one whose invariants hold, as that function takes it to be
     /// (`contract.invariant.1`).
-    pub(super) fn lent_whole(&mut self, callee: &Callee, args: &[Operand], range: TextRange) {
+    fn lent_whole(&mut self, callee: &Callee, args: &[Operand], range: TextRange) {
         if self.asking || self.own_fn().is_none() {
             return;
         }

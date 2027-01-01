@@ -5,6 +5,8 @@ mod entry;
 mod function;
 mod memory;
 mod structure;
+#[cfg(test)]
+mod tests;
 mod types;
 mod write;
 

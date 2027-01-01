@@ -197,7 +197,7 @@ const BLOCK_LIKE_KEYWORDS: TokenSet = TokenSet::new(&[
 ]);
 
 /// Whether an expression (`expr`) can start here under flags `r`.
-pub(super) fn can_start_expr(p: &mut Parser, r: R) -> bool {
+fn can_start_expr(p: &mut Parser, r: R) -> bool {
     p.at_set(JUMP) || p.at(T!["|"]) || p.at(T!["||"]) || p.at_set(RANGE_OPS) || can_start_or(p, r)
 }
 
@@ -660,7 +660,7 @@ pub(super) fn expr_path(p: &mut Parser) {
 }
 
 /// `( '::' segment )*`
-pub(super) fn expr_path_after_start(p: &mut Parser, mut segment: impl FnMut(&mut Parser)) {
+fn expr_path_after_start(p: &mut Parser, mut segment: impl FnMut(&mut Parser)) {
     while p.at(T!["::"]) {
         p.bump(T!["::"]);
         segment(p);

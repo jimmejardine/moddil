@@ -252,6 +252,7 @@ impl Ring {
     }
 
     /// Whether entries wait for a submission.
+    #[cfg(test)]
     pub(super) fn dirty(&self) -> bool {
         self.dirty.load(Ordering::Acquire)
     }

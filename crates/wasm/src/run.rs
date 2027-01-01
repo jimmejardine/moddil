@@ -66,7 +66,7 @@ pub enum Wasm {
     OldHost(String),
     /// The engine stopped it (a bug in the backend): how.
     Crash(String),
-    /// It ran past its time limit ([`Hosts::run_tests_within`]), and its host was ended.
+    /// It ran past its time limit ([`TestPlan::timeout`]), and its host was ended.
     TimedOut,
 }
 
@@ -910,6 +910,20 @@ pub struct Hosts {
     settings: Vec<i64>,
 }
 
+/// Which of a program's tests to run, and how.
+#[derive(Clone, Copy, Debug)]
+pub struct TestPlan<'a> {
+    /// The tests, by their places among the program's.
+    pub tests: &'a [u32],
+    /// What each test is run under in turn: the order its ready tasks take their turns in
+    /// (`task.runtime.1`).
+    pub seeds: &'a [u64],
+    /// What the order of the tests' hash maps is drawn from.
+    pub hash_seed: u64,
+    /// How long a test may run.
+    pub timeout: Option<std::time::Duration>,
+}
+
 impl Hosts {
     /// No host yet: the first program run starts one.
     pub fn new() -> Hosts {
@@ -984,93 +998,93 @@ impl Hosts {
         hash_seed: u64,
     ) -> Result<TestRuns, Wasm> {
         let mut out = Vec::new();
-        self.run_tests_within(db, program, tests, &[0], hash_seed, None, |_, _, o, r| {
+        let plan = TestPlan {
+            tests,
+            seeds: &[0],
+            hash_seed,
+            timeout: None,
+        };
+        self.run_tests_within(db, program, &plan, |_, _, o, r| {
             out.push((o, r));
             true
         })?;
         Ok(out)
     }
 
-    /// [`Hosts::run_tests`], each test run under each of `seeds` in turn (`task.runtime.1`:
-    /// the order its ready tasks take their turns in) and stopped after `timeout`: one that
+    /// [`Hosts::run_tests`], each test run under each of `plan`'s seeds in turn (`task.runtime.1`:
+    /// the order its ready tasks take their turns in) and stopped after its `timeout`: one that
     /// runs past it ends its host, and is [`Wasm::TimedOut`]; the next runs in a new host.
-    /// `ran` is given each run as it ends (the test's place in `tests`, the seed, what it
+    /// `ran` is given each run as it ends (the test's place in the plan's, the seed, what it
     /// observed and how it ended) and says whether the test goes on to its next seed.
     ///
     /// # Errors
     ///
     /// As [`Hosts::run_tests`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn run_tests_within(
+    fn run_tests_within(
         &self,
         db: &dyn Db,
         program: Program,
-        tests: &[u32],
-        seeds: &[u64],
-        hash_seed: u64,
-        timeout: Option<std::time::Duration>,
+        plan: &TestPlan<'_>,
         ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
     ) -> Result<(), Wasm> {
-        let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
+        let items: Vec<Item> = plan.tests.iter().map(|t| Item::Test(*t)).collect();
         let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
-        self.run_compiled(db, program, &c, tests, seeds, hash_seed, timeout, ran)
+        self.run_compiled(db, program, &c, plan, ran)
     }
 
-    /// As [`Hosts::run_tests_within`], the module kept ([`compile_kept`]): the next run of
-    /// these tests of the program as it is generates nothing. `ready` is told, once the module
+    /// [`Hosts::run_tests`], each test run under each of `plan`'s seeds in turn (`task.runtime.1`:
+    /// the order its ready tasks take their turns in) and stopped after its `timeout`: one that
+    /// runs past it ends its host, and is [`Wasm::TimedOut`]; the next runs in a new host.
+    /// `ran` is given each run as it ends (the test's place in the plan's, the seed, what it
+    /// observed and how it ended) and says whether the test goes on to its next seed.
+    ///
+    /// The module is kept ([`compile_kept`]): the next run of these tests of the program as it
+    /// is generates nothing. `ready` is told, once the module
     /// is there to run, whether it was read from the cache.
     ///
     /// # Errors
     ///
     /// As [`Hosts::run_tests`].
-    #[allow(clippy::too_many_arguments)]
     pub fn run_tests_kept(
         &self,
         db: &Database,
         program: Program,
-        tests: &[u32],
-        seeds: &[u64],
-        hash_seed: u64,
-        timeout: Option<std::time::Duration>,
+        plan: &TestPlan<'_>,
         ready: &dyn Fn(bool),
         ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
     ) -> Result<(), Wasm> {
-        let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
+        let items: Vec<Item> = plan.tests.iter().map(|t| Item::Test(*t)).collect();
         let c = compile_kept(db, program, &items).map_err(Wasm::Unsupported)?;
         ready(c.kept);
-        self.run_compiled(db, program, &c, tests, seeds, hash_seed, timeout, ran)
+        self.run_compiled(db, program, &c, plan, ran)
     }
 
-    /// The tests `tests` of `program`, compiled into `c`, run as [`Hosts::run_tests_within`]
+    /// The tests of `program` that `plan` has, compiled into `c`, run as [`Hosts::run_tests_within`]
     /// says.
-    #[allow(clippy::too_many_arguments)]
     fn run_compiled(
         &self,
         db: &dyn Db,
         program: Program,
         c: &Compiled<'_>,
-        tests: &[u32],
-        seeds: &[u64],
-        hash_seed: u64,
-        timeout: Option<std::time::Duration>,
+        plan: &TestPlan<'_>,
         mut ran: impl FnMut(usize, u64, Vec<Observed>, Result<(), Wasm>) -> bool,
     ) -> Result<(), Wasm> {
         // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`),
         // and a program with one in a host of its own.
         let all = &moddil_sema::item_tree(db, program).tests;
-        let os: Vec<bool> = tests
+        let os: Vec<bool> = (plan.tests)
             .iter()
             .map(|t| !all[*t as usize].caps.is_empty())
             .collect();
         let own = os.contains(&true);
-        let seed = Some(hash_seed);
+        let seed = Some(plan.hash_seed);
         let mut host = Some(if own {
             self.start(c, seed)?
         } else {
             self.take(c, seed)?
         });
         for (k, &os) in os.iter().enumerate() {
-            for &order in seeds {
+            for &order in plan.seeds {
                 let h = match &mut host {
                     Some(h) => h,
                     None => host.insert(self.start(c, seed)?),
@@ -1082,7 +1096,7 @@ impl Hosts {
                 }
                 // A host that has ended says so when the test is run.
                 let _ = h.send(&format!("seed {order}"));
-                let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
+                let watch = plan.timeout.map(|limit| Watchdog::start(&h.child, limit));
                 let (observed, mut result) = run_entry(c, h, k, os.then_some("[]"));
                 if watch.is_some_and(Watchdog::fired) {
                     result = Err(Wasm::TimedOut);

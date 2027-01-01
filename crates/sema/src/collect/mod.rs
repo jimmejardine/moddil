@@ -170,7 +170,7 @@ fn odd_named(db: &dyn Db, program: Program) -> Vec<crate::ty::Num> {
 /// The derived source of the program's files, after the prelude's, and its parse. That of a
 /// program collected on top of another ([`layer`]) is the other's, then its own mod's.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
+fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
     let under = layer(db, program);
     let mut items: Vec<(u32, SyntaxNode)> = Vec::new();
     let mut paths = Vec::new();
@@ -319,7 +319,7 @@ fn keyword_range(node: &SyntaxNode) -> TextRange {
 }
 
 /// Who can name the item `node`, by its `pub` or `pub(mod)`.
-pub(crate) fn vis_of(node: &SyntaxNode) -> Vis {
+fn vis_of(node: &SyntaxNode) -> Vis {
     match node.child(K::VIS) {
         Some(v) if v.token(K::MOD_KW).is_some() => Vis::Mod,
         Some(_) => Vis::Pub,
@@ -330,11 +330,7 @@ pub(crate) fn vis_of(node: &SyntaxNode) -> Vis {
 /// The name a pattern binds and whether it is `mut`, if it is just a name (`x`, `mut x`) or `_`
 /// (`None`). A name that is a unit struct or a variant named on its own (in module `module`) is
 /// a pattern, not a binding.
-pub(crate) fn simple_binding(
-    pat: &ast::Pat,
-    tree: &ItemTree,
-    module: u32,
-) -> Option<(Option<String>, bool)> {
+fn simple_binding(pat: &ast::Pat, tree: &ItemTree, module: u32) -> Option<(Option<String>, bool)> {
     let node = pat.syntax();
     match pat {
         ast::Pat::Wildcard(_) => Some((None, false)),
@@ -465,7 +461,7 @@ impl Beneath {
 
 /// What is kept of `program` for one collected on top of it, if a check before kept it
 /// ([`crate::Program::keep`]).
-pub(crate) fn kept_beneath(db: &dyn Db, program: Program) -> Option<&Beneath> {
+fn kept_beneath(db: &dyn Db, program: Program) -> Option<&Beneath> {
     program.kept_read(db)?.beneath.as_ref()
 }
 
@@ -528,7 +524,7 @@ pub fn item_tree(db: &dyn Db, program: Program) -> &ItemTree {
 /// The tree without the tagged literals' hidden items, which come from it
 /// (`comptime.tag.fields.2`): built only for a program with tagged literals.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn item_tree_base(db: &dyn Db, program: Program) -> ItemTree {
+fn item_tree_base(db: &dyn Db, program: Program) -> ItemTree {
     let (expansion, dparse) = derived_base(db, program);
     collect(db, program, expansion, dparse).0
 }
@@ -1267,11 +1263,12 @@ impl Collector<'_> {
                 let sig = self.fn_sig(
                     &f,
                     *src,
-                    Container::Free,
-                    &Generics::default(),
-                    None,
-                    None,
-                    None,
+                    sigs::Declared {
+                        container: Container::Free,
+                        parent: &Generics::default(),
+                        self_ty: None,
+                        impl_assoc: None,
+                    },
                 );
                 self.tree.fns[first_free + k] = sig;
             }
@@ -1631,7 +1628,7 @@ impl Collector<'_> {
     /// The type of a const parameter's values written `t` (`generic.const.5`): `int`, `bool`,
     /// `char`, `&str`, or a struct or enum without type parameters declared so far (its fields
     /// are checked once they are known, [`validate::const_params`]).
-    pub(super) fn const_param_ty(&self, t: &ast::Type) -> Option<Ty> {
+    fn const_param_ty(&self, t: &ast::Type) -> Option<Ty> {
         let text = t.syntax().text().to_string();
         let name = text.trim();
         if name == "&str" {
@@ -1657,7 +1654,7 @@ impl Collector<'_> {
     /// The defaults of the type parameters `node`'s `GENERIC_PARAMS` declare
     /// (`generic.default.1`), resolved in `scope`, set on `params` from index `first` on (a
     /// trait's start after `Self`).
-    pub(super) fn param_defaults(
+    fn param_defaults(
         node: &SyntaxNode,
         first: usize,
         params: &mut [GenericParam],
@@ -2083,7 +2080,7 @@ impl Collector<'_> {
 impl Collector<'_> {
     /// The trait `path` (`Encode`, `mod::codec::Encode`) names in the current module, as a
     /// `#[derive(…)]` there names one.
-    pub(super) fn trait_named(&self, path: &str) -> Option<u32> {
+    fn trait_named(&self, path: &str) -> Option<u32> {
         let segs: Vec<&str> = path.split("::").collect();
         match self.tree.path(self.module, &segs) {
             Ok((Def::Trait(t), n)) if n == segs.len() => Some(t),
@@ -2093,7 +2090,7 @@ impl Collector<'_> {
 
     /// Whether `path`, named in the current module, is a trait of a stub mod, whose derive
     /// declares an impl of it (`mod.stub.1`).
-    pub(super) fn stub_trait(&self, path: &str) -> bool {
+    fn stub_trait(&self, path: &str) -> bool {
         self.trait_named(path).is_some_and(|t| {
             let m = self.tree.traits[t as usize].module;
             self.tree

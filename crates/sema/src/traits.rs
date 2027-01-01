@@ -101,7 +101,7 @@ impl Table {
     }
 
     /// `t`, with the variable at its top replaced by what it is bound to, repeatedly.
-    pub fn shallow(&self, t: &Ty) -> Ty {
+    fn shallow(&self, t: &Ty) -> Ty {
         let mut t = t.clone();
         while let Ty::Infer(v) = t {
             match self.vars.get(v as usize).and_then(Option::as_ref) {

@@ -73,11 +73,6 @@ impl Parse {
         &self.errors
     }
 
-    /// The green tree.
-    pub fn green(&self) -> &GreenNode {
-        &self.green
-    }
-
     /// The parse of this text followed by `next`'s, made of the two: this one's items and
     /// errors, then `next`'s, where they are in the joined text. Each text is whole items, the
     /// first ending at a line's end and `next` starting with no attribute of the file

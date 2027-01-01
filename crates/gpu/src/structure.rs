@@ -407,3 +407,291 @@ fn breaks(stmts: &[S]) -> bool {
         _ => false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use naga::{Arena, Literal, Span};
+
+    use super::*;
+
+    /// A body to structure: each block marked by a statement of its own, or with none, and where
+    /// each goes. Block `b`'s mark and its condition are both expression `b`.
+    struct Shape {
+        names: Vec<Handle<Expression>>,
+        stmts: Vec<Vec<S>>,
+        exits: Vec<Exit>,
+    }
+
+    /// Where a block of a [`Shape`] goes.
+    #[derive(Clone, Copy, Debug)]
+    enum To {
+        On(usize),
+        Either(usize, usize),
+        Out,
+        Trap,
+    }
+
+    impl Shape {
+        /// `marked`: a bit a block, whether it has a statement.
+        fn new(to: &[To], marked: usize) -> Shape {
+            let mut arena = Arena::new();
+            let names: Vec<_> = (0..to.len())
+                .map(|b| arena.append(Expression::Literal(Literal::U32(b as u32)), Span::UNDEFINED))
+                .collect();
+            let mark = |b: usize| S::Store {
+                pointer: names[b],
+                value: names[b],
+            };
+            Shape {
+                stmts: (0..to.len())
+                    .map(|b| {
+                        (marked >> b & 1 == 1)
+                            .then(|| mark(b))
+                            .into_iter()
+                            .collect()
+                    })
+                    .collect(),
+                exits: (to.iter().zip(&names))
+                    .map(|(to, &name)| match *to {
+                        To::On(t) => Exit::Goto(t),
+                        To::Either(t, e) => Exit::Branch(name, t, e),
+                        To::Out => Exit::Return(None),
+                        To::Trap => Exit::Abort(None),
+                    })
+                    .collect(),
+                names,
+            }
+        }
+
+        fn structured(&self) -> Option<Vec<S>> {
+            structure(&self.stmts, &self.exits, &mut || {
+                vec![S::Return { value: None }]
+            })
+        }
+
+        fn block(&self, name: Handle<Expression>) -> usize {
+            (self.names.iter().position(|n| *n == name)).expect("a block's name")
+        }
+
+        /// What running the blocks does, one after another.
+        fn walked(&self, choices: u32) -> Run {
+            let mut run = Run::new(choices);
+            let mut b = 0;
+            while run.goes_on() {
+                if !self.stmts[b].is_empty() {
+                    run.seen.push((b, false));
+                }
+                b = match self.exits[b] {
+                    Exit::Goto(t) => t,
+                    Exit::Branch(_, t, e) => {
+                        if run.choose(b) {
+                            t
+                        } else {
+                            e
+                        }
+                    }
+                    Exit::Return(_) | Exit::Abort(_) => {
+                        run.ended = true;
+                        break;
+                    }
+                };
+            }
+            run
+        }
+
+        /// What running structured statements does.
+        fn ran(&self, stmts: &[S], choices: u32) -> Run {
+            let mut run = Run::new(choices);
+            let flow = self.step(stmts, &mut run);
+            assert!(
+                matches!(flow, Flow::Return | Flow::Stopped),
+                "control leaves the body only by a `return`: {stmts:?}"
+            );
+            run
+        }
+
+        fn step(&self, stmts: &[S], run: &mut Run) -> Flow {
+            for s in stmts {
+                let flow = match s {
+                    S::Store { pointer, .. } => {
+                        run.seen.push((self.block(*pointer), false));
+                        Flow::On
+                    }
+                    S::Return { .. } => {
+                        run.ended = true;
+                        return Flow::Return;
+                    }
+                    S::Break => return Flow::Break,
+                    S::Continue => return Flow::Continue,
+                    S::If {
+                        condition,
+                        accept,
+                        reject,
+                    } => {
+                        if run.choose(self.block(*condition)) {
+                            self.step(accept, run)
+                        } else {
+                            self.step(reject, run)
+                        }
+                    }
+                    S::Loop { body, .. } => loop {
+                        if !run.goes_on() {
+                            break Flow::Stopped;
+                        }
+                        match self.step(body, run) {
+                            Flow::On | Flow::Continue => {}
+                            Flow::Break => break Flow::On,
+                            out => break out,
+                        }
+                    },
+                    s => panic!("a statement the structure does not write: {s:?}"),
+                };
+                if !matches!(flow, Flow::On) {
+                    return flow;
+                }
+            }
+            Flow::On
+        }
+    }
+
+    enum Flow {
+        On,
+        Break,
+        Continue,
+        Return,
+        /// The run was long enough.
+        Stopped,
+    }
+
+    /// A run: the marks seen and the choices made, each by its block, and whether it ended.
+    struct Run {
+        seen: Vec<(usize, bool)>,
+        ended: bool,
+        /// Which way each choice goes, a bit a choice, again and again.
+        choices: u32,
+        made: u32,
+        left: u32,
+    }
+
+    /// The choices a run is given before they repeat.
+    const CHOICES: u32 = 6;
+
+    impl Run {
+        fn new(choices: u32) -> Run {
+            Run {
+                seen: Vec::new(),
+                ended: false,
+                choices,
+                made: 0,
+                left: 64,
+            }
+        }
+
+        /// Whether the run is still short: a loop may have no end.
+        fn goes_on(&mut self) -> bool {
+            self.left = self.left.saturating_sub(1);
+            self.left > 0
+        }
+
+        fn choose(&mut self, b: usize) -> bool {
+            let yes = self.choices >> (self.made % CHOICES) & 1 == 1;
+            self.made += 1;
+            self.seen.push((b, yes));
+            yes
+        }
+
+        /// Whether the two do the same, as far as both went.
+        fn agrees(&self, other: &Run) -> bool {
+            if self.ended && other.ended {
+                return self.seen == other.seen;
+            }
+            let n = self.seen.len().min(other.seen.len());
+            self.ended == other.ended && self.seen[..n] == other.seen[..n]
+        }
+    }
+
+    /// Whether `shape` has a structure; if so, it does what the blocks do, whichever way each
+    /// branch goes.
+    fn holds(to: &[To], marked: usize) -> bool {
+        let shape = Shape::new(to, marked);
+        let Some(stmts) = shape.structured() else {
+            return false;
+        };
+        for choices in 0..1 << CHOICES {
+            let (blocks, ran) = (shape.walked(choices), shape.ran(&stmts, choices));
+            assert!(
+                blocks.agrees(&ran),
+                "{to:?}, marked {marked:b}, choices {choices:b}:\n{:?}\n{:?}\n{stmts:#?}",
+                blocks.seen,
+                ran.seen
+            );
+        }
+        true
+    }
+
+    /// Every way out of a block among `n`.
+    fn ways(n: usize) -> Vec<To> {
+        let on = (0..n).map(To::On);
+        let either = (0..n).flat_map(|t| (0..n).map(move |e| To::Either(t, e)));
+        on.chain(either).chain([To::Out, To::Trap]).collect()
+    }
+
+    #[test]
+    fn every_graph_of_three_blocks_does_as_its_structure_does() {
+        let ways = ways(3);
+        let mut fit = 0;
+        for &a in &ways {
+            for &b in &ways {
+                for &c in &ways {
+                    for marked in 0..8 {
+                        fit += usize::from(holds(&[a, b, c], marked));
+                    }
+                }
+            }
+        }
+        assert!(fit > 10_000, "most have one: {fit}");
+    }
+
+    #[test]
+    fn larger_graphs_do_as_their_structures_do() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        let mut fit = 0;
+        for _ in 0..20_000 {
+            let n = 4 + next(5);
+            let ways = ways(n);
+            let to: Vec<To> = (0..n).map(|_| ways[next(ways.len())]).collect();
+            fit += usize::from(holds(&to, next(1 << n)));
+        }
+        assert!(fit > 1_000, "many have one: {fit}");
+    }
+
+    #[test]
+    fn a_while_loop_has_a_structure_and_a_jump_out_of_two_has_none() {
+        use To::{Either, On, Out};
+        assert!(holds(&[On(1), Either(2, 3), On(1), Out], 0b1111));
+        // Block 3, in the inner loop (2, 3), goes on to 4, which the outer one leaves to too.
+        let out_of_two = [Either(1, 4), Either(2, 0), Either(4, 1), Out, On(5), Out];
+        assert!(!holds(&out_of_two, 0b11_1111));
+    }
+
+    #[test]
+    fn code_after_a_loop_with_no_break_is_never_reached() {
+        let looped = |body: Vec<S>| {
+            [S::Loop {
+                body: Block::from_vec(body),
+                continuing: Block::new(),
+                break_if: None,
+            }]
+        };
+        assert!(ends(&looped(vec![S::Continue])));
+        assert!(!ends(&looped(vec![S::Break])));
+        // An inner loop's `break` is its own.
+        assert!(ends(&looped(looped(vec![S::Break]).to_vec())));
+    }
+}

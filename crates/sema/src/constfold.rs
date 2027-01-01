@@ -84,7 +84,7 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
 }
 
 /// `{ e }`, a block whose only part is its value.
-pub(crate) fn fold_block(block: &SyntaxNode, names: &mut Names<'_>) -> Result<i64, String> {
+fn fold_block(block: &SyntaxNode, names: &mut Names<'_>) -> Result<i64, String> {
     let b = if block.kind() == K::BLOCK {
         block.clone()
     } else {

@@ -1068,16 +1068,6 @@ impl Ty {
         }
     }
 
-    /// Whether the type is or contains a borrow (a closure counts as one).
-    pub fn has_ref(&self) -> bool {
-        match self {
-            Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_) => true,
-            Ty::Tuple(ts) => ts.iter().any(Ty::has_ref),
-            Ty::Array(t, _) => t.has_ref(),
-            _ => false,
-        }
-    }
-
     /// An array type of `n` elements of type `t`.
     pub fn array(t: Ty, n: Ty) -> Ty {
         Ty::Array(Arc::new(t), Arc::new(n))

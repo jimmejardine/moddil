@@ -254,7 +254,7 @@ impl Checker<'_> {
     }
 
     /// Reports E0412 if `func` is a destructor, which is run by dropping, not by calling.
-    pub(super) fn not_drop(&mut self, func: u32, range: TextRange) {
+    fn not_drop(&mut self, func: u32, range: TextRange) {
         let drop = self.items.lang(Lang::Drop);
         if drop.is_some() && self.items.trait_of(func) == drop {
             self.report(
@@ -303,7 +303,7 @@ impl Checker<'_> {
 
     /// `Type::name`: a function of an inherent impl of `ty`, or else a method of a trait `ty`
     /// implements.
-    pub(super) fn assoc_fn(
+    fn assoc_fn(
         &mut self,
         ty: &Ty,
         name: &str,
@@ -724,7 +724,15 @@ impl Checker<'_> {
         {
             return t;
         }
-        if let Some(t) = self.quantity_method(e, receiver, &rt, name, name_range, given, args) {
+        let call = super::units::MethodCall {
+            e,
+            receiver,
+            name,
+            name_range,
+            given,
+            args,
+        };
+        if let Some(t) = self.quantity_method(call, &rt) {
             return t;
         }
         // A literal whose type nothing else gives yet has its default here (`num.lit.1`).

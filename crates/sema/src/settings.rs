@@ -125,7 +125,7 @@ impl Settings {
     }
 
     /// The branches of the mod being built that no setting takes.
-    pub fn untaken(&self) -> &[Diagnostic] {
+    fn untaken(&self) -> &[Diagnostic] {
         &self.untaken
     }
 

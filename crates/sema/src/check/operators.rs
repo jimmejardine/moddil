@@ -9,6 +9,7 @@ use crate::ty::TraitRef;
 use crate::{Code, Ty};
 
 use super::Checker;
+use super::units::Operands;
 use crate::Callee;
 use crate::items::Lang;
 
@@ -51,7 +52,7 @@ impl Checker<'_> {
     /// Whether `r` is a literal, or built of them, whose type an operator's other operand gives
     /// (`num.lit.1`): checked against that type as it is. A unary operator's operand decides
     /// for it: `-1` is a literal, and `-b` is as much one as `b` is.
-    pub(super) fn literal_operand(&self, r: ExprId) -> bool {
+    fn literal_operand(&self, r: ExprId) -> bool {
         match self.body.exprs[r].kind {
             ExprKind::Unary(_, x) => self.literal_operand(x),
             ExprKind::Int(_)
@@ -236,7 +237,17 @@ impl Checker<'_> {
         let lt = self.items.plain(&lt);
         // A quantity (`unit.op.*`).
         if let Ty::Quantity(..) = lt {
-            return self.quantity_binary(e, range, op, &lt, l, r, None);
+            return self.quantity_binary(
+                e,
+                range,
+                op,
+                Operands {
+                    l,
+                    lt: &lt,
+                    r,
+                    rt: None,
+                },
+            );
         }
         // A plain number and a quantity (`2.0 * x`).
         let float_bits =
@@ -246,7 +257,17 @@ impl Checker<'_> {
             && let Some(rt) = self.quantity_right(op, r)
         {
             if let Ty::Quantity(..) = rt {
-                return self.quantity_binary(e, range, op, &lt, l, r, Some(rt));
+                return self.quantity_binary(
+                    e,
+                    range,
+                    op,
+                    Operands {
+                        l,
+                        lt: &lt,
+                        r,
+                        rt: Some(rt),
+                    },
+                );
             }
             if !self.coerce(&rt, &lt) {
                 self.mismatch(r, &lt, &rt);

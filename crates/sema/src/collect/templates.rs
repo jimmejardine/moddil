@@ -7,8 +7,7 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::items::{Container, Def, FnSig, Generics, Origin, ParamSig, Src, Template};
-use crate::ty::TraitRef;
+use crate::items::{Container, Def, FnSig, Generics, ParamSig, Src, Template};
 use crate::{Code, Diagnostic, Ty};
 
 use super::{Collector, name_of};
@@ -187,19 +186,17 @@ impl Collector<'_> {
 
     /// The methods of impl `index`, a derive of a trait whose derive function `f` is a
     /// template, or an impl `f`'s `#[derive_for]` makes (`for_types`): each of the template's
-    /// methods, collected where the template is, with its parameter and `Self` naming `self_ty`.
-    #[allow(clippy::too_many_arguments)]
+    /// methods, collected where the template is, with its parameter and `Self` naming the type it is for.
     pub(super) fn template_methods(
         &mut self,
         f: u32,
         index: u32,
-        self_ty: &Ty,
         generics: &Generics,
-        trait_ref: Option<&TraitRef>,
-        assoc: &[Option<Ty>],
-        origin: Option<Origin>,
         for_types: bool,
     ) {
+        let imp = &self.tree.impls[index as usize];
+        let (self_ty, trait_ref) = (&imp.self_ty.clone(), imp.trait_ref.clone());
+        let (mut assoc, origin) = (imp.assoc.clone(), imp.origin);
         let Some((src, module, node)) = self.derivers.get(&f).cloned() else {
             return;
         };
@@ -239,8 +236,7 @@ impl Collector<'_> {
         // Its associated types (`comptime.template.1`), where the template is, with its
         // parameter naming the type: before the methods, whose signatures may name them. One
         // may be chosen by `if const` (`comptime.template.type.1`).
-        let mut assoc = assoc.to_vec();
-        if let Some(tr) = trait_ref {
+        if let Some(tr) = &trait_ref {
             let names = self.tree.traits[tr.trait_ as usize].assoc.clone();
             let mut ds = Vec::new();
             for m in members.iter().filter(|m| m.kind() == K::ASSOC_TYPE) {
@@ -277,11 +273,12 @@ impl Collector<'_> {
                 self.fn_sig(
                     &fi,
                     src,
-                    container,
-                    generics,
-                    Some(self_ty),
-                    None,
-                    trait_ref.map(|t| (t.clone(), assoc.clone())),
+                    super::sigs::Declared {
+                        container,
+                        parent: generics,
+                        self_ty: Some(self_ty),
+                        impl_assoc: trait_ref.clone().map(|t| (t, assoc.clone())),
+                    },
                 )
             } else {
                 continue;

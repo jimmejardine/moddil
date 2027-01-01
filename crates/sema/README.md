@@ -36,7 +36,8 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-sema`
   runs this crate's own tests.
-- A file here that `ci.py`'s `REACH` has no line for reaches every conformance area.
+- A file here that neither `tools/reach.json` nor `ci.py`'s `REACH` has reaches every conformance
+  area.
 
 ## In more detail
 

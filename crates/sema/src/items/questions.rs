@@ -804,7 +804,7 @@ impl ItemTree {
 
     /// Whether `ty` is the item of a lender, `L::Item` for an `L: Lender` (`iter.lend.1`): a
     /// value that borrows the lender, lent to whatever is given it.
-    pub fn lent_item(&self, ty: &Ty) -> bool {
+    fn lent_item(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::Assoc(a)
             if self.lang(Lang::Lender) == Some(a.trait_ref.trait_) && &*a.name == "Item")
     }

@@ -30,7 +30,7 @@ use machine::Run;
 /// target (`moddil-layout`: a struct's fields reordered, an enum in a niche), so the
 /// interpreter asks an allocator for what native code does (`alloc.make.1`). A type the layouts
 /// do not cover yet is as large as the checker counts it (`ItemTree::size_of`).
-pub(crate) fn layout_of(items: &moddil_sema::ItemTree, ty: &moddil_sema::Ty) -> (u64, u64) {
+fn layout_of(items: &moddil_sema::ItemTree, ty: &moddil_sema::Ty) -> (u64, u64) {
     match moddil_layout::Layouts::new(items, moddil_layout::NATIVE_WORD).of(ty) {
         Ok(l) => (u64::from(l.size), u64::from(l.align)),
         Err(_) => items.size_of(ty),
@@ -120,7 +120,8 @@ pub type Observer<'a> = &'a mut dyn FnMut(u32, TextRange, Value);
 /// # Errors
 ///
 /// The trap, if the program traps, or the error, if one escapes.
-pub fn call_fn(
+#[cfg(test)]
+fn call_fn(
     db: &dyn Db,
     program: Program,
     index: u32,
@@ -196,7 +197,7 @@ pub fn frozen_item(
     )
 }
 
-/// As [`frozen_item`], for the instance of a generic const or of a `const { }` block in a
+/// As [`frozen`], for the instance of a generic const or of a `const { }` block in a
 /// generic function with type arguments `targs` (`comptime.static.1`, `comptime.block.2`).
 ///
 /// # Errors
@@ -264,7 +265,7 @@ pub fn running(what: Option<String>) {
 }
 
 /// What [`running`] named on this thread.
-pub(crate) fn now_running() -> Option<String> {
+fn now_running() -> Option<String> {
     RUNNING.with(|r| r.borrow().clone())
 }
 

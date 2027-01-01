@@ -180,7 +180,7 @@ pub(crate) struct Compiler<'db> {
 }
 
 /// The LLVM type of a scalar that is not a pointer.
-pub(crate) fn scalar_type(ir: &Ir, s: Scalar) -> Type {
+fn scalar_type(ir: &Ir, s: Scalar) -> Type {
     match s {
         Scalar::I8 => ir.i8,
         Scalar::I16 => ir.i16,
@@ -250,7 +250,7 @@ impl<'db> Compiler<'db> {
     // ----- types -----------------------------------------------------------------------------
 
     /// Whether a scalar of type `ty` is an address.
-    pub(crate) fn is_pointer(&self, ty: &Ty) -> bool {
+    fn is_pointer(&self, ty: &Ty) -> bool {
         let mut ty = ty.clone();
         while matches!(ty, Ty::Refined(..)) {
             ty = self.items.base(&ty);
@@ -272,7 +272,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// What a function whose result is a `ret` returns, with a status first if `status`.
-    pub(crate) fn result_type(&mut self, ret: &Ty, status: bool) -> Result<Type, CompileError> {
+    fn result_type(&mut self, ret: &Ty, status: bool) -> Result<Type, CompileError> {
         let mut parts = Vec::new();
         if status {
             parts.push(self.ir.i8);
@@ -407,7 +407,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The LLVM type of a value that crosses a call of the runtime as `a`.
-    pub(crate) fn abi_type(&self, a: Abi) -> Type {
+    fn abi_type(&self, a: Abi) -> Type {
         let ir = &self.ir;
         match a {
             Abi::I8 => ir.i8,
@@ -420,7 +420,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The runtime's function `f`, to call: its address and its type.
-    pub(crate) fn rt_fn(&mut self, f: RtFn) -> (Value, Type) {
+    fn rt_fn(&mut self, f: RtFn) -> (Value, Type) {
         if let Some(&known) = self.rt.get(&f) {
             return known;
         }
@@ -443,7 +443,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The runtime's `raise` (`moddil_rt::landing`), which throws from code LLVM made.
-    pub(crate) fn raise_fn(&mut self) -> (Value, Type) {
+    fn raise_fn(&mut self) -> (Value, Type) {
         if let Some(known) = self.raise {
             return known;
         }
@@ -458,7 +458,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The address of the runtime's word `d`.
-    pub(crate) fn rt_word(&mut self, d: RtData) -> Value {
+    fn rt_word(&mut self, d: RtData) -> Value {
         if let Some(&known) = self.words.get(&d) {
             return known;
         }
@@ -471,7 +471,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// LLVM's intrinsic `name`, for the types `over`.
-    pub(crate) fn llvm_fn(&mut self, name: &str, over: &[Type]) -> (Value, Type) {
+    fn llvm_fn(&mut self, name: &str, over: &[Type]) -> (Value, Type) {
         let key = format!("{name}{over:?}");
         if let Some(&known) = self.intrinsics.get(&key) {
             return known;

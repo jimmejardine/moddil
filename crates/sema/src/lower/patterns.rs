@@ -199,11 +199,7 @@ impl Lowerer<'_> {
     }
 
     /// The patterns among `subs`, and where `..` is among them.
-    pub(super) fn with_rest(
-        &mut self,
-        subs: &[ast::Pat],
-        b: &mut Binds,
-    ) -> (Vec<PatId>, Option<usize>) {
+    fn with_rest(&mut self, subs: &[ast::Pat], b: &mut Binds) -> (Vec<PatId>, Option<usize>) {
         let mut pats = Vec::new();
         let mut rest = None;
         for s in subs {
@@ -306,7 +302,7 @@ impl Lowerer<'_> {
         }
     }
 
-    pub(super) fn range_pat(&mut self, node: &SyntaxNode) -> PatKind {
+    fn range_pat(&mut self, node: &SyntaxNode) -> PatKind {
         let range = node.text_range();
         let bounds: Vec<SyntaxNode> = node
             .children()
@@ -361,7 +357,7 @@ impl Lowerer<'_> {
     }
 
     /// `x` (a binding), a unit struct, or a unit variant `E::A`.
-    pub(super) fn path_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
+    fn path_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
         let range = node.text_range();
         let Some(segments) = self.segments(node) else {
             return PatKind::Missing;
@@ -415,7 +411,7 @@ impl Lowerer<'_> {
     }
 
     /// The struct or variant a pattern's path names.
-    pub(super) fn ctor_pat_target(&mut self, node: &SyntaxNode) -> Option<(u32, u32)> {
+    fn ctor_pat_target(&mut self, node: &SyntaxNode) -> Option<(u32, u32)> {
         let range = node.text_range();
         // `<Type as Trait>::method::Args { … }` (`attr.around.method.2`).
         if let Some(found) = self.qualified_args(node) {
@@ -552,7 +548,7 @@ impl Lowerer<'_> {
     }
 
     /// `Pair(a, b)` or `Shape::Circle(r)`, maybe with `..`.
-    pub(super) fn tuple_struct_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
+    fn tuple_struct_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
         let range = node.text_range();
         let subs: Vec<ast::Pat> = node.children().filter_map(ast::Pat::cast).collect();
         // `T(p)`, for a type `T` with no positional fields (an enum, or a struct with named
@@ -628,7 +624,7 @@ impl Lowerer<'_> {
     }
 
     /// `Point { x, y: 0, .. }`.
-    pub(super) fn struct_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
+    fn struct_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
         let range = node.text_range();
         let target = self.ctor_pat_target(node);
         let target = target.filter(|&(adt, variant)| {
@@ -715,7 +711,7 @@ impl Lowerer<'_> {
     }
 
     /// `a | b`: every alternative binds the same names, to the same locals.
-    pub(super) fn or_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
+    fn or_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
         let before = b.names.len();
         let saved = b.reuse.clone();
         let mut first: Option<Vec<(String, LocalId, TextRange)>> = None;

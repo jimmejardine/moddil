@@ -1,8 +1,37 @@
 # aws-lc
 
-[aws-lc](https://github.com/aws/aws-lc), AWS's audited cryptography library (a fork of
-BoringSSL), as a Moddil mod: the C library and safe functions over it.
-`moddil.com/crypto` builds its typed API on these.
+## What it is for
+
+[aws-lc](https://github.com/aws/aws-lc), AWS's audited cryptography library (a fork of BoringSSL),
+as a Moddil mod: the C library, and safe functions over it.
+
+## What it does not do
+
+- It has no typed keys: `moddil.com/crypto` builds its API on these functions.
+- It does not run as WASM, where no C does: only `pem`, which is written in Moddil.
+- It opens no connection: `moddil.com/net` runs its TLS over one.
+
+## Where to start reading
+
+- `src/lib.moddil`: the errors, the AEADs, HMAC, HKDF and random bytes.
+- `src/hash.moddil`, `src/curve25519.moddil` and `src/pkey.moddil`: digests, X25519 and Ed25519, and
+  the keys aws-lc holds.
+- `src/tls.moddil`, with the shims `c/tls.c` and `c/roots.c`: TLS, and the OS's trusted roots.
+
+## What must stay true
+
+- The library is pinned by its SHA-256 in `moddil.toml`, and built by its own `CMakeLists.txt`.
+- No function takes or gives a pointer of aws-lc's: slices, `Vec`s, and handles that free what they
+  hold when dropped.
+- A call aws-lc refuses is `fail(AwsLcError)`: no result of C's is left unlooked at.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+  'test(/^aws_lc::/)'` runs `tests/`, which hold each function to published vectors.
+- `mods/crypto` and `mods/net` are built on it: run their tests too.
+
+## In more detail
 
 - **The C library** is not in the repository. The manifest's `aws-lc` part (`[[c]]`) pins a release
   archive by its SHA-256 and builds it with aws-lc's own `CMakeLists.txt`, with its assembly,

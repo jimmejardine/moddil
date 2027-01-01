@@ -193,7 +193,7 @@ impl Builder<'_> {
     /// If `e` is a part of the `assert` being built and a place, borrowed where it lives (a
     /// method's receiver), it is shown from there, as are the places it is a field of: they are
     /// not computed, so not copied, and stay where they are.
-    pub(super) fn part_in_place(&mut self, e: ExprId) {
+    fn part_in_place(&mut self, e: ExprId) {
         let Some((_, evaluated)) = self.shown.awaited(e) else {
             return;
         };
@@ -211,7 +211,7 @@ impl Builder<'_> {
 
     /// The parts of an `assert`'s condition whose values a failure shows: every sub-expression
     /// that is not a literal, through operators, calls, fields, tuples and struct expressions.
-    pub(super) fn assert_parts(&self, e: ExprId, out: &mut Vec<ExprId>) {
+    fn assert_parts(&self, e: ExprId, out: &mut Vec<ExprId>) {
         let kind = &self.hir.exprs[e].kind;
         if !matches!(
             kind,
@@ -243,7 +243,7 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn eval_plain(&mut self, dest: Local, e: ExprId) {
+    fn eval_plain(&mut self, dest: Local, e: ExprId) {
         let span = self.range(e);
         let outer = self.cfg.set_span(span);
         self.eval_kind(dest, e);
@@ -251,7 +251,7 @@ impl Builder<'_> {
     }
 
     /// Evaluates `e`, as the kind of expression it is, into `dest`.
-    pub(super) fn eval_kind(&mut self, dest: Local, e: ExprId) {
+    fn eval_kind(&mut self, dest: Local, e: ExprId) {
         let range = self.range(e);
         match self.hir.exprs[e].kind.clone() {
             ExprKind::Missing
@@ -1189,7 +1189,7 @@ impl Builder<'_> {
     /// the fields it ends in (`r.span.lo`: `r.span`, then `r`), that has invariants checks them,
     /// unless this is a method of that struct's own impls, which may break them for a while
     /// (`contract.invariant.1`).
-    pub(super) fn changed_in_place(&mut self, place: &Place, range: TextRange) {
+    fn changed_in_place(&mut self, place: &Place, range: TextRange) {
         for (ty, parent) in self.structs_of(place) {
             self.invariant(parent, &ty, range);
         }
@@ -2285,7 +2285,7 @@ impl Builder<'_> {
     /// The value at `place` has been written in place (`v[i] = x`): each refined value it is
     /// a part of, innermost first, and each one a borrow it is reached through was lent, is
     /// asked its predicate (`refine.base.3`).
-    pub(super) fn written_in_place(&mut self, place: &Place, range: TextRange) {
+    fn written_in_place(&mut self, place: &Place, range: TextRange) {
         let mut lent = Vec::new();
         for n in (0..place.projection.len()).rev() {
             let part = Place {

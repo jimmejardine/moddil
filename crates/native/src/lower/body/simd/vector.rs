@@ -55,6 +55,23 @@ enum Lanes {
     Vars(Vec<Variable>),
 }
 
+/// Two vectors of type `vt`, whose lanes are `t`s.
+#[derive(Clone, Copy)]
+struct Vectors<'t> {
+    t: &'t Ty,
+    vt: ir::Type,
+    x: ir::Value,
+    y: ir::Value,
+}
+
+/// What a `Simd` has: `n` lanes of `t`, each an `lt` of the machine's.
+#[derive(Clone, Copy)]
+pub(in super::super) struct SimdOf<'t> {
+    pub(in super::super) t: &'t Ty,
+    pub(in super::super) lt: ir::Type,
+    pub(in super::super) n: usize,
+}
+
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// Where operand `o`'s lanes are.
     fn lanes_in(&mut self, o: &Operand) -> Result<Lanes, CompileError> {
@@ -172,16 +189,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.ins().vany_true(neg)
     }
 
-    /// `a + b` or `a - b` of integer vectors of `vt`, trapping if a lane overflows unless
+    /// `a + b` or `a - b` of two integer vectors, trapping if a lane overflows unless
     /// `wrapping`.
-    #[allow(clippy::too_many_arguments)]
     fn vector_int(
         &mut self,
         op: BinOp,
-        t: &Ty,
-        vt: ir::Type,
-        a: ir::Value,
-        b: ir::Value,
+        Vectors { t, vt, x: a, y: b }: Vectors<'_>,
         wrapping: bool,
         range: TextRange,
     ) -> Result<ir::Value, CompileError> {
@@ -234,17 +247,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
     }
 
-    /// `a * b` of integer vectors of `vt`, trapping if a lane overflows unless `wrapping`: the
+    /// `a * b` of two integer vectors, trapping if a lane overflows unless `wrapping`: the
     /// overflow is found in the products of the lanes widened to twice their bits (`vt`'s lanes
     /// are 8, 16 or 32 bits then), and 8-bit lanes, which have no vector product, are multiplied
     /// so.
-    #[allow(clippy::too_many_arguments)]
     fn vector_mul(
         &mut self,
-        t: &Ty,
-        vt: ir::Type,
-        a: ir::Value,
-        b: ir::Value,
+        Vectors { t, vt, x: a, y: b }: Vectors<'_>,
         wrapping: bool,
         range: TextRange,
     ) -> Result<ir::Value, CompileError> {
@@ -659,16 +668,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(true)
     }
 
-    /// The lanes of vectors `x` and `y`, of type `vt`, as `pair` says, of a `Simd` of `t`s.
+    /// The lanes of the two vectors `v` as `pair` says.
     fn vector_pair(
         &mut self,
         pair: LanePair,
-        t: &Ty,
-        vt: ir::Type,
-        x: ir::Value,
-        y: ir::Value,
+        v: Vectors<'_>,
         range: TextRange,
     ) -> Result<ir::Value, CompileError> {
+        let Vectors { t, vt, x, y } = v;
         let (op, wrapping) = match pair {
             LanePair::Min => return Ok(self.vector_minmax(t, vt, true, x, y)),
             LanePair::Max => return Ok(self.vector_minmax(t, vt, false, x, y)),
@@ -676,8 +683,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             LanePair::Wrapping(op) => (op, true),
         };
         match op {
-            BinOp::Mul if !is_float(t) => self.vector_mul(t, vt, x, y, wrapping, range),
-            _ if !is_float(t) => self.vector_int(op, t, vt, x, y, wrapping, range),
+            BinOp::Mul if !is_float(t) => self.vector_mul(v, wrapping, range),
+            _ if !is_float(t) => self.vector_int(op, v, wrapping, range),
             BinOp::Add => Ok(self.fadd(x, y)),
             BinOp::Sub => Ok(self.fsub(x, y)),
             BinOp::Mul => Ok(self.fmul(x, y)),
@@ -686,13 +693,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// `op` in vector instructions, if it is one of those that use them: whether it was.
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn simd_vector(
         &mut self,
         op: SimdOp,
-        t: &Ty,
-        lt: ir::Type,
-        n: usize,
+        SimdOf { t, lt, n }: SimdOf<'_>,
         args: &[Operand],
         d: &PlaceRef<Self>,
         range: TextRange,
@@ -844,7 +848,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let mut next = Vec::with_capacity(h);
                 for j in 0..h {
                     let (x, y) = (vs[j], vs[j + h]);
-                    next.push(self.vector_pair(LanePair::Checked(op), t, vt, x, y, range)?);
+                    next.push(self.vector_pair(
+                        LanePair::Checked(op),
+                        Vectors { t, vt, x, y },
+                        range,
+                    )?);
                 }
                 vs = next;
             }
@@ -873,7 +881,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let v = match &b {
                 Some((pair, b)) => {
                     let y = self.chunk(b, vt, j);
-                    self.vector_pair(*pair, t, vt, x, y, range)?
+                    self.vector_pair(*pair, Vectors { t, vt, x, y }, range)?
                 }
                 None => self.float_fn(each, x),
             };

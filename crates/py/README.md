@@ -21,13 +21,16 @@ stubs.
 
 - A `fail` becomes a Python exception and a trap another: a status of 0, 1 or 2 from every shim
   (`src/lib.rs`).
+- A type that does not cross is refused by name, with every other such problem, and nothing is
+  written (`src/tests.rs`, which keeps the three texts of a small mod).
 - A wheel built from the texts imports and runs: `crates/moddil/tests/python.rs`.
 
 ## How to check a change
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-py` runs
   this crate's own tests.
-- The crate has no tests of its own yet: `cargo nextest run -p moddil --test python`.
+- `cargo nextest run -p moddil --test python` builds a wheel, installs it and runs it, where there is a
+  Python.
 
 ## In more detail
 

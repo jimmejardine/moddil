@@ -71,7 +71,7 @@ pub(crate) fn char_value(tok: &str) -> Result<char, String> {
 /// `s` with its escapes processed: `\n`, `\r`, `\t`, `\\`, `\0`, `\'`, `\"`, `\s` (a space,
 /// which a block keeps at the end of a line), `\x7F`, `\u{…}`, and a `\` before a line break
 /// (which skips the break and the next line's indentation).
-pub(crate) fn unescape(s: &str) -> Result<String, String> {
+fn unescape(s: &str) -> Result<String, String> {
     let mut out = String::new();
     let mut cs = s.chars().peekable();
     while let Some(c) = cs.next() {

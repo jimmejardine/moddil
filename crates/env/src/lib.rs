@@ -29,12 +29,6 @@ impl Var {
         self.name
     }
 
-    /// Who it is for.
-    #[must_use]
-    pub const fn audience(&self) -> Audience {
-        self.audience
-    }
-
     /// What it does, in Markdown.
     #[must_use]
     pub fn about(&self) -> String {

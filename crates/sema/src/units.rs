@@ -73,7 +73,7 @@ impl Ratio {
     }
 
     /// Whether it is an integer.
-    pub fn is_int(self) -> bool {
+    fn is_int(self) -> bool {
         self.den == 1
     }
 
@@ -683,7 +683,7 @@ impl crate::items::ItemTree {
     }
 
     /// The offset of `u`, if it is one affine unit to the first power (`unit.affine.1`).
-    pub fn offset_of(&self, u: &UnitTy) -> Option<Scale> {
+    fn offset_of(&self, u: &UnitTy) -> Option<Scale> {
         match u.parts() {
             [(UnitAtom::Named(i, _), e)] if *e == Ratio::ONE => self.units[*i as usize].offset,
             _ => None,

@@ -223,7 +223,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return Ok(true);
         }
         let lt = clif(self.scalar(t)?);
-        self.simd_vector(op, t, lt, n, args, d, range)
+        self.simd_vector(op, vector::SimdOf { t, lt, n }, args, d, range)
     }
 
     /// Local `i`'s vector variables stored as the `Simd` (or `Mask`) they are at `at`.

@@ -142,7 +142,7 @@ impl Shared {
 
     /// Whether the operation has been asked to end.
     #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-    pub(crate) fn cancelling(&self) -> bool {
+    fn cancelling(&self) -> bool {
         self.cancelling.load(Ordering::SeqCst)
     }
 

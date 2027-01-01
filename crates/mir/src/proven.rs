@@ -2385,7 +2385,17 @@ impl<'a, 'db> Pass<'a, 'db> {
                     return;
                 }
                 let known = self.known(callee, args);
-                let gives = self.called(b, &mut st, &here, callee, args, dest, *range);
+                let gives = self.called(
+                    b,
+                    &mut st,
+                    &here,
+                    certain::Called {
+                        callee,
+                        args,
+                        dest,
+                        range: *range,
+                    },
+                );
                 let mut ensured = None;
                 // What a conversion gives, known past the way out by an error.
                 let mut converted = None;

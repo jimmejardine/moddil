@@ -196,7 +196,7 @@ impl Inlined {
 
 impl Body {
     /// Each operand of its statements and terminators, in the order of the blocks.
-    pub(crate) fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         for block in &self.blocks {
             block.statements.iter().for_each(|s| s.each_operand(f));
             block.terminator.each_operand(f);
@@ -250,7 +250,7 @@ impl Body {
 
     /// The error set of the errors the body's [`Terminator::Fail`]s raise ([`Body::fails`]),
     /// from its blocks as they are now: `!` if it has none.
-    pub(crate) fn raised(&self, items: &moddil_sema::ItemTree) -> Ty {
+    fn raised(&self, items: &moddil_sema::ItemTree) -> Ty {
         let mut raised = Vec::new();
         for block in &self.blocks {
             if let Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) = &block.terminator {
@@ -680,7 +680,7 @@ impl Body {
     /// hold (a conversion's, a closure's, a const argument) and its callees' type arguments.
     /// What makes an instance's body of the one its item's instances share
     /// ([`Mono::code`]).
-    pub(crate) fn each_type_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+    fn each_type_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
         for local in &mut self.locals {
             f(&mut local.ty);
         }
@@ -711,7 +711,7 @@ impl Body {
 
 impl Body {
     /// Gives `f` each place the body's statements and terminators name, to change.
-    pub(crate) fn each_place_mut(&mut self, f: &mut dyn FnMut(&mut Place)) {
+    fn each_place_mut(&mut self, f: &mut dyn FnMut(&mut Place)) {
         fn operand(o: &mut Operand, f: &mut dyn FnMut(&mut Place)) {
             match o {
                 Operand::Copy(p) | Operand::Move(p) => f(p),
@@ -1254,7 +1254,7 @@ pub struct SelectArm {
 
 impl Rvalue {
     /// Each operand of the value, in order.
-    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Rvalue::Use(a)
             | Rvalue::Unary(_, a)
@@ -1283,7 +1283,7 @@ impl Rvalue {
 
 impl Statement {
     /// Each operand the statement evaluates, in order.
-    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Statement::Assign(_, r) => r.each_operand(f),
             Statement::Assert { cond: o, .. }
@@ -1301,7 +1301,7 @@ impl Statement {
 
 impl Terminator {
     /// Each operand the terminator evaluates, in order.
-    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Terminator::Call { args, .. } => args.iter().for_each(f),
             Terminator::Select { arms, .. } => arms.iter().for_each(|a| f(&a.handle)),
@@ -1318,7 +1318,7 @@ impl Terminator {
     }
 
     /// The blocks this terminator can go to, to change.
-    pub(crate) fn successors_mut(&mut self) -> Vec<&mut BlockId> {
+    fn successors_mut(&mut self) -> Vec<&mut BlockId> {
         match self {
             Terminator::Call {
                 target,
@@ -1381,7 +1381,7 @@ pub fn int_const(t: &Ty, v: moddil_syntax::ast::IntValue) -> Const {
 
 /// The constant of float type `t` (an `f64` for any other) for the literal `text`, rounded to
 /// the nearest value.
-pub fn float_const(t: &Ty, text: &str) -> Const {
+fn float_const(t: &Ty, text: &str) -> Const {
     let n = match t {
         Ty::Num(n) if n.is_float() => *n,
         _ => moddil_sema::Num::F64,

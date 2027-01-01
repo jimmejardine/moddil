@@ -348,7 +348,7 @@ fn param_entry(p: &mut Parser) {
 }
 
 /// `generic_params ::= '<' generic_param ( ',' generic_param )* ','? '>'`
-pub(super) fn generic_params(p: &mut Parser) {
+fn generic_params(p: &mut Parser) {
     let m = p.start();
     p.bump(T!["<"]);
     let mut first = true;
@@ -525,7 +525,7 @@ pub(super) fn effect_atom(p: &mut Parser) {
 /// `where_pred ::= type+ns ':' pred_bounds`
 ///
 /// A predicate's type is never an anonymous record, so a `{` after a trailing comma is the body.
-pub(super) fn where_clause(p: &mut Parser) {
+fn where_clause(p: &mut Parser) {
     let m = p.start();
     p.bump(T![where]);
     loop {

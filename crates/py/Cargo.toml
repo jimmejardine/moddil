@@ -11,5 +11,8 @@ publish.workspace = true
 [dependencies]
 moddil-sema.workspace = true
 
+[dev-dependencies]
+insta.workspace = true
+
 [lints]
 workspace = true

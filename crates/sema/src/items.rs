@@ -465,7 +465,7 @@ impl Pred {
     }
 
     /// The types a closure bound calls its closure with. `None` for another trait's bound.
-    pub fn called_with(&self, items: &ItemTree) -> Option<&[Ty]> {
+    fn called_with(&self, items: &ItemTree) -> Option<&[Ty]> {
         let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
             .into_iter()
             .any(|l| items.lang(l) == Some(self.trait_ref.trait_));

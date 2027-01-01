@@ -198,7 +198,7 @@ impl Analysis {
 
     /// Forgets the programs, so each is read from disk again when next needed (after a manifest
     /// changes).
-    pub fn reload(&mut self) {
+    fn reload(&mut self) {
         self.roots.clear();
     }
 

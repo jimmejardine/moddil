@@ -92,7 +92,7 @@ impl Checker<'_> {
         );
     }
 
-    pub(super) fn check_pat_kind(&mut self, p: PatId, expected: &Ty, mode: Option<bool>) {
+    fn check_pat_kind(&mut self, p: PatId, expected: &Ty, mode: Option<bool>) {
         // A quantity's pattern, with its unit (`unit.pat.1`).
         if matches!(
             self.body.pats[p].kind,
@@ -463,7 +463,7 @@ impl Checker<'_> {
     }
 
     /// The names `p` binds by value (not through a borrow), with where each is bound.
-    pub(super) fn value_bindings(&self, p: PatId, out: &mut Vec<(LocalId, TextRange)>) {
+    fn value_bindings(&self, p: PatId, out: &mut Vec<(LocalId, TextRange)>) {
         match &self.body.pats[p].kind {
             &PatKind::Bind { local, sub } => {
                 if !self.out.by_ref.contains_key(&p) {

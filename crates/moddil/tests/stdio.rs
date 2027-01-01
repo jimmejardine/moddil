@@ -554,7 +554,7 @@ mod console {
 
     /// `check` run the way named `way` by the test named `test`, in a process whose console
     /// is its own: this test again, alone, in one.
-    pub(super) fn with_a_console(test: &str, way: &str, check: fn(&Runs, &Path)) {
+    fn with_a_console(test: &str, way: &str, check: fn(&Runs, &Path)) {
         if std::env::var_os(HOST).is_some() {
             on(way, &test.replace("::", "-"), check);
             return;

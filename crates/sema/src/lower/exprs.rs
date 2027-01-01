@@ -427,7 +427,7 @@ impl Lowerer<'_> {
     }
 
     /// `Path { field: value, … }`.
-    pub(super) fn struct_lit(&mut self, node: &SyntaxNode) -> ExprId {
+    fn struct_lit(&mut self, node: &SyntaxNode) -> ExprId {
         let range = node.text_range();
         let mut ty_args = Vec::new();
         // In a template, its parameter names the struct (`t { … }`).
@@ -786,7 +786,7 @@ impl Lowerer<'_> {
 
     /// `let p = e` in an `if` or `while` head. Its names stay in scope until the head's
     /// expression truncates the scopes.
-    pub(super) fn let_cond(&mut self, node: &SyntaxNode) -> ExprId {
+    fn let_cond(&mut self, node: &SyntaxNode) -> ExprId {
         let range = node.text_range();
         let init = node.children().find_map(ast::Expr::cast);
         let init = self.expr_or_missing(init, range);
@@ -884,7 +884,7 @@ impl Lowerer<'_> {
     }
 
     /// `loop { … }` or `while cond { … }`, maybe labelled.
-    pub(super) fn loop_expr(&mut self, node: &SyntaxNode, label: Option<String>) -> ExprId {
+    fn loop_expr(&mut self, node: &SyntaxNode, label: Option<String>) -> ExprId {
         let range = node.text_range();
         let id = self.missing(range);
         self.names.enter_loop(label, id);
@@ -914,7 +914,7 @@ impl Lowerer<'_> {
     /// `for p in e { body }` (`expr.for.1`), as
     /// `{ let mut it = IntoIterator::into_iter(e); loop { match Iterator::next(&mut it) {
     /// Some(p) => body, None => break } } }`.
-    pub(super) fn for_expr(&mut self, node: &SyntaxNode, label: Option<String>) -> ExprId {
+    fn for_expr(&mut self, node: &SyntaxNode, label: Option<String>) -> ExprId {
         let range = node.text_range();
         let exprs: Vec<ast::Expr> = node.children().filter_map(ast::Expr::cast).collect();
         let (Some(mut iterable), Some(pat_node)) = (
@@ -1953,7 +1953,7 @@ impl Lowerer<'_> {
         self.pat(p, b)
     }
 
-    pub(super) fn ctor_call(
+    fn ctor_call(
         &mut self,
         range: TextRange,
         adt: u32,
@@ -2016,7 +2016,7 @@ pub(super) fn compare_op(tok: &SyntaxToken) -> Option<CompareOp> {
     })
 }
 
-pub(super) fn binary_op(tok: &SyntaxToken) -> Option<BinaryOp> {
+fn binary_op(tok: &SyntaxToken) -> Option<BinaryOp> {
     Some(match tok.kind() {
         K::PLUS => BinaryOp::Add,
         K::MINUS => BinaryOp::Sub,

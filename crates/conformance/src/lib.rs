@@ -300,7 +300,7 @@ fn files_with_extension(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 
 /// The paragraph IDs in the reference for `edition`: every paragraph starting with a bold ID such
 /// as `**expr.arith.overflow.1**`.
-pub fn paragraph_ids(repo: &Path, edition: &str) -> BTreeSet<String> {
+fn paragraph_ids(repo: &Path, edition: &str) -> BTreeSet<String> {
     let mut files = Vec::new();
     files_with_extension(&repo.join("reference").join(edition), "md", &mut files);
     let mut ids = BTreeSet::new();

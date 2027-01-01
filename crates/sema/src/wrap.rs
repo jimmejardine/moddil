@@ -30,7 +30,7 @@ pub(crate) fn info_name(f: &str) -> String {
 }
 
 /// The name of the hidden alias `f::Args` names: the arguments' struct at the parameters' types.
-pub(crate) fn args_type_name(f: &str) -> String {
+fn args_type_name(f: &str) -> String {
     format!("__ArgsType_{f}")
 }
 

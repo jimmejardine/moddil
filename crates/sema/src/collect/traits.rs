@@ -244,11 +244,12 @@ impl Collector<'_> {
                 self.fn_sig(
                     &f,
                     src,
-                    Container::Trait(i as u32),
-                    &generics,
-                    Some(&self_ty),
-                    Some(i as u32),
-                    None,
+                    super::sigs::Declared {
+                        container: Container::Trait(i as u32),
+                        parent: &generics,
+                        self_ty: Some(&self_ty),
+                        impl_assoc: None,
+                    },
                 )
             } else {
                 continue;
@@ -491,16 +492,7 @@ impl Collector<'_> {
             origin,
         });
         match template {
-            Some(f) => self.template_methods(
-                f,
-                index,
-                self_ty,
-                &generics,
-                trait_ref,
-                &assoc,
-                origin,
-                derive_for.is_some(),
-            ),
+            Some(f) => self.template_methods(f, index, &generics, derive_for.is_some()),
             None => self.impl_methods(index, members, &generics),
         }
     }
@@ -712,11 +704,12 @@ impl Collector<'_> {
                 self.fn_sig(
                     &f,
                     src,
-                    Container::Impl(index),
-                    generics,
-                    Some(&self_ty),
-                    None,
-                    trait_ref.clone().map(|t| (t, assoc.clone())),
+                    super::sigs::Declared {
+                        container: Container::Impl(index),
+                        parent: generics,
+                        self_ty: Some(&self_ty),
+                        impl_assoc: trait_ref.clone().map(|t| (t, assoc.clone())),
+                    },
                 )
             } else {
                 continue;

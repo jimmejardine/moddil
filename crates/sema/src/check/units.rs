@@ -24,14 +24,7 @@ pub(super) struct Pending {
 
 impl Checker<'_> {
     /// Records that `e`'s value, of type `base` in unit `from`, is converted to unit `to`.
-    pub(super) fn convert_unit(
-        &mut self,
-        e: ExprId,
-        base: &Ty,
-        from: &UnitTy,
-        to: &UnitTy,
-        point: bool,
-    ) {
+    fn convert_unit(&mut self, e: ExprId, base: &Ty, from: &UnitTy, to: &UnitTy, point: bool) {
         if from == to {
             return;
         }
@@ -163,19 +156,13 @@ impl Checker<'_> {
         Some(UnitTy::atom(UnitAtom::Named(i as u32, name.into())))
     }
 
-    /// `l op r` where an operand is a quantity (`unit.op.*`): `lt` is the left's type, and `rt`
-    /// the right's if it was inferred already. `l` is the left operand, which may be converted
-    /// (not in a compound assignment, where the right one is converted to it).
-    #[allow(clippy::too_many_arguments)]
+    /// `l op r` where an operand is a quantity (`unit.op.*`).
     pub(super) fn quantity_binary(
         &mut self,
         e: ExprId,
         range: TextRange,
         op: BinaryOp,
-        lt: &Ty,
-        l: Option<ExprId>,
-        r: ExprId,
-        rt: Option<Ty>,
+        Operands { l, lt, r, rt }: Operands<'_>,
     ) -> Ty {
         let (lb, lu) = self.norm(lt).split_unit();
         let lb = self.norm(&lb);
@@ -575,16 +562,17 @@ impl Checker<'_> {
 
     /// A method call on a quantity, or a quantity's method on a number (`unit.method.*`): its
     /// type, or `None` if it is an ordinary method call (a trait's, `clone`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn quantity_method(
         &mut self,
-        e: ExprId,
-        receiver: ExprId,
+        MethodCall {
+            e,
+            receiver,
+            name,
+            name_range,
+            given,
+            args,
+        }: MethodCall<'_>,
         rt: &Ty,
-        name: &str,
-        name_range: TextRange,
-        given: Option<&[Ty]>,
-        args: &[ExprId],
     ) -> Option<Ty> {
         let rn = self.norm(rt);
         let through = matches!(rn, Ty::Ref(..));
@@ -1233,6 +1221,29 @@ impl Checker<'_> {
         }
         self.out.pat_values.insert(p, (lo, hi));
     }
+}
+
+/// The operands of an operator on a quantity.
+pub(super) struct Operands<'c> {
+    /// The left one, which may be converted: not in a compound assignment, where the right one
+    /// is converted to it.
+    pub(super) l: Option<ExprId>,
+    /// Its type.
+    pub(super) lt: &'c Ty,
+    pub(super) r: ExprId,
+    /// The right one's type, if it was inferred already.
+    pub(super) rt: Option<Ty>,
+}
+
+/// A method call as it is written: `receiver.name::<given>(args)`.
+#[derive(Clone, Copy)]
+pub(super) struct MethodCall<'c> {
+    pub(super) e: ExprId,
+    pub(super) receiver: ExprId,
+    pub(super) name: &'c str,
+    pub(super) name_range: TextRange,
+    pub(super) given: Option<&'c [Ty]>,
+    pub(super) args: &'c [ExprId],
 }
 
 /// A method call on a quantity, or on a number of a quantity's method.

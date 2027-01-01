@@ -126,6 +126,14 @@ struct Side {
     shown: String,
 }
 
+/// A call: of `callee` with `args`, its result to `dest`, written at `range`.
+pub(super) struct Called<'a> {
+    pub(super) callee: &'a Callee,
+    pub(super) args: &'a [Operand],
+    pub(super) dest: &'a Place,
+    pub(super) range: TextRange,
+}
+
 impl Side {
     /// The side as it would be written: `amount`, `n + 1`, `0`.
     fn text(&self) -> String {
@@ -858,20 +866,21 @@ impl<'db> Pass<'_, 'db> {
         Some((Cond::Compare(clause.op, a, b), known))
     }
 
-    /// A call of `callee` with `args`, at `range` in block `b`, before anything it writes is
+    /// A call in block `b`, before anything it writes is
     /// taken to be written: reported if the arguments break a `requires` of the function it
     /// runs, whatever they are. It gives what the call's result is, if that is a condition of
     /// the callee's the facts refute: `false`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn called(
         &mut self,
         b: usize,
         st: &mut State,
         here: &InBlock,
-        callee: &Callee,
-        args: &[Operand],
-        dest: &Place,
-        range: TextRange,
+        Called {
+            callee,
+            args,
+            dest,
+            range,
+        }: Called<'_>,
     ) -> Option<bool> {
         let report = self.report.as_mut()?;
         report.told.remove(&dest.local);

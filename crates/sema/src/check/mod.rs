@@ -563,7 +563,7 @@ pub fn infer<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Inference {
 /// Type checks the body of `owner`, with the effects and errors of the functions `fx` says.
 /// The value of `bool` expression `e` of `body`, if it is known when checking: a literal, `!`,
 /// `&&` and `||` of known values, or a use of a const item in `consts`.
-pub(crate) fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) -> Option<bool> {
+fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) -> Option<bool> {
     use crate::hir::{LogicOp, UnaryOp};
     match &body.exprs[e].kind {
         ExprKind::Bool(b) => Some(*b),
@@ -599,7 +599,7 @@ pub(crate) fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) ->
 /// The `bool` const items of `program` whose values [`known_bool`] knows, each from its
 /// initialiser (and the consts it names), by passes until nothing more is learned.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
+fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
     let items = crate::typed_item_tree(db, program);
     let consts: Vec<u32> = (0..items.fns.len() as u32)
         .filter(|&f| items.fns[f as usize].is_const_item() && items.fns[f as usize].ret == Ty::Bool)
@@ -629,11 +629,7 @@ pub(crate) fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32,
 /// The types of `owner`'s body and the problems in it, every function's effects and errors
 /// being `fx`; and the functions whose effects and errors it read there, which are all of
 /// `fx` the types depend on.
-pub(crate) fn check_body<'db>(
-    db: &'db dyn Db,
-    owner: Owner<'db>,
-    fx: &Effects,
-) -> (Inference, Vec<u32>) {
+fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) -> (Inference, Vec<u32>) {
     let lowered = body(db, owner);
     let items = crate::typed_item_tree(db, owner.program(db));
     let body = &lowered.body;
@@ -1564,7 +1560,7 @@ impl Checker<'_> {
 
     /// E0605 for a part of an array or text used as a value, not behind a borrow: it has no
     /// size of its own (`expr.slice.1`).
-    pub(super) fn unsized_value(&mut self, e: ExprId) {
+    fn unsized_value(&mut self, e: ExprId) {
         if matches!(self.body.exprs[e].kind, ExprKind::Slice { .. }) {
             self.report(
                 Code::E0605,
@@ -1961,7 +1957,7 @@ impl Checker<'_> {
 /// to `f32` and 8 to `f16` and `bf16`. A
 /// widening to or from `usize` or `isize` holds whatever a pointer's width, 32 or 64 bits: `u32`
 /// to `usize` and `usize` to `u64` widen, `u64` to `usize` does not.
-pub(crate) fn widens(from: &Ty, to: &Ty) -> bool {
+fn widens(from: &Ty, to: &Ty) -> bool {
     use crate::ty::Num;
     let num = |t: &Ty| match t {
         Ty::Int => Some(None),

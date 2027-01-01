@@ -19,7 +19,7 @@ pub fn built(
 
 /// As [`built`], for `target`: the parts its manifest gives that target, compiled for its
 /// processor, for a build to link.
-pub fn built_for(
+fn built_for(
     db: &dyn Db,
     program: Program,
     project: &Project,
@@ -29,8 +29,9 @@ pub fn built_for(
     built_reached(db, program, project, target, &reached)
 }
 
-/// As [`built_for`], for one who has the C functions the program may call when compiled for
-/// `target` already (`moddil_mir::reached_c`'s): `reached`.
+/// As [`built`], for `target`: the parts its manifest gives that target, compiled for its
+/// processor, for a build to link. `reached` is the C functions the program may call when
+/// compiled for it (`moddil_mir::reached_c`'s).
 pub fn built_reached(
     db: &dyn Db,
     program: Program,

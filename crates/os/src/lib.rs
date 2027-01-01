@@ -248,7 +248,7 @@ pub fn random() -> i64 {
 /// # Panics
 ///
 /// If the OS gives no randomness.
-pub fn random_bytes(out: &mut [u8]) {
+fn random_bytes(out: &mut [u8]) {
     getrandom::fill(out).expect("the OS gives randomness");
 }
 

@@ -98,7 +98,7 @@ impl Permits {
     /// What the signature of function `func` permits, as it is declared: for an impl's
     /// method, its own, which bounds what it can do with values of its type parameters
     /// (`view.borrow.4`), though its callers see the trait's.
-    pub(super) fn of_decl(items: &ItemTree, func: u32) -> Permits {
+    fn of_decl(items: &ItemTree, func: u32) -> Permits {
         let sig = &items.fns[func as usize];
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let g = Reach::of(items, func);

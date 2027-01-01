@@ -16,18 +16,30 @@ use crate::{Code, Diagnostic, Ty};
 
 use super::{Collector, name_of, simple_binding};
 
+/// Where a function is declared.
+pub(super) struct Declared<'a> {
+    pub(super) container: Container,
+    /// The type parameters it is within: its trait's or impl's.
+    pub(super) parent: &'a Generics,
+    /// What `Self` is.
+    pub(super) self_ty: Option<&'a Ty>,
+    /// In an impl of a trait, the trait and its associated types there.
+    pub(super) impl_assoc: Option<(TraitRef, Vec<Option<Ty>>)>,
+}
+
 impl Collector<'_> {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn fn_sig(
-        &mut self,
-        f: &ast::FnItem,
-        src: Src,
-        container: Container,
-        parent: &Generics,
-        self_ty: Option<&Ty>,
-        trait_ctx: Option<u32>,
-        impl_assoc: Option<(TraitRef, Vec<Option<Ty>>)>,
-    ) -> FnSig {
+    /// The signature of `f`, declared where `place` says.
+    pub(super) fn fn_sig(&mut self, f: &ast::FnItem, src: Src, place: Declared<'_>) -> FnSig {
+        let Declared {
+            container,
+            parent,
+            self_ty,
+            impl_assoc,
+        } = place;
+        let trait_ctx = match container {
+            Container::Trait(t) => Some(t),
+            _ => None,
+        };
         let self_ty = self_ty.cloned();
         let node = f.syntax();
         let origin = self.reporter.origin(src, node.text_range());
@@ -1284,7 +1296,7 @@ pub(crate) fn error_type(ty: &Ty, at: TextRange, others: &[Ty], ds: &mut Vec<Dia
 /// The parameters a returned borrow may come from (`memory.md`: Returning borrows): those a `from`
 /// clause names, which must be borrowed parameters, or else every borrowed parameter. With none,
 /// it may return only static data (`memory.md`: Borrows of static data).
-pub(super) fn ret_sources(
+fn ret_sources(
     tree: &crate::ItemTree,
     node: &SyntaxNode,
     params: &[ParamSig],
@@ -1446,11 +1458,7 @@ fn kept_sources(
     }
 }
 
-pub(super) fn param_sig(
-    p: &ast::Param,
-    scope: &Scope,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> ParamSig {
+fn param_sig(p: &ast::Param, scope: &Scope, diagnostics: &mut Vec<Diagnostic>) -> ParamSig {
     let node = p.syntax();
     // A wrapped function's parameters have attributes, for its wrappers to read
     // (`attr.around.info.2`); nothing reads another's.

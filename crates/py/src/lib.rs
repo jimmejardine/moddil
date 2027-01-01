@@ -699,3 +699,5 @@ impl Gen<'_> {
 
 mod glue;
 mod pyi;
+#[cfg(test)]
+mod tests;
