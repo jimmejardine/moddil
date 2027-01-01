@@ -870,9 +870,7 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   test but one. The tests of a project share nothing: a thread each.
 - A process that runs a program on the standard mods lowers what `main` reaches before its
   first step: 1.1 s of `moddil run --interp` of a program that greets (`mir`'s `body` of
-  `main`), and `--wasm` generates the whole module again each run (2 s; native code is
-  kept as an object, a module is not). A module kept as the object is
-  (`moddil_interp::checked::made`).
+  `main`). The module of a `--wasm` run is P158.
 - `cargo build -p moddil` and the workspace's tests build two `moddil` programs (their
   crates' features differ), each with a cache of its own: the `tour` and `examples` steps
   check the standard mods again (14 s) after the `test` step did. One build for both.
@@ -880,6 +878,30 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s; to
   decide, as a dependency of the compiler), and `opt-level = 3` for the tests' build,
   which gains nothing (8.9 s and 21 s; the first build 3 min).
+
+**P158. A WASM run's module, kept** (`crates/wasm`, `crates/moddil`, `crates/interp`
+`checked`; M). `moddil run --wasm` and `moddil test --wasm` make the whole module again each
+run: a second run of a program that did not change lowers all `main` reaches and generates
+every function, where a native run loads the object it kept (P152,
+`moddil_interp::checked::made`). Measured on a program that greets, on the standard mods
+already checked: 2.1 s a `--wasm` run, every run, of it 1.1 s the lowering and 0.15 s Node's
+start; a native run of the same is 0.3 s after its first. The same with `mods/cli` and
+`mods/runtime` alone as dependencies (1.6 to 2.0 s), so it is not the number of mods. What
+it costs today: `a_programs_arguments_are_a_struct_everywhere::wasm` (`crates/moddil`
+`tests/cli.rs`) runs one program six times with other arguments, 13 s alone and two or
+three times that beside the other tests, and every CLI test that runs `--wasm` pays the
+same a run.
+- The module and what is loaded beside it (the JavaScript that binds it, a test's share of
+  the tests) are kept under the key the native object has: the program whole, the target
+  and the options that change the code. A run of a program that did not change reads them
+  and lowers nothing.
+- A program that changed, a compiler that changed or an option that changes the code makes
+  the module again; `MODDIL_CACHE_CHECKED=off` keeps nothing, as for native code.
+- A test that a second `--wasm` run of a program generates nothing, and that a change to
+  the program does; the time of a second run, measured before and after (a second run near
+  Node's start and the read, 0.3 to 0.5 s).
+- Not this item: a changed program's functions kept one by one (P152, "WASM's function
+  bodies"), and a page's module in the browser.
 
 ## Potential roadmap
 
