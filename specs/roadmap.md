@@ -709,9 +709,9 @@ umbrella `mods/moddil` (28 mods): a first check 9 to 11 s, one of the program un
 - A program kept whole holds its prelude's items too (1 MiB a program on the umbrella): the
   items after the base's alone, once the collector says which of the base's it changed.
 - The cache process for the other commands: `run`, `build` and `test` run or write from the database
-  in their own process, and ask the cache process nothing. A cache process that is the `moddil` in a build
-  directory keeps that file from being written again on Windows until it is stopped, and
-  nothing lists the cache processes of other compilers or cache directories that run.
+  in their own process, and ask the cache process nothing. Nothing lists the cache
+  processes of other compilers or cache directories that run. (The file a cache process
+  runs from is P159.)
 - The cache for the conformance suite, which checks in its own process and reads no entry.
 - `--timings`, further: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
@@ -871,6 +871,34 @@ conformance suite 700, the CLI's commands 640 (`moddil::cli`), standard input an
   standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s; to
   decide, as a dependency of the compiler), and `opt-level = 3` for the tests' build,
   which gains nothing (8.9 s and 21 s; the first build 3 min).
+
+**P159. The cache process runs from a copy of the compiler** (`crates/moddil`
+`cache_process.rs`, `reference/2027` and `specs/build-times.md` where they describe it; M).
+A cache process is the `moddil` it was started from, and a running program's file cannot
+be written again on Windows: one started from a build directory
+(`target/debug/moddil.exe`) makes the next build of the compiler fail at its link until
+the process is stopped, and it never sees the new compiler it is meant to end for
+(`moddil_interp::checked::identity() != compiler` is asked of a file that could not
+change).
+- `moddil cache start` copies the compiler to `moddil-agent-<hash>.exe` (no `.exe` off
+  Windows) and starts that: `<hash>` is of the compiler's identity
+  (`moddil_interp::checked::identity`), so one compiler has one copy and a second start
+  finds it. Where the copy lies is to settle in the work: beside the cache's database
+  (the per-user cache directory) keeps a build directory clean and is the first choice. A
+  copy that is there with the same hash is used as it is.
+- The process watches the file it was copied from, not itself: when that file is another
+  than it was (its identity, or gone), the process ends, as it does today on every
+  platform but Windows.
+- The copy is removed: by the process as it ends where the platform lets a running file
+  go, by the next `moddil cache start` or `stop` otherwise (a copy no process runs from),
+  and by `moddil cache clean`.
+- A command still reaches the process of its own compiler: the pipe's or socket's name is
+  of the compiler's identity, which the copy shares with the original.
+- The idle limit is 10 minutes, not 30 (`IDLE`; `MODDIL_CACHE_DAEMON_IDLE` still sets
+  another).
+- Tests, on Windows and Unix: with a cache process running, the compiler's file is written
+  again (a copy of it over itself, then another file in its place) and the process ends
+  within its next look; a second start makes no second copy; no copy is left after `stop`.
 
 ## Potential roadmap
 
