@@ -50,98 +50,11 @@ use mio::{Interest, Token};
 use crate::{Event, INTERRUPT, READ_BOUND, WRITE_BOUND};
 
 mod reactors;
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), path = "net/no_ring.rs")]
 mod ring;
 
-/// Where there is no `io_uring`: no ring is ever made.
-#[cfg(not(target_os = "linux"))]
-mod ring {
-    use std::time::Duration;
-
-    use super::Lent;
-
-    pub(super) enum Ring {}
-
-    pub(super) const MOST: usize = 0;
-
-    pub(super) const fn again(_: i32) -> bool {
-        false
-    }
-
-    pub(super) const fn refused(_: i32) -> bool {
-        false
-    }
-
-    pub(super) const fn more(_: u32) -> bool {
-        false
-    }
-
-    impl Ring {
-        pub(super) fn new() -> Option<Ring> {
-            None
-        }
-
-        #[cfg(test)]
-        pub(super) fn dirty(&self) -> bool {
-            match *self {}
-        }
-
-        pub(super) fn submit(&self) {
-            match *self {}
-        }
-
-        pub(super) fn wait(&self, _: Option<Duration>, _: &mut Vec<(u64, i32, u32)>) -> bool {
-            match *self {}
-        }
-
-        pub(super) fn stays(&self) -> bool {
-            match *self {}
-        }
-
-        pub(super) fn refuse(&self) {
-            match *self {}
-        }
-
-        pub(super) fn receive_on(&self, _: i32, _: u64, _: u32) {
-            match *self {}
-        }
-
-        pub(super) fn limits(&self) -> bool {
-            match *self {}
-        }
-
-        pub(super) fn refuse_limit(&self) {
-            match *self {}
-        }
-
-        pub(super) fn brought(&self, _: i32, _: u32, _: impl FnOnce(&[u8])) {
-            match *self {}
-        }
-
-        pub(super) fn wake(&self) {
-            match *self {}
-        }
-
-        pub(super) fn wake_from(&self, _: &Ring) {
-            match *self {}
-        }
-
-        pub(super) fn receive(&self, _: i32, _: &mut Lent, _: u64) {
-            match *self {}
-        }
-
-        pub(super) fn cancel(&self, _: u64) {
-            match *self {}
-        }
-
-        pub(super) fn send(&self, _: i32, _: &mut Lent, _: usize, _: u64) {
-            match *self {}
-        }
-    }
-}
-
 use reactors::{Back, Reactor, Reactors, Wait};
-use ring::Ring;
+use ring::{Ring, fd};
 
 /// What wakes a wait for readiness.
 const WAKE: Token = Token(usize::MAX);
@@ -164,17 +77,6 @@ const fn data(id: usize, kind: u64) -> u64 {
 /// `MODDIL_NET_IO=epoll`: no reactor waits for completions.
 fn readiness_asked() -> bool {
     moddil_env::NET_IO.is("epoll")
-}
-
-#[cfg(unix)]
-fn fd(socket: &impl std::os::fd::AsRawFd) -> i32 {
-    socket.as_raw_fd()
-}
-
-/// No ring is made here, so no socket's number is asked for.
-#[cfg(not(unix))]
-fn fd<T>(_: &T) -> i32 {
-    -1
 }
 
 /// Bytes a ring's kernel reads or writes while an operation is under way: lent with the

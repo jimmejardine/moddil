@@ -11,11 +11,10 @@ mod interrupt_tests;
 pub mod net;
 mod out;
 mod stdin;
+#[cfg_attr(unix, path = "sys/unix/mod.rs")]
+#[cfg_attr(windows, path = "sys/windows/mod.rs")]
+mod sys;
 pub mod term;
-#[cfg(unix)]
-mod unix;
-#[cfg(windows)]
-mod win;
 
 pub use out::{
     BLOCK, GONE, Kept, capture, captured, flush_stdout, keep, kept, when_gone, write_stderr,

@@ -16,12 +16,12 @@
 //! The token is exact: there is one when a [`take`] would give bytes at once, or would find
 //! the end, and none otherwise. A `select` that waits on it is chosen only for something.
 
-#![allow(unsafe_code)]
-
 use moddil_sched::Held as _;
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Condvar, Mutex, MutexGuard};
+
+use crate::sys;
 
 /// Called with each line standard input brings while it has no other reader: whether to go on.
 pub(crate) type OnLine = Box<dyn FnMut(&str) -> bool + Send>;
@@ -176,22 +176,22 @@ fn pump() {
             }
         }
         // Not held while it waits: who reads may change meanwhile.
-        let waited = sys::wait(&mut buf, || input().wanted());
+        let waited = sys::stdin::wait(&mut buf, || input().wanted());
         let mut i = input();
         match waited {
-            Waited::Read(n) => i.bring(&buf[..n]),
-            Waited::Ready if i.flows() => {
+            Some(Some(n)) => i.bring(&buf[..n]),
+            Some(None) if i.flows() => {
                 // If another reader took it meanwhile, it is looked at again.
-                if let Some(n) = sys::read(&mut buf) {
+                if let Some(n) = sys::stdin::read(&mut buf) {
                     i.bring(&buf[..n]);
                 }
             }
-            Waited::Ready if i.asks() => {
+            Some(None) if i.asks() => {
                 i.ready = true;
                 i.token();
             }
             // Nobody wants it; or its reader left while it waited.
-            Waited::Stopped | Waited::Ready => {}
+            None | Some(None) => {}
         }
     }
 }
@@ -303,7 +303,7 @@ pub(crate) fn take(out: &mut [u8], through: Option<u8>) -> usize {
     }
     if i.held.is_empty() && std::mem::take(&mut i.ready) {
         let mut buf = vec![0u8; READ];
-        match sys::read(&mut buf) {
+        match sys::stdin::read(&mut buf) {
             Some(0) => i.end(),
             Some(n) => i.held.extend_from_slice(&buf[..n]),
             None => {}
@@ -350,7 +350,7 @@ pub(crate) fn close() {
         return;
     }
     if !i.wanted() {
-        sys::stop();
+        sys::stdin::stop();
     }
     CHANGED.notify_all();
 }
@@ -362,261 +362,14 @@ pub(crate) fn close() {
 /// there is something to read; nor of a Windows console once a key of a line is typed).
 pub fn read_when_ready(buf: &mut [u8], wanted: impl Fn() -> bool) -> Option<usize> {
     loop {
-        match sys::wait(buf, &wanted) {
-            Waited::Stopped => return None,
-            Waited::Read(n) => return Some(n),
-            Waited::Ready if !wanted() => return None,
-            Waited::Ready => {
-                if let Some(n) = sys::read(buf) {
+        match sys::stdin::wait(buf, &wanted)? {
+            Some(n) => return Some(n),
+            None if !wanted() => return None,
+            None => {
+                if let Some(n) = sys::stdin::read(buf) {
                     return Some(n);
                 }
             }
         }
-    }
-}
-
-/// What a wait for standard input came to. Only Windows' wait reads, and is stopped.
-enum Waited {
-    /// A read would not wait.
-    Ready,
-    /// Bytes were read into the buffer: how many, none at the end.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Read(usize),
-    /// Nobody wants it any more.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Stopped,
-}
-
-#[cfg(unix)]
-mod sys {
-    use super::Waited;
-
-    pub(super) fn stop() {}
-
-    /// Waits until a read of standard input would not wait: it has bytes, or has ended.
-    /// Nothing is read, and the descriptor is left as it was found (it may be shared).
-    pub(super) fn wait(_buf: &mut [u8], _wanted: impl Fn() -> bool) -> Waited {
-        let mut fd = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        loop {
-            // SAFETY: `fd` is one `pollfd` of ours.
-            let n = unsafe { libc::poll(&raw mut fd, 1, -1) };
-            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                return Waited::Ready;
-            }
-        }
-    }
-
-    /// Reads standard input once: how many bytes, none at its end (or if it cannot be read);
-    /// `None` if it has nothing now after all.
-    pub(super) fn read(buf: &mut [u8]) -> Option<usize> {
-        loop {
-            // SAFETY: `buf` is ours, and as long as said.
-            let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
-            if let Ok(n) = usize::try_from(n) {
-                return Some(n);
-            }
-            match std::io::Error::last_os_error().kind() {
-                std::io::ErrorKind::Interrupted => {}
-                std::io::ErrorKind::WouldBlock => return None,
-                _ => return Some(0),
-            }
-        }
-    }
-}
-
-#[cfg(windows)]
-mod sys {
-    use std::io::Read;
-    use std::sync::atomic::{AtomicPtr, Ordering};
-    use std::time::Duration;
-
-    use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, FILE_TYPE_PIPE, GetFileType};
-    use windows_sys::Win32::System::Console::{
-        ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode, GetStdHandle, INPUT_RECORD, KEY_EVENT,
-        PeekConsoleInputW, ReadConsoleInputW, STD_INPUT_HANDLE,
-    };
-    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
-
-    use super::Waited;
-
-    /// The event that ends a wait for the console ([`stop`]): made when first asked for, and
-    /// kept for the process's life. Null if the OS gave none.
-    fn cancel() -> HANDLE {
-        static EVENT: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
-        let e = EVENT.load(Ordering::Acquire);
-        if !e.is_null() {
-            return e;
-        }
-        // SAFETY: an event of no name, which resets itself when a wait takes it.
-        let new = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
-        match EVENT.compare_exchange(
-            std::ptr::null_mut(),
-            new,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => new,
-            Err(first) => {
-                if !new.is_null() {
-                    // SAFETY: the event just made, which nobody else has.
-                    unsafe {
-                        windows_sys::Win32::Foundation::CloseHandle(new);
-                    }
-                }
-                first
-            }
-        }
-    }
-
-    /// Ends the thread's wait for the console: nobody wants it. A read of a line that has
-    /// begun is left to end with the line, which is then the next reader's: ended from
-    /// here (`CancelSynchronousIo`), a line typed whole that the read was just taking would
-    /// be lost with it.
-    pub(super) fn stop() {
-        let e = cancel();
-        if !e.is_null() {
-            // SAFETY: the event is the process's own.
-            unsafe {
-                SetEvent(e);
-            }
-        }
-    }
-
-    /// How long a wait for the console goes without asking whether it is still wanted: for
-    /// who has no [`stop`] called for it (a runner that reads for its program).
-    const ASK: u32 = 100;
-
-    /// Whether `record` is a key that begins or adds to a line: a key down that is no
-    /// modifier alone, or a character a key's release brings (one typed by its number, with
-    /// Alt held). A window's focus, its size, the mouse and the rest are nothing to read.
-    fn keyed(record: &INPUT_RECORD) -> bool {
-        if u32::from(record.EventType) != KEY_EVENT {
-            return false;
-        }
-        // SAFETY: a key event's record is a key's.
-        let key = unsafe { record.Event.KeyEvent };
-        // SAFETY: both readings of the character are 16 bits of it.
-        let character = unsafe { key.uChar.UnicodeChar };
-        // Shift, Ctrl, Alt (either side), Caps Lock, the Windows keys, Num Lock, Scroll Lock.
-        let modifier = matches!(
-            key.wVirtualKeyCode,
-            0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5
-        );
-        character != 0 || (key.bKeyDown != 0 && !modifier)
-    }
-
-    /// Waits until the console `handle` has a key typed, while `wanted`: whether it has (or
-    /// cannot be asked, which the read then says). What it has before a key that is none is
-    /// taken off it, as a read of a line would. With the terminal's own input sequences on
-    /// (`ENABLE_VIRTUAL_TERMINAL_INPUT`) every event may be bytes of one, so any is read.
-    fn typed(handle: HANDLE, wanted: &impl Fn() -> bool) -> bool {
-        let handles = [handle, cancel()];
-        let count = if handles[1].is_null() { 1 } else { 2 };
-        loop {
-            // SAFETY: the handle is the process's own, and each call is given one record and
-            // one count of ours to write.
-            unsafe {
-                let mut record: INPUT_RECORD = std::mem::zeroed();
-                let (mut n, mut mode) = (0u32, 0u32);
-                if PeekConsoleInputW(handle, &raw mut record, 1, &raw mut n) == 0
-                    || GetConsoleMode(handle, &raw mut mode) == 0
-                {
-                    return true;
-                }
-                if n > 0 {
-                    if mode & ENABLE_VIRTUAL_TERMINAL_INPUT != 0 || keyed(&record) {
-                        return true;
-                    }
-                    if ReadConsoleInputW(handle, &raw mut record, 1, &raw mut n) == 0 {
-                        return true;
-                    }
-                    continue;
-                }
-                match WaitForMultipleObjects(count, handles.as_ptr(), 0, ASK) {
-                    WAIT_OBJECT_0 => {}
-                    // Asked to stop, or time to ask: it goes on if it is wanted after all.
-                    w if w == WAIT_OBJECT_0 + 1 || w == WAIT_TIMEOUT => {
-                        if !wanted() {
-                            return false;
-                        }
-                    }
-                    _ => return true,
-                }
-            }
-        }
-    }
-
-    /// Waits until a read of standard input would not wait, if that can be seen without
-    /// reading it: a pipe is asked what it holds, a little later each time, while `wanted`;
-    /// a file always has its bytes or its end. A console is waited for, its handle and the
-    /// event that ends the wait, until a key is typed, and then read: a line of it is echoed
-    /// and edited only by a read of it, so the read lasts from the line's first key to its
-    /// last.
-    pub(super) fn wait(buf: &mut [u8], wanted: impl Fn() -> bool) -> Waited {
-        // SAFETY: the handle is the process's own, and what is written is a `u32` of ours.
-        let (handle, kind, console) = unsafe {
-            let h = GetStdHandle(STD_INPUT_HANDLE);
-            let mut mode = 0u32;
-            (h, GetFileType(h), GetConsoleMode(h, &raw mut mode) != 0)
-        };
-        if kind == FILE_TYPE_CHAR && console {
-            if !typed(handle, &wanted) {
-                return Waited::Stopped;
-            }
-            return Waited::Read(std::io::stdin().lock().read(buf).unwrap_or(0));
-        }
-        if kind != FILE_TYPE_PIPE {
-            return Waited::Ready;
-        }
-        let mut pause = Duration::from_micros(500);
-        loop {
-            let mut there = 0u32;
-            // SAFETY: nothing is copied, and how much the pipe holds is a `u32` of ours.
-            let asked = unsafe {
-                PeekNamedPipe(
-                    handle,
-                    std::ptr::null_mut(),
-                    0,
-                    std::ptr::null_mut(),
-                    &raw mut there,
-                    std::ptr::null_mut(),
-                )
-            };
-            // A pipe that cannot be asked has ended: the read says so.
-            if asked == 0 || there > 0 {
-                return Waited::Ready;
-            }
-            if !wanted() {
-                return Waited::Stopped;
-            }
-            std::thread::sleep(pause);
-            pause = (pause * 2).min(Duration::from_millis(16));
-        }
-    }
-
-    /// Reads standard input once: how many bytes, none at its end (or if it cannot be read).
-    pub(super) fn read(buf: &mut [u8]) -> Option<usize> {
-        Some(std::io::stdin().lock().read(buf).unwrap_or(0))
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-mod sys {
-    use super::Waited;
-
-    pub(super) fn stop() {}
-
-    pub(super) fn wait(_buf: &mut [u8], _wanted: impl Fn() -> bool) -> Waited {
-        Waited::Ready
-    }
-
-    pub(super) fn read(_buf: &mut [u8]) -> Option<usize> {
-        Some(0)
     }
 }

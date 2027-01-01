@@ -260,7 +260,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     // pipe is not opened by the modes that make a file.
     let mut o = std::fs::OpenOptions::new();
     o.write(true);
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::sys::overlapped::OVERLAPPED);
     let near = o.open(&path).expect("the near end");
     let h = Handle::opened(near, crate::files::WRITE).expect("a handle");
     let bytes: Vec<u8> = (0..1usize << 20).map(|i| (i % 253).fit::<u8>()).collect();

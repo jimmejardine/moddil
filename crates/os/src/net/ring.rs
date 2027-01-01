@@ -152,6 +152,11 @@ unsafe impl Sync for Sink {}
 // SAFETY: as above.
 unsafe impl Send for Sink {}
 
+/// The number of `socket`, for a ring.
+pub(super) fn fd(socket: &impl AsRawFd) -> i32 {
+    socket.as_raw_fd()
+}
+
 pub(super) struct Ring {
     ring: IoUring,
     /// Held while an entry is pushed: the submission queue is one.

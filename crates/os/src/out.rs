@@ -13,6 +13,8 @@ use moddil_sched::Held as _;
 use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard};
 
+use crate::sys;
+
 /// How many bytes standard output holds before it writes them, unless it is a terminal.
 pub const BLOCK: usize = 1 << 16;
 
@@ -80,45 +82,12 @@ fn gone(e: &std::io::Error) -> ! {
     if e.kind() != std::io::ErrorKind::BrokenPipe {
         let _ = writeln!(std::io::stderr(), "moddil: standard output: {e}");
     }
-    end(GONE)
-}
-
-/// Ends the process now, with `code`, as a signal would: nothing is run on the way out. Not
-/// by `exit`: on Windows `ExitProcess` runs the calling thread's destructors of thread-locals,
-/// and the thread that found standard output gone holds what standard output holds locked;
-/// where the run's state is one of its thread-locals (the native deterministic runtime), its
-/// [`crate::Os`] is dropped there, which writes what standard output holds, and waits for
-/// that lock for ever, the process's one thread left.
-#[allow(unsafe_code)]
-fn end(code: i32) -> ! {
-    #[cfg(windows)]
-    // SAFETY: the process's own handle, which needs no closing.
-    unsafe {
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-        TerminateProcess(GetCurrentProcess(), code.cast_unsigned());
-    }
-    #[cfg(unix)]
-    // SAFETY: `_exit` takes a number and does not return.
-    unsafe {
-        libc::_exit(code);
-    }
-    #[allow(unreachable_code)]
-    std::process::exit(code)
-}
-
-/// A write to a pipe whose reader is gone fails, and does not end the process by a signal
-/// that says nothing of why: set once, where the process is not Rust's own (a built program's
-/// `main` is the runtime's).
-fn no_signal() {
-    #[cfg(unix)]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        // SAFETY: setting a signal's disposition, to one that runs no code.
-        #[allow(unsafe_code)]
-        ONCE.call_once(|| unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        });
-    }
+    // Not by `exit`: on Windows `ExitProcess` runs the calling thread's destructors of
+    // thread-locals, and the thread that found standard output gone holds what standard output
+    // holds locked; where the run's state is one of its thread-locals (the native deterministic
+    // runtime), its `Os` is dropped there, which writes what standard output holds, and waits
+    // for that lock for ever, the process's one thread left.
+    sys::process::end(GONE)
 }
 
 /// Writes what `held` holds to standard output.
@@ -126,7 +95,7 @@ fn flush(held: &mut Held) {
     if held.bytes.is_empty() {
         return;
     }
-    no_signal();
+    sys::process::no_signal();
     if let Err(e) = held.write_to(&mut std::io::stdout().lock()) {
         gone(&e);
     }

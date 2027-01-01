@@ -2,6 +2,8 @@
 //! under way until something ends it: a pipe nothing has written to (a FIFO on Linux, a named
 //! pipe on Windows). Each test is skipped where this OS does file I/O on threads.
 
+#![allow(unsafe_code)]
+
 use moddil_cast::Fit;
 use std::io::Write;
 use std::sync::mpsc;
@@ -427,7 +429,7 @@ fn a_write_cancelled_part_of_the_way_leaves_the_position_past_what_it_wrote() {
         at: None,
         bytes: b"0123456789".to_vec(),
     };
-    let s = super::made(
+    let s = super::way::made(
         &h,
         op,
         Box::new(move || {
@@ -436,7 +438,7 @@ fn a_write_cancelled_part_of_the_way_leaves_the_position_past_what_it_wrote() {
     );
     s.cancelling
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    super::iocp::completes(&s, 4, None);
+    super::way::engine::completes(&s, 4, None);
     rx.recv_timeout(LONG).expect("woken");
     assert_eq!(
         s.result.load(std::sync::atomic::Ordering::Acquire),
@@ -465,24 +467,24 @@ fn a_walk_asked_to_end_stops_at_the_step_the_kernel_had_done() {
     assert!(w.stepped(fd(&dir)));
     assert!(!w.stepped(fd(&dir.join("f"))));
     assert!(w.take().expect("ended").is_ok());
-    assert!(!w.cancel(), "ended: nothing to ask the kernel");
+    assert!(!w.asks(), "ended: nothing to ask the kernel");
     // Asked to end between its steps: no further, and what it had opened is closed.
     let w = walk();
-    assert!(w.cancel());
+    assert!(w.asks());
     assert!(!w.stepped(fd(&dir)));
     assert_eq!(w.take().expect("ended").err(), Some(CANCELLED));
     // Its step cancelled, or interrupted in a worker of the kernel's.
     for r in [-libc::ECANCELED, -libc::EINTR, -512] {
         let w = walk();
         assert!(w.stepped(fd(&dir)));
-        assert!(w.cancel());
+        assert!(w.asks());
         assert!(!w.stepped(r));
         assert_eq!(w.take().expect("ended").err(), Some(CANCELLED), "{r}");
     }
     // Asked to end as the kernel did its last step: the file is opened.
     let w = walk();
     assert!(w.stepped(fd(&dir)));
-    assert!(w.cancel());
+    assert!(w.asks());
     assert!(!w.stepped(fd(&dir.join("f"))));
     assert!(w.take().expect("ended").is_ok());
     // Not asked to: a step the kernel cancelled is a failure, as before.

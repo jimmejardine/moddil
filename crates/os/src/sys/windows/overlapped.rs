@@ -1,5 +1,5 @@
 //! Windows' overlapped I/O, which each file this crate opens is opened for
-//! ([`crate::files::Paths::open`]), so that [`crate::aio`]'s completion port can do its reads and
+//! ([`super::files::Open`]), so that [`crate::aio`]'s completion port can do its reads and
 //! writes. A file opened so has no position of the OS's, and `std`'s reads and writes refuse to
 //! wait for it, so a read or write done here, where the caller waits, says where, and waits on
 //! an event of its thread's: one whose low bit is set, so that no completion goes to the port.
@@ -30,13 +30,6 @@ pub(crate) const ABORTED: i32 = ERROR_OPERATION_ABORTED.cast_signed();
 
 /// `FILE_FLAG_OVERLAPPED`, for `OpenOptionsExt::custom_flags`.
 pub(crate) const OVERLAPPED: u32 = 0x4000_0000;
-
-/// `FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES`, for `OpenOptionsExt::access_mode`: what
-/// reading and setting a file's times and attributes needs, which a read-only file gives too.
-pub(crate) const ATTRIBUTES: u32 = 0x0080 | 0x0100;
-
-/// `FILE_FLAG_BACKUP_SEMANTICS`, for `OpenOptionsExt::custom_flags`: a directory opens too.
-pub(crate) const BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
 /// The offset that writes at the end of a file.
 pub(crate) const END: u64 = u64::MAX;
@@ -96,9 +89,9 @@ fn transfer(f: &File, write: bool, offset: u64, p: *mut u8, n: usize) -> Result<
             }
             // Until it completes, or the thread's call is asked to end: it is then
             // cancelled, and its completion, which says what became of it, waited for.
-            let stop = crate::interrupt::event();
+            let stop = super::interrupt::event();
             #[cfg(test)]
-            crate::interrupt::waits();
+            super::interrupt::waits();
             let first = match stop {
                 Some(stop) => WaitForMultipleObjects(2, [event, stop].as_ptr(), 0, INFINITE),
                 None => WaitForSingleObject(event, INFINITE),

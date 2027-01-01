@@ -1,7 +1,7 @@
 //! A completion port of the process's own, started at the first file operation that asks for
 //! it, with a thread waiting on it. A file is tied to it at its first read or write here; each
-//! operation's `OVERLAPPED` is the first field of its [`Shared`], kept in `ops` by its address
-//! until its completion comes. A file opened for overlapped I/O has no position of the OS's: a
+//! operation under way is an [`Issued`], whose first field is its `OVERLAPPED`, kept in `ops` by
+//! its address, its number, until its completion comes. A file opened for overlapped I/O has no position of the OS's: a
 //! read or write at the position uses the one [`crate::files`] keeps, and moves it on once it
 //! has completed, past the bytes it read or wrote, those of a write that failed or was cancelled
 //! part of the way too.
@@ -12,8 +12,11 @@
 //! thread that issues the rest of a write looks at the mark after it has, and cancels that step
 //! if it is set: so no step stays under way that nothing has asked to end.
 
+#![allow(unsafe_code)]
+
 use moddil_cast::Fit;
 use moddil_sched::Held as _;
+use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::Ordering;
@@ -31,13 +34,49 @@ use windows_sys::Win32::System::Threading::INFINITE;
 
 use super::{CHUNK, Kind, Shared};
 use crate::files::{CANCELLED, OTHER, code};
-use crate::win::{END, overlapped};
+use crate::sys::overlapped::{END, overlapped};
+
+/// An operation under way, and what the OS fills in of it: first, so that a completion's
+/// `OVERLAPPED` is at its operation's address.
+#[repr(C)]
+struct Issued {
+    ov: UnsafeCell<OVERLAPPED>,
+    shared: Arc<Shared>,
+}
+
+// SAFETY: the `OVERLAPPED` is the OS's while a step of the operation is under way, and is
+// written only before one is issued.
+unsafe impl Send for Issued {}
+// SAFETY: as above.
+unsafe impl Sync for Issued {}
+
+impl Issued {
+    fn new(s: &Arc<Shared>) -> Arc<Issued> {
+        Arc::new(Issued {
+            ov: UnsafeCell::new(overlapped(0, std::ptr::null_mut())),
+            shared: s.clone(),
+        })
+    }
+
+    /// Its number: where its `OVERLAPPED` is.
+    fn key(&self) -> usize {
+        self.ov.get() as usize
+    }
+
+    /// Asks the OS to cancel the step under way, if one is.
+    fn cancel(&self) {
+        let h = self.shared.file.open().file.as_raw_handle();
+        // SAFETY: the file is open while the operation holds it, and the `OVERLAPPED` lives as
+        // long as this does.
+        unsafe { CancelIoEx(h, self.ov.get()) };
+    }
+}
 
 pub(super) struct Port {
     /// The port's handle.
     port: usize,
     /// The operations under way, by their `OVERLAPPED`'s address.
-    ops: Mutex<HashMap<usize, Arc<Shared>>>,
+    ops: Mutex<HashMap<usize, Arc<Issued>>>,
 }
 
 /// The process's port, started at the first call: none where `MODDIL_FILE_IO=threads`, or where
@@ -89,34 +128,53 @@ pub(super) fn able(file: &crate::files::Handle, sync: bool) -> bool {
     !sync && port().is_some_and(|p| tied(p, file))
 }
 
-/// Starts operation `s`.
-pub(super) fn start(s: &Arc<Shared>) {
-    let p = port().expect("a completion port, as `able` said");
-    p.ops.lock().held().insert(s.ov.get() as usize, s.clone());
-    p.issue(s);
+/// What [`super::backend`] calls it.
+pub(super) const NAME: &str = "iocp";
+
+/// Whether the process has a port.
+pub(super) fn there() -> bool {
+    port().is_some()
 }
 
-/// Asks the OS to cancel operation `s`.
-pub(super) fn cancel(s: &Shared) {
-    let h = s.file.open().file.as_raw_handle();
-    // SAFETY: the file is open while `s` holds it, and `s`'s `OVERLAPPED` lives until its
-    // completion has come.
-    unsafe { CancelIoEx(h, s.ov.get()) };
+/// Starts operation `s`: its number.
+pub(super) fn start(s: &Arc<Shared>) -> u64 {
+    let p = port().expect("a completion port, as `able` said");
+    let op = Issued::new(s);
+    let key = op.key();
+    p.ops.lock().held().insert(key, op.clone());
+    p.issue(&op);
+    key as u64
+}
+
+/// Asks the OS to cancel operation `s`, number `id`.
+pub(super) fn cancel(s: &Shared, id: u64) {
+    let Some(p) = port() else { return };
+    let op = usize::try_from(id)
+        .ok()
+        .and_then(|key| p.ops.lock().held().get(&key).cloned());
+    // None once it has completed; another's, if its place has been taken since.
+    if let Some(op) = op
+        && std::ptr::eq(&raw const *op.shared, s)
+    {
+        op.cancel();
+    }
 }
 
 /// A step of operation `s`, which nothing issued, completes as the port is told one has:
 /// having moved `n` bytes, with the error `failed` if it did not succeed.
 #[cfg(test)]
-pub(super) fn completes(s: &Arc<Shared>, n: usize, failed: Option<u32>) {
+pub(in crate::aio) fn completes(s: &Arc<Shared>, n: usize, failed: Option<u32>) {
     let p = port().expect("a completion port");
-    let key = s.ov.get() as usize;
-    p.ops.lock().held().insert(key, s.clone());
+    let op = Issued::new(s);
+    let key = op.key();
+    p.ops.lock().held().insert(key, op);
     p.complete(key, n, failed);
 }
 
 impl Port {
-    /// Issues operation `s`, or the rest of a write.
-    fn issue(&self, s: &Shared) {
+    /// Issues operation `op`, or the rest of a write.
+    fn issue(&self, op: &Issued) {
+        let s = &op.shared;
         let open = s.file.open();
         let done = s.written.load(Ordering::Acquire);
         let at = match (s.at, open.appends) {
@@ -125,7 +183,7 @@ impl Port {
             (None, _) => *open.pos.lock().held() + done as u64,
         };
         let h = open.file.as_raw_handle();
-        let ov: *mut OVERLAPPED = s.ov.get();
+        let ov: *mut OVERLAPPED = op.ov.get();
         // SAFETY: the `OVERLAPPED` and the buffer are the operation's, which `ops` keeps until
         // the completion has come; neither moves.
         let ok = unsafe {
@@ -174,9 +232,10 @@ impl Port {
     /// The step of the operation whose `OVERLAPPED` is at `key` has completed, having moved
     /// `n` bytes, with the error `failed` if it did not succeed.
     fn complete(&self, key: usize, n: usize, failed: Option<u32>) {
-        let Some(s) = self.ops.lock().held().get(&key).cloned() else {
+        let Some(op) = self.ops.lock().held().get(&key).cloned() else {
             return;
         };
+        let s = &op.shared;
         let open = s.file.open();
         let positional = s.at.is_none();
         let cancelling = s.cancelling();
@@ -206,11 +265,11 @@ impl Port {
                 // The first of its bytes are written, and the rest are not asked for.
                 None if cancelling => CANCELLED,
                 None => {
-                    self.issue(&s);
+                    self.issue(&op);
                     // Asked to end while no step was under way: the asking's own cancel found
                     // nothing then.
                     if s.cancelling() {
-                        cancel(&s);
+                        op.cancel();
                     }
                     return;
                 }

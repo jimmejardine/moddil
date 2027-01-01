@@ -1,21 +1,89 @@
-//! A path opened by the ring, a step at a time ([`super::Walk`]): each step's `openat2` is the
+//! A path opened by the ring, a step at a time ([`Walk`]): each step's `openat2` is the
 //! kernel's to do while the caller goes on, the directory one step opened being where the next
 //! is resolved. A step beneath a root's directory is resolved by the kernel so that it stays
 //! there (`RESOLVE_BENEATH`): a symbolic link that leads out, or to an absolute path, fails the
 //! step (`EXDEV`, [`OUTSIDE`]).
 
+#![allow(unsafe_code)]
+
 use moddil_sched::Held as _;
 use std::ffi::CString;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use io_uring::{opcode, squeue, types};
 
 use super::AGAIN;
-use super::uring::interrupted;
+use super::way::engine::{self, interrupted};
+use super::way::{Canceller, Ends};
 use crate::files::{CANCELLED, OTHER, OUTSIDE, code};
+
+/// A path to open a step at a time, each step resolved in the directory the one before opened
+/// (the first as the OS resolves it): what [`crate::files::Paths::walk_open`] and
+/// [`crate::files::Paths::walk_stat`] make, for [`submit_walk`].
+pub struct Walk(Arc<WalkShared>);
+
+impl Walk {
+    /// A walk of `steps`, each a path and whether it stays beneath the directory before it, the
+    /// last opened with the `open` flags `flags`: none for a path that names nothing (a NUL in
+    /// it, or no step).
+    pub(crate) fn new(steps: &[(std::path::PathBuf, bool)], flags: i32) -> Option<Walk> {
+        WalkShared::new(steps, flags).map(|w| Walk(Arc::new(w)))
+    }
+}
+
+/// A walk submitted ([`submit_walk`]).
+pub struct Walked {
+    shared: Arc<WalkShared>,
+    id: u64,
+}
+
+impl Walked {
+    /// What it ended with, once: the file its last step opened, or an error code (`os.file.2`,
+    /// or [`AGAIN`]). None before it has ended.
+    #[must_use]
+    pub fn take(&self) -> Option<Result<File, i64>> {
+        self.shared.take()
+    }
+
+    /// Asks the kernel to end the step under way soon: the walk then ends
+    /// [`CANCELLED`](crate::files::CANCELLED), what it had opened closed, unless the kernel had
+    /// done its last step, whose file it then gives.
+    pub fn cancel(&self) {
+        self.shared.cancel(self.id);
+    }
+
+    /// What cancels it, for another thread to keep.
+    #[must_use]
+    pub fn canceller(&self) -> Canceller {
+        Canceller::of(self.shared.clone(), self.id)
+    }
+}
+
+impl Ends for WalkShared {
+    fn cancel(&self, id: u64) {
+        if self.asks() {
+            engine::end(id);
+        }
+    }
+}
+
+/// Whether [`submit_walk`] can open a path: the ring is there, and has `openat2`.
+#[must_use]
+pub fn able_walk() -> bool {
+    engine::ring().is_some_and(engine::Ring::walks)
+}
+
+/// Submits `walk`, which [`able_walk`] said can be: `wake` is called, on the ring's thread,
+/// once it has ended.
+#[must_use]
+pub fn submit_walk(walk: Walk, wake: Box<dyn FnOnce() + Send>) -> Walked {
+    walk.0.on_end(wake);
+    let id = engine::start_walk(&walk.0);
+    Walked { shared: walk.0, id }
+}
 
 /// One `openat2`: the path, and how it is opened.
 struct Step {
@@ -79,12 +147,12 @@ impl WalkShared {
     }
 
     /// What is called once the walk has ended.
-    pub(crate) fn on_end(&self, wake: Box<dyn FnOnce() + Send>) {
+    fn on_end(&self, wake: Box<dyn FnOnce() + Send>) {
         *self.wake.lock().held() = Some(wake);
     }
 
     /// Marks it as asked to end: whether it has not ended yet, and the kernel is to be asked.
-    pub(super) fn cancel(&self) -> bool {
+    pub(super) fn asks(&self) -> bool {
         if self.ended.load(Ordering::Acquire) {
             return false;
         }

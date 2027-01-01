@@ -184,7 +184,6 @@ mod native {
     /// Has the ring open the path `walk` makes, while the task waits with no turn: the file it
     /// opened, or none where it cannot (no ring, the run's own task, a path the kernel could
     /// not keep beneath its root while a directory moved), and the task then does it itself.
-    #[cfg(target_os = "linux")]
     fn walked(walk: impl FnOnce() -> Result<aio::Walk, i64>) -> Result<Option<std::fs::File>, i64> {
         if parallel() == 0 || !aio::able_walk() {
             return Ok(None);
@@ -315,7 +314,6 @@ mod native {
             Ok(p) => p,
             Err(c) => return c,
         };
-        #[cfg(target_os = "linux")]
         match walked(|| paths.walk_open(at, path, mode)) {
             Ok(Some(f)) => {
                 return match Handle::opened(f, mode) {
@@ -346,7 +344,6 @@ mod native {
             Ok(p) => p,
             Err(c) => return c,
         };
-        #[cfg(target_os = "linux")]
         match walked(|| paths.walk_stat(at, path, follow)) {
             Ok(Some(f)) => return moddil_os::files::stat_file(&f, out),
             Ok(None) => {}

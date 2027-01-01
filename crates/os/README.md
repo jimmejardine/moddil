@@ -20,7 +20,7 @@ arrives as events that a runtime's scheduler puts into the channels a program wa
 - `src/files.rs` and `src/aio.rs`: the table of open files, and the OS's asynchronous I/O
   (`io_uring`, a completion port).
 - `src/stdin.rs`, `src/out.rs`, `src/term.rs`: the standard streams and the terminal.
-- `src/unix.rs` and `src/win.rs`: what differs by platform.
+- `src/sys/unix/` and `src/sys/windows/`: what differs by platform, the same functions in each.
 
 ## What must stay true
 
@@ -29,6 +29,9 @@ arrives as events that a runtime's scheduler puts into the channels a program wa
 - A cancelled file operation's bytes and file are kept until the OS's own completion has come
   (`src/aio/cancel_tests.rs`).
 - A path is resolved under its root and cannot leave it (`src/files/tests.rs`).
+- A platform is chosen once, where its module is named (`src/lib.rs`: `sys`; `src/aio.rs`: how
+  the OS does a file's operations, `way`): what is common calls the module's functions and asks
+  for no platform, so a function one platform lacks does not compile there.
 - Where the kernel refuses `io_uring`, file I/O is the threads', and nothing else changes
   (`tests/seccomp.rs`, on Linux).
 

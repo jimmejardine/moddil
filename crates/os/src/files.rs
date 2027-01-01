@@ -19,17 +19,15 @@
 use moddil_cast::Fit;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, SeekFrom};
-#[cfg(not(windows))]
-use std::io::{Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-#[cfg(windows)]
-use moddil_sched::Held as _;
-
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+
+use crate::sys;
+pub(crate) use crate::sys::files::Open;
 
 /// Nothing is at the path.
 pub const NOT_FOUND: i64 = -1;
@@ -77,15 +75,13 @@ pub const KIND_SYMLINK: i64 = 2;
 pub const KIND_OTHER: i64 = 3;
 /// A time the OS does not keep.
 pub const NO_TIME: i64 = i64::MIN;
-/// A Windows error: the privilege a symbolic link needs is not held.
-const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
 
 /// A failure's code.
 #[must_use]
 pub fn code(e: &std::io::Error) -> i64 {
     match e.kind() {
         // The OS ended it because this thread's call was asked to end.
-        _ if interrupted(e) && crate::interrupt::asked() => CANCELLED,
+        _ if sys::interrupt::ended(e) && crate::interrupt::asked() => CANCELLED,
         ErrorKind::NotFound => NOT_FOUND,
         // `cap-std`'s for a path that would lead out, where the OS's own has a number.
         ErrorKind::PermissionDenied
@@ -98,53 +94,13 @@ pub fn code(e: &std::io::Error) -> i64 {
         ErrorKind::IsADirectory => IS_DIR,
         ErrorKind::NotADirectory => NOT_DIR,
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FULL,
-        _ if cfg!(windows) && e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => DENIED,
+        _ if sys::files::denied(e) => DENIED,
         _ => OTHER,
     }
 }
 
-/// Whether the OS says it ended the call undone: interrupted by a signal, or, on Windows,
-/// cancelled.
-fn interrupted(e: &std::io::Error) -> bool {
-    #[cfg(windows)]
-    if e.raw_os_error() == Some(crate::win::ABORTED) {
-        return true;
-    }
-    e.kind() == ErrorKind::Interrupted
-}
-
-/// Whether a call the OS ended undone is asked of it again: unless this thread's call is
-/// asked to end (`os.file.cancel.2`).
-#[cfg(not(windows))]
-fn again(e: &std::io::Error) -> bool {
-    e.kind() == ErrorKind::Interrupted && !crate::interrupt::asked()
-}
-
-/// `step` (which writes the first of the bytes it is given, at the place of the byte whose
-/// number it is given: how many) until all of `bytes` are written. One the OS interrupts is
-/// asked again, unless this thread's call is asked to end: the bytes written by then are
-/// written.
-#[cfg(not(windows))]
-fn write_all(
-    bytes: &[u8],
-    mut step: impl FnMut(usize, &[u8]) -> std::io::Result<usize>,
-) -> std::io::Result<()> {
-    let mut done = 0;
-    while done < bytes.len() {
-        if crate::interrupt::asked() {
-            return Err(ErrorKind::Interrupted.into());
-        }
-        match step(done, &bytes[done..]) {
-            Ok(0) => return Err(ErrorKind::WriteZero.into()),
-            Ok(n) => done += n,
-            Err(e) if again(&e) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-fn status(r: std::io::Result<()>) -> i64 {
+/// 0, or a failure's code.
+pub(crate) fn status(r: std::io::Result<()>) -> i64 {
     r.map_or_else(|e| code(&e), |()| 0)
 }
 
@@ -190,41 +146,11 @@ fn set_times(f: &File, modified: i64, accessed: i64) -> i64 {
 
 /// Makes `f` read-only, or not: 0, or an error code.
 fn set_read_only(f: &File, read_only: bool) -> i64 {
-    let r = f.metadata().and_then(|m| {
-        #[allow(unused_mut)]
+    status(f.metadata().and_then(|m| {
         let mut p = m.permissions();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let bits = p.mode();
-            p.set_mode(if read_only {
-                bits & !0o222
-            } else {
-                bits | 0o200
-            });
-        }
-        #[cfg(not(unix))]
-        p.set_readonly(read_only);
+        sys::files::set_read_only(&mut p, read_only);
         f.set_permissions(p)
-    });
-    status(r)
-}
-
-/// Sets `f`'s Unix mode bits: 0, or an error code; where there are none (Windows), `NO_FS`.
-fn set_mode(f: &File, mode: i64) -> i64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        match u32::try_from(mode) {
-            Ok(bits) => status(f.set_permissions(std::fs::Permissions::from_mode(bits & 0o7777))),
-            Err(_) => OTHER,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (f, mode);
-        NO_FS
-    }
+    }))
 }
 
 /// A file opened for reading.
@@ -241,19 +167,6 @@ pub const CREATE_NEW: i64 = 3;
 #[derive(Clone)]
 pub struct Handle(Arc<Open>);
 
-/// A file open, and whether it was opened for appending, where a write at an offset is refused.
-pub(crate) struct Open {
-    pub(crate) file: File,
-    pub(crate) appends: bool,
-    /// Its position, on Windows: a file opened for overlapped I/O, as each is there, has none of
-    /// the OS's, so each read and write says where.
-    #[cfg(windows)]
-    pub(crate) pos: std::sync::Mutex<u64>,
-    /// Whether it is tied to the completion port of [`crate::aio`], once asked.
-    #[cfg(windows)]
-    pub(crate) ported: std::sync::OnceLock<bool>,
-}
-
 /// A read's or write's result: how many bytes, or an error code.
 fn count(r: std::io::Result<usize>) -> i64 {
     r.map_or_else(|e| code(&e), |n| i64::try_from(n).unwrap_or(OTHER))
@@ -261,17 +174,9 @@ fn count(r: std::io::Result<usize>) -> i64 {
 
 impl Handle {
     fn new(file: File, appends: bool) -> Handle {
-        Handle(Arc::new(Open {
-            file,
-            appends,
-            #[cfg(windows)]
-            pos: std::sync::Mutex::new(0),
-            #[cfg(windows)]
-            ported: std::sync::OnceLock::new(),
-        }))
+        Handle(Arc::new(Open::new(file, appends)))
     }
 
-    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn open(&self) -> &Open {
         &self.0
     }
@@ -299,81 +204,44 @@ impl Handle {
     /// Whether the file was opened for appending.
     #[must_use]
     pub fn appends(&self) -> bool {
-        self.0.appends
+        self.open().appends
     }
 
     /// [`Paths::set_times`], of this file. On Windows one opened for reading cannot be set
     /// (`DENIED`): its handle has no right to.
     #[must_use]
     pub fn set_times(&self, modified: i64, accessed: i64) -> i64 {
-        set_times(&self.0.file, modified, accessed)
+        set_times(&self.open().file, modified, accessed)
     }
 
     /// [`Paths::set_read_only`], of this file.
     #[must_use]
     pub fn set_read_only(&self, read_only: bool) -> i64 {
-        set_read_only(&self.0.file, read_only)
+        set_read_only(&self.open().file, read_only)
     }
 
     /// [`Paths::set_mode`], of this file.
     #[must_use]
     pub fn set_mode(&self, mode: i64) -> i64 {
-        set_mode(&self.0.file, mode)
+        sys::files::set_mode(&self.open().file, mode)
     }
 
     /// What the file is now, as [`Paths::stat`] writes it to `out`: 0, or an error code.
     pub fn stat(&self, out: &mut [u8]) -> i64 {
-        stat_file(&self.0.file, out)
+        stat_file(&self.open().file, out)
     }
 
     /// Reads into `out` from the position: how many bytes, 0 at the end, or an error code.
     #[must_use]
     pub fn read(&self, out: &mut [u8]) -> i64 {
-        #[cfg(windows)]
-        {
-            let mut pos = self.0.pos.lock().held();
-            let n = count(crate::win::read_at(&self.0.file, *pos, out));
-            if n > 0 {
-                *pos += n.cast_unsigned();
-            }
-            n
-        }
-        #[cfg(not(windows))]
-        loop {
-            if crate::interrupt::asked() {
-                break CANCELLED;
-            }
-            match (&self.0.file).read(out) {
-                Err(e) if again(&e) => {}
-                r => break count(r),
-            }
-        }
+        count(self.open().read(out))
     }
 
     /// Writes all of `bytes` at the position (at the end, for a file open for appending): 0, or
     /// an error code.
     #[must_use]
     pub fn write(&self, bytes: &[u8]) -> i64 {
-        #[cfg(windows)]
-        {
-            let mut pos = self.0.pos.lock().held();
-            let at = if self.0.appends {
-                crate::win::END
-            } else {
-                *pos
-            };
-            let mut done = 0;
-            let r = crate::win::write_all_at(&self.0.file, at, bytes, &mut done);
-            // Past what is written, of a write that failed part of the way too.
-            if self.0.appends {
-                *pos = self.0.file.metadata().map_or(*pos, |m| m.len());
-            } else {
-                *pos += done as u64;
-            }
-            status(r)
-        }
-        #[cfg(not(windows))]
-        status(write_all(bytes, |_, rest| (&self.0.file).write(rest)))
+        status(self.open().write(bytes))
     }
 
     /// Moves the position to `offset` from `from` ([`START`], [`CURRENT`] or [`END`]): the new
@@ -389,32 +257,7 @@ impl Handle {
             END => SeekFrom::End(offset),
             _ => return OTHER,
         };
-        #[cfg(windows)]
-        {
-            let mut pos = self.0.pos.lock().held();
-            let base = match to {
-                SeekFrom::Start(n) => {
-                    return i64::try_from(n).map_or(OTHER, |n| {
-                        *pos = n.cast_unsigned();
-                        n
-                    });
-                }
-                SeekFrom::Current(_) => *pos,
-                SeekFrom::End(_) => match self.0.file.metadata() {
-                    Ok(m) => m.len(),
-                    Err(e) => return code(&e),
-                },
-            };
-            match i64::try_from(base).ok().and_then(|b| b.checked_add(offset)) {
-                Some(n) if n >= 0 => {
-                    *pos = n.cast_unsigned();
-                    n
-                }
-                _ => OTHER,
-            }
-        }
-        #[cfg(not(windows))]
-        (&self.0.file)
+        self.open()
             .seek(to)
             .map_or_else(|e| code(&e), |n| i64::try_from(n).unwrap_or(OTHER))
     }
@@ -424,9 +267,9 @@ impl Handle {
     #[must_use]
     pub fn sync(&self, data_only: bool) -> i64 {
         if data_only {
-            status(self.0.file.sync_data())
+            status(self.open().file.sync_data())
         } else {
-            status(self.0.file.sync_all())
+            status(self.open().file.sync_all())
         }
     }
 
@@ -437,20 +280,7 @@ impl Handle {
         let Ok(offset) = u64::try_from(offset) else {
             return OTHER;
         };
-        #[cfg(windows)]
-        {
-            count(read_at(&self.0.file, offset, out))
-        }
-        #[cfg(not(windows))]
-        loop {
-            if crate::interrupt::asked() {
-                break CANCELLED;
-            }
-            match read_at(&self.0.file, offset, out) {
-                Err(e) if again(&e) => {}
-                r => break count(r),
-            }
-        }
+        count(self.open().read_at(offset, out))
     }
 
     /// Writes all of `bytes` at `offset`, the position left where it was: 0, or an error code
@@ -460,10 +290,10 @@ impl Handle {
         let Ok(offset) = u64::try_from(offset) else {
             return OTHER;
         };
-        if self.0.appends {
+        if self.open().appends {
             return OTHER;
         }
-        status(write_at(&self.0.file, offset, bytes))
+        status(self.open().write_at(offset, bytes))
     }
 }
 
@@ -741,7 +571,7 @@ impl Paths {
                 if !matches!(mode, READ | WRITE | APPEND | CREATE_NEW) {
                     return Err(OTHER);
                 }
-                open_ambient(&p, mode)
+                sys::files::open_ambient(&p, mode)
             }
             Ok((Base::Beneath(d), p)) => {
                 let mut o = cap_std::fs::OpenOptions::new();
@@ -752,8 +582,7 @@ impl Paths {
                     CREATE_NEW => o.write(true).create_new(true),
                     _ => return Err(OTHER),
                 };
-                #[cfg(windows)]
-                cap_std::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
+                sys::files::for_transfers(&mut o);
                 d.open_with(p, &o).map(cap_std::fs::File::into_std)
             }
             Err(c) => return Err(c),
@@ -766,59 +595,6 @@ impl Paths {
             }
             Err(e) => Err(code(&e)),
         }
-    }
-
-    /// The steps `path` is opened by at root `at`: each a path and whether it stays beneath the
-    /// directory the one before opened, as [`Paths::locate`] and [`Paths::dir`] resolve it.
-    #[cfg(target_os = "linux")]
-    fn steps(&self, at: i64, path: &str) -> Result<Vec<(PathBuf, bool)>, i64> {
-        if at == AMBIENT {
-            return Ok(vec![(PathBuf::from(path), false)]);
-        }
-        let Some(root) = self.root_at(at) else {
-            return Err(if at < 0 { at } else { OTHER });
-        };
-        let ps = parts(path);
-        if ps.iter().any(|p| p == "..") || !ps.starts_with(&root.parts) {
-            return Err(OUTSIDE);
-        }
-        let mut steps = self.steps(root.at, &root.path)?;
-        let rest = &ps[root.parts.len()..];
-        if !rest.is_empty() {
-            steps.push((rest.iter().collect(), true));
-        }
-        Ok(steps)
-    }
-
-    /// [`Paths::open`], as a walk the ring of [`crate::aio`] does: what it opens is
-    /// [`Handle::opened`]'s to check.
-    ///
-    /// # Errors
-    ///
-    /// The error code, as [`Paths::open`] gives it.
-    #[cfg(target_os = "linux")]
-    pub fn walk_open(&self, at: i64, path: &str, mode: i64) -> Result<crate::aio::Walk, i64> {
-        let flags = match mode {
-            READ => libc::O_RDONLY,
-            WRITE => libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
-            APPEND => libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT,
-            CREATE_NEW => libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-            _ => return Err(OTHER),
-        };
-        crate::aio::Walk::new(&self.steps(at, path)?, flags | libc::O_CLOEXEC).ok_or(OTHER)
-    }
-
-    /// [`Paths::stat`], as a walk the ring of [`crate::aio`] does: it opens what is at the
-    /// path, not to read or write it, for [`stat_file`].
-    ///
-    /// # Errors
-    ///
-    /// The error code, as [`Paths::stat`] gives it.
-    #[cfg(target_os = "linux")]
-    pub fn walk_stat(&self, at: i64, path: &str, follow: bool) -> Result<crate::aio::Walk, i64> {
-        let link = if follow { 0 } else { libc::O_NOFOLLOW };
-        let flags = libc::O_PATH | libc::O_CLOEXEC | link;
-        crate::aio::Walk::new(&self.steps(at, path)?, flags).ok_or(OTHER)
     }
 
     /// The size in bytes of the file at `path`, or an error code (a directory's is `IS_DIR`).
@@ -867,26 +643,12 @@ impl Paths {
         let opened = match self.locate(at, path)? {
             (Base::Ambient, p) => {
                 let mut o = OpenOptions::new();
-                #[cfg(not(windows))]
-                o.read(true);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::OpenOptionsExt;
-                    o.access_mode(crate::win::ATTRIBUTES)
-                        .custom_flags(crate::win::BACKUP_SEMANTICS);
-                }
+                sys::files::for_attributes(&mut o);
                 o.open(p)
             }
             (Base::Beneath(d), p) => {
                 let mut o = cap_std::fs::OpenOptions::new();
-                #[cfg(not(windows))]
-                o.read(true);
-                #[cfg(windows)]
-                {
-                    use cap_std::fs::OpenOptionsExt;
-                    o.access_mode(crate::win::ATTRIBUTES)
-                        .custom_flags(crate::win::BACKUP_SEMANTICS);
-                }
+                sys::files::for_attributes_beneath(&mut o);
                 d.open_with(p, &o).map(cap_std::fs::File::into_std)
             }
         };
@@ -917,14 +679,14 @@ impl Paths {
     /// (Windows), `NO_FS`.
     #[must_use]
     pub fn set_mode(&self, at: i64, path: &str, mode: i64) -> i64 {
-        if cfg!(not(unix)) {
+        if !sys::files::MODES {
             return match self.locate(at, path) {
                 Ok(_) => NO_FS,
                 Err(c) => c,
             };
         }
         match self.attrs(at, path) {
-            Ok(f) => set_mode(&f, mode),
+            Ok(f) => sys::files::set_mode(&f, mode),
             Err(c) => c,
         }
     }
@@ -1007,8 +769,8 @@ impl Paths {
     #[must_use]
     pub fn symlink(&self, at: i64, target: &str, path: &str) -> i64 {
         match self.locate(at, path) {
-            Ok((Base::Ambient, p)) => status(symlink_ambient(target, &p)),
-            Ok((Base::Beneath(d), p)) => status(symlink_beneath(&d, target, &p)),
+            Ok((Base::Ambient, p)) => status(sys::files::symlink(target, &p)),
+            Ok((Base::Beneath(d), p)) => status(sys::files::symlink_beneath(&d, target, &p)),
             Err(c) => c,
         }
     }
@@ -1016,7 +778,7 @@ impl Paths {
     /// The target of the symbolic link at `path`, as much as fits in `out`: how many bytes it is
     /// (more than `out` holds, if it did not fit), or an error code. Beneath a root, a link to
     /// an absolute path is `OUTSIDE`. On Windows a relative target is given with `/` for each
-    /// `\`: as it was written, of a link made here (`windows_target`).
+    /// `\`: as it was written, of a link made here (`crate::sys`).
     pub fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
         let target = match self.locate(at, path) {
             Ok((Base::Ambient, p)) => std::fs::read_link(p),
@@ -1024,11 +786,7 @@ impl Paths {
             Err(c) => return c,
         };
         match target {
-            #[cfg(windows)]
-            Ok(t) if t.is_relative() => {
-                give(t.to_string_lossy().replace('\\', "/").as_bytes(), out)
-            }
-            Ok(t) => give(t.to_string_lossy().as_bytes(), out),
+            Ok(t) => give(sys::files::link_text(&t).as_bytes(), out),
             Err(e) => code(&e),
         }
     }
@@ -1117,7 +875,7 @@ impl Stat {
             accessed: nanos(m.accessed().ok()),
             created: nanos(m.created().ok()),
             read_only: m.permissions().readonly(),
-            mode: mode(m),
+            mode: sys::files::mode(m),
         }
     }
 
@@ -1131,7 +889,7 @@ impl Stat {
             accessed: nanos(std(m.accessed())),
             created: nanos(std(m.created())),
             read_only: m.permissions().readonly(),
-            mode: cap_mode(m),
+            mode: sys::files::mode_beneath(m),
         }
     }
 }
@@ -1148,117 +906,9 @@ fn kind(symlink: bool, dir: bool, file: bool) -> i64 {
     }
 }
 
-#[cfg(unix)]
-fn mode(m: &std::fs::Metadata) -> i64 {
-    use std::os::unix::fs::PermissionsExt;
-    i64::from(m.permissions().mode() & 0o7777)
-}
-
-#[cfg(not(unix))]
-fn mode(_: &std::fs::Metadata) -> i64 {
-    -1
-}
-
-#[cfg(unix)]
-fn cap_mode(m: &cap_std::fs::Metadata) -> i64 {
-    use cap_std::fs::PermissionsExt;
-    i64::from(m.permissions().mode() & 0o7777)
-}
-
-#[cfg(not(unix))]
-fn cap_mode(_: &cap_std::fs::Metadata) -> i64 {
-    -1
-}
-
-/// Opens the file at `path`, as the OS resolves it, in `mode`, for overlapped I/O.
-#[cfg(windows)]
-fn open_ambient(path: &Path, mode: i64) -> std::io::Result<File> {
-    let mut o = OpenOptions::new();
-    match mode {
-        READ => o.read(true),
-        WRITE => o.write(true).create(true).truncate(true),
-        APPEND => o.append(true).create(true),
-        _ => o.write(true).create_new(true),
-    };
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
-    o.open(path)
-}
-
-#[cfg(unix)]
-use crate::unix::open_ambient;
-
-#[cfg(unix)]
-fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
-    std::os::unix::fs::FileExt::read_at(f, out, offset)
-}
-
-#[cfg(unix)]
-fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-    write_all(bytes, |done, rest| {
-        std::os::unix::fs::FileExt::write_at(f, rest, offset + done as u64)
-    })
-}
-
-/// Windows reads and writes at an offset with overlapped I/O, which leaves the position (this
-/// crate's own) where it was.
-#[cfg(windows)]
-fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
-    crate::win::read_at(f, offset, out)
-}
-
-#[cfg(windows)]
-fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-    crate::win::write_all_at(f, offset, bytes, &mut 0)
-}
-
-#[cfg(unix)]
-fn symlink_ambient(target: &str, path: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, path)
-}
-
-#[cfg(unix)]
-fn symlink_beneath(d: &Dir, target: &str, path: &Path) -> std::io::Result<()> {
-    d.symlink(target, path)
-}
-
-/// Whether `target`, read relative to the directory of a link at `path`, is a directory now.
-#[cfg(windows)]
-fn to_dir(path: &Path, target: &str, is_dir: impl Fn(&Path) -> bool) -> bool {
-    let t = Path::new(target);
-    let full = if t.has_root() {
-        t.to_path_buf()
-    } else {
-        path.parent().unwrap_or(Path::new("")).join(t)
-    };
-    is_dir(&full)
-}
-
-/// `target` as Windows keeps a link's: with `\` for each `/`, which it does not follow a
-/// link's target through.
-#[cfg(windows)]
-fn windows_target(target: &str) -> String {
-    target.replace('/', "\\")
-}
-
-#[cfg(windows)]
-fn symlink_ambient(target: &str, path: &Path) -> std::io::Result<()> {
-    let kept = windows_target(target);
-    if to_dir(path, target, Path::is_dir) {
-        std::os::windows::fs::symlink_dir(kept, path)
-    } else {
-        std::os::windows::fs::symlink_file(kept, path)
-    }
-}
-
-#[cfg(windows)]
-fn symlink_beneath(d: &Dir, target: &str, path: &Path) -> std::io::Result<()> {
-    let kept = windows_target(target);
-    if to_dir(path, target, |p| d.metadata(p).is_ok_and(|m| m.is_dir())) {
-        d.symlink_dir(kept, path)
-    } else {
-        d.symlink_file(kept, path)
-    }
-}
+/// Elsewhere, the functions of `crate::aio`'s `no_walk`.
+#[cfg(target_os = "linux")]
+mod walk;
 
 #[cfg(test)]
 mod tests;

@@ -11,6 +11,8 @@
 //! walk's next directory) looks at the mark after it has, and cancels that step if it is set:
 //! so, whichever comes first, no step stays under way that nothing has asked to end.
 
+#![allow(unsafe_code)]
+
 use moddil_cast::Fit;
 use moddil_sched::Held as _;
 use std::collections::HashMap;
@@ -20,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use io_uring::{IoUring, Probe, opcode, squeue, types};
 
-use super::walk::WalkShared;
+use super::super::walk::WalkShared;
 use super::{CHUNK, Kind, Shared};
 use crate::files::{CANCELLED, OTHER, code};
 
@@ -30,7 +32,7 @@ const CANCEL: u64 = u64::MAX;
 /// The offset at which a read or write uses the file's position, and moves it on.
 const AT_POSITION: u64 = u64::MAX;
 
-pub(super) struct Ring {
+pub(in crate::aio) struct Ring {
     ring: IoUring,
     /// Held while an entry is pushed: the submission queue is one.
     push: Mutex<()>,
@@ -50,7 +52,7 @@ enum Job {
 
 /// The process's ring, started at the first call: none where the kernel has none, refuses one,
 /// or lacks what is needed, or where `MODDIL_FILE_IO=threads`.
-pub(super) fn ring() -> Option<&'static Ring> {
+pub(in crate::aio) fn ring() -> Option<&'static Ring> {
     static RING: OnceLock<Option<Ring>> = OnceLock::new();
     RING.get_or_init(|| {
         if super::threads_asked() {
@@ -107,7 +109,7 @@ pub(super) fn start(s: &Arc<Shared>) -> u64 {
 }
 
 /// Starts walk `w`: its number.
-pub(super) fn start_walk(w: &Arc<WalkShared>) -> u64 {
+pub(in crate::aio) fn start_walk(w: &Arc<WalkShared>) -> u64 {
     let r = ring().expect("io_uring, as `able_walk` said");
     let id = r.next.fetch_add(1, Ordering::Relaxed);
     r.ops.lock().held().insert(id, Job::Walk(w.clone()));
@@ -115,8 +117,26 @@ pub(super) fn start_walk(w: &Arc<WalkShared>) -> u64 {
     id
 }
 
+/// What [`super::backend`] calls it.
+pub(super) const NAME: &str = "io_uring";
+
+/// Whether the process has a ring.
+pub(super) fn there() -> bool {
+    ring().is_some()
+}
+
+/// Whether the ring can do an operation on a file, a sync too: any, where there is one.
+pub(super) fn able(_: &crate::files::Handle, _: bool) -> bool {
+    there()
+}
+
 /// Asks the kernel to cancel operation `id`.
-pub(super) fn cancel(id: u64) {
+pub(super) fn cancel(_: &Shared, id: u64) {
+    end(id);
+}
+
+/// Asks the kernel to end what `id` names, an operation or a walk.
+pub(in crate::aio) fn end(id: u64) {
     if let Some(r) = ring() {
         r.push(&opcode::AsyncCancel::new(id).build().user_data(CANCEL));
     }
@@ -150,7 +170,7 @@ fn entry(s: &Shared, id: u64) -> squeue::Entry {
 
 impl Ring {
     /// Whether it opens paths.
-    pub(super) fn walks(&self) -> bool {
+    pub(in crate::aio) fn walks(&self) -> bool {
         self.walks
     }
 
@@ -272,7 +292,7 @@ impl Ring {
 /// cancelled (`ECANCELED`), or one a worker of its was at, interrupted (`EINTR`, and the
 /// kernel's own `ERESTARTSYS`, `ERESTARTNOINTR`, `ERESTARTNOHAND` and `ERESTART_RESTARTBLOCK`,
 /// which an open that waited is completed with as it is).
-pub(super) fn interrupted(r: i32) -> bool {
+pub(in crate::aio) fn interrupted(r: i32) -> bool {
     matches!(-r, 4 | 125 | 512 | 513 | 514 | 516)
 }
 
