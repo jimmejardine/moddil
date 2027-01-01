@@ -1265,6 +1265,10 @@ pub enum AttrValue {
     /// what it leaves out, the function's name, and the type arguments the path gives it
     /// (`comptime.derive.reads.6`).
     Assoc(Ty, String, Option<Vec<Ty>>),
+    /// A function a trait declares, named by the trait, `Default::default`: the trait, the
+    /// function's declaration in it, and the type arguments the path gives the function. The
+    /// type it is a function of is what its use infers (`comptime.derive.reads.6`).
+    TraitFn(u32, u32, Option<Vec<Ty>>),
     /// A type, as the attribute's module names it, with holes for the arguments it leaves out
     /// (`comptime.derive.reads.7`).
     Type(Ty),

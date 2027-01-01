@@ -544,8 +544,11 @@ struct Server {
   inherent impl of it that takes no `self`, or else of the one trait the type implements that
   has such a function (`int::default`, a refinement's from its base too): its signature is
   the trait's for that type, its associated types the type's. A type with no such function or
-  with one from several traits, a method, an enum's variant, or a function named by its trait
-  (`Default::default`) is E1013;
+  with one from several traits, a method or an enum's variant is E1013;
+- a function a trait declares, named by the trait, `default = Default::default`: the type it
+  is a function of is what the template's use of it infers. Where the key declares a
+  signature, that gives the type, which has the trait (E1013), and the function is held to the
+  signature as any other is;
 - a function with type arguments for its own parameters, `default = empty::<int>`, of a type
   too (`Port::of::<int>`): each a type as the attribute's module names it, with the type's own
   parameters, and as many as the function has (E1013).

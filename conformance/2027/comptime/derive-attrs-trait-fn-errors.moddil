@@ -1,0 +1,43 @@
+// covers: comptime.derive.reads.6, comptime.derive.reads.4
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+}
+
+trait Start {
+    fn start() -> Self;
+    fn again(&self) -> Self;
+}
+
+impl Start for int {
+    fn start() -> int {
+        100
+    }
+
+    fn again(&self) -> int {
+        *self
+    }
+}
+
+#[reads(make(by: fn() -> Self))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+    }
+}
+
+#[derive(Fallback)]
+struct Settings {
+    // `String` has no `Start`.
+    #[make(by = Start::start)]  //~ E1013
+    name: String,
+    // The trait has no such function.
+    #[make(by = Start::finish)]  //~ E1013
+    count: int,
+    // A method is not a function that takes nothing.
+    #[make(by = Start::again)]  //~ E1013
+    first: int,
+}

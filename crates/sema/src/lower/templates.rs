@@ -1075,6 +1075,16 @@ impl Lowerer<'_> {
                         }
                         callee
                     }
+                    // A trait's function, for the type its use gives it.
+                    AttrValue::TraitFn(trait_, func, args) => {
+                        let n = self.items.traits[trait_ as usize].generics.params.len();
+                        ExprKind::TraitFn {
+                            trait_,
+                            func,
+                            trait_args: vec![Ty::Infer(Ty::HOLE); n - 1],
+                            args,
+                        }
+                    }
                     // A path that names no function, reported where it is written.
                     AttrValue::Path(_) => ExprKind::Missing,
                     AttrValue::Type(_) => {

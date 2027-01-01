@@ -1,0 +1,46 @@
+// covers: comptime.derive.reads.6, comptime.derive.reads.4
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+}
+
+/// A trait of the program's own, with a function that makes a value.
+trait Start {
+    fn start() -> Self;
+}
+
+impl Start for int {
+    fn start() -> int {
+        100
+    }
+}
+
+// `by` with a signature, which a trait's function is held to for the field's type, and `any`
+// with none.
+#[reads(make(by: fn() -> Self, any: fn))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else if const f.has_attr("any") { f.attr("any")() } else { f.default() }, } }
+        }
+    }
+}
+
+#[derive(Fallback)]
+struct Settings {
+    #[make(by = Default::default)]
+    retries: int,
+    #[make(by = Default::default)]
+    name: String,
+    #[make(by = Start::start)]
+    first: int,
+    #[make(any = Default::default)]
+    tags: Vec<int>,
+    port: int = 80,
+}
+
+test "a key's value names a function by its trait" {
+    let s = Settings::fallback();
+    (s.retries, s.name.len(), s.first, s.tags.len(), s.port)  // => (0, 0, 100, 0, 80)
+}

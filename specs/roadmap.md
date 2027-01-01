@@ -297,8 +297,7 @@ that is not the host's. A cross build needs:
   - the arguments of a field's type are not named (the `T` of an `Option<T>` field);
   - a type a block named is not asked about in `if const` (`W.implements(Tr)`, whether it is a
     refinement);
-  - `W { … }` makes no value of it;
-  - a function named by its trait (`default = Default::default`) is no key's value.
+  - `W { … }` makes no value of it.
 - A derive function outside the prelude has no `#[derive_for]` (I0001): `serde` writes its
   impls for the tuples of two to twelve elements out one by one, where
   `#[derive_for(tuples(2..=12))]` would make them from one template.

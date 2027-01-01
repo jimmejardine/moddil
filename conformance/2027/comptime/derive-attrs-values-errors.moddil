@@ -56,8 +56,6 @@ struct Reading {
     d: int,
     #[make(by = Port::default)]  //~ E1013
     d2: int,
-    #[make(by = Default::default)]  //~ E1013
-    d3: int,
     // A function of a type has the signature its key declares, for the type as written.
     #[make(by = Port::standard)]  //~ E1013
     e: int,
