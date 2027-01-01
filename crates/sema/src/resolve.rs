@@ -224,6 +224,19 @@ pub(crate) fn hole() -> Ty {
     Ty::Infer(Ty::HOLE)
 }
 
+/// The types in `node`'s list of types (a `fn` type's parameters, a closure bound's), none if
+/// it has no list.
+fn type_list(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Vec<Ty> {
+    node.child(K::TYPE_LIST)
+        .map(|l| {
+            l.children()
+                .filter_map(ast::Type::cast)
+                .map(|t| resolve_type(&t, scope, diags))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The type written as `t`.
 pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
     let node = t.syntax();
@@ -413,15 +426,7 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
         // `fn(A, B) -> R`: a C function pointer (`type.fnptr.1`), of C's types: its structs are
         // checked where a value of the type is made or called, once their fields are known.
         ast::Type::Fn(_) => {
-            let params: Vec<Ty> = node
-                .child(K::TYPE_LIST)
-                .map(|l| {
-                    l.children()
-                        .filter_map(ast::Type::cast)
-                        .map(|t| resolve_type(&t, scope, diags))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let params = type_list(node, scope, diags);
             let ret = node
                 .children()
                 .find_map(ast::Type::cast)
@@ -1867,15 +1872,7 @@ fn closure_bound(
         ));
         return Vec::new();
     };
-    let args: Vec<Ty> = sugar
-        .child(K::TYPE_LIST)
-        .map(|l| {
-            l.children()
-                .filter_map(ast::Type::cast)
-                .map(|t| resolve_type(&t, scope, diags))
-                .collect()
-        })
-        .unwrap_or_default();
+    let args = type_list(sugar, scope, diags);
     let output = sugar
         .children()
         .filter(|c| c.kind() != K::TYPE_LIST)

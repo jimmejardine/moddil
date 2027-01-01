@@ -913,9 +913,8 @@ more in 110,000. The largest:
 - A mod's permissions are seven `bool`s of `moddil_project::Mod` (`stub`, `unsafe_ok`, `os_ok`,
   `ffi_ok`, `runtime_ok`, `alloc_checked`, …), each read by name where it is asked: one set
   of capabilities, which a diagnostic can list.
-- A list of types is resolved the same way for a `fn(A, B) -> R` type and for a closure bound
-  (`crates/sema` `resolve.rs`, 25 lines twice), and the primitive types are looked up by name
-  in `resolve.rs` and again in `collect/mod.rs` (17 lines).
+- The primitive types are looked up by name in `crates/sema` `resolve.rs` and again in
+  `collect/mod.rs` (17 lines): one table of their names.
 - A walk over a type's shape (its fields, then its variants) is written twice in each of
   `crates/mir`'s `elaborate.rs` (18 lines), `glue.rs` (17) and `instance.rs` (13), and once
   more between `elaborate.rs` and `validate/drops.rs`: one walk that is given what to do at a
