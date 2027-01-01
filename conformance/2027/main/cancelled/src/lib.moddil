@@ -136,8 +136,23 @@ fn closed_while_it_waits(pipe: &str) -> bool with spawn, suspend {
     id >= 0 && closed == 0 && r == Err(Stop) && got == os::CANCELLED && after == os::CANCELLED
 }
 
-// With `--pipe <path>` and `--other <path>`, two pipes, under the parallel runtime where the OS
-// does file I/O itself: the tasks that wait too.
+/// A trap ends the run while a task waits for a read of the pipe at `pipe`, which nothing
+/// writes to: the read is ended with the run (`os.file.5`), which does not wait for it.
+fn trapped_while_it_waits(pipe: &str) -> bool with spawn, suspend {
+    let id = os::file_open(os::AMBIENT, pipe, os::READ);
+    let mut buf: [u8; 8] = [0; 8];
+    scope(|s| {
+        s.spawn(|| {
+            os::file_read(id, &mut buf);
+        });
+        sleep(Duration::millis(100));
+        assert(id < 0);
+    });
+    false
+}
+
+// With `--pipe <path>` and `--other <path>`, two pipes, under the parallel runtime: the tasks
+// that wait too. With `--trap <path>`, a pipe, a trap while a task waits.
 fn main(args: Args, stdio: Stdio, files: FsRoot) -> ExitCode {
     let r = try {
         let mut ok = false;
@@ -146,6 +161,9 @@ fn main(args: Args, stdio: Stdio, files: FsRoot) -> ExitCode {
             ok = open >= 0 && at_a_file_function(open)?;
             if let Some(other) = args.text("other") {
                 ok = ok && closed_while_it_waits(other.as_str());
+            }
+            if let Some(pipe) = args.text("trap") {
+                ok = ok && trapped_while_it_waits(pipe.as_str());
             }
             if let Some(pipe) = args.text("pipe") {
                 ok = ok && while_it_waits(pipe.as_str(), &stdio.err)?;

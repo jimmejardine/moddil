@@ -895,21 +895,20 @@ fn pipe(_: &Path, name: &str) -> Pipe {
 
 /// A task that is cancelled ends at its next file function (`os.file.cancel.1`), on each
 /// runner: its `main` checks what a task cancelled before it ran is given, and exits with 0.
-/// Under the parallel runtime, where the OS does file I/O itself (`io_uring`, a completion
-/// port), its tasks also wait for a read of a pipe nothing has written to, and are cancelled
-/// there by `timeout`, a lost `race` and their scope's failure (`os.file.cancel.2`), one after
-/// its file's number was closed (`os.file.cancel.3`): were one not, its scope would wait for it
-/// for ever, and the program is stopped after two minutes.
+/// Under the parallel runtime its tasks also wait for a read of a pipe nothing has written to,
+/// and are cancelled there by `timeout`, a lost `race` and their scope's failure
+/// (`os.file.cancel.2`), one after its file's number was closed (`os.file.cancel.3`): were one
+/// not, its scope would wait for it for ever, and the program is stopped after two minutes.
 /// Then, told to on standard error, this writes to the pipe what the program's next read is
-/// given: the cancelled reads took nothing. The parallel runtime runs once more with the
-/// blocking executor doing the file I/O (`MODDIL_FILE_IO=threads`), as where the OS has none
-/// of its own, and no pipe: a call there is not interrupted.
+/// given: the cancelled reads took nothing. The parallel runtime runs twice: with the OS
+/// doing the file I/O itself where it does (`io_uring`, a completion port), its operation
+/// cancelled there, and with the blocking executor doing it (`MODDIL_FILE_IO=threads`), as
+/// where the OS has none of its own, the call of its thread interrupted.
 fn a_cancelled_task_ends_its_file_operation_everywhere(how: &[&str], way: &str) {
     use std::io::{BufRead, Read, Write};
     use std::sync::{Arc, Mutex, mpsc};
     runtime::ensure();
     let project = repo().join("conformance/2027/main/cancelled");
-    let by_os = moddil_os::aio::backend() != "threads";
     eprintln!("file I/O: {}", moddil_os::aio::backend());
     let parallel = &["run", "--runtime", "parallel"][..];
     let threads = way == "parallel_threads";
@@ -923,7 +922,7 @@ fn a_cancelled_task_ends_its_file_operation_everywhere(how: &[&str], way: &str) 
             .join(format!("cancelled-{way}")),
     );
     std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
-    let waits = by_os && how == parallel && !threads;
+    let waits = how == parallel;
     let mut read = waits.then(|| pipe(&dir, "cancelled"));
     let closed = waits.then(|| pipe(&dir, "closed"));
     let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
@@ -982,6 +981,66 @@ each_way!(a_cancelled_task_ends_its_file_operation_everywhere:
     parallel_threads => &["run", "--runtime", "parallel"],
     interp => &["run", "--interp"],
     wasm => &["run", "--wasm"],
+);
+
+/// A trap ends a run one of whose tasks waits for a read of a pipe nothing writes to
+/// (`os.file.5`): the run ends, trapped, and does not wait for the read, whether the OS does
+/// the file I/O itself or the blocking executor does. Were the read not ended, the program
+/// would be stopped after two minutes.
+fn a_trap_ends_a_run_whose_task_waits_for_a_read(how: &[&str], way: &str) {
+    use std::sync::{Arc, Mutex, mpsc};
+    runtime::ensure();
+    let project = repo().join("conformance/2027/main/cancelled");
+    let dir = fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("trapped-{way}")),
+    );
+    std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
+    let p = pipe(&dir, &format!("trapped-{way}"));
+    let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
+    run.args(how).arg(&project).current_dir(&dir);
+    if way == "threads" {
+        run.env("MODDIL_FILE_IO", "threads");
+    }
+    let child = run
+        .args(["--", "--trap", &p.path])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("moddil runs");
+    let child = Arc::new(Mutex::new(Some(child)));
+    let (ended, watched) = mpsc::channel::<()>();
+    let stopper = {
+        let child = child.clone();
+        std::thread::spawn(move || {
+            if watched.recv_timeout(std::time::Duration::from_secs(120))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+                && let Some(c) = child.lock().expect("the program").as_mut()
+            {
+                let _ = c.kill();
+            }
+        })
+    };
+    let mut stderr = {
+        let mut c = child.lock().expect("the program");
+        c.as_mut().and_then(|c| c.stderr.take()).expect("a pipe")
+    };
+    let mut said = String::new();
+    let _ = std::io::Read::read_to_string(&mut stderr, &mut said);
+    let status = {
+        let mut c = child.lock().expect("the program");
+        c.as_mut().expect("the program").wait().expect("it ends")
+    };
+    let _ = ended.send(());
+    stopper.join().expect("the stopper");
+    assert_eq!(status.code(), Some(70), "{how:?}: {said}");
+    assert!(said.contains("assertion failed"), "{said}");
+}
+
+each_way!(a_trap_ends_a_run_whose_task_waits_for_a_read:
+    by_os => &["run", "--runtime", "parallel"],
+    threads => &["run", "--runtime", "parallel"],
 );
 
 /// A program a test runs, stopped if the test fails before it ends.
