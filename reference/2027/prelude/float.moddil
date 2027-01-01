@@ -151,6 +151,44 @@ impl f64 {
     #[intrinsic]
     fn from_bits(b: u64) -> f64;
 
+    // The `f32` nearest the value, a tie to the even one (`num.convert.2`): an infinity for one
+    // past the greatest `f32`, as IEEE 754 rounds it, and NaN for NaN.
+    fn nearest_f32(self) -> f32 {
+        let bits = self.to_bits();
+        let sign = (bits >> 63).truncate::<u32>() << 31;
+        let exponent = (bits >> 52 & 2047).truncate::<int>();
+        let fraction = (bits & 4503599627370495).truncate::<int>();
+        if exponent == 2047 {
+            // An infinity, or NaN: a quiet one, whatever it carried.
+            let rest: u32 = if fraction == 0 { 2139095040 } else { 2143289344 };
+            return f32::from_bits(sign | rest);
+        }
+        let e = exponent - 1023;
+        if exponent == 0 {
+            // Zero, or a subnormal `f64`, far below the least `f32`.
+            return f32::from_bits(sign);
+        }
+        if e > 127 {
+            return f32::from_bits(sign | 2139095040);
+        }
+        // The bits below an `f32`'s last place: 29 of the 53 for a normal one, and one more for
+        // each power of two below the least normal.
+        let shift = if e >= -126 { 29 } else { 29 + (-126 - e) };
+        if shift > 54 {
+            return f32::from_bits(sign);
+        }
+        let whole = 4503599627370496 + fraction;
+        let kept = whole >> shift;
+        let rest = whole - (kept << shift);
+        let half = 1 << (shift - 1);
+        let up = rest > half || (rest == half && kept % 2 == 1);
+        let q = if up { kept + 1 } else { kept };
+        // A normal's leading bit is its exponent's last: a carry out of the fraction goes
+        // into the exponent, and from the greatest `f32` makes an infinity.
+        let magnitude = if e >= -126 { (e + 126) * 8388608 + q } else { q };
+        f32::from_bits(sign | magnitude.truncate::<u32>())
+    }
+
     // IEEE 754's total order (`num.float.bits.1`): -NaN, -inf, the negatives, -0, +0, the
     // positives, +inf, +NaN; NaNs by their payloads.
     fn total_cmp(&self, other: &f64) -> Ordering {

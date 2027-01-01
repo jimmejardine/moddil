@@ -136,6 +136,11 @@ a float that is not a whole number in it, or a value a float `T` cannot hold exa
 bits, `x.wrap::<T>()` reads them as two's complement, and `x.saturate::<T>()` is the nearest value
 of `T`.
 
+**num.convert.2** `x.nearest_f32()`, on an `f64`, is the `f32` nearest `x`, a tie going to the one
+whose last bit is 0, as IEEE 754 rounds: an infinity for a value past the greatest `f32`, a zero of
+`x`'s sign for one nearer zero than the least, and NaN for NaN. It is the one conversion that
+rounds a float to a narrower one; `to` gives only what is exact.
+
 **num.round.1** `f.round::<T>(mode)`, on a float, is the whole number `mode` rounds `f` to, as a
 `T` (as `to` gives it, so it fails with `RangeError` if it is not one): `Round::NearestEven` and
 `Round::NearestAway` round to the nearest, a tie to the even one or away from zero; `Round::Down`

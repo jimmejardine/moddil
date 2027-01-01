@@ -1,4 +1,4 @@
-// covers: num.types.1, num.lit.1, num.float.1, num.float.fn.1
+// covers: num.types.1, num.lit.1, num.float.1, num.float.fn.1, num.convert.2
 
 fn half(x: f32) -> f32 {
     x / 2.0
@@ -79,4 +79,49 @@ test "an integer literal of a float type is rounded once" {
     ;
     let exact: f64 = 9007199254740993;
     exact.to_bits()  // => 4845873199050653696
+}
+
+test "an f64 is rounded to the nearest f32" {
+    let exact: f64 = 1.5;
+    exact.nearest_f32()  // => 1.5
+    ;
+    // 0.1 is not an `f32`: the nearest is the `f32` the literal is.
+    let tenth: f64 = 0.1;
+    let single: f32 = 0.1;
+    tenth.nearest_f32() == single  // => true
+    ;
+    // Halfway between two: to the one whose last bit is 0, down here and up there.
+    f64::from_bits(4607182419068452864).nearest_f32().to_bits()  // => 1065353216
+    ;
+    f64::from_bits(4607182419605323776).nearest_f32().to_bits()  // => 1065353218
+    ;
+    // Just over halfway: up.
+    f64::from_bits(4607182419068452865).nearest_f32().to_bits()  // => 1065353217
+}
+
+test "the nearest f32 at the ends of its range" {
+    let big: f64 = 1e300;
+    big.nearest_f32().is_finite()  // => false
+    ;
+    (-big).nearest_f32() < 0.0  // => true
+    ;
+    // The greatest `f32`, and what rounds up from it to an infinity.
+    let most: f64 = 340282346638528859811704183484516925440.0;
+    most.nearest_f32().to_bits()  // => 2139095039
+    ;
+    let over: f64 = 340282356779733661637539395458142568448.0;
+    over.nearest_f32().to_bits()  // => 2139095040
+    ;
+    // The least subnormal `f32`, half of it (a tie, to zero), and the least normal.
+    f64::from_bits(3936146074321813504).nearest_f32().to_bits()  // => 1
+    ;
+    f64::from_bits(3931642474694443008).nearest_f32().to_bits()  // => 0
+    ;
+    f64::from_bits(4039728865751334912).nearest_f32().to_bits()  // => 8388608
+    ;
+    let tiny: f64 = 1e-300;
+    (-tiny).nearest_f32().to_bits()  // => 2147483648
+    ;
+    let nan: f64 = 0.0 / 0.0;
+    nan.nearest_f32().is_nan()  // => true
 }
