@@ -1043,6 +1043,29 @@ something that belongs to neither end.
   column, and `crates/llvm` depends on `crates/native`: the benchmarks move to a crate of
   their own, above both.
 
+**P174. Numbers and platforms the types do not tell apart** (`crates/sema`, `crates/mir`,
+`crates/rt`, `crates/interp`, `crates/os`; each L, the last M). Found by the codebase review
+of January 2027.
+- A function, a type, a trait, a file and a type parameter are each a bare `u32`: about 190
+  parameters in `crates/sema`, `crates/mir`, `crates/interp` and `crates/native` are
+  `func: u32`, `adt: u32`, `k: u32` and the like, and a call's target is
+  `Option<(u32, Vec<Ty>)>`. Only MIR's `Local`, `BlockId` and `ScopeId` are types. One type
+  for each kind of id, so passing a function where a type is meant does not compile.
+- About 1,290 conversions written `as` can drop bits or a sign unseen (`crates/rt` 243,
+  `crates/sema` 217, `crates/interp` 207, `crates/native` 170, `crates/mir` 149), in the
+  compiler of a language whose own conversions are checked. Most are an id or a count between
+  `u32`, `u64` and `usize`: the ids' types above give one checked conversion, and
+  `clippy::cast_possible_truncation`, `cast_sign_loss` and `cast_possible_wrap` are turned on
+  for a crate once it has none.
+- A platform is chosen function by function: `crates/os` `files.rs` has 47 conditions
+  (`#[cfg(windows)]` 21 times, `not(windows)` 9, `unix` 9), `aio.rs` 30, and `crates/rt`
+  `run.rs` 34 for `wasm32`, with `allow(dead_code)` where a platform leaves a function
+  unused (17 places). `crates/os` has `unix.rs` (41 lines) and `win.rs` (150) already: each
+  platform becomes a module with the same functions, chosen once, and what is common calls
+  it.
+- `crates/os` `stdin.rs` defines `Waited` three times, once a platform, with `allow(dead_code)`
+  on the variants a platform never makes: one definition outside the platforms' modules (M).
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
