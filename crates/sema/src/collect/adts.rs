@@ -1,5 +1,6 @@
 //! Structs and enums: their names and type parameters first, then their fields and variants.
 
+use moddil_project::Capability;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -169,7 +170,7 @@ impl Collector<'_> {
                 .tree
                 .mods
                 .get(self.tree.mod_of(self.module) as usize)
-                .is_some_and(|m| m.stub || m.os_ok);
+                .is_some_and(|m| m.stub || m.capabilities.has(Capability::Os));
         for attr in ast::attrs(node) {
             let path = attr.path();
             let input = attr

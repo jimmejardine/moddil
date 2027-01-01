@@ -20,6 +20,7 @@ mod helper;
 mod inline;
 mod instance;
 mod intrinsic;
+mod joined;
 mod lanes;
 mod lengths;
 mod linear;
@@ -195,6 +196,27 @@ impl Inlined {
 }
 
 impl Body {
+    /// Each operand of its statements and terminators, in the order of the blocks.
+    pub(crate) fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+        for block in &self.blocks {
+            block.statements.iter().for_each(|s| s.each_operand(f));
+            block.terminator.each_operand(f);
+        }
+    }
+
+    /// Each of its calls: what it calls, the name it is written by, and where.
+    pub(crate) fn calls(&self) -> impl Iterator<Item = (&Callee, &str, TextRange)> {
+        self.blocks.iter().filter_map(|b| match &b.terminator {
+            Terminator::Call {
+                callee,
+                name,
+                range,
+                ..
+            } => Some((callee, name.as_str(), *range)),
+            _ => None,
+        })
+    }
+
     /// An empty body of `arg_count` arguments, giving a `ret`: its return local, and nothing
     /// else yet.
     pub(crate) fn new(

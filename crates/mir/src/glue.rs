@@ -111,16 +111,7 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
     body.locals
         .push(LocalDecl::temp(Ty::reference(mutable, anon.clone())));
     body.locals.extend(elems.into_iter().map(LocalDecl::temp));
-    let mut g = Glue {
-        mono,
-        body,
-        cur: 0,
-        rebias: None,
-        shared: false,
-        unwind: 0,
-        cleaning: false,
-    };
-    g.begin();
+    let mut g = Glue::of(mono, body);
     let mut targs = vec![anon.clone()];
     targs.extend(a.trait_ref.args.iter().cloned());
     // The trait's method's contracts bind this impl as any other (`contract.trait.1`): its
@@ -242,16 +233,7 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> 
     let name = format!("`{}` of `{ty}` through its vtable", sig.name);
     let mut body = Body::new(name, Src::Prelude, false, ret, params.len());
     body.locals.extend(params.into_iter().map(LocalDecl::temp));
-    let mut g = Glue {
-        mono,
-        body,
-        cur: 0,
-        rebias: None,
-        shared: false,
-        unwind: 0,
-        cleaning: false,
-    };
-    g.begin();
+    let mut g = Glue::of(mono, body);
     let me = Place::local(ARG).deref();
     // `self` is lent again for the call, to be read after it.
     let lent = g.value(g.body.locals[1].ty.clone(), Rvalue::Ref(true, me.clone()));
@@ -343,16 +325,7 @@ pub(crate) fn once_thunk(mono: &Mono<'_>, ty: &Ty) -> Option<Body> {
     let mut body = Body::new(name, Src::Prelude, false, ret, 2);
     body.locals.push(LocalDecl::temp(ty.clone()));
     body.locals.push(LocalDecl::temp(given.clone()));
-    let mut g = Glue {
-        mono,
-        body,
-        cur: 0,
-        rebias: None,
-        shared: false,
-        unwind: 0,
-        cleaning: false,
-    };
-    g.begin();
+    let mut g = Glue::of(mono, body);
     let me = Place::local(ARG);
     let lent = g.value(
         Ty::reference(true, ty.clone()),
@@ -439,6 +412,11 @@ impl<'a, 'db> Glue<'a, 'db> {
         let mut body = Body::new(name, Src::Prelude, false, Ty::Unit, 1);
         body.locals
             .push(LocalDecl::temp(Ty::reference(true, view(ty))));
+        Glue::of(mono, body)
+    }
+
+    /// The body `body`, of which there are only the locals, with its entry block to fill.
+    fn of(mono: &'a Mono<'db>, body: Body) -> Self {
         let mut g = Glue {
             mono,
             body,

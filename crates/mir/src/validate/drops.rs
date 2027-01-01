@@ -166,13 +166,7 @@ impl<'a> Drops<'a> {
                 moved.push(p.clone());
             }
         };
-        for block in &body.blocks {
-            block
-                .statements
-                .iter()
-                .for_each(|s| s.each_operand(&mut note));
-            block.terminator.each_operand(&mut note);
-        }
+        body.each_operand(&mut note);
         // And each part that is dropped: it holds nothing until it is assigned again.
         for block in &body.blocks {
             if let Terminator::Drop { place, .. } = &block.terminator
@@ -364,34 +358,12 @@ impl<'a> Drops<'a> {
         let mut entry: Vec<Option<State>> = vec![None; body.blocks.len()];
         entry[0] = Some(self.at_entry());
         let mut work = vec![0];
-        let join =
-            |entry: &mut Vec<Option<State>>, work: &mut Vec<usize>, to: usize, st: &State| {
-                // A way no place can be: no path comes here.
-                if st.contains(&0) {
-                    return;
-                }
-                let Some(slot) = entry.get_mut(to) else {
-                    return;
-                };
-                match slot {
-                    None => {
-                        *slot = Some(st.clone());
-                        work.push(to);
-                    }
-                    Some(old) => {
-                        let mut changed = false;
-                        for (o, n) in old.iter_mut().zip(st) {
-                            if *o | *n != *o {
-                                *o |= *n;
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            work.push(to);
-                        }
-                    }
-                }
-            };
+        let join = |entry: &mut [Option<State>], work: &mut Vec<usize>, to: usize, st: &State| {
+            // A way no place can be: no path comes here.
+            if !st.contains(&0) {
+                crate::joined::join(entry, work, to, st, |a, b| a | b);
+            }
+        };
         let cleanup = |node: u32| body.cleanups.get(node as usize).map(|c| c.index());
         while let Some(b) = work.pop() {
             let block = &body.blocks[b];

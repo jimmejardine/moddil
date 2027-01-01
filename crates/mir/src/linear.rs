@@ -557,17 +557,8 @@ pub fn generic_drops<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic>
         }
     }
     // The calls, but for one whose result is such a type, reported as the type.
-    for block in &body.blocks {
-        let Terminator::Call {
-            callee,
-            name,
-            range,
-            ..
-        } = &block.terminator
-        else {
-            continue;
-        };
-        if typed.contains(range) {
+    for (callee, name, range) in body.calls() {
+        if typed.contains(&range) {
             continue;
         }
         let Some((g, args)) = cx.items.call_target(callee) else {
@@ -577,7 +568,7 @@ pub fn generic_drops<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic>
             if cx.solver.is_linear(a) && cx.fn_drops(g, j as u32) {
                 out.push(Diagnostic::error(
                     Code::E0320,
-                    *range,
+                    range,
                     format!(
                         "`{name}` may drop the `{a}` it is given, which is linear: a linear value \
                          is consumed by its own operations, never dropped"

@@ -1,6 +1,7 @@
 //! Signatures: functions (free, trait and impl methods) and tests.
 
 use crate::items::Lang;
+use moddil_project::Capability;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -398,17 +399,16 @@ impl Collector<'_> {
                 ));
             }
             // Foreign code (`mod.caps.2`).
-            let ffi_ok = self
-                .tree
-                .mods
-                .get(self.tree.mod_of(self.module) as usize)
-                .is_none_or(|m| m.ffi_ok);
-            if !ffi_ok {
+            let caps = self.tree.capabilities(self.module);
+            if !caps.has(Capability::Ffi) {
                 ds.push(Diagnostic::error(
                     Code::E0232,
                     name_range,
-                    "C functions are declared only in a mod whose manifest lists the `ffi` \
-                     capability: `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`",
+                    format!(
+                        "C functions are declared only in a mod whose manifest lists the `ffi` \
+                         capability: {}",
+                        caps.declaring(&[Capability::Ffi, Capability::Unsafe])
+                    ),
                 ));
             }
         }

@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 
 pub mod audit;
 mod c;
+mod caps;
 mod fetch;
 mod manifest;
 
 pub use c::{Build, CPart, Fetch, Origin};
+pub use caps::{Capabilities, Capability};
 pub use fetch::{cache_dir, sources_dir};
 
 use manifest::{Table, Value};
@@ -61,18 +63,8 @@ pub struct Mod {
     /// Whether its manifest says `stub = true`: its functions may be signatures only
     /// (`mod.stub.1`).
     pub stub: bool,
-    /// Whether its manifest declares the `unsafe` capability, so its code may use `unsafe`
-    /// blocks (`mod.caps.1`).
-    pub unsafe_ok: bool,
-    /// Whether its manifest declares the `os` capability, so its code may name `core::os`
-    /// (`os.cap.1`).
-    pub os_ok: bool,
-    /// Whether its manifest declares the `ffi` capability, so it may use foreign code: declare C
-    /// functions, name `core::ffi`, and have `[[c]]` parts (`mod.caps.2`).
-    pub ffi_ok: bool,
-    /// Whether its manifest declares the `runtime` capability, so its code may name the
-    /// prelude's `__` items, which the language's runtimes are built on (`names.reserved.1`).
-    pub runtime_ok: bool,
+    /// The capabilities its manifest declares (`mod.caps.1`).
+    pub capabilities: Capabilities,
     /// Whether its manifest has `alloc = "checked"` (`alloc.checked.1`).
     pub alloc_checked: bool,
     /// Whether its manifest has `contracts = "tested"`: each of its functions with contracts is
@@ -164,10 +156,7 @@ impl Project {
 struct ModSection {
     name: String,
     stub: bool,
-    unsafe_ok: bool,
-    os_ok: bool,
-    ffi_ok: bool,
-    runtime_ok: bool,
+    capabilities: Capabilities,
     alloc_checked: bool,
     contracts_tested: bool,
     version: Option<String>,
@@ -363,18 +352,14 @@ impl Loader {
         let this = &mut self.project.mods[index as usize];
         this.name = section.name;
         this.stub = section.stub;
-        this.unsafe_ok = section.unsafe_ok;
-        this.os_ok = section.os_ok;
-        this.ffi_ok = section.ffi_ok;
-        this.runtime_ok = section.runtime_ok;
+        this.capabilities = section.capabilities;
         this.alloc_checked = section.alloc_checked;
         this.contracts_tested = section.contracts_tested;
         this.version = section.version;
         this.contracts = contracts(dir);
         let config = self.config(&m);
         self.project.mods[index as usize].config = config;
-        let ffi_ok = self.project.mods[index as usize].ffi_ok;
-        self.project.mods[index as usize].c = self.c_parts(&m, dir, ffi_ok);
+        self.project.mods[index as usize].c = self.c_parts(&m, dir, section.capabilities);
         let (src_dir, root) = self.lib_root(&m, dir);
         let exes = self.exes(&m, dir, index);
         self.module_tree(dir, &src_dir, root.as_deref(), &exes, index);
@@ -590,13 +575,9 @@ impl Loader {
             match (p.key.as_str(), &p.value) {
                 ("name", Value::Str(s)) => out.name = s.clone(),
                 ("stub", Value::Bool(b)) => out.stub = *b,
-                // The capabilities the mod may use (`mod.caps.1`); `unsafe`, `os`, `ffi` and
-                // `runtime` are checked.
+                // The capabilities the mod may use (`mod.caps.1`).
                 ("capabilities", Value::Array(caps)) => {
-                    out.unsafe_ok = caps.iter().any(|c| c == "unsafe");
-                    out.os_ok = caps.iter().any(|c| c == "os");
-                    out.ffi_ok = caps.iter().any(|c| c == "ffi");
-                    out.runtime_ok = caps.iter().any(|c| c == "runtime");
+                    out.capabilities = Capabilities::named(caps);
                 }
                 // Three numbers, as packages are versioned (`1.4.0`).
                 ("version", Value::Str(v))
@@ -677,7 +658,7 @@ impl Loader {
     }
 
     /// `[[c]]`: the mod's C code (`ffi.c.1`), its parts in order.
-    fn c_parts(&mut self, m: &Manifest, dir: &Path, ffi_ok: bool) -> Vec<CPart> {
+    fn c_parts(&mut self, m: &Manifest, dir: &Path, caps: Capabilities) -> Vec<CPart> {
         for t in m.tables {
             let old = (t.name == "c" && !t.array) || t.name == "c.fetch" || t.name == "c.cmake";
             if old {
@@ -707,15 +688,18 @@ impl Loader {
             .collect();
         let (parts, problems) = c::parts(&tables, dir);
         // C code is foreign code: only a mod with the `ffi` capability has it (`mod.caps.2`).
-        if !ffi_ok && let Some((t, _)) = tables.first() {
+        if !caps.has(Capability::Ffi)
+            && let Some((t, _)) = tables.first()
+        {
             self.problem(
                 "E0232",
                 m.path,
                 m.text,
                 t.range.clone(),
-                "a mod's C code is foreign code: its manifest lists the `ffi` capability, \
-                 `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`"
-                    .to_string(),
+                format!(
+                    "a mod's C code is foreign code: its manifest lists the `ffi` capability, {}",
+                    caps.declaring(&[Capability::Ffi, Capability::Unsafe])
+                ),
             );
         }
         for (range, why) in problems {

@@ -424,6 +424,20 @@ static ODD_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(||
     names
 });
 
+impl Ty {
+    /// The type `name` is, if it is a primitive type's name: a number's, `bool`, `char` or
+    /// `str`. Every place that reads a type's name asks here.
+    pub(crate) fn primitive(name: &str) -> Option<Ty> {
+        Some(match name {
+            "int" | "i64" => Ty::Int,
+            "bool" => Ty::Bool,
+            "char" => Ty::Char,
+            "str" => Ty::Str,
+            _ => Ty::Num(Num::from_name(name)?),
+        })
+    }
+}
+
 impl Num {
     /// Every one, in order.
     pub const ALL: [Num; 15] = [

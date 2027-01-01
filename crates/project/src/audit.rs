@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::manifest::{self, Value};
-use crate::{CPart, Mod, Origin, Project};
+use crate::{CPart, Origin, Project};
 
 /// The lockfile's name, beside the root manifest.
 pub const LOCKFILE: &str = "moddil.lock";
@@ -58,26 +58,6 @@ pub struct LockedC {
     pub sha256: String,
 }
 
-impl Mod {
-    /// The capabilities its manifest declares that are checked (`mod.caps.1`), in order.
-    pub fn capabilities(&self) -> Vec<&'static str> {
-        let mut out = Vec::new();
-        if self.ffi_ok {
-            out.push("ffi");
-        }
-        if self.os_ok {
-            out.push("os");
-        }
-        if self.runtime_ok {
-            out.push("runtime");
-        }
-        if self.unsafe_ok {
-            out.push("unsafe");
-        }
-        out
-    }
-}
-
 /// What the lockfile records of each of `project`'s mods, in the project's order.
 pub fn locked(project: &Project) -> Vec<Locked> {
     project
@@ -94,7 +74,11 @@ pub fn locked(project: &Project) -> Vec<Locked> {
                 name: m.name.clone(),
                 version: m.version.clone(),
                 tree: tree_hash(dir),
-                capabilities: m.capabilities().iter().map(|c| (*c).to_string()).collect(),
+                capabilities: m
+                    .capabilities
+                    .iter()
+                    .map(|c| c.name().to_string())
+                    .collect(),
                 c: m.c.iter().map(|p| locked_c(p, dir)).collect(),
             }
         })

@@ -168,6 +168,44 @@ fn a_read_the_os_had_done_keeps_its_result() {
     assert_eq!(&out[..4], b"done");
 }
 
+/// Waits none to 60 microseconds, by turns: for what is asked in round `i` of a race to come
+/// sooner or later than what it races with.
+pub(crate) fn spin(i: u32) {
+    let wait = Duration::from_micros(u64::from(i % 16) * 4);
+    let from = std::time::Instant::now();
+    while from.elapsed() < wait {
+        std::hint::spin_loop();
+    }
+}
+
+/// What the pipe whose end is `far` holds, without waiting for more.
+#[cfg(unix)]
+pub(crate) fn drained(far: &mut std::fs::File) -> Vec<u8> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    // SAFETY: the far end's descriptor, open.
+    #[allow(unsafe_code)]
+    unsafe {
+        let fd = far.as_raw_fd();
+        libc::fcntl(
+            fd,
+            libc::F_SETFL,
+            libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
+        );
+    }
+    let mut got = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        match far.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("the pipe read: {e}"),
+        }
+    }
+    got
+}
+
 /// The race: a byte written as its read is cancelled is read by that read, or by the next: in
 /// neither order is it lost, or read twice.
 #[test]
@@ -187,12 +225,7 @@ fn a_byte_written_as_its_read_is_cancelled_is_read_once() {
         std::thread::scope(|s| {
             s.spawn(|| {
                 go.wait();
-                // Sooner or later than the write: after none to 60 microseconds, by turns.
-                let wait = Duration::from_micros(u64::from(i % 16) * 4);
-                let from = std::time::Instant::now();
-                while from.elapsed() < wait {
-                    std::hint::spin_loop();
-                }
+                spin(i);
                 k.cancel();
             });
             go.wait();
@@ -323,8 +356,6 @@ fn reads_cancelled_from_other_threads_each_end_once() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_write_cancelled_part_of_the_way_wrote_its_first_bytes() {
-    use std::io::Read;
-    use std::os::fd::AsRawFd;
     if threads() {
         return;
     }
@@ -350,26 +381,7 @@ fn a_write_cancelled_part_of_the_way_wrote_its_first_bytes() {
     w.cancel();
     rx.recv_timeout(LONG).expect("woken");
     assert_eq!(w.result(), Some(CANCELLED));
-    // What the pipe holds, without waiting for more.
-    // SAFETY: the far end's descriptor, open.
-    unsafe {
-        let fd = p.far.as_raw_fd();
-        libc::fcntl(
-            fd,
-            libc::F_SETFL,
-            libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
-        );
-    }
-    let mut got = Vec::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        match p.far.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => got.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-            Err(e) => panic!("the pipe read: {e}"),
-        }
-    }
+    let got = drained(&mut p.far);
     eprintln!(
         "the cancelled write wrote {} of {} bytes",
         got.len(),

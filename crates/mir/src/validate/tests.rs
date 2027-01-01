@@ -538,16 +538,7 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
         let at = (b.blocks.iter())
             .position(|block| matches!(block.terminator, Terminator::Drop { .. }) && !block.cleanup)
             .expect("a drop");
-        let mut again = b.blocks[at].clone();
-        again.statements.clear();
-        again.spans.clear();
-        again.nodes.clear();
-        b.blocks.push(again);
-        let second = BlockId(b.blocks.len() as u32 - 1);
-        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
-            unreachable!("a drop")
-        };
-        *target = second;
+        drop_again(b, at, None);
     });
     assert_eq!(rules, [Rule::DropInit]);
     // A part dropped twice before it is assigned again: an assignment to a field drops what
@@ -559,16 +550,7 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
                     && !block.cleanup
             })
             .expect("the drop of a field");
-        let mut again = b.blocks[at].clone();
-        again.statements.clear();
-        again.spans.clear();
-        again.nodes.clear();
-        b.blocks.push(again);
-        let second = BlockId(b.blocks.len() as u32 - 1);
-        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
-            unreachable!("a drop")
-        };
-        *target = second;
+        drop_again(b, at, None);
     });
     assert_eq!(rules, [Rule::DropInit]);
     // If the drop of what the field held unwinds, the field holds nothing: the cleanup
@@ -614,21 +596,26 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
         let at = (b.blocks.iter())
             .position(|block| matches!(block.terminator, Terminator::Drop { .. }) && !block.cleanup)
             .expect("a drop");
-        let mut again = b.blocks[at].clone();
-        again.statements.clear();
-        again.spans.clear();
-        again.nodes.clear();
-        if let Terminator::Drop { place, .. } = &mut again.terminator {
-            *place = Place::local(array);
-        }
-        b.blocks.push(again);
-        let second = BlockId(b.blocks.len() as u32 - 1);
-        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
-            unreachable!("a drop")
-        };
-        *target = second;
+        drop_again(b, at, Some(array));
     });
     assert_eq!(rules, [Rule::DropInit]);
+}
+
+/// Puts after the drop block `at` of `b` ends with another, of the same place or of local `of`.
+fn drop_again(b: &mut Body, at: usize, of: Option<Local>) {
+    let mut again = b.blocks[at].clone();
+    again.statements.clear();
+    again.spans.clear();
+    again.nodes.clear();
+    if let (Some(l), Terminator::Drop { place, .. }) = (of, &mut again.terminator) {
+        *place = Place::local(l);
+    }
+    b.blocks.push(again);
+    let second = BlockId(b.blocks.len() as u32 - 1);
+    let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
+        unreachable!("a drop")
+    };
+    *target = second;
 }
 
 /// A violation says where it is, and the report names the body.

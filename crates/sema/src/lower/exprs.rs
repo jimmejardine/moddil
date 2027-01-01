@@ -1,6 +1,7 @@
 //! Expressions: each kind of syntax tree expression as HIR.
 
 use crate::items::Lang;
+use moddil_project::Capability;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
@@ -819,23 +820,33 @@ impl Lowerer<'_> {
             {
                 self.error(Diagnostic::unsupported(attr.text_range(), "an attribute"));
             }
-            let mark = self.names.mark();
-            let mut binds = Binds::default();
-            let pat = match arm.children().find_map(ast::Pat::cast) {
-                Some(p) => self.pat(&p, &mut binds),
-                None => self.alloc_pat(PatKind::Missing, arm.text_range()),
-            };
-            self.bring_into_scope(binds);
-            let guard = arm.child(K::MATCH_GUARD).map(|g| {
-                let cond = g.children().find_map(ast::Expr::cast);
-                self.expr_or_missing(cond, g.text_range())
-            });
-            let body = arm.children().filter_map(ast::Expr::cast).last();
-            let body = self.expr_or_missing(body, arm.text_range());
-            self.names.restore(mark);
-            arms.push(Arm { pat, guard, body });
+            arms.push(self.arm(&arm, Self::pat));
         }
         self.alloc(ExprKind::Match { scrutinee, arms }, range)
+    }
+
+    /// An arm of a `match` or a `catch`, its pattern lowered by `pattern`: the names it binds are
+    /// its guard's and its body's.
+    fn arm(
+        &mut self,
+        arm: &SyntaxNode,
+        pattern: fn(&mut Self, &ast::Pat, &mut Binds) -> crate::hir::PatId,
+    ) -> Arm {
+        let mark = self.names.mark();
+        let mut binds = Binds::default();
+        let pat = match arm.children().find_map(ast::Pat::cast) {
+            Some(p) => pattern(self, &p, &mut binds),
+            None => self.alloc_pat(PatKind::Missing, arm.text_range()),
+        };
+        self.bring_into_scope(binds);
+        let guard = arm.child(K::MATCH_GUARD).map(|g| {
+            let cond = g.children().find_map(ast::Expr::cast);
+            self.expr_or_missing(cond, g.text_range())
+        });
+        let body = arm.children().filter_map(ast::Expr::cast).last();
+        let body = self.expr_or_missing(body, arm.text_range());
+        self.names.restore(mark);
+        Arm { pat, guard, body }
     }
 
     /// `select { p = op => body, … }` (`task.select.1`): each arm's pattern binds names for its
@@ -863,6 +874,15 @@ impl Lowerer<'_> {
         self.alloc(ExprKind::Select(arms), range)
     }
 
+    /// The body of the loop `node`: its last block.
+    fn loop_body(&mut self, node: &SyntaxNode) -> ExprId {
+        let blocks = node.children().filter(|n| n.kind() == K::BLOCK);
+        match blocks.last().and_then(ast::Block::cast) {
+            Some(b) => self.block(&b),
+            None => self.missing(node.text_range()),
+        }
+    }
+
     /// `loop { … }` or `while cond { … }`, maybe labelled.
     pub(super) fn loop_expr(&mut self, node: &SyntaxNode, label: Option<String>) -> ExprId {
         let range = node.text_range();
@@ -881,15 +901,7 @@ impl Lowerer<'_> {
         } else {
             None
         };
-        let body = node
-            .children()
-            .filter(|n| n.kind() == K::BLOCK)
-            .last()
-            .and_then(ast::Block::cast);
-        let body = match body {
-            Some(b) => self.block(&b),
-            None => self.missing(range),
-        };
+        let body = self.loop_body(node);
         self.names.restore(mark);
         self.names.exit_loop();
         self.out.body.exprs[id].kind = match cond {
@@ -1036,15 +1048,7 @@ impl Lowerer<'_> {
         let mut binds = Binds::default();
         let p = self.pat(&pat_node, &mut binds);
         self.bring_into_scope(binds);
-        let body = node
-            .children()
-            .filter(|n| n.kind() == K::BLOCK)
-            .last()
-            .and_then(ast::Block::cast);
-        let body = match body {
-            Some(b) => self.block(&b),
-            None => self.missing(range),
-        };
+        let body = self.loop_body(node);
         self.names.restore(mark);
         self.names.exit_loop();
         let some_pat = self.alloc_pat(
@@ -1198,18 +1202,15 @@ impl Lowerer<'_> {
     /// justification must say something.
     fn unsafe_block(&mut self, node: &SyntaxNode) -> ExprId {
         let range = node.text_range();
-        let module = &self.items.modules[self.types.module as usize];
-        let allowed = self
-            .items
-            .mods
-            .get(module.mod_ as usize)
-            .is_none_or(|m| m.unsafe_ok);
-        if !allowed {
+        let caps = self.items.capabilities(self.types.module);
+        if !caps.has(Capability::Unsafe) {
             self.report(
                 Code::E0219,
                 range,
-                "`unsafe` is used only in a mod whose manifest declares the capability: \
-                 `capabilities = [\"unsafe\"]` under `[mod]`",
+                format!(
+                    "`unsafe` is used only in a mod whose manifest declares the capability: {}",
+                    caps.declaring(&[Capability::Unsafe])
+                ),
             );
         }
         let why = node.token(K::STRING);
@@ -1924,25 +1925,10 @@ impl Lowerer<'_> {
             .child(K::CATCH)
             .and_then(|c| c.child(K::MATCH_ARM_LIST))
             .map(|list| {
-                let mut arms = Vec::new();
-                for arm in list.children().filter(|c| c.kind() == K::MATCH_ARM) {
-                    let mark = self.names.mark();
-                    let mut binds = Binds::default();
-                    let pat = match arm.children().find_map(ast::Pat::cast) {
-                        Some(p) => self.catch_pat(&p, &mut binds),
-                        None => self.alloc_pat(PatKind::Missing, arm.text_range()),
-                    };
-                    self.bring_into_scope(binds);
-                    let guard = arm.child(K::MATCH_GUARD).map(|g| {
-                        let cond = g.children().find_map(ast::Expr::cast);
-                        self.expr_or_missing(cond, g.text_range())
-                    });
-                    let body = arm.children().filter_map(ast::Expr::cast).last();
-                    let body = self.expr_or_missing(body, arm.text_range());
-                    self.names.restore(mark);
-                    arms.push(Arm { pat, guard, body });
-                }
-                arms
+                list.children()
+                    .filter(|c| c.kind() == K::MATCH_ARM)
+                    .map(|arm| self.arm(&arm, Self::catch_pat))
+                    .collect()
             });
         self.alloc(ExprKind::Try { body, catch }, range)
     }

@@ -53,6 +53,12 @@ impl ItemTree {
         }
     }
 
+    /// What the mod of module `m` may do: everything, where it is in no mod.
+    pub(crate) fn capabilities(&self, m: u32) -> moddil_project::Capabilities {
+        (self.mods.get(self.mod_of(m) as usize))
+            .map_or(moddil_project::Capabilities::ALL, |d| d.capabilities)
+    }
+
     /// The mod module `m` belongs to.
     pub fn mod_of(&self, m: u32) -> u32 {
         self.modules[m as usize].mod_

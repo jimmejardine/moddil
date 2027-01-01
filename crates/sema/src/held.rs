@@ -852,16 +852,7 @@ impl ItemTree {
                     borrowed.push(self.bare(to));
                 }
                 t if unknown(t) => return true,
-                // A view that shows no borrow holds them where its type does not say: a
-                // scope's handle, which holds what its tasks borrow.
-                t if self.is_view_adt(t) => {
-                    let shows = self
-                        .held(t)
-                        .any(|q| q.via.held() && matches!(q.ty, Ty::Ref(..)));
-                    if !shows {
-                        return true;
-                    }
-                }
+                t if self.hides_borrows(t) => return true,
                 _ => {}
             }
         }
@@ -894,18 +885,18 @@ impl ItemTree {
                     borrowed.push(self.bare(to));
                 }
                 t if unknown(t) => return true,
-                t if self.is_view_adt(t) => {
-                    let shows = self
-                        .held(t)
-                        .any(|q| q.via.held() && matches!(q.ty, Ty::Ref(..)));
-                    if !shows {
-                        return true;
-                    }
-                }
+                t if self.hides_borrows(t) => return true,
                 _ => {}
             }
         }
         self.holds_as(of, &borrowed, false)
+    }
+
+    /// Whether `ty` is a view that shows no borrow, and so holds them where its type does not
+    /// say: a scope's handle, which holds what its tasks borrow.
+    fn hides_borrows(&self, ty: &Ty) -> bool {
+        self.is_view_adt(ty)
+            && !(self.held(ty)).any(|q| q.via.held() && matches!(q.ty, Ty::Ref(..)))
     }
 
     /// `ty` with each refinement and quantity in it as its base.

@@ -5,6 +5,7 @@
 //! carry documentation; the structs and fields say what they are.
 #![allow(missing_docs)]
 
+use moddil_project::Capabilities;
 use moddil_syntax::target::Target;
 
 /// A source file.
@@ -195,16 +196,8 @@ pub struct ModInfo {
     pub deps: Vec<(String, u32)>,
     /// Whether it is a stub (`mod.stub.1`).
     pub stub: bool,
-    /// Whether it may use `unsafe` blocks: its manifest declares the capability (`mod.caps.1`).
-    pub unsafe_ok: bool,
-    /// Whether it may name `core::os`: its manifest declares the `os` capability (`os.cap.1`).
-    pub os_ok: bool,
-    /// Whether it may use foreign code: its manifest declares the `ffi` capability
-    /// (`mod.caps.2`).
-    pub ffi_ok: bool,
-    /// Whether it may name the prelude's `__` items: its manifest declares the `runtime`
-    /// capability (`names.reserved.1`).
-    pub runtime_ok: bool,
+    /// The capabilities its manifest declares (`mod.caps.1`).
+    pub capabilities: Capabilities,
     /// Whether its manifest has `alloc = "checked"` (`alloc.checked.1`).
     pub alloc_checked: bool,
     /// Whether its manifest has `contracts = "tested"` (`test.property.8`).
@@ -287,10 +280,7 @@ impl Program {
                 name: String::new(),
                 deps: Vec::new(),
                 stub: false,
-                unsafe_ok: false,
-                os_ok: false,
-                ffi_ok: false,
-                runtime_ok: false,
+                capabilities: Capabilities::default(),
                 alloc_checked: false,
                 contracts_tested: false,
                 contracts: Vec::new(),
@@ -399,10 +389,7 @@ impl Program {
                 name: m.name.clone(),
                 deps: m.deps.clone(),
                 stub: m.stub,
-                unsafe_ok: m.unsafe_ok,
-                os_ok: m.os_ok,
-                ffi_ok: m.ffi_ok,
-                runtime_ok: m.runtime_ok,
+                capabilities: m.capabilities,
                 alloc_checked: m.alloc_checked,
                 contracts_tested: m.contracts_tested,
                 contracts: m.contracts.clone(),

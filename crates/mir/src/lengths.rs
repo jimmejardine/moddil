@@ -28,23 +28,14 @@ pub fn bad_lengths<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         memo: HashMap::new(),
     };
     let mut out = Vec::new();
-    for block in &body.blocks {
-        let Terminator::Call {
-            callee,
-            name,
-            range,
-            ..
-        } = &block.terminator
-        else {
-            continue;
-        };
+    for (callee, name, range) in body.calls() {
         let Some((f, args)) = cx.target(callee) else {
             continue;
         };
         if let Some(ty) = cx.instance(f, &args, 0) {
             out.push(Diagnostic::error(
                 Code::E0201,
-                *range,
+                range,
                 format!(
                     "with the lengths this call gives `{name}`, `{ty}` has no length: it \
                      overflows `int`, divides by zero or is negative"

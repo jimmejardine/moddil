@@ -47,6 +47,7 @@ pub use items::{
     Seen, SelfKind, Shape, Src, TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};
+use moddil_project::Capability;
 pub use modules::{Member, PathError};
 pub use settings::{Checks, Setting, Settings};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
@@ -83,7 +84,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             let runtime = program
                 .mods(db)
                 .get(file.mod_ as usize)
-                .is_some_and(|m| m.runtime_ok);
+                .is_some_and(|m| m.capabilities.has(Capability::Runtime));
             let named = found.named.iter().filter(|_| !runtime);
             let found = found.always.iter().chain(named);
             let found = found.filter(|d| d.range.start < own);

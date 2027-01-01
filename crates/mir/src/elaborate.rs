@@ -209,13 +209,7 @@ impl Pass<'_> {
                 parts.push(p.clone());
             }
         };
-        for block in &body.blocks {
-            block
-                .statements
-                .iter()
-                .for_each(|s| s.each_operand(&mut note));
-            block.terminator.each_operand(&mut note);
-        }
+        body.each_operand(&mut note);
         // And each part that is dropped by itself (an assignment to a field drops what the
         // field held): if its destructor unwinds, the part holds nothing, and what it is a
         // part of is dropped without it.
@@ -320,30 +314,16 @@ impl Pass<'_> {
         }
         entry[0] = Some(self.at_entry(body));
         let mut work = vec![0];
-        let join =
-            |entry: &mut Vec<Option<State>>, work: &mut Vec<usize>, to: usize, st: &State| {
-                let Some(slot) = entry.get_mut(to) else {
-                    return;
-                };
-                match slot {
-                    None => {
-                        *slot = Some(st.clone());
-                        work.push(to);
-                    }
-                    Some(old) => {
-                        let mut changed = false;
-                        for (o, n) in old.iter_mut().zip(st) {
-                            if *o != *n && *o != Holds::Maybe {
-                                *o = Holds::Maybe;
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            work.push(to);
-                        }
-                    }
-                }
-            };
+        // A place two ways disagree of may hold its value.
+        let join = |entry: &mut [Option<State>], work: &mut Vec<usize>, to: usize, st: &State| {
+            crate::joined::join(
+                entry,
+                work,
+                to,
+                st,
+                |a, b| if a == b { a } else { Holds::Maybe },
+            );
+        };
         while let Some(b) = work.pop() {
             let block = &body.blocks[b];
             let mut st = entry[b].clone().expect("reached");
@@ -642,27 +622,11 @@ impl Pass<'_> {
             }
         };
         match self.shape(&ty) {
-            Shape::Fields(n) => {
-                Plan::seq((0..n).rev().map(|i| part(self, place.field(i))).collect())
-            }
+            Shape::Fields(n) => self.last_first(place, n, part),
             Shape::Variants(n) => {
-                let Ty::Adt(adt, ..) = self.plain(&ty) else {
-                    unreachable!("an enum")
-                };
-                let mut arms = Vec::new();
-                for v in 0..n {
-                    let down = place.downcast(v);
-                    let fields = self.items.variant(adt, v).fields.len() as u32;
-                    let arm = Plan::seq(
-                        (0..fields)
-                            .rev()
-                            .map(|i| part(self, down.field(i)))
-                            .collect(),
-                    );
-                    if !matches!(arm, Plan::Nothing) {
-                        arms.push((v, arm));
-                    }
-                }
+                let every = |_: &Self, _: &Place| true;
+                let mut arms = self.arms(&ty, place, n, every, part);
+                arms.retain(|(_, arm)| !matches!(arm, Plan::Nothing));
                 if arms.is_empty() {
                     Plan::Nothing
                 } else {
@@ -671,6 +635,40 @@ impl Pass<'_> {
             }
             Shape::Errors(_) | Shape::Whole => Plan::Drop(place.clone(), true),
         }
+    }
+
+    /// What `part` makes of each of the `n` fields at `place`, last first.
+    fn last_first(
+        &mut self,
+        place: &Place,
+        n: u32,
+        mut part: impl FnMut(&mut Self, Place) -> Plan,
+    ) -> Plan {
+        Plan::seq((0..n).rev().map(|i| part(self, place.field(i))).collect())
+    }
+
+    /// For each of the `n` variants of the enum of type `ty` at `place` that is `asked`: what
+    /// `part` makes of its fields, last first.
+    fn arms(
+        &mut self,
+        ty: &Ty,
+        place: &Place,
+        n: u32,
+        asked: impl Fn(&Self, &Place) -> bool,
+        mut part: impl FnMut(&mut Self, Place) -> Plan,
+    ) -> Vec<(u32, Plan)> {
+        let Ty::Adt(adt, ..) = self.plain(ty) else {
+            unreachable!("an enum")
+        };
+        let mut arms = Vec::new();
+        for v in 0..n {
+            let down = place.downcast(v);
+            if asked(self, &down) {
+                let fields = self.items.variant(adt, v).fields.len() as u32;
+                arms.push((v, self.last_first(&down, fields, &mut part)));
+            }
+        }
+        arms
     }
 
     /// Drops what `place` holds, by its flag and its parts'.
@@ -691,39 +689,21 @@ impl Pass<'_> {
             .filter(|&id| Some(id) != root)
             .collect();
         let whole = || Plan::Drop(place.clone(), glue_only);
+        let held = |pass: &mut Self, part: Place| pass.path(body, &part, false, st);
         // Whole, where no part of it is out: by its own destructor, if it has one.
         let inner = if parts.iter().all(|&p| st[p] == Holds::Yes) {
             whole()
         } else {
             match self.shape(&ty) {
-                Shape::Fields(n) => Plan::seq(
-                    (0..n)
-                        .rev()
-                        .map(|i| self.path(body, &place.field(i), false, st))
-                        .collect(),
-                ),
+                Shape::Fields(n) => self.last_first(place, n, held),
                 Shape::Variants(n) => {
-                    let Ty::Adt(adt, ..) = self.plain(&ty) else {
-                        unreachable!("an enum")
+                    // A variant with no part out is dropped whole.
+                    let out = |pass: &Self, down: &Place| {
+                        let under =
+                            |&p: &usize| (pass.places[p].projection).starts_with(&down.projection);
+                        parts.iter().any(under)
                     };
-                    let mut arms = Vec::new();
-                    for v in 0..n {
-                        let down = place.downcast(v);
-                        let has = parts
-                            .iter()
-                            .any(|&p| self.places[p].projection.starts_with(&down.projection));
-                        if !has {
-                            continue;
-                        }
-                        let fields = self.items.variant(adt, v).fields.len() as u32;
-                        let plan = Plan::seq(
-                            (0..fields)
-                                .rev()
-                                .map(|i| self.path(body, &down.field(i), false, st))
-                                .collect(),
-                        );
-                        arms.push((v, plan));
-                    }
+                    let arms = self.arms(&ty, place, n, out, held);
                     if arms.is_empty() {
                         whole()
                     } else {
@@ -980,22 +960,8 @@ impl Pass<'_> {
             }
         }
         for (b, flags) in prepend {
-            let block = &mut body.blocks[b];
-            let span = block
-                .spans
-                .first()
-                .copied()
-                .unwrap_or(block.terminator_span);
-            let node = block
-                .nodes
-                .first()
-                .copied()
-                .unwrap_or(block.terminator_node);
-            for (i, flag) in flags.into_iter().enumerate() {
-                block.statements.insert(i, assign_flag(flag, true));
-                block.spans.insert(i, span);
-                block.nodes.insert(i, node);
-            }
+            let sets = flags.into_iter().map(|flag| assign_flag(flag, true));
+            prepend_to(&mut body.blocks[b], sets.collect());
         }
         origins.resize(body.blocks.len() - made, made.saturating_sub(1));
         self.set_on_entry(body, preds.first().is_some_and(|&p| p > 1));
@@ -1034,21 +1000,7 @@ impl Pass<'_> {
             entry.nodes.clear();
             entry.terminator = Terminator::Goto(moved);
         }
-        let block = &mut body.blocks[0];
-        let span = block
-            .spans
-            .first()
-            .copied()
-            .unwrap_or(block.terminator_span);
-        let node = block
-            .nodes
-            .first()
-            .copied()
-            .unwrap_or(block.terminator_node);
-        let n = inits.len();
-        block.statements.splice(0..0, inits);
-        block.spans.splice(0..0, std::iter::repeat_n(span, n));
-        block.nodes.splice(0..0, std::iter::repeat_n(node, n));
+        prepend_to(&mut body.blocks[0], inits);
     }
 
     /// What `Holds(p)` is, where the tracked places hold `st`: the flag, or the constant.
@@ -1125,25 +1077,7 @@ impl Pass<'_> {
                             Operand::Const(Const::Int(i64::from(v))),
                         ),
                     ));
-                    let no = out.block();
-                    let cond = Operand::Copy(Place::local(is));
-                    if matches!(plan, Plan::Nothing) {
-                        out.end(Terminator::SwitchBool {
-                            cond,
-                            then: next,
-                            else_: no,
-                        });
-                    } else {
-                        let yes = out.block();
-                        out.end(Terminator::SwitchBool {
-                            cond,
-                            then: yes,
-                            else_: no,
-                        });
-                        out.cur = yes.index();
-                        self.emit(plan, next, out, after);
-                    }
-                    out.cur = no.index();
+                    self.arm(is, plan, next, out, after);
                 }
                 self.emit(*rest, next, out, after);
             }
@@ -1154,30 +1088,39 @@ impl Pass<'_> {
                         Place::local(is),
                         Rvalue::ErrorIs(place.clone(), adt),
                     ));
-                    let no = out.block();
-                    let cond = Operand::Copy(Place::local(is));
-                    if matches!(plan, Plan::Nothing) {
-                        out.end(Terminator::SwitchBool {
-                            cond,
-                            then: next,
-                            else_: no,
-                        });
-                    } else {
-                        let yes = out.block();
-                        out.end(Terminator::SwitchBool {
-                            cond,
-                            then: yes,
-                            else_: no,
-                        });
-                        out.cur = yes.index();
-                        self.emit(plan, next, out, after);
-                    }
-                    out.cur = no.index();
+                    self.arm(is, plan, next, out, after);
                 }
                 self.emit(*rest, next, out, after);
             }
         }
     }
+
+    /// Where `is` holds, `plan` and then `next`; where it does not, a new block, filled next.
+    fn arm(&self, is: Local, plan: Plan, next: BlockId, out: &mut Emit<'_>, after: Option<u32>) {
+        let no = out.block();
+        let nothing = matches!(plan, Plan::Nothing);
+        let yes = if nothing { next } else { out.block() };
+        out.end(Terminator::SwitchBool {
+            cond: Operand::Copy(Place::local(is)),
+            then: yes,
+            else_: no,
+        });
+        if !nothing {
+            out.cur = yes.index();
+            self.emit(plan, next, out, after);
+        }
+        out.cur = no.index();
+    }
+}
+
+/// Puts `statements` before those of `block`, at the place its code begins.
+fn prepend_to(block: &mut BasicBlock, statements: Vec<Statement>) {
+    let n = statements.len();
+    let span = (block.spans.first().copied()).unwrap_or(block.terminator_span);
+    let node = (block.nodes.first().copied()).unwrap_or(block.terminator_node);
+    block.statements.splice(0..0, statements);
+    block.spans.splice(0..0, std::iter::repeat_n(span, n));
+    block.nodes.splice(0..0, std::iter::repeat_n(node, n));
 }
 
 /// Takes out each assignment of a flag that nothing reads before the flag is next assigned: a

@@ -1,6 +1,7 @@
 //! Checks on the impls: each against its trait, and impls that could apply to the same type.
 
 use crate::items::Lang;
+use moddil_project::Capability;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -141,16 +142,16 @@ impl ImplCheck<'_, '_> {
         let why = if is(Lang::KeepsNothing) {
             "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
              or allocates past a call, so it is implemented only in a mod whose manifest \
-             lists the `unsafe` capability: `capabilities = [\"unsafe\"]` under `[mod]`"
+             lists the `unsafe` capability"
         } else if is(Lang::Alloc) {
             "an allocator gives memory the program writes to, so `Alloc` is implemented \
-             only in a mod whose manifest lists the `unsafe` capability: \
-             `capabilities = [\"unsafe\"]` under `[mod]`"
+             only in a mod whose manifest lists the `unsafe` capability"
         } else {
             return;
         };
-        let mod_ = tree.mods.get(tree.mod_of(imp.module) as usize);
-        if imp.src != Src::Prelude && !mod_.is_none_or(|m| m.unsafe_ok) {
+        let caps = tree.capabilities(imp.module);
+        if imp.src != Src::Prelude && !caps.has(Capability::Unsafe) {
+            let why = format!("{why}: {}", caps.declaring(&[Capability::Unsafe]));
             self.report(Diagnostic::error(Code::E0219, imp.range, why));
         }
     }

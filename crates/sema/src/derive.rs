@@ -16,7 +16,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::{Lang, Src};
-use crate::ty::Num;
+use crate::ty::{Num, Ty};
 
 /// The traits that can be derived.
 pub(crate) const DERIVABLE: &[Lang] = &[
@@ -196,11 +196,11 @@ fn packed_structs(items: &[(u32, SyntaxNode)]) -> Vec<(u32, TextRange, String, S
     }
     fn width(t: &str, structs: &[(u32, TextRange, String, Vec<String>)], depth: u32) -> u32 {
         let last = t.rsplit("::").next().unwrap_or(t);
-        match last {
-            "int" | "i64" => 64,
-            "bool" => 1,
-            n if Num::from_name(n).is_some() => Num::from_name(n).map_or(0, Num::bits),
-            n if depth < 16 => structs.iter().find(|s| s.2 == n).map_or(0, |s| {
+        match Ty::primitive(last) {
+            Some(Ty::Int) => 64,
+            Some(Ty::Bool) => 1,
+            Some(Ty::Num(n)) => n.bits(),
+            None if depth < 16 => structs.iter().find(|s| s.2 == last).map_or(0, |s| {
                 s.3.iter().map(|f| width(f, structs, depth + 1)).sum()
             }),
             _ => 0,

@@ -1528,44 +1528,45 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
     assert_eq!(names(), (shown, glue));
 }
 
+/// What `show` writes of each instance of a function that `text`'s `main` reaches.
+fn each_instance(
+    text: &str,
+    show: impl Fn(&Mono<'_>, &moddil_sema::FnSig, &Code, &Instance, &mut String),
+) -> String {
+    let db = Database::default();
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let mut out = String::new();
+    for (code, _) in reached.instances.iter() {
+        if let Code::Item(i) = code
+            && let Item::Fn(f) = i.item
+        {
+            show(&mono, &mono.items().fns[f as usize], code, i, &mut out);
+        }
+    }
+    out
+}
+
 /// The bodies of the instances `text`'s `main` reaches that are the file's own functions,
 /// as a back end lowers them ([`Mono::code`]), and those of the prelude's functions `also`
 /// names.
 fn instances(text: &str, also: &[&str]) -> String {
-    let db = Database::default();
-    let program = checked(&db, text);
-    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
-    let items = mono.items();
-    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
-    let mut out = String::new();
-    for (code, _) in reached.instances.iter() {
-        let Code::Item(i) = code else { continue };
-        let Item::Fn(f) = i.item else { continue };
-        let sig = &items.fns[f as usize];
+    each_instance(text, |mono, sig, code, _, out| {
         if sig.name == "main" || !(sig.src == Src::File(0) || also.contains(&sig.name.as_str())) {
-            continue;
+            return;
         }
         out.push_str(&format!("{:?}\n", mono.code(code).expect("no errors")));
-    }
-    out
+    })
 }
 
 /// The checks left in the instances `text`'s `main` reaches that are the file's own
 /// functions, after those their conditions prove are removed (`crate::proven`): under each
 /// function's name, each `Assert` with its class and what it checks in the source.
 fn checks_left(text: &str) -> String {
-    let db = Database::default();
-    let program = checked(&db, text);
-    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
-    let items = mono.items();
-    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
-    let mut out = String::new();
-    for (code, _) in reached.instances.iter() {
-        let Code::Item(i) = code else { continue };
-        let Item::Fn(f) = i.item else { continue };
-        let sig = &items.fns[f as usize];
+    each_instance(text, |mono, sig, code, _, out| {
         if sig.name == "main" || sig.src != Src::File(0) {
-            continue;
+            return;
         }
         let body = mono.code(code).expect("no errors");
         out.push_str(&format!("{}:\n", sig.name));
@@ -1578,8 +1579,7 @@ fn checks_left(text: &str) -> String {
                 }
             }
         }
-    }
-    out
+    })
 }
 
 /// A loop whose condition compares its counter with a slice's length has no check left on
@@ -2333,18 +2333,9 @@ fn a_callee_s_ensures_proves_checks_where_it_is_called() {
 /// ([`Mono::checks_ensured`]): under each function's name, its class, its source and the
 /// clauses.
 fn checks_ensured(text: &str) -> String {
-    let db = Database::default();
-    let program = checked(&db, text);
-    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
-    let items = mono.items();
-    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
-    let mut out = String::new();
-    for (code, _) in reached.instances.iter() {
-        let Code::Item(i) = code else { continue };
-        let Item::Fn(f) = i.item else { continue };
-        let sig = &items.fns[f as usize];
+    each_instance(text, |mono, sig, _, i, out| {
         if sig.src != Src::File(0) {
-            continue;
+            return;
         }
         for check in mono.checks_ensured(i).expect("no errors") {
             let source = &text[check.range.start as usize..check.range.end as usize];
@@ -2354,8 +2345,7 @@ fn checks_ensured(text: &str) -> String {
                 sig.name, check.class
             ));
         }
-    }
-    out
+    })
 }
 
 /// Each check a callee's `ensures` proves is named with the clauses it needs: one clause, two

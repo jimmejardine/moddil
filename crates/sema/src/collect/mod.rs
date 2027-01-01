@@ -805,9 +805,7 @@ impl Collector<'_> {
             root,
             deps: std::collections::BTreeMap::new(),
             stub: false,
-            unsafe_ok: true,
-            os_ok: true,
-            ffi_ok: true,
+            capabilities: moddil_project::Capabilities::ALL,
             config: Vec::new(),
         });
     }
@@ -835,9 +833,7 @@ impl Collector<'_> {
                     root,
                     deps,
                     stub: m.stub,
-                    unsafe_ok: m.unsafe_ok,
-                    os_ok: m.os_ok,
-                    ffi_ok: m.ffi_ok,
+                    capabilities: m.capabilities,
                     config: m.config.clone(),
                 },
             );
@@ -1637,26 +1633,14 @@ impl Collector<'_> {
     /// are checked once they are known, [`validate::const_params`]).
     pub(super) fn const_param_ty(&self, t: &ast::Type) -> Option<Ty> {
         let text = t.syntax().text().to_string();
-        match text.trim() {
-            "int" => return Some(Ty::Int),
-            "bool" => return Some(Ty::Bool),
-            "char" => return Some(Ty::Char),
-            "&str" => return Some(Ty::Ref(false, std::sync::Arc::new(Ty::Str))),
-            _ => {}
+        let name = text.trim();
+        if name == "&str" {
+            return Some(Ty::reference(false, Ty::Str));
         }
-        let ast::Type::Path(_) = t else {
-            return None;
-        };
-        let segs: Vec<String> = t
-            .syntax()
-            .descendants_of(|k| k == K::PATH_SEGMENT)
-            .into_iter()
-            .map(|s| {
-                s.token(K::IDENT)
-                    .map(|t| t.text().to_string())
-                    .filter(|_| s.child(K::GENERIC_ARGS).is_none())
-            })
-            .collect::<Option<Vec<String>>>()?;
+        if let Some(ty @ (Ty::Int | Ty::Bool | Ty::Char)) = Ty::primitive(name) {
+            return Some(ty);
+        }
+        let segs = crate::resolve::plain_path(t)?;
         let names: Vec<&str> = segs.iter().map(String::as_str).collect();
         match self.tree.path(self.module, &names) {
             Ok((Def::Adt(a), n)) if n == segs.len() => {

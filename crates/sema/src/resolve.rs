@@ -842,14 +842,12 @@ pub(crate) fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, 
     }
 }
 
-/// The const item a type argument names (`f::<LIMIT>()`, `Grid<SIZE>`), as a length, if it is one
-/// (`generic.const.3`).
-fn const_type_arg(t: &ast::Type, scope: &Scope) -> Option<Result<i64, String>> {
+/// The names of path type `t`, if none of them has type arguments.
+pub(crate) fn plain_path(t: &ast::Type) -> Option<Vec<String>> {
     let ast::Type::Path(_) = t else {
         return None;
     };
-    let segs: Vec<String> = t
-        .syntax()
+    t.syntax()
         .descendants_of(|k| k == K::PATH_SEGMENT)
         .into_iter()
         .map(|s| {
@@ -857,12 +855,21 @@ fn const_type_arg(t: &ast::Type, scope: &Scope) -> Option<Result<i64, String>> {
                 .map(|t| t.text().to_string())
                 .filter(|_| s.child(K::GENERIC_ARGS).is_none())
         })
-        .collect::<Option<Vec<String>>>()?;
-    if let [one] = segs.as_slice()
-        && scope.params.iter().any(|p| p.name == *one)
-    {
-        return None;
-    }
+        .collect()
+}
+
+/// [`plain_path`], of a type that may name a const: not one of `scope`'s type parameters.
+fn named_path(t: &ast::Type, scope: &Scope) -> Option<Vec<String>> {
+    plain_path(t).filter(|segs| match segs.as_slice() {
+        [one] => scope.params.iter().all(|p| p.name != *one),
+        _ => true,
+    })
+}
+
+/// The const item a type argument names (`f::<LIMIT>()`, `Grid<SIZE>`), as a length, if it is one
+/// (`generic.const.3`).
+fn const_type_arg(t: &ast::Type, scope: &Scope) -> Option<Result<i64, String>> {
+    let segs = named_path(t, scope)?;
     const_named(scope, &segs)
 }
 
@@ -911,24 +918,7 @@ fn value_at<'a>(scope: &Scope<'a>) -> crate::constvalue::At<'a> {
 /// than `int` (`Format<UTF8>`). A struct named is a type.
 fn value_arg(t: &ast::Type, scope: &Scope) -> Option<Result<ConstValue, String>> {
     use crate::constvalue::Named;
-    let ast::Type::Path(_) = t else {
-        return None;
-    };
-    let segs: Vec<String> = t
-        .syntax()
-        .descendants_of(|k| k == K::PATH_SEGMENT)
-        .into_iter()
-        .map(|s| {
-            s.token(K::IDENT)
-                .map(|t| t.text().to_string())
-                .filter(|_| s.child(K::GENERIC_ARGS).is_none())
-        })
-        .collect::<Option<Vec<String>>>()?;
-    if let [one] = segs.as_slice()
-        && scope.params.iter().any(|p| p.name == *one)
-    {
-        return None;
-    }
+    let segs = named_path(t, scope)?;
     match crate::constvalue::named(&segs, value_at(scope))? {
         Named::Variant(..) if segs.len() < 2 => None,
         Named::Variant(a, v) => {
@@ -1299,27 +1289,11 @@ pub(crate) fn path_type(
         }
         [one] => {
             let name = one.name.as_str();
+            if let Some(t) = Ty::primitive(name) {
+                no_args(one, diags);
+                return t;
+            }
             match name {
-                "int" | "i64" => {
-                    no_args(one, diags);
-                    return Ty::Int;
-                }
-                n if crate::ty::Num::from_name(n).is_some() => {
-                    no_args(one, diags);
-                    return Ty::Num(crate::ty::Num::from_name(n).expect("a number type"));
-                }
-                "bool" => {
-                    no_args(one, diags);
-                    return Ty::Bool;
-                }
-                "char" => {
-                    no_args(one, diags);
-                    return Ty::Char;
-                }
-                "str" => {
-                    no_args(one, diags);
-                    return Ty::Str;
-                }
                 // The prelude's buffer, for the code that builds collections on it.
                 "Buf" if scope.param("Buf").is_none() => {
                     let args = match &one.args {
@@ -1725,7 +1699,7 @@ pub(crate) fn trait_path(
     let Some(Def::Trait(t)) = found else {
         let what = if matches!(found, Some(Def::Adt(_)))
             || (segs.len() == 1 && scope.param(&seg.name).is_some())
-            || matches!(seg.name.as_str(), "int" | "bool")
+            || Ty::primitive(&seg.name).is_some()
         {
             format!("`{}` is a type, not a trait", seg.name)
         } else {

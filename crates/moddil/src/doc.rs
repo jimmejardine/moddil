@@ -102,7 +102,7 @@ fn write(checked: &Checked, out: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// `page`, a root module's, with what mod `m` declares after its title: its capabilities, and
 /// its C code's parts, each with its source.
 fn with_capabilities(page: &str, m: &moddil_project::Mod) -> String {
-    let caps = m.capabilities();
+    let caps: Vec<&str> = m.capabilities.iter().map(|c| c.name()).collect();
     if caps.is_empty() && m.c.is_empty() {
         return page.to_string();
     }

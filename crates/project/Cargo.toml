@@ -13,6 +13,7 @@ publish.workspace = true
 moddil-env.workspace = true
 flate2.workspace = true
 moddil-syntax.workspace = true
+serde.workspace = true
 sha2.workspace = true
 tar.workspace = true
 

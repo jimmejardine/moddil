@@ -6,7 +6,9 @@ use std::io::Write;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use crate::aio::cancel_tests::{Pipe, pipe};
+#[cfg(unix)]
+use crate::aio::cancel_tests::drained;
+use crate::aio::cancel_tests::{Pipe, pipe, spin};
 use crate::files::{AMBIENT, CANCELLED, Files, Handle, READ};
 use crate::interrupt::{Interrupter, begin};
 
@@ -98,12 +100,7 @@ fn a_byte_written_as_its_read_is_asked_to_end_is_read_once() {
         std::thread::scope(|s| {
             s.spawn(|| {
                 go.wait();
-                // Sooner or later than the write: after none to 60 microseconds, by turns.
-                let wait = Duration::from_micros(u64::from(i % 16) * 4);
-                let from = std::time::Instant::now();
-                while from.elapsed() < wait {
-                    std::hint::spin_loop();
-                }
+                spin(i);
                 end.interrupt();
             });
             go.wait();
@@ -167,8 +164,6 @@ fn the_opening_of_a_fifo_beneath_a_root_asked_to_end_opened_nothing() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
-    use std::io::Read;
-    use std::os::fd::AsRawFd;
     let mut files = Files::default();
     let mut p = pipe("interrupt-partial");
     let id = files.open(AMBIENT, &p.path, crate::files::WRITE);
@@ -181,27 +176,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     assert!(r.try_recv().is_err(), "under way: the pipe is full");
     end.interrupt();
     assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
-    // What the pipe holds, without waiting for more.
-    // SAFETY: the far end's descriptor, open.
-    #[allow(unsafe_code)]
-    unsafe {
-        let fd = p.far.as_raw_fd();
-        libc::fcntl(
-            fd,
-            libc::F_SETFL,
-            libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
-        );
-    }
-    let mut got = Vec::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        match p.far.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => got.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-            Err(e) => panic!("the pipe read: {e}"),
-        }
-    }
+    let got = drained(&mut p.far);
     assert!(!got.is_empty() && got.len() < bytes.len(), "{}", got.len());
     assert!(got == bytes[..got.len()], "the first bytes, in order");
 }

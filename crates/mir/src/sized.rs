@@ -27,16 +27,7 @@ pub fn dyn_args<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         memo: HashMap::new(),
     };
     let mut out = Vec::new();
-    for block in &body.blocks {
-        let Terminator::Call {
-            callee,
-            name,
-            range,
-            ..
-        } = &block.terminator
-        else {
-            continue;
-        };
+    for (callee, name, range) in body.calls() {
         let Some((f, args)) = cx.items.call_target(callee) else {
             continue;
         };
@@ -44,7 +35,7 @@ pub fn dyn_args<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
             if cx.is_unsized(a) && !cx.allows(f, k as u32) {
                 out.push(Diagnostic::error(
                     Code::E0605,
-                    *range,
+                    range,
                     format!(
                         "`{name}` uses a value of the type it is given, but `{a}` has no size \
                          of its own: it can only be used behind a borrow, a pointer, a `Box`, \

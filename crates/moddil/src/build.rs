@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use moddil_backend::TargetSpec;
 use moddil_backend::target::ObjectFormat;
+use moddil_project::Capability;
 use moddil_project::Project;
 use moddil_sema::{ItemTree, ModInfo, Program, ProgramFile, SourceFile};
 
@@ -307,11 +308,10 @@ pub(crate) fn wheel(
         name: "__python".to_string(),
         deps: vec![(name.clone(), 0)],
         stub: false,
-        unsafe_ok: true,
-        os_ok: false,
-        // The shims are the glue C calls: foreign code (`mod.caps.2`).
-        ffi_ok: true,
-        runtime_ok: true,
+        // The shims are glue, all of it C's and the runtime's.
+        capabilities: [Capability::Ffi, Capability::Runtime, Capability::Unsafe]
+            .into_iter()
+            .collect(),
         alloc_checked: false,
         contracts_tested: false,
         contracts: Vec::new(),

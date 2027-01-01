@@ -1,6 +1,7 @@
 //! Value paths: what a name or `a::b` refers to (a local, a function, a constructor, an
 //! associated or trait function), with its type arguments.
 
+use moddil_project::Capability;
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::{Lowerer, Resolved};
@@ -341,14 +342,10 @@ impl Lowerer<'_> {
     /// (`Some(None)` after reporting a `Self` with no type), or `None` if it is an item's name.
     fn non_item_type(&mut self, ty: &crate::resolve::Segment) -> Option<Option<Ty>> {
         let name = ty.name.as_str();
+        if let Some(t) = Ty::primitive(name) {
+            return Some(Some(t));
+        }
         Some(Some(match name {
-            "int" | "i64" => Ty::Int,
-            n if crate::ty::Num::from_name(n).is_some() => {
-                Ty::Num(crate::ty::Num::from_name(n).expect("a number type"))
-            }
-            "bool" => Ty::Bool,
-            "char" => Ty::Char,
-            "str" => Ty::Str,
             "Buf" => Ty::Buf(std::sync::Arc::new(crate::resolve::hole())),
             "Self" => match &self.types.self_ty {
                 Some(t) => t.clone(),
@@ -406,20 +403,18 @@ impl Lowerer<'_> {
     /// the `os` capability (`os.cap.1`).
     fn check_os(&mut self, func: u32, range: TextRange) {
         let module = self.items.core_module(self.items.fns[func as usize].module);
+        let caps = self.items.capabilities(self.types.module);
         // `core::ffi` only with the `ffi` capability (`ffi.core.1`, `mod.caps.2`).
         if module == Some("ffi") {
-            let here = &self.items.modules[self.types.module as usize];
-            if !self
-                .items
-                .mods
-                .get(here.mod_ as usize)
-                .is_none_or(|d| d.ffi_ok)
-            {
+            if !caps.has(Capability::Ffi) {
                 self.report(
                     Code::E0232,
                     range,
-                    "`core::ffi` is named only in a mod whose manifest lists the `ffi` \
-                     capability: `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`",
+                    format!(
+                        "`core::ffi` is named only in a mod whose manifest lists the `ffi` \
+                         capability: {}",
+                        caps.declaring(&[Capability::Ffi, Capability::Unsafe])
+                    ),
                 );
             }
             return;
@@ -438,19 +433,16 @@ impl Lowerer<'_> {
                 return;
             }
         }
-        let here = &self.items.modules[self.types.module as usize];
-        let allowed = self
-            .items
-            .mods
-            .get(here.mod_ as usize)
-            .is_none_or(|d| d.os_ok);
-        if !allowed {
+        if !caps.has(Capability::Os) {
             self.report(
                 Code::E0220,
                 range,
-                "`core::os` and `core::gpu` are named only in a mod whose manifest lists the \
-                 capability: `capabilities = [\"os\"]` under `[mod]`; an application reaches \
-                 the OS through the root capabilities `main` takes",
+                format!(
+                    "`core::os` and `core::gpu` are named only in a mod whose manifest lists \
+                     the capability: {}; an application reaches the OS through the root \
+                     capabilities `main` takes",
+                    caps.declaring(&[Capability::Os])
+                ),
             );
         }
     }

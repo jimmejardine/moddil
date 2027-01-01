@@ -649,21 +649,7 @@ impl<'db> Mono<'db> {
                     found = true;
                     break;
                 }
-                Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
-                Ty::Closure(c) => todo.extend(c.captures.iter().cloned()),
-                Ty::Anon(a) => todo.extend(a.captures().iter().cloned()),
-                Ty::Refined(..) => todo.push(items.base(&t)),
-                Ty::Array(elem, _) | Ty::Buf(elem) => todo.push((**elem).clone()),
-                Ty::Adt(a, ..)
-                    if !items.is_packed(&t) && !moddil_layout::unsized_adt(items, &t) =>
-                {
-                    let variants = items.adts[*a as usize].variants.len().max(1);
-                    for v in 0..variants {
-                        let fields = items.field_types(&t, v as u32);
-                        todo.extend(fields.iter().map(|f| self.concrete(f, &[])));
-                    }
-                }
-                _ => {}
+                t => self.held_by_value(t, &mut todo),
             }
         }
         self.shares_end.borrow_mut().insert(ty.clone(), found);
@@ -676,6 +662,28 @@ impl<'db> Mono<'db> {
     /// what each slot's code can do, so the caller and the code agree by the declaration.
     pub fn slot_fails(&self, method: u32) -> bool {
         self.items.fns[method as usize].fails != Ty::Never
+    }
+
+    /// Puts in `to` the types of what a value of concrete type `ty` holds by value: its fields,
+    /// in any variant, its elements, a closure's captures, a refined type's base. Nothing of a
+    /// packed struct, which is an integer, nor of one with a `dyn` last field.
+    fn held_by_value(&self, ty: &Ty, to: &mut Vec<Ty>) {
+        let items = self.items;
+        match ty {
+            Ty::Tuple(ts) | Ty::Errors(ts) => to.extend(ts.iter().cloned()),
+            Ty::Closure(c) => to.extend(c.captures.iter().cloned()),
+            Ty::Anon(a) => to.extend(a.captures().iter().cloned()),
+            Ty::Refined(..) => to.push(items.base(ty)),
+            Ty::Array(elem, _) | Ty::Buf(elem) => to.push((**elem).clone()),
+            Ty::Adt(a, ..) if !items.is_packed(ty) && !moddil_layout::unsized_adt(items, ty) => {
+                let variants = items.adts[*a as usize].variants.len().max(1);
+                for v in 0..variants {
+                    let fields = items.field_types(ty, v as u32);
+                    to.extend(fields.iter().map(|f| self.concrete(f, &[])));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Whether `code`'s function returns a status (0, or 2 with its error written where it
@@ -715,7 +723,6 @@ impl<'db> Mono<'db> {
         }
         // What can be reached from `ty` is found afresh, so a type that contains itself
         // (through a `Box`) is not taken for one without an `Rc` while it is looked into.
-        let items = self.items;
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![ty.clone()];
         let mut found = false;
@@ -729,24 +736,7 @@ impl<'db> Mono<'db> {
                 found = true;
                 break;
             }
-            match &t {
-                Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
-                Ty::Closure(c) => todo.extend(c.captures.iter().cloned()),
-                Ty::Anon(a) => todo.extend(a.captures().iter().cloned()),
-                Ty::Refined(..) => todo.push(items.base(&t)),
-                Ty::Array(elem, _) | Ty::Buf(elem) => todo.push((**elem).clone()),
-                // Not a packed struct (an integer) nor one with a `dyn` last field.
-                Ty::Adt(a, ..)
-                    if !items.is_packed(&t) && !moddil_layout::unsized_adt(items, &t) =>
-                {
-                    let variants = items.adts[*a as usize].variants.len().max(1);
-                    for v in 0..variants {
-                        let fields = items.field_types(&t, v as u32);
-                        todo.extend(fields.iter().map(|f| self.concrete(f, &[])));
-                    }
-                }
-                _ => {}
-            }
+            self.held_by_value(&t, &mut todo);
         }
         self.holds_rc.borrow_mut().insert(ty.clone(), found);
         found

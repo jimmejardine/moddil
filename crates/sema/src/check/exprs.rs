@@ -672,6 +672,22 @@ impl Checker<'_> {
         Ty::Never
     }
 
+    /// Checks that the value of `base`, of which `e` is a part, may be changed for the part to
+    /// be: `what` says to what end.
+    fn check_through(&mut self, e: ExprId, base: ExprId, what: &str) {
+        if !self.out.field_derefs.contains(&e) {
+            self.check_mutable(base, what);
+        } else if let Ty::Ref(false, _) = self.norm(&self.out.expr(base)) {
+            self.report(
+                Code::E0302,
+                self.range(e),
+                format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
+            );
+        } else {
+            self.check_unique(base);
+        }
+    }
+
     /// Reports why the place `e` cannot be changed, if it cannot: a local not declared `mut`
     /// (E0301), or a place reached through a shared borrow (E0302). `what` is how it would be
     /// changed: "assigned to", "borrowed as `&mut`".
@@ -740,17 +756,7 @@ impl Checker<'_> {
                     args.extend(idx);
                     self.out.index_calls.insert(e, Callee::Trait { func, args });
                 }
-                if !self.out.field_derefs.contains(&e) {
-                    self.check_mutable(base, what);
-                } else if let Ty::Ref(false, _) = self.norm(&self.out.expr(base)) {
-                    self.report(
-                        Code::E0302,
-                        range,
-                        format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
-                    );
-                } else {
-                    self.check_unique(base);
-                }
+                self.check_through(e, base, what);
             }
             // A field changed through `DerefMut` (`expr.field.deref.1`): a `Box`'s, not an
             // `Rc`'s.
@@ -777,17 +783,7 @@ impl Checker<'_> {
                     };
                     self.out.field_through.insert(e, (callee, target));
                 }
-                if !self.out.field_derefs.contains(&e) {
-                    self.check_mutable(base, what);
-                } else if let Ty::Ref(false, _) = self.norm(&self.out.expr(base)) {
-                    self.report(
-                        Code::E0302,
-                        range,
-                        format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
-                    );
-                } else {
-                    self.check_unique(base);
-                }
+                self.check_through(e, base, what);
             }
             // Part of a `Vec` changed: through its `as_mut_slice` (`expr.slice.1`).
             ExprKind::Slice { base, .. } if self.out.index_calls.contains_key(&e) => {
@@ -803,17 +799,7 @@ impl Checker<'_> {
                 if let Some((func, args)) = self.items.inherent_method(&bt, "as_mut_slice") {
                     self.out.index_calls.insert(e, Callee::Fn { func, args });
                 }
-                if !self.out.field_derefs.contains(&e) {
-                    self.check_mutable(base, what);
-                } else if let Ty::Ref(false, _) = self.norm(&self.out.expr(base)) {
-                    self.report(
-                        Code::E0302,
-                        range,
-                        format!("this is behind a shared borrow (`&`), so it cannot be {what}"),
-                    );
-                } else {
-                    self.check_unique(base);
-                }
+                self.check_through(e, base, what);
             }
             ExprKind::Field { base, .. }
             | ExprKind::Index { base, .. }

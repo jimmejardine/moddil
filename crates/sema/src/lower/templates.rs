@@ -388,25 +388,7 @@ impl Lowerer<'_> {
             let lowered = self.expr(body);
             let known = self.known.pop().expect("pushed above");
             self.reflected.pop();
-            let fields = known
-                .locals
-                .iter()
-                .enumerate()
-                .filter_map(|(i, l)| {
-                    l.map(|local| {
-                        let bind = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
-                        (i as u32, bind)
-                    })
-                })
-                .collect();
-            let pat = self.alloc_pat(
-                PatKind::Adt {
-                    adt,
-                    variant: k,
-                    fields,
-                },
-                range,
-            );
+            let pat = self.known_pat(adt, &known, range);
             arms.push(Arm {
                 pat,
                 guard: None,
@@ -414,6 +396,25 @@ impl Lowerer<'_> {
             });
         }
         self.alloc(ExprKind::Match { scrutinee, arms }, range)
+    }
+
+    /// The pattern of the variant of enum `adt` that `known` says a value is, which binds the
+    /// fields the code lowered with it known read.
+    fn known_pat(&mut self, adt: u32, known: &Known, range: TextRange) -> crate::hir::PatId {
+        let mut fields = Vec::new();
+        for (i, local) in known.locals.iter().enumerate() {
+            if let Some(local) = *local {
+                let bind = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
+                fields.push((i as u32, bind));
+            }
+        }
+        let variant = known.variant;
+        let pat = PatKind::Adt {
+            adt,
+            variant,
+            fields,
+        };
+        self.alloc_pat(pat, range)
     }
 
     /// `if v.is(x) { a } else { b }`, for a reflected variant `v` and `x` a name, as
@@ -461,25 +462,7 @@ impl Lowerer<'_> {
             Some(other) => Some(self.expr(other)),
             None => Some(self.alloc(ExprKind::Unit, range)),
         };
-        let fields = known
-            .locals
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| {
-                l.map(|local| {
-                    let bind = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
-                    (i as u32, bind)
-                })
-            })
-            .collect();
-        let pat = self.alloc_pat(
-            PatKind::Adt {
-                adt,
-                variant: v,
-                fields,
-            },
-            range,
-        );
+        let pat = self.known_pat(adt, &known, range);
         let mut arms = vec![Arm {
             pat,
             guard: None,

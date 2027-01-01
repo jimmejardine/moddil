@@ -1,6 +1,7 @@
 //! The items of a program and their signatures: the prelude's, the file's, and those its derives
 //! expand to. [`item_tree`](crate::item_tree) builds them (`collect.rs`).
 
+use moddil_project::Capabilities;
 use moddil_syntax::TextRange;
 
 use crate::ty::TraitRef;
@@ -301,13 +302,8 @@ pub struct ModDef {
     pub deps: std::collections::BTreeMap<String, u32>,
     /// Whether it is a stub, whose functions may be signatures only (`mod.stub.1`).
     pub stub: bool,
-    /// Whether it may use `unsafe` blocks (`mod.caps.1`).
-    pub unsafe_ok: bool,
-    /// Whether it may name the `core` mod's `os` module (`os.cap.1`).
-    pub os_ok: bool,
-    /// Whether it may use foreign code: declare C functions and name `core::ffi`
-    /// (`mod.caps.2`).
-    pub ffi_ok: bool,
+    /// The capabilities its manifest declares (`mod.caps.1`).
+    pub capabilities: Capabilities,
     /// The values of its configuration (`comptime.config.1`).
     pub config: Vec<(String, moddil_syntax::target::ConfigValue)>,
 }

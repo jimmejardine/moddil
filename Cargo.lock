@@ -1464,6 +1464,7 @@ dependencies = [
  "moddil-env",
  "moddil-syntax",
  "moddil-test-support",
+ "serde",
  "sha2",
  "tar",
 ]
