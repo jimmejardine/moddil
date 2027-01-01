@@ -14,6 +14,7 @@ mod elaborate;
 mod error;
 pub mod events;
 mod frame;
+mod frozen;
 mod glue;
 mod helper;
 mod inline;
@@ -46,6 +47,7 @@ pub use data::DataRef;
 pub use effects::Effects;
 pub use error::{CompileError, Fault};
 pub use frame::Variable;
+pub use frozen::{Frozen, FrozenRef, FrozenValue};
 pub use helper::Helper;
 pub use instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot, concrete};
 pub use intrinsic::{

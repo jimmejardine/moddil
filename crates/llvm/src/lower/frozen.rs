@@ -1,8 +1,8 @@
 //! The values computed when compiling, written as data: `const` items' and `const { }`
 //! blocks'.
 
-use moddil_interp::FrozenRef;
 use moddil_mir::CompileError;
+use moddil_mir::FrozenRef;
 use moddil_sema::{Item, Ty};
 
 use super::Compiler;

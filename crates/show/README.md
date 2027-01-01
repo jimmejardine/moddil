@@ -22,7 +22,7 @@ result are written from them.
 
 - The text is the interpreter's, character for character: the conformance suite compares a `// =>`
   value on every runner.
-- It depends on `moddil-rt` only, so a built program can link it.
+- It depends on `moddil-num` only, so a built program can link it.
 
 ## How to check a change
 
@@ -37,5 +37,5 @@ as showing needs it, its parts by index (so a type can hold itself through a poi
 
 ## Rules
 
-- **No compiler types here.** It depends on `moddil-rt` alone (for numbers' text), so the
+- **No compiler types here.** It depends on `moddil-num` alone (for numbers' text), so the
   runtime library can show values without the item tree or the layouts.

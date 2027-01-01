@@ -10,13 +10,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use moddil_mir::TrapClass;
+use moddil_mir::{FrozenValue, TrapClass};
 use moddil_sema::hir::{ExprId, ExprKind, TagText};
 use moddil_sema::{Code, Db, Diagnostic, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use crate::machine::{self, Run};
-use crate::{FUEL, FrozenValue, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of};
+use crate::{FUEL, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of};
 
 /// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
 /// no errors, those of evaluating its const items when compiling (E1004), and of a value that

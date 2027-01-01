@@ -6,7 +6,6 @@ mod checks;
 mod cmem;
 mod dispatch;
 mod frozen;
-mod frozen_data;
 mod lengths;
 mod machine;
 mod natives;
@@ -20,14 +19,12 @@ mod value;
 
 use std::sync::Arc;
 
-use moddil_mir::TrapClass;
+use moddil_mir::{FrozenValue, TrapClass};
 use moddil_sema::{Database, Db, Diagnostic, Item, Program};
 use moddil_syntax::TextRange;
 
 pub use moddil_sched::TRAPPED;
 
-pub use frozen::{Frozen, FrozenValue};
-pub use frozen_data::FrozenRef;
 pub use tags::TagEvaluator;
 pub use value::{Pointer, Value};
 

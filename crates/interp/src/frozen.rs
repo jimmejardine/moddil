@@ -1,61 +1,14 @@
 //! Const items' values as compiling freezes them (`comptime.static.1`): evaluated once, then
-//! written as static data, with what each pointer in them points to frozen too.
+//! written as static data, with what each pointer in them points to frozen too. What one is,
+//! and the data it is written as, is `moddil_mir`'s [`FrozenValue`]; here is one made from a run's
+//! value, and a run's value made from one.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use moddil_sema::Num;
+use moddil_mir::{Frozen, FrozenValue};
 
 use crate::stack::Stack;
 use crate::value::{Pointer, Value};
-
-/// A part of a frozen value.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Frozen {
-    /// An `int`.
-    Int(i64),
-    /// A sized integer or a float: its type and its bits.
-    Num(Num, u128),
-    /// A `bool`.
-    Bool(bool),
-    /// A `char`.
-    Char(char),
-    /// `()`.
-    Unit,
-    /// A `&str`'s text.
-    Str(Arc<str>),
-    /// A tuple's elements.
-    Tuple(Vec<Frozen>),
-    /// An array's elements.
-    Array(Vec<Frozen>),
-    /// A `Buf`'s elements (its capacity is how many there are).
-    Buf(Vec<Frozen>),
-    /// A struct (variant 0) or an enum's variant, by its index in the item tree, with its
-    /// fields.
-    Adt {
-        /// The struct or enum.
-        adt: u32,
-        /// The variant.
-        variant: u32,
-        /// The fields.
-        fields: Vec<Frozen>,
-    },
-    /// A borrow or a raw pointer: to the frozen value's pointee of this index.
-    Ptr(usize),
-    /// A function pointer to a Moddil function, by its index (`type.fnptr.1`): its C-ABI
-    /// wrapper's address, written in as the program is linked (`comptime.static.2`).
-    Fn(u32),
-}
-
-/// A const item's value as compiling froze it: the value, and what its pointers point to, each
-/// once however many point to it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FrozenValue {
-    /// The value.
-    pub root: Frozen,
-    /// What its pointers point to, by [`Frozen::Ptr`]'s index.
-    pub pointees: Vec<Frozen>,
-}
 
 /// Freezes `v`, a value a run of `stack` gave: its pointers followed into the stack's static
 /// data and heap. What cannot be data (a closure, a `dyn` value or borrow, a pointer C gave, a

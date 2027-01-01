@@ -195,7 +195,7 @@ pub(crate) fn run_frozen(
     item: Item,
     type_args: Vec<Ty>,
     fuel: Option<u64>,
-) -> Result<Result<crate::FrozenValue, String>, Stop> {
+) -> Result<Result<moddil_mir::FrozenValue, String>, Stop> {
     let how = Run {
         type_args,
         fuel,

@@ -1,6 +1,6 @@
 //! Const items' values, computed when compiling and written as static data
 //! (`comptime.static.1`): the value the interpreter froze, as the data it says it is
-//! ([`moddil_interp::FrozenValue::data`]), each address in it declared here. Nothing frees it.
+//! ([`moddil_mir::FrozenValue::data`]), each address in it declared here. Nothing frees it.
 
 use cranelift_codegen::ir;
 use cranelift_module::DataId;
@@ -9,8 +9,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use moddil_interp::{Frozen, FrozenRef, FrozenValue};
 use moddil_mir::Builtin;
+use moddil_mir::{Frozen, FrozenRef, FrozenValue};
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::data::{self, Addr};

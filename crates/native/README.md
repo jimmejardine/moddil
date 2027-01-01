@@ -183,7 +183,7 @@ so both are the same code.
   a value crosses a call (`Pass`), how C passes a struct, a vtable's words and a wide pointer's,
   in scalars of its own. Data is described as `moddil-layout`'s `Data` (bytes, and the
   addresses in them): a vtable, an error set's table and the site tables by `moddil-mir`, a
-  const's frozen value by `moddil-interp`, a static's slot by `moddil-layout`, and a text,
+  const's frozen value by `moddil-mir`, a static's slot by `moddil-layout`, and a text,
   the unwinding table and what else a built program exports by the lowering; [`src/lower/data.rs`](src/lower/data.rs) is the one place that becomes a
   Cranelift `DataDescription`. They become Cranelift's types at the edge (`clif`,
   [`src/lower/abi.rs`](src/lower/abi.rs)), so the lowering decides none of them.

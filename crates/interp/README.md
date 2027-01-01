@@ -20,7 +20,7 @@ a value that is not there).
 - `src/machine.rs` and `src/machine/`: the machine, its frames and its steps.
 - `src/value.rs`: `Value` and `Pointer`.
 - `src/natives/`: the prelude's functions the interpreter does itself.
-- `src/frozen.rs`: a compile-time value as compiled code is given it.
+- `src/frozen.rs`: a value made a compile-time one (`moddil_mir::FrozenValue`), and back.
 - `src/checked.rs`: the cache of checked mods.
 
 ## What must stay true

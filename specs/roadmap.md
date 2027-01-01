@@ -853,9 +853,6 @@ something that belongs to neither end.
   is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
   functions. That is a crate of what the backends share, beside `crates/lower`,
   and LLVM's builds without Cranelift.
-- The values a `const` leaves for compiled code (`Frozen`, `FrozenRef`, `FrozenValue`) are the
-  interpreter's types, which `crates/native` and `crates/llvm` lower: the data moves to
-  `crates/mir`, and the interpreter fills it.
 - `crates/native` takes `crates/llvm` as a development dependency, for the benchmarks' LLVM
   column, and `crates/llvm` depends on `crates/native`: the benchmarks move to a crate of
   their own, above both.
