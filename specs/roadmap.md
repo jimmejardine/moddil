@@ -647,7 +647,13 @@ signatures to what they permit (`Permits`). What that refuses, though the progra
 What the checker asks of a type for what a value of it holds is answered by one walk
 (`ItemTree::held`, `held.rs`: the parts a value may hold or reach, kept for each type once
 the tree is whole, "anything" where it cannot know), and a type that holds itself with
-arguments that grow is refused (`item.struct.recursive.2`). Walks of their own are left for
+arguments that grow is refused (`item.struct.recursive.2`). While the items are collected the
+tree is not whole and nothing is kept: a question a signature asks then walks the type
+again each time, and the check of a field for a view (E0309) looks only at what the field's
+own type shows, so a struct that is a view only through an associated type of a generic
+field (`struct A { w: W<Foo> }`, `W<T>` holding a `T::Out` that is `&int` for `Foo`) is
+declared with no error. A value whose type has more than 2^20 parts is "anything" to every
+question. Walks of their own are left for
 questions that are not about borrows, audited and not changed: `size_of_depth` answers 0
 past 32 types, so `Copy`'s 64-byte cap is not asked there; `shares_state_in` answers no for
 an associated type; `no_length_in` does not follow a refinement to its base; `secret_in`
@@ -819,9 +825,6 @@ errors, instances that grow are (`generic.grow.1`), and the commands run on a st
   (`crashed (a bug in the native backend)`). To decide: what a frame may hold (an error for
   a local, a temporary, a parameter or a result of more bytes than some cap, which the
   message sends to a `Box` or a `Vec`), and what a stack is sure to have;
-- memory that runs out in native code (`Vec::<u8>::with_capacity(1 << 60)`) ends the process
-  with Rust's `memory allocation of … bytes failed`, which a test reports as a crash of the
-  backend: a trap of its own class, as WebAssembly's `unreachable` is not either;
 - a `type` item that names itself through another module's is not found by the cycle check
   of one module's items (`type.alias.cycle.1`), and no test says what happens then.
 
@@ -899,6 +902,54 @@ change).
 - Tests, on Windows and Unix: with a cache process running, the compiler's file is written
   again (a copy of it over itself, then another file in its place) and the process ends
   within its next look; a second start makes no second copy; no copy is left after `stop`.
+
+**P160. Memory that runs out in native code is a trap** (`crates/rt`, `crates/native`,
+`crates/moddil` where a test's end is reported; M; [`alloc.md`](../reference/2027/alloc.md)
+`alloc.try.1`). A `Vec::with_capacity` too large for the machine (`Vec::<u8>::with_capacity(1
+<< 60)`) ends a native run with Rust's `memory allocation of … bytes failed`, and `moddil
+test` reports it as a crash of the backend; WebAssembly ends with `unreachable`. The
+system allocator's failure becomes a trap of its own class with the call's site, as an
+overflow or a bounds check has, on every runner (the MIR interpreter, native code,
+WebAssembly, the parallel runtime); the `try_` forms go on failing with `OutOfMemory`.
+Tests: the trap's text and exit code on each runner, and a `try_with_capacity` beside it.
+
+**P161. An allocator's loan, what is left** (`crates/mir` `ownership.rs`, `crates/sema`
+`held.rs`; [`alloc.md`](../reference/2027/alloc.md) `alloc.view.1`; the first needs a
+decision, the others are M). The loan of an allocator goes with the memory it gave, in every
+function, for a loan of a place whose type says it may be an allocator: an impl of `Alloc`,
+a `dyn` of it, a bound. Left:
+- a type parameter with no `Alloc` bound is not taken to be one, so a generic function that
+  owns a value it does not know is an arena, and is given a closure that allocates from it,
+  gives the memory back with no loan: `fn h<T>(t: T, f: impl Fn(&T) -> Out) -> String { let
+  o = f(&t); o.s }` called with an `Arena` and `|a| make(a)` returns a `String` of an arena
+  that is dropped (native code reads freed memory; the interpreter's arena does not reuse
+  it). Counting every place of a type not known as a possible allocator closes it and
+  refuses ordinary generic code: tried, it is E0317 or E0308 in `mods/collections`'
+  persistent list, map and tree, `mods/net`, `mods/prop`, `mods/remote` and `mods/runtime`
+  (a value of a type parameter handed to shared state, a borrow of one returned). To
+  decide, one of: a type says it may hold an allocator's memory, or a signature says a
+  result's memory is of an argument (a `from` on a result that holds no borrow, which is
+  E0310 today), so that a generic function is held to what it says; or an `Out`-like view
+  that owns memory of what it borrows is refused where the function that is given it does
+  not know the type borrowed;
+- owned data allocated in an arena leaves a function only inside a view. `fn lex(a: &Arena)
+  -> Vec<Tok> from a` (the loan of `a` on a result whose type holds none) would return it
+  as it is, checked by the rule that is there: the caller's local takes the loan as it
+  does from a view. Not built;
+- refused though sound: a value made outside the block that a call in it can write to and
+  that holds no storage a call could fill (`let m = Mutex::new(0); with Alloc = &a {
+  m.with(|n| { *n += 1; }); } a.reset(); m.with(…)`: a `Mutex<int>` is taken to own
+  memory, E0305); an outer `Vec<int>` pushed in the block and read after a reset (the `Vec`
+  may have grown in the arena: sound to refuse, and the message does not say to reserve
+  outside or copy); a closure that allocates from an arena it captured and writes the
+  memory to its argument (E0317 in the closure, though its caller could follow the
+  capture); a function given a view of an arena by `&` that writes its memory to a second
+  lent place (E0317);
+- a copy made of memory in a view is accepted only once the view is dropped before the
+  allocator is reset (`let s = o.s.clone(); a.reset();` is E0305 while `o` lives, since
+  dropping `o` gives its memory back): right, and the message does not say which value
+  still holds the memory;
+- a message names a field by its number (`p.0` for `p.a`).
 
 ## Potential roadmap
 
