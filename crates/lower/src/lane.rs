@@ -4,7 +4,7 @@
 //! tree order. The value is in memory, its lanes at `i · size(T)`, a mask's a byte each.
 
 use moddil_layout::Scalar;
-use moddil_mir::{BinOp, FloatOp, Operand, SimdOp, TrapClass};
+use moddil_mir::{BinOp, FloatOp, LanePair, Lanewise, Operand, SimdOp, TrapClass, tree};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -31,7 +31,7 @@ pub fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
 
 /// Lanes: `n` scalars `of`, one after the other.
 #[derive(Clone, Copy)]
-struct Row {
+pub struct Row {
     of: Scalar,
     n: usize,
 }
@@ -69,93 +69,93 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
         }
     }
 
-    /// Lane `x op y` of type `t`, with the scalar's checks unless `wrapping`.
-    fn lane_op(
+    /// Lanes `x` and `y` of type `t` as `pair` says, an integer's with its scalar's checks.
+    fn lane_pair(
         &mut self,
-        op: BinOp,
+        pair: LanePair,
         t: &Ty,
         x: Self::V,
         y: Self::V,
-        wrapping: bool,
         range: TextRange,
     ) -> Result<Self::V, String> {
-        if !is_float(t) {
-            let divides = matches!(op, BinOp::Div | BinOp::Rem);
-            if divides {
-                let ok = self.cmp_int(Cmp::Ne, y, 0);
-                self.check(ok, TrapClass::DivisionByZero, range);
+        let op = match pair {
+            LanePair::Min => return self.lane_least(t, FloatOp::Min, x, y),
+            LanePair::Max => return self.lane_least(t, FloatOp::Max, x, y),
+            LanePair::Wrapping(op) => op,
+            LanePair::Checked(op) => {
+                if !is_float(t) {
+                    if matches!(op, BinOp::Div | BinOp::Rem) {
+                        let ok = self.cmp_int(Cmp::Ne, y, 0);
+                        self.check(ok, TrapClass::DivisionByZero, range);
+                    }
+                    let over =
+                        self.overflows(if op == BinOp::Rem { BinOp::Div } else { op }, t, x, y)?;
+                    let ok = self.negated(over);
+                    self.check(ok, TrapClass::Overflow, range);
+                }
+                op
             }
-            if !wrapping && (divides || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)) {
-                let over = self.overflows(if divides { BinOp::Div } else { op }, t, x, y)?;
-                let ok = self.negated(over);
-                self.check(ok, TrapClass::Overflow, range);
-            }
-        }
+        };
         self.binary(op, t, x, y)
     }
 
-    /// Lane `x`'s `min` or `max` with `y`: a float's by its scalar function, an integer's by
-    /// comparing.
-    fn lane_minmax(
+    /// The lesser (`op` is `Min`) or the greater (`Max`) of lanes `x` and `y`: a float's by its
+    /// scalar function, an integer's by comparing.
+    fn lane_least(
         &mut self,
         t: &Ty,
-        min: bool,
+        op: FloatOp,
         x: Self::V,
         y: Self::V,
     ) -> Result<Self::V, String> {
         if let Ty::Num(n) = t
             && is_float(t)
         {
-            let op = if min { FloatOp::Min } else { FloatOp::Max };
             return self.host_float_fn(*n, op, x, y);
         }
         let less = self.binary(BinOp::Lt, t, x, y)?;
         let less = self.truth(less);
-        Ok(if min {
+        Ok(if op == FloatOp::Min {
             self.pick(less, x, y)
         } else {
             self.pick(less, y, x)
         })
     }
 
-    /// Lane `x`'s `-`, `abs` or float function `op`.
-    fn lane_unary(
+    /// Lane `x` negated (`f` is none) or its float function `f`.
+    fn lane_each(
         &mut self,
-        op: SimdOp,
+        f: Option<FloatOp>,
         t: &Ty,
         x: Self::V,
         range: TextRange,
     ) -> Result<Self::V, String> {
         if is_float(t) {
-            let f = match op {
-                SimdOp::Neg => FloatFn::Neg,
-                SimdOp::Abs => FloatFn::Abs,
-                SimdOp::Sqrt => FloatFn::Sqrt,
-                SimdOp::Floor => FloatFn::Floor,
-                SimdOp::Ceil => FloatFn::Ceil,
-                _ => FloatFn::Trunc,
+            let f = match f {
+                None => FloatFn::Neg,
+                Some(f) => FloatFn::of(f).ok_or("a lane's float function")?,
             };
             return Ok(self.float_fn(f, x));
         }
-        match op {
-            SimdOp::Neg | SimdOp::Abs if signed(t) => {
+        match f {
+            None | Some(FloatOp::Abs) if signed(t) => {
                 let min = self.min(t)?;
                 let ok = self.cmp(Cmp::Ne, x, min);
                 self.check(ok, TrapClass::Overflow, range);
                 let neg = self.neg(x);
-                if op == SimdOp::Neg {
+                if f.is_none() {
                     return Ok(neg);
                 }
                 let below = self.cmp_int(Cmp::Slt, x, 0);
                 Ok(self.pick(below, neg, x))
             }
             // An unsigned lane's negation overflows unless it is zero.
-            SimdOp::Neg => {
+            None => {
                 let ok = self.cmp_int(Cmp::Eq, x, 0);
                 self.check(ok, TrapClass::Overflow, range);
                 Ok(x)
             }
-            _ => Ok(x),
+            Some(_) => Ok(x),
         }
     }
 
@@ -229,22 +229,87 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
             let a = lw.simd_addr(&args[k])?;
             Ok(row.load(lw, a))
         };
-        let out: Vec<Self::V> = match op {
+        let mut out = Vec::with_capacity(n);
+        match op.lanewise() {
+            Lanewise::Pairs(pair) => {
+                let (xs, ys) = (lanes(self, 0)?, lanes(self, 1)?);
+                for (x, y) in xs.into_iter().zip(ys) {
+                    out.push(self.lane_pair(pair, &t, x, y, range)?);
+                }
+            }
+            Lanewise::Negates => {
+                for x in lanes(self, 0)? {
+                    out.push(self.lane_each(None, &t, x, range)?);
+                }
+            }
+            Lanewise::Each(f) => {
+                for x in lanes(self, 0)? {
+                    out.push(self.lane_each(Some(f), &t, x, range)?);
+                }
+            }
+            Lanewise::Compares(by) => {
+                let (xs, ys) = (lanes(self, 0)?, lanes(self, 1)?);
+                for (x, y) in xs.into_iter().zip(ys) {
+                    out.push(self.binary(by, &t, x, y)?);
+                }
+                let to = self.addr_of(d)?;
+                Row { of: Scalar::I8, n }.store(self, &out, to);
+                return Ok(());
+            }
+            Lanewise::Reduces(pair) => {
+                let xs = lanes(self, 0)?;
+                let all = tree(xs, |x, y| self.lane_pair(pair, &t, x, y, range))?;
+                return self.write(d, Val::Scalar(all.ok_or("a `Simd` with no lanes")?));
+            }
+            Lanewise::Moves => match self.moved_lanes(op, row, &t, args, d, range)? {
+                Some(moved) => out = moved,
+                None => return Ok(()),
+            },
+        }
+        if out.is_empty() {
+            return unsupported(op.name());
+        }
+        let to = self.addr_of(d)?;
+        row.store(self, &out, to);
+        Ok(())
+    }
+
+    /// The lanes of an operation that makes, moves or chooses whole ones, of type `t`, each in a
+    /// row such as `row`; `None` if it has written its result itself.
+    fn moved_lanes(
+        &mut self,
+        op: SimdOp,
+        row: Row,
+        t: &Ty,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+        range: TextRange,
+    ) -> Result<Option<Vec<Self::V>>, String> {
+        let Row { of, n } = row;
+        // The lanes of the operation's argument `k`.
+        let lanes = |lw: &mut Self, k: usize| -> Result<Vec<Self::V>, String> {
+            let a = lw.simd_addr(&args[k])?;
+            Ok(row.load(lw, a))
+        };
+        Ok(Some(match op {
             SimdOp::MaskNot
             | SimdOp::MaskAnd
             | SimdOp::MaskOr
             | SimdOp::MaskAny
             | SimdOp::MaskAll
-            | SimdOp::MaskCount => return self.mask_op(op, n, args, d),
+            | SimdOp::MaskCount => {
+                self.mask_op(op, n, args, d)?;
+                return Ok(None);
+            }
             SimdOp::MaskSplat => {
                 let x = self.value(&args[0])?;
                 let to = self.addr_of(d)?;
                 Row { of: Scalar::I8, n }.store(self, &vec![x; n], to);
-                return Ok(());
+                return Ok(None);
             }
             SimdOp::Splat => {
                 let x = self.value(&args[0])?;
-                vec![self.as_scalar(x, &t, of); n]
+                vec![self.as_scalar(x, t, of); n]
             }
             SimdOp::FromSlice | SimdOp::WriteTo => {
                 let reads = op == SimdOp::FromSlice;
@@ -256,101 +321,8 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
                 } else {
                     let xs = lanes(self, 0)?;
                     row.store(self, &xs, p);
-                    return Ok(());
+                    return Ok(None);
                 }
-            }
-            SimdOp::Add
-            | SimdOp::Sub
-            | SimdOp::Mul
-            | SimdOp::Div
-            | SimdOp::Rem
-            | SimdOp::WrappingAdd
-            | SimdOp::WrappingSub
-            | SimdOp::WrappingMul
-            | SimdOp::Min
-            | SimdOp::Max => {
-                let (xs, ys) = (lanes(self, 0)?, lanes(self, 1)?);
-                let mut out = Vec::with_capacity(n);
-                for (x, y) in xs.into_iter().zip(ys) {
-                    let (op, wrapping) = match op {
-                        SimdOp::Min | SimdOp::Max => {
-                            out.push(self.lane_minmax(&t, op == SimdOp::Min, x, y)?);
-                            continue;
-                        }
-                        SimdOp::Add => (BinOp::Add, false),
-                        SimdOp::Sub => (BinOp::Sub, false),
-                        SimdOp::Mul => (BinOp::Mul, false),
-                        SimdOp::Div => (BinOp::Div, false),
-                        SimdOp::Rem => (BinOp::Rem, false),
-                        SimdOp::WrappingAdd => (BinOp::Add, true),
-                        SimdOp::WrappingSub => (BinOp::Sub, true),
-                        _ => (BinOp::Mul, true),
-                    };
-                    out.push(self.lane_op(op, &t, x, y, wrapping, range)?);
-                }
-                out
-            }
-            SimdOp::Neg
-            | SimdOp::Abs
-            | SimdOp::Sqrt
-            | SimdOp::Floor
-            | SimdOp::Ceil
-            | SimdOp::Trunc => {
-                let mut out = Vec::with_capacity(n);
-                for x in lanes(self, 0)? {
-                    out.push(self.lane_unary(op, &t, x, range)?);
-                }
-                out
-            }
-            SimdOp::Eq | SimdOp::Ne | SimdOp::Lt | SimdOp::Le | SimdOp::Gt | SimdOp::Ge => {
-                let op = match op {
-                    SimdOp::Eq => BinOp::Eq,
-                    SimdOp::Ne => BinOp::Ne,
-                    SimdOp::Lt => BinOp::Lt,
-                    SimdOp::Le => BinOp::Le,
-                    SimdOp::Gt => BinOp::Gt,
-                    _ => BinOp::Ge,
-                };
-                let (xs, ys) = (lanes(self, 0)?, lanes(self, 1)?);
-                let mut out = Vec::with_capacity(n);
-                for (x, y) in xs.into_iter().zip(ys) {
-                    out.push(self.binary(op, &t, x, y)?);
-                }
-                let to = self.addr_of(d)?;
-                Row { of: Scalar::I8, n }.store(self, &out, to);
-                return Ok(());
-            }
-            SimdOp::Sum
-            | SimdOp::Product
-            | SimdOp::MinLane
-            | SimdOp::MaxLane
-            | SimdOp::AndLanes
-            | SimdOp::OrLanes
-            | SimdOp::XorLanes => {
-                let mut xs = lanes(self, 0)?;
-                // The fixed tree order (`simd.reduce.1`).
-                while xs.len() > 1 {
-                    let h = xs.len() / 2;
-                    let mut next = Vec::with_capacity(h + 1);
-                    for i in 0..h {
-                        let (x, y) = (xs[i], xs[i + h]);
-                        next.push(match op {
-                            SimdOp::Sum => self.lane_op(BinOp::Add, &t, x, y, false, range)?,
-                            SimdOp::Product => self.lane_op(BinOp::Mul, &t, x, y, false, range)?,
-                            SimdOp::MinLane => self.lane_minmax(&t, true, x, y)?,
-                            SimdOp::MaxLane => self.lane_minmax(&t, false, x, y)?,
-                            SimdOp::AndLanes => self.and(x, y),
-                            SimdOp::OrLanes => self.or(x, y),
-                            _ => self.xor(x, y),
-                        });
-                    }
-                    if xs.len() % 2 == 1 {
-                        next.push(xs[xs.len() - 1]);
-                    }
-                    xs = next;
-                }
-                let first = *xs.first().ok_or("a `Simd` with no lanes")?;
-                return self.write(d, Val::Scalar(first));
             }
             SimdOp::Reverse => {
                 let mut xs = lanes(self, 0)?;
@@ -405,13 +377,8 @@ pub trait Lanes<'a, 'db: 'a>: Emit<'a, 'db> {
                 }
                 out
             }
-        };
-        if out.is_empty() {
-            return unsupported(op.name());
-        }
-        let to = self.addr_of(d)?;
-        row.store(self, &out, to);
-        Ok(())
+            _ => return unsupported(op.name()),
+        }))
     }
 }
 

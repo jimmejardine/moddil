@@ -503,17 +503,15 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
     ) -> Result<Val<Self>, String> {
         let x = self.value(&args[0])?;
+        if let Some(f) = FloatFn::of(op) {
+            return Ok(Val::Scalar(self.float_fn(f, x)));
+        }
         let single = n == Num::F32;
         Ok(Val::Scalar(match op {
             FloatOp::IsNan => {
                 let is = self.fcmp(FloatCmp::Unordered, x, x);
                 self.boolean(is)
             }
-            FloatOp::Floor => self.float_fn(FloatFn::Floor, x),
-            FloatOp::Ceil => self.float_fn(FloatFn::Ceil, x),
-            FloatOp::Trunc => self.float_fn(FloatFn::Trunc, x),
-            FloatOp::Abs => self.float_fn(FloatFn::Abs, x),
-            FloatOp::Sqrt => self.float_fn(FloatFn::Sqrt, x),
             // The bits, either way (`num.float.bits.1`).
             FloatOp::ToBits if single => self.bitcast(x, Scalar::I32),
             FloatOp::ToBits => self.bitcast(x, Scalar::I64),

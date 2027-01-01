@@ -24,9 +24,9 @@ that differs is a backend's.
 ## What must stay true
 
 - Compiled code gives what the interpreter gives, through either backend: the conformance suite's
-  `native` and `llvm` runners run this crate's lowering.
+  compiled runners all run this crate's lowering.
 - What two backends would do alike is written here, not in both.
-- `Simd`'s lanes do what `moddil-mir`'s table says (`SimdOp::lanewise`), as the interpreter's do.
+- `Simd`'s lanes do what `moddil-mir`'s table says (`Lanewise`), as the interpreter's do.
 
 ## How to check a change
 

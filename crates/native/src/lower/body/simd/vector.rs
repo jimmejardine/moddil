@@ -14,9 +14,10 @@ use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::Variable;
 use moddil_lower::{
-    Emit, Home, Lanes as _, Numbers, Operands, PlaceRef, Places, Val, is_float, signed,
+    Emit, FloatFn, Home, Ir as _, Lanes as _, Numbers, Operands, PlaceRef, Places, Val, is_float,
+    signed,
 };
-use moddil_mir::{BinOp, Operand, SimdOp, TrapClass};
+use moddil_mir::{BinOp, LanePair, Lanewise, Operand, SimdOp, TrapClass, tree};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -668,6 +669,32 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(true)
     }
 
+    /// The lanes of vectors `x` and `y`, of type `vt`, as `pair` says, of a `Simd` of `t`s.
+    fn vector_pair(
+        &mut self,
+        pair: LanePair,
+        t: &Ty,
+        vt: ir::Type,
+        x: ir::Value,
+        y: ir::Value,
+        range: TextRange,
+    ) -> Result<ir::Value, String> {
+        let (op, wrapping) = match pair {
+            LanePair::Min => return Ok(self.vector_minmax(t, vt, true, x, y)),
+            LanePair::Max => return Ok(self.vector_minmax(t, vt, false, x, y)),
+            LanePair::Checked(op) => (op, false),
+            LanePair::Wrapping(op) => (op, true),
+        };
+        match op {
+            BinOp::Mul if !is_float(t) => self.vector_mul(t, vt, x, y, wrapping, range),
+            _ if !is_float(t) => self.vector_int(op, t, vt, x, y, wrapping, range),
+            BinOp::Add => Ok(self.fadd(x, y)),
+            BinOp::Sub => Ok(self.fsub(x, y)),
+            BinOp::Mul => Ok(self.fmul(x, y)),
+            _ => Ok(self.fdiv(x, y)),
+        }
+    }
+
     /// `op` in vector instructions, if it is one of those that use them: whether it was.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn simd_vector(
@@ -686,44 +713,23 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let float = is_float(t);
         let per = vt.lane_count() as usize;
         let chunks = n / per;
-        let binary = match op {
-            SimdOp::Add if float => Some((BinOp::Add, false)),
-            SimdOp::Sub if float => Some((BinOp::Sub, false)),
-            SimdOp::Mul if float => Some((BinOp::Mul, false)),
-            SimdOp::Div if float => Some((BinOp::Div, false)),
-            SimdOp::Add => Some((BinOp::Add, false)),
-            SimdOp::Sub => Some((BinOp::Sub, false)),
-            SimdOp::WrappingAdd if !float => Some((BinOp::Add, true)),
-            SimdOp::WrappingSub if !float => Some((BinOp::Sub, true)),
-            SimdOp::WrappingMul if !float => Some((BinOp::Mul, true)),
-            // A checked product of 64-bit lanes has no wider lanes to be found in.
-            SimdOp::Mul if lt.bits() < 64 => Some((BinOp::Mul, false)),
-            _ => None,
-        };
-        let unary = float
-            && matches!(
-                op,
-                SimdOp::Neg
-                    | SimdOp::Abs
-                    | SimdOp::Sqrt
-                    | SimdOp::Floor
-                    | SimdOp::Ceil
-                    | SimdOp::Trunc
-            );
-        let reduce = match op {
-            SimdOp::Sum => Some(BinOp::Add),
-            SimdOp::Product if float || lt.bits() < 64 => Some(BinOp::Mul),
-            _ => None,
-        };
-        let compare = match op {
-            SimdOp::Eq => Some(BinOp::Eq),
-            SimdOp::Ne => Some(BinOp::Ne),
-            SimdOp::Lt => Some(BinOp::Lt),
-            SimdOp::Le => Some(BinOp::Le),
-            SimdOp::Gt => Some(BinOp::Gt),
-            SimdOp::Ge => Some(BinOp::Ge),
-            _ => None,
-        };
+        // A checked product of 64-bit lanes has no wider lanes to be found in.
+        let wide = |op: BinOp| op == BinOp::Add || (op == BinOp::Mul && (float || lt.bits() < 64));
+        let (mut pair, mut each, mut reduce, mut compare) = (None, None, None, None);
+        match op.lanewise() {
+            Lanewise::Pairs(p) => match p {
+                LanePair::Min | LanePair::Max | LanePair::Checked(BinOp::Sub) => pair = Some(p),
+                LanePair::Checked(BinOp::Div) if float => pair = Some(p),
+                LanePair::Checked(op) if wide(op) => pair = Some(p),
+                LanePair::Wrapping(_) if !float => pair = Some(p),
+                _ => {}
+            },
+            Lanewise::Negates if float => each = Some(FloatFn::Neg),
+            Lanewise::Each(f) if float => each = FloatFn::of(f),
+            Lanewise::Reduces(LanePair::Checked(op)) if wide(op) => reduce = Some(op),
+            Lanewise::Compares(by) => compare = Some(by),
+            _ => {}
+        }
         if matches!(
             op,
             SimdOp::Reverse
@@ -740,41 +746,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return Ok(true);
         }
         let masked = compare.is_some() || op == SimdOp::Blend;
-        let minmax = matches!(op, SimdOp::Min | SimdOp::Max);
         if chunks == 0
-            || (binary.is_none()
-                && !unary
+            || (pair.is_none()
+                && each.is_none()
                 && reduce.is_none()
                 && !masked
-                && !minmax
                 && op != SimdOp::Splat)
         {
             return Ok(false);
-        }
-        if minmax {
-            let min = op == SimdOp::Min;
-            let a = self.lanes_in(&args[0])?;
-            let b = self.lanes_in(&args[1])?;
-            let mut out = Vec::new();
-            for j in 0..chunks {
-                let x = self.chunk(&a, vt, j);
-                let y = self.chunk(&b, vt, j);
-                out.push(self.vector_minmax(t, vt, min, x, y));
-            }
-            let mut tail = Vec::new();
-            for i in chunks * per..n {
-                let x = self.lane_at(&a, vt, i);
-                let y = self.lane_at(&b, vt, i);
-                tail.push((i, self.lane_minmax(t, min, x, y)?));
-            }
-            let dst = self.lanes_out(d)?;
-            for (j, v) in out.into_iter().enumerate() {
-                self.put_chunk(&dst, j, v);
-            }
-            for (i, v) in tail {
-                self.put_lane(&dst, vt, i, v);
-            }
-            return Ok(true);
         }
         if masked {
             let (m, a, b) = if op == SimdOp::Blend {
@@ -875,12 +854,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let mut next = Vec::with_capacity(h);
                 for j in 0..h {
                     let (x, y) = (vs[j], vs[j + h]);
-                    next.push(match (op, float) {
-                        (BinOp::Add, true) => self.b.ins().fadd(x, y),
-                        (BinOp::Mul, true) => self.b.ins().fmul(x, y),
-                        (BinOp::Mul, false) => self.vector_mul(t, vt, x, y, false, range)?,
-                        _ => self.vector_int(BinOp::Add, t, vt, x, y, false, range)?,
-                    });
+                    next.push(self.vector_pair(LanePair::Checked(op), t, vt, x, y, range)?);
                 }
                 vs = next;
             }
@@ -891,48 +865,27 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     xs.push(self.b.ins().extractlane(v, l as u8));
                 }
             }
-            while xs.len() > 1 {
-                let h = xs.len() / 2;
-                let mut next = Vec::with_capacity(h + 1);
-                for i in 0..h {
-                    next.push(self.lane_op(op, t, xs[i], xs[i + h], false, range)?);
-                }
-                if xs.len() % 2 == 1 {
-                    next.push(xs[xs.len() - 1]);
-                }
-                xs = next;
-            }
-            self.write(d, Val::Scalar(xs[0]))?;
+            let all = tree(xs, |x, y| {
+                self.lane_pair(LanePair::Checked(op), t, x, y, range)
+            })?;
+            self.write(d, Val::Scalar(all.ok_or("a `Simd` with no lanes")?))?;
             return Ok(true);
         }
         let a = self.lanes_in(&args[0])?;
-        let b = match binary {
-            Some(_) => Some(self.lanes_in(&args[1])?),
+        let b = match pair {
+            Some(pair) => Some((pair, self.lanes_in(&args[1])?)),
             None => None,
         };
+        let each = each.unwrap_or(FloatFn::Neg);
         let mut out = Vec::with_capacity(chunks);
         for j in 0..chunks {
             let x = self.chunk(&a, vt, j);
-            let v = match (binary, &b) {
-                (Some((op, wrapping)), Some(b)) => {
+            let v = match &b {
+                Some((pair, b)) => {
                     let y = self.chunk(b, vt, j);
-                    match (op, float) {
-                        (BinOp::Add, true) => self.b.ins().fadd(x, y),
-                        (BinOp::Sub, true) => self.b.ins().fsub(x, y),
-                        (BinOp::Mul, true) => self.b.ins().fmul(x, y),
-                        (BinOp::Div, true) => self.b.ins().fdiv(x, y),
-                        (BinOp::Mul, _) => self.vector_mul(t, vt, x, y, wrapping, range)?,
-                        (op, _) => self.vector_int(op, t, vt, x, y, wrapping, range)?,
-                    }
+                    self.vector_pair(*pair, t, vt, x, y, range)?
                 }
-                _ => match op {
-                    SimdOp::Neg => self.b.ins().fneg(x),
-                    SimdOp::Abs => self.b.ins().fabs(x),
-                    SimdOp::Floor => self.b.ins().floor(x),
-                    SimdOp::Ceil => self.b.ins().ceil(x),
-                    SimdOp::Trunc => self.b.ins().trunc(x),
-                    _ => self.b.ins().sqrt(x),
-                },
+                None => self.float_fn(each, x),
             };
             out.push(v);
         }
@@ -940,19 +893,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let mut tail = Vec::new();
         for i in chunks * per..n {
             let x = self.lane_at(&a, vt, i);
-            let v = match (binary, &b) {
-                (Some((op, wrapping)), Some(b)) => {
+            let v = match &b {
+                Some((pair, b)) => {
                     let y = self.lane_at(b, vt, i);
-                    self.lane_op(op, t, x, y, wrapping, range)?
+                    self.lane_pair(*pair, t, x, y, range)?
                 }
-                _ => match op {
-                    SimdOp::Neg => self.b.ins().fneg(x),
-                    SimdOp::Abs => self.b.ins().fabs(x),
-                    SimdOp::Floor => self.b.ins().floor(x),
-                    SimdOp::Ceil => self.b.ins().ceil(x),
-                    SimdOp::Trunc => self.b.ins().trunc(x),
-                    _ => self.b.ins().sqrt(x),
-                },
+                None => self.float_fn(each, x),
             };
             tail.push((i, v));
         }

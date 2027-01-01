@@ -18,6 +18,7 @@ mod helper;
 mod inline;
 mod instance;
 mod intrinsic;
+mod lanes;
 mod lengths;
 mod linear;
 mod marks;
@@ -49,6 +50,7 @@ pub use intrinsic::{
     AtomicOp, BufOp, Builtin, CharOp, ConvertOp, FfiOp, FloatOp, Handle, IntOp, Intrinsic, LogOp,
     MemOp, PackedOp, Prim, PtrOp, SimdOp, SliceOp, StrOp, TextOp, TileOp, builtin, intrinsic,
 };
+pub use lanes::{LanePair, Lanewise, tree};
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};

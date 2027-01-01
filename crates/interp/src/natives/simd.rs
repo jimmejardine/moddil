@@ -1,7 +1,7 @@
 //! `Simd<T, N>` and `Mask<N>` (`simd.*`): each operation lane by lane, with each lane's scalar
 //! rules (an integer lane traps as its scalar would), and reductions in the fixed tree order.
 
-use moddil_mir::{BinOp, FloatOp, SimdOp, TrapClass, UnOp};
+use moddil_mir::{BinOp, FloatOp, LanePair, Lanewise, SimdOp, TrapClass, UnOp, tree};
 use moddil_sema::Ty;
 
 use super::{Natives, pointer};
@@ -9,42 +9,84 @@ use crate::cmem::CMEM;
 use crate::stack::Stack;
 use crate::value::Value;
 
-/// Lane `a op b`, checked as the scalar operator is unless `wrapping`.
-fn lane(op: BinOp, a: Value, b: Value, wrapping: bool) -> Result<Value, TrapClass> {
-    let int = !matches!(a, Value::Num(n, _) if n.is_float());
-    if int && matches!(op, BinOp::Div | BinOp::Rem) {
+/// Lanes `a` and `b` as `pair` says, an integer's checked as its scalar operator is.
+fn lane(pair: LanePair, a: Value, b: Value) -> Result<Value, TrapClass> {
+    let op = match pair {
+        LanePair::Min => return Ok(least(FloatOp::Min, a, b)),
+        LanePair::Max => return Ok(least(FloatOp::Max, a, b)),
+        LanePair::Checked(op) | LanePair::Wrapping(op) => op,
+    };
+    if !is_float(&a) && pair == LanePair::Checked(op) {
         let zero = match &b {
             Value::Num(_, x) => *x == 0,
             v => v.as_int() == 0,
         };
-        if zero {
+        if zero && matches!(op, BinOp::Div | BinOp::Rem) {
             return Err(TrapClass::DivisionByZero);
         }
-    }
-    if int && !wrapping && crate::ops::overflows(op, &a, &b) {
-        return Err(TrapClass::Overflow);
+        if crate::ops::overflows(op, &a, &b) {
+            return Err(TrapClass::Overflow);
+        }
     }
     Ok(crate::ops::binary(op, a, b))
 }
 
-/// `xs` combined in the fixed tree order (`simd.reduce.1`): the first half's lanes with the
-/// second half's, lane by lane, an odd lane out carried to the end, until one is left.
-pub(crate) fn tree(
-    mut xs: Vec<Value>,
-    f: &mut dyn FnMut(Value, Value) -> Result<Value, TrapClass>,
-) -> Result<Value, TrapClass> {
-    while xs.len() > 1 {
-        let h = xs.len() / 2;
-        let mut next = Vec::with_capacity(h + 1);
-        for i in 0..h {
-            next.push(f(xs[i].clone(), xs[i + h].clone())?);
-        }
-        if xs.len() % 2 == 1 {
-            next.push(xs[xs.len() - 1].clone());
-        }
-        xs = next;
+/// Whether `a` is less than `b`.
+fn less(a: &Value, b: &Value) -> bool {
+    crate::ops::binary(BinOp::Lt, a.clone(), b.clone()) == Value::Bool(true)
+}
+
+/// The lesser (`op` is `Min`) or the greater (`Max`) of lanes `a` and `b`.
+fn least(op: FloatOp, a: Value, b: Value) -> Value {
+    if is_float(&a) {
+        float_lane(op, &a, Some(&b))
+    } else if less(&a, &b) == (op == FloatOp::Min) {
+        a
+    } else {
+        b
     }
-    Ok(xs.pop().unwrap_or(Value::Unit))
+}
+
+fn is_float(x: &Value) -> bool {
+    matches!(x, Value::Num(n, _) if n.is_float())
+}
+
+/// The scalar float function `op` on a float lane.
+fn float_lane(op: FloatOp, x: &Value, y: Option<&Value>) -> Value {
+    let (n, a) = match x {
+        Value::Num(n, a) => (*n, *a),
+        other => unreachable!("a float lane: {other:?}"),
+    };
+    let b = match y {
+        Some(Value::Num(_, b)) => crate::num::float(n, *b),
+        _ => 0.0,
+    };
+    crate::num::float_fn(n, op, crate::num::float(n, a), b).expect("a float function")
+}
+
+/// Lane `x` negated, an integer's checked.
+fn negated(x: Value) -> Result<Value, TrapClass> {
+    if !is_float(&x) && crate::ops::neg_overflows(&x) {
+        return Err(TrapClass::Overflow);
+    }
+    Ok(crate::ops::unary(UnOp::Neg, x))
+}
+
+/// The float function `f` of lane `x`; of an integer's, `abs` is checked and the others give it
+/// as it is.
+fn each(f: FloatOp, x: Value) -> Result<Value, TrapClass> {
+    if is_float(&x) {
+        return Ok(float_lane(f, &x, None));
+    }
+    let zero = match &x {
+        Value::Num(k, _) => crate::num::int(*k, 0),
+        _ => Value::Int(0),
+    };
+    if f == FloatOp::Abs && less(&x, &zero) {
+        negated(x)
+    } else {
+        Ok(x)
+    }
 }
 
 impl Natives<'_> {
@@ -83,23 +125,6 @@ impl Natives<'_> {
         }
     }
 
-    /// The scalar float function `op` on a float lane.
-    fn float_lane(op: FloatOp, x: &Value, y: Option<&Value>) -> Value {
-        let (n, a) = match x {
-            Value::Num(n, a) => (*n, *a),
-            other => unreachable!("a float lane: {other:?}"),
-        };
-        let b = match y {
-            Some(Value::Num(_, b)) => crate::num::float(n, *b),
-            _ => 0.0,
-        };
-        crate::num::float_fn(n, op, crate::num::float(n, a), b).expect("a float function")
-    }
-
-    fn is_float(x: &Value) -> bool {
-        matches!(x, Value::Num(n, _) if n.is_float())
-    }
-
     /// `Simd`'s and `Mask`'s built-in functions.
     pub(super) fn simd(
         &self,
@@ -119,29 +144,44 @@ impl Natives<'_> {
                 .unwrap_or(0),
         };
         let lanes = |i: usize, stack: &Stack<'_>| Self::lanes_of(&args[i], stack);
-        let map2 = |stack: &Stack<'_>,
-                    f: &mut dyn FnMut(Value, Value) -> Result<Value, TrapClass>|
-         -> Result<Value, TrapClass> {
-            let (a, b) = (lanes(0, stack), lanes(1, stack));
-            let out: Result<Vec<Value>, TrapClass> =
-                a.into_iter().zip(b).map(|(x, y)| f(x, y)).collect();
-            Ok(self.simd_value(out?))
-        };
-        let cmp = |stack: &Stack<'_>, op: BinOp| {
-            let (a, b) = (lanes(0, stack), lanes(1, stack));
-            let out: Vec<bool> = a
-                .into_iter()
-                .zip(b)
-                .map(|(x, y)| crate::ops::binary(op, x, y) == Value::Bool(true))
-                .collect();
-            self.mask_value(out)
-        };
         let bools = |i: usize, stack: &Stack<'_>| -> Vec<bool> {
             lanes(i, stack)
                 .into_iter()
                 .map(|b| b == Value::Bool(true))
                 .collect()
         };
+        match op.lanewise() {
+            Lanewise::Pairs(pair) => {
+                let (a, b) = (lanes(0, stack), lanes(1, stack));
+                let out: Result<Vec<Value>, TrapClass> = a
+                    .into_iter()
+                    .zip(b)
+                    .map(|(x, y)| lane(pair, x, y))
+                    .collect();
+                return Ok(self.simd_value(out?));
+            }
+            Lanewise::Negates => {
+                let out: Result<Vec<Value>, TrapClass> =
+                    lanes(0, stack).into_iter().map(negated).collect();
+                return Ok(self.simd_value(out?));
+            }
+            Lanewise::Each(f) => {
+                let out: Result<Vec<Value>, TrapClass> =
+                    lanes(0, stack).into_iter().map(|x| each(f, x)).collect();
+                return Ok(self.simd_value(out?));
+            }
+            Lanewise::Compares(by) => {
+                let (a, b) = (lanes(0, stack), lanes(1, stack));
+                let pairs = a.into_iter().zip(b);
+                let holds = |(x, y)| crate::ops::binary(by, x, y) == Value::Bool(true);
+                return Ok(self.mask_value(pairs.map(holds).collect()));
+            }
+            Lanewise::Reduces(pair) => {
+                let all = tree(lanes(0, stack), |x, y| lane(pair, x, y))?;
+                return Ok(all.unwrap_or(Value::Unit));
+            }
+            Lanewise::Moves => {}
+        }
         Ok(match op {
             SimdOp::MaskNot => self.mask_value(bools(0, stack).into_iter().map(|b| !b).collect()),
             SimdOp::MaskAnd | SimdOp::MaskOr => {
@@ -199,103 +239,6 @@ impl Natives<'_> {
                 }
                 Value::Unit
             }
-            SimdOp::Add => map2(stack, &mut |x, y| lane(BinOp::Add, x, y, false))?,
-            SimdOp::Sub => map2(stack, &mut |x, y| lane(BinOp::Sub, x, y, false))?,
-            SimdOp::Mul => map2(stack, &mut |x, y| lane(BinOp::Mul, x, y, false))?,
-            SimdOp::Div => map2(stack, &mut |x, y| lane(BinOp::Div, x, y, false))?,
-            SimdOp::Rem => map2(stack, &mut |x, y| lane(BinOp::Rem, x, y, false))?,
-            SimdOp::WrappingAdd => map2(stack, &mut |x, y| lane(BinOp::Add, x, y, true))?,
-            SimdOp::WrappingSub => map2(stack, &mut |x, y| lane(BinOp::Sub, x, y, true))?,
-            SimdOp::WrappingMul => map2(stack, &mut |x, y| lane(BinOp::Mul, x, y, true))?,
-            SimdOp::Min | SimdOp::Max => map2(stack, &mut |x, y| {
-                if Self::is_float(&x) {
-                    let of = if op == SimdOp::Min {
-                        FloatOp::Min
-                    } else {
-                        FloatOp::Max
-                    };
-                    return Ok(Self::float_lane(of, &x, Some(&y)));
-                }
-                let less = crate::ops::binary(BinOp::Lt, x.clone(), y.clone()) == Value::Bool(true);
-                Ok(if less == (op == SimdOp::Min) { x } else { y })
-            })?,
-            SimdOp::Neg
-            | SimdOp::Abs
-            | SimdOp::Sqrt
-            | SimdOp::Floor
-            | SimdOp::Ceil
-            | SimdOp::Trunc => {
-                let mut out = Vec::new();
-                for x in lanes(0, stack) {
-                    out.push(if Self::is_float(&x) {
-                        if op == SimdOp::Neg {
-                            crate::ops::unary(UnOp::Neg, x)
-                        } else {
-                            let of = match op {
-                                SimdOp::Abs => FloatOp::Abs,
-                                SimdOp::Sqrt => FloatOp::Sqrt,
-                                SimdOp::Floor => FloatOp::Floor,
-                                SimdOp::Ceil => FloatOp::Ceil,
-                                _ => FloatOp::Trunc,
-                            };
-                            Self::float_lane(of, &x, None)
-                        }
-                    } else {
-                        match op {
-                            SimdOp::Neg => {
-                                if crate::ops::neg_overflows(&x) {
-                                    return Err(TrapClass::Overflow);
-                                }
-                                crate::ops::unary(UnOp::Neg, x)
-                            }
-                            SimdOp::Abs => {
-                                let zero = match &x {
-                                    Value::Num(k, _) => crate::num::int(*k, 0),
-                                    _ => Value::Int(0),
-                                };
-                                if crate::ops::binary(BinOp::Lt, x.clone(), zero)
-                                    == Value::Bool(true)
-                                {
-                                    if crate::ops::neg_overflows(&x) {
-                                        return Err(TrapClass::Overflow);
-                                    }
-                                    crate::ops::unary(UnOp::Neg, x)
-                                } else {
-                                    x
-                                }
-                            }
-                            _ => x,
-                        }
-                    });
-                }
-                self.simd_value(out)
-            }
-            SimdOp::Eq => cmp(stack, BinOp::Eq),
-            SimdOp::Ne => cmp(stack, BinOp::Ne),
-            SimdOp::Lt => cmp(stack, BinOp::Lt),
-            SimdOp::Le => cmp(stack, BinOp::Le),
-            SimdOp::Gt => cmp(stack, BinOp::Gt),
-            SimdOp::Ge => cmp(stack, BinOp::Ge),
-            SimdOp::Sum => tree(lanes(0, stack), &mut |x, y| lane(BinOp::Add, x, y, false))?,
-            SimdOp::Product => tree(lanes(0, stack), &mut |x, y| lane(BinOp::Mul, x, y, false))?,
-            SimdOp::AndLanes => tree(lanes(0, stack), &mut |x, y| lane(BinOp::BitAnd, x, y, true))?,
-            SimdOp::OrLanes => tree(lanes(0, stack), &mut |x, y| lane(BinOp::BitOr, x, y, true))?,
-            SimdOp::XorLanes => tree(lanes(0, stack), &mut |x, y| lane(BinOp::BitXor, x, y, true))?,
-            SimdOp::MinLane | SimdOp::MaxLane => {
-                let min = op == SimdOp::MinLane;
-                tree(lanes(0, stack), &mut |x, y| {
-                    if Self::is_float(&x) {
-                        return Ok(Self::float_lane(
-                            if min { FloatOp::Min } else { FloatOp::Max },
-                            &x,
-                            Some(&y),
-                        ));
-                    }
-                    let less =
-                        crate::ops::binary(BinOp::Lt, x.clone(), y.clone()) == Value::Bool(true);
-                    Ok(if less == min { x } else { y })
-                })?
-            }
             SimdOp::Reverse => {
                 let mut xs = lanes(0, stack);
                 xs.reverse();
@@ -342,6 +285,7 @@ impl Natives<'_> {
                     .collect();
                 self.simd_value(out)
             }
+            op => unreachable!("`{}` is lane by lane", op.name()),
         })
     }
 }
