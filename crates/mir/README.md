@@ -1,76 +1,49 @@
 # moddil-mir
 
+## What it is for
+
+Moddil's mid-level IR: a control-flow graph of places, statements and terminators for each function.
+The crate builds it from the typed HIR, checks ownership and borrows on it, and prepares it for the
+runners: drops elaborated, instances made, checks a condition proves removed.
+
+## What it does not do
+
+- It does not emit code: `moddil-native`, `moddil-llvm`, `moddil-wasm` and `moddil-gpu` lower what
+  it gives, and `moddil-interp` runs it.
+- It does not infer types: it reads `moddil-sema`'s.
+- It is not SSA: a local is assigned any number of times.
+
+## Where to start reading
+
+- `Body`, `Statement`, `Rvalue`, `Terminator` and `Place` in `src/lib.rs`.
+- `src/build/`: the `mir` query, HIR to MIR.
+- `src/ownership.rs`: the ownership and borrow checker.
+- `src/elaborate.rs`, `src/instance.rs`, `src/inline.rs`, `src/proven.rs`: drops, instances,
+  inlining, and the checks removed.
+- `src/validate.rs`: what a body must satisfy at each phase.
+
+## What must stay true
+
+- Every check that can trap is an explicit `Statement::Assert` with its `TrapClass` and source
+  range, so no runner can forget one.
+- A body is valid at each phase: `validate` runs after every pass in a debug build
+  (`src/validate.rs`).
+- A check is removed only where the pass proved it: `python tools/ci.py verify` runs compiled code
+  with each removed check kept, and traps where the pass was wrong.
+- What the ownership checker accepts and refuses is `conformance/2027/borrows` and
+  `conformance/2027/ownership`.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-mir` runs
+  this crate's own tests.
+- `python tools/ci.py verify` too, when `src/proven.rs`, `src/proven/`, `src/marks.rs` or
+  `src/inline.rs` changes.
+
+## In more detail
+
 Moddil's **mid-level IR**, built from the typed HIR, and the passes over it
 ([`specs/mir.md`](../../specs/mir.md)).
-
-**Status:** slices S0 to S11: the `mir(owner)` query builds a body from the typed HIR, for files
-without errors (a string literal is a constant whose text the body holds, and `fmt"…"` a run of
-`String` and `Display` calls; an element is a place with an `Index` projection, checked to be in
-bounds first, and a collection literal a call of `FromArrayLiteral`), once for a generic function: calls name their callee and its type arguments, and a
-trait's method is resolved when the call runs. Values that need dropping get `Drop` terminators at
-the end of their scope, before assignments, and at the end of a temporary's statement: as built,
-a `Drop` drops what its place still holds, which `mir_for` then works out
-([Drop elaboration](#drop-elaboration)). A call of
-a function that can fail has an error edge, and `Fail` leaves a function with an error; `?`,
-`try`, `catch` and `?!` are branches on these, and `errdefer` blocks run on the error exits of
-their scope. A function's effects are hidden parameters after the others, each a `&dyn` borrow of
-its handler (evidence passing); a call passes its callee's from the caller's own or from a `with`
-around it, which holds its handler for the block; `Unsize` makes a borrow a `dyn` borrow. A
-closure is a value built from its captures, and has a body of its own whose two parameters are its
-captures and its arguments, as tuples; calls of closures go through the closure traits' methods. An
-opaque `impl Trait` result is replaced by its function's hidden type wherever it appears. Places are a local with field, downcast and deref projections; operands copy or
-move; aggregates build tuples, structs and variants; patterns become tests on places and
-discriminants, tried arm by arm, and bind once all of one has matched (an array whose elements it
-moves out is moved into a local of its own then, and each element from there into a temporary); loops are back edges; `defer` blocks are emitted on every exit of
-their scope, and locals end with `StorageDead`. The `borrowck(owner)` query checks ownership on
-it: moves (maybe-moved places), loans (which locals hold which borrows, and which locals are live)
-and their conflicts, borrows outliving their locals or temporaries, returned borrows, and moves out
-of values with destructors. A borrow written through what reaches a place (a borrow, a field, an
-element, a closure's capture) is held by each place that reaches it (`view.borrow.2`). A call is
-taken to do everything its callee's signature permits, and a body is held to what its own
-permits (`view.borrow.3`): both ask one function from a signature to what it permits
-(`ownership/permits.rs`, `Permits`: what the result, the error and each argument's places may
-hold of each argument, by the declared types, the `from` clause, which type parameters reach
-which through the bounds, and for a closure the bound it was written for). An impl's method is
-held to its trait's declaration, and a closure written for no bound to the strictest reading.
-A type a signature does not know (a type parameter, an associated type, a `dyn` or `impl Trait`
-value) may keep and hold any borrow unless the signature shows it cannot (`view.borrow.4`):
-`Reach` is the graph of what shows it, over the type parameters, the borrows as written and
-the hidden values, with an edge only where a rule of the reference gives one (a type parameter
-with no bound is only moved; a bound ties the types its trait's declaration names; a closure
-bound says which borrows it lends). What a closure's `escape` values hold of its captures is
-part of what its check gives (`Checked::escapes`), and the function it is written in checks
-that as a value it returns (`view.borrow.8`). A local is live at its drop only if dropping it
-may read a borrow it holds (`drop_reads`, `view.borrow.9`). A local that holds a loan of
-itself is not moved (`view.borrow.10`, in `access`): the loan would go with it. What the
-types at a call say a borrow can be of (`may_hold`, `ItemTree::may_borrow_of`) is not asked
-of an argument whose declared type the callee does not know (`unknown_to`).
-Nothing is changed through a `&mut` borrow reached through a shared one (E0302, in
-`access`), so a shared borrow of a place shows all that may change through it. Every question
-the check asks of a type (is it a view, may it hold a `dyn` value, does its drop read a
-borrow) is answered by `ItemTree::held` (`moddil-sema`, `held.rs`): the parts a value of the
-type may hold or reach, each with how (`Via`), and "anything" where that is not known. A
-struct that holds a `dyn` value is asked as the value is (`view.2`).
-Memory an allocator gave borrows the allocator (`alloc.view.1`): the builder marks what a
-`with Alloc` block's calls and destructors are given and give (`Statement::AllocTaint`), the
-check makes each a loan of the allocator that flows as any borrow does, and a second
-liveness (`frees_out`) counts the drop of a local that owns memory as a use, so the allocator
-is not reset, moved or dropped while a value it gave lives. In every body, a loan of a place
-whose type may be an allocator (`ItemTree::may_allocate`: an impl of `Alloc`, a `dyn` of it,
-a bound) is an allocator's (`Loan::gives`): it stays with a value that may own memory taken
-out of a view (`flows`), and a call gives the loans of the memory its arguments hold
-(`memory_in`, which leaves out the borrow the callee declares as one) to its result, its
-error and the places its arguments give a way to write (`writable`, `alloc_into`). A loan a
-value holds as its memory's allocator is told from a borrow it points through by its type
-(`points`, `ItemTree::may_write_of`). What cannot be followed (a place the caller lent, state
-shared with a value made outside) is refused (E0317), and a result or an error that holds
-memory of an allocator the function was given as a borrow (E0310); memory of what a
-parameter's value holds is the caller's to follow.
-A parameter's borrows arrive as loans of what the caller passed and of what that holds, so a
-body keeps or gives back what it is lent only where its callers see it. A closure that moves a
-capture out owns its captures (they are dropped where its body ends), so a reborrow through
-one that has a destructor ends there.
-`diagnostics(file)` combines it with the front end's.
 
 `call_graph(program)` also says which instances reach what can differ for the same value (the
 time, a count of owners, a buffer's capacity, a cell, a C function: `observes`, `observer`), which

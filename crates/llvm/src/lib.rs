@@ -1,8 +1,4 @@
-//! The LLVM release backend (`specs/compiler.md`: Backends; roadmap P43): instance MIR lowered
-//! to LLVM IR ([`lower`]), optimised and compiled by LLVM ([`emit`]) through bindings of our
-//! own to its C API ([`ffi`]), which is loaded when a build first asks for it. [`eh`] makes,
-//! from an object LLVM wrote, the table the runtime unwinds its code by
-//! (`moddil_rt::landing`).
+#![doc = include_str!("../README.md")]
 
 pub mod eh;
 mod emit;

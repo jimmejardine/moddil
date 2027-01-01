@@ -1,14 +1,4 @@
-//! `moddil-rt-wasm`: [`moddil_rt`] built for `wasm32-unknown-unknown`, the runtime a Moddil WASM
-//! module calls into.
-//!
-//! `moddil-wasm`'s build script builds this crate as a module that imports its memory, so it
-//! shares the program's: the program calls `moddil-rt`'s functions (exported as `moddil_rt_*`,
-//! as native code links them) with its own addresses. Its allocator takes memory only by growing
-//! it, above the program's data and stack. Besides those, it exports what the host needs to
-//! run entries and read what they recorded, start tasks and give the text of a `Trapped`; what
-//! the code needs where its shadow stack has no room and where an exception lands; and the
-//! `i128` arithmetic WASM has no instructions for.
-
+#![doc = include_str!("../README.md")]
 #![allow(unsafe_code)]
 
 use std::cell::Cell;

@@ -1,23 +1,4 @@
-//! `moddil-rt`: the runtime that native Moddil code calls into.
-//!
-//! JIT-compiled code is given the addresses of these functions.
-//!
-//! - A failed check calls [`trap`] (or, in `#[track_caller]` and the prelude's code,
-//!   [`trap_tracked`]) with its site, which says whether the run ends (1) or the task unwinds
-//!   (3): the code then throws it, natively through [`unwind`], on WASM as WASM's exception
-//!   (`specs/compiler.md`: Traps in compiled code).
-//! - A test's `// =>` expression calls [`observe`] with its value's address, which hands it to
-//!   the observer the host installed ([`set_observer`]) while the value is still there to read.
-//! - Compiled code counts how deep its calls are in a word of its task's ([`frames`]) and calls
-//!   [`too_deep`] for the call past [`MAX_DEPTH`]: so recursion without end traps as the
-//!   interpreter's does, rather than overflowing the native stack. A trap finds the sites of the
-//!   calls it is in from the frames, so one in tracked code can be reported where untracked code
-//!   called it.
-//! - Text and float functions the code needs and Cranelift has no instruction for.
-//!
-//! - Tasks, scopes and channels ([`run`]): each task is a thread, and one runs at a time.
-//!
-//! What they record is kept per run, shared by its threads, until the host [`take`]s it.
+#![doc = include_str!("../README.md")]
 
 mod allocs;
 mod baton;

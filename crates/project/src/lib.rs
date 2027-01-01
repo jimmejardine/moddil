@@ -1,12 +1,4 @@
-//! Reads a Moddil program from disk (`modules.md`): a single file, or a mod's directory with its
-//! manifest (`moddil.toml`), its module tree and the mods it depends on by path. The result is
-//! plain data that the compiler takes. See this crate's `README.md`.
-//!
-//! - **The file tree is the module tree.** Every `.moddil` file under the mod's source directory
-//!   is a module: the library root (`[lib] root`, by default `src/lib.moddil`) is the root module,
-//!   and `src/book/levels.moddil` is `book::levels`. A directory with its own manifest is another
-//!   mod, and is left out.
-//! - **Dependencies are by path**, and form a DAG: a cycle is a problem (E0705).
+#![doc = include_str!("../README.md")]
 
 use std::collections::HashMap;
 use std::fs;

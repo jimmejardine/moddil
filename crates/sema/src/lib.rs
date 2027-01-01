@@ -1,26 +1,4 @@
-//! Semantic analysis: names, types, effects and error sets. Produces the typed HIR.
-//!
-//! Every analysis is a Salsa query over a [`Program`] input (its files and mods), so results are
-//! memoised and recomputed only when what they read changes:
-//!
-//! - [`parse`]: the syntax tree;
-//! - [`item_tree`]: the program's items with their signatures: the prelude's, the file's, and the
-//!   impls the derives expand to;
-//! - [`body`]: one function's or test's body in HIR;
-//! - [`infer`]: the types of a body's expressions, patterns and locals, and what its calls and
-//!   operators run;
-//! - [`effects`]: every function's effects and errors, inferred for private functions;
-//! - [`diagnostics`]: everything wrong with a file.
-//!
-//! Slices S0 to S7a cover `fn`, `test`, `let`, `int`, `bool`, `()`, arithmetic, comparisons,
-//! logic, `if`, blocks, calls and `return`; tuples, structs, enums, patterns, `match` (with
-//! exhaustiveness checking), `if let`, `let … else`, loops and `assert`; borrow types, `*`,
-//! binding modes, `Copy` and `defer`; generics, traits, impls, methods, operators through traits,
-//! derives, destructors and the prelude; errors, `fail`, `?`, `try` and `catch`; effects, `with`
-//! and `dyn` borrows; modules, mods, `use` and visibility; closures and anonymous impls. Moves and
-//! borrows are checked on MIR (`moddil-mir`).
-//! Valid Moddil beyond that is reported as "not supported yet" (`I0001`). See this crate's
-//! `README.md`.
+#![doc = include_str!("../README.md")]
 
 mod check;
 mod collect;

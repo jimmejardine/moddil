@@ -900,11 +900,10 @@ more in 110,000. The largest:
 
 **P169. Documents and tests that fell behind** (`crates/*/README.md`, `mods/`, `tour/`,
 `crates/moddil` `tests/`; each S or M). Found by the codebase review of January 2027.
-- Ten READMEs give their status as a milestone or a slice the roadmap no longer has (`M0`,
-  `M1`, `M2d`, `S5`, `S9`), some linking to it: `crates/interp` ("no code-generation backend
-  exists until M1"), `crates/moddil`, `crates/native`, `crates/rt`, `crates/rt-main`,
-  `crates/rt-wasm`, `crates/wasm`, `crates/README.md`, `mods/moddil`, `tour` and `model`. Each
-  says what the crate does today, with no milestone.
+- Four documents give their status as a milestone or a slice the roadmap no longer has (`M0`,
+  `M1`, `M2d`, `S5`): `crates/README.md` (its status, its table and its rules: "no code-generation
+  backend exists until M1"), `mods/moddil`, `tour` and `model`. Each says what is there today,
+  with no milestone.
 - `crates/moddil` `tests/cli.rs` is 3,540 lines for 78 tests, most of it scaffolding written
   out each time: `Command::new(env!("CARGO_BIN_EXE_moddil"))` 38 times, a run's output made
   text with `String::from_utf8_lossy` 105 times, and the loop that waits for a program to
@@ -987,9 +986,10 @@ January 2027.
   `closure_bound`, `called` (`crates/mir` `proven/certain.rs`), and `run_tests_within`,
   `run_tests_kept` and `run_compiled` (`crates/wasm` `run.rs`). The arguments that travel
   together become a struct.
-- Of the 29 mods only `mods/moddil` and `mods/aws-lc` have a README, and eight crates have none
-  (`ffi`, `gpu`, `lsp`, `os`, `py`, `sched`, `sources`, `test-support`): a mod's README is made
-  from its `lib.moddil`'s doc comment by `moddil doc`, so it cannot fall behind.
+- Of the 29 mods only `mods/moddil` and `mods/aws-lc` have a README: a mod gets one in the shape
+  of a crate's (what it is for, what it does not do, where to start reading, what must stay true,
+  how to check a change), which `python tools/ci.py links` checks as it does the crates'
+  (`tools/check_crate_readmes.py`).
 
 **P173. Crates that depend on one another for the wrong thing** (`crates/interp`,
 `crates/mir`, `crates/rt`, `crates/native`, `crates/llvm`, `crates/wasm`; each M or L). Found
@@ -1080,35 +1080,14 @@ directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
   system's interface in general, and `moddil-project` reads mods: both are named again or
   keep their names with that said first in their documentation.
 
-**P178. A README at the top of each crate, written for whoever changes it next** (`crates/`,
-`tools/ci.py`; M for the eight that are missing, M for the check, L to bring the others to
-the shape). Found by the codebase review of January 2027: eight crates have no README
-(`ffi`, `gpu`, `lsp`, `os`, `py`, `sched`, `sources`, `test-support`), and the others run
-from 14 lines (`show`) to 760 (`mir`), each in its own order, so an agent that opens a crate
-cannot tell quickly what it may change there.
-- Every README opens with the same five short sections, in this order: what the crate is for
-  (two sentences); what it does not do, and which crate does; where to start reading (its
-  entry points, by name); what must stay true (its invariants, each with the test that holds
-  it); how to check a change (the `ci.py quick` areas and the `cargo nextest` filter). What a
-  README has beyond that (`mir`'s 700 lines on its passes) follows under its own headings.
-- The crate's documentation is the README (`#![doc = include_str!("../README.md")]`), so
-  `cargo doc` and the file are one text; no crate does this today, and each says its purpose
-  twice, in `lib.rs` and in the README.
-- `ci.py links` fails for a crate with no README, for one without the five sections, and for
-  an entry point or a test the README names that is not in the source.
-- `crates/README.md` keeps the map: one line a crate, and the graph of what depends on what,
-  made from `cargo metadata` and checked, not drawn by hand.
-- `CLAUDE.md` says to read a crate's README before changing the crate, and to change the
-  README in the same commit as what it describes.
-
 **P179. Practices the repository does not have yet** (`tools/ci.py`, `.github/workflows`,
 `crates/moddil`, `crates/lsp`, `crates/syntax`; each M). Found by the codebase review of
 January 2027.
-- Nothing throws arbitrary input at the compiler. The grammar's generated cases and the
-  corpus are all well-formed or nearly: a fuzzer (`cargo fuzz`, or `proptest` in the tests)
-  for the lexer and the parser (no panic, and the tree's text is the input), for `moddil fmt`
-  (formatting twice gives the same), and for the checker on mutated conformance tests (a
-  diagnostic, never a panic).
+- Little throws arbitrary input at the compiler. The parser is held to the grammar's recogniser on
+  random edits of the corpus (`ci.py grammars`), and that is all: a fuzzer (`cargo fuzz`, or
+  `proptest` in the tests) for the lexer on arbitrary bytes, for `moddil fmt` on the same edits
+  (it formats or refuses, and formatting twice gives the same), and for the checker on mutated
+  conformance tests (a diagnostic, never a panic).
 - A panic in the compiler is shown as Rust's: no message that it is the compiler's fault,
   with the version, the command and the file being compiled, and no exit code of its own.
   `crates/lsp` catches none, so one panic in `crates/sema` ends the language server and the

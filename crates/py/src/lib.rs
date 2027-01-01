@@ -1,15 +1,4 @@
-//! Python bindings for a Moddil mod (`moddil build --wheel`, `reference/2027/interop.md`): from
-//! its `#[export(python)]` functions and structs, three generated texts. Those of a module inside
-//! the mod are in a Python submodule of the same path.
-//!
-//! - **Moddil shims**, a mod of their own over the user's: an `#[export(status)]` C function for
-//!   each Python function, method, property and value conversion, taking C pieces (scalars,
-//!   pointers and lengths, handles: a `Box`'s raw pointer) and giving a status (0 ok, 1 a `fail`
-//!   error, 2 a trap) with its results through out-parameters.
-//! - **C glue** over them, against CPython's stable ABI (3.11): the module, its functions, its
-//!   classes, its exceptions, and the conversions between Python values and C pieces (any
-//!   C-contiguous buffer of the right format crosses without a copy).
-//! - **`.pyi` stubs**, the module's types for editors and type checkers.
+#![doc = include_str!("../README.md")]
 
 use moddil_sema::Lang;
 use std::fmt::Write as _;

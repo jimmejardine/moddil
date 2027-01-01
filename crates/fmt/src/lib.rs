@@ -1,11 +1,4 @@
-//! The canonical formatter for Moddil source (`moddil fmt`).
-//!
-//! [`format`] prints a file from its syntax tree. The layout is a function of the tree and its
-//! comments alone: there is no line width and no setting, so the same code always prints the
-//! same way. Lines break where the structure says (between items, members, fields, variants,
-//! statements and match arms, inside a block with statements, and before a function's `where`
-//! and contract clauses) and after a line comment, which is also how a writer breaks a list by
-//! choice. See this crate's `README.md` for the rules.
+#![doc = include_str!("../README.md")]
 
 pub mod command;
 mod out;

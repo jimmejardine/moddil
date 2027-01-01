@@ -1,30 +1,4 @@
-//! The conformance runner: runs `conformance/` tests on every implementation and reports any
-//! disagreement with their expectations.
-//!
-//! A test is a `.moddil` file, or a directory with a `moddil.toml`: a mod, with its files and the
-//! mods it depends on by path. Its files state its expectations in comments:
-//!
-//! | Comment | Expects |
-//! |---|---|
-//! | `// covers: expr.arith.overflow.1, …` | The reference paragraphs the test covers |
-//! | `// => 3` | The expression statement or final expression it follows evaluates to `3` (in a `test` item) |
-//! | `//~ E0201` | A diagnostic with this code starting on this line (several codes may follow); warnings have `W` codes, and what the reference says is not supported yet `I0001` |
-//! | `//~ trap` | A trap on this line |
-//! | `//~ error` | An error leaves a test on this line, failing it |
-//! | `//~ trace "note"` | A step of that error's trace is on this line, with this note (or none: `//~ trace`) |
-//! | `//~ error suppressed E` | The error leaving here has an error of type `E` suppressed with it |
-//! | `// disputed` | The test does not count until the reference is clarified |
-//! | `// native` | It calls C: only native code and the MIR interpreter run it |
-//!
-//! In a manifest, `#~ E0705` expects a diagnostic on its line. A test with expected diagnostics
-//! is only checked; otherwise every `test` item of every mod in it runs, every `// =>` line must
-//! run and produce exactly its value, and traps happen exactly on `//~ trap` lines. See this
-//! crate's `README.md`.
-//!
-//! A backend runs every test that expects no diagnostics, but for those
-//! `conformance/<edition>/skips.toml` lists for it, each with what the backend says it does not
-//! compile yet ([`Skips`]): a test it refuses that the list does not name fails, and so does a
-//! listed one it runs.
+#![doc = include_str!("../README.md")]
 
 mod expect;
 mod skips;

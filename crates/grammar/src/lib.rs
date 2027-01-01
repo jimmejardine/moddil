@@ -1,8 +1,4 @@
-//! Owns `reference/grammar/moddil.ebnf`: parses the grammar's EBNF dialect, expands its flags and
-//! checks that the grammar is LL(k), which also proves it unambiguous.
-//!
-//! See this crate's `README.md`, and `reference/grammar/README.md` for the dialect. The generated
-//! parser tests, tree-sitter grammar and constrained-decoding grammars come next.
+#![doc = include_str!("../README.md")]
 
 mod corpus;
 mod expand;

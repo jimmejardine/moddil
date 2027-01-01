@@ -1,12 +1,4 @@
-//! The lexer, the hand-written parser and the syntax tree for Moddil source.
-//!
-//! `parse` turns text into a **lossless** syntax tree (every byte of the input, trivia included,
-//! is in it, and its text is the input) plus the syntax errors found. A tree always exists, even
-//! for invalid input: errors become `ERROR` nodes and the parser carries on. The typed AST
-//! (`ast`) is a view over the tree for the compiler.
-//!
-//! The parser follows `reference/grammar/moddil.ebnf` rule by rule, and the grammar's generated
-//! corpus (`reference/grammar/tests/`) keeps the two in step. See this crate's `README.md`.
+#![doc = include_str!("../README.md")]
 
 #[macro_use]
 mod kinds;

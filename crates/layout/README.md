@@ -1,5 +1,66 @@
 # moddil-layout
 
+## What it is for
+
+How a value of each type sits in memory and crosses a call, in types of its own, so every runner and
+backend reads one answer and turns a `Scalar` into its own type at its edge.
+
+## What it does not do
+
+- It emits nothing and runs nothing.
+- It does not build or call C: it only classifies how C passes a struct (`src/c_abi.rs`).
+  `moddil-ffi` calls.
+
+## Where to start reading
+
+- `Layouts` and `Layout` in `src/lib.rs`.
+- `src/pass.rs`: `pass_of`, how a value crosses a call between Moddil functions.
+- `src/c_abi.rs`: how C passes a struct by value, a target at a time.
+- `src/target.rs`: `TargetSpec`, what a build is for.
+- `src/vtable.rs`: the order of a vtable's words.
+
+## What must stay true
+
+- Every runner agrees on a layout because every runner asks here (`tests/layouts.rs`).
+- A field's offset is kept by its declared index, whatever order the fields are stored in (`Layout`
+  in `src/lib.rs`).
+- The C classification matches the platform's C compiler: `conformance/2027/ffi` calls real C.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-layout`
+  runs this crate's own tests.
+
+## In more detail
+
+`moddil-layout`: how values of each type sit in memory (`specs/numerics.md`: Data layout)
+and cross calls, in types of its own, so every runner and backend reads one answer and turns
+a `Scalar` into its own type at its edge.
+
+- `Layouts` gives each type's `Layout` for a target whose pointers are a word of 8 bytes
+  (`NATIVE_WORD`) or 4 (`WASM32_WORD`).
+- `Pass` (`pass_of`) is how a value crosses a call between Moddil functions.
+- `c_abi` is how C passes a struct by value, on each target there are rules for.
+- `TargetSpec` (`target`) describes what a build is for: its triple, processor, word, C
+  ABI, object format and linker.
+- `vtable` is the order of a vtable's words, and `wide` of a wide pointer's.
+- `Data` is a datum a backend writes out: bytes, and the addresses in them.
+
+The layouts:
+
+- **Scalars** have their own size and alignment; a borrow of a sized type is a pointer, a
+  word: 8 bytes natively, 4 on wasm32, as `usize` and `isize` are (`num.types.2`).
+- **Tuples and structs** put their fields in order of alignment, largest first (ties in the
+  order declared), so there is as little padding as can be; the layout keeps each field's
+  offset by its declared index, which is what code and printing use.
+- **Arrays** repeat their element at its stride.
+- **Enums** use a niche when they can: one variant has a payload, the others none, and the
+  payload has a field with invalid values to spare (a `bool`'s 2 to 255, a `char` past
+  U+10FFFF, a borrow's 0, an enum tag's unused values), so the other variants are stored as
+  those values and no tag is needed (`Option<&T>` is a pointer). Otherwise a tag, the smallest
+  integer that numbers the variants, comes first, then the largest payload.
+- **`Buf<T>`** is its memory's address, length and capacity, words; a closure is its captures.
+
 How values sit in memory and cross calls ([`specs/numerics.md`: Data
 layout](../../specs/numerics.md)), in types of its own: what every runner and backend must
 agree on, said once. It depends on `moddil-sema` (the types) and on no backend.

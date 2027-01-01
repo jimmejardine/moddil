@@ -1,7 +1,36 @@
 # moddil-rt-wasm
 
+## What it is for
+
+`moddil-rt` built for `wasm32-unknown-unknown`: the runtime a Moddil WASM module calls into, in the
+module's own memory.
+
+## What it does not do
+
+- It adds no behaviour of its own to the runtime: it exports `moddil-rt`'s functions, an allocator
+  that only grows memory, and the `i128` arithmetic WASM has no instructions for.
+- It is not the host: the JavaScript that runs a module is `crates/wasm/src/core.mjs`.
+
+## Where to start reading
+
+- `src/lib.rs`: the exports. `moddil-wasm`'s build script builds this crate.
+
+## What must stay true
+
+- It shares the program's memory: it imports its memory and allocates above the program's data and
+  stack (`src/lib.rs`).
+- A WASM run gives what a native run gives: the conformance suite's runner for WASM.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-rt-wasm`
+  runs this crate's own tests.
+- `cargo nextest run -p moddil-wasm`, which builds it.
+
+## In more detail
+
 [`moddil-rt`](../rt/README.md) built for `wasm32-unknown-unknown`: the runtime a Moddil WASM
-module calls into ([`specs/roadmap.md`: M1](../../specs/roadmap.md)).
+module calls into.
 
 - **Built by `moddil-wasm`'s build script** ([`build.rs`](../wasm/build.rs)), into that build's
   own target directory. The target is pinned in `rust-toolchain.toml`. The module imports its

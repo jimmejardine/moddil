@@ -1,11 +1,46 @@
 # moddil-syntax
 
+## What it is for
+
+The lexer, the hand-written parser and the syntax tree for Moddil source. Every other crate that
+reads source reads it through this one.
+
+## What it does not do
+
+- It gives no meaning to a name or a type: that is `moddil-sema`.
+- It does not decide the grammar: `reference/grammar/moddil.ebnf` does, and `moddil-grammar` checks
+  it. The parser follows it.
+- It does not lay source out: that is `moddil-fmt`.
+
+## Where to start reading
+
+- `parse` in `src/lib.rs`: text to a `Parse`, a tree and its syntax errors.
+- `src/lexer.rs` (`lex`), then `src/parser.rs` and the rules in `src/grammar/`, one function a rule
+  of the grammar.
+- `src/ast.rs`: the typed view over the tree that the compiler reads.
+- `src/expected.rs`: the `// =>` comments of tests, which `moddil test` and the conformance suite
+  read alike.
+
+## What must stay true
+
+- The tree is lossless: its text is the input, byte for byte, trivia included (`tests/corpus.rs`).
+- A tree always exists. Invalid input gives `ERROR` nodes and errors, never a panic
+  (`tests/corpus.rs`).
+- The parser accepts what the grammar's recogniser accepts, and nothing else: the generated corpus
+  and random edits of it hold the two together (`tests/corpus.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-syntax`
+  runs this crate's own tests.
+- `python tools/ci.py grammars` when a rule of the grammar changes.
+- A change here reaches every conformance area.
+
+## In more detail
+
 Lexer, parser and syntax tree for Moddil source.
 
-**Status:** the lexer and the parser cover the **whole grammar**; the typed AST covers what the
-compiler reads, and grows with it ([roadmap](../../specs/roadmap.md#how-work-is-built)).
-
-```rust
+```rust,ignore
 let parse = moddil_syntax::parse(text);
 parse.errors();     // lexical and syntax errors, in source order
 parse.syntax();     // the lossless tree: its text is exactly `text`

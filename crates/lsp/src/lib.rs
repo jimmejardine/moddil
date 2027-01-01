@@ -1,11 +1,4 @@
-//! The Moddil language server (`moddil lsp`, `toolchain.md`: Editor support): live diagnostics,
-//! hover, go to definition, inlay hints (inferred types, parameter names, and the calls that
-//! suspend or spawn), completion, and formatting.
-//!
-//! - [`Analysis`] answers by file and byte offset, over the same salsa queries `moddil check` uses,
-//!   so an edit recomputes only what depends on it. It is the testable part.
-//! - [`run`] speaks LSP over standard input and output (`lsp-server`), converting between its
-//!   UTF-16 positions and byte offsets.
+#![doc = include_str!("../README.md")]
 
 mod complete;
 mod query;

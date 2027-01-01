@@ -1,27 +1,61 @@
 # moddil-interp
 
+## What it is for
+
+The MIR interpreter. It runs a program's MIR directly: for compile-time evaluation, for tests with
+no backend, and as the checker that sees what compiled code cannot (a use of freed memory, a read of
+a value that is not there).
+
+## What it does not do
+
+- It compiles nothing. `moddil-native`, `moddil-llvm` and `moddil-wasm` do.
+- It does not schedule tasks or talk to the OS itself: `moddil-sched` and `moddil-os`, which the
+  native runtime shares.
+- The cache of checked mods lives here today (`src/checked.rs`) and is not the interpreter's
+  business: the roadmap moves it out.
+
+## Where to start reading
+
+- `run_test`, `run_main` and `call_fn` in `src/lib.rs`.
+- `src/machine.rs` and `src/machine/`: the machine, its frames and its steps.
+- `src/value.rs`: `Value` and `Pointer`.
+- `src/natives/`: the prelude's functions the interpreter does itself.
+- `src/frozen.rs`: a compile-time value as compiled code is given it.
+- `src/checked.rs`: the cache of checked mods.
+
+## What must stay true
+
+- It runs calls on its own stack of frames, not the host's: deep recursion is a `StackOverflow`
+  trap, never a crash (`src/tests.rs`).
+- Its results are the measure: every conformance test runs here and on each backend, and a
+  difference fails the test.
+- A run is deterministic: one task at a time, in the scheduler's order (`src/sched.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-interp`
+  runs this crate's own tests.
+
+## In more detail
+
+The MIR interpreter: runs analysed or runtime MIR for compile-time evaluation, tests before
+any backend, the Miri-style checker and the playground.
+
+It runs calls on its own stack of frames, not the host's, so deep recursion in a Moddil
+program is a `TrapClass::StackOverflow` trap and never crashes the interpreter. A borrow is
+a pointer to a frame's local and a path of fields in it; borrows cannot outlive what they
+point to (the borrow checker sees to that), so the frame is always there. See this crate's
+`README.md`.
+
+Generic code runs once for every type: each frame carries its type arguments, and a call of a
+trait's method is resolved from them, through a **witness table** built the first time a type
+is asked for that trait (`types.md`: Generics). Moving a value out of a place leaves the place
+empty, which is the drop flag: dropping an empty place does nothing.
+
 The **MIR interpreter**, part of the compiler. It runs *analysed* or *runtime* MIR and never needs
 target lowering ([`specs/mir.md`: Pipeline](../../specs/mir.md#pipeline)).
 
-**Status:** slices S0 to S11 (traps, errors and observed values say which file of the program
-they are in, and a trap in a `#[track_caller]` function where its caller called it): a closure's
-call runs its own body, with its captures and its arguments as two tuples; `char` and `&str` (its
-text) are values, a `String` is the prelude's struct over `u8` bytes (S11), and the prelude's
-`#[intrinsic]` methods run built in; an array
-is a value of its elements, a `Buf` its capacity and elements, and a slice borrow points to either; a function's handlers arrive as hidden arguments after the others,
-and a `dyn` borrow carries the type of what it points to, which chooses the methods called through
-it; errors return through the error edge of the call that raised them
-(a test, or a function the interpreter is asked to run, that an error leaves reports
-`Stop::Failed`); `int`, `bool`, `()`, tuple, struct and enum values, borrows as
-pointers into frames, places with projections, generic code run once for every type (each frame
-has its type arguments, and what a call runs for them is `moddil-mir`'s `Mono`'s answer, found
-on first use), drops (a `Drop` drops the value its place holds, the MIR's drop elaboration having
-said where there is one, and destructors run as calls), calls on its own frame stack (so deep recursion is a `stack overflow` trap at 10,000
-frames, never a host crash), and every trap class. A failed `assert` returns the value of each part
-of its condition with the trap. It runs every M0 slice, since no code-generation backend exists
-until M1.
-
-```rust
+```text
 moddil_interp::call_fn(&db, file, index, &args, &mut |_, _, _| {}) // -> Result<Value, Stop>
 moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, range, value| …) // observed values
 ```
@@ -54,4 +88,4 @@ moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, ra
   Compile-time code is run for the program's target, not the host's.
 - The **Miri-style `unsafe` checker** ([`specs/unsafe.md`: Checking](../../specs/unsafe.md#checking)).
 - The **playground** ([`specs/toolchain.md`](../../specs/toolchain.md)).
-- A deterministic scheduler for tasks (slice S9), the start of `moddil/runtime-sim`.
+- A deterministic scheduler for tasks, the start of `moddil/runtime-sim`.

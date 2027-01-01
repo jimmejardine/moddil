@@ -1,5 +1,38 @@
 # moddil-llvm
 
+## What it is for
+
+The LLVM backend, for release builds: instance MIR lowered to LLVM IR, optimised and compiled by
+LLVM through this crate's own bindings to its C API. LLVM is loaded when a build first asks for it.
+
+## What it does not do
+
+- It is not needed to run or test a program: Cranelift (`moddil-native`) does that, and a machine
+  without LLVM still builds the workspace.
+- It does not load or run the code it makes: `moddil-native`'s `Image` does.
+
+## Where to start reading
+
+- `build_object`, `run_test` and `run_main` in `src/lib.rs`; `available` says whether LLVM is there.
+- `src/lower/`: MIR to LLVM IR, file for file beside `crates/native/src/lower/body/`.
+- `src/emit.rs`: optimisation and the object.
+- `src/ffi.rs`: the bindings. `src/eh.rs`: the table the runtime unwinds LLVM's frames by.
+
+## What must stay true
+
+- LLVM's code gives what Cranelift's gives: the conformance suite's `llvm` runner.
+- A trap unwinds LLVM's frames as it does Cranelift's (`tests/unwind.rs`).
+- Without LLVM installed, the tests that need it say so and pass: nothing here may fail for its
+  absence.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-llvm`
+  runs this crate's own tests.
+- `MODDIL_LLVM_DIR` names the LLVM to load.
+
+## In more detail
+
 The LLVM release backend ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends);
 [`specs/roadmap.md`](../../specs/roadmap.md): P43): instance MIR lowered to LLVM IR, optimised
 and compiled by LLVM. `moddil build --release` uses it where an LLVM 22 is installed, and the

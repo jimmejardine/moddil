@@ -1,10 +1,4 @@
-//! `moddil-native`: the native backend, MIR to Cranelift IR, run in process by Cranelift's JIT
-//! (M1, slice C0).
-//!
-//! [`run_test`] and [`run_main`] compile what a test or `main` reaches, lazily, and run it;
-//! [`Tests`] is several tests compiled together, each run as often as asked. Code outside the
-//! subset compiled so far gives [`Native::Unsupported`], so a caller can say so or fall back to
-//! an interpreter.
+#![doc = include_str!("../README.md")]
 
 mod arena;
 pub mod backend;

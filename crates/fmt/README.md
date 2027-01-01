@@ -1,12 +1,40 @@
 # moddil-fmt
 
+## What it is for
+
+The canonical formatter, `moddil fmt`. The layout is a function of the syntax tree and its comments
+alone: there is no line width and no setting, so the same code always prints the same way.
+
+## What it does not do
+
+- It does not check or change what the code means: it reads only `moddil-syntax`'s tree.
+- It has no options, and gets none: a choice of layout is made here, for everyone.
+
+## Where to start reading
+
+- `format` in `src/lib.rs`.
+- `src/print.rs`: the printer, a function a kind of node.
+- `src/space.rs` and `src/out.rs`: what goes between two tokens, and the text as it is written.
+- `src/command.rs`: the command's files and `--check`.
+
+## What must stay true
+
+- Formatting is idempotent, and the formatted text parses to the same tree but for trivia
+  (`tests/corpus.rs`).
+- Each rule of the layout has a case (`tests/rules.rs`).
+- Every Moddil source in the repository is in this layout: `python tools/ci.py fmt` checks it.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-fmt` runs
+  this crate's own tests.
+- `python tools/ci.py fmt`, which formats every `.moddil` file of the repository.
+
+## In more detail
+
 The canonical formatter for Moddil source ([`specs/toolchain.md`: Formatter](../../specs/toolchain.md#formatter)).
 
-**Status:** the formatter, run by `moddil fmt [--check]` and by the language server's document
-formatting (`moddil lsp`). The repository's own Moddil sources are kept in its layout:
-`tools/ci.py`'s `fmt` step checks them with `moddil fmt --check`.
-
-```rust
+```rust,ignore
 let text = moddil_fmt::format(source)?;   // canonical, with `\n` line endings
 ```
 

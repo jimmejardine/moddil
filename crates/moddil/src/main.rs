@@ -1,5 +1,4 @@
-//! The `moddil` command: it checks programs, runs them and their tests (compiled to native code,
-//! or on the MIR interpreter), builds them into executables, and formats them. See `crates/moddil/README.md`.
+#![doc = include_str!("../README.md")]
 
 mod build;
 mod cache;

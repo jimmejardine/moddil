@@ -1,10 +1,4 @@
-//! What the workspace's tests share: where the repository is, directories and files to write
-//! into, the Moddil sources and the grammar's corpus to walk, and the probes for the tools some
-//! tests need (Node, Chrome, Python).
-//!
-//! A dev-dependency only, and of nothing itself: a helper that needed one of the workspace's
-//! crates could not be used by that crate's own unit tests, nor by those of the crates under
-//! it, without the crate being linked twice into the test.
+#![doc = include_str!("../README.md")]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -1,11 +1,42 @@
 # moddil-grammar
 
+## What it is for
+
+The owner of `reference/grammar/moddil.ebnf`: it parses the grammar's EBNF dialect, checks that the
+grammar is LL(k), and generates from it the parser's test corpus and the grammars for other tools
+(tree-sitter, Lark, GBNF).
+
+## What it does not do
+
+- It does not parse Moddil for the compiler: `moddil-syntax`'s hand-written parser does. This
+  crate's recogniser is only the measure the parser is held to.
+- Nothing in the compiler depends on it: it is a tool, run by `python tools/ci.py grammars`.
+
+## Where to start reading
+
+- `check` and `generate` in `src/lib.rs`; `src/main.rs` is the command.
+- `src/parse.rs` and `src/expand.rs`: the dialect read, and its flags expanded.
+- `src/ll.rs`: the LL(k) check, which also proves the grammar unambiguous.
+- `src/treesitter.rs`, `src/lark.rs`, `src/gbnf.rs`: one file a generated grammar.
+
+## What must stay true
+
+- The reference grammar is LL(k) with no conflict (`tests/reference_grammar.rs`).
+- The generated files under `reference/grammar/` are what `generate` gives today: `generate --check`
+  fails otherwise (`src/main.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-grammar`
+  runs this crate's own tests.
+- `python tools/ci.py grammars`.
+
+## In more detail
+
 The tool that owns [`reference/grammar/moddil.ebnf`](../../reference/grammar/README.md): it checks
 the grammar is LL(3) and generates the parser corpus and the grammars other tools use.
 
-**Status:** the checker and every generator work, and CI checks both.
-
-```
+```text
 cargo run -p moddil-grammar                        # check reference/grammar/moddil.ebnf at k = 3
 cargo run -p moddil-grammar -- other.ebnf -k 2     # another file, another k
 cargo run --release -p moddil-grammar -- generate  # write the generated files (--check: verify)

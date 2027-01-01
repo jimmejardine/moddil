@@ -1,15 +1,4 @@
-//! Moddil's mid-level IR (MIR): places and a control-flow graph per item, its phases, and the
-//! ownership checking done on it (`specs/mir.md`).
-//!
-//! A [`Body`] is a list of locals (`_0` is the return value, then the arguments) and basic blocks
-//! of statements ending in a terminator. It is not SSA: locals are assigned any number of times.
-//! Every check that can trap is an explicit [`Statement::Assert`] with a [`TrapClass`] and a source
-//! range, so backends cannot forget one. The [`mir`] query builds a body from the typed HIR.
-//!
-//! Places are a local and a path of projections into it (a field, a variant's view of an enum,
-//! or what a borrow points to). Operands copy or move; borrows are `Rvalue::Ref`. The
-//! [`borrowck`] query checks ownership and borrows on the MIR; see this crate's `README.md`.
-//! [`validate`] checks the invariants of a body that its consumers rely on.
+#![doc = include_str!("../README.md")]
 
 use std::fmt;
 

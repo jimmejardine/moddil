@@ -1,6 +1,46 @@
 # moddil-native
 
-The native backend of M1 ([`specs/roadmap.md`: M1](../../specs/roadmap.md)): each function's MIR
+## What it is for
+
+The Cranelift backend: instance MIR lowered to Cranelift IR, then run in process by Cranelift's JIT
+or written as an object for `moddil build`. It also holds what the other backends share with it: a
+loaded image, the host's functions, and the choices of lowering that are no backend's own.
+
+## What it does not do
+
+- It does not optimise for release: `moddil-llvm` does. This is the backend of `moddil run` and
+  `moddil test`.
+- It does not write WebAssembly: `moddil-wasm` translates the Cranelift IR this crate builds.
+- The name says how the code runs, not what the crate is: LLVM's code is native too (the roadmap
+  renames it).
+
+## Where to start reading
+
+- `run_test`, `run_main`, `Tests` and `build_object` in `src/lib.rs`.
+- `src/lower/`: MIR to Cranelift IR; `src/lower/body/` is a function's body, a file a kind of
+  operation.
+- `src/lower/shared.rs`: what every backend decides the same way. Put there what LLVM's lowering
+  would repeat.
+- `src/jit.rs` and `src/image.rs`: code made in process, and an object loaded.
+- `src/backend.rs`: the `Target` trait that the JIT, an object and the WASM module each are.
+
+## What must stay true
+
+- Code it cannot compile yet is `Native::Unsupported`, said aloud, never wrong code:
+  `conformance/2027/skips.toml` lists each such test.
+- A compiled run gives what the interpreter gives: the conformance suite's `native` runners.
+- A runtime function is called by its `RtFn`, whose signature is `moddil-rt`'s (`src/lower/rt.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-native`
+  runs this crate's own tests.
+- A change to lowering that LLVM repeats must be made in `crates/llvm/src/lower/` too, until the
+  roadmap's P163 is done.
+
+## In more detail
+
+The native backend: each function's MIR
 is lowered to Cranelift IR and compiled by `cranelift-jit` into executable memory in the
 compiler's own process, so `moddil run` and `moddil test` need no linker; or, for `moddil build`,
 by `cranelift-object` into an object file, linked with

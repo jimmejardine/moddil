@@ -552,7 +552,10 @@ def step_examples():
 
 
 def step_links():
-    return run(sys.executable, "-X", "utf8", "tools/check_spec_links.py")
+    # The documents' links, then each crate's README and the map of the crates.
+    links = run(sys.executable, "-X", "utf8", "tools/check_spec_links.py")
+    readmes = run(sys.executable, "-X", "utf8", "tools/check_crate_readmes.py")
+    return links and readmes
 
 
 def step_grammars():

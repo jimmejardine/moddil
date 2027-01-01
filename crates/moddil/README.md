@@ -1,15 +1,41 @@
 # moddil
 
+## What it is for
+
+The `moddil` command: it checks programs, runs them and their tests, builds them into executables,
+libraries and wheels, formats and documents them, and starts the language server.
+
+## What it does not do
+
+- It decides nothing about the language: each command calls the crate that does the work, and
+  reports.
+- `python tools/ci.py quick` does not run this crate's tests: run the ones a change reaches by name.
+
+## Where to start reading
+
+- `src/main.rs`: the commands and their options.
+- `src/program.rs`: a program loaded and checked, which every command begins with.
+- `src/run.rs`, `src/test.rs`, `src/build.rs`, `src/link.rs`: the commands.
+- `src/cache.rs` and `src/cache_process.rs`: the caches, and the process that keeps a compiler warm.
+- `src/report.rs`: diagnostics as the user sees them.
+
+## What must stay true
+
+- Exit codes are `specs/lifecycle.md`'s: 70 after a trap (`src/run.rs`).
+- A command gives the same result on every runner it offers (`tests/cli.rs`, `tests/stdio.rs`).
+- Each mod, example and tour project checks, tests and builds (`tests/projects.rs`).
+
+## How to check a change
+
+- `cargo nextest run -p moddil -E 'test(<name>)'` for the tests a change reaches; the whole of it is
+  `python tools/ci.py test`.
+
+## In more detail
+
 The **`moddil` command**: one tool for building, testing, formatting and everything else
 ([`specs/toolchain.md`](../../specs/toolchain.md)).
 
-**Status:** M1. It checks programs (a file, or a mod's directory with a `moddil.toml`, read with
-[`moddil-project`](../project/README.md)), runs them and their tests compiled to native code
-([`moddil-native`](../native/README.md)), and builds them into executables. A failed `assert`
-shows the value of each part of its condition. The rest of the command set (`diff`,
-`bind`, …) arrives over the milestones.
-
-```
+```text
 moddil check file.moddil           # report errors (exit 1 if any)
 moddil contracts dir               # record its components' contracts in contracts/*.json
 moddil fetch dir                   # fetch the C sources its [[c]] parts pin, into the cache
@@ -49,7 +75,7 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   project's manifest (`moddil.failures`, [`test/failures.rs`](src/test/failures.rs)), and is told
   to the next run's properties with `--cases`, as numbers each runtime gives them
   (`test.property.5`, `test.property.6`).
-- **A module a job** under [`src/`](src): `main.rs` is the commands and their dispatch,
+- **A module a job** under `src/`: `main.rs` is the commands and their dispatch,
   `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
   (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,
   `explain`, `perf` and `doc` are a command each.

@@ -1,39 +1,4 @@
-//! The host's side of the `core` mod's `os` module (`reference/2027/os.md`), for the runtimes
-//! written in Rust: the MIR interpreter and moddil-rt's native build.
-//!
-//! What the OS brings arrives as **events**, which a runtime's scheduler puts into the channels
-//! a program waits on: a connection a listener accepted, bytes a connection received, its end,
-//! or a signal. They come from the run's sockets ([`net`]), whose reactors each wait in the OS's
-//! own wait for readiness (`mio`: epoll, kqueue, IOCP): a scheduler with no task ready takes a
-//! [turn](Os::poll) of the one there is, waiting until the next timer at most, and a runtime
-//! with worker threads gives each a reactor of its own ([`net::Net::split`]), which on Linux
-//! hands the kernel its connections' reads and writes through an `io_uring`. Handles are
-//! numbers, so nothing here knows a program's values; bytes are copied into and out of the
-//! program's buffers.
-//!
-//! The **files** ([`files`]) are a table of open files and the roots paths are resolved at, whose
-//! operations can be done without it ([`files::Handle`], [`files::Paths`]), on another thread or
-//! by the OS's asynchronous I/O ([`aio`]: `io_uring` on Linux, a completion port on Windows, none
-//! on macOS and FreeBSD), while a runtime's task waits without its turn (`os.file.5`). One the
-//! OS does so can be cancelled ([`aio::Canceller`]: `IORING_OP_ASYNC_CANCEL`, `CancelIoEx`): its
-//! own completion says whether the OS did it or ended it undone, and its bytes and its file are
-//! kept until that completion has come (`os.file.cancel.2`, `os.file.cancel.3`). One a thread
-//! waits in is ended by interrupting that thread's call ([`interrupt`]: a signal on Unix,
-//! `CancelSynchronousIo` on Windows), and says the same.
-//!
-//! A write never waits for its socket: what the socket cannot take yet waits in the connection,
-//! which is then watched for room, and a turn of its reactor writes on once it has some. A
-//! program that writes faster than its peer reads is told how much waits ([`Os::unsent`]) and
-//! when there is room again ([`Event::Room`]), so that it waits past [`WRITE_BOUND`]. A
-//! connection whose program takes its bytes slower than they arrive is left unread past
-//! [`READ_BOUND`], until the program has taken half of that. A connection closed with bytes
-//! still to write is closed once they are, and the OS dropped at the run's end writes what is
-//! left, for [`FLUSH_AT_END`] at most.
-//!
-//! **Standard output** is held, a buffer a process, and written a block at a time, at each line
-//! to a terminal, and before anything goes to standard error ([`write_stdout`],
-//! [`flush_stdout`], [`write_stderr`]: `os.stdio.1`, `os.stdio.2`); **standard input** is a
-//! connection ([`Os::stdin`], `os.stdio.3`), as the terminal is ([`term`]).
+#![doc = include_str!("../README.md")]
 
 use std::sync::Arc;
 use std::time::Duration;

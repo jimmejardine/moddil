@@ -1,16 +1,4 @@
-//! The MIR interpreter: runs analysed or runtime MIR for compile-time evaluation, tests before
-//! any backend, the Miri-style checker and the playground.
-//!
-//! It runs calls on its own stack of frames, not the host's, so deep recursion in a Moddil
-//! program is a [`TrapClass::StackOverflow`] trap and never crashes the interpreter. A borrow is
-//! a pointer to a frame's local and a path of fields in it; borrows cannot outlive what they
-//! point to (the borrow checker sees to that), so the frame is always there. See this crate's
-//! `README.md`.
-//!
-//! Generic code runs once for every type: each frame carries its type arguments, and a call of a
-//! trait's method is resolved from them, through a **witness table** built the first time a type
-//! is asked for that trait (`types.md`: Generics). Moving a value out of a place leaves the place
-//! empty, which is the drop flag: dropping an empty place does nothing.
+#![doc = include_str!("../README.md")]
 
 mod calls;
 pub mod checked;

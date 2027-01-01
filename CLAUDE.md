@@ -39,6 +39,20 @@
   `cargo run -p moddil -- fmt <file>`. A conformance marker (`//~ E0201`, `// =>`) goes on the
   line the diagnostic or value is reported at, as the layout breaks it.
 
+## The crates' READMEs
+
+Each crate's `README.md` opens with five sections: what the crate is for, what it does not do,
+where to start reading, what must stay true, and how to check a change. It is the crate's
+documentation too (`#![doc = include_str!("../README.md")]`), and `crates/README.md` is the map
+of the crates.
+- Read a crate's README before changing the crate: what it says must stay true is what a change
+  may not break, and what it says the crate does not do belongs in another crate.
+- Change the README in the same commit as what it describes: a new entry point, a new
+  invariant with the test that holds it, something the crate no longer does.
+- `python tools/ci.py links` checks the sections, that what they name is in the source, and
+  the graph in `crates/README.md` (`python tools/check_crate_readmes.py --write` rewrites the
+  graph when a crate's dependencies change).
+
 ## The roadmap
 
 `specs/roadmap.md` is one numbered list of the work on the horizon (the numbers are names, not

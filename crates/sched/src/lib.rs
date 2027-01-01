@@ -1,20 +1,4 @@
-//! The scheduler (`task.sched.1`) the runtimes written in Rust share: the MIR interpreter's,
-//! and `moddil-rt`'s, natively and in WebAssembly. It holds the tasks and scopes, which tasks are
-//! ready and what the others wait for, how each ended, the channels, the timers, and the OS's
-//! events. One scheduler for both is what makes a native run's order the interpreter's.
-//!
-//! One task runs at a time. The others are queued, first in, first out, and run only when the
-//! running one suspends. A task waiting for something becomes ready once it has happened, in the
-//! order the waiting tasks began to wait; a cancelled task waiting where cancellation is seen
-//! becomes ready too, to unwind.
-//!
-//! What it is generic over, each runtime gives:
-//! - `V`, a value a task gives or a channel carries: the interpreter's `Value`, or the runtime's
-//!   bytes ([`Item`]);
-//! - `T`, a trap, which fails an isolated scope (`task.isolate.1`);
-//! - `D`, what drops a value nobody will take: the runtime's drop glue. A task given none has
-//!   nothing given back;
-//! - `H`, the OS of a run of `main` ([`Host`]).
+#![doc = include_str!("../README.md")]
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};

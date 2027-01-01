@@ -1,11 +1,4 @@
-//! Showing values as the interpreter writes them (`Point { x: 1, y: 2 }`, `Some(3)`, `&[1, 2]`),
-//! from their bytes and a description of their type: [`Types`], a table of [`Node`]s, each a
-//! type's layout as showing needs it, its parts by their index in the table (so a type can hold
-//! itself through a pointer).
-//!
-//! The description is made by native code from its layouts (`moddil-native`'s `show`), for a
-//! run's values, and written into a built program, whose `moddil-rt-main` shows `main`'s result
-//! with it ([`Types::encode`], [`Types::decode`]). What holds the bytes is a [`Memory`].
+#![doc = include_str!("../README.md")]
 
 /// Where values are read from, by address.
 pub trait Memory {

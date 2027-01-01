@@ -1,12 +1,43 @@
 # moddil-wasm
 
-The WASM backend of M1 ([`specs/roadmap.md`: M1](../../specs/roadmap.md)). The native lowering
+## What it is for
+
+The WebAssembly backend: the Cranelift IR that `moddil-native`'s lowering builds is translated to a
+core WebAssembly module by this crate's own emitter, packaged with the runtime and its JavaScript
+host, and run in Node or a browser.
+
+## What it does not do
+
+- It does not lower MIR: `moddil-native` does, into a `WasmModule` of this crate.
+- It is not the runtime: `moddil-rt-wasm`, which its build script builds.
+
+## Where to start reading
+
+- `compile` and `compile_main` in `src/compile.rs`.
+- `src/clif.rs`: a Cranelift function to WebAssembly. `src/cfg.rs`: its control flow, structured
+  from the dominator tree.
+- `src/module.rs`: the module. `src/package.rs`: the files of a package.
+- `src/core.mjs` and `src/host.cjs`: the JavaScript host. `src/run.rs`: a run in Node.
+
+## What must stay true
+
+- A WASM run gives what a native run gives, but where the reference says a pointer's width shows:
+  the conformance suite's `wasm` runner.
+- Control flow that is not reducible is still translated (`src/cfg.rs`).
+- Without Node the tests that need it say so and pass (`host_available` in `src/run.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-wasm`
+  runs this crate's own tests.
+- The browser's tests are the CLI's `tests/web.rs` in `crates/moddil`.
+
+## In more detail
+
+The WASM backend. The native lowering
 ([`moddil_native::backend`](../native/src/backend.rs)) builds Cranelift IR into a `WasmModule`,
 which translates each function to core WebAssembly with our own emitter, on `wasm-encoder`
 ([`specs/compiler.md`](../../specs/compiler.md)). The module runs in Node.
-
-**Status:** slice W3: everything the native backend compiles, tasks included, with JSPI
-(Node 26 and current browsers); `moddil build --wasm` writes a program as files for the web.
 
 - **One lowering for both backends:** [`module.rs`](src/module.rs) implements
   `cranelift_module::Module`, so the lowering builds into it as it builds into the JIT, and

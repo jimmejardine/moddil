@@ -1,6 +1,68 @@
 # moddil-rt
 
-The runtime that native Moddil code calls into ([`specs/roadmap.md`: M1](../../specs/roadmap.md)).
+## What it is for
+
+The runtime that compiled Moddil code calls into: traps and unwinding, the heap, tasks and channels,
+the numbers' and the text's functions that no instruction gives, and the OS's functions.
+JIT-compiled code is given these functions' addresses; a built program links them.
+
+## What it does not do
+
+- It compiles nothing, and the interpreter does not use it for running (it has its own machine),
+  only its number functions.
+- It does not decide who runs next: `moddil-sched`. It does not talk to the OS: `moddil-os`.
+- For wasm32 it is built by `moddil-rt-wasm`; a built program's `main` is `moddil-rt-main`.
+
+## Where to start reading
+
+- `src/symbols.rs`: `RtFn`, every function compiled code may call, with its signature. Start here
+  when adding one.
+- `src/lib.rs`: `trap`, `observe`, and what a run records.
+- `src/run.rs`: tasks, scopes, channels and the OS's functions.
+- `src/unwind.rs` and `src/landing.rs`: how a trap unwinds compiled frames.
+- `src/baton.rs`, `src/executors.rs`: how tasks take turns, on one thread or several.
+
+## What must stay true
+
+- A function compiled code calls is declared once, in `src/symbols.rs`: every backend takes its name
+  and signature from there.
+- Each task is a thread and one runs at a time, unless the run is parallel; the order is
+  `moddil-sched`'s (`src/tests.rs`).
+- The workers' sleeping and waking has no lost wake-up: `python tools/ci.py loom` and `tsan` check
+  it.
+- Recursion without end is a trap, not a native stack overflow (`src/frames.rs`).
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-rt` runs
+  this crate's own tests.
+- `python tools/ci.py loom` and `python tools/ci.py tsan` when what the threads share changes.
+- A change reaches every conformance area on the compiled runners.
+
+## In more detail
+
+`moddil-rt`: the runtime that native Moddil code calls into.
+
+JIT-compiled code is given the addresses of these functions.
+
+- A failed check calls `trap` (or, in `#[track_caller]` and the prelude's code,
+  `trap_tracked`) with its site, which says whether the run ends (1) or the task unwinds
+  (3): the code then throws it, natively through `unwind`, on WASM as WASM's exception
+  (`specs/compiler.md`: Traps in compiled code).
+- A test's `// =>` expression calls `observe` with its value's address, which hands it to
+  the observer the host installed (`set_observer`) while the value is still there to read.
+- Compiled code counts how deep its calls are in a word of its task's (`frames`) and calls
+  `too_deep` for the call past `MAX_DEPTH`: so recursion without end traps as the
+  interpreter's does, rather than overflowing the native stack. A trap finds the sites of the
+  calls it is in from the frames, so one in tracked code can be reported where untracked code
+  called it.
+- Text and float functions the code needs and Cranelift has no instruction for.
+
+- Tasks, scopes and channels (`run`): each task is a thread, and one runs at a time.
+
+What they record is kept per run, shared by its threads, until the host `take`s it.
+
+The runtime that native Moddil code calls into.
 Slice C0 has the functions JIT code calls when a check fails (`trap`) and when a test observes a
 value (`observe`), and the float remainder Cranelift has no instruction for. Each is a plain Rust
 function whose address `moddil-native` gives the JIT; what they record is kept per thread, and

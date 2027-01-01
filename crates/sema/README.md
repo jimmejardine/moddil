@@ -1,46 +1,63 @@
 # moddil-sema
 
+## What it is for
+
+Semantic analysis: names, types, traits, effects and error sets. It turns a program's syntax trees
+into the typed HIR and the diagnostics of everything wrong with it, as Salsa queries over a
+`Program`.
+
+## What it does not do
+
+- Moves and borrows are not checked here: they are checked on MIR, in `moddil-mir`.
+- It does not run code. Compile-time evaluation is the interpreter's (`moddil-interp`), which this
+  crate asks through what the database is given.
+- It does not know how a value sits in memory: `moddil-layout`.
+
+## Where to start reading
+
+- `src/lib.rs`: the queries (`parse`, `item_tree`, `body`, `infer`, `effects`, `diagnostics`).
+- `src/db.rs`: the database and `Program`, the input.
+- `src/collect/`: the items and their signatures. `src/lower/`: bodies to HIR. `src/check/`:
+  inference and the checks of a body.
+- `src/items.rs` and `src/ty.rs`: the item tree's data and the types.
+- `src/diag.rs`: every diagnostic code (`CODES`).
+
+## What must stay true
+
+- Every analysis is a query: it reads its inputs through the database, so an edit recomputes only
+  what depends on it (`src/tests.rs`).
+- Invalid source gives diagnostics, never a panic; a type that could not be found is `Ty::Error`,
+  which raises no second diagnostic.
+- A diagnostic's code is one of `CODES`, and each has a test under `conformance/2027` that expects
+  it.
+
+## How to check a change
+
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-sema`
+  runs this crate's own tests.
+- A file here that `ci.py`'s `REACH` has no line for reaches every conformance area.
+
+## In more detail
+
+Semantic analysis: names, types, effects and error sets. Produces the typed HIR.
+
+Every analysis is a Salsa query over a `Program` input (its files and mods), so results are
+memoised and recomputed only when what they read changes:
+
+- `parse`: the syntax tree;
+- `item_tree`: the program's items with their signatures: the prelude's, the file's, and the
+  impls the derives expand to;
+- `body`: one function's or test's body in HIR;
+- `infer`: the types of a body's expressions, patterns and locals, and what its calls and
+  operators run;
+- `effects`: every function's effects and errors, inferred for private functions;
+- `diagnostics`: everything wrong with a file.
+
+
 Semantic analysis: everything Moddil checks before code runs. It produces the **typed HIR**:
 desugared and name-resolved, carrying inferred types, effects and error sets. The language server,
 `moddil explain` and MIR building all read it
 ([`specs/mir.md`: Pipeline](../../specs/mir.md#pipeline)). Ownership is checked later, on MIR.
-
-**Status:** slices S0 to S11: functions and tests, `let`, `int`, `bool` and `()`, operators, `if`,
-blocks, calls and `return` (S0); tuples, structs, enums, patterns, `match` with exhaustiveness
-checking, `if let`, `let … else`, loops and `assert` (S1); borrow types and their mutability
-rules, `*`, binding modes, `Copy` and `defer` (S2; moves and borrows are checked on MIR); type
-parameters and bounds, traits, impls, methods, operators through traits, derives (expanded to
-Moddil source and checked like it), destructors and the prelude, inference by unification, trait
-solving and the one-impl-per-trait-and-type check (S3); error sets, `fail`, `?`, `?!`, `try` and
-`catch`, `errdefer`, unused `Result`s and entry points (S4); effects in signatures, `with`
-handlers, where each call's needs are met, the inference of private functions' effects and errors
-(the `effects` query: each is checked once, and again when what a function it calls needs has
-grown since, the functions called before their callers; `infer` gives the last check's types), and `dyn` borrows (S5); programs of
-several files and mods (a `Program` input), the module tree, names per module with `use` and
-paths, visibility and what `pub` items may expose (S6); closures (checked with their enclosing
-body, their captures and kind found at its end), `impl Fn` parameters, closure bounds, anonymous
-impls and `#[track_caller]` (S7a); `char`, `str` and `String`, text literals and blocks, `fmt"…"`
-with its holes checked against `Display`, and character and string patterns (S7b); arrays,
-slices and const parameters, views and borrows as type arguments, `for` (lowered to
-`IntoIterator` and `Iterator`), ranges, indexing through `Index`, collection literals typed by
-context, `Buf`, `#[derive(Hash)]`, the built-in `core` mod, and borrows of static data (S7c);
-const items, `const fn` and `const { }` with the rules of compile-time code, and the `Debug` and
-`Default` derives (S8a); refinements (`type X = T where p`, with `X::new`, refined literals and
-patterns) and contracts (`requires`, `ensures`, `old`) (S8b); function wrappers (`#[around(w)]`,
-expanded to a call of `w` with `&INFO`, `f::Args` and the body as a closure, on free functions
-and inherent methods, its compile-time arguments frozen once) (S8c); properties (`property "…"
-for f (…) { }`, a test whose body is a call of the mod `prop`'s `holds` with the block as a
-closure over a tuple of its parameters, `test.property.1`; and those not written, of the functions
-with contracts of a mod whose manifest asks for them, `test.property.8`, `collect/implied.rs`); `explain`, the expansion
-of a program's own items; the control
-effects `suspend` and `spawn`, and the prelude's `scope`, `spawn` and `join` (S9a); named and default arguments, `select`, and
-the prelude's channels, `Trapped` and stop (S9b); functions as values (as closures calling
-them), opaque `impl Trait` results, `test … for`, `main`'s root capabilities and `#[selectable]`
-(S9c), with the
-diagnostics of
-[`reference/2027/diagnostics.md`](../../reference/2027/diagnostics.md). Valid Moddil beyond S11 is
-reported as "not supported yet" (`I0001`). It starts as one crate and
-splits as it grows (names, types, effects).
 
 ## Queries (Salsa)
 

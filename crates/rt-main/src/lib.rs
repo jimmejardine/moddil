@@ -1,10 +1,4 @@
-//! `moddil-rt-main`: a built Moddil program's `main` (`lifecycle.md`).
-//!
-//! The program's object (`moddil build`, through `moddil_native::build_object`) defines
-//! `moddil_entry`, `moddil_drop_result` and `moddil_exit_code`, the tables a trap is reported
-//! from, and the one unwinding finds its handlers in; this library defines `main`, which
-//! registers that table, runs the program and exits as `lifecycle.md` says.
-
+#![doc = include_str!("../README.md")]
 // Built for tests (`cargo test --all-targets`), it would bring a second `main` and symbols only a
 // program's object defines: so it is empty then.
 #![cfg(not(test))]
