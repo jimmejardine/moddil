@@ -800,6 +800,45 @@ in.
   runtime, from kept code and from generated code.
 - Then P157's project tests in turn, which wait for this.
 
+**P163. LLVM's and Cranelift's lowering say the same things twice** (`crates/llvm` `lower/`,
+`crates/native` `lower/body/`, `crates/mir`; XL as a whole, each part M or L). Found by the
+codebase review of January 2027: 70 pairs of functions of the same name are half or more the
+same, about 1,850 lines, so a change to how MIR is lowered is written twice and can differ.
+- Eleven functions are the same line for line and read no backend's types. Move each to
+  `crates/mir` (or a crate both use): `os_fn` (48 lines) and `file_what` in `runtime.rs` and
+  `core_mod.rs`; `lane_type`, `reachable`, `char_option`, `heap`, `take_at`, `element`,
+  `operand_ty`, `drop_dyn` and `arguments` (S each).
+- What each pair decides apart from the instructions it emits goes to `crates/mir`, as a plan
+  the backend follows: which runtime function an operation calls and with what arguments
+  (`buf`, 270 and 300 lines; `task`, 190 and 250; `str_intrinsic`, `mem_intrinsic`,
+  `slice_intrinsic`, `char_intrinsic`, `display_text`), how a place is walked (`place`, 160
+  and 200 lines), and how a call is resolved (`resolved`, 134 and 155).
+- `simd` is written four times, 240 to 320 lines each (`crates/interp` `natives/simd.rs`,
+  `crates/native` `lower/body/simd.rs`, `crates/llvm` `lower/simd.rs`, `crates/wasm`
+  `clif_simd.rs`): one table of the operations, their lane types and their checks, which each
+  runner reads.
+- `statement`, `terminator`, `aggregate`, `const_value` and `scalar_rvalue` are 64% to 89% the
+  same: the order of the steps is MIR's, and only the emitted instruction differs.
+- Smaller, elsewhere: `expr_path` and `pattern_path` (`crates/syntax` `grammar/`, 20 lines),
+  `class` in `crates/grammar`'s `lark.rs` and `treesitter.rs` (15), and `target` in
+  `crates/mir`'s `linear.rs` and `sized.rs` (11) are each written twice.
+
+**P164. Functions too long to read** (`crates/sema`, `crates/mir`, `crates/interp`,
+`crates/native`; each M). Of 6,300 functions, 195 are over 100 lines and 45 over 200. Each of
+these is one `match` whose arms are bodies of their own: an arm becomes a function, and the
+state they share a struct with a narrow interface, not a file cut in parts.
+- `os_call` (`crates/interp` `machine/tasks.rs`, 382 lines): an arm an OS function. A table
+  of the functions, with their arguments' types, which the native lowering's `os` (211 lines)
+  and LLVM's read too.
+- `step_terminator` (377 lines), `lend` (231), `leaves` (215) and `new` (203) in
+  `crates/mir` `ownership.rs`.
+- `implements_inner` (`crates/sema` `traits.rs`, 357 lines), `impl_item` (`collect/traits.rs`,
+  323) and `check_impls` (`validate/impls.rs`, 278).
+- `run` (`crates/sema` `collect/mod.rs`, 351 lines): the collector's passes in one function.
+- `check_pat_kind` (`check/patterns.rs`, 343), `resolve_type` (`resolve.rs`, 306),
+  `finish_closures_inner` (`check/closures.rs`, 299) and `quantity_method` (`check/units.rs`,
+  293).
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
