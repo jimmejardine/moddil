@@ -12,8 +12,8 @@ mod package;
 mod run;
 mod runtime;
 
-pub use compile::{Compiled, compile, compile_kept, compile_main};
-pub use package::{Package, RUNTIME_FILE, package};
+pub use compile::{Compiled, compile, compile_kept, compile_main, compile_main_kept};
+pub use package::{Package, RUNTIME_FILE, package, package_kept};
 pub use run::{Hosts, Observed, TestRuns, Wasm, host_available};
 
 #[cfg(test)]

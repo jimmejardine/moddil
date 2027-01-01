@@ -702,14 +702,29 @@ fn prune(dir: &std::path::Path, store: &Store) {
     }
 }
 
-/// What the cache holds: how many databases (a compiler each), how many mods' entries in
-/// them, and how long ago the oldest database was written.
-pub fn held() -> (usize, u64, Duration) {
+/// What the cache holds.
+#[derive(Default)]
+pub struct Held {
+    /// How many databases there are: a compiler each.
+    pub compilers: usize,
+    /// How long ago the oldest of them was written.
+    pub oldest: Duration,
+    /// The mods checked: how many entries, and their bytes.
+    pub mods: (u64, u64),
+    /// The programs kept whole, and the dependencies of programs: likewise.
+    pub programs: (u64, u64),
+    /// What builds, runs and tests made (objects, modules, what is read beside them):
+    /// likewise.
+    pub made: (u64, u64),
+}
+
+/// What the cache holds, in every compiler's database.
+pub fn held() -> Held {
     let dir = moddil_project::cache_dir().join("checked");
+    let mut held = Held::default();
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return (0, 0, Duration::ZERO);
+        return held;
     };
-    let (mut compilers, mut mods, mut oldest) = (0, 0, Duration::ZERO);
     for e in entries.flatten() {
         if e.path().extension().is_none_or(|x| x != "db") {
             continue;
@@ -718,16 +733,28 @@ pub fn held() -> (usize, u64, Duration) {
         let Ok(db) = rusqlite::Connection::open_with_flags(e.path(), flags) else {
             continue;
         };
-        let count = db.query_row("SELECT COUNT(*) FROM mods", [], |r| r.get::<_, i64>(0));
-        compilers += 1;
-        mods += count.unwrap_or(0) as u64;
+        // A table's entries and their bytes: none for a database made before it had one.
+        let of = |table: &str, bytes: &str| {
+            let sql = format!("SELECT COUNT(*), COALESCE(SUM(LENGTH({bytes})), 0) FROM {table}");
+            db.query_row(&sql, [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .map_or((0, 0), |(n, b)| (n as u64, b as u64))
+        };
+        for (sum, table, bytes) in [
+            (&mut held.mods, "mods", "found"),
+            (&mut held.programs, "programs", "kept"),
+            (&mut held.made, "made", "parts"),
+        ] {
+            let (n, b) = of(table, bytes);
+            *sum = (sum.0 + n, sum.1 + b);
+        }
+        held.compilers += 1;
         let at = e.metadata().and_then(|m| m.modified());
         let age = at
             .ok()
             .and_then(|t| SystemTime::now().duration_since(t).ok());
-        oldest = oldest.max(age.unwrap_or_default());
+        held.oldest = held.oldest.max(age.unwrap_or_default());
     }
-    (compilers, mods, oldest)
+    held
 }
 
 /// The key of what a build of `program` makes as `how` says (its options, what generates the

@@ -100,8 +100,17 @@ pub(crate) fn wasm(checked: &Checked, path: &Path, output: Option<&Path>) -> Res
         .file_stem()
         .map_or_else(|| "main".to_string(), |s| s.to_string_lossy().into_owned());
     let dir = glue.parent().unwrap_or(Path::new("")).to_path_buf();
-    let p = moddil_wasm::package(db, program, main, &stem)
+    let started = std::time::Instant::now();
+    let (p, kept) = moddil_wasm::package_kept(db, program, main, &stem)
         .map_err(|what| format!("{name} cannot be built for WASM yet: {what}"))?;
+    if crate::program::TIMINGS.get() == Some(&true) {
+        if kept {
+            eprintln!("timings: the code from the cache, as a build made it before");
+        } else {
+            let took = crate::program::took(started.elapsed());
+            eprintln!("timings: the code generated in {took}");
+        }
+    }
     let files: [(&str, &[u8]); 4] = [
         (&p.glue.0, p.glue.1.as_bytes()),
         (&p.program.0, &p.program.1),

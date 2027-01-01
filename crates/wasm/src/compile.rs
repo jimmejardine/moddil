@@ -54,12 +54,40 @@ pub fn compile_kept<'db>(
     program: Program,
     entries: &[Item],
 ) -> Result<Compiled<'db>, String> {
+    kept(db, program, &format!("a run's {entries:?}"), || {
+        compile(db, program, entries)
+    })
+}
+
+/// As [`compile_main`], the module kept, as [`compile_kept`] keeps a run's.
+///
+/// # Errors
+///
+/// As [`compile_main`]'s.
+pub fn compile_main_kept(
+    db: &Database,
+    program: Program,
+    main: u32,
+) -> Result<Compiled<'_>, String> {
+    kept(db, program, &format!("a build's `main` {main}"), || {
+        compile_main(db, program, main)
+    })
+}
+
+/// What `compile` makes, the module `of` what `of` says of `program`: read from the cache if
+/// it was kept there, and kept there if not.
+fn kept<'db>(
+    db: &'db Database,
+    program: Program,
+    of: &str,
+    compile: impl FnOnce() -> Result<Compiled<'db>, String>,
+) -> Result<Compiled<'db>, String> {
     if !moddil_interp::checked::keeps() {
-        return compile(db, program, entries);
+        return compile();
     }
     // All the code depends on beside the program and this compiler.
     let verifying = std::env::var_os("MODDIL_VERIFY_ELIDED").is_some();
-    let how = format!("a WebAssembly module {entries:?} verifying {verifying}");
+    let how = format!("a WebAssembly module, {of}, verifying {verifying}");
     if let Some(parts) = moddil_interp::checked::made(db, program, &how)
         && let Ok([beside, bytes]) = <[Vec<u8>; 2]>::try_from(parts)
         && let Ok(beside) = postcard::from_bytes::<Beside>(&beside)
@@ -74,7 +102,7 @@ pub fn compile_kept<'db>(
             kept: true,
         });
     }
-    let c = compile(db, program, entries)?;
+    let c = compile()?;
     let beside = Beside {
         layout: c.layout,
         entries: c.entries,

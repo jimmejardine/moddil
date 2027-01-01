@@ -2927,6 +2927,30 @@ fn a_second_build_links_the_code_the_first_generated() {
     assert_eq!(build("fn main() -> int { 3 }\n", false), (true, s("3")));
     // With the cache off, none is read.
     assert_eq!(build("fn main() -> int { 3 }\n", true), (false, s("3")));
+    // A build for WebAssembly keeps its module the same way: whether it was the cache's, and
+    // the module written.
+    let wasm = |main: &str| {
+        write(dir.join("src/main.moddil"), main);
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["--timings", "build", "--wasm"])
+            .arg(&dir)
+            .arg("-o")
+            .arg(dir.join("made.mjs"))
+            .env("MODDIL_CACHE", dir.join("cache"))
+            .output()
+            .expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        let kept = stderr.contains("timings: the code from the cache");
+        assert!(kept || stderr.contains("timings: the code generated in "));
+        let module = std::fs::read(dir.join("made.wasm")).expect("the module");
+        (kept, module)
+    };
+    let (kept, first) = wasm("fn main() -> int { 3 }\n");
+    assert!(!kept);
+    assert_eq!(wasm("fn main() -> int { 3 }\n"), (true, first.clone()));
+    let (kept, other) = wasm("fn main() -> int { 4 }\n");
+    assert!(!kept && other != first);
 }
 
 /// The code a run and a test generated is kept: the next of the program as it is loads it,
@@ -3103,6 +3127,11 @@ fn a_mod_checked_before_is_not_checked_again() {
     let shown = cache_command(&["show"]);
     assert!(
         shown.contains("checked  checked mods: 3 mods of 1 compiler"),
+        "{shown}"
+    );
+    // What of it is the mods, the programs kept whole and the built code.
+    assert!(
+        shown.contains("\n         of it: the mods ") && shown.contains(" of built code "),
         "{shown}"
     );
     assert!(

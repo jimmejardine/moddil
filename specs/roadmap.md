@@ -724,7 +724,7 @@ second build of the program as it is links them (`moddil_interp::checked::made`)
 run` and each worker of `moddil test` keep theirs the same way and load them
 (`moddil_native::Image`), so a second run of a program generates nothing. A `--wasm` run
 and test keep their module, with what a run reads beside it (`moddil_wasm::compile_kept`):
-a second is Node's start and the read. A program that changed makes all it reaches again. The layers left, in the order of what each gives:
+a second is Node's start and the read; a `moddil build --wasm` keeps its own. A program that changed makes all it reaches again. The layers left, in the order of what each gives:
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
   veneers for calls out of reach) and macOS on x86-64 (Mach-O), in `moddil_native::Image`,
   which reads COFF and ELF for x86-64.
@@ -752,10 +752,7 @@ a second is Node's start and the read. A program that changed makes all it reach
   form that can be written, and source offsets that are the function's own.
 - **The executable**, a link saved (0.2 s): under the objects' key, the C code's, the
   runtime library's and the linker's.
-- **WASM's function bodies**, as Cranelift's code, for a program that changed; and what a
-  `moddil build --wasm` writes (its module and the JavaScript that binds it), which is made
-  again each build.
-- `moddil cache show` says what of the database is checked mods, programs and built code.
+- **WASM's function bodies**, as Cranelift's code, for a program that changed.
 
 **P153. The built C code that is kept, removed** (`crates/ffi`, `crates/native`,
 `crates/project`, `crates/moddil`; M). A mod's C code is built once into `c/` of the per-user

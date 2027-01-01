@@ -6,9 +6,9 @@
 //! - `name.html`, a page that runs it and shows what it writes (to standard output, and the
 //!   log and a trap) and its exit code.
 
-use moddil_sema::{Db, Program};
+use moddil_sema::{Database, Db, Program};
 
-use crate::compile::compile_main;
+use crate::compile::{Compiled, compile_main, compile_main_kept};
 use crate::module::{RECORD_WORDS, shim};
 
 /// The runtime module's file name, beside the glue.
@@ -51,7 +51,29 @@ fn base64(bytes: &[u8]) -> String {
 /// What the program reaches that is not compiled to WASM yet, and a `main` that gives other
 /// than `()` or `ExitCode`.
 pub fn package(db: &dyn Db, program: Program, main: u32, name: &str) -> Result<Package, String> {
-    let c = compile_main(db, program, main)?;
+    Ok(packaged(compile_main(db, program, main)?, name))
+}
+
+/// As [`package`], the module kept ([`crate::compile_main_kept`]): a second build of the
+/// program as it is generates nothing. With the package, whether its module was read from
+/// the cache.
+///
+/// # Errors
+///
+/// As [`package`]'s.
+pub fn package_kept(
+    db: &Database,
+    program: Program,
+    main: u32,
+    name: &str,
+) -> Result<(Package, bool), String> {
+    let c = compile_main_kept(db, program, main)?;
+    let kept = c.kept;
+    Ok((packaged(c, name), kept))
+}
+
+/// The files, named after `name`, that run the module `c` of a program's `main`.
+fn packaged(c: Compiled<'_>, name: &str) -> Package {
     let l = c.layout;
     let wasm = format!("{name}.wasm");
     let layout = format!(
@@ -175,12 +197,12 @@ if (inNode && import.meta.main) {{
 </html>
 "#
     );
-    Ok(Package {
+    Package {
         glue: (format!("{name}.mjs"), glue),
         program: (wasm, c.bytes),
         runtime: (RUNTIME_FILE.to_string(), crate::runtime::BYTES),
         html: (format!("{name}.html"), html),
-    })
+    }
 }
 
 #[cfg(test)]

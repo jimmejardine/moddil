@@ -61,7 +61,8 @@ pub(crate) fn show() {
         let all = entries(part);
         // The checked mods are rows of a database a compiler.
         if part == "checked" {
-            let (compilers, mods, oldest) = moddil_interp::checked::held();
+            let held = moddil_interp::checked::held();
+            let (compilers, mods, oldest) = (held.compilers, held.mods.0, held.oldest);
             let total: u64 = all.iter().map(|e| e.1).sum();
             println!(
                 "{part:<8} {holds}: {mods} mod{} of {compilers} compiler{}, {}{}",
@@ -74,6 +75,19 @@ pub(crate) fn show() {
                     format!(", the oldest {} days old", oldest.as_secs() / DAY)
                 }
             );
+            // What the databases hold beside the mods' diagnostics.
+            if compilers != 0 {
+                println!(
+                    "{:<8} of it: the mods {}, {} program{} kept {}, {} of built code {}",
+                    "",
+                    bytes(held.mods.1),
+                    held.programs.0,
+                    if held.programs.0 == 1 { "" } else { "s" },
+                    bytes(held.programs.1),
+                    held.made.0,
+                    bytes(held.made.1)
+                );
+            }
             continue;
         }
         let total: u64 = all.iter().map(|e| e.1).sum();

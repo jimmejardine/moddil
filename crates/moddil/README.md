@@ -83,7 +83,7 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   (a module of it changed, a mod it depends on did, this compiler never checked it).
 - **`cache show`** lists what the per-user cache holds, a line a part (`checked`, the checked
   mods; `src`, the fetched sources; `c`, the built C code): how many entries (for the checked mods, how many mods of how many
-  compilers), how large, how old the oldest. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
+  compilers, and how much of it is the mods, the programs kept whole and the built code), how large, how old the oldest. **`cache clean [parts] [--older-than DAYS]`** removes the entries of the
   parts named (all, by default), or of those the ones at least that old; nothing else in the
   directory is touched ([`src/cache.rs`](src/cache.rs)).
 - **The cache process** ([`src/cache_process.rs`](src/cache_process.rs)) keeps the programs it checked, in the
