@@ -97,6 +97,7 @@ type Resolved = (Vec<Ty>, std::rc::Rc<moddil_mir::Call>);
 
 mod allocs;
 mod ffi;
+mod os;
 mod tasks;
 
 thread_local! {

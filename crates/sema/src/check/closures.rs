@@ -694,7 +694,7 @@ impl Checker<'_> {
             let reqs = std::mem::take(&mut self.copy_reqs);
             let of_closure = reqs.iter().any(|(t, _, _)| {
                 let t = self.solver.deep(t);
-                (self.items).holds_where(&t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
+                self.holds_closure(&t)
             });
             if !of_closure {
                 return;
@@ -706,6 +706,21 @@ impl Checker<'_> {
     }
 
     fn finish_closures_inner(&mut self) {
+        let finals = self.complete_closures();
+        self.complete_types(&finals);
+        self.find_closure_calls(&finals);
+        self.check_anon_fails();
+        self.ask_copies_again(&finals);
+        // The bounds of the types a closure is given for (`struct W<T: Owned>`), asked again.
+        if !self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
+            self.ask_type_bounds_again();
+        }
+        self.check_kinds(&finals);
+    }
+
+    /// The type of each closure the body writes, by its expression, with its kind and what it
+    /// captures.
+    fn complete_closures(&mut self) -> HashMap<u32, Arc<ClosureTy>> {
         let parents: HashMap<ExprId, Option<ExprId>> = self
             .body
             .exprs
@@ -740,76 +755,9 @@ impl Checker<'_> {
             let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
                 continue;
             };
-            let mut walk = Walk {
-                cx: self,
-                closure: c,
-                parents: &parents,
-                kinds: &kinds,
-                locals: BTreeMap::new(),
-                borrowed: BTreeSet::new(),
-                visited: BTreeSet::new(),
-            };
-            walk.expr(*body, Use::Value);
-            // A `Copy` local that never changes and is only used by value is held as a copy,
-            // which nothing can tell from a borrow of it but how long the closure may live
-            // (`expr.closure.capture.2`).
-            let copied: BTreeSet<LocalId> = walk
-                .locals
-                .iter()
-                .filter(|&(l, m)| {
-                    *m == CaptureMode::Shared
-                        && !of_anon.contains(&c)
-                        && !walk.borrowed.contains(l)
-                        && !self.body.locals[*l].mutable
-                        && self.body.escape != Some(*l)
-                        && walk.is_copy(&self.out.local_types[index(*l)])
-                })
-                .map(|(&l, _)| l)
-                .collect();
-            let (locals, visited) = (walk.locals, walk.visited);
-            let mut captures: Vec<Capture> =
-                locals.iter().map(|(&l, &m)| Capture::Local(l, m)).collect();
-            let mut evidence = BTreeSet::new();
-            for x in &visited {
-                for ev in self.out.evidence(*x) {
-                    match *ev {
-                        Evidence::Param(i) if i != usize::MAX => {
-                            evidence.insert((0, i, 0));
-                        }
-                        Evidence::Install(w, k) if !visited.contains(&w) => {
-                            evidence.insert((1, index(w), k));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            let installs: HashMap<usize, ExprId> = self
-                .body
-                .exprs
-                .iter()
-                .map(|(id, _)| (index(id), id))
-                .collect();
-            for (kind, a, b) in evidence {
-                captures.push(Capture::Evidence(match kind {
-                    0 => Evidence::Param(a),
-                    _ => Evidence::Install(installs[&a], b),
-                }));
-            }
-            let kind = if locals.values().any(|m| *m == CaptureMode::Move) {
-                ClosureKind::FnOnce
-            } else if locals.values().any(|m| *m == CaptureMode::Mut) {
-                ClosureKind::FnMut
-            } else {
-                ClosureKind::Fn
-            };
+            let (kind, mut captures) =
+                self.captured(c, *body, &parents, &kinds, of_anon.contains(&c));
             kinds.insert(c, kind);
-            for cap in &mut captures {
-                if let Capture::Local(l, m) = cap
-                    && copied.contains(l)
-                {
-                    *m = CaptureMode::Move;
-                }
-            }
             if stored.contains(&(index(c) as u32)) {
                 self.own_captures(c, &mut captures);
             }
@@ -824,8 +772,98 @@ impl Checker<'_> {
             self.out.captures.insert(c, captures);
         }
         self.share_anon_captures(&mut finals);
-        // Every type the body recorded, with the closures' completed.
-        let f = |t: &Ty| finalize(t, &finals);
+        finals
+    }
+
+    /// The kind of closure `c`, and what its body `body` captures. `parents` is the closure each
+    /// closure is written in, `kinds` the kinds of those completed, and `of_anon` whether it is
+    /// an anonymous impl's method.
+    fn captured(
+        &self,
+        c: ExprId,
+        body: ExprId,
+        parents: &HashMap<ExprId, Option<ExprId>>,
+        kinds: &HashMap<ExprId, ClosureKind>,
+        of_anon: bool,
+    ) -> (ClosureKind, Vec<Capture>) {
+        let mut walk = Walk {
+            cx: self,
+            closure: c,
+            parents,
+            kinds,
+            locals: BTreeMap::new(),
+            borrowed: BTreeSet::new(),
+            visited: BTreeSet::new(),
+        };
+        walk.expr(body, Use::Value);
+        // A `Copy` local that never changes and is only used by value is held as a copy,
+        // which nothing can tell from a borrow of it but how long the closure may live
+        // (`expr.closure.capture.2`).
+        let copied: BTreeSet<LocalId> = walk
+            .locals
+            .iter()
+            .filter(|&(l, m)| {
+                *m == CaptureMode::Shared
+                    && !of_anon
+                    && !walk.borrowed.contains(l)
+                    && !self.body.locals[*l].mutable
+                    && self.body.escape != Some(*l)
+                    && walk.is_copy(&self.out.local_types[index(*l)])
+            })
+            .map(|(&l, _)| l)
+            .collect();
+        let (locals, visited) = (walk.locals, walk.visited);
+        let kind = if locals.values().any(|m| *m == CaptureMode::Move) {
+            ClosureKind::FnOnce
+        } else if locals.values().any(|m| *m == CaptureMode::Mut) {
+            ClosureKind::FnMut
+        } else {
+            ClosureKind::Fn
+        };
+        let mut captures: Vec<Capture> = (locals.iter())
+            .map(|(&l, &m)| match copied.contains(&l) {
+                true => Capture::Local(l, CaptureMode::Move),
+                false => Capture::Local(l, m),
+            })
+            .collect();
+        captures.extend(self.captured_evidence(&visited));
+        (kind, captures)
+    }
+
+    /// The evidence a closure whose body's expressions are `visited` takes from around it.
+    fn captured_evidence(&self, visited: &BTreeSet<ExprId>) -> Vec<Capture> {
+        let mut evidence = BTreeSet::new();
+        for x in visited {
+            for ev in self.out.evidence(*x) {
+                match *ev {
+                    Evidence::Param(i) if i != usize::MAX => {
+                        evidence.insert((0, i, 0));
+                    }
+                    Evidence::Install(w, k) if !visited.contains(&w) => {
+                        evidence.insert((1, index(w), k));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let installs: HashMap<usize, ExprId> = self
+            .body
+            .exprs
+            .iter()
+            .map(|(id, _)| (index(id), id))
+            .collect();
+        let capture = |(kind, a, b)| {
+            Capture::Evidence(match kind {
+                0 => Evidence::Param(a),
+                _ => Evidence::Install(installs[&a], b),
+            })
+        };
+        evidence.into_iter().map(capture).collect()
+    }
+
+    /// Completes the closures in every type the body recorded.
+    fn complete_types(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
+        let f = |t: &Ty| finalize(t, finals);
         for t in &mut self.out.expr_types {
             *t = f(t);
         }
@@ -838,28 +876,15 @@ impl Checker<'_> {
         for c in self.out.calls.values_mut() {
             *c = c.map(&mut |t| f(t));
         }
-        // The method each closure call runs: by the closure's kind, or the strongest bound.
+    }
+
+    /// The method each closure call runs: by the closure's kind, or the strongest bound.
+    fn find_closure_calls(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
         for (e, callee, t, tuple) in std::mem::take(&mut self.closure_calls) {
-            let t = f(&self.solver.deep(&t));
-            let tuple = f(&super::finish::erase(&self.solver.deep(&tuple)));
-            let kind = match &t {
-                Ty::Closure(c) => c.kind,
-                Ty::Dyn(tr, _) => self.closure_trait(tr.trait_).unwrap_or(ClosureKind::FnOnce),
-                Ty::Opaque(o) => match self.opaque_fn(o) {
-                    Some(Ty::Dyn(tr, _)) => {
-                        self.closure_trait(tr.trait_).unwrap_or(ClosureKind::FnOnce)
-                    }
-                    _ => ClosureKind::FnOnce,
-                },
-                _ => self
-                    .solver
-                    .env
-                    .iter()
-                    .filter(|p| p.ty == t)
-                    .filter_map(|p| self.closure_trait(p.trait_ref.trait_))
-                    .min()
-                    .unwrap_or(ClosureKind::FnOnce),
-            };
+            let t = finalize(&self.solver.deep(&t), finals);
+            let tuple = super::finish::erase(&self.solver.deep(&tuple));
+            let tuple = finalize(&tuple, finals);
+            let kind = self.called_kind(&t);
             // One that changes what it holds is reached with no shared borrow on the way
             // (`(hs[i])(x)` of a `Vec<Box<dyn FnMut(int)>>`).
             if kind == ClosureKind::FnMut {
@@ -882,7 +907,28 @@ impl Checker<'_> {
                 },
             );
         }
-        // An anonymous impl's methods fail only as the trait's do.
+    }
+
+    /// The closure trait a call of a value of type `t` goes through.
+    fn called_kind(&self, t: &Ty) -> ClosureKind {
+        let of_trait = |tr: u32| self.closure_trait(tr).unwrap_or(ClosureKind::FnOnce);
+        match t {
+            Ty::Closure(c) => c.kind,
+            Ty::Dyn(tr, _) => of_trait(tr.trait_),
+            Ty::Opaque(o) => match self.opaque_fn(o) {
+                Some(Ty::Dyn(tr, _)) => of_trait(tr.trait_),
+                _ => ClosureKind::FnOnce,
+            },
+            _ => (self.solver.env.iter())
+                .filter(|p| p.ty == *t)
+                .filter_map(|p| self.closure_trait(p.trait_ref.trait_))
+                .min()
+                .unwrap_or(ClosureKind::FnOnce),
+        }
+    }
+
+    /// An anonymous impl's methods fail only as the trait's do.
+    fn check_anon_fails(&mut self) {
         for (closure, allowed) in std::mem::take(&mut self.anon_fails) {
             let Ty::Closure(c) = &self.out.expr_types[index(closure)] else {
                 continue;
@@ -906,20 +952,25 @@ impl Checker<'_> {
                 );
             }
         }
-        // `Copy`, `Clone` and `Owned` asked of a closure before its captures were known,
-        // asked again (`expr.closure.copy.1`, `alloc.owned.1`).
-        let items = self.items;
-        let holds_closure =
-            |t: &Ty| items.holds_where(t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)));
+    }
+
+    /// Whether a value of type `t` may hold a closure.
+    fn holds_closure(&self, t: &Ty) -> bool {
+        (self.items).holds_where(t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
+    }
+
+    /// `Copy`, `Clone` and `Owned` asked of a closure before its captures were known, asked
+    /// again (`expr.closure.copy.1`, `alloc.owned.1`).
+    fn ask_copies_again(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
         for (t, trait_ref, range) in std::mem::take(&mut self.copy_reqs) {
-            let t = f(&self.solver.deep(&t));
-            if !holds_closure(&t) {
+            let t = finalize(&self.solver.deep(&t), finals);
+            if !self.holds_closure(&t) {
                 continue;
             }
             let tr = trait_ref.trait_;
             let trait_ref = TraitRef {
                 args: (trait_ref.args.iter())
-                    .map(|a| f(&self.solver.deep(a)))
+                    .map(|a| finalize(&self.solver.deep(a), finals))
                     .collect(),
                 ..trait_ref
             };
@@ -931,21 +982,7 @@ impl Checker<'_> {
                     continue;
                 }
                 let shown = self.show(&t);
-                let why = if self.items.lang(Lang::Owned) == Some(tr) {
-                    "a closure is `Owned` only if it borrows nothing: each local it uses is \
-                     moved in, and holds no borrow itself, and it uses no handler from around it"
-                } else if [Lang::Copy, Lang::Clone]
-                    .into_iter()
-                    .any(|l| self.items.lang(l) == Some(tr))
-                {
-                    "a closure is `Copy` and `Clone` only if it changes nothing it holds and \
-                     holds only `Copy` values"
-                } else {
-                    "the impl that gives it asks of the closure what it has only by what it \
-                     captures: a closure is `Owned` only if it borrows nothing, and `Copy` \
-                     and `Clone` only if it changes nothing it holds and holds only `Copy` \
-                     values"
-                };
+                let why = self.why_not_copied(tr);
                 self.report(
                     Code::E0402,
                     range,
@@ -953,37 +990,59 @@ impl Checker<'_> {
                 );
             }
         }
-        // The bounds of the types a closure is given for (`struct W<T: Owned>`), asked again.
-        if !self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
-            let at: Vec<(Ty, moddil_syntax::TextRange)> = (self.out.expr_types.iter())
-                .zip(self.body.exprs.iter())
-                .map(|(t, (_, e))| (t.clone(), e.range))
-                .chain(
-                    (self.out.pat_types.iter())
-                        .zip(self.body.pats.iter())
-                        .map(|(t, (_, p))| (t.clone(), p.range)),
-                )
-                .filter(|(t, _)| holds_closure(t) && t.any(&|x| matches!(x, Ty::Adt(..))))
-                .collect();
-            let mut seen: Vec<Ty> = Vec::new();
-            for (t, range) in at {
-                if seen.contains(&t) {
-                    continue;
-                }
-                seen.push(t.clone());
-                for (named, bound) in self.solver.unmet_type_bounds(&t) {
-                    let message = format!("`{named}` needs `{bound}`");
-                    let told = (self.out.diagnostics.iter())
-                        .any(|d| d.code == Code::E0402 && d.message == message);
-                    if !told {
-                        self.report(Code::E0402, range, message);
-                    }
+    }
+
+    /// Why a closure may not implement trait `tr`, or the impl that gives a type with one may
+    /// not apply, for a message.
+    fn why_not_copied(&self, tr: u32) -> &'static str {
+        let is = |l: Lang| self.items.lang(l) == Some(tr);
+        if is(Lang::Owned) {
+            "a closure is `Owned` only if it borrows nothing: each local it uses is \
+             moved in, and holds no borrow itself, and it uses no handler from around it"
+        } else if is(Lang::Copy) || is(Lang::Clone) {
+            "a closure is `Copy` and `Clone` only if it changes nothing it holds and \
+             holds only `Copy` values"
+        } else {
+            "the impl that gives it asks of the closure what it has only by what it \
+             captures: a closure is `Owned` only if it borrows nothing, and `Copy` \
+             and `Clone` only if it changes nothing it holds and holds only `Copy` \
+             values"
+        }
+    }
+
+    /// The bounds of the types the body names, where one is given a closure.
+    fn ask_type_bounds_again(&mut self) {
+        let at: Vec<(Ty, moddil_syntax::TextRange)> = (self.out.expr_types.iter())
+            .zip(self.body.exprs.iter())
+            .map(|(t, (_, e))| (t.clone(), e.range))
+            .chain(
+                (self.out.pat_types.iter())
+                    .zip(self.body.pats.iter())
+                    .map(|(t, (_, p))| (t.clone(), p.range)),
+            )
+            .filter(|(t, _)| self.holds_closure(t) && t.any(&|x| matches!(x, Ty::Adt(..))))
+            .collect();
+        let mut seen: Vec<Ty> = Vec::new();
+        for (t, range) in at {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t.clone());
+            for (named, bound) in self.solver.unmet_type_bounds(&t) {
+                let message = format!("`{named}` needs `{bound}`");
+                let told = (self.out.diagnostics.iter())
+                    .any(|d| d.code == Code::E0402 && d.message == message);
+                if !told {
+                    self.report(Code::E0402, range, message);
                 }
             }
         }
-        // The kinds the bounds need.
+    }
+
+    /// The kinds the bounds need of the closures given for them.
+    fn check_kinds(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
         for (t, tr, range) in std::mem::take(&mut self.kind_reqs) {
-            let t = f(&self.solver.deep(&t));
+            let t = finalize(&self.solver.deep(&t), finals);
             let (Ty::Closure(c), Some(need)) = (&t, self.closure_trait(tr)) else {
                 continue;
             };

@@ -11,7 +11,7 @@ use moddil_mir::{
     Rebias, RuntimeOp, SelectArm, SelectOp, Site, TaskOp, TrapClass,
 };
 use moddil_native::Threads;
-use moddil_native::shared::{file_what, os_fn};
+use moddil_native::shared::{OsArg, OsGives, os_call};
 use moddil_rt::{NO_TASK, RtData, RtFn};
 use moddil_sema::{Item, Lang, Src, Ty};
 use moddil_syntax::TextRange;
@@ -33,21 +33,6 @@ enum Before {
     Nothing,
     Closed,
     Trapped(Value),
-}
-
-/// An argument of one of the runtime's OS functions.
-#[derive(Clone, Copy)]
-enum Arg {
-    /// The value of the call's argument.
-    V(usize),
-    /// The same, or 0 if the call has none there.
-    Or0(usize),
-    /// The address and the length of the text or bytes the call's argument is.
-    T(usize),
-    /// A number.
-    N(i64),
-    /// No address.
-    Null,
 }
 
 impl Compiler<'_> {
@@ -1139,94 +1124,34 @@ impl Lower<'_, '_> {
     // ----- the OS ----------------------------------------------------------------------------
 
     /// A call of the `core` mod's `os` module, `op`, into `d` (`os.1`): the runtime's
-    /// function for it, with each `&str` and `&[u8]` as its address and length.
+    /// function for it ([`os_call`]), with each `&str` and `&[u8]` as its address and length.
     fn os(&mut self, op: OsOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
-        use Arg::{N, Null, Or0, T, V};
-        let what = N(file_what(op));
-        // What the runtime's function is given, and whether what it gives is the call's
-        // result (a channel the OS feeds is its `Receiver`'s id instead).
-        let (given, result): (&[Arg], bool) = match op {
-            OsOp::ArgCount
-            | OsOp::Random
-            | OsOp::WallClock
-            | OsOp::TaskTreeLen
-            | OsOp::TermOpen
-            | OsOp::StdinOpen
-            | OsOp::TermSize => (&[], true),
-            OsOp::FlushStdout => (&[], false),
-            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent | OsOp::TermRaw => {
-                (&[V(0)], true)
-            }
-            OsOp::ArgCopy => (&[V(0), T(1)], false),
-            OsOp::EnvLen => (&[T(0)], true),
-            OsOp::EnvCopy => (&[T(0), T(1)], false),
-            OsOp::WriteStderr | OsOp::WriteStdout | OsOp::TaskTreeCopy => (&[T(0)], false),
-            OsOp::Connect => (&[T(0), V(1)], true),
-            OsOp::Fetch => (&[T(0), T(1), T(2), T(3)], true),
-            OsOp::Take | OsOp::TakeLine | OsOp::Send | OsOp::FileRead | OsOp::FileWrite => {
-                (&[V(0), T(1)], true)
-            }
-            OsOp::WebCrypto => (&[V(0), T(1), T(2), T(3), T(4)], true),
-            OsOp::Close => (&[V(0)], false),
-            // The file system (`os.file.1`): what the runtime's function shared by several
-            // is asked first.
-            OsOp::FileOpen => (&[V(0), T(1), V(2)], true),
-            OsOp::FileSeek => (&[what, V(0), V(1), V(2)], true),
-            OsOp::FileSync | OsOp::FileSyncData => (&[what, V(0), N(0), N(0)], true),
-            OsOp::FileReadAt | OsOp::FileWriteAt => (&[what, V(0), V(1), T(2)], true),
-            OsOp::FileStatOpen => (&[what, V(0), N(0), T(1)], true),
-            OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => {
-                (&[what, V(0), T(1), V(2), Or0(3)], true)
-            }
-            OsOp::FileSetTimesOpen | OsOp::FileSetReadOnlyOpen | OsOp::FileSetModeOpen => {
-                (&[what, V(0), Null, N(0), V(1), Or0(2)], true)
-            }
-            OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => {
-                (&[what, V(0), T(1)], true)
-            }
-            OsOp::FileRename
-            | OsOp::DirList
-            | OsOp::FileStat
-            | OsOp::LinkStat
-            | OsOp::Symlink
-            | OsOp::ReadLink
-            | OsOp::HardLink => (&[what, V(0), T(1), T(2)], true),
-            OsOp::Incoming => (&[N(0), V(0)], false),
-            OsOp::Arrivals => (&[N(1), V(0)], false),
-            OsOp::Room => (&[N(3), V(0)], false),
-            OsOp::Signals => (&[N(2), N(0)], false),
-        };
+        let call = os_call(op);
         let mut vals = Vec::new();
-        for a in given.iter().copied() {
+        for &a in call.args {
             match a {
-                V(k) => vals.push(self.value(&args[k])?),
-                Or0(k) => vals.push(match args.get(k) {
+                OsArg::Value(k) => vals.push(self.value(&args[k])?),
+                OsArg::ValueOr0(k) => vals.push(match args.get(k) {
                     Some(a) => self.value(a)?,
                     None => self.c.ir.i64(0),
                 }),
-                T(k) => {
+                OsArg::Text(k) => {
                     let (p, n) = self.text(&args[k])?;
                     vals.extend([p, n]);
                 }
-                N(n) => vals.push(self.c.ir.i64(n)),
-                Null => vals.push(self.c.ir.null()),
+                OsArg::Number(n) => vals.push(self.c.ir.i64(n)),
+                OsArg::Null => vals.push(self.c.ir.null()),
             }
         }
-        let r = self.rt_call(os_fn(op), &vals);
-        match (r, result) {
-            (Some(r), true) => self.write(d, Val::Scalar(r)),
-            // A channel the OS feeds: its id is the `Receiver`'s.
-            (Some(c), false)
-                if matches!(
-                    op,
-                    OsOp::Incoming | OsOp::Arrivals | OsOp::Room | OsOp::Signals
-                ) =>
-            {
+        let given = self.rt_call(call.func, &vals);
+        match call.gives {
+            OsGives::Nothing => Ok(()),
+            OsGives::Result => self.write(d, Val::Scalar(given.expect("a result"))),
+            OsGives::Channel => {
                 let a = self.addr_of(d)?;
-                self.c.ir.store(c, a, 1);
+                self.c.ir.store(given.expect("a channel"), a, 1);
                 Ok(())
             }
-            _ => Ok(()),
         }
     }
 }

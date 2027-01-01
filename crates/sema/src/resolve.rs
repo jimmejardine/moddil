@@ -237,156 +237,31 @@ fn type_list(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> V
         .unwrap_or_default()
 }
 
+/// The type written in `node` as its first: an array's element, what a borrow points to.
+fn inner_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    match node.children().find_map(ast::Type::cast) {
+        Some(t) => resolve_type(&t, scope, diags),
+        None => Ty::Error,
+    }
+}
+
 /// The type written as `t`.
 pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
     let node = t.syntax();
     let range = node.text_range();
     match t {
-        ast::Type::Path(_) => {
-            let Some(path) = node.child(K::PATH) else {
-                return Ty::Error;
-            };
-            let t = match path_segments(&path) {
-                Some(segs) => path_type(&segs, range, scope, diags),
-                None => qualified_type(&path, scope, diags),
-            };
-            if t == Ty::Str && !behind_borrow(node) {
-                diags.push(Diagnostic::error(
-                    Code::E0901,
-                    range,
-                    "`str` has no size of its own, so it is used behind a borrow: `&str`",
-                ));
-                return Ty::Error;
-            }
-            // A const parameter is a length, not a type, but for the argument of another one.
-            if let Ty::Param(i, name) = &t
-                && scope.params.get(*i as usize).is_some_and(|p| p.konst)
-                && node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG)
-            {
-                diags.push(Diagnostic::error(
-                    Code::E0102,
-                    range,
-                    format!("`{name}` is a const parameter, a length, not a type"),
-                ));
-                return Ty::Error;
-            }
-            // A unit, or a unit parameter, is a unit parameter's argument, not a type
-            // (`unit.param.1`).
-            let unit_param = matches!(&t, Ty::Param(i, _)
-                if scope.params.get(*i as usize).is_some_and(|p| p.unit));
-            // As an argument it is written in brackets, `::<[cm]>`, which parses as a slice
-            // type of it.
-            let bracketed = node.parent().is_some_and(|p| {
-                p.kind() == K::SLICE_TYPE && p.parent().is_some_and(|q| q.kind() == K::TYPE_ARG)
-            });
-            if (unit_param || matches!(t, Ty::Units(_))) && !bracketed {
-                let name = path.text().to_string();
-                let name = name.trim();
-                let why = if node.parent().is_some_and(|p| p.kind() == K::TYPE_ARG) {
-                    format!("a unit argument is written in brackets: `::<[{name}]>`")
-                } else {
-                    format!("`{name}` is a unit, not a type: a type with it is `f64[{name}]`")
-                };
-                diags.push(Diagnostic::error(Code::E0102, range, why));
-                return Ty::Error;
-            }
-            // A unit as an argument: as a `Ty::Units`.
-            let t = match t {
-                Ty::Param(i, n) if unit_param => Ty::Units(UnitTy::atom(UnitAtom::Param(i, n))),
-                t => t,
-            };
-            // `f64[m/s]`: a quantity (`unit.type.1`).
-            match node.child(K::UNIT_SUFFIX) {
-                Some(suffix) => quantity_type(t, &suffix, range, scope, diags),
-                None => t,
-            }
-        }
+        ast::Type::Path(_) => named_type(node, scope, diags),
         ast::Type::Array(_) => {
-            let elem = match node.children().find_map(ast::Type::cast) {
-                Some(t) => resolve_type(&t, scope, diags),
-                None => Ty::Error,
-            };
+            let elem = inner_type(node, scope, diags);
             let len = match node.children().find_map(ast::Expr::cast) {
                 Some(e) => array_len(&e, scope, diags),
                 None => Ty::Error,
             };
             Ty::array(elem, len)
         }
-        // `if const c { A } else { B }`: the type a template chooses
-        // (`comptime.template.type.1`), or, outside one, the target and the mod's configuration
-        // (`comptime.config.type.1`). Only the branch taken is resolved.
-        ast::Type::If(_) => {
-            let Some(cond) = node.children().find_map(ast::Expr::cast) else {
-                return Ty::Error;
-            };
-            let taken = match scope.template {
-                Some((var, ty)) => crate::reflect::Reflected {
-                    tree: scope.tree,
-                    var,
-                    ty,
-                }
-                .condition(&cond),
-                None => scope.setting_holds(&cond),
-            };
-            let taken = match taken {
-                Ok(b) => b,
-                Err((at, why)) => {
-                    diags.push(Diagnostic::error(Code::E1007, at, why));
-                    return Ty::Error;
-                }
-            };
-            let branches: Vec<SyntaxNode> = node
-                .children()
-                .filter(|c| matches!(c.kind(), K::TYPE_BLOCK | K::IF_TYPE))
-                .collect();
-            let chosen = if taken {
-                branches.first()
-            } else {
-                branches.get(1)
-            };
-            let chosen = chosen.and_then(|b| match b.kind() {
-                K::IF_TYPE => ast::Type::cast(b.clone()),
-                _ => b.children().find_map(ast::Type::cast),
-            });
-            match chosen {
-                Some(t) => resolve_type(&t, scope, diags),
-                None => Ty::Error,
-            }
-        }
-        // `::<[m/s]>`: a compound unit, as a unit parameter's argument (`unit.param.2`).
-        ast::Type::Unit(_) => {
-            if node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG) {
-                diags.push(Diagnostic::error(
-                    Code::E0102,
-                    range,
-                    "a unit in brackets is a unit parameter's argument, not a type",
-                ));
-                return Ty::Error;
-            }
-            match resolve_unit(node, scope, diags) {
-                Some(u) => Ty::Units(u),
-                None => Ty::Error,
-            }
-        }
-        ast::Type::Slice(_) => {
-            let elem = match node.children().find_map(ast::Type::cast) {
-                Some(t) => resolve_type(&t, scope, diags),
-                None => Ty::Error,
-            };
-            // `::<[cm]>`: a unit argument (`unit.param.2`).
-            if let Ty::Units(_) = elem {
-                return elem;
-            }
-            if !behind_borrow(node) {
-                diags.push(Diagnostic::error(
-                    Code::E0901,
-                    range,
-                    "a slice has no size of its own, so it is used behind a borrow: `&[T]`",
-                ));
-                return Ty::Error;
-            }
-            Ty::slice(elem)
-        }
+        ast::Type::If(_) => chosen_type(node, scope, diags),
+        ast::Type::Unit(_) => unit_argument(node, scope, diags),
+        ast::Type::Slice(_) => slice_type(node, scope, diags),
         ast::Type::Tuple(_) => {
             let elements: Vec<Ty> = node
                 .children()
@@ -395,85 +270,16 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
                 .collect();
             Ty::tuple(elements)
         }
-        ast::Type::Ref(_) => {
-            let mutable = node.token(K::MUT_KW).is_some();
-            let inner = match node.children().find_map(ast::Type::cast) {
-                Some(t @ ast::Type::Dyn(_)) => dyn_type(t.syntax(), scope, diags),
-                Some(t) => resolve_type(&t, scope, diags),
-                None => Ty::Error,
-            };
-            // A shared borrow may point to a borrow; a `&mut` may not, so that nothing writes a
-            // borrow that lives less in its place (`borrow.type.1`).
-            if mutable && matches!(inner, Ty::Ref(..)) {
-                diags.push(Diagnostic::error(
-                    Code::E0309,
-                    range,
-                    "a `&mut` cannot point to a borrow, only a shared `&` can",
-                ));
-                return Ty::Error;
-            }
-            Ty::reference(mutable, inner)
-        }
+        ast::Type::Ref(_) => borrow_type(node, scope, diags),
         // `*const T` and `*mut T` (`type.ptr.1`).
         ast::Type::Ptr(_) => {
             let mutable = node.token(K::MUT_KW).is_some();
-            let inner = match node.children().find_map(ast::Type::cast) {
-                Some(t) => resolve_type(&t, scope, diags),
-                None => Ty::Error,
-            };
-            Ty::Ptr(mutable, Arc::new(inner))
+            Ty::Ptr(mutable, Arc::new(inner_type(node, scope, diags)))
         }
-        // `fn(A, B) -> R`: a C function pointer (`type.fnptr.1`), of C's types: its structs are
-        // checked where a value of the type is made or called, once their fields are known.
-        ast::Type::Fn(_) => {
-            let params = type_list(node, scope, diags);
-            let ret = node
-                .children()
-                .find_map(ast::Type::cast)
-                .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
-            let scalar = |t: &Ty| match t {
-                Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) | Ty::Adt(..) | Ty::Error => true,
-                Ty::Num(n) => !matches!(
-                    n,
-                    crate::Num::I128
-                        | crate::Num::U128
-                        | crate::Num::F16
-                        | crate::Num::Bf16
-                        | crate::Num::Odd { .. }
-                ),
-                _ => false,
-            };
-            if !params.iter().all(scalar) || !(ret == Ty::Unit || scalar(&ret)) {
-                diags.push(Diagnostic::error(
-                    Code::E0222,
-                    range,
-                    "a `fn` type is a C function pointer: its parameters and result are C's \
-                     types (sized numbers, `int`, `bool`, raw pointers, `fn` types and \
-                     `#[repr(C)]` structs of those)",
-                ));
-                return Ty::Error;
-            }
-            Ty::FnPtr(params.into(), Arc::new(ret))
-        }
-        ast::Type::Paren(_) => match node.children().find_map(ast::Type::cast) {
-            Some(inner) => resolve_type(&inner, scope, diags),
-            None => Ty::Error,
-        },
+        ast::Type::Fn(_) => fn_ptr_type(node, scope, diags),
+        ast::Type::Paren(_) => inner_type(node, scope, diags),
         ast::Type::Never(_) => Ty::Never,
-        // `A | B` (`err.set.2`): an error set, written where any type is.
-        ast::Type::ErrorSet(_) => {
-            let mut members: Vec<Ty> = Vec::new();
-            for m in node.children().filter_map(ast::Type::cast) {
-                let ty = resolve_type(&m, scope, diags);
-                // A set named here (an alias of one) is its members.
-                for t in ty.members() {
-                    if crate::collect::error_type(&t, m.syntax().text_range(), &members, diags) {
-                        members.push(t);
-                    }
-                }
-            }
-            Ty::errors(members)
-        }
+        ast::Type::ErrorSet(_) => error_set_type(node, scope, diags),
         ast::Type::TypeType(_) => {
             diags.push(Diagnostic::error(
                 Code::E1006,
@@ -535,6 +341,213 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             Ty::Error
         }
     }
+}
+
+/// The type a path names, with its unit if it has one.
+fn named_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let range = node.text_range();
+    let Some(path) = node.child(K::PATH) else {
+        return Ty::Error;
+    };
+    let t = match path_segments(&path) {
+        Some(segs) => path_type(&segs, range, scope, diags),
+        None => qualified_type(&path, scope, diags),
+    };
+    if t == Ty::Str && !behind_borrow(node) {
+        diags.push(Diagnostic::error(
+            Code::E0901,
+            range,
+            "`str` has no size of its own, so it is used behind a borrow: `&str`",
+        ));
+        return Ty::Error;
+    }
+    // A const parameter is a length, not a type, but for the argument of another one.
+    if let Ty::Param(i, name) = &t
+        && scope.params.get(*i as usize).is_some_and(|p| p.konst)
+        && node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG)
+    {
+        diags.push(Diagnostic::error(
+            Code::E0102,
+            range,
+            format!("`{name}` is a const parameter, a length, not a type"),
+        ));
+        return Ty::Error;
+    }
+    // A unit, or a unit parameter, is a unit parameter's argument, not a type
+    // (`unit.param.1`).
+    let unit_param = matches!(&t, Ty::Param(i, _)
+        if scope.params.get(*i as usize).is_some_and(|p| p.unit));
+    // As an argument it is written in brackets, `::<[cm]>`, which parses as a slice
+    // type of it.
+    let bracketed = node.parent().is_some_and(|p| {
+        p.kind() == K::SLICE_TYPE && p.parent().is_some_and(|q| q.kind() == K::TYPE_ARG)
+    });
+    if (unit_param || matches!(t, Ty::Units(_))) && !bracketed {
+        let name = path.text().to_string();
+        let name = name.trim();
+        let why = if node.parent().is_some_and(|p| p.kind() == K::TYPE_ARG) {
+            format!("a unit argument is written in brackets: `::<[{name}]>`")
+        } else {
+            format!("`{name}` is a unit, not a type: a type with it is `f64[{name}]`")
+        };
+        diags.push(Diagnostic::error(Code::E0102, range, why));
+        return Ty::Error;
+    }
+    // A unit as an argument: as a `Ty::Units`.
+    let t = match t {
+        Ty::Param(i, n) if unit_param => Ty::Units(UnitTy::atom(UnitAtom::Param(i, n))),
+        t => t,
+    };
+    // `f64[m/s]`: a quantity (`unit.type.1`).
+    match node.child(K::UNIT_SUFFIX) {
+        Some(suffix) => quantity_type(t, &suffix, range, scope, diags),
+        None => t,
+    }
+}
+
+/// `if const c { A } else { B }`: the type a template chooses (`comptime.template.type.1`), or,
+/// outside one, the target and the mod's configuration (`comptime.config.type.1`). Only the
+/// branch taken is resolved.
+fn chosen_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let Some(cond) = node.children().find_map(ast::Expr::cast) else {
+        return Ty::Error;
+    };
+    let taken = match scope.template {
+        Some((var, ty)) => crate::reflect::Reflected {
+            tree: scope.tree,
+            var,
+            ty,
+        }
+        .condition(&cond),
+        None => scope.setting_holds(&cond),
+    };
+    let taken = match taken {
+        Ok(b) => b,
+        Err((at, why)) => {
+            diags.push(Diagnostic::error(Code::E1007, at, why));
+            return Ty::Error;
+        }
+    };
+    let branches: Vec<SyntaxNode> = node
+        .children()
+        .filter(|c| matches!(c.kind(), K::TYPE_BLOCK | K::IF_TYPE))
+        .collect();
+    let chosen = if taken {
+        branches.first()
+    } else {
+        branches.get(1)
+    };
+    let chosen = chosen.and_then(|b| match b.kind() {
+        K::IF_TYPE => ast::Type::cast(b.clone()),
+        _ => b.children().find_map(ast::Type::cast),
+    });
+    match chosen {
+        Some(t) => resolve_type(&t, scope, diags),
+        None => Ty::Error,
+    }
+}
+
+/// `::<[m/s]>`: a compound unit, as a unit parameter's argument (`unit.param.2`).
+fn unit_argument(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    if node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG) {
+        diags.push(Diagnostic::error(
+            Code::E0102,
+            node.text_range(),
+            "a unit in brackets is a unit parameter's argument, not a type",
+        ));
+        return Ty::Error;
+    }
+    match resolve_unit(node, scope, diags) {
+        Some(u) => Ty::Units(u),
+        None => Ty::Error,
+    }
+}
+
+/// `[T]`.
+fn slice_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let elem = inner_type(node, scope, diags);
+    // `::<[cm]>`: a unit argument (`unit.param.2`).
+    if let Ty::Units(_) = elem {
+        return elem;
+    }
+    if !behind_borrow(node) {
+        diags.push(Diagnostic::error(
+            Code::E0901,
+            node.text_range(),
+            "a slice has no size of its own, so it is used behind a borrow: `&[T]`",
+        ));
+        return Ty::Error;
+    }
+    Ty::slice(elem)
+}
+
+/// `&T` and `&mut T`.
+fn borrow_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let mutable = node.token(K::MUT_KW).is_some();
+    let inner = match node.children().find_map(ast::Type::cast) {
+        Some(t @ ast::Type::Dyn(_)) => dyn_type(t.syntax(), scope, diags),
+        Some(t) => resolve_type(&t, scope, diags),
+        None => Ty::Error,
+    };
+    // A shared borrow may point to a borrow; a `&mut` may not, so that nothing writes a
+    // borrow that lives less in its place (`borrow.type.1`).
+    if mutable && matches!(inner, Ty::Ref(..)) {
+        diags.push(Diagnostic::error(
+            Code::E0309,
+            node.text_range(),
+            "a `&mut` cannot point to a borrow, only a shared `&` can",
+        ));
+        return Ty::Error;
+    }
+    Ty::reference(mutable, inner)
+}
+
+/// `fn(A, B) -> R`: a C function pointer (`type.fnptr.1`), of C's types: its structs are checked
+/// where a value of the type is made or called, once their fields are known.
+fn fn_ptr_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let params = type_list(node, scope, diags);
+    let ret = node
+        .children()
+        .find_map(ast::Type::cast)
+        .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
+    let scalar = |t: &Ty| match t {
+        Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) | Ty::Adt(..) | Ty::Error => true,
+        Ty::Num(n) => !matches!(
+            n,
+            crate::Num::I128
+                | crate::Num::U128
+                | crate::Num::F16
+                | crate::Num::Bf16
+                | crate::Num::Odd { .. }
+        ),
+        _ => false,
+    };
+    if !params.iter().all(scalar) || !(ret == Ty::Unit || scalar(&ret)) {
+        diags.push(Diagnostic::error(
+            Code::E0222,
+            node.text_range(),
+            "a `fn` type is a C function pointer: its parameters and result are C's \
+             types (sized numbers, `int`, `bool`, raw pointers, `fn` types and \
+             `#[repr(C)]` structs of those)",
+        ));
+        return Ty::Error;
+    }
+    Ty::FnPtr(params.into(), Arc::new(ret))
+}
+
+/// `A | B` (`err.set.2`): an error set, written where any type is.
+fn error_set_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
+    let mut members: Vec<Ty> = Vec::new();
+    for m in node.children().filter_map(ast::Type::cast) {
+        let ty = resolve_type(&m, scope, diags);
+        // A set named here (an alias of one) is its members.
+        for t in ty.members() {
+            if crate::collect::error_type(&t, m.syntax().text_range(), &members, diags) {
+                members.push(t);
+            }
+        }
+    }
+    Ty::errors(members)
 }
 
 /// The effect a type after `with` names: `dyn Time` for a trait `Time`, or the type itself

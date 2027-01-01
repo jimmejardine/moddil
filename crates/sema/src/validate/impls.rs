@@ -18,11 +18,66 @@ use crate::{Code, Diagnostic, Ty};
 /// struct or enum, for all its type arguments.
 pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    let drop = tree.lang(Lang::Drop);
-    let abandon = tree.lang(Lang::Abandon);
     for imp in &tree.impls[from.impls..] {
-        let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
-        // An associated type that is itself names no type (`trait.assoc.cycle.1`).
+        let mut check = ImplCheck {
+            tree,
+            imp,
+            found: &mut found,
+        };
+        check.run();
+    }
+    found
+}
+
+/// The checks of one impl.
+struct ImplCheck<'a, 'f> {
+    tree: &'a ItemTree,
+    imp: &'a ImplDef,
+    found: &'f mut Vec<Found>,
+}
+
+impl ImplCheck<'_, '_> {
+    fn run(&mut self) {
+        let (tree, imp) = (self.tree, self.imp);
+        self.assoc_cycles();
+        if !self.of_refinement() {
+            return;
+        }
+        let Some(tr) = &imp.trait_ref else {
+            self.inherent();
+            return;
+        };
+        if tree.lang(Lang::Refined) == Some(tr.trait_) && imp.src != Src::Prelude {
+            self.report(Diagnostic::error(
+                Code::E0406,
+                imp.range,
+                "every refinement implements `Refined`, built in, and nothing else may",
+            ));
+            return;
+        }
+        self.unsafe_traits(tr);
+        let mut args = vec![imp.self_ty.clone()];
+        args.extend(tr.args.iter().cloned());
+        self.assoc_types(tr, &args);
+        self.methods(tr, &args);
+        self.supertraits(tr, &args);
+        // Destructors, and a linear struct's `abandon` (`lin.abandon.1`), which is one.
+        if [Lang::Drop, Lang::Abandon]
+            .into_iter()
+            .any(|l| tree.lang(l) == Some(tr.trait_))
+        {
+            self.destructor();
+        }
+    }
+
+    /// Reports `d`, where the impl is.
+    fn report(&mut self, d: Diagnostic) {
+        self.found.push((self.imp.src, self.imp.origin, d));
+    }
+
+    /// An associated type that is itself names no type (`trait.assoc.cycle.1`).
+    fn assoc_cycles(&mut self) {
+        let (tree, imp) = (self.tree, self.imp);
         if let Some(tr) = &imp.trait_ref {
             let names = &tree.traits[tr.trait_ as usize].assoc;
             for (k, t) in imp.assoc.iter().enumerate() {
@@ -31,22 +86,24 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 let _ = solver.deep(t);
                 if solver.found_cycle() {
                     let name = names.get(k).map_or("", |a| a.0.as_str());
-                    push(
-                        &mut found,
-                        Diagnostic::error(
-                            Code::E0211,
-                            imp.range,
-                            format!(
-                                "the associated type `{name}` of this impl is defined in terms \
+                    self.report(Diagnostic::error(
+                        Code::E0211,
+                        imp.range,
+                        format!(
+                            "the associated type `{name}` of this impl is defined in terms \
                                  of itself, so it names no type"
-                            ),
                         ),
-                    );
+                    ));
                 }
             }
         }
-        // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
-        // source that declares it. Its own `new` would hide the built-in one.
+    }
+
+    /// A refinement's own methods and impls are written beside it (`refine.own.1`): in the
+    /// source that declares it. Its own `new` would hide the built-in one. Whether the impl is
+    /// to be checked further.
+    fn of_refinement(&mut self) -> bool {
+        let (tree, imp) = (self.tree, self.imp);
         if let Ty::Refined(t, name, _) = &imp.self_ty {
             let def = &tree.types[*t as usize];
             let why = if def.src != imp.src {
@@ -68,119 +125,83 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 None
             };
             if let Some(why) = why {
-                push(&mut found, Diagnostic::error(Code::E0414, imp.range, why));
-                continue;
+                self.report(Diagnostic::error(Code::E0414, imp.range, why));
+                return false;
             }
         }
-        if let Some(tr) = &imp.trait_ref
-            && tree.lang(Lang::Refined) == Some(tr.trait_)
-            && imp.src != Src::Prelude
-        {
-            push(
-                &mut found,
-                Diagnostic::error(
-                    Code::E0406,
-                    imp.range,
-                    "every refinement implements `Refined`, built in, and nothing else may",
-                ),
-            );
-            continue;
-        }
-        // A handler's promise to keep nothing past a call is not checked: implementing it is
-        // unsafe code (`alloc.handler.2`).
-        if let Some(tr) = &imp.trait_ref
-            && tree.lang(Lang::KeepsNothing) == Some(tr.trait_)
-            && imp.src != Src::Prelude
-            && !tree
-                .mods
-                .get(tree.mod_of(imp.module) as usize)
-                .is_none_or(|m| m.unsafe_ok)
-        {
-            push(
-                &mut found,
-                Diagnostic::error(
-                    Code::E0219,
-                    imp.range,
-                    "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
-                     or allocates past a call, so it is implemented only in a mod whose manifest \
-                     lists the `unsafe` capability: `capabilities = [\"unsafe\"]` under `[mod]`",
-                ),
-            );
-        }
-        // An allocator gives memory compiled code writes to: implementing one is unsafe code
-        // (`alloc.trait.1`).
-        if let Some(tr) = &imp.trait_ref
-            && tree.lang(Lang::Alloc) == Some(tr.trait_)
-            && imp.src != Src::Prelude
-            && !tree
-                .mods
-                .get(tree.mod_of(imp.module) as usize)
-                .is_none_or(|m| m.unsafe_ok)
-        {
-            push(
-                &mut found,
-                Diagnostic::error(
-                    Code::E0219,
-                    imp.range,
-                    "an allocator gives memory the program writes to, so `Alloc` is implemented \
-                     only in a mod whose manifest lists the `unsafe` capability: \
-                     `capabilities = [\"unsafe\"]` under `[mod]`",
-                ),
-            );
-        }
-        let Some(tr) = &imp.trait_ref else {
-            // Inherent impls: only for the file's own structs and enums.
-            match imp.self_ty.adt() {
-                Some(a) if tree.adts[a as usize].src == imp.src => {}
-                // A refinement's, checked above.
-                None if matches!(imp.self_ty, Ty::Refined(..)) => {}
-                Some(_) | None if imp.self_ty == Ty::Error => {}
-                // The prelude gives the built-in types their methods.
-                None if imp.src == Src::Prelude
-                    && matches!(
-                        imp.self_ty,
-                        Ty::Int
-                            | Ty::Num(_)
-                            | Ty::Bool
-                            | Ty::Char
-                            | Ty::Str
-                            | Ty::Array(..)
-                            | Ty::Slice(_)
-                            | Ty::Buf(_)
-                    ) => {}
-                _ => push(
-                    &mut found,
-                    Diagnostic::error(
-                        Code::E0414,
-                        imp.range,
-                        format!(
-                            "methods can be added only to a struct or enum defined here, not \
-                             to `{}`; define a trait for them instead",
-                            imp.self_ty
-                        ),
-                    ),
-                ),
-            }
-            continue;
+        true
+    }
+
+    /// A trait whose impls the compiler takes at their word is implemented in unsafe code only:
+    /// a handler's promise to keep nothing past a call is not checked (`alloc.handler.2`), and
+    /// an allocator gives memory compiled code writes to (`alloc.trait.1`).
+    fn unsafe_traits(&mut self, tr: &TraitRef) {
+        let (tree, imp) = (self.tree, self.imp);
+        let is = |l: Lang| tree.lang(l) == Some(tr.trait_);
+        let why = if is(Lang::KeepsNothing) {
+            "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
+             or allocates past a call, so it is implemented only in a mod whose manifest \
+             lists the `unsafe` capability: `capabilities = [\"unsafe\"]` under `[mod]`"
+        } else if is(Lang::Alloc) {
+            "an allocator gives memory the program writes to, so `Alloc` is implemented \
+             only in a mod whose manifest lists the `unsafe` capability: \
+             `capabilities = [\"unsafe\"]` under `[mod]`"
+        } else {
+            return;
         };
+        let mod_ = tree.mods.get(tree.mod_of(imp.module) as usize);
+        if imp.src != Src::Prelude && !mod_.is_none_or(|m| m.unsafe_ok) {
+            self.report(Diagnostic::error(Code::E0219, imp.range, why));
+        }
+    }
+
+    /// An inherent impl is only for the file's own structs and enums.
+    fn inherent(&mut self) {
+        let imp = self.imp;
+        match imp.self_ty.adt() {
+            Some(a) if self.tree.adts[a as usize].src == imp.src => {}
+            // A refinement's, checked above.
+            None if matches!(imp.self_ty, Ty::Refined(..)) => {}
+            Some(_) | None if imp.self_ty == Ty::Error => {}
+            // The prelude gives the built-in types their methods.
+            None if imp.src == Src::Prelude
+                && matches!(
+                    imp.self_ty,
+                    Ty::Int
+                        | Ty::Num(_)
+                        | Ty::Bool
+                        | Ty::Char
+                        | Ty::Str
+                        | Ty::Array(..)
+                        | Ty::Slice(_)
+                        | Ty::Buf(_)
+                ) => {}
+            _ => self.report(Diagnostic::error(
+                Code::E0414,
+                imp.range,
+                format!(
+                    "methods can be added only to a struct or enum defined here, not \
+                         to `{}`; define a trait for them instead",
+                    imp.self_ty
+                ),
+            )),
+        }
+    }
+
+    /// The impl defines each associated type of its trait, which has the trait's bounds
+    /// (`item.trait.assoc.bound.1`). `args` is the trait's arguments, its `Self` first.
+    fn assoc_types(&mut self, tr: &TraitRef, args: &[Ty]) {
+        let (tree, imp) = (self.tree, self.imp);
         let tdef = &tree.traits[tr.trait_ as usize];
-        // Associated types.
         for (k, (n, _)) in tdef.assoc.iter().enumerate() {
             if imp.assoc.get(k).is_none_or(Option::is_none) {
-                push(
-                    &mut found,
-                    Diagnostic::error(
-                        Code::E0407,
-                        imp.range,
-                        format!("the impl of `{tr}` must define the associated type `{n}`"),
-                    ),
-                );
+                self.report(Diagnostic::error(
+                    Code::E0407,
+                    imp.range,
+                    format!("the impl of `{tr}` must define the associated type `{n}`"),
+                ));
             }
         }
-        // Methods.
-        let mut args = vec![imp.self_ty.clone()];
-        args.extend(tr.args.iter().cloned());
-        // Their bounds (`item.trait.assoc.bound.1`).
         let mut solver = Solver::new(tree, &imp.generics.preds);
         for (k, bs) in tdef.assoc_bounds.iter().enumerate() {
             let Some(Some(t)) = imp.assoc.get(k) else {
@@ -188,22 +209,25 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             };
             let t = solver.deep(t);
             for b in bs {
-                let btr = b.trait_ref.subst(&args).map(&mut |x| solver.deep(x));
+                let btr = b.trait_ref.subst(args).map(&mut |x| solver.deep(x));
                 if !t.has_error() && solver.implements(&t, &btr) == Answer::No {
-                    push(
-                        &mut found,
-                        Diagnostic::error(
-                            Code::E0402,
-                            imp.range,
-                            format!(
-                                "`{tr}` bounds its `{}` by `{btr}`, and `{t}` does not implement it",
-                                tdef.assoc[k].0
-                            ),
+                    self.report(Diagnostic::error(
+                        Code::E0402,
+                        imp.range,
+                        format!(
+                            "`{tr}` bounds its `{}` by `{btr}`, and `{t}` does not implement it",
+                            tdef.assoc[k].0
                         ),
-                    );
+                    ));
                 }
             }
         }
+    }
+
+    /// The impl defines each method its trait requires, as the trait declares it, and no other.
+    fn methods(&mut self, tr: &TraitRef, args: &[Ty]) {
+        let (tree, imp) = (self.tree, self.imp);
+        let tdef = &tree.traits[tr.trait_ as usize];
         for &tm in &tdef.methods {
             let tsig = &tree.fns[tm as usize];
             let Some(&im) = imp
@@ -212,20 +236,17 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 .find(|&&m| tree.fns[m as usize].name == tsig.name)
             else {
                 if !tsig.has_body && !tsig.intrinsic {
-                    push(
-                        &mut found,
-                        Diagnostic::error(
-                            Code::E0407,
-                            imp.range,
-                            format!("the impl of `{tr}` must define the method `{}`", tsig.name),
-                        ),
-                    );
+                    self.report(Diagnostic::error(
+                        Code::E0407,
+                        imp.range,
+                        format!("the impl of `{tr}` must define the method `{}`", tsig.name),
+                    ));
                 }
                 continue;
             };
             let isig = &tree.fns[im as usize];
-            if let Some(d) = signature_mismatch(tree, &args, tsig, isig) {
-                found.push((isig.src, isig.origin, d));
+            if let Some(d) = signature_mismatch(tree, args, tsig, isig) {
+                self.found.push((isig.src, isig.origin, d));
             }
         }
         for &im in &imp.methods {
@@ -235,7 +256,7 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 .iter()
                 .any(|&m| tree.fns[m as usize].name == isig.name)
             {
-                found.push((
+                self.found.push((
                     isig.src,
                     isig.origin,
                     Diagnostic::error(
@@ -246,53 +267,51 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 ));
             }
         }
-        // Supertraits.
+    }
+
+    /// The impl's type implements the trait's supertraits.
+    fn supertraits(&mut self, tr: &TraitRef, args: &[Ty]) {
+        let (tree, imp) = (self.tree, self.imp);
+        let tdef = &tree.traits[tr.trait_ as usize];
         let mut solver = Solver::new(tree, &imp.generics.preds);
         for s in &tdef.supertraits {
-            let s = s.subst(&args);
+            let s = s.subst(args);
             if solver.implements(&imp.self_ty, &s) == Answer::No {
-                push(
-                    &mut found,
-                    Diagnostic::error(
-                        Code::E0402,
-                        imp.range,
-                        format!(
-                            "`{}` must implement `{s}` to implement `{tr}`, and it does not",
-                            imp.self_ty
-                        ),
+                self.report(Diagnostic::error(
+                    Code::E0402,
+                    imp.range,
+                    format!(
+                        "`{}` must implement `{s}` to implement `{tr}`, and it does not",
+                        imp.self_ty
                     ),
-                );
-            }
-        }
-        // Destructors, and a linear struct's `abandon` (`lin.abandon.1`), which is one.
-        if Some(tr.trait_) == drop || Some(tr.trait_) == abandon {
-            let own = imp.self_ty.adt().is_some_and(|a| {
-                let def = &tree.adts[a as usize];
-                def.src == imp.src && imp.self_ty.args() == imp.generics.identity().as_slice()
-            });
-            if !own && imp.self_ty != Ty::Error {
-                push(
-                    &mut found,
-                    Diagnostic::error(
-                        Code::E0411,
-                        imp.range,
-                        "a destructor is written for a struct or enum defined here, for all \
-                         its type arguments: `impl<T> Drop for Name<T>`",
-                    ),
-                );
-            } else if !own_bounds(tree, imp) {
-                push(
-                    &mut found,
-                    Diagnostic::error(
-                        Code::E0411,
-                        imp.range,
-                        "a destructor has no bounds but its type's own: it runs for every value                          of the type",
-                    ),
-                );
+                ));
             }
         }
     }
-    found
+
+    /// A destructor is its type's for all its type arguments.
+    fn destructor(&mut self) {
+        let (tree, imp) = (self.tree, self.imp);
+        let own = imp.self_ty.adt().is_some_and(|a| {
+            let def = &tree.adts[a as usize];
+            def.src == imp.src && imp.self_ty.args() == imp.generics.identity().as_slice()
+        });
+        if !own && imp.self_ty != Ty::Error {
+            self.report(Diagnostic::error(
+                Code::E0411,
+                imp.range,
+                "a destructor is written for a struct or enum defined here, for all \
+                     its type arguments: `impl<T> Drop for Name<T>`",
+            ));
+        } else if !own_bounds(tree, imp) {
+            self.report(Diagnostic::error(
+                    Code::E0411,
+                    imp.range,
+                    "a destructor has no bounds but its type's own: it runs for every value of the type",
+                ),
+            );
+        }
+    }
 }
 
 /// Whether destructor `imp`'s bounds are only its type's own (`generic.bound.2`), so it runs

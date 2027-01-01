@@ -9,7 +9,7 @@ use moddil_sema::{Src, Ty};
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::clif_type;
-use crate::lower::shared::{file_what, os_fn};
+use crate::lower::shared::{OsArg, OsGives, os_call};
 use moddil_layout::wide;
 
 /// The type an atomic's one instruction reads and writes, for a call of one of the `atomic`
@@ -343,215 +343,37 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// A call of the `core` mod's `os` module, `op`, into `d` (`os.1`): the runtime's function
-    /// for it, with each `&str` and `&[u8]` as its address and length.
+    /// for it ([`os_call`]), with each `&str` and `&[u8]` as its address and length.
     pub(super) fn os(&mut self, op: OsOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
-        let flags = ir::MemFlagsData::trusted();
-        let f = os_fn(op);
-        // A channel the OS feeds: its id is the `Receiver`'s.
-        let channel = |this: &mut Self, kind: i64, id: ir::Value| -> Result<(), String> {
-            let k = this.b.ins().iconst(types::I64, kind);
-            let c = this.rt_call(f, &[k, id]).expect("a channel");
-            let a = this.addr_of(d)?;
-            this.b.ins().store(flags, c, a, 0);
-            Ok(())
-        };
-        match op {
-            OsOp::ArgCount
-            | OsOp::Random
-            | OsOp::WallClock
-            | OsOp::TaskTreeLen
-            | OsOp::TermOpen
-            | OsOp::StdinOpen
-            | OsOp::TermSize => {
-                let r = self.rt_call(f, &[]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent | OsOp::TermRaw => {
-                let x = self.value(&args[0])?;
-                let r = self.rt_call(f, &[x]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::ArgCopy => {
-                let i = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                self.rt_call(f, &[i, p, n]);
-                Ok(())
-            }
-            OsOp::EnvLen => {
-                let (p, n) = self.text(&args[0])?;
-                let r = self.rt_call(f, &[p, n]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::EnvCopy => {
-                let (p, n) = self.text(&args[0])?;
-                let (q, m) = self.text(&args[1])?;
-                self.rt_call(f, &[p, n, q, m]);
-                Ok(())
-            }
-            OsOp::WriteStderr | OsOp::WriteStdout | OsOp::TaskTreeCopy => {
-                let (p, n) = self.text(&args[0])?;
-                self.rt_call(f, &[p, n]);
-                Ok(())
-            }
-            OsOp::FlushStdout => {
-                self.rt_call(f, &[]);
-                Ok(())
-            }
-            OsOp::Connect => {
-                let (p, n) = self.text(&args[0])?;
-                let port = self.value(&args[1])?;
-                let r = self.rt_call(f, &[p, n, port]).expect("a handle");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::Fetch => {
-                let (mp, mn) = self.text(&args[0])?;
-                let (up, un) = self.text(&args[1])?;
-                let (hp, hn) = self.text(&args[2])?;
-                let (bp, bn) = self.text(&args[3])?;
-                let r = self
-                    .rt_call(f, &[mp, mn, up, un, hp, hn, bp, bn])
-                    .expect("a handle");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::Take | OsOp::TakeLine => {
-                let conn = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let r = self.rt_call(f, &[conn, p, n]).expect("a count");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::Send => {
-                let conn = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let r = self.rt_call(f, &[conn, p, n]).expect("a flag");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::WebCrypto => {
-                let code = self.value(&args[0])?;
-                let (ap, an) = self.text(&args[1])?;
-                let (bp, bn) = self.text(&args[2])?;
-                let (cp, cn) = self.text(&args[3])?;
-                let (op_, on) = self.text(&args[4])?;
-                let r = self
-                    .rt_call(f, &[code, ap, an, bp, bn, cp, cn, op_, on])
-                    .expect("a count");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::Close => {
-                let x = self.value(&args[0])?;
-                self.rt_call(f, &[x]);
-                Ok(())
-            }
-            // The file system (`os.file.1`): what the runtime's function shared by several
-            // is asked first.
-            OsOp::FileOpen => {
-                let at = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let mode = self.value(&args[2])?;
-                let r = self.rt_call(f, &[at, p, n, mode]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileRead | OsOp::FileWrite => {
-                let file = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let r = self.rt_call(f, &[file, p, n]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let file = self.value(&args[0])?;
-                let (a, b) = if op == OsOp::FileSeek {
-                    (self.value(&args[1])?, self.value(&args[2])?)
-                } else {
-                    let z = self.b.ins().iconst(types::I64, 0);
-                    (z, z)
-                };
-                let r = self.rt_call(f, &[what, file, a, b]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileReadAt | OsOp::FileWriteAt => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let file = self.value(&args[0])?;
-                let offset = self.value(&args[1])?;
-                let (p, n) = self.text(&args[2])?;
-                let r = self
-                    .rt_call(f, &[what, file, offset, p, n])
-                    .expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileStatOpen => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let file = self.value(&args[0])?;
-                let zero = self.b.ins().iconst(types::I64, 0);
-                let (p, n) = self.text(&args[1])?;
-                let r = self
-                    .rt_call(f, &[what, file, zero, p, n])
-                    .expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let at = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let a = self.value(&args[2])?;
-                let b = match args.get(3) {
-                    Some(b) => self.value(b)?,
+        let call = os_call(op);
+        let mut vals = Vec::new();
+        for &a in call.args {
+            match a {
+                OsArg::Value(k) => vals.push(self.value(&args[k])?),
+                OsArg::ValueOr0(k) => vals.push(match args.get(k) {
+                    Some(a) => self.value(a)?,
                     None => self.b.ins().iconst(types::I64, 0),
-                };
-                let r = self.rt_call(f, &[what, at, p, n, a, b]).expect("a number");
-                self.write(d, Val::Scalar(r))
+                }),
+                OsArg::Text(k) => {
+                    let (p, n) = self.text(&args[k])?;
+                    vals.extend([p, n]);
+                }
+                OsArg::Number(n) => vals.push(self.b.ins().iconst(types::I64, n)),
+                OsArg::Null => {
+                    let ptr = self.ptr();
+                    vals.push(self.b.ins().iconst(ptr, 0));
+                }
             }
-            OsOp::FileSetTimesOpen | OsOp::FileSetReadOnlyOpen | OsOp::FileSetModeOpen => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let file = self.value(&args[0])?;
-                let zero = self.b.ins().iconst(types::I64, 0);
-                let ptr = self.ptr();
-                let null = self.b.ins().iconst(ptr, 0);
-                let a = self.value(&args[1])?;
-                let b = match args.get(2) {
-                    Some(b) => self.value(b)?,
-                    None => zero,
-                };
-                let r = self
-                    .rt_call(f, &[what, file, null, zero, a, b])
-                    .expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let at = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let r = self.rt_call(f, &[what, at, p, n]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::FileRename
-            | OsOp::DirList
-            | OsOp::FileStat
-            | OsOp::LinkStat
-            | OsOp::Symlink
-            | OsOp::ReadLink
-            | OsOp::HardLink => {
-                let what = self.b.ins().iconst(types::I64, file_what(op));
-                let at = self.value(&args[0])?;
-                let (p, n) = self.text(&args[1])?;
-                let (q, m) = self.text(&args[2])?;
-                let r = self.rt_call(f, &[what, at, p, n, q, m]).expect("a number");
-                self.write(d, Val::Scalar(r))
-            }
-            OsOp::Incoming => {
-                let x = self.value(&args[0])?;
-                channel(self, 0, x)
-            }
-            OsOp::Arrivals => {
-                let x = self.value(&args[0])?;
-                channel(self, 1, x)
-            }
-            OsOp::Room => {
-                let x = self.value(&args[0])?;
-                channel(self, 3, x)
-            }
-            OsOp::Signals => {
-                let zero = self.b.ins().iconst(types::I64, 0);
-                channel(self, 2, zero)
+        }
+        let given = self.rt_call(call.func, &vals);
+        match call.gives {
+            OsGives::Nothing => Ok(()),
+            OsGives::Result => self.write(d, Val::Scalar(given.expect("a result"))),
+            OsGives::Channel => {
+                let a = self.addr_of(d)?;
+                let flags = ir::MemFlagsData::trusted();
+                self.b.ins().store(flags, given.expect("a channel"), a, 0);
+                Ok(())
             }
         }
     }

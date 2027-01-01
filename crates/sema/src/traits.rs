@@ -884,115 +884,149 @@ impl<'a> Solver<'a> {
     }
 
     fn implements_inner(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Answer {
-        let ty = self.norm(ty);
+        let ty = &self.norm(ty);
+        // Each says nothing of a type or a trait that is not its to answer for.
+        let rules = [
+            Self::by_kind,
+            Self::by_signature,
+            Self::by_own_traits,
+            Self::by_parts,
+            Self::by_bounds,
+        ];
+        for rule in rules {
+            if let Some(answer) = rule(self, ty, trait_ref) {
+                return answer;
+            }
+        }
+        self.by_impls(ty, trait_ref)
+    }
+
+    /// Whether the arguments of the trait references `a` and `b` unify.
+    fn unify_args(&mut self, a: &TraitRef, b: &TraitRef) -> bool {
+        a.args
+            .iter()
+            .zip(b.args.iter())
+            .all(|(x, y)| self.unify(x, y))
+    }
+
+    /// What the kind of type `ty` is says at once: one not known yet, one with no values, a
+    /// refinement or a quantity.
+    fn by_kind(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
         let tr = trait_ref.trait_;
-        match &ty {
+        match ty {
             // A number literal's type, not yet known (`num.lit.1`), is some number type, and
             // every one is `Copy` and `Clone`: so `impl<T: Copy> … for S<T>` applies to an
             // `S { v: 3 }` before the literal's type is settled.
             Ty::Infer(_)
-                if self.table.lit_kind(&ty).is_some()
+                if self.table.lit_kind(ty).is_some()
                     && (self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone)) =>
             {
-                return Answer::Yes(Source::Builtin);
+                Some(Answer::Yes(Source::Builtin))
             }
-            Ty::Infer(_) => return Answer::Maybe,
-            Ty::Error | Ty::Never => return Answer::Yes(Source::Builtin),
+            Ty::Infer(_) => Some(Answer::Maybe),
+            Ty::Error | Ty::Never => Some(Answer::Yes(Source::Builtin)),
             // Refinements implement `Refined`, and nothing else does (`refine.trait.1`).
             // (A type parameter does if a bound says so, as below.)
             _ if self.is_lang(tr, Lang::Refined)
                 && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_)) =>
             {
-                return if matches!(ty, Ty::Refined(..)) {
+                Some(if matches!(ty, Ty::Refined(..)) {
                     Answer::Yes(Source::Builtin)
                 } else {
                     Answer::No
-                };
+                })
             }
             // A quantity has the traits of its base that do not change a value's unit
             // (`unit.trait.1`): copied, compared, hashed and shown as its base is.
             // Other traits come from impls on quantity types (`unit.impl.1`), as any type's.
             Ty::Quantity(b, u) if UNIT_TRANSPARENT.iter().any(|&key| self.is_lang(tr, key)) => {
-                let mut args = Vec::new();
-                for a in trait_ref.args.iter() {
-                    match self.norm(a) {
-                        Ty::Quantity(x, v) if v == *u => args.push((*x).clone()),
-                        Ty::Quantity(..) => return Answer::No,
-                        a => args.push(a),
-                    }
-                }
-                let stripped = TraitRef {
-                    trait_: tr,
-                    name: trait_ref.name.clone(),
-                    args: args.into(),
-                };
-                let b = (**b).clone();
-                return self.implements(&b, &stripped);
+                let stripped = self.without_unit(trait_ref, u);
+                Some(stripped.map_or(Answer::No, |t| self.implements(b, &t)))
             }
-            // A refined type has the impls of its own (`refine.own.1`), and else its base's
-            // traits (`refine.base.1`).
-            Ty::Refined(..) => {
-                if let Some(own) = self.own_impl(&ty, trait_ref) {
-                    return own;
-                }
-                // But a trait with a function whose values of the refinement could not all be
-                // asked the predicate.
-                if self.tree.not_inherited(trait_ref.trait_).is_some() {
-                    return Answer::No;
-                }
-                // But a number type, which a conversion gives (`num.convert.1`), it is not:
-                // a conversion's result is its base, of which the refinement is then made
-                // (`refine.base.1`).
-                if self.is_lang(tr, Lang::Number) {
-                    return Answer::No;
-                }
-                let base = self.tree.base(&ty);
-                match self.implements(&base, trait_ref) {
-                    Answer::No => {}
-                    a => return a,
-                }
-            }
-            _ => {}
+            Ty::Refined(..) => self.by_refinement(ty, trait_ref),
+            _ => None,
         }
-        // A closure implements the closure traits for its parameters' types; whether it may be
-        // called through `FnMut` or `Fn` is checked once its captures are known.
-        if let Ty::Closure(c) = &ty
-            && (self.is_lang(tr, Lang::FnOnce)
-                || self.is_lang(tr, Lang::FnMut)
-                || self.is_lang(tr, Lang::Fn))
+    }
+
+    /// `trait_ref` of the bases of its arguments of unit `u`; `None` if one has another unit.
+    fn without_unit(&mut self, trait_ref: &TraitRef, u: &UnitTy) -> Option<TraitRef> {
+        let mut args = Vec::new();
+        for a in trait_ref.args.iter() {
+            match self.norm(a) {
+                Ty::Quantity(x, v) if v == *u => args.push((*x).clone()),
+                Ty::Quantity(..) => return None,
+                a => args.push(a),
+            }
+        }
+        Some(TraitRef {
+            trait_: trait_ref.trait_,
+            name: trait_ref.name.clone(),
+            args: args.into(),
+        })
+    }
+
+    /// A refined type has the impls of its own (`refine.own.1`), and else its base's traits
+    /// (`refine.base.1`).
+    fn by_refinement(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        if let Some(own) = self.own_impl(ty, trait_ref) {
+            return Some(own);
+        }
+        // But a trait with a function whose values of the refinement could not all be asked the
+        // predicate.
+        if self.tree.not_inherited(trait_ref.trait_).is_some() {
+            return Some(Answer::No);
+        }
+        // But a number type, which a conversion gives (`num.convert.1`), it is not: a
+        // conversion's result is its base, of which the refinement is then made
+        // (`refine.base.1`).
+        if self.is_lang(trait_ref.trait_, Lang::Number) {
+            return Some(Answer::No);
+        }
+        let base = self.tree.base(ty);
+        match self.implements(&base, trait_ref) {
+            Answer::No => None,
+            a => Some(a),
+        }
+    }
+
+    /// A closure implements the closure traits for its parameters' types; whether it may be
+    /// called through `FnMut` or `Fn` is checked once its captures are known.
+    fn by_signature(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        let Ty::Closure(c) = ty else { return None };
+        if ![Lang::FnOnce, Lang::FnMut, Lang::Fn]
+            .iter()
+            .any(|&l| self.is_lang(trait_ref.trait_, l))
         {
-            let args = Ty::tuple(c.params.to_vec());
-            return match trait_ref.args.first() {
-                Some(a) if self.unify(a, &args) => Answer::Yes(Source::Builtin),
-                Some(_) => Answer::No,
-                None => Answer::Yes(Source::Builtin),
-            };
+            return None;
         }
-        // An anonymous impl implements its trait, and the trait's supertraits. What a type has
-        // by what it holds (`Owned`, `Copy`, `Clone`) it has by what it captures, as below:
-        // the trait's naming one as a supertrait asks it of the impl, and does not grant it.
+        let args = Ty::tuple(c.params.to_vec());
+        Some(match trait_ref.args.first() {
+            Some(a) if !self.unify(a, &args) => Answer::No,
+            _ => Answer::Yes(Source::Builtin),
+        })
+    }
+
+    /// The traits an anonymous impl and a `dyn Trait` are written with, and their supertraits.
+    fn by_own_traits(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        let tr = trait_ref.trait_;
+        // What a type has by what it holds (`Owned`, `Copy`, `Clone`) an anonymous impl has by
+        // what it captures ([`Solver::by_parts`]): the trait's naming one as a supertrait asks
+        // it of the impl, and does not grant it.
         let held = [Lang::Owned, Lang::Copy, Lang::Clone]
             .into_iter()
             .any(|l| self.is_lang(tr, l));
         if !held
-            && let Ty::Anon(a) = &ty
-            && let Some(own) = with_supertraits(self.tree, &ty, &a.trait_ref)
+            && let Ty::Anon(a) = ty
+            && let Some(own) = with_supertraits(self.tree, ty, &a.trait_ref)
                 .into_iter()
                 .find(|t| t.trait_ == tr)
         {
-            return if own
-                .args
-                .iter()
-                .zip(trait_ref.args.iter())
-                .all(|(x, y)| self.unify(x, y))
-            {
-                Answer::Yes(Source::Builtin)
-            } else {
-                Answer::No
-            };
+            return Some(match self.unify_args(&own, trait_ref) {
+                true => Answer::Yes(Source::Builtin),
+                false => Answer::No,
+            });
         }
-        // `dyn Trait` implements its trait and the trait's supertraits.
-        if let Ty::Dyn(d, _) = &ty {
+        if let Ty::Dyn(d, _) = ty {
             let pred = Pred {
                 ty: ty.clone(),
                 trait_ref: d.clone(),
@@ -1001,233 +1035,162 @@ impl<'a> Solver<'a> {
                 from: Vec::new(),
                 range: moddil_syntax::TextRange::new(0, 0),
             };
-            for p in elaborate(self.tree, &[pred]) {
-                if p.trait_ref.trait_ != tr {
-                    continue;
-                }
-                let saved = self.table.clone();
-                if p.trait_ref
-                    .args
-                    .iter()
-                    .zip(trait_ref.args.iter())
-                    .all(|(x, y)| self.unify(x, y))
-                {
-                    return Answer::Yes(Source::Builtin);
-                }
-                self.table = saved;
-            }
+            return self.by_one_of(&elaborate(self.tree, &[pred]), trait_ref);
         }
-        // A borrow compares as what it points to (`trait.borrow.eq.1`): `Some(&1) == Some(&1)`.
-        // Comparing two borrows themselves is refused where it is written (`*a == *b`).
+        None
+    }
+
+    /// Yes if one of `preds`, which hold of the type asked about, is of the trait `trait_ref`
+    /// and its arguments.
+    fn by_one_of(&mut self, preds: &[Pred], trait_ref: &TraitRef) -> Option<Answer> {
+        for p in preds {
+            if p.trait_ref.trait_ != trait_ref.trait_ {
+                continue;
+            }
+            let saved = self.table.clone();
+            if self.unify_args(&p.trait_ref, trait_ref) {
+                return Some(Answer::Yes(Source::Builtin));
+            }
+            self.table = saved;
+        }
+        None
+    }
+
+    /// What a type implements by what it is made of: a borrow compares as what it points to,
+    /// a value is `Owned`, `Copy` or `Clone` by what it holds, and an error set is what each of
+    /// its members is.
+    fn by_parts(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        let tr = trait_ref.trait_;
+        // `Some(&1) == Some(&1)` (`trait.borrow.eq.1`). Comparing two borrows themselves is
+        // refused where it is written (`*a == *b`).
         if [Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]
             .iter()
             .any(|&n| self.is_lang(tr, n))
-            && let Ty::Ref(_, inner) = &ty
+            && let Ty::Ref(_, inner) = ty
         {
-            let inner = (**inner).clone();
-            return match self.implements(&inner, trait_ref) {
+            return Some(match self.implements(inner, trait_ref) {
                 Answer::Yes(_) => Answer::Yes(Source::Builtin),
                 a => a,
-            };
+            });
         }
         // A type holds no borrow if none is anywhere in it (`alloc.owned.1`): a type parameter
-        // does only if a bound says so, as below.
+        // does only if a bound says so.
         if self.is_lang(tr, Lang::Owned)
             && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
         {
-            return self.owned(&ty);
+            return Some(self.owned(ty));
         }
-        if self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone) {
-            match &ty {
-                Ty::Ref(false, _) | Ty::Ptr(..) | Ty::FnPtr(..) => {
-                    return Answer::Yes(Source::Builtin);
-                }
-                Ty::Ref(true, _) => return Answer::No,
-                // A tuple is `Copy` and `Clone` if its elements are `Copy`; it is then cloned by
-                // copying it. Otherwise it is `Clone` by the prelude's impls, if its elements are
-                // `Clone` (`type.tuple.traits.1`).
-                Ty::Tuple(ts) => {
-                    let mut all = Answer::Yes(Source::Builtin);
-                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
-                        return Answer::No;
-                    };
-                    for t in ts.iter() {
-                        match self.implements(t, &copy) {
-                            Answer::Yes(_) => {}
-                            Answer::No => {
-                                all = Answer::No;
-                                break;
-                            }
-                            Answer::Maybe => all = Answer::Maybe,
-                        }
-                    }
-                    if all != Answer::No || self.is_lang(tr, Lang::Copy) {
-                        return all;
-                    }
-                }
-                // So is an array of `Copy` elements, within the size cap. Otherwise it is
-                // `Clone` by the prelude's impl, if its elements are (`type.array.1`).
-                Ty::Array(t, _) => {
-                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
-                        return Answer::No;
-                    };
-                    let t = (**t).clone();
-                    match self.implements(&t, &copy) {
-                        Answer::Yes(_)
-                            if ty.has_infer()
-                                || ty.has_param()
-                                || self.tree.size_of(&ty).0 <= COPY_CAP =>
-                        {
-                            return Answer::Yes(Source::Builtin);
-                        }
-                        Answer::Maybe => return Answer::Maybe,
-                        _ if self.is_lang(tr, Lang::Copy) => return Answer::No,
-                        _ => {}
-                    }
-                }
-                // A closure that changes nothing it holds, and holds only `Copy` values, is
-                // `Copy` and `Clone`, within the size cap (`expr.closure.copy.1`). While its
-                // body is checked its captures are not known yet, and none are listed: what it
-                // is asked then is asked again once they are.
-                Ty::Closure(c) => {
-                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
-                        return Answer::No;
-                    };
-                    if c.kind != crate::ty::ClosureKind::Fn {
-                        return Answer::No;
-                    }
-                    let mut all = Answer::Yes(Source::Builtin);
-                    for t in c.captures.iter() {
-                        match self.implements(t, &copy) {
-                            Answer::Yes(_) => {}
-                            Answer::No => return Answer::No,
-                            Answer::Maybe => all = Answer::Maybe,
-                        }
-                    }
-                    if all != Answer::No && self.tree.size_of(&ty).0 > COPY_CAP {
-                        return Answer::No;
-                    }
-                    return all;
-                }
-                _ => {}
+        if (self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone))
+            && let Some(answer) = self.copied(ty, self.is_lang(tr, Lang::Copy))
+        {
+            return Some(answer);
+        }
+        // An error set meets a bound when each of its members does (`expr.closure.fails.2`).
+        match ty {
+            Ty::Errors(ms) => Some(self.all_implement(ms, trait_ref)),
+            _ => None,
+        }
+    }
+
+    /// Whether each of `tys` implements `trait_ref`.
+    fn all_implement(&mut self, tys: &[Ty], trait_ref: &TraitRef) -> Answer {
+        let mut all = Answer::Yes(Source::Builtin);
+        for t in tys {
+            match self.implements(t, trait_ref) {
+                Answer::Yes(_) => {}
+                Answer::No => return Answer::No,
+                Answer::Maybe => all = Answer::Maybe,
             }
         }
-        // An error set meets a bound when each of its members does (`expr.closure.fails.2`);
-        // `!`, which has no values, meets every bound.
-        match &ty {
-            Ty::Never => return Answer::Yes(Source::Builtin),
-            Ty::Errors(ms) => {
-                let mut maybe = false;
-                for m in ms.iter() {
-                    match self.implements(m, trait_ref) {
-                        Answer::Yes(_) => {}
-                        Answer::No => return Answer::No,
-                        Answer::Maybe => maybe = true,
-                    }
-                }
-                return if maybe {
-                    Answer::Maybe
-                } else {
-                    Answer::Yes(Source::Builtin)
+        all
+    }
+
+    /// Whether a value of `ty` is copied, for a built-in type: then it is `Copy`, and `Clone` by
+    /// copying it. `None` where the impls say: of a struct or an enum, and whether a tuple or an
+    /// array that is not `Copy` is `Clone`, which is asked where `copy` is false.
+    fn copied(&mut self, ty: &Ty, copy: bool) -> Option<Answer> {
+        match ty {
+            Ty::Ref(false, _) | Ty::Ptr(..) | Ty::FnPtr(..) => Some(Answer::Yes(Source::Builtin)),
+            Ty::Ref(true, _) => Some(Answer::No),
+            // A tuple is `Copy` if its elements are. Otherwise it is `Clone` by the prelude's
+            // impls, if its elements are `Clone` (`type.tuple.traits.1`).
+            Ty::Tuple(ts) => {
+                let Some(of) = self.tree.lang_ref(Lang::Copy) else {
+                    return Some(Answer::No);
                 };
+                let all = self.all_implement(ts, &of);
+                (all != Answer::No || copy).then_some(all)
             }
-            _ => {}
-        }
-        // An opaque type's bounds (`type.impl.ret.1`).
-        for p in self.opaque_preds(&ty) {
-            if p.trait_ref.trait_ == tr {
-                let saved = self.table.clone();
-                if p.trait_ref
-                    .args
-                    .iter()
-                    .zip(trait_ref.args.iter())
-                    .all(|(x, y)| self.unify(x, y))
-                {
-                    return Answer::Yes(Source::Builtin);
+            // So is an array of `Copy` elements, within the size cap. Otherwise it is `Clone` by
+            // the prelude's impl, if its elements are (`type.array.1`).
+            Ty::Array(t, _) => {
+                let Some(of) = self.tree.lang_ref(Lang::Copy) else {
+                    return Some(Answer::No);
+                };
+                match self.implements(t, &of) {
+                    Answer::Yes(_)
+                        if ty.has_infer()
+                            || ty.has_param()
+                            || self.tree.size_of(ty).0 <= COPY_CAP =>
+                    {
+                        Some(Answer::Yes(Source::Builtin))
+                    }
+                    Answer::Maybe => Some(Answer::Maybe),
+                    _ => copy.then_some(Answer::No),
                 }
-                self.table = saved;
             }
+            // A closure that changes nothing it holds, and holds only `Copy` values, is `Copy`
+            // and `Clone`, within the size cap (`expr.closure.copy.1`). While its body is
+            // checked its captures are not known yet, and none are listed: what it is asked then
+            // is asked again once they are.
+            Ty::Closure(c) => {
+                let of = self.tree.lang_ref(Lang::Copy);
+                let Some(of) = of.filter(|_| c.kind == crate::ty::ClosureKind::Fn) else {
+                    return Some(Answer::No);
+                };
+                let all = self.all_implement(&c.captures, &of);
+                if all != Answer::No && self.tree.size_of(ty).0 > COPY_CAP {
+                    return Some(Answer::No);
+                }
+                Some(all)
+            }
+            _ => None,
         }
-        // A bound in scope.
+    }
+
+    /// An opaque type's bounds (`type.impl.ret.1`), and the bounds in scope.
+    fn by_bounds(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        let opaque = self.opaque_preds(ty);
+        if let Some(answer) = self.by_one_of(&opaque, trait_ref) {
+            return Some(answer);
+        }
         for i in 0..self.env.len() {
             let p = self.env[i].clone();
-            if p.trait_ref.trait_ == tr && self.can_unify(&p.ty, &ty) {
+            if p.trait_ref.trait_ == trait_ref.trait_ && self.can_unify(&p.ty, ty) {
                 let saved = self.table.clone();
-                let ok = self.unify(&p.ty, &ty)
-                    && p.trait_ref
-                        .args
-                        .iter()
-                        .zip(trait_ref.args.iter())
-                        .all(|(x, y)| self.unify(x, y));
-                if ok {
-                    return Answer::Yes(Source::Bound(i));
+                if self.unify(&p.ty, ty) && self.unify_args(&p.trait_ref, trait_ref) {
+                    return Some(Answer::Yes(Source::Bound(i)));
                 }
                 self.table = saved;
             }
         }
-        // Impls: try each, and keep the one that applies.
+        None
+    }
+
+    /// The impls: tries each, and keeps the one that applies.
+    fn by_impls(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Answer {
         let mut found: Option<(u32, Table, Vec<Ty>)> = None;
         let mut maybe = false;
-        for &i in self.tree.impls.of_trait(tr) {
-            let imp = &self.tree.impls[i as usize];
-            let Some(itr) = &imp.trait_ref else { continue };
+        for &i in self.tree.impls.of_trait(trait_ref.trait_) {
             let saved = self.table.clone();
-            let args = self.fresh_n(imp.generics.params.len());
-            let self_ty = imp.self_ty.subst(&args);
-            let itr = itr.subst(&args);
-            let mut ok = self.unify(&self_ty, &ty)
-                && itr
-                    .args
-                    .iter()
-                    .zip(trait_ref.args.iter())
-                    .all(|(x, y)| self.unify(x, y));
-            let mut this_maybe = false;
-            if ok {
-                for p in imp.generics.preds.clone() {
-                    let pty = self.deep(&p.ty.subst(&args));
-                    let ptr = p.trait_ref.subst(&args).map(&mut |t| self.deep(t));
-                    match self.implements(&pty, &ptr) {
-                        Answer::Yes(_) => {}
-                        Answer::No => {
-                            ok = false;
-                            break;
-                        }
-                        Answer::Maybe => this_maybe = true,
-                    }
-                    // What the bound fixes binds the impl's parameters: `F: FnMut(A) -> B`
-                    // makes `B` the closure's result.
-                    for (k, fixed) in &p.assoc {
-                        let name = self.tree.traits[ptr.trait_ as usize].assoc[*k as usize]
-                            .0
-                            .clone();
-                        let a = Ty::Assoc(Arc::new(AssocTy {
-                            self_ty: pty.clone(),
-                            trait_ref: ptr.clone(),
-                            index: *k,
-                            name: name.as_str().into(),
-                        }));
-                        let got = self.norm(&a);
-                        if !matches!(got, Ty::Assoc(_)) && !self.unify(&got, &fixed.subst(&args)) {
-                            ok = false;
-                        }
-                    }
-                    if !ok {
-                        break;
-                    }
+            match self.impl_applies(i, ty, trait_ref) {
+                Some((args, true)) => {
+                    let args: Vec<Ty> = args.iter().map(|a| self.table.resolve(a)).collect();
+                    maybe |= found.is_some();
+                    found = Some((i, self.table.clone(), args));
                 }
-            }
-            if ok && self.is_lang(tr, Lang::Copy) && !ty.has_infer() && !ty.has_param() {
-                // A generic type is `Copy` only for arguments that keep it within the cap.
-                ok = self.tree.size_of(&ty).0 <= COPY_CAP;
-            }
-            if ok && !this_maybe {
-                let args: Vec<Ty> = args.iter().map(|a| self.table.resolve(a)).collect();
-                if found.is_some() {
-                    maybe = true;
-                }
-                found = Some((i, self.table.clone(), args));
-            } else if ok {
-                maybe = true;
+                Some((_, false)) => maybe = true,
+                None => {}
             }
             self.table = saved;
         }
@@ -1240,6 +1203,53 @@ impl<'a> Solver<'a> {
             _ if maybe => Answer::Maybe,
             _ => Answer::No,
         }
+    }
+
+    /// Whether impl `i` applies to `ty` and `trait_ref`: with what arguments, and whether its
+    /// bounds are all known to hold. What it unifies stays in the table.
+    fn impl_applies(&mut self, i: u32, ty: &Ty, trait_ref: &TraitRef) -> Option<(Vec<Ty>, bool)> {
+        let imp = &self.tree.impls[i as usize];
+        let itr = imp.trait_ref.as_ref()?;
+        let args = self.fresh_n(imp.generics.params.len());
+        if !self.unify(&imp.self_ty.subst(&args), ty)
+            || !self.unify_args(&itr.subst(&args), trait_ref)
+        {
+            return None;
+        }
+        let mut known = true;
+        for p in &imp.generics.preds {
+            let pty = self.deep(&p.ty.subst(&args));
+            let ptr = p.trait_ref.subst(&args).map(&mut |t| self.deep(t));
+            match self.implements(&pty, &ptr) {
+                Answer::Yes(_) => {}
+                Answer::No => return None,
+                Answer::Maybe => known = false,
+            }
+            // What the bound fixes binds the impl's parameters: `F: FnMut(A) -> B` makes `B` the
+            // closure's result.
+            for (k, fixed) in &p.assoc {
+                let name = &self.tree.traits[ptr.trait_ as usize].assoc[*k as usize].0;
+                let a = Ty::Assoc(Arc::new(AssocTy {
+                    self_ty: pty.clone(),
+                    trait_ref: ptr.clone(),
+                    index: *k,
+                    name: name.as_str().into(),
+                }));
+                let got = self.norm(&a);
+                if !matches!(got, Ty::Assoc(_)) && !self.unify(&got, &fixed.subst(&args)) {
+                    return None;
+                }
+            }
+        }
+        // A generic type is `Copy` only for arguments that keep it within the cap.
+        if self.is_lang(trait_ref.trait_, Lang::Copy)
+            && !ty.has_infer()
+            && !ty.has_param()
+            && self.tree.size_of(ty).0 > COPY_CAP
+        {
+            return None;
+        }
+        Some((args, known))
     }
 
     /// Whether `ty` holds no borrow anywhere (`alloc.owned.1`): no `&` or `&mut`, no view, and no

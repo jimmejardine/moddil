@@ -7,7 +7,8 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::{
-    Container, ContractPart, Def, FnSig, GenericParam, Generics, ImplDef, Pred, Src, TraitDef, Vis,
+    Container, ContractPart, Def, FnSig, GenericParam, Generics, ImplDef, Origin, Pred, Src,
+    TraitDef, Vis,
 };
 use crate::resolve::{Scope, bounds, preds_of, resolve_type, trait_path};
 use crate::ty::TraitRef;
@@ -433,6 +434,85 @@ impl Collector<'_> {
         self.unsupported_parts(src, node, false);
         let index = self.tree.impls.len() as u32;
         let (params, bounded) = self.params(src, origin, node.child(K::GENERIC_PARAMS), &[]);
+        let header = self.impl_header(src, origin, node, &params);
+        let (self_ty, trait_ref) = (&header.self_ty, header.trait_ref.as_ref());
+        let scope = Scope {
+            params: &params,
+            self_ty: Some(self_ty.clone()),
+            ..self.scope()
+        };
+        let mut ds = Vec::new();
+        let mut preds = preds_of(node, &bounded, &scope, &mut ds);
+        if src == Src::Derived {
+            self.derived_preds(node, &params, &header, &mut preds);
+        }
+        ds.extend(unfixed_params(&params, &preds, &header));
+        let members: Vec<SyntaxNode> = node
+            .child(K::IMPL_BODY)
+            .into_iter()
+            .flat_map(|b| b.children().collect::<Vec<_>>())
+            .collect();
+        // The associated types see the impl's bounds: `type Fails = I::Fails | F::Fails;`.
+        let scope = Scope {
+            preds: &preds,
+            ..scope
+        };
+        let assoc = self.impl_assoc(&members, &scope, trait_ref, self_ty, &mut ds);
+        self.reporter.report(src, origin, ds);
+        // A derive of a trait whose derive function is a template (`comptime.derive.1`), or an
+        // impl a prelude derive function's `#[derive_for]` makes (`comptime.derive.for.1`): its
+        // methods are the template's. Derived code that writes its own (a wrapped function's
+        // `Args`, `attr.around.1`) keeps them.
+        let derived = src == Src::Derived;
+        let derive_for = derived
+            .then(|| self.derive_for_of(node.text_range()))
+            .flatten();
+        let fn_free = members.iter().all(|m| m.kind() != K::FN_ITEM);
+        let of_trait = trait_ref.and_then(|t| self.tree.traits[t.trait_ as usize].derive_by);
+        let template = derive_for.or(of_trait).filter(|_| derived && fn_free);
+        let generics = Generics {
+            parent: params.len() as u32,
+            params: params.clone(),
+            preds: preds.clone(),
+        };
+        self.tree.impls.push(ImplDef {
+            src,
+            range: header.range,
+            generics: Generics {
+                params,
+                parent: 0,
+                preds,
+            },
+            trait_ref: trait_ref.cloned(),
+            self_ty: self_ty.clone(),
+            assoc: assoc.clone(),
+            methods: Vec::new(),
+            module: self.module,
+            origin,
+        });
+        match template {
+            Some(f) => self.template_methods(
+                f,
+                index,
+                self_ty,
+                &generics,
+                trait_ref,
+                &assoc,
+                origin,
+                derive_for.is_some(),
+            ),
+            None => self.impl_methods(index, members, &generics),
+        }
+    }
+
+    /// What the impl `node`, with the type parameters `params`, is of and for.
+    fn impl_header(
+        &mut self,
+        src: Src,
+        origin: Option<Origin>,
+        node: &SyntaxNode,
+        params: &[GenericParam],
+    ) -> ImplHeader {
         let types: Vec<ast::Type> = node.children().filter_map(ast::Type::cast).collect();
         let is_trait = node.token(K::FOR_KW).is_some();
         let mut ds = Vec::new();
@@ -440,7 +520,7 @@ impl Collector<'_> {
             ds.push(Diagnostic::unsupported(t.text_range(), "an `unsafe` impl"));
         }
         let scope = Scope {
-            params: &params,
+            params,
             ..self.scope()
         };
         let self_node = if is_trait {
@@ -486,23 +566,29 @@ impl Collector<'_> {
         };
         self.reporter.report(src, origin, ds);
         // An impl of something that is not a trait is already reported; it is not inherent.
-        let self_ty = if is_trait && trait_ref.is_none() {
-            Ty::Error
-        } else {
-            self_ty
+        let self_ty = match is_trait && trait_ref.is_none() {
+            true => Ty::Error,
+            false => self_ty,
         };
-        let scope = Scope {
-            params: &params,
-            self_ty: Some(self_ty.clone()),
-            ..self.scope()
-        };
-        let mut ds = Vec::new();
-        let mut preds = preds_of(node, &bounded, &scope, &mut ds);
+        ImplHeader {
+            range,
+            trait_ref,
+            self_ty,
+        }
+    }
+
+    /// Adds to `preds`, a derive's impl's bounds, those no one wrote.
+    fn derived_preds(
+        &self,
+        node: &SyntaxNode,
+        params: &[GenericParam],
+        header: &ImplHeader,
+        preds: &mut Vec<Pred>,
+    ) {
         // A template's derive for a generic struct bounds each of its type parameters by the
         // trait, as the built-in derives do (`comptime.template.1`).
-        if src == Src::Derived
-            && self.derive_for_of(node.text_range()).is_none()
-            && let Some(t) = &trait_ref
+        if self.derive_for_of(node.text_range()).is_none()
+            && let Some(t) = &header.trait_ref
             && self.tree.traits[t.trait_ as usize].derive_by.is_some()
         {
             for (k, p) in params.iter().enumerate().filter(|(_, p)| !p.konst) {
@@ -518,8 +604,7 @@ impl Collector<'_> {
         }
         // A derive of a struct or enum with bounds has them too (`generic.bound.2`): its
         // parameters are the type's, in order.
-        if src == Src::Derived
-            && let Ty::Adt(a, _, args) = &self_ty
+        if let Ty::Adt(a, _, args) = &header.self_ty
             && args
                 .iter()
                 .enumerate()
@@ -534,75 +619,24 @@ impl Collector<'_> {
                 }
             }
         }
-        // Every parameter must be fixed by the self type or the trait's arguments, or by what a
-        // bound on such a parameter fixes (`F: FnMut(A) -> B` fixes `B` by `F`).
-        let mut fixed: Vec<bool> = params
-            .iter()
-            .enumerate()
-            .map(|(k, p)| {
-                let me = Ty::Param(k as u32, p.name.as_str().into());
-                self_ty.any(&|t| *t == me)
-                    || trait_ref
-                        .as_ref()
-                        .is_some_and(|t| t.args.iter().any(|a| a.any(&|x| *x == me)))
-            })
-            .collect();
-        loop {
-            let mut more = false;
-            for p in &preds {
-                let by_fixed = match &p.ty {
-                    Ty::Param(k, _) => fixed.get(*k as usize).copied().unwrap_or(true),
-                    _ => true,
-                };
-                if !by_fixed {
-                    continue;
-                }
-                for (_, t) in &p.assoc {
-                    for (k, f) in fixed.iter_mut().enumerate() {
-                        let me = Ty::Param(k as u32, params[k].name.as_str().into());
-                        if !*f && t.any(&|x| *x == me) {
-                            *f = true;
-                            more = true;
-                        }
-                    }
-                }
-            }
-            if !more {
-                break;
-            }
-        }
-        for (k, p) in params.iter().enumerate() {
-            if !fixed[k] {
-                ds.push(Diagnostic::error(
-                    Code::E0415,
-                    p.range,
-                    format!(
-                        "`{}` is not used by the type or trait the impl is for, so nothing can \
-                         say what it is",
-                        p.name
-                    ),
-                ));
-            }
-        }
-        // Associated types.
-        let n_assoc = trait_ref
-            .as_ref()
-            .map_or(0, |t| self.tree.traits[t.trait_ as usize].assoc.len());
+    }
+
+    /// The associated types an impl's `members` define, and those its trait gives a default, in
+    /// the trait's order.
+    fn impl_assoc(
+        &self,
+        members: &[SyntaxNode],
+        scope: &Scope<'_>,
+        trait_ref: Option<&TraitRef>,
+        self_ty: &Ty,
+        ds: &mut Vec<Diagnostic>,
+    ) -> Vec<Option<Ty>> {
+        let n_assoc = trait_ref.map_or(0, |t| self.tree.traits[t.trait_ as usize].assoc.len());
         let mut assoc: Vec<Option<Ty>> = vec![None; n_assoc];
-        // The associated types see the impl's bounds: `type Fails = I::Fails | F::Fails;`.
-        let scope = Scope {
-            preds: &preds,
-            ..scope
-        };
-        let defaults: Vec<Option<Ty>> = trait_ref.as_ref().map_or_else(Vec::new, |t| {
+        let defaults: Vec<Option<Ty>> = trait_ref.map_or_else(Vec::new, |t| {
             self.tree.traits[t.trait_ as usize].assoc_defaults.clone()
         });
-        let members: Vec<SyntaxNode> = node
-            .child(K::IMPL_BODY)
-            .into_iter()
-            .flat_map(|b| b.children().collect::<Vec<_>>())
-            .collect();
-        for m in &members {
+        for m in members {
             if m.token(K::DEFAULT_KW).is_some() {
                 ds.push(Diagnostic::unsupported(
                     m.text_range(),
@@ -611,7 +645,7 @@ impl Collector<'_> {
             }
             if m.kind() == K::ASSOC_TYPE {
                 let (n, r) = name_of(m);
-                let Some(tr) = &trait_ref else {
+                let Some(tr) = trait_ref else {
                     ds.push(Diagnostic::unsupported(
                         m.text_range(),
                         "an associated type in an inherent impl",
@@ -631,12 +665,12 @@ impl Collector<'_> {
                 let written: Vec<ast::Type> = m.children().filter_map(ast::Type::cast).collect();
                 let ty = match written.as_slice() {
                     [] => Ty::Error,
-                    [t] => resolve_type(t, &scope, &mut ds),
+                    [t] => resolve_type(t, scope, ds),
                     ts => {
                         let mut members = Vec::new();
                         for t in ts {
-                            let ty = resolve_type(t, &scope, &mut ds);
-                            if super::error_type(&ty, t.syntax().text_range(), &members, &mut ds) {
+                            let ty = resolve_type(t, scope, ds);
+                            if super::error_type(&ty, t.syntax().text_range(), &members, ds) {
                                 members.push(ty);
                             }
                         }
@@ -647,84 +681,39 @@ impl Collector<'_> {
             }
         }
         // A packed struct's bits (`num.packed.1`): the integer as wide as its fields.
-        if let Some(t) = &trait_ref
+        if let Some(t) = trait_ref
             && self.tree.lang(Lang::Packed) == Some(t.trait_)
-            && self.tree.is_packed(&self_ty)
+            && self.tree.is_packed(self_ty)
             && let Some(slot) = assoc.get_mut(0)
         {
-            *slot = Some(self.tree.packed_bits(&self_ty));
+            *slot = Some(self.tree.packed_bits(self_ty));
         }
         for (k, d) in defaults.into_iter().enumerate() {
             if let Some(slot @ None) = assoc.get_mut(k) {
                 *slot = d;
             }
         }
-        self.reporter.report(src, origin, ds);
-        // A derive of a trait whose derive function is a template (`comptime.derive.1`), or an
-        // impl a prelude derive function's `#[derive_for]` makes (`comptime.derive.for.1`): its
-        // methods are the template's.
-        let derive_for = (src == Src::Derived)
-            .then(|| self.derive_for_of(node.text_range()))
-            .flatten();
-        // A derive's impl is written with no methods; derived code that writes its own (a
-        // wrapped function's `Args`, `attr.around.1`) keeps them.
-        let fn_free = members.iter().all(|m| m.kind() != K::FN_ITEM);
-        let template = (src == Src::Derived && fn_free)
-            .then(|| {
-                derive_for.or_else(|| {
-                    trait_ref
-                        .as_ref()
-                        .and_then(|t| self.tree.traits[t.trait_ as usize].derive_by)
-                })
-            })
-            .flatten();
-        self.tree.impls.push(ImplDef {
-            src,
-            range,
-            generics: Generics {
-                params: params.clone(),
-                parent: 0,
-                preds: preds.clone(),
-            },
-            trait_ref: trait_ref.clone(),
-            self_ty: self_ty.clone(),
-            assoc: assoc.clone(),
-            methods: Vec::new(),
-            module: self.module,
-            origin,
-        });
-        // Methods.
-        let generics = Generics {
-            parent: params.len() as u32,
-            params,
-            preds,
-        };
-        if let Some(f) = template {
-            self.template_methods(
-                f,
-                index,
-                &self_ty,
-                &generics,
-                trait_ref.as_ref(),
-                &assoc,
-                origin,
-                derive_for.is_some(),
-            );
-            return;
-        }
+        assoc
+    }
+
+    /// The methods and constants among `members` of impl `index`.
+    fn impl_methods(&mut self, index: u32, members: Vec<SyntaxNode>, generics: &Generics) {
+        let imp = &self.tree.impls[index as usize];
+        let (src, origin, self_ty) = (imp.src, imp.origin, imp.self_ty.clone());
+        let (trait_ref, assoc) = (imp.trait_ref.clone(), imp.assoc.clone());
         // A function and a method may share a name, told apart by `self`
         // (`item.impl.same-name.1`): two of one kind may not.
         let mut names: HashMap<(String, bool), TextRange> = HashMap::new();
         for m in members {
             let fn_node = ast::FnItem::cast(m.clone());
             let sig = if m.kind() == K::CONST_ITEM {
-                self.const_sig_in(&m, src, Container::Impl(index), &generics, Some(&self_ty))
+                self.const_sig_in(&m, src, Container::Impl(index), generics, Some(&self_ty))
             } else if let Some(f) = ast::FnItem::cast(m) {
                 self.fn_sig(
                     &f,
                     src,
                     Container::Impl(index),
-                    &generics,
+                    generics,
                     Some(&self_ty),
                     None,
                     trait_ref.clone().map(|t| (t, assoc.clone())),
@@ -752,4 +741,69 @@ impl Collector<'_> {
             }
         }
     }
+}
+
+/// What an impl is of and for.
+struct ImplHeader {
+    /// Where it is written: from `impl` to the type.
+    range: TextRange,
+    /// The trait, unless the impl is inherent.
+    trait_ref: Option<TraitRef>,
+    self_ty: Ty,
+}
+
+/// An error for each of an impl's `params` that nothing fixes. Every parameter must be fixed by
+/// the self type or the trait's arguments, or by what a bound on such a parameter fixes
+/// (`F: FnMut(A) -> B` fixes `B` by `F`).
+fn unfixed_params(params: &[GenericParam], preds: &[Pred], header: &ImplHeader) -> Vec<Diagnostic> {
+    let mut fixed: Vec<bool> = params
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let me = Ty::Param(k as u32, p.name.as_str().into());
+            header.self_ty.any(&|t| *t == me)
+                || header
+                    .trait_ref
+                    .as_ref()
+                    .is_some_and(|t| t.args.iter().any(|a| a.any(&|x| *x == me)))
+        })
+        .collect();
+    loop {
+        let mut more = false;
+        for p in preds {
+            let by_fixed = match &p.ty {
+                Ty::Param(k, _) => fixed.get(*k as usize).copied().unwrap_or(true),
+                _ => true,
+            };
+            if !by_fixed {
+                continue;
+            }
+            for (_, t) in &p.assoc {
+                for (k, f) in fixed.iter_mut().enumerate() {
+                    let me = Ty::Param(k as u32, params[k].name.as_str().into());
+                    if !*f && t.any(&|x| *x == me) {
+                        *f = true;
+                        more = true;
+                    }
+                }
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    (params.iter().zip(fixed))
+        .filter(|(_, fixed)| !fixed)
+        .map(|(p, _)| {
+            Diagnostic::error(
+                Code::E0415,
+                p.range,
+                format!(
+                    "`{}` is not used by the type or trait the impl is for, so nothing can say \
+                     what it is",
+                    p.name
+                ),
+            )
+        })
+        .collect()
 }

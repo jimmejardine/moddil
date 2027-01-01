@@ -507,6 +507,7 @@ impl Checker<'_> {
 }
 
 /// What a base's method does to a quantity's unit (`unit.method.1`).
+#[derive(Clone, Copy)]
 enum MethodUnit {
     /// It keeps it, and takes its other operands in it: `abs`, `min`, `clamp`.
     Keep,
@@ -586,7 +587,6 @@ impl Checker<'_> {
         given: Option<&[Ty]>,
         args: &[ExprId],
     ) -> Option<Ty> {
-        let range = self.range(e);
         let rn = self.norm(rt);
         let through = matches!(rn, Ty::Ref(..));
         let inner = self.norm(rn.strip_ref());
@@ -594,6 +594,18 @@ impl Checker<'_> {
         self.solver.table.default_literal(&b);
         let b = self.norm(&b);
         let u = self.solver.resolve_units(&u);
+        let call = QuantityCall {
+            e,
+            receiver,
+            rt: &rn,
+            name,
+            name_range,
+            given,
+            args,
+            through,
+            b: &b,
+            u: &u,
+        };
         match name {
             // A plain number given a unit (`unit.with.1`): it is the same number.
             "with_unit" if u.is_one() && matches!(b, Ty::Int | Ty::Num(_) | Ty::Adt(..)) => {
@@ -602,177 +614,222 @@ impl Checker<'_> {
                 };
                 self.no_args(args);
                 self.out.unit_passthrough.insert(e, through);
-                return Some(Ty::quantity(b, v));
+                Some(Ty::quantity(b, v))
             }
-            // A mask's `blend` (`unit.simd.1`): its operands are of the first's type, a
-            // quantity's unit included, so the second converts to the first's unit.
-            "blend" if u.is_one() && self.items.mask_len(&b).is_some() => {
-                let [first, second] = args else {
-                    return None;
-                };
-                let t = self.infer(*first);
-                let t = self.norm(&t);
-                let (lanes, _) = t.split_unit();
-                // As many lanes as the mask.
-                if let (Ty::Adt(_, _, xs), Some(n)) = (&lanes, self.items.mask_len(&b))
-                    && let Some(len) = xs.get(1)
-                {
-                    self.solver.unify(len, &n);
-                }
-                let t = self.norm(&t);
-                self.check(*second, &t);
-                let (func, mut targs) = self.items.inherent_method(&b, name)?;
-                targs.push(self.items.simd_lane(&lanes).unwrap_or(Ty::Error));
-                self.out
-                    .calls
-                    .insert(e, crate::check::Callee::Fn { func, args: targs });
-                self.out.adjusts.insert(
-                    e,
-                    crate::traits::Adjust {
-                        deref: through,
-                        autoref: None,
-                    },
-                );
-                return Some(t);
-            }
-            _ if u.is_one() => return None,
-            // The quantity in another unit (`unit.to.1`), or its number in one (`unit.with.1`).
+            "blend" if u.is_one() && self.items.mask_len(&b).is_some() => self.blend(&call),
+            _ if u.is_one() => None,
             "to_unit" | "value_in" => {
                 let Some(v) = self.unit_arg(name, name_range, given) else {
                     return Some(Ty::Error);
                 };
-                if !self.items.converts(&u, &v) {
-                    self.dimensions_differ(range, &format!("`{name}`"), &u, &v);
-                    return Some(Ty::Error);
-                }
-                let point = self.items.is_affine(&u) || self.items.is_affine(&v);
-                let result = if name == "to_unit" {
-                    Ty::quantity(b.clone(), v.clone())
-                } else {
-                    b.clone()
-                };
-                // With a rounding mode, an `int`'s (`unit.to.1`).
-                if let [mode] = args {
-                    let mode_ty = self.round_ty();
-                    self.check(*mode, &mode_ty);
-                    if b != Ty::Int {
-                        self.report(
-                            Code::E0226,
-                            range,
-                            "a rounding mode converts an `int` quantity; a float converts without one",
-                        );
-                        return Some(Ty::Error);
-                    }
-                    let conv = self.items.conversion(&u, &v, point);
-                    let Factor::Exact(n, d) = conv.factor else {
-                        self.report(
-                            Code::E0225,
-                            range,
-                            "this conversion is not by a ratio of whole numbers",
-                        );
-                        return Some(Ty::Error);
-                    };
-                    if conv.offset.is_some() {
-                        self.report(
-                            Code::E0228,
-                            range,
-                            "a point of an affine unit converts without a rounding mode",
-                        );
-                        return Some(Ty::Error);
-                    }
-                    self.out.unit_rescales.insert(e, (n, d, through));
-                    return Some(result);
-                }
-                self.no_args(args);
-                // Through a borrow, the value read is converted, not the borrow.
-                let at = if through { e } else { receiver };
-                self.convert_unit(at, &b, &u, &v, point);
-                self.out.unit_passthrough.insert(e, through);
-                return Some(result);
+                Some(self.in_unit(&call, &v))
             }
-            // An angle-bearing quantity's number per radian (`unit.angle.2`).
             "per_radian" => {
                 self.no_args(args);
-                let (Some(angle), Some(rad)) =
-                    (self.items.lang(Lang::Angle), self.items.lang(Lang::Rad))
-                else {
-                    return Some(Ty::Error);
-                };
-                let one_angle = crate::units::Dim::from([(angle, crate::units::Ratio::ONE)]);
-                let mut rest = UnitTy::one();
-                let mut k = crate::units::Ratio::ZERO;
-                for (a, x) in u.parts() {
-                    let is_angle = matches!(a, UnitAtom::Named(i, _)
-                        if self.items.units[*i as usize].dim == one_angle);
-                    if is_angle {
-                        k = k.add(*x).unwrap_or(k);
-                    } else {
-                        rest = rest.mul(&UnitTy::atom(a.clone()).pow(*x));
-                    }
-                }
-                if k.is_zero() {
-                    self.report(
-                        Code::E0227,
-                        range,
-                        "`per_radian` takes a quantity with an angle in its unit",
-                    );
-                    return Some(Ty::Error);
-                }
-                let rad = UnitTy::atom(UnitAtom::Named(rad, "rad".into())).pow(k);
-                let at = if through { e } else { receiver };
-                self.convert_unit(at, &b, &u, &rest.mul(&rad), false);
-                self.out.unit_passthrough.insert(e, through);
-                return Some(Ty::quantity(b, rest));
+                Some(self.per_radian(&call))
             }
-            _ => {}
+            _ => self.numbers_method(&call),
         }
-        let simd = self.items.simd_lane(&b).is_some();
-        let Some(kind) = method_unit(name, simd) else {
-            // A trait's method (`clone`, `cmp`) is the ordinary call's.
-            if self
-                .solver
-                .lookup_method(&rn, name)
-                .is_ok_and(|p| p.is_some())
-            {
-                return None;
+    }
+
+    /// A mask's `blend` (`unit.simd.1`): its operands are of the first's type, a quantity's unit
+    /// included, so the second converts to the first's unit.
+    fn blend(&mut self, call: &QuantityCall<'_>) -> Option<Ty> {
+        let &QuantityCall {
+            e,
+            name,
+            args,
+            through,
+            b,
+            ..
+        } = call;
+        let [first, second] = args else {
+            return None;
+        };
+        let t = self.infer(*first);
+        let t = self.norm(&t);
+        let (lanes, _) = t.split_unit();
+        // As many lanes as the mask.
+        if let (Ty::Adt(_, _, xs), Some(n)) = (&lanes, self.items.mask_len(b))
+            && let Some(len) = xs.get(1)
+        {
+            self.solver.unify(len, &n);
+        }
+        let t = self.norm(&t);
+        self.check(*second, &t);
+        let (func, mut targs) = self.items.inherent_method(b, name)?;
+        targs.push(self.items.simd_lane(&lanes).unwrap_or(Ty::Error));
+        self.out
+            .calls
+            .insert(e, crate::check::Callee::Fn { func, args: targs });
+        self.out.adjusts.insert(
+            e,
+            crate::traits::Adjust {
+                deref: through,
+                autoref: None,
+            },
+        );
+        Some(t)
+    }
+
+    /// A quantity converted to the unit `v` (`to_unit`, `unit.to.1`), or its number in it
+    /// (`value_in`, `unit.with.1`).
+    fn in_unit(&mut self, call: &QuantityCall<'_>, v: &UnitTy) -> Ty {
+        let &QuantityCall {
+            e,
+            receiver,
+            name,
+            args,
+            through,
+            b,
+            u,
+            ..
+        } = call;
+        let range = self.range(e);
+        if !self.items.converts(u, v) {
+            self.dimensions_differ(range, &format!("`{name}`"), u, v);
+            return Ty::Error;
+        }
+        let point = self.items.is_affine(u) || self.items.is_affine(v);
+        let result = if name == "to_unit" {
+            Ty::quantity(b.clone(), v.clone())
+        } else {
+            b.clone()
+        };
+        // With a rounding mode, an `int`'s (`unit.to.1`).
+        if let [mode] = args {
+            let mode_ty = self.round_ty();
+            self.check(*mode, &mode_ty);
+            if *b != Ty::Int {
+                self.report(
+                    Code::E0226,
+                    range,
+                    "a rounding mode converts an `int` quantity; a float converts without one",
+                );
+                return Ty::Error;
             }
-            for &a in args {
-                self.infer(a);
+            let conv = self.items.conversion(u, v, point);
+            let Factor::Exact(n, d) = conv.factor else {
+                self.report(
+                    Code::E0225,
+                    range,
+                    "this conversion is not by a ratio of whole numbers",
+                );
+                return Ty::Error;
+            };
+            if conv.offset.is_some() {
+                self.report(
+                    Code::E0228,
+                    range,
+                    "a point of an affine unit converts without a rounding mode",
+                );
+                return Ty::Error;
             }
-            let t = self.show(&rn);
+            self.out.unit_rescales.insert(e, (n, d, through));
+            return result;
+        }
+        self.no_args(args);
+        // Through a borrow, the value read is converted, not the borrow.
+        let at = if through { e } else { receiver };
+        self.convert_unit(at, b, u, v, point);
+        self.out.unit_passthrough.insert(e, through);
+        result
+    }
+
+    /// An angle-bearing quantity's number per radian (`unit.angle.2`).
+    fn per_radian(&mut self, call: &QuantityCall<'_>) -> Ty {
+        let &QuantityCall {
+            e,
+            receiver,
+            through,
+            b,
+            u,
+            ..
+        } = call;
+        let (Some(angle), Some(rad)) = (self.items.lang(Lang::Angle), self.items.lang(Lang::Rad))
+        else {
+            return Ty::Error;
+        };
+        let one_angle = crate::units::Dim::from([(angle, crate::units::Ratio::ONE)]);
+        let mut rest = UnitTy::one();
+        let mut k = crate::units::Ratio::ZERO;
+        for (a, x) in u.parts() {
+            let is_angle = matches!(a, UnitAtom::Named(i, _)
+                if self.items.units[*i as usize].dim == one_angle);
+            if is_angle {
+                k = k.add(*x).unwrap_or(k);
+            } else {
+                rest = rest.mul(&UnitTy::atom(a.clone()).pow(*x));
+            }
+        }
+        if k.is_zero() {
             self.report(
                 Code::E0227,
-                name_range,
-                format!(
-                    "`{t}` has no `{name}`: a quantity has the methods that keep or change its \
-                     unit sensibly, and its number in a unit is `value_in::<[u]>()`"
-                ),
+                self.range(e),
+                "`per_radian` takes a quantity with an angle in its unit",
             );
+            return Ty::Error;
+        }
+        let rad = UnitTy::atom(UnitAtom::Named(rad, "rad".into())).pow(k);
+        let at = if through { e } else { receiver };
+        self.convert_unit(at, b, u, &rest.mul(&rad), false);
+        self.out.unit_passthrough.insert(e, through);
+        Ty::quantity(b.clone(), rest)
+    }
+
+    /// Reports `why` a quantity's method call is refused, its arguments checked for their own
+    /// errors.
+    fn refused(&mut self, call: &QuantityCall<'_>, code: Code, why: String) {
+        for &a in call.args {
+            self.infer(a);
+        }
+        self.report(code, call.name_range, why);
+    }
+
+    /// A call of a method of the quantity's number, whose result keeps or changes its unit;
+    /// `None` if it is a trait's.
+    fn numbers_method(&mut self, call: &QuantityCall<'_>) -> Option<Ty> {
+        let &QuantityCall {
+            e,
+            name,
+            name_range,
+            given,
+            args,
+            through,
+            b,
+            u,
+            ..
+        } = call;
+        let range = self.range(e);
+        let simd = self.items.simd_lane(b).is_some();
+        let Some(kind) = method_unit(name, simd) else {
+            // A trait's method (`clone`, `cmp`) is the ordinary call's.
+            let found = self.solver.lookup_method(call.rt, name);
+            if found.is_ok_and(|p| p.is_some()) {
+                return None;
+            }
+            let why = format!(
+                "`{}` has no `{name}`: a quantity has the methods that keep or change its unit \
+                 sensibly, and its number in a unit is `value_in::<[u]>()`",
+                self.show(call.rt)
+            );
+            self.refused(call, Code::E0227, why);
             return Some(Ty::Error);
         };
-        if self.items.is_affine(&u) {
-            for &a in args {
-                self.infer(a);
-            }
-            self.report(
-                Code::E0228,
-                name_range,
-                format!("`{name}` is not defined on a point of an affine unit"),
-            );
+        if self.items.is_affine(u) {
+            let why = format!("`{name}` is not defined on a point of an affine unit");
+            self.refused(call, Code::E0228, why);
             return Some(Ty::Error);
         }
         // A number's method, or a `Simd`'s with the `Simd`'s own arguments first.
         let found = if simd {
-            self.items.inherent_method(&b, name)
+            self.items.inherent_method(b, name)
         } else {
-            self.items.builtin_method(&b, name).map(|f| (f, Vec::new()))
+            self.items.builtin_method(b, name).map(|f| (f, Vec::new()))
         };
         let Some((func, parent)) = found else {
-            for &a in args {
-                self.infer(a);
-            }
-            let t = self.show(&rn);
-            self.report(Code::E0227, name_range, format!("`{t}` has no `{name}`"));
+            let why = format!("`{}` has no `{name}`", self.show(call.rt));
+            self.refused(call, Code::E0227, why);
             return Some(Ty::Error);
         };
         let sig = &self.items.fns[func as usize];
@@ -781,73 +838,9 @@ impl Checker<'_> {
         let mut targs = parent;
         targs.extend(self.own_args(given, own, name_range, name));
         let (params, ret) = self.instantiate_sig(func, &targs, range);
-        let q = Ty::quantity(b.clone(), u.clone());
-        let lift = |t: &Ty| if *t == b { q.clone() } else { t.clone() };
-        let others = params.get(1..).unwrap_or(&[]).to_vec();
-        let (rest, ret): (Vec<Ty>, Ty) = match kind {
-            MethodUnit::Keep => (others.iter().map(lift).collect(), lift(&ret)),
-            MethodUnit::Convert => (others, Ty::quantity(ret, u.clone())),
-            MethodUnit::Plain => (others, ret),
-            MethodUnit::Ratio => (others.iter().map(lift).collect(), ret),
-            MethodUnit::Angle => {
-                let rad = self
-                    .items
-                    .lang(Lang::Rad)
-                    .map(|r| UnitTy::atom(UnitAtom::Named(r, "rad".into())));
-                match rad {
-                    Some(rad) if self.items.converts(&u, &rad) && !through => {
-                        self.convert_unit(receiver, &b, &u, &rad, false);
-                    }
-                    Some(rad) if self.items.converts(&u, &rad) => {
-                        for &a in args {
-                            self.infer(a);
-                        }
-                        self.report(
-                            Code::E0227,
-                            name_range,
-                            format!(
-                                "`{name}` of an angle behind a borrow is written `(*x).{name}()`"
-                            ),
-                        );
-                        return Some(Ty::Error);
-                    }
-                    _ => {
-                        for &a in args {
-                            self.infer(a);
-                        }
-                        let what = self.show_unit(&u);
-                        self.report(
-                            Code::E0227,
-                            name_range,
-                            format!("`{name}` takes an angle, and this is {what}"),
-                        );
-                        return Some(Ty::Error);
-                    }
-                }
-                (others, ret)
-            }
-            MethodUnit::Power => {
-                let k = if name == "sqrt" {
-                    crate::units::Ratio::new(1, 2)
-                } else {
-                    match args.first().map(|a| &self.body.exprs[*a].kind) {
-                        Some(ExprKind::Int(v)) => v.to_i128().map(crate::units::Ratio::int),
-                        _ => None,
-                    }
-                };
-                let Some(k) = k else {
-                    for &a in args {
-                        self.infer(a);
-                    }
-                    self.report(
-                        Code::E0227,
-                        name_range,
-                        "`powi` of a quantity takes a literal exponent, its unit's power",
-                    );
-                    return Some(Ty::Error);
-                };
-                (others, Ty::quantity(ret, u.pow(k)))
-            }
+        let Some((rest, ret)) = self.with_units(call, kind, params.get(1..).unwrap_or(&[]), ret)
+        else {
+            return Some(Ty::Error);
         };
         let autoref = match self_kind {
             Some(crate::items::SelfKind::Ref) if !through => Some(false),
@@ -868,6 +861,65 @@ impl Checker<'_> {
         self.args(e, range, func, &rest, args);
         self.fallible_call(e, func, &targs, range);
         Some(self.norm(&ret))
+    }
+
+    /// The types of a method's arguments after the receiver, `others` as the number's method has
+    /// them, and of its result, `ret`, with the units `kind` gives them. `None` once it has
+    /// reported why the quantity's unit is not one the method takes.
+    fn with_units(
+        &mut self,
+        call: &QuantityCall<'_>,
+        kind: MethodUnit,
+        others: &[Ty],
+        ret: Ty,
+    ) -> Option<(Vec<Ty>, Ty)> {
+        let &QuantityCall { name, b, u, .. } = call;
+        let lift = |t: &Ty| match t == b {
+            true => Ty::quantity(b.clone(), u.clone()),
+            false => t.clone(),
+        };
+        let plain = others.to_vec();
+        Some(match kind {
+            MethodUnit::Keep => (others.iter().map(lift).collect(), lift(&ret)),
+            MethodUnit::Convert => (plain, Ty::quantity(ret, u.clone())),
+            MethodUnit::Plain => (plain, ret),
+            MethodUnit::Ratio => (others.iter().map(lift).collect(), ret),
+            MethodUnit::Angle => {
+                let rad = self
+                    .items
+                    .lang(Lang::Rad)
+                    .map(|r| UnitTy::atom(UnitAtom::Named(r, "rad".into())))
+                    .filter(|rad| self.items.converts(u, rad));
+                let Some(rad) = rad else {
+                    let what = self.show_unit(u);
+                    let why = format!("`{name}` takes an angle, and this is {what}");
+                    self.refused(call, Code::E0227, why);
+                    return None;
+                };
+                if call.through {
+                    let why =
+                        format!("`{name}` of an angle behind a borrow is written `(*x).{name}()`");
+                    self.refused(call, Code::E0227, why);
+                    return None;
+                }
+                self.convert_unit(call.receiver, b, u, &rad, false);
+                (plain, ret)
+            }
+            MethodUnit::Power => {
+                let literal = call.args.first().map(|a| &self.body.exprs[*a].kind);
+                let k = match literal {
+                    _ if name == "sqrt" => crate::units::Ratio::new(1, 2),
+                    Some(ExprKind::Int(v)) => v.to_i128().map(crate::units::Ratio::int),
+                    _ => None,
+                };
+                let Some(k) = k else {
+                    let why = "`powi` of a quantity takes a literal exponent, its unit's power";
+                    self.refused(call, Code::E0227, why.to_string());
+                    return None;
+                };
+                (plain, Ty::quantity(ret, u.pow(k)))
+            }
+        })
     }
 
     /// The prelude's `Round`, as a type.
@@ -1167,4 +1219,23 @@ impl Checker<'_> {
         }
         self.out.pat_values.insert(p, (lo, hi));
     }
+}
+
+/// A method call on a quantity, or on a number of a quantity's method.
+#[derive(Clone, Copy)]
+struct QuantityCall<'c> {
+    e: ExprId,
+    receiver: ExprId,
+    /// The receiver's type.
+    rt: &'c Ty,
+    name: &'c str,
+    name_range: TextRange,
+    given: Option<&'c [Ty]>,
+    args: &'c [ExprId],
+    /// Whether the receiver is a borrow of the quantity.
+    through: bool,
+    /// The type of its number.
+    b: &'c Ty,
+    /// Its unit.
+    u: &'c UnitTy,
 }

@@ -19,8 +19,8 @@ use moddil_syntax::{Parse, SyntaxKind as K, SyntaxNode, TextRange};
 use crate::db::Program;
 use crate::derive::{self, Expansion};
 use crate::items::{
-    Container, Def, Entry, FnSig, GenericParam, Generics, Import, ItemTree, ModDef, ModuleDef,
-    Origin, PRELUDE_MOD, PRELUDE_MODULE, Src, Vis,
+    Container, Counts, Def, Entry, FnSig, GenericParam, Generics, Import, ItemTree, ModDef,
+    ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, Src, Vis,
 };
 use crate::resolve::{Scope, resolve_type};
 use crate::validate;
@@ -990,123 +990,165 @@ impl Collector<'_> {
         let from = self.tree.counts();
         let mut nodes = Nodes::default();
         for source in sources {
-            let (src, root) = (&source.src, &source.root);
-            // The examples in its doc comments, each a test of its module (`test.doc.1`), its
-            // code where the example is.
-            if let Src::File(f) = src {
-                let text = root.text().to_string();
-                let mut seen: Vec<String> = Vec::new();
-                for ex in moddil_syntax::doc_examples(root, &text) {
-                    let parse = moddil_syntax::parse(&ex.source);
-                    let ds: Vec<Diagnostic> = parse
-                        .errors()
-                        .iter()
-                        .map(|e| Diagnostic::error(Code::E0001, e.range, e.message.clone()))
-                        .collect();
-                    if !ds.is_empty() {
-                        self.reporter.report(*src, None, ds);
-                        continue;
-                    }
-                    let Some(t) = node_at(&parse.syntax(), K::TEST_ITEM, ex.range) else {
-                        continue;
-                    };
-                    let mut name = if ex.item.is_empty() {
-                        "example".to_string()
-                    } else {
-                        format!("example of {}", ex.item)
-                    };
-                    let n = seen.iter().filter(|x| **x == name).count();
-                    seen.push(name.clone());
-                    if n > 0 {
-                        name = format!("{name} {}", n + 1);
-                    }
-                    nodes
-                        .tests
-                        .push((*f, self.file_modules[*f as usize], t, Some(name)));
-                }
+            self.gather(source, &mut nodes);
+        }
+        self.first_adt = self.tree.adts.len() as u32;
+        let first_free = self.declare_items(&nodes);
+        self.define_items(&nodes, &from, first_free);
+        // The attributes on fields and variants are ones their types' derives read.
+        let attr_fns = self.check_attr_uses(from.adts, &nodes.adts);
+        self.signatures(first_free, &nodes.fns);
+        // The functions the attributes name, now that their signatures are known.
+        self.check_attr_fns(attr_fns);
+        self.defaults(sources, from.fns);
+        self.field_defaults(from.adts);
+        self.number_opaques(from.fns);
+        for (file, module, node, doc) in &nodes.tests {
+            self.enter(Src::File(*file), *module);
+            let sigs = self.test_sigs(node, *file, doc.clone());
+            self.tree.tests.extend(sigs);
+        }
+        self.validate(&from);
+        for source in sources {
+            self.check_doc_links(source);
+        }
+        let (shown, hidden) = self.reporter.finish();
+        self.tree.diagnostics.extend(shown);
+        self.tree.hidden.extend(hidden);
+    }
+
+    /// Sorts what `source` holds into `nodes`, by kind, reporting what is no item; the files'
+    /// imports and attributes are read here.
+    fn gather(&mut self, source: &Source, nodes: &mut Nodes) {
+        let (src, root) = (source.src, &source.root);
+        if let Src::File(f) = src {
+            self.gather_examples(f, root, nodes);
+        }
+        for attr in ast::inner_attrs(root) {
+            let module = self.module_of(src, attr.syntax());
+            // `#![component(server)]`: the module is a component (`dist.component.1`).
+            if attr.is("component") {
+                self.component_attr(src, module, &attr);
+            } else {
+                self.reporter.report(
+                    src,
+                    None,
+                    vec![Diagnostic::unsupported(
+                        attr.syntax().text_range(),
+                        "an attribute",
+                    )],
+                );
             }
-            for attr in ast::inner_attrs(root) {
-                let module = self.module_of(*src, attr.syntax());
-                // `#![component(server)]`: the module is a component (`dist.component.1`).
-                if attr.is("component") {
-                    self.component_attr(*src, module, &attr);
-                } else {
+        }
+        for node in source.items() {
+            let module = self.module_of(src, &node);
+            self.gather_item(src, module, &node, nodes);
+        }
+    }
+
+    /// The examples in the doc comments of `file`, each a test of its module (`test.doc.1`), its
+    /// code where the example is.
+    fn gather_examples(&mut self, file: u32, root: &SyntaxNode, nodes: &mut Nodes) {
+        let text = root.text().to_string();
+        let mut seen: Vec<String> = Vec::new();
+        for ex in moddil_syntax::doc_examples(root, &text) {
+            let parse = moddil_syntax::parse(&ex.source);
+            let ds: Vec<Diagnostic> = parse
+                .errors()
+                .iter()
+                .map(|e| Diagnostic::error(Code::E0001, e.range, e.message.clone()))
+                .collect();
+            if !ds.is_empty() {
+                self.reporter.report(Src::File(file), None, ds);
+                continue;
+            }
+            let Some(t) = node_at(&parse.syntax(), K::TEST_ITEM, ex.range) else {
+                continue;
+            };
+            let mut name = if ex.item.is_empty() {
+                "example".to_string()
+            } else {
+                format!("example of {}", ex.item)
+            };
+            let n = seen.iter().filter(|x| **x == name).count();
+            seen.push(name.clone());
+            if n > 0 {
+                name = format!("{name} {}", n + 1);
+            }
+            nodes
+                .tests
+                .push((file, self.file_modules[file as usize], t, Some(name)));
+        }
+    }
+
+    /// Puts the item `node`, in `module`, among those of its kind.
+    fn gather_item(&mut self, src: Src, module: u32, node: &SyntaxNode, nodes: &mut Nodes) {
+        match node.kind() {
+            K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM => {
+                nodes.adts.push((src, module, node.clone()));
+            }
+            K::TRAIT_ITEM => nodes.traits.push((src, module, node.clone())),
+            K::IMPL_ITEM => nodes.impls.push((src, module, node.clone())),
+            K::FN_ITEM | K::CONST_ITEM => nodes.fns.push((src, module, node.clone())),
+            // C functions (`ffi.extern.1`): free functions without bodies, by symbol.
+            K::EXTERN_BLOCK => {
+                let abi = node
+                    .token(K::STRING)
+                    .map(|t| t.text().trim_matches('"').to_string());
+                if abi.as_deref() != Some("C") {
                     self.reporter.report(
-                        *src,
+                        src,
                         None,
-                        vec![Diagnostic::unsupported(
-                            attr.syntax().text_range(),
-                            "an attribute",
+                        vec![Diagnostic::error(
+                            Code::E0222,
+                            keyword_range(node),
+                            "an `extern` block declares C functions: `extern \"C\" { … }`",
                         )],
                     );
                 }
-            }
-            for node in source.items() {
-                let module = self.module_of(*src, &node);
-                match node.kind() {
-                    K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM => {
-                        nodes.adts.push((*src, module, node));
-                    }
-                    K::TRAIT_ITEM => nodes.traits.push((*src, module, node)),
-                    K::IMPL_ITEM => nodes.impls.push((*src, module, node)),
-                    K::FN_ITEM | K::CONST_ITEM => nodes.fns.push((*src, module, node)),
-                    // C functions (`ffi.extern.1`): free functions without bodies, by symbol.
-                    K::EXTERN_BLOCK => {
-                        let abi = node
-                            .token(K::STRING)
-                            .map(|t| t.text().trim_matches('"').to_string());
-                        if abi.as_deref() != Some("C") {
-                            self.reporter.report(
-                                *src,
-                                None,
-                                vec![Diagnostic::error(
-                                    Code::E0222,
-                                    keyword_range(&node),
-                                    "an `extern` block declares C functions: `extern \"C\" { … }`",
-                                )],
-                            );
-                        }
-                        for f in node.children().filter(|c| c.kind() == K::FN_ITEM) {
-                            self.extern_fns.insert((*src, f.text_range()));
-                            nodes.fns.push((*src, module, f));
-                        }
-                    }
-                    K::TYPE_ITEM => nodes.types.push((*src, module, node)),
-                    K::DIMENSION_ITEM => nodes.dims.push((*src, module, node)),
-                    K::UNIT_ITEM => nodes.units.push((*src, module, node)),
-                    K::TEST_ITEM | K::PROPERTY_ITEM if src.is_file() => {
-                        nodes
-                            .tests
-                            .push((src.file().unwrap_or(0), module, node, None));
-                    }
-                    K::USE_ITEM if src.is_file() => {
-                        self.enter(*src, module);
-                        self.use_item(*src, &node);
-                    }
-                    K::MOD_ITEM => self.reporter.report(
-                        *src,
-                        None,
-                        vec![Diagnostic::error(
-                            Code::E0702,
-                            keyword_range(&node),
-                            "a file is a module, and modules are not declared: \
-                             `src/a/b.moddil` is the module `a::b`",
-                        )],
-                    ),
-                    // The file's own attributes are read above; a doc comment has none.
-                    K::INNER_ATTR | K::ERROR => {}
-                    _ => self.reporter.report(
-                        *src,
-                        None,
-                        vec![Diagnostic::unsupported(
-                            keyword_range(&node),
-                            "this kind of item",
-                        )],
-                    ),
+                for f in node.children().filter(|c| c.kind() == K::FN_ITEM) {
+                    self.extern_fns.insert((src, f.text_range()));
+                    nodes.fns.push((src, module, f));
                 }
             }
+            K::TYPE_ITEM => nodes.types.push((src, module, node.clone())),
+            K::DIMENSION_ITEM => nodes.dims.push((src, module, node.clone())),
+            K::UNIT_ITEM => nodes.units.push((src, module, node.clone())),
+            K::TEST_ITEM | K::PROPERTY_ITEM if src.is_file() => {
+                nodes
+                    .tests
+                    .push((src.file().unwrap_or(0), module, node.clone(), None));
+            }
+            K::USE_ITEM if src.is_file() => {
+                self.enter(src, module);
+                self.use_item(src, node);
+            }
+            K::MOD_ITEM => self.reporter.report(
+                src,
+                None,
+                vec![Diagnostic::error(
+                    Code::E0702,
+                    keyword_range(node),
+                    "a file is a module, and modules are not declared: \
+                     `src/a/b.moddil` is the module `a::b`",
+                )],
+            ),
+            // The file's own attributes are read above; a doc comment has none.
+            K::INNER_ATTR | K::ERROR => {}
+            _ => self.reporter.report(
+                src,
+                None,
+                vec![Diagnostic::unsupported(
+                    keyword_range(node),
+                    "this kind of item",
+                )],
+            ),
         }
-        self.first_adt = self.tree.adts.len() as u32;
+    }
+
+    /// Names each item, before any type or signature is resolved, so that they can name each
+    /// other in any order. Returns the first of the free functions, which `nodes.fns` lists.
+    fn declare_items(&mut self, nodes: &Nodes) -> usize {
         for (src, module, node) in &nodes.adts {
             self.enter(*src, *module);
             self.adt_skeleton(*src, node);
@@ -1115,8 +1157,6 @@ impl Collector<'_> {
             self.enter(*src, *module);
             self.trait_skeleton(*src, node);
         }
-        // The functions are declared before any signature is resolved, so `use` can name them.
-        // The `type` items' names come before any type is resolved.
         for (src, module, node) in &nodes.types {
             self.enter(*src, *module);
             self.type_skeleton(*src, node);
@@ -1137,28 +1177,13 @@ impl Collector<'_> {
                 }
             }
         }
-        // Each after the ones its type names, so an alias may name one written after it.
-        let (order, cyclic) = type_order(&nodes.types);
-        for k in order {
-            let (src, module, node) = &nodes.types[k];
-            self.enter(*src, *module);
-            // A `type` item that stands for itself names no type (`type.alias.cycle.1`).
-            if cyclic[k] {
-                let def = &self.tree.types[from.types + k];
-                let d = Diagnostic::error(
-                    Code::E0211,
-                    def.name_range,
-                    format!(
-                        "`{}` is defined in terms of itself, so it names no type: a type that \
-                         holds itself is a `struct` or an `enum`, behind a `Box`",
-                        def.name
-                    ),
-                );
-                let origin = self.reporter.origin(*src, node.text_range());
-                self.reporter.report(*src, origin, vec![d]);
-            }
-            self.type_item(from.types + k, *src, node);
-        }
+        first_free
+    }
+
+    /// Resolves what the types, traits and impls are made of; `from` is where the tree's items
+    /// declared from `nodes` start, and `first_free` the first of its functions.
+    fn define_items(&mut self, nodes: &Nodes, from: &Counts, first_free: usize) {
+        self.type_items(from.types, &nodes.types);
         // The traits' headers before the fields, which may name an associated type through a
         // bound (`bits: T::Bits`).
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
@@ -1192,11 +1217,39 @@ impl Collector<'_> {
             }
             self.impl_item(*src, node);
         }
-        // The attributes on fields and variants are ones their types' derives read.
-        let attr_fns = self.check_attr_uses(from.adts, &nodes.adts);
+    }
+
+    /// The `type` items `types`, the tree's from `first` on: each after the ones its type names,
+    /// so an alias may name one written after it.
+    fn type_items(&mut self, first: usize, types: &[Site]) {
+        let (order, cyclic) = type_order(types);
+        for k in order {
+            let (src, module, node) = &types[k];
+            self.enter(*src, *module);
+            // A `type` item that stands for itself names no type (`type.alias.cycle.1`).
+            if cyclic[k] {
+                let def = &self.tree.types[first + k];
+                let d = Diagnostic::error(
+                    Code::E0211,
+                    def.name_range,
+                    format!(
+                        "`{}` is defined in terms of itself, so it names no type: a type that \
+                         holds itself is a `struct` or an `enum`, behind a `Box`",
+                        def.name
+                    ),
+                );
+                let origin = self.reporter.origin(*src, node.text_range());
+                self.reporter.report(*src, origin, vec![d]);
+            }
+            self.type_item(first + k, *src, node);
+        }
+    }
+
+    /// The signatures of the free functions and constants `fns`, the tree's from `first_free` on.
+    fn signatures(&mut self, first_free: usize, fns: &[Site]) {
         // A const holding a tagged literal with fields names the struct its `read` gives
         // (`DATE::Fields`, `comptime.tag.fields.3`): known before a signature names it.
-        for (k, (src, module, node)) in nodes.fns.iter().enumerate() {
+        for (k, (src, module, node)) in fns.iter().enumerate() {
             if let Some(range) = tags::const_literal(node)
                 && let Some(Def::Adt(a)) = self.tree.lookup(*module, &tags::fields_name(range))
             {
@@ -1204,7 +1257,7 @@ impl Collector<'_> {
                 self.tree.fns[first_free + k].tag_fields = Some(a);
             }
         }
-        for (k, (src, module, node)) in nodes.fns.iter().enumerate() {
+        for (k, (src, module, node)) in fns.iter().enumerate() {
             self.enter(*src, *module);
             if node.kind() == K::CONST_ITEM {
                 let sig = self.const_sig(node, *src);
@@ -1225,28 +1278,48 @@ impl Collector<'_> {
                 self.tree.fns[first_free + k] = sig;
             }
         }
-        // The functions the attributes name, now that their signatures are known.
-        self.check_attr_fns(attr_fns);
-        self.defaults(sources, from.fns);
-        self.field_defaults(from.adts);
-        self.number_opaques(from.fns);
-        for (file, module, node, doc) in &nodes.tests {
-            self.enter(Src::File(*file), *module);
-            let sigs = self.test_sigs(node, *file, doc.clone());
-            self.tree.tests.extend(sigs);
-        }
+    }
+
+    /// The checks on the finished tree, of the items from `from` on.
+    fn validate(&mut self, from: &Counts) {
         // The checks on the finished tree. Recursive types come first: they make the fields of
         // a type that contains itself errors, so the later checks need not care.
-        let found = validate::recursive_types(&mut self.tree, &from);
+        let found = validate::recursive_types(&mut self.tree, from);
         self.report_found(found);
-        let found = validate::copy_types(&self.tree, &from);
+        let found = validate::copy_types(&self.tree, from);
         self.report_found(found);
-        for d in validate::derived_fields(&self.tree, &from) {
+        for d in validate::derived_fields(&self.tree, from) {
             self.reporter.push_in(d.file, d);
         }
+        let found = self.refinement_bases(from);
+        self.report_found(found);
+        let found = validate::check_impls(&self.tree, from);
+        self.report_found(found);
+        let found = validate::bounded_types(&self.tree, from);
+        self.report_found(found);
+        let found = validate::const_params(&self.tree);
+        self.report_found(found);
+        let found = validate::odd_width_fields(&self.tree, from);
+        self.report_found(found);
+        let found = validate::packed_structs(&self.tree, from);
+        self.report_found(found);
+        let found = validate::overlap(&self.tree, from);
+        self.report_found(found);
+        let found = validate::entry_points(&self.tree, from);
+        self.report_found(found);
+        let found = validate::signature_effects(&mut self.tree, from);
+        self.report_found(found);
+        let found = validate::imports(&self.tree);
+        self.report_found(found);
+        let found = validate::exposed(&self.tree, from);
+        self.report_found(found);
+    }
+
+    /// The errors of the bases of the refinements from `from` on.
+    fn refinement_bases(&self, from: &Counts) -> Vec<validate::Found> {
+        let mut found = Vec::new();
         // A refinement's base is `Debug`, for `RefinementError` (`refine.new.1`).
         if let Some(debug) = self.tree.lang_ref(Lang::Debug) {
-            let mut found = Vec::new();
             for t in &self.tree.types[from.types..] {
                 // A generic one's is checked where `new` is called (`refine.generic.1`).
                 if t.refinement.is_none() || t.ty == Ty::Error || t.ty.has_param() {
@@ -1268,11 +1341,9 @@ impl Collector<'_> {
                     ));
                 }
             }
-            self.report_found(found);
         }
         // A refinement's base holds nothing that changes with no `&mut` borrow of the value
         // (`refine.shared.1`): a generic one's is asked again where `new` is called.
-        let mut found = Vec::new();
         for t in &self.tree.types[from.types..] {
             if t.refinement.is_some() && t.ty != Ty::Error && self.tree.shares_state(&t.ty) {
                 found.push((
@@ -1292,49 +1363,31 @@ impl Collector<'_> {
                 ));
             }
         }
-        self.report_found(found);
-        let found = validate::check_impls(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::bounded_types(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::const_params(&self.tree);
-        self.report_found(found);
-        let found = validate::odd_width_fields(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::packed_structs(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::overlap(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::entry_points(&self.tree, &from);
-        self.report_found(found);
-        let found = validate::signature_effects(&mut self.tree, &from);
-        self.report_found(found);
-        let found = validate::imports(&self.tree);
-        self.report_found(found);
-        let found = validate::exposed(&self.tree, &from);
-        self.report_found(found);
-        // The links to code in the files' doc comments name it (`test.doc.link.1`).
-        for Source { src, root, .. } in sources {
-            let Src::File(f) = src else { continue };
-            let Some(module) = self.tree.modules.iter().position(|m| m.file == Some(*f)) else {
-                continue;
-            };
-            let ds: Vec<Diagnostic> = moddil_syntax::doc_links(root)
-                .into_iter()
-                .filter(|(link, _)| !self.doc_link_resolves(module as u32, link))
-                .map(|(link, range)| {
-                    Diagnostic::error(
-                        Code::E0113,
-                        range,
-                        format!("`[[{link}]]` names nothing: no item, member or module is called that here"),
-                    )
-                })
-                .collect();
-            self.reporter.report(*src, None, ds);
-        }
-        let (shown, hidden) = self.reporter.finish();
-        self.tree.diagnostics.extend(shown);
-        self.tree.hidden.extend(hidden);
+        found
+    }
+
+    /// Checks that the links to code in the doc comments of `source`, a file, name it
+    /// (`test.doc.link.1`).
+    fn check_doc_links(&mut self, source: &Source) {
+        let (src, root) = (source.src, &source.root);
+        let Src::File(f) = src else { return };
+        let Some(module) = self.tree.modules.iter().position(|m| m.file == Some(f)) else {
+            return;
+        };
+        let ds: Vec<Diagnostic> = moddil_syntax::doc_links(root)
+            .into_iter()
+            .filter(|(link, _)| !self.doc_link_resolves(module as u32, link))
+            .map(|(link, range)| {
+                Diagnostic::error(
+                    Code::E0113,
+                    range,
+                    format!(
+                        "`[[{link}]]` names nothing: no item, member or module is called that here"
+                    ),
+                )
+            })
+            .collect();
+        self.reporter.report(src, None, ds);
     }
 
     /// Whether doc link `link` (`Account::open`) names something from `module`: an item or

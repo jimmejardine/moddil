@@ -809,22 +809,6 @@ same, about 1,850 lines, so a change to how MIR is lowered is written twice and 
 - `statement`, `terminator`, `aggregate`, `const_value` and `scalar_rvalue` are 64% to 89% the
   same: the order of the steps is MIR's, and only the emitted instruction differs.
 
-**P164. Functions too long to read** (`crates/sema`, `crates/mir`, `crates/interp`,
-`crates/native`; each M). Of 6,300 functions, 195 are over 100 lines and 45 over 200. Each of
-these is one `match` whose arms are bodies of their own: an arm becomes a function, and the
-state they share a struct with a narrow interface, not a file cut in parts.
-- `os_call` (`crates/interp` `machine/tasks.rs`, 382 lines): an arm an OS function. A table
-  of the functions, with their arguments' types, which the native lowering's `os` (211 lines)
-  and LLVM's read too.
-- `step_terminator` (377 lines), `lend` (231), `leaves` (215) and `new` (203) in
-  `crates/mir` `ownership.rs`.
-- `implements_inner` (`crates/sema` `traits.rs`, 357 lines), `impl_item` (`collect/traits.rs`,
-  323) and `check_impls` (`validate/impls.rs`, 278).
-- `run` (`crates/sema` `collect/mod.rs`, 351 lines): the collector's passes in one function.
-- `check_pat_kind` (`check/patterns.rs`, 343), `resolve_type` (`resolve.rs`, 306),
-  `finish_closures_inner` (`check/closures.rs`, 299) and `quantity_method` (`check/units.rs`,
-  293).
-
 **P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
 `crates/wasm`, `crates/os`, `crates/sched`; each L). Found by the codebase review of January
 2027. Eleven source files are over 2,000 lines, and each is long because one type does
