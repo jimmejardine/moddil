@@ -36,6 +36,25 @@ pub(crate) struct Class {
     pub(crate) ranges: Vec<(char, char)>,
 }
 
+impl Class {
+    /// The class as a regular expression's (`[a-z_]`), each character written by `escape`.
+    pub(crate) fn regex(&self, escape: impl Fn(char) -> String) -> String {
+        let mut s = String::from("[");
+        if self.negated {
+            s.push('^');
+        }
+        for &(lo, hi) in &self.ranges {
+            s.push_str(&escape(lo));
+            if hi != lo {
+                s.push('-');
+                s.push_str(&escape(hi));
+            }
+        }
+        s.push(']');
+        s
+    }
+}
+
 /// A token rule's definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TokenDef {

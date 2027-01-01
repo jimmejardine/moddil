@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::parse::{Alt, Atom, Body, Grammar, Item, Quant, Rule};
-use crate::tokens::{Class, Named, Tx};
+use crate::tokens::{Named, Tx};
 
 /// GLR conflicts tree-sitter is told to accept: places where its one token of lookahead is less
 /// than the LL(3) grammar needs, or where dropping the flags lets two readings overlap.
@@ -284,22 +284,6 @@ fn escape(c: char) -> String {
     }
 }
 
-fn class(c: &Class) -> String {
-    let mut s = String::from("[");
-    if c.negated {
-        s.push('^');
-    }
-    for &(lo, hi) in &c.ranges {
-        s.push_str(&escape(lo));
-        if hi != lo {
-            s.push('-');
-            s.push_str(&escape(hi));
-        }
-    }
-    s.push(']');
-    s
-}
-
 /// A tree-sitter regular expression (a JavaScript regex literal).
 fn regex(t: &Tx, rules: &HashMap<&str, &Rule>) -> String {
     format!("/{}/", pattern(t, rules))
@@ -308,7 +292,7 @@ fn regex(t: &Tx, rules: &HashMap<&str, &Rule>) -> String {
 fn pattern(t: &Tx, rules: &HashMap<&str, &Rule>) -> String {
     match t {
         Tx::Lit(s) => s.chars().map(escape).collect(),
-        Tx::Class(c) => class(c),
+        Tx::Class(c) => c.regex(escape),
         Tx::Named(Named::XidStart) => r"\p{XID_Start}".to_string(),
         Tx::Named(Named::XidContinue) => r"\p{XID_Continue}".to_string(),
         Tx::Ref(name) => match &rules[name.as_str()].body {

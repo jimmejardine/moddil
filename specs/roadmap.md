@@ -820,9 +820,6 @@ same, about 1,850 lines, so a change to how MIR is lowered is written twice and 
   runner reads.
 - `statement`, `terminator`, `aggregate`, `const_value` and `scalar_rvalue` are 64% to 89% the
   same: the order of the steps is MIR's, and only the emitted instruction differs.
-- Smaller, elsewhere: `expr_path` and `pattern_path` (`crates/syntax` `grammar/`, 20 lines),
-  `class` in `crates/grammar`'s `lark.rs` and `treesitter.rs` (15), and `target` in
-  `crates/mir`'s `linear.rs` and `sized.rs` (11) are each written twice.
 
 **P164. Functions too long to read** (`crates/sema`, `crates/mir`, `crates/interp`,
 `crates/native`; each M). Of 6,300 functions, 195 are over 100 lines and 45 over 200. Each of

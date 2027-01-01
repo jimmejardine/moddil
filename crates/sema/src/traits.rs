@@ -1661,6 +1661,21 @@ impl ItemTree {
         })
     }
 
+    /// The function a call runs and its type arguments: a trait's method resolved to its
+    /// impl's, where the receiver's type is known. `None` through a type parameter or a `dyn`,
+    /// whose impl is not known where the call is written.
+    pub fn call_target(&self, callee: &crate::Callee) -> Option<(u32, Vec<Ty>)> {
+        match callee {
+            crate::Callee::Fn { func, args } => Some((*func, args.clone())),
+            crate::Callee::Trait { func, args } => {
+                if matches!(args.first(), Some(Ty::Dyn(..) | Ty::Param(..)) | None) {
+                    return None;
+                }
+                self.impl_call(*func, &args[0], args)
+            }
+        }
+    }
+
     /// The function a call of trait method `func` runs when `Self` is `self_ty`, and its type
     /// arguments: the method of the impl for `self_ty` (or the trait's default) with its
     /// parent's arguments, then the method's own, which the call's `args` (`Self`, the trait's,

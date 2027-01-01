@@ -1,7 +1,7 @@
 //! Patterns.
 
-use super::exprs::expr_path_after_start;
-use super::types::{generic_args, qualified_path, type_};
+use super::exprs::expr_path;
+use super::types::type_;
 use super::{RECOVERY, at_member_name, comma_list, member_name};
 use crate::SyntaxKind as K;
 use crate::parser::{CompletedMarker, Parser, TokenSet};
@@ -187,25 +187,10 @@ pub(super) fn pattern_no_alt(p: &mut Parser) -> Option<CompletedMarker> {
 
 /// `pattern_path ::= ( qualified_path | IDENT | 'Self' | 'super' | 'crate' )
 ///                   ( '::' ( member_name | generic_args ) )*`
+///
+/// An expression's path, whose start the caller has checked.
 fn pattern_path(p: &mut Parser) {
-    let m = p.start();
-    if p.at(T!["<"]) {
-        qualified_path(p);
-    } else {
-        let seg = p.start();
-        p.bump_any();
-        seg.complete(p, K::PATH_SEGMENT);
-    }
-    expr_path_after_start(p, |p| {
-        if p.at(T!["<"]) {
-            generic_args(p);
-        } else {
-            let seg = p.start();
-            member_name(p);
-            seg.complete(p, K::PATH_SEGMENT);
-        }
-    });
-    m.complete(p, K::PATH);
+    expr_path(p);
 }
 
 /// `'(' ( pattern ( ',' pattern )* ','? )? ')'`, and with brackets.

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use crate::expand::Bnf;
 use crate::parse::{Body, Grammar, Quant};
-use crate::tokens::{self, Class, Named, Tx};
+use crate::tokens::{self, Named, Tx};
 
 /// Python regular expressions for the scanner tokens (see the comments in moddil.ebnf).
 fn scanner(name: &str) -> &'static str {
@@ -120,26 +120,10 @@ fn escape(c: char) -> String {
     }
 }
 
-fn class(c: &Class) -> String {
-    let mut s = String::from("[");
-    if c.negated {
-        s.push('^');
-    }
-    for &(lo, hi) in &c.ranges {
-        s.push_str(&escape(lo));
-        if hi != lo {
-            s.push('-');
-            s.push_str(&escape(hi));
-        }
-    }
-    s.push(']');
-    s
-}
-
 fn regex(t: &Tx, defs: &HashMap<&str, &Body>) -> String {
     match t {
         Tx::Lit(s) => s.chars().map(escape).collect(),
-        Tx::Class(c) => class(c),
+        Tx::Class(c) => c.regex(escape),
         Tx::Named(Named::XidStart) => r"[^\W\d]".to_string(),
         Tx::Named(Named::XidContinue) => r"\w".to_string(),
         Tx::Ref(name) => match defs.get(name.as_str()) {

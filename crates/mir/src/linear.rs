@@ -570,7 +570,7 @@ pub fn generic_drops<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic>
         if typed.contains(range) {
             continue;
         }
-        let Some((g, args)) = cx.target(callee) else {
+        let Some((g, args)) = cx.items.call_target(callee) else {
             continue;
         };
         for (j, a) in args.iter().enumerate() {
@@ -623,21 +623,6 @@ struct Drops<'a> {
 }
 
 impl Drops<'_> {
-    /// The function a call runs and its type arguments: a trait's method resolved to its
-    /// impl's, where the receiver's type is known. `None` through a type parameter or a `dyn`,
-    /// whose impl is checked where it is written.
-    fn target(&self, callee: &Callee) -> Option<(u32, Vec<Ty>)> {
-        match callee {
-            Callee::Fn { func, args } => Some((*func, args.clone())),
-            Callee::Trait { func, args } => {
-                if matches!(args.first(), Some(Ty::Dyn(..) | Ty::Param(..)) | None) {
-                    return None;
-                }
-                self.items.impl_call(*func, &args[0], args)
-            }
-        }
-    }
-
     /// Whether function `f` may drop a value of its type parameter `k`.
     fn fn_drops(&mut self, f: u32, k: u32) -> bool {
         if let Some(&b) = self.fns.get(&(f, k)) {
@@ -693,7 +678,7 @@ impl Drops<'_> {
                 return true;
             }
         }
-        calls.iter().any(|c| match self.target(c) {
+        calls.iter().any(|c| match self.items.call_target(c) {
             Some((g, args)) => args
                 .iter()
                 .enumerate()

@@ -37,7 +37,7 @@ pub fn dyn_args<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         else {
             continue;
         };
-        let Some((f, args)) = cx.target(callee) else {
+        let Some((f, args)) = cx.items.call_target(callee) else {
             continue;
         };
         for (k, a) in args.iter().enumerate() {
@@ -68,20 +68,6 @@ struct Sized<'a> {
 }
 
 impl Sized<'_> {
-    /// The function a call runs and its type arguments: a trait's method resolved to its impl's,
-    /// where the receiver's type is known. `None` for a call through a `dyn`, or one not known.
-    fn target(&self, callee: &Callee) -> Option<(u32, Vec<Ty>)> {
-        match callee {
-            Callee::Fn { func, args } => Some((*func, args.clone())),
-            Callee::Trait { func, args } => {
-                if matches!(args.first(), Some(Ty::Dyn(..) | Ty::Param(..)) | None) {
-                    return None;
-                }
-                self.items.impl_call(*func, &args[0], args)
-            }
-        }
-    }
-
     /// Whether `t` has no size of its own: a `dyn`, or a struct whose last field is one.
     fn is_unsized(&self, t: &Ty) -> bool {
         match t {
@@ -145,7 +131,7 @@ impl Sized<'_> {
                     }
                     continue;
                 }
-                Callee::Trait { .. } => match self.target(callee) {
+                Callee::Trait { .. } => match self.items.call_target(callee) {
                     Some(t) => t,
                     None => continue,
                 },
