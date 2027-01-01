@@ -43,6 +43,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT or written as objects |
 | [`llvm/`](llvm/README.md) | `moddil-llvm` | The LLVM backend, for release builds: MIR to LLVM IR, through bindings of our own to its C API |
 | [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node and in browsers |
+| [`num/`](num/README.md) | `moddil-num` | Numbers on their bits: conversions, float functions, and how a number is written; what the compiler, the interpreter and the runtime share |
 | [`rt/`](rt/README.md) | `moddil-rt` | The runtime native code calls: traps, the heap, tasks, numbers and text |
 | [`rt-main/`](rt-main/README.md) | `moddil-rt-main` | A built program's `main`: the static library `moddil build` links with |
 | [`show/`](show/README.md) | `moddil-show` | Values shown as the interpreter writes them, from a description of their types |
@@ -73,6 +74,7 @@ Each crate, and the crates of the workspace it depends on, those that depend on 
 ```text
 moddil-env           (no crate of the workspace)
 moddil-grammar       (no crate of the workspace)
+moddil-num           (no crate of the workspace)
 moddil-sched         (no crate of the workspace)
 moddil-sources       (no crate of the workspace)
 moddil-syntax        (no crate of the workspace)
@@ -80,18 +82,18 @@ moddil-test-support  (no crate of the workspace)
 moddil-fmt           syntax
 moddil-os            env, sched
 moddil-project       env, syntax
-moddil-rt            os, sched
+moddil-show          num
+moddil-rt            num, os, sched
 moddil-sema          env, project, sources, syntax
 moddil-layout        sema, syntax
 moddil-py            sema
-moddil-rt-wasm       rt
-moddil-show          rt
-moddil-ffi           layout
-moddil-mir           env, layout, rt, sema, syntax
 moddil-rt-main       rt, show
+moddil-rt-wasm       rt
+moddil-ffi           layout
+moddil-mir           env, layout, num, sema, syntax
 moddil-gpu           layout, mir, sema, syntax
 moddil-interp        env, ffi, gpu, layout, mir, os, project, sched, sema, syntax
-moddil-lower         gpu, layout, mir, rt, sema, syntax
+moddil-lower         gpu, layout, mir, num, rt, sema, syntax
 moddil-lsp           fmt, interp, project, sema, sources, syntax
 moddil-native        env, ffi, interp, layout, lower, mir, os, project, rt, sema, show, syntax
 moddil-llvm          env, interp, layout, lower, mir, native, rt, sema, syntax

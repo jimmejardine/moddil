@@ -199,7 +199,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         Ok(self.boolean(holds))
     }
 
-    /// The runtime's `i128` operation `code` on `x` and `y` (`moddil_rt::num::wide`): its
+    /// The runtime's `i128` operation `code` on `x` and `y` (`moddil_num::wide`): its
     /// result as an `i128` if `both`, or just its low word.
     fn i128_op(&mut self, code: u32, x: Self::V, y: Self::V, both: bool) -> Self::V {
         let (xl, xh) = self.split(x);
@@ -417,7 +417,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// An integer `x` of type `from` converted to the integer type `to`, in the function's own
     /// code: whether `to` holds its value, and the conversion's result (for `checked_to`, the
-    /// value where `to` holds it). What `moddil_rt::num::convert` gives.
+    /// value where `to` holds it). What `moddil_num::convert` gives.
     fn convert_int(
         &mut self,
         op: ConvertOp,
@@ -464,7 +464,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         Ok((ok, self.pick(ok, low, end)))
     }
 
-    /// The number `x` converted by `moddil_rt::num::convert` in the host, its type and the one
+    /// The number `x` converted by `moddil_num::convert` in the host, its type and the one
     /// it is converted to with their codes: whether it gave a value, and the value.
     fn convert_in_host(
         &mut self,
@@ -475,7 +475,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
     ) -> Result<(Self::Cond, Self::V), CompileError> {
         let name = op.name();
         let (lo, hi) = self.number_words(x, from)?;
-        let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
+        let how = moddil_num::CONVERSIONS.iter().position(|h| *h == name);
         let Some(how) = how else {
             return unsupported(name);
         };
@@ -564,7 +564,7 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         y: Self::V,
     ) -> Result<Self::V, CompileError> {
         let name = op.name();
-        let Some(k) = moddil_rt::FLOAT_FNS.iter().position(|f| *f == name) else {
+        let Some(k) = moddil_num::FLOAT_FNS.iter().position(|f| *f == name) else {
             return unsupported(name);
         };
         let k = self.int32(k as u32);

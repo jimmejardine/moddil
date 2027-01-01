@@ -189,7 +189,7 @@ impl Types {
             Node::Bool => (mem.bits(p, 1) & 1 == 1).to_string(),
             Node::Char => char::from_u32(mem.bits(p, 4) as u32)
                 .map_or_else(|| "?".to_string(), |c| format!("{c:?}")),
-            Node::Num { code, bytes } => moddil_rt::num::text(*code, mem.bits(p, *bytes)),
+            Node::Num { code, bytes } => moddil_num::text(*code, mem.bits(p, *bytes)),
             Node::Ref { mutable, to } => {
                 let shown = match to {
                     // Text is shown as itself, in quotes, as the interpreter shows it.

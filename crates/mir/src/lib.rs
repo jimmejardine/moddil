@@ -53,8 +53,8 @@ pub use intrinsic::{
     MemOp, PackedOp, Prim, PtrOp, SimdOp, SliceOp, StrOp, TextOp, TileOp, builtin, intrinsic,
 };
 pub use lanes::{LanePair, Lanewise, tree};
-pub use moddil_rt::half;
-pub use moddil_rt::num::{float_f32, float_f64};
+pub use moddil_num::half;
+pub use moddil_num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
 pub use proven::{Elided, Ensured, Left, Why, verifying};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};

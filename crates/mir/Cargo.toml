@@ -12,7 +12,7 @@ publish.workspace = true
 [dependencies]
 moddil-env.workspace = true
 moddil-layout.workspace = true
-moddil-rt.workspace = true
+moddil-num.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true
 salsa.workspace = true

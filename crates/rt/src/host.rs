@@ -8,15 +8,15 @@
 
 use crate::Trapped;
 
-/// Conversion `how` (by its number in [`crate::num::CONVERSIONS`]) of the number of type `from`
+/// Conversion `how` (by its number in [`moddil_num::CONVERSIONS`]) of the number of type `from`
 /// with bits `lo`, `hi` to type `to`: 1 and its bits at `out` (two words), or 0 if there is
 /// none.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_convert")]
 pub extern "C" fn convert(how: u32, from: u32, lo: u64, hi: u64, to: u32, out: *mut u64) -> u8 {
     let bits = u128::from(lo) | (u128::from(hi) << 64);
-    let how = crate::num::CONVERSIONS[how as usize];
-    match crate::num::convert(how, from, bits, to) {
+    let how = moddil_num::CONVERSIONS[how as usize];
+    match moddil_num::convert(how, from, bits, to) {
         Some(v) => {
             put_words(out, v);
             1
@@ -74,25 +74,25 @@ pub extern "C" fn text(
         104 => text_at(p, n).to_uppercase(),
         105 => text_at(p, n).to_lowercase(),
         106 => text_at(p, n).trim().to_string(),
-        107 | 108 => crate::num::fixed_text(code == 107, lo, hi as usize),
+        107 | 108 => moddil_num::fixed_text(code == 107, lo, hi as usize),
         // The digits and the case travel in the high word: `(digits + 1) * 2 + upper`.
         109 | 110 => {
             let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
-            crate::num::exp_text(code == 109, lo, digits, hi & 1 == 1)
+            moddil_num::exp_text(code == 109, lo, digits, hi & 1 == 1)
         }
         // A 16-bit float's fixed digits (111 `f16`, 112 `bf16`) and exponent form (113, 114),
         // as 107 to 110 carry them.
         111..=114 => {
             let name = if code % 2 == 1 { "f16" } else { "bf16" };
-            let c = crate::num::code(name).unwrap_or(0);
+            let c = moddil_num::code(name).unwrap_or(0);
             if code <= 112 {
-                crate::num::float_text_of(c, u128::from(lo), Some(hi as usize), None)
+                moddil_num::float_text_of(c, u128::from(lo), Some(hi as usize), None)
             } else {
                 let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
-                crate::num::float_text_of(c, u128::from(lo), digits, Some(hi & 1 == 1))
+                moddil_num::float_text_of(c, u128::from(lo), digits, Some(hi & 1 == 1))
             }
         }
-        k => crate::num::text(k, bits),
+        k => moddil_num::text(k, bits),
     };
     keep(s, len)
 }

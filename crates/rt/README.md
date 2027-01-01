@@ -8,8 +8,8 @@ JIT-compiled code is given these functions' addresses; a built program links the
 
 ## What it does not do
 
-- It compiles nothing, and the interpreter does not use it for running (it has its own machine),
-  only its number functions.
+- It compiles nothing, and the interpreter does not use it: it has its own machine. What a
+  number is on its bits, which both need, is `moddil-num`'s.
 - It does not decide who runs next: `moddil-sched`. It does not talk to the OS: `moddil-os`.
 - For wasm32 it is built by `moddil-rt-wasm`; a built program's `main` is `moddil-rt-main`.
 

@@ -1,10 +1,14 @@
-//! The number conversions (`num.convert.1`) and how numbers are written, on bits: both
-//! interpreter's (through `moddil_mir::convert` and `moddil_mir::num_text`) and native code's.
-//!
-//! A number type is a code: 0 for `int` (an `i64`, its bits in the low 64), then [`NUMS`]' from
-//! 1.
+#![doc = include_str!("../README.md")]
 
-/// Float function `name` of the prelude (`num.float.fn.1`, one of [`crate::FLOAT_FNS`]) on
+pub mod half;
+
+/// The float functions [`float_f64`] computes, by the number compiled code names one by.
+pub const FLOAT_FNS: &[&str] = &[
+    "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "log10", "abs",
+    "floor", "ceil", "trunc", "atan2", "powf", "min", "max",
+];
+
+/// Float function `name` of the prelude (`num.float.fn.1`, one of [`FLOAT_FNS`]) on
 /// `f64`s, by `libm`, so every platform and runner gives the same bits; `y` is the second
 /// argument of those that take two. `None` for another name.
 pub fn float_f64(name: &str, x: f64, y: f64) -> Option<f64> {
@@ -122,11 +126,11 @@ impl N {
         self.is_float() && self.bits() == 32
     }
     /// For `f16` or `bf16`: which.
-    fn half(self) -> Option<crate::half::Half> {
+    fn half(self) -> Option<half::Half> {
         if self.odd().is_some() {
             return None;
         }
-        crate::half::Half::of_name(NUMS[self.0 as usize - 1].0)
+        half::Half::of_name(NUMS[self.0 as usize - 1].0)
     }
     fn is_u128(self) -> bool {
         !self.is_signed() && self.bits() == 128
@@ -175,7 +179,7 @@ fn int(n: N, v: i128) -> u128 {
 /// The `f64` a float of type `n` holds (an `f32`, `f16` or `bf16` widened exactly).
 fn float(n: N, bits: u128) -> f64 {
     if let Some(h) = n.half() {
-        crate::half::to_f64(h, bits as u16)
+        half::to_f64(h, bits as u16)
     } else if n.is_f32() {
         f64::from(f32::from_bits(bits as u32))
     } else {
@@ -186,7 +190,7 @@ fn float(n: N, bits: u128) -> f64 {
 /// The bits of float type `n` for `v`, rounded to it if it is narrower than an `f64`.
 fn from_float(n: N, v: f64) -> u128 {
     if let Some(h) = n.half() {
-        u128::from(crate::half::from_f64(h, v))
+        u128::from(half::from_f64(h, v))
     } else if n.is_f32() {
         u128::from((v as f32).to_bits())
     } else {
@@ -289,7 +293,7 @@ pub fn text(code: u32, bits: u128) -> String {
         None => (bits as u64 as i64).to_string(),
         Some(n) if n.is_float() => {
             if let Some(h) = n.half() {
-                crate::half::text(h, bits as u16)
+                half::text(h, bits as u16)
             } else if n.is_f32() {
                 format!("{:?}", f32::from_bits(bits as u32))
             } else {
@@ -352,14 +356,14 @@ pub fn float_text_of(code: u32, bits: u128, digits: Option<usize>, exp: Option<b
             Some(upper) => exp_text(n.is_f32(), bits as u64, digits, upper),
         };
     };
-    let x = crate::half::to_f64(h, bits as u16);
+    let x = half::to_f64(h, bits as u16);
     match exp {
         None => format!("{:.*}", digits.unwrap_or(0), x),
         Some(upper) => {
             let s = match digits {
                 Some(d) => format!("{x:.d$e}"),
                 None => {
-                    let y: f64 = crate::half::text(h, bits as u16).parse().unwrap_or(x);
+                    let y: f64 = half::text(h, bits as u16).parse().unwrap_or(x);
                     format!("{y:e}")
                 }
             };

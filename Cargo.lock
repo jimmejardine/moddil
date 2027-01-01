@@ -1311,6 +1311,7 @@ dependencies = [
  "moddil-gpu",
  "moddil-layout",
  "moddil-mir",
+ "moddil-num",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",
@@ -1342,7 +1343,7 @@ dependencies = [
  "la-arena",
  "moddil-env",
  "moddil-layout",
- "moddil-rt",
+ "moddil-num",
  "moddil-sema",
  "moddil-syntax",
  "salsa",
@@ -1381,6 +1382,13 @@ dependencies = [
  "sha2",
  "wasmtime-internal-jit-icache-coherence",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moddil-num"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -1427,6 +1435,7 @@ dependencies = [
  "libm",
  "loom",
  "moddil-env",
+ "moddil-num",
  "moddil-os",
  "moddil-sched",
  "shuttle",
@@ -1473,7 +1482,7 @@ dependencies = [
 name = "moddil-show"
 version = "0.0.0"
 dependencies = [
- "moddil-rt",
+ "moddil-num",
 ]
 
 [[package]]

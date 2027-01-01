@@ -62,7 +62,7 @@ pub fn is_float(ty: &Ty) -> bool {
 }
 
 /// For `f16` or `bf16`: the runtime's code for it, 0 or 1. Such a float is its bits, an `i16`,
-/// and its arithmetic is done on the `f64` it is, rounded back once ([`moddil_rt::half`]).
+/// and its arithmetic is done on the `f64` it is, rounded back once ([`moddil_num::half`]).
 pub fn half_code(ty: &Ty) -> Option<u32> {
     match ty {
         Ty::Num(Num::F16) => Some(0),

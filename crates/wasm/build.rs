@@ -10,8 +10,8 @@ use std::process::Command;
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let root = manifest.join("../..");
-    // The runtime and what it is built from: its scheduler too.
-    for dir in ["crates/rt", "crates/rt-wasm", "crates/sched"] {
+    // The runtime and what it is built from: its scheduler and its numbers too.
+    for dir in ["crates/rt", "crates/rt-wasm", "crates/sched", "crates/num"] {
         println!(
             "cargo::rerun-if-changed={}",
             root.join(dir).join("src").display()

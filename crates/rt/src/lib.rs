@@ -8,12 +8,10 @@ mod deferred;
 mod executors;
 mod files;
 pub mod frames;
-pub mod half;
 mod hash;
 pub mod host;
 #[cfg(target_arch = "x86_64")]
 pub mod landing;
-pub mod num;
 #[cfg(not(target_arch = "wasm32"))]
 mod numa;
 mod os;
@@ -391,18 +389,18 @@ pub extern "C" fn fmod(a: f64, b: f64) -> f64 {
     libm::fmod(a, b)
 }
 
-/// The low word of an `i128` operation native code leaves to the runtime ([`num::wide`]).
+/// The low word of an `i128` operation native code leaves to the runtime ([`moddil_num::wide`]).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_i128_lo")]
 pub extern "C" fn i128_lo(op: u32, alo: u64, ahi: u64, blo: u64, bhi: u64) -> u64 {
-    num::wide(op, alo, ahi, blo, bhi) as u64
+    moddil_num::wide(op, alo, ahi, blo, bhi) as u64
 }
 
 /// Its high word.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_i128_hi")]
 pub extern "C" fn i128_hi(op: u32, alo: u64, ahi: u64, blo: u64, bhi: u64) -> u64 {
-    (num::wide(op, alo, ahi, blo, bhi) >> 64) as u64
+    (moddil_num::wide(op, alo, ahi, blo, bhi) >> 64) as u64
 }
 
 /// `a % b` on `f32`s.
@@ -412,27 +410,27 @@ pub extern "C" fn fmodf(a: f32, b: f32) -> f32 {
     libm::fmodf(a, b)
 }
 
-/// The float functions, by number ([`FLOAT_FNS`]), on `f64`s.
+/// The float functions, by number ([`moddil_num::FLOAT_FNS`]), on `f64`s.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_fn")]
 pub extern "C" fn float_fn(which: u32, x: f64, y: f64) -> f64 {
-    let name = FLOAT_FNS.get(which as usize).copied().unwrap_or("");
-    num::float_f64(name, x, y).unwrap_or(f64::NAN)
+    let name = moddil_num::FLOAT_FNS
+        .get(which as usize)
+        .copied()
+        .unwrap_or("");
+    moddil_num::float_f64(name, x, y).unwrap_or(f64::NAN)
 }
 
 /// The same on `f32`s, by `libm`'s `f32` functions, as the interpreter computes them.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_fn_f32")]
 pub extern "C" fn float_fn_f32(which: u32, x: f32, y: f32) -> f32 {
-    let name = FLOAT_FNS.get(which as usize).copied().unwrap_or("");
-    num::float_f32(name, x, y).unwrap_or(f32::NAN)
+    let name = moddil_num::FLOAT_FNS
+        .get(which as usize)
+        .copied()
+        .unwrap_or("");
+    moddil_num::float_f32(name, x, y).unwrap_or(f32::NAN)
 }
-
-/// The float functions [`float_fn`] computes, by number.
-pub const FLOAT_FNS: &[&str] = &[
-    "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "log10", "abs",
-    "floor", "ceil", "trunc", "atan2", "powf", "min", "max",
-];
 
 /// The text at `ptr` (`len` bytes of UTF-8) as a `&str`.
 ///
@@ -459,24 +457,24 @@ pub extern "C" fn char_at_byte(ptr: *const u8, len: u64, at: i64) -> u32 {
 }
 
 /// The bits of the float the text is nearest to, an `f32`'s if `f32` is not 0
-/// (`num::float_bits`).
+/// (`moddil_num::float_bits`).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_bits")]
 pub extern "C" fn float_bits(ptr: *const u8, len: u64, f32: u8) -> u64 {
-    num::float_bits(f32 != 0, text(ptr, len))
+    moddil_num::float_bits(f32 != 0, text(ptr, len))
 }
 
 /// The bits of the 16-bit float the text is nearest to, rounded once: a `bf16`'s if `bf16` is
-/// not 0, else an `f16`'s (`half::from_decimal`).
+/// not 0, else an `f16`'s (`moddil_num::half::from_decimal`).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_half_bits")]
 pub extern "C" fn half_bits(ptr: *const u8, len: u64, bf16: u8) -> u32 {
     let h = if bf16 != 0 {
-        half::Half::Bf16
+        moddil_num::half::Half::Bf16
     } else {
-        half::Half::F16
+        moddil_num::half::Half::F16
     };
-    u32::from(half::from_decimal(h, text(ptr, len)))
+    u32::from(moddil_num::half::from_decimal(h, text(ptr, len)))
 }
 
 /// A 16-bit float (`f16` for `kind` 0, `bf16` for 1) with bits `bits` as the `f64` it is,
@@ -484,14 +482,17 @@ pub extern "C" fn half_bits(ptr: *const u8, len: u64, bf16: u8) -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_half_to_f64")]
 pub extern "C" fn half_to_f64(kind: u32, bits: u32) -> f64 {
-    half::to_f64(half::Half::of_code(kind), bits as u16)
+    moddil_num::half::to_f64(moddil_num::half::Half::of_code(kind), bits as u16)
 }
 
 /// The bits of the 16-bit float (`f16` for `kind` 0, `bf16` for 1) nearest `x`, rounded once.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_half_from_f64")]
 pub extern "C" fn half_from_f64(kind: u32, x: f64) -> u32 {
-    u32::from(half::from_f64(half::Half::of_code(kind), x))
+    u32::from(moddil_num::half::from_f64(
+        moddil_num::half::Half::of_code(kind),
+        x,
+    ))
 }
 
 /// Whether bytes `a` to `b` of the text are text: in range, in order, on character boundaries.

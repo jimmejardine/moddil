@@ -849,9 +849,6 @@ something that belongs to neither end.
   lines), so `crates/native`, `crates/llvm`, `crates/wasm`, `crates/lsp` and the CLI depend on
   the interpreter to check before they compile. These move to a crate of their own, below
   every runner (L).
-- `crates/mir` depends on the runtime, `crates/rt`, for the conversions between number types
-  and a number's text (`moddil_rt::num`): functions of bits, with no runtime in them. They
-  move to a small crate both use, and the compiler's middle no longer builds the scheduler.
 - `crates/llvm` and `crates/wasm` depend on `crates/native`, the Cranelift backend, for what
   is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
   functions. That is a crate of what the backends share, beside `crates/lower`,

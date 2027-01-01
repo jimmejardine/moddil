@@ -11,6 +11,7 @@ publish.workspace = true
 
 [dependencies]
 moddil-sched.workspace = true
+moddil-num.workspace = true
 libm.workspace = true
 
 [dev-dependencies]
