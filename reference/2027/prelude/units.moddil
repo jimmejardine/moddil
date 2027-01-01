@@ -28,6 +28,12 @@ fn __rescale(x: int, n: int, d: int, mode: Round) -> int {
     }
 }
 
+// As `__rescale`, of a sized integer's quantity, widened to an `int`: the result as a `T`, a trap
+// if `T` does not hold it (`unit.to.1`).
+fn __rescale_as<T: Number>(x: int, n: int, d: int, mode: Round) -> T {
+    __rescale(x, n, d, mode).to::<T>() ?! "the converted quantity is outside its type's range"
+}
+
 // Text that is not a quantity of the dimension wanted (`unit.parse.1`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct UnitParseError;

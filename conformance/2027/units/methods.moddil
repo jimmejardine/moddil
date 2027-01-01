@@ -63,3 +63,17 @@ test "a compound unit in brackets" {
     let w: f64[m / s] = v.to_unit::<[m / s]>();
     w  // => 25.0
 }
+
+// A sized integer's quantity takes a rounding mode as an `int`'s does, and keeps its type.
+test "a sized integer's quantity is rounded to another unit" {
+    let x: i32[cm] = 250[cm];
+    let y: i32[m] = x.to_unit::<[m]>(Round::NearestEven);
+    let b: u8[cm] = 199[cm];
+    let r = &b;
+    (y.value_in::<[m]>(), r.to_unit::<[m]>(Round::Down).value_in::<[m]>())  // => (2, 1)
+}
+
+test "a rounded conversion traps on what the type does not hold" {
+    let b: u8[m] = 3[m];
+    b.to_unit::<[cm]>(Round::Down);  //~ trap
+}

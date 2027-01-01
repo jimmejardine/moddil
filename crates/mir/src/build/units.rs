@@ -96,7 +96,8 @@ impl Builder<'_> {
 impl Builder<'_> {
     /// `x.to_unit::<[u]>()` and the like, on a quantity (`unit.to.1`): `x`'s value (read through
     /// its borrow, if it is one), converted where the call's conversion says; or, for
-    /// `x.to_unit::<[u]>(mode)`, `x · n / d` rounded by the prelude's `__rescale`.
+    /// `x.to_unit::<[u]>(mode)`, `x · n / d` rounded by the prelude's `__rescale` (`__rescale_as`
+    /// for a sized integer).
     pub(super) fn unit_method(
         &mut self,
         dest: Local,
@@ -105,7 +106,7 @@ impl Builder<'_> {
         args: &[ExprId],
     ) {
         let (through, rescale) = match self.types.unit_rescale(e) {
-            Some((n, d, through)) => (through, Some((n, d))),
+            Some((n, d, through, sized)) => (through, Some((n, d, sized))),
             None => (self.types.unit_passthrough(e).unwrap_or(false), None),
         };
         let value = if through {
@@ -119,11 +120,22 @@ impl Builder<'_> {
         };
         match rescale {
             None => self.cfg.assign(dest, crate::Rvalue::Use(value)),
-            Some((n, d)) => {
+            Some((n, d, sized)) => {
                 let mode = self.operand(args[0], &[]);
+                // A sized integer is widened to the `int` the prelude rescales, and the
+                // result converted back, which traps if the type does not hold it.
+                let (value, func, targs) = match sized {
+                    None => (value, "__rescale", Vec::new()),
+                    Some(t) => {
+                        let wide = self.temp(Ty::Int);
+                        self.cfg.assign(wide, crate::Rvalue::Widen(value, Ty::Int));
+                        let wide = Operand::Copy(Place::local(wide));
+                        (wide, "__rescale_as", vec![t])
+                    }
+                };
                 let callee = moddil_sema::Callee::Fn {
-                    func: self.prelude_fn("__rescale"),
-                    args: Vec::new(),
+                    func: self.prelude_fn(func),
+                    args: targs,
                 };
                 let int = |v: i128| Operand::Const(Const::Int(v as i64));
                 let range = self.range(e);

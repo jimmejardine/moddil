@@ -146,8 +146,10 @@ whose `blend` of two quantities gives one in the first's unit;
 `sqrt` gives the unit to the power one half.
 
 **unit.to.1** `x.to_unit::<[u]>()` is `x` in unit `u` of its dimension, and `x.value_in::<[u]>()` its
-number in `u`. An `int` quantity converts to a unit it is not a whole number of with a rounding
-mode: `250[cm].to_unit::<[m]>(Round::NearestEven)` is `2[m]`.
+number in `u`. A quantity of `int`, or of an integer type that widens to it (**num.widen.1**),
+converts to a unit it is not a whole number of with a rounding mode:
+`250[cm].to_unit::<[m]>(Round::NearestEven)` is `2[m]`. The result has the quantity's type, and a
+value that type does not hold traps. No other quantity takes a rounding mode (E0226).
 
 **unit.with.1** `x.with_unit::<[u]>()` is plain number `x` as a quantity in `u`.
 

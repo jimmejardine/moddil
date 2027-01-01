@@ -1,4 +1,4 @@
-// covers: unit.decl.4, unit.conv.3, unit.param.2, unit.fmt.2, unit.type.2, unit.method.2
+// covers: unit.decl.4, unit.conv.3, unit.param.2, unit.fmt.2, unit.type.2, unit.method.2, unit.to.1
 
 dimension Length;
 dimension Time;
@@ -101,4 +101,18 @@ fn raised(a: f64[m], b: f64[cm]) -> f64 {
         .powi(2);  //~ E0227
     let fine = a.powi(65536) + b.powi(65536);
     1.0
+}
+
+// A rounding mode converts an integer an `int` holds: not a wider one, and not a float, which
+// converts without one.
+fn wide(x: u64[cm]) -> u64[m] {
+    x.to_unit::<[m]>(Round::Down)  //~ E0226
+}
+
+fn float(x: f64[cm]) -> f64[m] {
+    x.to_unit::<[m]>(Round::Down)  //~ E0226
+}
+
+fn unrounded(x: i32[cm]) -> i32[m] {
+    x  //~ E0225
 }

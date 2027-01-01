@@ -700,12 +700,18 @@ impl Checker<'_> {
         if let [mode] = args {
             let mode_ty = self.round_ty();
             self.check(*mode, &mode_ty);
-            if *b != Ty::Int {
-                self.report(
-                    Code::E0226,
-                    range,
-                    "a rounding mode converts an `int` quantity; a float converts without one",
-                );
+            let integer = matches!(b, Ty::Num(n) if !n.is_float());
+            if *b != Ty::Int && !(integer && super::widens(b, &Ty::Int)) {
+                let why = if integer {
+                    format!(
+                        "a rounding mode converts a quantity of `int` or of an integer type an \
+                         `int` holds, and `{}` is not one",
+                        self.show(b)
+                    )
+                } else {
+                    "a float converts without a rounding mode".to_string()
+                };
+                self.report(Code::E0226, range, why);
                 return Ty::Error;
             }
             let conv = self.items.conversion(u, v, point);
@@ -725,7 +731,8 @@ impl Checker<'_> {
                 );
                 return Ty::Error;
             }
-            self.out.unit_rescales.insert(e, (n, d, through));
+            let sized = (*b != Ty::Int).then(|| b.clone());
+            self.out.unit_rescales.insert(e, (n, d, through, sized));
             return result;
         }
         self.no_args(args);

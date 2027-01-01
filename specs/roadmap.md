@@ -29,13 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P186. The advice for a sized integer's quantity leads to another error** (`crates/sema`
-`check/units.rs`; S). Found by reading the checker line by line, January 2027. `fn metres(x:
-i32[cm]) -> i32[m] { x }` gives `E0225`, which says to convert with `.to_unit::<[…]>(Round::…)`;
-doing so gives `E0226`, "a rounding mode converts an `int` quantity; a float converts without one".
-`E0225` is given for every integer type and `E0226` accepts only `int`: a rounding mode converts a
-quantity of any integer type.
-
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless

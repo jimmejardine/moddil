@@ -143,7 +143,7 @@ pub struct Inference {
     unit_passthrough: HashMap<ExprId, bool>,
     /// The `to_unit::<[u]>(mode)` calls on `int` quantities (`unit.to.1`): the factor, a ratio
     /// `n / d`, and whether the receiver is read through a borrow.
-    unit_rescales: HashMap<ExprId, (i128, i128, bool)>,
+    unit_rescales: HashMap<ExprId, (i128, i128, bool, Option<Ty>)>,
     /// The values of the patterns written with units, in their scrutinee's unit (`unit.pat.1`):
     /// a literal's, or a range's bounds.
     pat_values: HashMap<PatId, (IntValue, Option<IntValue>)>,
@@ -342,10 +342,10 @@ impl Inference {
         self.unit_parses.get(&e)
     }
 
-    /// For `x.to_unit::<[u]>(mode)` on an `int` quantity (`unit.to.1`): its factor `n / d`, and
-    /// whether `x` is read through a borrow.
-    pub fn unit_rescale(&self, e: ExprId) -> Option<(i128, i128, bool)> {
-        self.unit_rescales.get(&e).copied()
+    /// For `x.to_unit::<[u]>(mode)` on an integer quantity (`unit.to.1`): its factor `n / d`,
+    /// whether `x` is read through a borrow, and its number type if that is not `int`.
+    pub fn unit_rescale(&self, e: ExprId) -> Option<(i128, i128, bool, Option<Ty>)> {
+        self.unit_rescales.get(&e).cloned()
     }
 
     /// For a hole of `fmt"…"`: the `Display::fmt` it calls.
