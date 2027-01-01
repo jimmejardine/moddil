@@ -13,7 +13,9 @@
 //! (`os.file.cancel.2`): its task gives way, so the tasks that are ready run before it is done,
 //! and one cancelled by then unwinds there, the call not made (and not counted). Closing a
 //! file and moving its position ask nothing, as the OS's do not: they are done at once, by a
-//! cancelled task too.
+//! cancelled task too. Where cancelled writes are cut (`cut_cancelled_writes`), a write
+//! cancelled while it is pending has written a seeded count of its first bytes, as one the OS
+//! had taken the first of, and not the rest, has: its task unwinds all the same.
 
 use collections::TreeMap;
 use fs::{Fs, FsError, FsErrorKind, MemFs, Metadata, Mode, SeekFrom};
@@ -42,6 +44,8 @@ pub struct State {
     failure: FsErrorKind,
     lies: bool,
     tears: bool,
+    /// Whether a write cancelled while it is pending has written some of its first bytes.
+    cuts: bool,
     rng: Seeded,
 }
 
@@ -54,7 +58,7 @@ pub struct SimDisk {
 impl SimDisk {
     /// An empty disk with no faults, whose torn writes are seeded by `seed`.
     pub fn new(seed: int) -> SimDisk {
-        SimDisk { inner: MemFs::new(), state: Mutex::new(State { durable: TreeMap::new(), dirty: TreeMap::new(), open: TreeMap::new(), used: 0, capacity: None, calls: 0, failing: None, failure: FsErrorKind::Other, lies: false, tears: false, rng: seeded(seed) }) }
+        SimDisk { inner: MemFs::new(), state: Mutex::new(State { durable: TreeMap::new(), dirty: TreeMap::new(), open: TreeMap::new(), used: 0, capacity: None, calls: 0, failing: None, failure: FsErrorKind::Other, lies: false, tears: false, cuts: false, rng: seeded(seed) }) }
     }
 
     /// From now on it holds `bytes` at most: a write that would take it past is `Full`, and
@@ -87,6 +91,14 @@ impl SimDisk {
     pub fn tear_writes(&self, tears: bool) with suspend {
         let mut st = self.state.lock();
         st.tears = tears;
+    }
+
+    /// From now on a write cancelled while it is pending is cut, or not: it has written a
+    /// seeded count of its first bytes (none to all of them), in order, and the position is
+    /// past them, where otherwise it has written nothing (`os.file.cancel.2`).
+    pub fn cut_cancelled_writes(&self, cuts: bool) with suspend {
+        let mut st = self.state.lock();
+        st.cuts = cuts;
     }
 
     /// How many bytes its files hold.
@@ -150,6 +162,49 @@ impl SimDisk {
     fn enter(&self, path: &str) with suspend, fail(FsError) {
         yield_now();
         self.count(path)?;
+    }
+
+    /// A write of `bytes` to `file` begins, as [`SimDisk::enter`]: its task, cancelled while
+    /// it is pending, unwinds here too, with some of the first bytes written where cancelled
+    /// writes are cut. `at` is where it writes, or none for the file's position.
+    fn enter_write(&self, file: int, o: &Open, at: Option<int>, bytes: &[u8]) with suspend, fail(FsError) {
+        {
+            errdefer {
+                self.cut(file, o, at, bytes);
+            }
+            yield_now();
+        }
+        self.count(&o.path)?;
+    }
+
+    /// What a cancelled write of `bytes` wrote, where cancelled writes are cut: a seeded count
+    /// of its first bytes, or as many of them as the disk has room for.
+    fn cut(&self, file: int, o: &Open, at: Option<int>, bytes: &[u8]) with suspend {
+        let kept = {
+            let mut st = self.state.lock();
+            if st.cuts { st.rng.below(bytes.len() + 1) } else { 0 }
+        };
+        if kept > 0 {
+            try { self.put(file, o, at, &bytes[..kept])? } catch {
+                _ => {}
+            }
+        }
+    }
+
+    /// Writes `bytes` to `file`, at `at` or at its position, taking the room they need.
+    fn put(&self, file: int, o: &Open, at: Option<int>, bytes: &[u8]) with suspend, fail(FsError) {
+        let size = self.inner.metadata_open(file)?.size;
+        let start = match at {
+            Some(a)           => a,
+            None if o.appends => size,
+            None              => self.inner.seek(file, SeekFrom::Current(0))?,
+        };
+        let end = start + bytes.len();
+        self.grow(&o.path, if end > size { end - size } else { 0 })?;
+        match at {
+            Some(a) => self.inner.write_at(file, a, bytes)?,
+            None    => self.inner.write(file, bytes)?,
+        }
     }
 
     /// Counts a call, which fails if it is the one to.
@@ -238,12 +293,8 @@ impl Fs for SimDisk {
 
     fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
         let o = self.opened(file)?;
-        self.enter(&o.path)?;
-        let size = self.inner.metadata_open(file)?.size;
-        let at = if o.appends { size } else { self.inner.seek(file, SeekFrom::Current(0))? };
-        let end = at + bytes.len();
-        self.grow(&o.path, if end > size { end - size } else { 0 })?;
-        self.inner.write(file, bytes)?;
+        self.enter_write(file, &o, None, bytes)?;
+        self.put(file, &o, None, bytes)?;
     }
 
     fn close(&self, file: int) with suspend, fail(FsError) {
@@ -278,11 +329,8 @@ impl Fs for SimDisk {
 
     fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError) {
         let o = self.opened(file)?;
-        self.enter(&o.path)?;
-        let size = self.inner.metadata_open(file)?.size;
-        let end = offset + bytes.len();
-        self.grow(&o.path, if end > size { end - size } else { 0 })?;
-        self.inner.write_at(file, offset, bytes)?;
+        self.enter_write(file, &o, Some(offset), bytes)?;
+        self.put(file, &o, Some(offset), bytes)?;
     }
 
     fn size(&self, path: &str) -> int with suspend, fail(FsError) {

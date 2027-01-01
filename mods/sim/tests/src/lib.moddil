@@ -305,6 +305,40 @@ test "a call cancelled while it is pending is not made" {
     disk.used()  // => 6
 }
 
+// Where cancelled writes are cut, a write cancelled while it is pending has written a seeded
+// count of its first bytes, in order, and no more: none, some or all of them, by the seed.
+test "a write cancelled while it is pending is cut where the disk cuts them" {
+    let mut some = false;
+    let mut seed = 1;
+    while seed <= 8 {
+        let disk = SimDisk::new(seed);
+        disk.cut_cancelled_writes(true);
+        let mut reached = false;
+        with Fs = &disk {
+            let r = try {
+                scope(|s| {
+                    s.spawn(|| {
+                        // Pending at its opening, and then at its write.
+                        wrote("f", "0123456789");
+                        reached = true;
+                    });
+                    // Its task is pending at the opening, and then at the write.
+                    yield_now();
+                    yield_now();
+                    halt()?
+                })?
+            };
+            assert(r.is_err() && !reached);
+            let held = fs::read_to_string("f")?;
+            assert("0123456789".starts_with(held.as_str()));
+            assert(disk.used() == held.len());
+            some = some || (held.len() > 0 && held.len() < 10);
+        }
+        seed += 1;
+    }
+    some  // => true
+}
+
 // One the disk has done is done, whatever cancels its task afterwards; and what a cancelled
 // task's cleanup asks is done, and its files are closed, as the OS's are.
 test "a call done before its task is cancelled is kept, and its cleanup's are made" {
