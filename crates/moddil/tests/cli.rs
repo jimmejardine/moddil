@@ -3119,6 +3119,195 @@ fn a_mods_code_is_kept_until_what_it_is_made_from_changes() {
     assert_eq!(read, names(&["app", "lib"]), "{said}");
 }
 
+/// The two mods of the tests of code kept a mod at a time, in `root`: `app`, whose `main` is
+/// `main`, with `before` written before its code, and `lib`, with `lib_before` before its
+/// own and `halved` what its `halved` gives. `lib` traps in `halved` (its line 2 where
+/// nothing is before), and has a trap of the prelude's reported where it calls (line 11);
+/// `app` has one of its own (`own`, line 3) and one of the prelude's where it calls.
+fn two_mods(root: &Path, before: &str, main: &str, lib_before: &str, halved: &str) -> PathBuf {
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    std::fs::create_dir_all(app.join("src")).expect("a directory");
+    std::fs::create_dir_all(lib.join("src")).expect("a directory");
+    write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n\n\
+         [dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write(
+        lib.join("moddil.toml"),
+        "[mod]\nname = \"lib\"\nedition = \"2027\"\n",
+    );
+    write(
+        lib.join("src/lib.moddil"),
+        &format!(
+            "{lib_before}pub fn halved(n: int, by: int) -> int {{\n    {halved}\n}}\n\n\
+             pub fn through(n: int) -> int {{\n    let a = halved(n, 2);\n    halved(a, n - 4)\n}}\n\n\
+             pub fn past(xs: &Vec<int>) -> int {{\n    xs[xs.len()]\n}}\n\n\
+             pub fn apply<F: Fn(int) -> int>(f: F, n: int) -> int {{\n    f(n) + 1\n}}\n"
+        ),
+    );
+    write(
+        app.join("src/main.moddil"),
+        &format!(
+            "{before}fn own(n: int) -> int {{\n    let xs = [1, 2, 3];\n    xs[n]\n}}\n\n\
+             fn one() -> Vec<int> {{\n    let mut xs: Vec<int> = Vec::new();\n    xs.push(1);\n    xs\n}}\n\n\
+             fn main() {{\n    {main}\n}}\n"
+        ),
+    );
+    app
+}
+
+/// What a command said of where a trap was (each a file's name and a line), and of the mods
+/// whose code it generated and those whose code it read (`--timings`).
+fn traps_and_parts(stdout: &str, stderr: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut traps: Vec<String> = (stdout.lines().chain(stderr.lines()))
+        .filter_map(|l| {
+            // As a command reports it, or as a built program does.
+            let l = l.trim();
+            (l.strip_prefix("╭─[ ").and_then(|l| l.strip_suffix(" ]"))).or(l.strip_prefix("at "))
+        })
+        .map(|at| {
+            let mut parts = at.rsplitn(3, ':');
+            let (_, line, file) = (parts.next(), parts.next(), parts.next());
+            let file = file.unwrap_or_default();
+            let file = file.rsplit(['/', '\\']).next().unwrap_or_default();
+            format!("{file}:{}", line.unwrap_or_default())
+        })
+        .collect();
+    traps.sort();
+    let mods = |part: &str| -> Vec<String> {
+        let inside = part.split_once('(').map_or("", |(_, rest)| rest);
+        let names = inside.split_once(':').map_or("", |(names, _)| names);
+        (names.split(", ").filter(|n| !n.is_empty()))
+            .map(str::to_string)
+            .collect()
+    };
+    let (mut generated, mut read) = (Vec::new(), Vec::new());
+    for line in stderr.lines() {
+        if let Some(parts) = line.strip_prefix("timings: the code of ")
+            && let Some((made, kept)) = parts.split_once(" generated, of ")
+        {
+            generated.extend(mods(made));
+            read.extend(mods(kept));
+        }
+    }
+    for names in [&mut generated, &mut read] {
+        names.sort();
+        names.dedup();
+    }
+    (traps, generated, read)
+}
+
+/// A debug build's code is kept a mod at a time, as a run's is: after a change to the
+/// program's own mod its object alone is compiled, and after a change to the mod it depends
+/// on, that one's; the objects are linked with the program's tables. The program built
+/// traps where one built as one object does (`MODDIL_CODE_PARTS=off`), in each mod's code
+/// and in the prelude's called from each, whatever lines and sites the change moved.
+#[test]
+fn a_builds_code_is_kept_a_mod_at_a_time() {
+    if !cfg!(all(
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    )) {
+        return;
+    }
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-build-parts"));
+    let exe = |name: &str| root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    // The program built from parts and as one object, and run: where it trapped, which
+    // mods' code was generated and which read, and that both say and exit the same.
+    let build = |app: &Path| {
+        let mut ran = Vec::new();
+        let mut said = (Vec::new(), Vec::new());
+        for (name, whole) in [("parts", false), ("whole", true)] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+            cmd.args(["--timings", "build"])
+                .arg(app)
+                .arg("-o")
+                .arg(exe(name))
+                .env("MODDIL_CACHE", root.join("cache"));
+            if whole {
+                cmd.env("MODDIL_CODE_PARTS", "off");
+            }
+            let out = cmd.output().expect("moddil runs");
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            assert!(out.status.success(), "{stderr}");
+            if !whole {
+                let (_, generated, read) = traps_and_parts("", &stderr);
+                said = (generated, read);
+            }
+            let out = Command::new(exe(name)).output().expect("it runs");
+            let (stdout, stderr) = (
+                String::from_utf8_lossy(&out.stdout).to_string(),
+                String::from_utf8_lossy(&out.stderr).to_string(),
+            );
+            let (traps, ..) = traps_and_parts(&stdout, &stderr);
+            ran.push((traps, format!("{stdout}\n{stderr}"), out.status.code()));
+        }
+        assert_eq!(ran[0], ran[1], "parts, then whole");
+        assert_eq!(ran[0].2, Some(70), "{ran:?}");
+        (ran.remove(0).0, said.0, said.1)
+    };
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let has = |names: &[String], name: &str| names.iter().any(|n| n == name);
+    // A trap in the other mod's code.
+    let in_lib = "lib::through(4); let xs = one(); own(xs[0]);";
+    let app = two_mods(&root, "", in_lib, "", "n / by");
+    let (traps, generated, _) = build(&app);
+    assert_eq!(traps, names(&["lib.moddil:2"]));
+    assert!(
+        has(&generated, "app") && has(&generated, "lib"),
+        "{generated:?}"
+    );
+    // The same, built again: found whole, nothing said of the parts.
+    let (traps, generated, read) = build(&app);
+    assert_eq!(traps, names(&["lib.moddil:2"]));
+    assert!(generated.is_empty() && read.is_empty());
+    // The program's own mod changed, its lines and its sites moved: a trap in its own code,
+    // called from the other's, whose code is read.
+    let in_app = "let xs = one(); own(xs[0] - 1); lib::apply(|k: int| own(k), 7); lib::through(4);";
+    let app = two_mods(&root, "// One,\n// two.\n", in_app, "", "n / by");
+    let (traps, generated, read) = build(&app);
+    assert_eq!(traps, names(&["main.moddil:5"]));
+    assert!(
+        has(&generated, "app") && !has(&generated, "lib"),
+        "{generated:?}"
+    );
+    assert!(has(&read, "lib"), "{read:?}");
+    // The mod it depends on changed: its own code is read, and the trap in the other's is
+    // where it is now.
+    let in_lib = "let xs = one(); own(xs[0] - 1); lib::apply(|k: int| k, 7); lib::through(4);";
+    let app = two_mods(&root, "// One,\n// two.\n", in_lib, "", "n / by");
+    build(&app);
+    let app = two_mods(
+        &root,
+        "// One,\n// two.\n",
+        in_lib,
+        "// One.\n",
+        "let m = n + 1; (m - 1) / by",
+    );
+    let (traps, generated, read) = build(&app);
+    assert_eq!(traps, names(&["lib.moddil:3"]));
+    assert!(
+        has(&generated, "lib") && !has(&generated, "app"),
+        "{generated:?}"
+    );
+    assert!(has(&read, "app"), "{read:?}");
+    // The prelude's traps, reported where each mod calls: in the other mod, then in its own.
+    let past = "let xs = one(); lib::past(&xs);";
+    let app = two_mods(&root, "// One.\n", past, "// One.\n", "n / by");
+    let (traps, ..) = build(&app);
+    assert_eq!(traps, names(&["lib.moddil:12"]));
+    let past = "let xs = one(); lib::through(6); xs[3];";
+    let app = two_mods(&root, "// One.\n", past, "// One.\n", "n / by");
+    let (traps, generated, read) = build(&app);
+    assert_eq!(traps, names(&["main.moddil:14"]));
+    assert!(
+        has(&generated, "app") && !has(&generated, "lib"),
+        "{generated:?}"
+    );
+    assert!(has(&read, "lib"), "{read:?}");
+}
+
 /// A mod checked before, the same to its last byte with the same dependencies, is not checked
 /// again: what was found in it is kept in the cache of checked mods, whatever directory it is
 /// read from, and shown as a check shows it. One that changed, or that depends on one that

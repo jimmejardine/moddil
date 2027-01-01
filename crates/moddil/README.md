@@ -107,7 +107,8 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   reads the rest: `--timings` names the mods whose code was generated and those whose code
   was read, with how many functions each way (`timings: the code of 1 mod (greet: 8
   functions) generated, of 3 mods (moddil.com/cli, moddil.com/runtime, the prelude: 125
-  functions) from the cache`; a test's workers say it each). The C functions
+  functions) from the cache`; a test's workers say it each). A debug `moddil build` keeps
+  and links the same objects a mod, and says the same. The C functions
   a program reaches are kept with them (which mods' C code `run` and `test` load and `build`
   links, and whether it runs as WebAssembly): finding them walks all the program reaches, which a
   program that did not change is spared. A method a derive function's template

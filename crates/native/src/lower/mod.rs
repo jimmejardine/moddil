@@ -57,7 +57,7 @@ pub(crate) use build::build;
 pub(crate) use compile::compile_in;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
-pub(crate) use kept::compile_kept;
+pub(crate) use kept::{build_parts, compile_kept};
 use rt::Rt;
 
 /// A program compiled for its entry points, ready to run. Its code is freed when it is dropped,

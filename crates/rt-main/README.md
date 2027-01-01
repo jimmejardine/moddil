@@ -32,6 +32,9 @@ object.
 The static library `moddil build` links a program's object file with: the process's `main`,
 and through it [`moddil-rt`](../rt/README.md).
 
+Where the program is linked from an object for each mod, `main` registers each one's
+unwinding table with where its sites begin (`moddil_unwind_tables`).
+
 ## Rules
 
 - **Nothing here is compiled into the compiler.** The library refers to symbols only a

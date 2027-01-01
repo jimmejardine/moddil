@@ -286,6 +286,29 @@ pub unsafe fn register_from(table: *const u8, base: u32) -> Registration {
     Registration(add(table as usize, (fns, sites, calls)))
 }
 
+/// As [`register_table`], the table's sites counted from `base`: one object of several a
+/// built program is linked from.
+///
+/// # Safety
+///
+/// As [`register_table`]'s.
+pub unsafe fn register_table_from(table: *const u8, base: u32) {
+    let at = table as usize;
+    let known = CODE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|c| c.table == at);
+    if at != 0 && !known {
+        // SAFETY: as the caller promises.
+        let (fns, sites, mut calls) = unsafe { read(table) };
+        for (_, site) in &mut calls {
+            *site += base;
+        }
+        add(at, (fns, sites, calls));
+    }
+}
+
 /// Registers, for as long as the process runs, the module whose table is at `table`, unless it
 /// is already: a built program's, as it starts, or a library's, as C first calls it.
 ///

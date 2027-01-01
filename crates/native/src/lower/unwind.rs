@@ -36,6 +36,8 @@ pub(super) const TABLE: &str = "moddil_unwind_table";
 
 /// Each function's call sites with handlers, and the data the table is written to.
 pub(super) struct Unwinding {
+    /// The table's symbol: [`TABLE`], or a part's own where parts are linked together.
+    name: String,
     table: DataId,
     fns: Vec<Function>,
 }
@@ -54,10 +56,11 @@ struct Function {
 }
 
 impl Unwinding {
-    /// Declares the table in `module`.
-    pub(super) fn declare<M: Module>(module: &mut M) -> Result<Unwinding, String> {
-        let table = data::declare(module, Some(TABLE), true)?;
+    /// Declares the table in `module`, under `name`.
+    pub(super) fn declare<M: Module>(module: &mut M, name: &str) -> Result<Unwinding, String> {
+        let table = data::declare(module, Some(name), true)?;
         Ok(Unwinding {
+            name: name.to_string(),
             table,
             fns: Vec::new(),
         })
@@ -151,7 +154,7 @@ impl Unwinding {
         for f in &self.fns {
             moddil_rt::unwind::pack(&f.calls, &mut last, &mut bytes);
         }
-        let mut table = Data::new(bytes, 8).named(TABLE).writable();
+        let mut table = Data::new(bytes, 8).named(&self.name).writable();
         for (at, id) in starts {
             table.point(at, Addr::Func(id));
         }

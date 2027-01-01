@@ -85,7 +85,12 @@ pub(super) struct Part {
     /// The unit this module is.
     me: u32,
     site_base: DataId,
-    dyn_base: DataId,
+    /// Where the parts are loaded together. Linked together, a vtable's type number is
+    /// the part's own, which nothing reads ([`build`]).
+    dyn_base: Option<DataId>,
+    /// Where the parts are linked together: the part's name among them, which its symbols
+    /// of the program's tables have.
+    linked: Option<String>,
 }
 
 impl Part {
@@ -118,14 +123,30 @@ impl Part {
         format!("{}$status", self.symbol(items, code))
     }
 
-    /// The symbol a site's number is counted from.
-    pub(super) fn site_base(&self) -> DataId {
-        self.site_base
+    /// How `code`'s function is declared here: defined for the others, another's, or,
+    /// one the program's list does not have, this part's alone.
+    pub(super) fn linkage(&self, code: &Code) -> Linkage {
+        match self.names.index_of(code) {
+            Some(i) if self.units[i] == self.me => Linkage::Export,
+            Some(_) => Linkage::Import,
+            None => Linkage::Local,
+        }
     }
 
-    /// The symbol a vtable's type number is counted from.
-    pub(super) fn dyn_base(&self) -> DataId {
+    /// What a site's number is counted from: a symbol whose value it is, where the parts
+    /// are loaded, or a word that holds it, where they are linked.
+    pub(super) fn site_base(&self) -> (DataId, bool) {
+        (self.site_base, self.linked.is_some())
+    }
+
+    /// The symbol a vtable's type number is counted from, where it is.
+    pub(super) fn dyn_base(&self) -> Option<DataId> {
         self.dyn_base
+    }
+
+    /// The name of the part's unwinding table, where it has one of its own.
+    pub(super) fn table(&self) -> Option<String> {
+        (self.linked.as_ref()).map(|tag| format!("{}${tag}", super::unwind::TABLE))
     }
 }
 
@@ -134,14 +155,22 @@ impl Part {
 pub(super) fn site_value<M: Module>(
     module: &mut M,
     b: &mut FunctionBuilder<'_>,
-    base: Option<DataId>,
+    base: Option<(DataId, bool)>,
     n: u32,
 ) -> ir::Value {
-    let Some(base) = base else {
+    let Some((base, word)) = base else {
         return b.ins().iconst(types::I32, i64::from(n));
     };
     let gv = module.declare_data_in_func(base, b.func);
-    let from = b.ins().symbol_value(types::I64, gv);
+    let ptr = module.target_config().pointer_type();
+    let from = b.ins().symbol_value(ptr, gv);
+    if word {
+        // Linked: the word is another object's of the same program.
+        let from = b
+            .ins()
+            .load(types::I32, ir::MemFlagsData::trusted(), from, 0);
+        return b.ins().iadd_imm_s(from, i64::from(n));
+    }
     let site = b.ins().iadd_imm_s(from, i64::from(n));
     b.ins().ireduce(types::I32, site)
 }
@@ -521,34 +550,42 @@ fn load<'db>(
     })
 }
 
-/// The code `entries` reach, loaded from an object for each mod that has some of it: read
-/// from the cache where this compiler made the same object before, compiled and kept where
-/// not. `how` is what the code depends on beside the program (the entries, the threads, the
-/// processor), which the program's whole key is made with. `None` for a program too large
-/// to list, whose code is one object.
-pub(super) fn compile<'db>(
+/// What [`lower`] made of a program: its parts, each an object read or compiled.
+struct Lowered<'db> {
+    whole: Whole,
+    objects: Vec<Vec<u8>>,
+    kept: Vec<bool>,
+    /// Each entry's result.
+    rets: Vec<Ty>,
+    mono: Rc<moddil_mir::Mono<'db>>,
+    values: Rc<Values>,
+}
+
+/// A part's name among those linked together: the mod's, as a symbol has it.
+fn tag(name: &str) -> String {
+    let plain: String = (name.chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let sum = Sha256::digest(name.as_bytes());
+    format!(
+        "{plain}_{:02x}{:02x}{:02x}{:02x}",
+        sum[0], sum[1], sum[2], sum[3]
+    )
+}
+
+/// The code `entries` reach, an object for each mod that has some of it: read from the
+/// cache where this compiler made the same object before, compiled and kept where not.
+/// `linked` if the objects are to link together, not to load. `None` for a program too
+/// large to list, whose code is one object.
+fn lower<'db>(
     db: &'db Database,
     program: Program,
     entries: &[Item],
     threads: Threads,
     spec: TargetSpec,
     isa: &OwnedTargetIsa,
-    how: &str,
-) -> Result<Option<Compiled<'db>>, String> {
-    let how = format!("parts {how}");
-    // The program as it was run before: its parts, each by its key.
-    let keys = |whole: &[u8]| {
-        let whole = postcard::from_bytes::<Whole>(whole).ok()?;
-        Some(whole.parts.into_iter().map(|p| p.0).collect())
-    };
-    if let Some((whole, objects)) = moddil_interp::checked::made_of_units(db, program, &how, &keys)
-        && let Ok(whole) = postcard::from_bytes::<Whole>(&whole)
-        && let Ok(mut compiled) = load(db, program, whole, &objects, &vec![true; objects.len()])
-    {
-        // Read whole: of no part is there anything to say.
-        compiled.parts.clear();
-        return Ok(Some(compiled));
-    }
+    linked: bool,
+) -> Result<Option<Lowered<'db>>, String> {
     let mono = Rc::new(moddil_mir::Mono::new(db, program, spec.target));
     let values: Rc<Values> = Rc::default();
     let roots: Vec<Instance> = (entries.iter())
@@ -581,12 +618,20 @@ pub(super) fn compile<'db>(
     order.dedup();
     order.insert(0, OWN);
     let made = format!(
-        "a part {threads:?} {}",
+        "a part {threads:?} {} linked {linked}",
         std::env::var_os("MODDIL_VERIFY_ELIDED").is_some()
     );
     let mut lowered = Vec::with_capacity(order.len());
     let mut entered = Vec::new();
+    let mut rets = Vec::new();
     for &me in &order {
+        let name = match me {
+            PRELUDE => "the prelude".to_string(),
+            m => {
+                (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone())
+            }
+        };
+        let linked = linked.then(|| tag(&name));
         let mut module = Unit::new(isa.clone(), &made)?;
         let mut import = |name: &str| {
             module
@@ -597,8 +642,15 @@ pub(super) fn compile<'db>(
             names: names.clone(),
             units: units.clone(),
             me,
-            site_base: import(SITE_BASE)?,
-            dyn_base: import(DYN_BASE)?,
+            site_base: match &linked {
+                Some(tag) => import(&format!("{SITE_BASE}${tag}"))?,
+                None => import(SITE_BASE)?,
+            },
+            dyn_base: match &linked {
+                Some(_) => None,
+                None => Some(import(DYN_BASE)?),
+            },
+            linked,
         };
         let (mono, values) = (mono.clone(), values.clone());
         let mut c = Compiler::new(
@@ -659,16 +711,11 @@ pub(super) fn compile<'db>(
                 decl.linkage_name(id).into_owned()
             };
             for e in c.trampolines(pending)? {
+                rets.push(e.ret.clone());
                 entered.push((name(&c, e.entry), name(&c, e.drop_result), e.ret, e.errors));
             }
         }
         let key = c.module.key(&c.counted);
-        let name = match me {
-            PRELUDE => "the prelude".to_string(),
-            m => {
-                (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone())
-            }
-        };
         lowered.push((key, name, functions, c));
     }
     let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();
@@ -703,8 +750,167 @@ pub(super) fn compile<'db>(
             }
         });
     }
-    let written = postcard::to_stdvec(&whole).map_err(|e| e.to_string())?;
-    let compiled = load(db, program, whole, &objects, &kept)?;
+    // A site's number has a bit of its own above these (`moddil_rt::UNCONTAINED`).
+    if whole.sites.len() >= moddil_rt::UNCONTAINED as usize {
+        return Err("a program with more sites than a number holds".to_string());
+    }
+    Ok(Some(Lowered {
+        whole,
+        objects,
+        kept,
+        rets,
+        mono,
+        values,
+    }))
+}
+
+/// The code `entries` reach, loaded from an object for each mod that has some of it
+/// ([`lower`]). `how` is what the code depends on beside the program (the entries, the
+/// threads, the processor), which the program's whole key is made with. `None` for a program
+/// too large to list, whose code is one object.
+pub(super) fn compile<'db>(
+    db: &'db Database,
+    program: Program,
+    entries: &[Item],
+    threads: Threads,
+    spec: TargetSpec,
+    isa: &OwnedTargetIsa,
+    how: &str,
+) -> Result<Option<Compiled<'db>>, String> {
+    let how = format!("parts {how}");
+    // The program as it was run before: its parts, each by its key.
+    let keys = |whole: &[u8]| {
+        let whole = postcard::from_bytes::<Whole>(whole).ok()?;
+        Some(whole.parts.into_iter().map(|p| p.0).collect())
+    };
+    if let Some((whole, objects)) = moddil_interp::checked::made_of_units(db, program, &how, &keys)
+        && let Ok(whole) = postcard::from_bytes::<Whole>(&whole)
+        && let Ok(mut compiled) = load(db, program, whole, &objects, &vec![true; objects.len()])
+    {
+        // Read whole: of no part is there anything to say.
+        compiled.parts.clear();
+        return Ok(Some(compiled));
+    }
+    let Some(l) = lower(db, program, entries, threads, spec, isa, false)? else {
+        return Ok(None);
+    };
+    let written = postcard::to_stdvec(&l.whole).map_err(|e| e.to_string())?;
+    let compiled = load(db, program, l.whole, &l.objects, &l.kept)?;
     moddil_interp::checked::keep_made(db, program, &how, &[written]);
     Ok(Some(compiled))
+}
+
+/// What is kept of a built program whose objects are a mod's code each, under the key of
+/// the program whole: the parts (each one's key, its name and how many functions it has),
+/// and the object of what is the program's alone ([`build`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Linked {
+    parts: Vec<(String, String, usize)>,
+    tables: Vec<u8>,
+}
+
+/// The objects a debug build of `main` links, a mod's code each ([`lower`], for target
+/// `how.target`, position independent), and last the object of what is the program's alone,
+/// made on every build that is not of the program as it was: the tables a trap is reported
+/// from, `moddil_exit_code`, the run's options, and for each part where its sites begin
+/// (`moddil_site_base$…`, a word its code reads) and its unwinding table
+/// (`moddil_unwind_tables`). With whether all was read from the cache, and what each part
+/// was. `made_as` is what the objects depend on beside the program.
+///
+/// `None` for a program too large to list, and for one whose `main` gives a value with a
+/// `dyn` value in it, which the program shows: what shows it reads the types of the
+/// program's vtables by their numbers, which the parts do not have. Such a program is one
+/// object.
+pub(crate) fn build(
+    db: &Database,
+    program: Program,
+    main: Item,
+    how: crate::Build,
+    made_as: &str,
+) -> Result<Option<crate::BuiltParts>, String> {
+    let made_as = format!("parts {made_as}");
+    let keys = |whole: &[u8]| {
+        let whole = postcard::from_bytes::<Linked>(whole).ok()?;
+        Some(whole.parts.into_iter().map(|p| p.0).collect())
+    };
+    if let Some((whole, mut objects)) =
+        moddil_interp::checked::made_of_units(db, program, &made_as, &keys)
+        && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
+    {
+        objects.push(whole.tables);
+        return Ok(Some(crate::BuiltParts {
+            objects,
+            kept: true,
+            parts: Vec::new(),
+        }));
+    }
+    let spec = how.target;
+    let isa = super::isa(&spec, true)?;
+    let Some(l) = lower(db, program, &[main], how.threads, spec, &isa, true)? else {
+        return Ok(None);
+    };
+    let builder = ObjectBuilder::new(isa, "moddil", cranelift_module::default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut c = Compiler::new(
+        db,
+        program,
+        ObjectModule::new(builder),
+        false,
+        how.threads,
+        spec,
+        l.mono,
+        l.values,
+        None,
+    )?;
+    let ret = &l.rets[0];
+    c.dyn_types = l.whole.dyn_types;
+    if c.shows_dyn(ret)? {
+        return Ok(None);
+    }
+    c.sites = l.whole.sites;
+    c.exit_code(ret)?;
+    c.site_tables(&files_of(db, program))?;
+    c.run_options(how.parallel, how.workers)?;
+    let mut tables = Vec::new();
+    let mut from = 0u64;
+    for (_, name, _, sites, _) in &l.whole.parts {
+        let tag = tag(name);
+        let base = moddil_layout::Data::new(from.to_le_bytes().to_vec(), 8);
+        super::data::emit(&mut c.module, &base.named(&format!("{SITE_BASE}${tag}")))?;
+        let table = (c.module)
+            .declare_data(
+                &format!("{}${tag}", super::unwind::TABLE),
+                Linkage::Import,
+                true,
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+        tables.push((table, from));
+        from += *sites as u64;
+    }
+    c.unwind_tables(&tables)?;
+    c.unwind_table()?;
+    let tables = c.module.finish().emit().map_err(|e| e.to_string())?;
+    let parts: Vec<CodePart> = (l.whole.parts.iter().zip(&l.kept))
+        .map(|((_, name, functions, ..), kept)| CodePart {
+            name: name.clone(),
+            functions: *functions,
+            kept: *kept,
+        })
+        .collect();
+    let linked = Linked {
+        parts: (l.whole.parts.into_iter())
+            .map(|(key, name, functions, ..)| (key, name, functions))
+            .collect(),
+        tables,
+    };
+    let written = postcard::to_stdvec(&linked).map_err(|e| e.to_string())?;
+    moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
+    let mut objects = l.objects;
+    objects.push(linked.tables);
+    Ok(Some(crate::BuiltParts {
+        kept: l.kept.iter().all(|k| *k),
+        objects,
+        parts,
+    }))
 }

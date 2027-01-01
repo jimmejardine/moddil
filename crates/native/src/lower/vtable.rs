@@ -71,7 +71,7 @@ impl<M: Target> Compiler<'_, M> {
         let l = self.layouts.of(ty)?;
         // In a part of the program's code the number is the part's own, counted from where
         // the part's begin among the program's, which its loader says: a word it fills.
-        let based = self.part.as_ref().map(super::units::Part::dyn_base);
+        let based = self.part.as_ref().and_then(super::units::Part::dyn_base);
         let word = self.layouts.word_bytes();
         let mut table = self
             .mono

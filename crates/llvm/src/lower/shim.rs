@@ -245,6 +245,8 @@ impl Compiler<'_> {
     /// functions, since the runtime unwinds LLVM's code by its frames' table instead.
     pub(crate) fn no_unwind_table(&mut self) {
         self.emit(&Data::new(vec![0; 8], 8).named("moddil_unwind_table"));
+        // And of no other object (`moddil_native`'s objects, a mod's code each, have them).
+        self.emit(&Data::new(vec![0; 8], 8).named("moddil_unwind_tables"));
     }
 
     /// The type of a shim that takes `n` addresses and returns a status.

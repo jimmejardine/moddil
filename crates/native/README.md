@@ -156,7 +156,12 @@ so both are the same code.
   order of their names, another object's function and a `const`'s slot are symbols, and a
   site's number and a vtable's type number are the object's own, added to a symbol the
   loader gives its value (`moddil_site_base`, `moddil_dyn_base`). The program as it was run
-  before is found whole, by a row that names its objects. `CodePart` says of each object
+  before is found whole, by a row that names its objects. A debug build links
+  the same units (`build_parts`): objects for the build's target, position independent,
+  each with its unwinding table under a name of its own and its sites counted from a word
+  (`moddil_site_base$…`) that one more object defines, with the program's tables (`sites`,
+  `moddil_exit_code`, the options) and the list of the unwinding tables
+  (`moddil_unwind_tables`, which `moddil-rt-main` registers). `CodePart` says of each object
   whether it was read or generated, which `--timings` shows. `MODDIL_CODE_PARTS=off` keeps
   the code as one object, as a program too large to list is kept.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address

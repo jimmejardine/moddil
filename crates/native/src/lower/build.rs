@@ -64,7 +64,11 @@ impl<'db, M: Target> Compiler<'db, M> {
         }
         let rt = Rt::import(&mut module, threads)?;
         let unwinding = if M::UNWIND_TABLES {
-            Some(super::unwind::Unwinding::declare(&mut module)?)
+            {
+                let name = part.as_ref().and_then(super::units::Part::table);
+                let name = name.as_deref().unwrap_or(super::unwind::TABLE);
+                Some(super::unwind::Unwinding::declare(&mut module, name)?)
+            }
         } else {
             None
         };

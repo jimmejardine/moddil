@@ -7,7 +7,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::Linkage;
+use cranelift_module::{DataId, Linkage};
 use moddil_sema::Lang;
 use moddil_sema::{Db, Item, Program, Ty};
 
@@ -218,6 +218,7 @@ pub(crate) fn compile_object(
     c.exit_code(&b.entries[0].ret)?;
     c.site_tables(&files)?;
     c.run_options(how.parallel, how.workers)?;
+    c.unwind_tables(&[])?;
     c.unwind_table()?;
     let fns = c.lines.take().unwrap_or_default();
     let places = std::mem::take(&mut c.places);
@@ -295,9 +296,25 @@ impl<M: Target> Compiler<'_, M> {
     /// does: the data `moddil_result_size` (its size) and `moddil_result_types` (the length of
     /// a `moddil_show::Types` table, the result's index in it, and the table; a length of 0 for
     /// `()` and `ExitCode`, which are not printed).
+    /// Whether a built program shows `main`'s result `ret`: any but `()` and an `ExitCode`.
+    fn shows(&mut self, ret: &Ty) -> Result<bool, String> {
+        let exit = self.prelude_ty(Lang::ExitCode)?;
+        Ok(*ret != Ty::Unit && ret.adt() != exit.adt())
+    }
+
+    /// Whether showing `main`'s result `ret` reads a vtable's type number: a result that is
+    /// shown, with a `dyn` value in it.
+    pub(crate) fn shows_dyn(&mut self, ret: &Ty) -> Result<bool, String> {
+        if !self.shows(ret)? || self.dyn_types.is_empty() {
+            return Ok(false);
+        }
+        let show = crate::show::Show::new(self.items, &self.dyn_types, self.layouts.word());
+        Ok(!show.table(ret).0.dyns.is_empty())
+    }
+
     pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), String> {
         let exit = self.prelude_ty(Lang::ExitCode)?;
-        let shown = *ret != Ty::Unit && ret.adt() != exit.adt();
+        let shown = self.shows(ret)?;
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();
         if shown {
@@ -380,6 +397,22 @@ impl<M: Target> Compiler<'_, M> {
         let mut words = u64::from(parallel).to_le_bytes().to_vec();
         words.extend_from_slice(&(workers.unwrap_or(0) as u64).to_le_bytes());
         self.export_bytes([("moddil_run_options", words)])
+    }
+
+    /// `moddil_unwind_tables`: the unwinding tables of the other objects a built program
+    /// is linked from, each with where its sites begin among the program's (none, for a
+    /// program that is one object).
+    pub(crate) fn unwind_tables(&mut self, tables: &[(DataId, u64)]) -> Result<(), String> {
+        let mut bytes = (tables.len() as u64).to_le_bytes().to_vec();
+        for (_, base) in tables {
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(&base.to_le_bytes());
+        }
+        let mut list = Data::new(bytes, 8).named("moddil_unwind_tables");
+        for (k, (table, _)) in tables.iter().enumerate() {
+            list.point(8 + 16 * k as u32, data::Addr::Data(*table));
+        }
+        data::emit(&mut self.module, &list).map(|_| ())
     }
 
     /// Exports each of `data`'s bytes under its name, aligned to 8, with a 0 after.

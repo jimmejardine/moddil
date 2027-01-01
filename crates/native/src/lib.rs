@@ -272,6 +272,36 @@ pub fn run_main_kept(
     result.map(|shown| (shown, exit))
 }
 
+/// The objects of a build whose code is a mod's an object ([`build_parts`]).
+pub struct BuiltParts {
+    /// The objects to link: a part's each, and last the program's tables.
+    pub objects: Vec<Vec<u8>>,
+    /// Whether all were read from the cache.
+    pub kept: bool,
+    /// What each part was, unless the program was found whole.
+    pub parts: Vec<CodePart>,
+}
+
+/// As [`build_object`] for a debug build, the code an object for each mod that has some of
+/// it, each kept in the cache under the key of what it is made from and read where the
+/// compiler made the same before, so a program that changed compiles the code of the mods
+/// whose code changed. `made_as` is what the objects depend on beside the program. `None`
+/// for a program that is built as one object (too large to list, or with a `main` whose
+/// result has a `dyn` value the program shows).
+///
+/// # Errors
+///
+/// As [`build_object`]'s.
+pub fn build_parts(
+    db: &moddil_sema::Database,
+    program: Program,
+    index: u32,
+    how: Build,
+    made_as: &str,
+) -> Result<Option<BuiltParts>, Native> {
+    lower::build_parts(db, program, Item::Fn(index), how, made_as).map_err(Native::Unsupported)
+}
+
 /// Compiles `main` (function `index` of `program`) ahead of time, as `how` says: an object file
 /// to link with the `moddil-rt-main` static library into an executable.
 ///

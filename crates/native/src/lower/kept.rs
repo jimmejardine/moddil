@@ -103,6 +103,21 @@ fn whole() -> bool {
     *OFF
 }
 
+/// A debug build's objects, a mod's code each ([`super::units::build`]): `None` where the
+/// build is one object (a release build, the cache off, `MODDIL_CODE_PARTS=off`).
+pub(crate) fn build_parts(
+    db: &Database,
+    program: Program,
+    main: Item,
+    how: crate::Build,
+    made_as: &str,
+) -> Result<Option<crate::BuiltParts>, String> {
+    if whole() || how.release || !moddil_interp::checked::keeps() {
+        return Ok(None);
+    }
+    super::units::build(db, program, main, how, made_as)
+}
+
 /// The code of `object` loaded, with what is `beside` it: `kept` if it was read from the cache.
 fn load<'db>(
     db: &'db Database,

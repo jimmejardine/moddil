@@ -612,18 +612,15 @@ unchanged, and 0.45 s after a change to its own mod. Left:
 
 **P152. The cache of built code** (`crates/mir`, `crates/native`, `crates/llvm`, `crates/wasm`,
 `crates/interp`, `crates/moddil`; each L; layer 2 of
-[`build-times.md`: Cached builds](build-times.md#cached-builds)). A run's and a test's native
-code is kept as an object a mod, so a changed program compiles only the changed mods' code. A
-build, LLVM and WASM make everything a changed program reaches again. Left, in the order of
-what each gives:
-- **A debug build links the objects a run loads**, a mod each (`lower/units.rs`, `kept.rs`,
-  `build.rs`). What a run's loader gives has to come from the link:
-  - where each object's sites and vtable types begin (`moddil_site_base`, `moddil_dyn_base`: a
-    symbol named for the object, defined by a small object the build makes or by the linker's
-    options);
-  - the table of sites and the entry, in the program's own object;
-  - the objects' unwinding tables found as one;
-  - position-independent code where the executable needs it, which a run's objects are not.
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). A run's, a test's and a debug
+build's native code is kept as an object a mod, so a changed program compiles only the changed
+mods' code. LLVM and WASM make everything a changed program reaches again. Left, in the order
+of what each gives:
+- **A build that is still one object**: a release build by Cranelift (its line tables are
+  written from the whole object's functions), a library and a wheel (`compile_library`), and a
+  program whose `main` gives a value with a `dyn` in it (what shows it reads a vtable's type by
+  the program's number; that program also lowers its parts before that is known, and then its
+  one object).
 - **A run's code where objects are not loaded yet**: AArch64 (ELF and Mach-O relocations,
   veneers for calls out of reach) and macOS on x86-64 (Mach-O). `moddil_native::Image` reads
   COFF and ELF for x86-64.

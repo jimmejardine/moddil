@@ -170,8 +170,18 @@ deploys with compiler-checked compatibility between versions
   layer is then read, in place of its mods collected from their files (1.2 s of a run or a
   test on the umbrella mod). A second run whose code is kept never reads it.
 - A build's objects are kept under the program whole: a second build of a program is the
-  common case a cache answers with one row. (A mod's object for a build, as a run has, is
-  not built yet.)
+  common case a cache answers with one row.
+- A debug build's code is an object a mod too, linked: the same units under the same kind of
+  key as a run's, but not the same objects, since an executable's code is position
+  independent and for the build's target, which the key says. What a run's loader gives,
+  the link gives from one more object, made on every build of a changed program (a few
+  tables, no code of the program's): for each object a word that holds where its sites
+  begin, which its code reads where a run's adds a constant; the list of the objects'
+  unwinding tables, which the program registers as it starts, each with that number; the
+  table of sites, `main`'s exit code and the run's options. A vtable's type number is not
+  the program's in such an object: only showing `main`'s result reads it, so a program
+  whose `main` gives a value with a `dyn` in it is built as one object, as a release
+  build by Cranelift and a library are.
 - A run's and a test's code is objects, loaded into the compiler's process in place of code
   made in memory: one format for what is linked and what is run, and a loader small enough
   to own (the relocations of one code generator's objects). A `--wasm` run's and test's

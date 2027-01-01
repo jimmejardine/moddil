@@ -18,6 +18,10 @@ unsafe extern "C" {
     static moddil_strings: [u8; 0];
     /// Where each call's exception handlers are (`moddil_rt::unwind`).
     static moddil_unwind_table: [u64; 0];
+    /// The tables of the other objects the program is linked from, where it is a mod's code
+    /// an object: how many, then for each its address and where its sites begin among the
+    /// program's.
+    static moddil_unwind_tables: [u64; 1];
     /// The size of `main`'s result.
     static moddil_result_size: u64;
     /// Whether `main`'s tasks run under the parallel runtime, and its workers (0 for one a
@@ -94,6 +98,15 @@ fn trapped(t: &moddil_rt::Trapped, which: u32) -> String {
 pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     // SAFETY: the object defines the table, of its code, which the process keeps.
     unsafe { moddil_rt::unwind::register_table((&raw const moddil_unwind_table).cast()) };
+    // SAFETY: the object defines the list, its length first; each table is of an object's
+    // code, which the process keeps.
+    unsafe {
+        let list = (&raw const moddil_unwind_tables).cast::<u64>();
+        for k in 0..*list as usize {
+            let (table, base) = (*list.add(1 + 2 * k), *list.add(2 + 2 * k));
+            moddil_rt::unwind::register_table_from(table as usize as *const u8, base as u32);
+        }
+    }
     moddil_rt::begin_run();
     // The OS, with the program's arguments after its name (`os.1`).
     moddil_rt::set_os(std::env::args().skip(1).collect());

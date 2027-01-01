@@ -61,10 +61,7 @@ pub(crate) fn c_code(
 /// A build command's outcome as the process's exit code: on failure, its message, printed here
 /// for every command.
 /// Native code built for `name`, or why it could not be.
-fn native_object(
-    name: &str,
-    built: Result<Vec<u8>, moddil_native::Native>,
-) -> Result<Vec<u8>, String> {
+fn native_object<T>(name: &str, built: Result<T, moddil_native::Native>) -> Result<T, String> {
     match built {
         Ok(o) => Ok(o),
         Err(moddil_native::Native::Unsupported(what)) => {
@@ -184,6 +181,24 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         }
         return Ok(objects);
     }
+    // A debug build's code is an object for each mod, each kept by what it is made from.
+    if kept && !llvm {
+        let built = moddil_native::build_parts(db, program, main, build, &made_as);
+        if let Some(built) = native_object(&checked.name, built)? {
+            if crate::program::TIMINGS.get() == Some(&true) {
+                let took = crate::program::took(started.elapsed());
+                if built.kept {
+                    eprintln!("timings: the code from the cache, read in {took}");
+                } else {
+                    eprintln!("timings: the code generated in {took}");
+                }
+                if let Some(line) = crate::program::code_parts(&built.parts) {
+                    eprintln!("timings: {line}");
+                }
+            }
+            return Ok(built.objects);
+        }
+    }
     let objects = generated(checked, main, how, build, llvm)?;
     if crate::program::TIMINGS.get() == Some(&true) {
         let took = crate::program::took(started.elapsed());
@@ -208,7 +223,7 @@ fn generated(
         match moddil_llvm::build_object(db, program, main, build) {
             Ok(objects) => return Ok(objects),
             Err(why) => {
-                let Err(why) = native_object(name, Err(why)) else {
+                let Err(why) = native_object::<()>(name, Err(why)) else {
                     unreachable!("an error is given back")
                 };
                 return Err(if how.backend == Some(Backend::Llvm) {

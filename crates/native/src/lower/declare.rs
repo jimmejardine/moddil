@@ -115,12 +115,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         let (name, linkage, mine) = match &self.part {
             Some(part) => {
                 let mine = part.has(code);
-                let linkage = if mine {
-                    Linkage::Export
-                } else {
-                    Linkage::Import
-                };
-                (part.in_slot(self.items, code), linkage, mine)
+                (part.in_slot(self.items, code), part.linkage(code), mine)
             }
             None => (
                 self.instances.in_slot(self.items, code),
@@ -199,12 +194,7 @@ impl<'db, M: Target> Compiler<'db, M> {
             Some(part) => {
                 let i = (self.instances).reach_as(self.items, code, part.names());
                 let mine = part.has(code);
-                let linkage = if mine {
-                    Linkage::Export
-                } else {
-                    Linkage::Import
-                };
-                (i, linkage, mine)
+                (i, part.linkage(code), mine)
             }
             None => (
                 self.instances.reach(self.items, code).0,
@@ -246,7 +236,9 @@ impl<'db, M: Target> Compiler<'db, M> {
             Some(part) => {
                 let code = Code::Item(Instance::new(Item::Fn(f), targs.to_vec()));
                 let name = format!("{}$slot", part.symbol(self.items, &code));
-                if part.has(&code) {
+                if part.linkage(&code) == Linkage::Local {
+                    data::emit(&mut self.module, &slot)?
+                } else if part.has(&code) {
                     data::emit(&mut self.module, &slot.named(&name))?
                 } else {
                     self.module
