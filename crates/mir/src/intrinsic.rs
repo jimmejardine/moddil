@@ -239,23 +239,6 @@ ops! {
     }
 }
 
-impl SimdOp {
-    /// Whether it is a method of `Mask`, not of `Simd`.
-    pub fn of_mask(self) -> bool {
-        matches!(
-            self,
-            SimdOp::MaskAll
-                | SimdOp::MaskAnd
-                | SimdOp::MaskAny
-                | SimdOp::Blend
-                | SimdOp::MaskCount
-                | SimdOp::MaskNot
-                | SimdOp::MaskOr
-                | SimdOp::MaskSplat
-        )
-    }
-}
-
 ops! {
     /// A level of the ambient log (`obs.log.1`): `Log`'s method that writes a message at it.
     LogOp {

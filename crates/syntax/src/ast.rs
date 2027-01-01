@@ -154,10 +154,6 @@ impl PropertyItem {
 }
 
 impl TestItem {
-    /// The string literal naming the test, quotes included.
-    pub fn name_token(&self) -> Option<SyntaxToken> {
-        self.0.token(SyntaxKind::STRING)
-    }
     /// The body.
     pub fn body(&self) -> Option<Block> {
         child(&self.0)

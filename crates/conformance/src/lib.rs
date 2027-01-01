@@ -682,13 +682,6 @@ pub struct Report {
     pub no_host: BTreeMap<String, (usize, String)>,
 }
 
-impl Report {
-    /// Whether everything passed and every paragraph is covered.
-    pub fn is_clean(&self) -> bool {
-        self.failures.is_empty() && self.uncovered.is_empty() && self.unknown.is_empty()
-    }
-}
-
 /// Every file with extension `ext` under `dir`, sorted.
 fn files_with_extension(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -800,24 +793,6 @@ fn shown_path(dir: &Path, f: &Path) -> String {
         .unwrap_or(f)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-/// Runs every test of `edition` under `repo/conformance/` on each implementation, and checks the
-/// paragraph IDs the tests cite against `repo/reference/`.
-pub fn run_suite(repo: &Path, edition: &str, implementations: &[&dyn Implementation]) -> Report {
-    run_tests(repo, edition, None, (0, 1), implementations)
-}
-
-/// Runs only the tests of one area, `repo/conformance/<edition>/<area>/`, so that areas can run
-/// in parallel. Its coverage lists describe only that area's tests; [`coverage`] checks the
-/// whole suite's.
-pub fn run_area(
-    repo: &Path,
-    edition: &str,
-    area: &str,
-    implementations: &[&dyn Implementation],
-) -> Report {
-    run_tests(repo, edition, Some(area), (0, 1), implementations)
 }
 
 /// Runs one part of an area's tests, so that a long area's parts can run in parallel: of its
