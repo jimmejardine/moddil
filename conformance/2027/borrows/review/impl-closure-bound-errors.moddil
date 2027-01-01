@@ -1,0 +1,36 @@
+// covers: view.borrow.5, view.borrow.6
+//
+// An impl's method is given the closures its trait's declaration asks for: one that may keep a `Self::Item`
+// does, whatever the impl's own bound writes for it.
+
+trait Each<T> {
+    fn each<F: FnMut(T) with fail(!)>(&self, f: F);
+    fn tell<E, F: Fn(T) with fail(E)>(&self, f: F) with fail(E);
+}
+struct Lends {
+    n: int,
+}
+impl Each<&Vec<int>> for Lends {
+    fn each<F: FnMut(&Vec<int>) with fail(!)>(&self, mut f: F) {
+        let v: Vec<int> = [7];
+        f(&v);  //~ E0308 E0308
+    }
+    fn tell<E, F: Fn(&Vec<int>) with fail(E)>(&self, f: F) with fail(E) {
+        let v: Vec<int> = [7];
+        f(&v)?;  //~ E0308
+    }
+}
+view Gives {
+    v: &Vec<int>,
+}
+impl Each<&Vec<int>> for Gives {
+    fn each<F: FnMut(&Vec<int>) with fail(!)>(&self, mut f: F) {
+        f(self.v);
+    }
+    fn tell<E, F: Fn(&Vec<int>) with fail(E)>(&self, f: F) with fail(E) {
+        f(self.v)?;
+    }
+}
+fn gather<T, E: Each<T>>(e: &E, out: &mut Vec<T>) {
+    e.each(|n| out.push(n));
+}

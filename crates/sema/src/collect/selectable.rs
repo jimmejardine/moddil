@@ -146,6 +146,7 @@ impl Collector<'_> {
             range: sig.name_range,
             ty: Ty::Adt(opt, "Option".into(), vec![item.clone()].into()),
             destructures: false,
+            from: Vec::new(),
         });
         rest.ret = sig.ret.clone();
         rest.ret_range = sig.ret_range;

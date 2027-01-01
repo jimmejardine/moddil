@@ -4,7 +4,7 @@ use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
+use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::items::{Container, EffectSig, FnSig, Generics, ParamSig, SelfKind, Src, TestSig};
 use crate::resolve::{Scope, effect_type, preds_of, resolve_type};
@@ -96,7 +96,8 @@ impl Collector<'_> {
             ..self.scope()
         };
         let mut ds = Vec::new();
-        let (params, self_kind, mut names) = value_params(f, &scope, self_ty.as_ref(), &mut ds);
+        let (mut params, self_kind, mut names) = value_params(f, &scope, self_ty.as_ref(), &mut ds);
+        kept_sources(&self.tree, f, &mut params, &mut ds);
         let variadic = variadic(f, foreign, &mut ds);
         let ret = self.ret_sig(f, &generics, &scope, &mut ds);
         let ret_from = ret_sources(&self.tree, node, &params, &ret.ty, &mut ds);
@@ -1011,6 +1012,7 @@ fn value_params(
                     range: c.text_range(),
                     ty,
                     destructures: false,
+                    from: Vec::new(),
                 });
             }
             K::NAMED_ONLY_MARKER => ds.push(Diagnostic::unsupported(
@@ -1308,24 +1310,57 @@ pub(super) fn ret_sources(
              one",
         ));
     }
-    let mut from = Vec::new();
-    for t in clause
+    named_sources(tree, &clause, params, "a returned borrow", diagnostics)
+}
+
+/// The names in a `from` clause.
+pub(crate) fn sources(clause: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+    clause
         .child_tokens()
         .filter(|t| matches!(t.kind(), K::IDENT | K::SELF_KW))
-    {
+}
+
+/// The names of `f`'s parameters, `self` among them, in order: a
+/// pattern's text, for one that is more than a name.
+pub(crate) fn param_names(f: &ast::FnItem) -> Vec<Option<String>> {
+    (f.params().iter())
+        .flat_map(|l| l.syntax().children().collect::<Vec<_>>())
+        .filter_map(|c| match c.kind() {
+            K::SELF_PARAM => Some(Some("self".to_string())),
+            K::PARAM => Some(ast::Param::cast(c).and_then(|p| p.pat()).map(|p| {
+                let text = p.syntax().text().to_string();
+                let name = text.trim();
+                name.strip_prefix("mut ").unwrap_or(name).trim().to_string()
+            })),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The parameters the `from` clause `clause` names, where `what` comes from: each is a borrow or
+/// a view, or a value of a type parameter's type, which may hold borrows too (a closure,
+/// `Wrap<&int>`).
+fn named_sources(
+    tree: &crate::ItemTree,
+    clause: &SyntaxNode,
+    params: &[ParamSig],
+    what: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<u32> {
+    let mut from = Vec::new();
+    for t in sources(clause) {
         match params
             .iter()
             .position(|p| p.name.as_deref() == Some(t.text()))
         {
-            // A type parameter's value may hold borrows too (a closure, `Wrap<&int>`).
-            Some(i) if borrowed.contains(&(i as u32)) || matches!(params[i].ty, Ty::Param(..)) => {
+            Some(i) if tree.is_view(&params[i].ty) || matches!(params[i].ty, Ty::Param(..)) => {
                 from.push(i as u32);
             }
             Some(_) => diagnostics.push(Diagnostic::error(
                 Code::E0310,
                 t.text_range(),
                 format!(
-                    "`{}` is not a borrowed parameter, so a returned borrow cannot come from it",
+                    "`{}` is not a borrowed parameter, so {what} cannot come from it",
                     t.text()
                 ),
             )),
@@ -1337,6 +1372,70 @@ pub(super) fn ret_sources(
         }
     }
     from
+}
+
+/// The `from` clauses on `f`'s parameters and in its closure bounds: what each parameter may
+/// keep, set in `params` (`view.borrow.3`), and the names the bounds' clauses give, which
+/// [`crate::resolve::preds_of`] read (`view.borrow.6`).
+fn kept_sources(
+    tree: &crate::ItemTree,
+    f: &ast::FnItem,
+    params: &mut [ParamSig],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let node = f.syntax();
+    let entries: Vec<SyntaxNode> = (f.params().iter())
+        .flat_map(|l| l.syntax().children().collect::<Vec<_>>())
+        .filter(|c| matches!(c.kind(), K::PARAM | K::SELF_PARAM))
+        .collect();
+    for (i, c) in entries.iter().enumerate().take(params.len()) {
+        let Some(clause) = c.child(K::FROM_CLAUSE) else {
+            continue;
+        };
+        let from = named_sources(tree, &clause, params, "what is kept", diagnostics);
+        let into = &params[i].ty;
+        let holds = |t: &Ty| tree.is_view(t) || tree.may_be_view(t);
+        let place = match into {
+            Ty::Ref(mutable, to) => *mutable && holds(to),
+            by_value => holds(by_value),
+        };
+        if !place && !into.has_error() {
+            diagnostics.push(Diagnostic::error(
+                Code::E0310,
+                clause.text_range(),
+                format!(
+                    "`from` on a parameter names what it may keep, and a `{into}` keeps no \
+                     borrow: it is a `&mut` borrow of what may hold one, or a view"
+                ),
+            ));
+            continue;
+        }
+        if from.contains(&(i as u32)) {
+            diagnostics.push(Diagnostic::error(
+                Code::E0310,
+                clause.text_range(),
+                "a parameter does not keep the borrow it is itself",
+            ));
+            continue;
+        }
+        params[i].from = from;
+    }
+    let mut written: Vec<SyntaxNode> = entries;
+    written.extend(node.child(K::GENERIC_PARAMS));
+    written.extend(node.child(K::WHERE_CLAUSE));
+    for clause in (written.iter())
+        .flat_map(|w| w.descendants())
+        .filter(|c| c.kind() == K::FROM_CLAUSE)
+        .filter(|c| c.parent().is_some_and(|p| p.kind() == K::TYPE_LIST))
+    {
+        named_sources(
+            tree,
+            &clause,
+            params,
+            "what a closure is given",
+            diagnostics,
+        );
+    }
 }
 
 pub(super) fn param_sig(
@@ -1379,6 +1478,7 @@ pub(super) fn param_sig(
         range,
         ty,
         destructures,
+        from: Vec::new(),
     }
 }
 

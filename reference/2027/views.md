@@ -85,6 +85,12 @@ signature a body's callers see is its own; for an impl's method, the trait's
   What an argument holds may be moved within what it reaches. A handler the function uses
   (`with Logger`) is an argument too, lent for the call. Nothing else is kept: a lent
   borrow does not outlive the call in a place whose declared type does not say so.
+- **What a parameter's `from` names.** `out: &mut Out from x` (or `from (x, y)`) says the place
+  `out` gives `&mut` access to may keep the borrow passed for `x`, and what that holds, whatever
+  the two types show: `fn add(out: &mut Vec<Box<dyn Get>> from x, x: &Node)`, and `fn visit(&mut
+  self from n, n: &Node);` in a trait (**view.borrow.5**). The parameter is a `&mut` borrow of
+  what may hold a borrow, or a value that may (a view, a closure); each name is another parameter, a borrow, a
+  view or of a type parameter's type (E0310).
 - **Nowhere else.** Shared access keeps nothing: a place that can be changed through `&`
   holds no borrow (**core.cell.2**, **alloc.owned.1**).
 
@@ -199,9 +205,16 @@ impl Visitor for Collect {
 }
 ```
 
-A trait whose impls keep an argument takes it as a type parameter's value
-(`trait Visitor<N> { fn visit(&mut self, n: N); }`, implemented for `Visitor<&Node>`), which
-reaches `Self`.
+A trait whose impls keep an argument says so with a `from` on the parameter that keeps it
+(`trait Visitor { fn visit(&mut self from n, n: &Node); }`), of that method alone: its callers then
+take `n` to be borrowed as long as the visitor is used, and so do the callers of a function with a
+`V: Visitor` or a `dyn Visitor`. Or it takes the argument as a type parameter's value (`trait
+Visitor<N> { fn visit(&mut self, n: N); }`, implemented for `Visitor<&Node>`), which reaches
+`Self`. An impl's method need not repeat the clause, and one it adds gives it nothing.
+
+A bound on a method's closure is the trait's too: an impl that writes `F: FnMut(&Node)` for the
+trait's `F: FnMut(Self::Item)` is given a closure that may keep its argument, and lends it no
+borrow of a local (E0308).
 
 **view.borrow.6** *Closures.* A closure bound `F: Fn(A, …) -> R` (also `FnMut`, `FnOnce`, with
 `fail(E)`, and an `impl Fn…` or `dyn Fn…` type) is the signature of the closure's call: the
@@ -219,6 +232,20 @@ closure itself is its first argument, holding what it captured. It permits:
   lender's item (**iter.lend.1**); these are lent to the closure;
 - into a place one of `A, …` gives `&mut` access to: what the closure holds, and what the other
   arguments hold as the rule for another argument's place says (**view.borrow.3**).
+
+**A `from` in a closure bound** says which of the function's parameters an argument borrows from:
+`FnMut(Token from text)`, or `from (a, b)`. The closure may then keep the argument, in what it
+captured and in its error, as long as it may keep a borrow passed for `text`. The function gives
+the closure nothing else there: not a borrow of its own local, nor of a parameter the clause does
+not name (E0308). Only a function's own bounds have one (of a type parameter, in a `where` clause,
+or of an `impl Fn…` parameter), on an argument declared a borrow or a view, naming a borrow, a
+view or a parameter of a type parameter's type (E0310).
+
+```rust
+fn each_token(text: &str, mut f: impl FnMut(Token from text)) { … }
+let mut found: Vec<Token> = [];
+each_token(&source, |t| found.push(t));    // kept: `found` borrows `source`
+```
 
 A `dyn Fn…` type that names a borrow only in `A, …` is no view for it: a stored closure holds
 nothing of what its type says it is called with (`fn adder(s: &str) -> Box<dyn Fn(&str) -> int>`

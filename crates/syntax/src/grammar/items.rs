@@ -316,7 +316,7 @@ fn param_entry(p: &mut Parser) {
             && (p.nth_at(1, T![self]) || (p.nth_at(1, T![mut]) && p.nth_at(2, T![self]))))
         || (p.at(T![mut]) && p.nth_at(1, T![self]));
     if is_self {
-        // self_param ::= '&' 'mut'? 'self' | 'mut'? 'self' ( ':' type )?
+        // self_param ::= ( '&' 'mut'? 'self' | 'mut'? 'self' ( ':' type )? ) keeps_clause?
         if p.eat(T!["&"]) {
             p.eat(T![mut]);
             p.expect(T![self]);
@@ -327,17 +327,19 @@ fn param_entry(p: &mut Parser) {
                 type_(p);
             }
         }
+        keeps_clause(p);
         m.complete(p, K::SELF_PARAM);
     } else if p.eat(T!["*"]) {
         m.complete(p, K::NAMED_ONLY_MARKER);
     } else if p.eat(T!["..."]) {
         m.complete(p, K::VARIADIC_MARKER);
     } else {
-        // param ::= pattern_no_alt ( ':' type )? ( '=' expr )?
+        // param ::= pattern_no_alt ( ':' type )? keeps_clause? ( '=' expr )?
         pattern_no_alt(p);
         if p.eat(T![":"]) {
             type_(p);
         }
+        keeps_clause(p);
         if p.eat(T!["="]) {
             expr(p);
         }
@@ -415,12 +417,6 @@ fn signature_tail(p: &mut Parser) {
     if p.at(T![from]) {
         let m = p.start();
         p.bump(T![from]);
-        // A parameter's name, or `self`.
-        let source = |p: &mut Parser| {
-            if !p.eat(T![self]) {
-                p.expect(K::IDENT);
-            }
-        };
         source(p);
         while p.eat(T![","]) {
             source(p);
@@ -463,6 +459,34 @@ fn signature_tail(p: &mut Parser) {
         expr_r(p, R::NS);
         m.complete(p, K::CONTRACT);
     }
+}
+
+/// `source ::= IDENT | 'self'`: a parameter's name in a `from` clause.
+fn source(p: &mut Parser) {
+    if !p.eat(T![self]) {
+        p.expect(K::IDENT);
+    }
+}
+
+/// `keeps_clause ::= 'from' ( source | '(' source ( ',' source )* ','? ')' )`, where there is one:
+/// what a parameter, or a closure given the parameter of a bound, may keep. More than one is in
+/// parentheses, since a `,` there ends the parameter.
+pub(super) fn keeps_clause(p: &mut Parser) {
+    if !p.at(T![from]) {
+        return;
+    }
+    let m = p.start();
+    p.bump(T![from]);
+    if p.eat(T!["("]) {
+        source(p);
+        while p.eat(T![","]) && !p.at(T![")"]) {
+            source(p);
+        }
+        p.expect(T![")"]);
+    } else {
+        source(p);
+    }
+    m.complete(p, K::FROM_CLAUSE);
 }
 
 /// `effect_atom ::= 'suspend' | 'spawn' | 'nondet' | 'fail' '(' error_types ')' | '&' type

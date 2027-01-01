@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
 
+use crate::Item;
 use crate::hir::ExprId;
 use crate::items::{ItemTree, Keep, Lang, Pred, Seen};
 use crate::traits::{Answer, Source, elaborate};
@@ -80,6 +81,7 @@ impl Checker<'_> {
                 trait_ref: trait_ref.clone(),
                 assoc: Vec::new(),
                 control: 0,
+                from: Vec::new(),
                 range,
             },
             args: Vec::new(),
@@ -94,10 +96,10 @@ impl Checker<'_> {
     pub(super) fn settle_keeping(&mut self) {
         let items = self.items;
         let met = std::mem::take(&mut self.met);
-        let bounded: Vec<Pred> = (self.solver.env.iter())
-            .filter(|p| self.closure_trait(p.trait_ref.trait_).is_some())
-            .cloned()
-            .collect();
+        let bounded = match self.owner {
+            Item::Fn(i) => items.closure_bounds(i),
+            _ => Vec::new(),
+        };
         if self.closures.is_empty() && bounded.is_empty() {
             return;
         }
@@ -123,7 +125,7 @@ impl Checker<'_> {
         let mine = |t: &Ty| {
             items.holds_where(t, &|x| {
                 matches!(x, Ty::Closure(c) if c.owner == self.owner)
-                    || bounded.iter().any(|p| p.ty == *x)
+                    || bounded.iter().any(|(t, _)| t == x)
             })
         };
         let mut asked: Vec<(u32, Vec<Ty>)> = Vec::new();
@@ -184,14 +186,15 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                let own = bounded.iter().find(|q| q.ty == ty);
-                if let Some(own) = own
-                    && let Some(ts) = params_of(&own.trait_ref)
+                let own = bounded.iter().find(|(t, _)| *t == ty);
+                if let Some((_, own)) = own
+                    && let Some(ts) = params_of(&tr)
+                    && own.len() == seen.len()
                     && ts.len() == seen.len()
                 {
-                    let mut pairs = own.seen(items, &ts).into_iter().zip(&seen).zip(&ts);
+                    let mut pairs = own.iter().zip(&seen).zip(&ts);
                     let keeps_more = pairs.any(|((a, b), t)| {
-                        (items.is_view(t) || items.may_be_view_but(t, &owned)) && a.meet(b) != a
+                        (items.is_view(t) || items.may_be_view_but(t, &owned)) && a.meet(b) != *a
                     });
                     if keeps_more && !refused.contains(&(m.range, ty.clone())) {
                         refused.push((m.range, ty));

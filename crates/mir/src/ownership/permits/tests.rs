@@ -27,6 +27,7 @@ const TRAITS: &str = "struct Node { v: int }\n\
     trait Kept: Owned { fn get(&self) -> int; }\n\
     trait Has { type S: Sink<&Vec<int>>; fn has(&mut self) -> &mut Self::S; }\n\
     trait Place { fn place(&mut self) -> &mut Option<&Vec<int>>; }\n\
+    trait Keeps { fn keep_it(&mut self from n, n: &Node); fn peek_it(&mut self, n: &Node); }\n\
     view Hole<T> { o: &mut Option<T> }\n";
 
 use Flow::{Held, No, Passed};
@@ -252,6 +253,44 @@ const ROWS: &[Row] = &[
         result: &[No, No, No],
         error: &[No, No, No],
         keeps: &[(1, 0, No), (2, 0, Passed)],
+    },
+    // What a `from` clause says: a place may keep a borrow, and so may a closure, and a
+    // result the closure is in; of the parameters it names alone.
+    Row {
+        text: "fn f(out: &mut Vec<Box<dyn Get>> from x, x: &Vec<int>, y: &Vec<int>) {}",
+        name: "f",
+        result: &[No, No, No],
+        error: &[No, No, No],
+        keeps: &[(1, 0, Passed), (2, 0, No)],
+    },
+    Row {
+        text: "fn f<F: FnMut(&str from s)>(s: &str, t: &str, f: F) -> F {}",
+        name: "f",
+        result: &[Passed, No, Held],
+        error: &[No, No, No],
+        keeps: &[(0, 2, Passed), (1, 2, No)],
+    },
+    // A trait's method says it of itself, and a bound on the trait of what has it.
+    Row {
+        text: "",
+        name: "keep_it",
+        result: &[No, No],
+        error: &[No, No],
+        keeps: &[(1, 0, Passed)],
+    },
+    Row {
+        text: "",
+        name: "peek_it",
+        result: &[No, No],
+        error: &[No, No],
+        keeps: &[(1, 0, No)],
+    },
+    Row {
+        text: "fn f<V: Keeps>(v: &mut V, d: &mut dyn Keeps, n: &Node) {}",
+        name: "f",
+        result: &[No, No, No],
+        error: &[No, No, No],
+        keeps: &[(2, 0, Passed), (2, 1, Passed)],
     },
     // Unless the trait lets a method keep one; or the borrow is of a type not known, or
     // of one that holds borrows.

@@ -251,8 +251,8 @@ generic_param_7_grp: "=" type
 generic_param_8_opt: (generic_param_7_grp)?
 param_entry_1_rep: (outer_attr param_entry_1_rep)?
 param_entry_2_grp: self_param | "*" | "..." | param
-self_param: "&" self_param_1_opt "self" | self_param_2_opt "self" self_param_4_opt
-param: pattern_no_alt param_2_opt param_4_opt
+self_param: self_param_1_grp self_param_6_opt
+param: pattern_no_alt param_2_opt param_3_opt param_5_opt
 type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type" | if_type
 from_source: IDENT | "self"
 from_clause_1_grp: "," from_source
@@ -354,14 +354,18 @@ const_arg_1_opt: ("-")?
 pred_bound: type_path pred_bound_3_opt
 pred_bounds_1_grp: "+" pred_bound
 pred_bounds_2_rep: (pred_bounds_1_grp pred_bounds_2_rep)?
-self_param_1_opt: ("mut")?
+self_param_1_grp: "&" self_param_2_opt "self" | self_param_3_opt "self" self_param_5_opt
 self_param_2_opt: ("mut")?
-self_param_3_grp: ":" type
-self_param_4_opt: (self_param_3_grp)?
+self_param_3_opt: ("mut")?
+self_param_4_grp: ":" type
+self_param_5_opt: (self_param_4_grp)?
+keeps_clause: "from" keeps_clause_1_grp
+self_param_6_opt: (keeps_clause)?
 param_1_grp: ":" type
 param_2_opt: (param_1_grp)?
-param_3_grp: "=" expr
-param_4_opt: (param_3_grp)?
+param_3_opt: (keeps_clause)?
+param_4_grp: "=" expr
+param_5_opt: (param_4_grp)?
 type_core_1_opt: ("mut")?
 type_nb: "impl" bound | "dyn" bound | type_core
 type_core_2_grp: "const" | "mut"
@@ -397,7 +401,8 @@ type_ns_3_opt: (type_effects)?
 field_1_opt: (vis)?
 field_2_grp: "=" expr
 field_3_opt: (field_2_grp)?
-fn_sugar_1_opt: (type_list)?
+lent_types: lent_type lent_types_2_rep lent_types_3_opt
+fn_sugar_1_opt: (lent_types)?
 fn_sugar_2_grp: "->" type_nb
 fn_sugar_3_opt: (fn_sugar_2_grp)?
 type_no_set_1_opt: (type_effects)?
@@ -451,6 +456,10 @@ pred_bound_1_grp: fn_sugar pred_bound_2_opt
 pred_effects: "with" pred_effects_1_grp
 pred_bound_2_opt: (pred_effects)?
 pred_bound_3_opt: (pred_bound_1_grp)?
+keeps_clause_1_grp: from_source | "(" from_source keeps_clause_3_rep keeps_clause_4_opt ")"
+keeps_clause_2_grp: "," from_source
+keeps_clause_3_rep: (keeps_clause_2_grp keeps_clause_3_rep)?
+keeps_clause_4_opt: (",")?
 unit_tail_1_grp: unit_tail_2_grp unit_power
 unit_tail_2_grp: "*" | "/"
 unit_tail_3_rep: (unit_tail_1_grp unit_tail_3_rep)?
@@ -478,6 +487,10 @@ range_stmt: or_stmt range_stmt_3_opt | range_op range_stmt_4_opt
 assign_stmt_1_grp: assign_op expr
 assign_stmt_2_opt: (assign_stmt_1_grp)?
 type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type" | if_type
+lent_type: type lent_type_1_opt
+lent_types_1_grp: "," lent_type
+lent_types_2_rep: (lent_types_1_grp lent_types_2_rep)?
+lent_types_3_opt: (",")?
 error_types_1_grp: "|" type_no_set
 error_types_2_rep: (error_types_1_grp error_types_2_rep)?
 and: and_operand and_2_rep
@@ -536,6 +549,7 @@ type_core_ns_5_opt: (type_core_ns_4_grp)?
 type_core_ns_6_opt: (type_list)?
 type_core_ns_7_grp: "->" type_nb
 type_core_ns_8_opt: (type_core_ns_7_grp)?
+lent_type_1_opt: (keeps_clause)?
 and_operand: compare
 and_1_grp: "&&" and_operand
 and_2_rep: (and_1_grp and_2_rep)?

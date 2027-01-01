@@ -155,6 +155,7 @@ signature_tail ::= ( '->' type_ne )? resume_clause? from_clause? effect_clause? 
 # The clause order is fixed; the formatter enforces it.
 resume_clause  ::= 'resume' IDENT ':' type_ne                    # coroutines: gen fn … -> Y resume r: R
 from_clause    ::= 'from' from_source ( ',' from_source )*       # which borrowed parameter a result derives from
+keeps_clause   ::= 'from' ( from_source | '(' from_source ( ',' from_source )* ','? ')' )   # whose borrow a parameter, or a closure, may keep
 from_source    ::= IDENT | 'self'
 effect_clause  ::= 'with' sig_effect ( ',' sig_effect )*
 sig_effect     ::= ( IDENT ':' )? effect_atom                     # `time: Time` names the handle
@@ -167,8 +168,8 @@ contract_body  ::= ( IDENT ':' )? expr+ns                         # an optional 
 
 params         ::= param_entry ( ',' param_entry )* ','?
 param_entry    ::= outer_attr* ( self_param | '*' | '...' | param )  # '*': later parameters are name-only; '...': a C function takes more arguments
-self_param     ::= '&' 'mut'? 'self' | 'mut'? 'self' ( ':' type )?
-param          ::= pattern_no_alt ( ':' type )? ( '=' expr )?      # private functions may omit types
+self_param     ::= ( '&' 'mut'? 'self' | 'mut'? 'self' ( ':' type )? ) keeps_clause?   # &mut self from n
+param          ::= pattern_no_alt ( ':' type )? keeps_clause? ( '=' expr )?      # private functions may omit types
 
 generic_params ::= '<' generic_param ( ',' generic_param )* ','? '>'
 generic_param  ::= outer_attr* ( 'const' IDENT ':' type ( '=' const_arg )?
@@ -276,7 +277,9 @@ pred_bounds    ::= pred_bound ( '+' pred_bound )*                     # a parame
 pred_bound     ::= type_path ( fn_sugar pred_effects? )?              # F: Fn(&T) -> U with E
 pred_effects   ::= 'with' ( pred_effect | '(' effect_atom ( ',' effect_atom )* ','? ')' )
 pred_effect    ::= 'suspend' | 'spawn' | 'nondet' | 'fail' '(' error_types ')' | path_type   # bare: no `&T`, whose type would take a `+`
-fn_sugar       ::= '(' type_list? ')' ( '->' type_nb )?
+fn_sugar       ::= '(' lent_types? ')' ( '->' type_nb )?
+lent_types     ::= lent_type ( ',' lent_type )* ','?
+lent_type      ::= type keeps_clause?                                # FnMut(Token from text)
 type_effects   ::= 'with' ( effect_atom | '(' effect_atom ( ',' effect_atom )* ','? ')' )
 # In type position one effect may be bare; several are parenthesised. A signature's return type
 # takes no effects (`-> impl Handler with Links` gives Links to the function); a returned closure

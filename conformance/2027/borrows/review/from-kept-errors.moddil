@@ -1,0 +1,106 @@
+// covers: view.borrow.3, view.borrow.5, view.borrow.6
+//
+// What `from` says is kept, callers take to be borrowed, and the body keeps nothing else there.
+
+struct Node {
+    v: int,
+}
+trait Get {
+    fn get(&self) -> int;
+}
+view Slot {
+    r: &Node,
+}
+impl Get for Slot {
+    fn get(&self) -> int {
+        self.r.v
+    }
+}
+fn each(n: &Node, mut f: impl FnMut(&Node from n)) {
+    f(n);
+}
+fn given_back<F: FnMut(&Node from n) with fail(!)>(n: &Node, mut f: F) -> F {
+    f(n);
+    f
+}
+fn add(out: &mut Vec<Box<dyn Get>> from x, x: &Node) {
+    out.push(Box::new(Slot { r: x }));
+}
+fn lend(mut f: impl FnMut(&Node) with fail(!)) {
+    f(&Node { v: 1 });
+}
+
+// The function's side.
+fn gives_local(n: &Node, mut f: impl FnMut(&Node from n)) {
+    let own = Node { v: 1 };
+    f(&own);  //~ E0308 E0308
+}
+fn gives_other(n: &Node, m: &Node, mut f: impl FnMut(&Node from n)) {
+    f(m);  //~ E0308
+}
+fn fails_with_local<E, F: Fn(&Node from n) with fail(E)>(n: &Node, f: F) with fail(E) {
+    let own = Node { v: 1 };
+    f(&own)?;  //~ E0308
+}
+fn adds_unsaid(out: &mut Vec<Box<dyn Get>>, x: &Node) {
+    add(out, x);  //~ E0308
+}
+fn adds_other(out: &mut Vec<Box<dyn Get>> from x, x: &Node, y: &Node) {
+    add(out, y);  //~ E0308
+}
+
+// A method's clause is its own, and the trait's is the one that counts.
+trait Visitor {
+    fn visit(&mut self from n, n: &Node);
+    fn peek(&mut self, n: &Node);
+    fn both(&mut self, n: &Node) {
+        self.visit(n);  //~ E0308
+    }
+}
+view Collect {
+    out: Vec<&Node>,
+}
+impl Visitor for Collect {
+    fn visit(&mut self, n: &Node) {
+        self.out.push(n);
+    }
+    fn peek(&mut self from n, n: &Node) {
+        self.out.push(n);  //~ E0308
+    }
+}
+fn visits<V: Visitor>(v: &mut V) {
+    let own = Node { v: 1 };
+    v.visit(&own);  //~ E0308
+}
+fn visits_dyn(v: &mut dyn Visitor) {
+    let own = Node { v: 1 };
+    v.visit(&own);  //~ E0308
+}
+
+// The callers' side.
+test "a closure's" {
+    let mut ns: Vec<&Node> = [];
+    {
+        let a = Node { v: 1 };
+        each(&a, |n| ns.push(n));  //~ E0308
+    }
+    assert(ns.len() == 1);
+}
+test "a place's" {
+    let mut gs: Vec<Box<dyn Get>> = [];
+    {
+        let a = Node { v: 1 };
+        add(&mut gs, &a);  //~ E0308
+    }
+    assert(gs.len() == 1);
+}
+test "through the closure given back" {
+    let mut ns: Vec<&Node> = [];
+    {
+        let g = {
+            let a = Node { v: 1 };
+            given_back(&a, |n| ns.push(n))  //~ E0308
+        };
+    }
+    assert(ns.len() == 1);
+}

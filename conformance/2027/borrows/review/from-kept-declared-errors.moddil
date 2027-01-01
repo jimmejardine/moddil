@@ -1,0 +1,18 @@
+// covers: view.borrow.3, view.borrow.6
+//
+// Where a `from` may be written, and what it may name; and a closure that may keep what it is given is not
+// used where nothing is.
+
+struct Holder {
+    f: Box<dyn FnMut(&str from x)>,  //~ E0310
+}
+fn result(x: &str) -> impl FnMut(&str from x) {  //~ E0310
+    |s: &str| {}
+}
+fn no_place(x: int from y, y: &int) {}               //~ E0310
+fn shared(x: &Vec<&int> from y, y: &int) {}          //~ E0310
+fn itself(x: &mut Vec<&int> from x) {}               //~ E0310
+fn no_borrow(x: &str, f: impl FnMut(int from x)) {}  //~ E0310
+fn of_value(x: int, f: impl FnMut(&str from x)) {}   //~ E0310
+fn unknown(f: impl FnMut(&str from zz)) {}           //~ E0101
+fn unknown_place(f: &mut Vec<&int> from zz) {}       //~ E0101

@@ -501,19 +501,17 @@ x ( self ) ;
 // ---
 fn x ( ... ) ; ;
 // ---
-fn x ( & self self ) ;
+impl Self { { }
 // ---
-'a impl Self { }
+impl & ! 'a { }
 // ---
-impl & ! }
+impl * ! { }
 // ---
-impl impl * const ! { }
+impl impl [ x ^ 1 ] { }
 // ---
-impl [ x 1 ^ ] { }
+impl [ ! ] { trait }
 // ---
-[ ! ] { }
-// ---
-impl ( { }
+x impl ( ) { }
 // ---
 impl { x : ! } //! doc
 { }
@@ -616,3 +614,5 @@ const : ! = | _ , | escape ;
 const : ! = || -> ! { } ;
 // ---
 const x : = .. = escape ;
+// ---
+use mut self ;

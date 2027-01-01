@@ -214,6 +214,7 @@ impl Collector<'_> {
             },
             assoc: Vec::new(),
             control: 0,
+            from: Vec::new(),
             range: def.name_range,
         }
     }
@@ -305,6 +306,7 @@ impl Collector<'_> {
             .map(|p| crate::items::ParamSig {
                 ty: borrowed(&p.ty),
                 mutable: false,
+                from: Vec::new(),
                 ..p.clone()
             })
             .collect();
@@ -407,6 +409,7 @@ impl Collector<'_> {
                 range: sig.name_range,
                 ty: borrowed(&sig.ret),
                 destructures: false,
+                from: Vec::new(),
             });
             if let Some(t) = olds_ty {
                 ps.push(crate::items::ParamSig {
@@ -415,6 +418,7 @@ impl Collector<'_> {
                     range: sig.name_range,
                     ty: t,
                     destructures: false,
+                    from: Vec::new(),
                 });
             }
             fns.ensures = Some(self.tree.fns.len() as u32);
@@ -507,6 +511,7 @@ impl Collector<'_> {
                     trait_ref: t.clone(),
                     assoc: Vec::new(),
                     control: 0,
+                    from: Vec::new(),
                     range: p.range,
                 });
             }

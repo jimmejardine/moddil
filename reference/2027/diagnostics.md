@@ -79,7 +79,7 @@ and a code never changes meaning.
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
 | E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [view.borrow.2](views.md), [view.borrow.9](views.md), [task.scope.2](concurrency.md), [alloc.view.1](alloc.md) |
 | E0309 | A borrow, closure or view stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
-| E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given as a borrow allocated, returned or failed with in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
+| E0310 | A returned borrow from a parameter the signature does not allow; a `from` where nothing is kept or returned, or naming what holds no borrow; a returned borrow of a handler the function was given; memory an allocator it was given as a borrow allocated, returned or failed with in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
 | E0311 | A type that cannot be `Copy` | [own.copy.derive.1](ownership.md) |
 | E0312 | A `Copy` type over 64 bytes | [own.copy.derive.1](ownership.md) |
 | E0313 | `return`, `break` or `continue` out of a `defer` block | [stmt.defer.1](statements.md) |

@@ -505,6 +505,7 @@ impl crate::items::ItemTree {
             trait_ref: tr(&p.trait_ref),
             assoc: p.assoc.iter().map(|(i, t)| (*i, e(t))).collect(),
             control: p.control,
+            from: p.from.clone(),
             range: p.range,
         };
         let generics = |g: &Generics| {

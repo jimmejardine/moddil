@@ -256,7 +256,12 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
         let mut args = vec![p.ty.clone()];
         args.extend(p.trait_ref.args.iter().cloned());
         for s in &def.supertraits {
+            // What a `FnMut` closure is called with, it is as a `FnOnce`.
+            let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+                .into_iter()
+                .any(|l| tree.lang(l) == Some(p.trait_ref.trait_));
             work.push(Pred {
+                from: if closure { p.from.clone() } else { Vec::new() },
                 ty: p.ty.clone(),
                 trait_ref: s.subst(&args),
                 assoc: Vec::new(),
@@ -280,6 +285,7 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
                         trait_ref: b.trait_ref.subst(&args),
                         assoc: b.assoc.iter().map(|(x, t)| (*x, t.subst(&args))).collect(),
                         control: 0,
+                        from: Vec::new(),
                         range: p.range,
                     });
                 }
@@ -307,6 +313,7 @@ pub(crate) fn with_supertraits(tree: &ItemTree, ty: &Ty, tr: &TraitRef) -> Vec<T
         trait_ref: tr.clone(),
         assoc: Vec::new(),
         control: 0,
+        from: Vec::new(),
         range: moddil_syntax::TextRange::default(),
     };
     elaborate(tree, &[p])
@@ -991,6 +998,7 @@ impl<'a> Solver<'a> {
                 trait_ref: d.clone(),
                 assoc: Vec::new(),
                 control: 0,
+                from: Vec::new(),
                 range: moddil_syntax::TextRange::new(0, 0),
             };
             for p in elaborate(self.tree, &[pred]) {
@@ -1436,6 +1444,7 @@ impl<'a> Solver<'a> {
                     .map(|(k, x)| (*k, x.subst(&o.args)))
                     .collect(),
                 control: p.control,
+                from: Vec::new(),
                 range: p.range,
             })
             .collect()

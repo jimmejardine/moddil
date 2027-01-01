@@ -1,0 +1,116 @@
+// covers: view.borrow.3, view.borrow.5, view.borrow.6
+//
+// `from` says what is kept: a closure its argument, where the bound says whose borrow it is; and a parameter's
+// place the borrow passed for another.
+
+view Token {
+    text: &str,
+}
+struct Node {
+    v: int,
+}
+
+fn each_token<F: FnMut(Token from text)>(text: &str, mut f: F) {
+    f(Token { text: text });
+    f(Token { text: text.trim() });
+}
+fn each_line(text: &str, mut f: impl FnMut(&str from text)) {
+    f(text);
+}
+fn through(text: &str, f: impl FnMut(&str from text)) {
+    each_line(text, f);
+}
+fn either<F>(a: &str, b: &str, mut f: F)
+    where F: FnMut(&str from (a, b))
+{
+    f(a);
+    f(b);
+}
+fn given_back<F: FnMut(&str from text) with fail(!)>(text: &str, mut f: F) -> F {
+    f(text);
+    f
+}
+
+trait Visitor {
+    fn visit(&mut self from n, n: &Node);
+}
+view Collect {
+    out: Vec<&Node>,
+}
+impl Visitor for Collect {
+    fn visit(&mut self, n: &Node) {
+        self.out.push(n);
+    }
+}
+fn walk<V: Visitor>(v: &mut V, a: &Node, b: &Node) {
+    v.visit(a);
+    v.visit(b);
+}
+
+trait Get {
+    fn get(&self) -> int;
+}
+view Slot {
+    r: &Node,
+}
+impl Get for Slot {
+    fn get(&self) -> int {
+        self.r.v
+    }
+}
+fn add(out: &mut Vec<Box<dyn Get>> from x, x: &Node) {
+    out.push(Box::new(Slot { r: x }));
+}
+fn add_both(out: &mut Vec<Box<dyn Get>> from (x, y), x: &Node, y: &Node) {
+    add(out, x);
+    add(out, y);
+}
+
+trait Each {
+    fn each(&self, f: impl FnMut(&Node from self) with fail(!));
+}
+impl Each for Node {
+    fn each(&self, mut f: impl FnMut(&Node) with fail(!)) {
+        f(self);
+    }
+}
+
+test "a closure keeps what its bound says is from a parameter" {
+    let s = " ab".to_string();
+    let mut ts: Vec<Token> = [];
+    each_token(&s, |t| ts.push(t));
+    assert(ts.len() == 2);
+    assert(ts[1].text == "ab");
+    let mut ls: Vec<&str> = [];
+    through(&s, |l| ls.push(l));
+    either("x", &s, |l| ls.push(l));
+    assert(ls.len() == 3);
+    assert(ls[1] == "x");
+}
+test "what comes back with the closure is kept too" {
+    let s = "q".to_string();
+    let mut ls: Vec<&str> = [];
+    {
+        let mut g = given_back(&s, |l| ls.push(l));
+        g(&s);
+    }
+    assert(ls.len() == 2);
+}
+test "a visitor keeps its nodes" {
+    let (a, b) = (Node { v: 1 }, Node { v: 2 });
+    let mut c = Collect { out: [] };
+    walk(&mut c, &a, &b);
+    assert(c.out[0].v + c.out[1].v == 3);
+}
+test "a place keeps what its `from` names" {
+    let (a, b) = (Node { v: 1 }, Node { v: 2 });
+    let mut gs: Vec<Box<dyn Get>> = [];
+    add_both(&mut gs, &a, &b);
+    assert(gs[1].get() == 2);
+}
+test "an impl need not repeat the clause" {
+    let a = Node { v: 4 };
+    let mut ns: Vec<&Node> = [];
+    a.each(|n| ns.push(n));
+    assert(ns[0].v == 4);
+}

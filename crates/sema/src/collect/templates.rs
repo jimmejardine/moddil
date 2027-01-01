@@ -172,6 +172,7 @@ impl Collector<'_> {
             range: param.map_or(name_range, |p| p.syntax().text_range()),
             ty: Ty::Error,
             destructures: false,
+            from: Vec::new(),
         }];
         sig.deriver = Some(var);
         sig

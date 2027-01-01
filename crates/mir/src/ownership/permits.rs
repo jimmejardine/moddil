@@ -114,6 +114,8 @@ impl Permits {
                     // A borrow of what those arguments reach: what it points to holds
                     // what another argument does only where they came to hold it.
                     Flow::No
+                } else if g.given(i, &ret) {
+                    Flow::Passed
                 } else if lends && !sig.ret_from.is_empty() {
                     // The clause names each argument whose borrows, as written, the
                     // result holds (`view.borrow.5`): of another it holds only a value of
@@ -130,9 +132,9 @@ impl Permits {
             .collect();
         // An error declared a view borrows as a result with no `from` does; and, no clause
         // saying which, it may hold what any argument of a type not known holds.
-        let error = (params.iter())
-            .map(|p| {
-                if view(&sig.fails) && view(p) {
+        let error = (params.iter().enumerate())
+            .map(|(i, p)| {
+                if (view(&sig.fails) && view(p)) || g.given(i, &fails) {
                     Flow::Passed
                 } else if view(&sig.fails) && !g.named(p).is_empty() {
                     Flow::Held
@@ -150,7 +152,14 @@ impl Permits {
         let keeps = (params.iter().enumerate())
             .map(|(i, from)| {
                 (params.iter().enumerate())
-                    .map(|(j, into)| g.keeps(i == j, from, into))
+                    .map(|(j, into)| {
+                        let said =
+                            sig.params[j].from.contains(&(i as u32)) || g.given(i, &g.named(into));
+                        if said && i != j {
+                            return Flow::Passed;
+                        }
+                        g.keeps(i == j, from, into)
+                    })
                     .collect()
             })
             .collect();
@@ -284,14 +293,56 @@ pub(super) struct Reach<'a> {
     /// Of each type parameter: that a closure bound is on it, so that the function can
     /// call a value of it, or that a closure bound gives the closure a value of it.
     called: Vec<bool>,
+    /// What the `from` clauses of closure bounds say: a parameter, and a type parameter whose
+    /// closure may keep its borrow, and what it holds (`view.borrow.6`).
+    given: Vec<(u32, usize)>,
+    /// For the graph a body is read with ([`Reach::of_body`]): the types whose closures may keep
+    /// a borrow they are given, as a `from` clause or the declaration of the trait says.
+    kept: Vec<Ty>,
+    /// The types with a `Fn` bound.
+    shared: Vec<Ty>,
+    /// The trait whose declaration of a method is read, as its callers see it. A method's
+    /// `from` clause says what that method keeps, and nothing of the trait's others.
+    declares: Option<u32>,
 }
 
 impl<'a> Reach<'a> {
     /// Of the signature of function `func`, as it is declared.
     pub(super) fn of(items: &'a ItemTree, func: u32) -> Self {
+        Self::read(items, func, false)
+    }
+
+    /// The same for the body of `func`: which borrows may be where, whatever its callers are
+    /// told. The `from` clauses, which say what the borrows of some parameters do, are read
+    /// here as what any borrow may do: the body is then held to the signature
+    /// ([`Permits`]).
+    pub(super) fn of_body(items: &'a ItemTree, func: u32) -> Self {
+        Self::read(items, func, true)
+    }
+
+    /// Whether the signature says by a `from` clause that the borrow of parameter `param` may
+    /// be in a value of one of the nodes `into`: a closure may keep it, and what that
+    /// reaches.
+    fn given(&self, param: usize, into: &[usize]) -> bool {
+        (self.given.iter())
+            .any(|&(p, f)| p as usize == param && into.iter().any(|&b| self.reach[f][b]))
+    }
+
+    fn read(items: &'a ItemTree, func: u32, body: bool) -> Self {
         let sig = &items.fns[func as usize];
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let mut g = Reach::new(items, sig.generics.params.len());
+        if body {
+            let keeps = |s: &Seen| (s.passed || s.held) && s.keep == Keep::Passed;
+            g.kept = (items.closure_bounds(func).into_iter())
+                .filter(|(_, seen)| seen.iter().any(keeps))
+                .map(|(t, _)| t)
+                .collect();
+        }
+        g.declares = match sig.container {
+            Container::Trait(t) if !body => Some(t),
+            _ => None,
+        };
         let outer: &[Pred] = match sig.container {
             Container::Impl(k) => &items.impls[k as usize].generics.preds,
             Container::Trait(t) => {
@@ -321,6 +372,9 @@ impl<'a> Reach<'a> {
             let shared = preds
                 .iter()
                 .any(|q| q.ty == p.ty && g.is_closure(q.trait_ref.trait_) == Some(Lang::Fn));
+            if shared && !g.shared.contains(&p.ty) {
+                g.shared.push(p.ty.clone());
+            }
             g.bound(p, shared);
         }
         for t in params.iter().copied().chain([&sig.ret, &sig.fails]) {
@@ -341,7 +395,19 @@ impl<'a> Reach<'a> {
             lent: Some(Vec::new()),
             bounded: vec![false; n],
             called: vec![false; n],
+            given: Vec::new(),
+            kept: Vec::new(),
+            shared: Vec::new(),
+            declares: None,
         }
+    }
+
+    /// Whether `t` is a type parameter whose closures are called with shared access alone
+    /// (`Fn`), so that they keep nothing they are called with (`view.borrow.6`), and with no
+    /// bound but closures': what they fail with may hold it all the same.
+    pub(super) fn keeps_nothing(&self, t: &Ty) -> bool {
+        self.shared.contains(t)
+            && matches!(t, Ty::Param(i, _) if self.bounded.get(*i as usize) == Some(&false))
     }
 
     /// Whether what a value of node `a` holds may come to be held by a value of node `b`.
@@ -483,6 +549,17 @@ impl<'a> Reach<'a> {
             for &f in given.iter().chain(&of) {
                 self.reach[f][o] = true;
             }
+        }
+        // What a `from` clause says of an argument: the closure may keep it.
+        for &p in p.from.iter().flat_map(|(_, from)| from) {
+            self.given.extend(of.iter().chain(&out).map(|&f| (p, f)));
+        }
+        if self.kept.contains(&p.ty) {
+            let w = self.written_node();
+            for &f in of.iter().chain(&out) {
+                self.reach[w][f] = true;
+            }
+            self.lent = None;
         }
         // What the closure is lent may be in its result: what the function was lent.
         // A scope's handle is not: it is lent for the call alone (`task.scope.2`).
@@ -637,7 +714,9 @@ impl<'a> Reach<'a> {
         for &m in &self.items.traits[t as usize].methods {
             let sig = &self.items.fns[m as usize];
             let opaque = matches!(sig.ret, Ty::Opaque(_));
+            let keeps = self.declares != Some(t) && sig.params.iter().any(|p| !p.from.is_empty());
             writes |= sig.ret_lends
+                || keeps
                 || opaque
                 || self.items.may_take_borrow(&sig.ret)
                 || sig.params.iter().any(|p| !self.lent_only(&p.ty));

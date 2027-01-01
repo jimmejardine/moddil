@@ -453,7 +453,21 @@ pub(crate) fn pred_bounds(p: &mut Parser) {
     }
 }
 
-/// `bound ::= type_path fn_sugar?` with `fn_sugar ::= '(' type_list? ')' ( '->' type_nb )?`, and
+/// `'(' lent_types? ')'`, `lent_type ::= type keeps_clause?`: what a closure bound's
+/// closure is called with, and where a borrow among it comes from (`view.borrow.6`).
+fn closure_params(p: &mut Parser) {
+    let m = p.start();
+    if p.expect(T!["("]) {
+        comma_list(p, T![")"], "a type", at_type, |p| {
+            type_(p);
+            super::items::keeps_clause(p);
+        });
+        p.expect(T![")"]);
+    }
+    m.complete(p, K::TYPE_LIST);
+}
+
+/// `bound ::= type_path fn_sugar?` with `fn_sugar ::= '(' lent_types? ')' ( '->' type_nb )?`, and
 /// `pred_bound ::= type_path ( fn_sugar type_effects? )?` when `effects`.
 fn bound(p: &mut Parser, effects: bool) {
     let m = p.start();
@@ -471,7 +485,7 @@ fn bound(p: &mut Parser, effects: bool) {
     }
     if p.at(T!["("]) {
         let s = p.start();
-        type_list_parens(p);
+        closure_params(p);
         if p.eat(T!["->"]) {
             type_nb(p);
         }

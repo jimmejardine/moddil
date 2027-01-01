@@ -37,7 +37,7 @@ mod templates;
 
 pub(crate) use tags::wrapper_names;
 
-pub(crate) use sigs::error_type;
+pub(crate) use sigs::{error_type, param_names, sources};
 mod traits;
 pub(crate) mod units;
 
@@ -1953,6 +1953,7 @@ impl Collector<'_> {
                 trait_ref: debug,
                 assoc: Vec::new(),
                 control: 0,
+                from: Vec::new(),
                 range: name_range,
             });
         }
@@ -1962,6 +1963,7 @@ impl Collector<'_> {
             range: name_range,
             ty: ty.clone(),
             destructures: false,
+            from: Vec::new(),
         };
         let error = self
             .tree

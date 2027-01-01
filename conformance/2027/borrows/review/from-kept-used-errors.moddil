@@ -1,0 +1,13 @@
+// covers: view.borrow.6
+//
+// A closure that may keep what it is given, by a `from`, is not used where nothing is kept.
+
+fn lend(mut f: impl FnMut(&str) with fail(!)) {
+    f("a");
+}
+fn given_on(s: &str, f: impl FnMut(&str from s) with fail(!)) {
+    lend(f);  //~ E0308
+}
+fn as_dyn(s: &str, mut f: impl FnMut(&str from s) with fail(!), g: impl FnOnce(&mut dyn FnMut(&str))) {
+    g(&mut f);  //~ E0308
+}

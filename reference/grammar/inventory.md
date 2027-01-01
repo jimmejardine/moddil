@@ -63,6 +63,7 @@ The base rule: **Rust's syntax unless a delta says otherwise**
 | Parameters | `x: &T`, `x: &mut T`, `x: T`, `&self`, `&mut self`, `self` | [syntax](../../specs/syntax.md#mapping) |
 | Defaults, name-only | `port: u16 = 443`; `fn resize(w: u32, *, keep_aspect: bool = false)` | [syntax](../../specs/syntax.md#named-and-default-arguments) |
 | Borrow provenance | `fn first_word(text: &str, sep: &str) -> &str from text` | [memory](../../specs/memory.md) |
+| Kept borrows | `fn visit(&mut self from n, n: &Node)`, `f: impl FnMut(Token from text)`, `out: &mut Out from (a, b)` | [memory](../../specs/memory.md) |
 | Effects | `with net: Net, Rand, suspend, spawn, fail(A \| B)`, `with config: &AppConfig`, `with E`, `with nondet` | [effects](../../specs/effects-and-capabilities.md) |
 | Generic effects | `with Store<User>` | [effects](../../specs/effects-and-capabilities.md#which-traits-are-effects) |
 | Contracts | `requires amount > 0`, `requires always …`, `requires valid: …`, `ensures x == old(x) - a` | [correctness](../../specs/correctness.md#contracts-as-syntax), [unsafe](../../specs/unsafe.md#safety-contracts) |

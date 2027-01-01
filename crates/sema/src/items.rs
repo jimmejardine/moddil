@@ -372,6 +372,10 @@ pub struct Pred {
     /// For a closure bound, the control effects it lists (`with suspend`): the bounded closure's
     /// are then its caller's, not where it is written (`expr.closure.control.1`).
     pub control: Control,
+    /// For a closure bound of a function: of each argument with a `from`, its place among them
+    /// and the function's parameters it borrows from, so that the closure may keep it
+    /// (`view.borrow.6`).
+    pub from: Vec<(u32, Vec<u32>)>,
     /// Where the bound is written.
     pub range: TextRange,
 }
@@ -445,7 +449,30 @@ impl Pred {
     /// What a closure bound declares of its closure's parameters, of types `params`, as the
     /// bound writes them.
     pub fn seen(&self, items: &ItemTree, params: &[Ty]) -> Vec<Seen> {
-        params.iter().map(|t| items.seen_as(t)).collect()
+        (params.iter().enumerate())
+            .map(|(i, t)| {
+                let seen = items.seen_as(t);
+                if self.from.iter().any(|(a, _)| *a == i as u32) && !seen.alone {
+                    return Seen {
+                        keep: Keep::Passed,
+                        ..seen
+                    };
+                }
+                seen
+            })
+            .collect()
+    }
+
+    /// The types a closure bound calls its closure with. `None` for another trait's bound.
+    pub fn called_with(&self, items: &ItemTree) -> Option<&[Ty]> {
+        let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+            .into_iter()
+            .any(|l| items.lang(l) == Some(self.trait_ref.trait_));
+        match self.trait_ref.args.first() {
+            Some(Ty::Tuple(ts)) if closure => Some(ts),
+            Some(Ty::Unit) | None if closure => Some(&[]),
+            _ => None,
+        }
     }
 }
 
@@ -780,6 +807,8 @@ pub struct ParamSig {
     pub ty: Ty,
     /// Whether the pattern is more than a name or `_`, so the body destructures it.
     pub destructures: bool,
+    /// The parameters its `from` clause names, whose borrows it may keep (`view.borrow.3`).
+    pub from: Vec<u32>,
 }
 
 /// What each of the named arguments a `#[rest]` parameter of type `ty` takes is
@@ -2180,6 +2209,69 @@ impl ItemTree {
             }
             _ => false,
         }
+    }
+
+    /// What function `func`, in its body, sees of the closures given for its type parameters:
+    /// each type with a closure bound in scope, and what its bounds let a closure keep of each
+    /// argument. Its callers give an impl's method what its trait's declaration asks, so there
+    /// it is the trait's bounds that say it (`view.borrow.5`).
+    pub fn closure_bounds(&self, func: u32) -> Vec<(Ty, Vec<Seen>)> {
+        let mut out = self.closure_bounds_written(func);
+        let sig = &self.fns[func as usize];
+        let Some(theirs) = self.declared_by(func) else {
+            return out;
+        };
+        let declared = self.closure_bounds_written(theirs);
+        let (ours, parent) = (
+            sig.generics.parent,
+            self.fns[theirs as usize].generics.parent,
+        );
+        for (ty, seen) in &mut out {
+            let Ty::Param(i, _) = ty else { continue };
+            let Some(own) = i.checked_sub(ours) else {
+                continue;
+            };
+            let found =
+                (declared.iter()).find(|(t, _)| matches!(t, Ty::Param(j, _) if *j == parent + own));
+            if let Some((_, theirs)) = found
+                && theirs.len() == seen.len()
+            {
+                for (s, t) in seen.iter_mut().zip(theirs) {
+                    s.keep = s.keep.max(t.keep);
+                }
+            }
+        }
+        out
+    }
+
+    /// [`ItemTree::closure_bounds`], by the bounds written on `func` alone.
+    fn closure_bounds_written(&self, func: u32) -> Vec<(Ty, Vec<Seen>)> {
+        let mut out: Vec<(Ty, Vec<Seen>)> = Vec::new();
+        for p in crate::traits::elaborate(self, &self.fns[func as usize].generics.preds) {
+            let Some(ts) = p.called_with(self) else {
+                continue;
+            };
+            let seen = p.seen(self, ts);
+            match out.iter_mut().find(|(t, _)| *t == p.ty) {
+                Some((_, now)) if now.len() == seen.len() => {
+                    *now = now.iter().zip(&seen).map(|(a, b)| a.meet(b)).collect();
+                }
+                Some(_) => {}
+                None => out.push((p.ty.clone(), seen)),
+            }
+        }
+        out
+    }
+
+    /// For a method of an impl of a trait, the trait's declaration of it.
+    fn declared_by(&self, func: u32) -> Option<u32> {
+        let sig = &self.fns[func as usize];
+        let Container::Impl(k) = sig.container else {
+            return None;
+        };
+        let t = self.impls[k as usize].trait_ref.as_ref()?.trait_;
+        (self.traits[t as usize].methods.iter().copied())
+            .find(|&m| self.fns[m as usize].name == sig.name)
     }
 
     /// The types the bounds `preds` say hold no borrow: those bounded by `Owned`, or by a

@@ -258,7 +258,8 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         cx.escape = Escaping::Capture(k);
     }
     if let Item::Fn(i) = owner.item(db).owner() {
-        cx.graph = Some(Reach::of(items, i));
+        cx.graph = Some(Reach::of_body(items, i));
+        cx.bounds = items.closure_bounds(i);
     }
     cx.fails = items.is_view(&fails) || items.may_be_view_but(&fails, &owned);
     cx.of_trait = matches!(owner.item(db), Item::Fn(i) if trait_method(items, i).is_some());
@@ -364,6 +365,9 @@ struct Checker<'a> {
     /// Which of the types the body's own signature names reach which (`view.borrow.4`);
     /// `None` where there is no signature.
     graph: Option<Reach<'a>>,
+    /// What the closures given for the body's type parameters may keep of each argument
+    /// ([`ItemTree::closure_bounds`]).
+    bounds: Vec<(Ty, Vec<Seen>)>,
     /// What the signatures of the functions it calls permit.
     callees: std::collections::HashMap<u32, std::rc::Rc<Permits>>,
     loans: Vec<Loan>,
@@ -856,6 +860,7 @@ impl<'a> Checker<'a> {
             items,
             permits,
             graph: None,
+            bounds: Vec::new(),
             escape: body.escape.map_or(Escaping::None, Escaping::Slot),
             escapes,
             escaping: BTreeSet::new(),
@@ -1782,6 +1787,9 @@ impl<'a> Checker<'a> {
         if self.items.owns_dyn(ty) {
             return true;
         }
+        if self.unknown_ty(g).is_none() && graph.keeps_nothing(ty) {
+            return false;
+        }
         let into = graph.named(ty);
         into.is_empty() || self.reaches(g, &into)
     }
@@ -1921,7 +1929,19 @@ impl<'a> Checker<'a> {
             let by_ref = matches!(sig.params.first(), Some(p) if matches!(p.ty, Ty::Ref(..)));
             let seen = match (callee.args().first(), callee.args().get(1)) {
                 (Some(Ty::Closure(c)), _) => (self.contract)(c),
-                (_, Some(Ty::Tuple(ts))) => ts.iter().map(|t| self.items.seen_as(t)).collect(),
+                (of, Some(Ty::Tuple(ts))) => {
+                    let seen = ts.iter().map(|t| self.items.seen_as(t));
+                    // A closure the function is given: what the bounds let it keep.
+                    match self.bounds.iter().find(|(t, _)| Some(t) == of) {
+                        Some((_, bound)) if bound.len() == ts.len() => (seen.zip(bound))
+                            .map(|(s, b)| Seen {
+                                keep: s.keep.max(b.keep),
+                                ..s
+                            })
+                            .collect(),
+                        _ => seen.collect(),
+                    }
+                }
                 _ => Vec::new(),
             };
             return std::rc::Rc::new(Permits::of_closure(&seen, kind == Lang::Fn, by_ref));
@@ -2408,10 +2428,11 @@ impl<'a> Checker<'a> {
     fn keeps_hint(&self) -> &'static str {
         if self.closure {
             " (a closure keeps what its bound gives it for a type parameter, `F: FnMut(T)`, \
-             not what it declares a borrow or a view)"
+             and a borrow the bound says is `from` a parameter, `F: FnMut(&T from xs)`)"
         } else {
-            " (a place declared to hold such a borrow keeps it, `&mut Vec<&T>`; a trait's \
-             method keeps what it takes for a type parameter of the trait)"
+            " (a place declared to hold such a borrow keeps it, `&mut Vec<&T>`, and one with a \
+             `from` clause, `out: &mut Out from x`; an impl's method is held to its trait's \
+             declaration)"
         }
     }
 

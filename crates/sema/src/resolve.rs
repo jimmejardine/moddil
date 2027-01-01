@@ -1878,6 +1878,7 @@ fn closure_bound(
         .filter(|c| c.kind() != K::TYPE_LIST)
         .find_map(ast::Type::cast)
         .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
+    let from = bound_sources(sugar, &args, tree, diags);
     let args: Arc<[Ty]> = vec![Ty::tuple(args)].into();
     let trait_ref = |t: u32| TraitRef {
         trait_: t,
@@ -1893,6 +1894,7 @@ fn closure_bound(
             trait_ref: trait_ref(t),
             assoc: Vec::new(),
             control,
+            from: from.clone(),
             range,
         },
         Pred {
@@ -1925,9 +1927,76 @@ fn closure_bound(
                 None => vec![(0, output)],
             },
             control,
+            from,
             range,
         },
     ]
+}
+
+/// The `from` clauses of the closure bound whose parameters and result are `sugar`: of each
+/// argument with one, its place among `args` and the parameters it names, of the function the
+/// bound is on (`view.borrow.6`). The names are checked with the function's parameters.
+fn bound_sources(
+    sugar: &SyntaxNode,
+    args: &[Ty],
+    tree: &ItemTree,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<(u32, Vec<u32>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for c in (sugar.child(K::TYPE_LIST).iter()).flat_map(|l| l.children().collect::<Vec<_>>()) {
+        if ast::Type::can_cast(c.kind()) {
+            at += 1;
+        }
+        if c.kind() != K::FROM_CLAUSE || at == 0 {
+            continue;
+        }
+        // The function whose own bound it is: not a type's, an impl's or a result's.
+        let function = (sugar.ancestors().skip(1))
+            .find(|a| {
+                !matches!(
+                    a.kind(),
+                    K::BOUND
+                        | K::TYPE_PARAM
+                        | K::GENERIC_PARAMS
+                        | K::WHERE_PRED
+                        | K::WHERE_CLAUSE
+                        | K::IMPL_TYPE
+                        | K::EFFECT_TYPE
+                        | K::PARAM
+                        | K::PARAM_LIST
+                )
+            })
+            .and_then(ast::FnItem::cast);
+        let Some(function) = function else {
+            diags.push(Diagnostic::error(
+                Code::E0310,
+                c.text_range(),
+                "a closure's argument is `from` a parameter only in a bound of a function's own: \
+                 of its type parameter, or its `impl Fn…` parameter",
+            ));
+            continue;
+        };
+        let arg = &args[at - 1];
+        if !tree.is_view(arg) && !arg.has_error() {
+            diags.push(Diagnostic::error(
+                Code::E0310,
+                c.text_range(),
+                format!(
+                    "`{arg}` is not declared a borrow or a view, so it is `from` no parameter (a \
+                     closure keeps what it is given for a type parameter as it is)"
+                ),
+            ));
+            continue;
+        }
+        let names = crate::collect::param_names(&function);
+        let from = (crate::collect::sources(&c))
+            .filter_map(|t| names.iter().position(|n| n.as_deref() == Some(t.text())))
+            .map(|i| i as u32)
+            .collect();
+        out.push((at as u32 - 1, from));
+    }
+    out
 }
 
 /// The effects a closure's bound or type names (`expr.closure.effects.2`).
@@ -2081,6 +2150,7 @@ pub(crate) fn bounds(
                 trait_ref,
                 assoc,
                 control: 0,
+                from: Vec::new(),
                 range: b.text_range(),
             });
         }
