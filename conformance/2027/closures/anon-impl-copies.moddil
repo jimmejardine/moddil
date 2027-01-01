@@ -1,0 +1,204 @@
+// covers: expr.anon-impl.2, expr.closure.capture.2
+//
+// An anonymous impl holds a copy of a `Copy` local that never changes and that its methods use
+// only by value, as a closure does, so it may outlive the local.
+
+trait Time {
+    fn now(&self) -> int;
+    fn later(&self, by: int) -> int {
+        self.now() + by
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct P {
+    x: int,
+    y: int,
+}
+
+test "an impl outlives the block of what it copies" {
+    let t = {
+        let k = 4;
+        let p = P { x: 1, y: 20 };
+        (impl Time {
+            fn now(&self) -> int {
+                k + p.y
+            }
+        })
+    };
+    t.now()  // => 24
+    ;
+    t.later(1)  // => 25
+}
+
+fn after<T: Time>(t: T) -> int {
+    t.later(1)
+}
+
+test "a task holds the impl a loop's body made" {
+    let total = scope(|s| {
+        let mut tasks = Vec::new();
+        for i in 0..3 {
+            let k = i * 10;
+            let t = impl Time {
+                fn now(&self) -> int {
+                    k + i
+                }
+            };
+            tasks.push(s.spawn(|| after(t)));
+        }
+        let mut sum = 0;
+        for t in tasks {
+            sum += t.join();
+        }
+        sum
+    });
+    total  // => 36
+}
+
+test "a closure in a method copies what the impl does" {
+    let t = {
+        let k = 3;
+        (impl Time {
+            fn now(&self) -> int {
+                let twice = |x: int| x * k;
+                twice(k) + k
+            }
+        })
+    };
+    t.now()  // => 12
+}
+
+trait Pair {
+    fn first(&mut self) -> int;
+    fn second(&self) -> int;
+}
+
+// What one method changes the others see: it is one borrow they share, beside the copies.
+test "a copy beside what the methods change" {
+    let mut n = 0;
+    let step = 5;
+    let mut p = impl Pair {
+        fn first(&mut self) -> int {
+            n += step;
+            n
+        }
+        fn second(&self) -> int {
+            n * step
+        }
+    };
+    p.first();
+    p.first()  // => 10
+    ;
+    p.second()  // => 50
+    ;
+    n  // => 10
+}
+
+// A copy of a borrow is a borrow of what it points to, which outlives the impl here.
+test "a copy of a shared borrow" {
+    let text = "some text".to_string();
+    let t = {
+        let held = &text;
+        (impl Time {
+            fn now(&self) -> int {
+                let h = held;
+                h.len()
+            }
+        })
+    };
+    t.now()  // => 9
+}
+
+trait Label {
+    fn name(&self) -> &str;
+    fn size(&self) -> int;
+}
+
+// One method copies it and another borrows it: the impl borrows it, for both.
+test "a local one method borrows" {
+    let p = P { x: 2, y: 3 };
+    let word = "abc";
+    let l = impl Label {
+        fn name(&self) -> &str {
+            word
+        }
+        fn size(&self) -> int {
+            let q = &p;
+            q.x + p.y + word.len()
+        }
+    };
+    (l.name(), l.size())  // => ("abc", 8)
+}
+
+fn reading(t: &dyn Time) -> int {
+    t.later(100)
+}
+
+test "as a handler and a `dyn` borrow, in a loop" {
+    let mut seen = Vec::new();
+    for i in 0..3 {
+        let base = i * 2;
+        let t = impl Time {
+            fn now(&self) -> int {
+                base + i
+            }
+        };
+        seen.push(reading(&t));
+    }
+    seen  // => [100, 103, 106]
+}
+
+// The impl a function returns owns its copies, as a closure it returns does.
+fn fixed(at: int) -> impl Time {
+    let base = 100;
+    (impl Time {
+        fn now(&self) -> int {
+            base + at
+        }
+    })
+}
+
+test "a function returns an impl that holds copies" {
+    let t = fixed(5);
+    t.later(1)  // => 106
+}
+
+fn kept<T: Time + Owned>(t: T) -> int {
+    t.now()
+}
+
+test "an impl of copies alone is owned" {
+    let k = 7;
+    let t = impl Time {
+        fn now(&self) -> int {
+            k
+        }
+    };
+    kept(t)  // => 7
+}
+
+// What a closure captures of an impl is all the impl holds, whichever method uses it.
+fn both<P: Pair>(p: P) -> (int, int) {
+    let mut p = p;
+    (p.first(), p.second())
+}
+
+test "a closure captures an impl whose methods use different locals" {
+    let p = P { x: 1, y: 2 };
+    let text = "four".to_string();
+    let mut n = 10;
+    let pair = impl Pair {
+        fn first(&mut self) -> int {
+            p.x + p.y
+        }
+        fn second(&self) -> int {
+            n += 1;
+            n + text.len() + p.y
+        }
+    };
+    let f = || both(pair);
+    f()  // => (3, 17)
+    ;
+    n  // => 11
+}

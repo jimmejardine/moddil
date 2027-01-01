@@ -1,0 +1,137 @@
+// covers: expr.anon-impl.2, expr.closure.capture.2
+//
+// What an anonymous impl does not hold a copy of: a local that may change, one a method
+// borrows, and what a borrow it copies points to.
+
+trait Time {
+    fn now(&self) -> int;
+}
+
+trait Both {
+    fn by_value(&self) -> int;
+    fn by_borrow(&self) -> int;
+}
+
+// A local declared `mut` may change: the impl would see what it becomes.
+fn changed() -> int {
+    let mut k = 1;
+    let t = impl Time {
+        fn now(&self) -> int {
+            k
+        }
+    };
+    k = 2;  //~ E0306
+    t.now()
+}
+
+fn changed_through_a_borrow() -> int {
+    let mut k = 1;
+    let t = impl Time {
+        fn now(&self) -> int {
+            k
+        }
+    };
+    let r = &mut k;  //~ E0305
+    *r = 2;
+    t.now()
+}
+
+fn outlives_what_may_change() -> int {
+    let t = {
+        let mut k = 1;
+        k += 1;
+        (impl Time {  //~ E0308
+            fn now(&self) -> int {
+                k
+            }
+        })
+    };
+    t.now()
+}
+
+// A local one method copies and another borrows is borrowed, for both.
+fn borrowed_by_another() -> int {
+    let b = {
+        let k = [1, 2];
+        (impl Both {  //~ E0308
+            fn by_value(&self) -> int {
+                let c = k;
+                c[0]
+            }
+            fn by_borrow(&self) -> int {
+                k[1]
+            }
+        })
+    };
+    b.by_value() + b.by_borrow()
+}
+
+// A copy of a borrow does not outlive what it borrows, nor lets it change.
+fn a_borrow_copied() -> int {
+    let t = {
+        let n = 5;
+        let r = &n;  //~ E0308
+        (impl Time {
+            fn now(&self) -> int {
+                let c = r;
+                *c
+            }
+        })
+    };
+    t.now()
+}
+
+fn changed_under_a_copied_borrow() -> int {
+    let mut n = 5;
+    let r = &n;
+    let t = impl Time {
+        fn now(&self) -> int {
+            let c = r;
+            *c
+        }
+    };
+    n = 6;  //~ E0306
+    t.now()
+}
+
+// A `&mut` borrow is no copy: the impl has it until its last use.
+fn a_mut_borrow() -> int {
+    let mut n = 5;
+    let r = &mut n;
+    let t = impl Time {
+        fn now(&self) -> int {
+            *r += 1;
+            *r
+        }
+    };
+    n = 6;  //~ E0306
+    t.now()
+}
+
+// A returned impl's copy of a borrow is of the function's local, which ends, or of its argument.
+fn returned() -> impl Time {
+    let n = 5;
+    let r = &n;  //~ E0308
+    (impl Time {
+        fn now(&self) -> int {
+            let c = r;
+            *c
+        }
+    })
+}
+
+fn of_an_argument(n: &int) -> impl Time {
+    (impl Time {
+        fn now(&self) -> int {
+            let c = n;
+            *c
+        }
+    })
+}
+
+fn kept_past_the_argument() -> int {
+    let mut n = 5;
+    let t = of_an_argument(&n);
+    n = 6;  //~ E0306
+    t.now()
+}

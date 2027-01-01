@@ -698,23 +698,38 @@ impl Checker<'_> {
             })
             .collect();
         // An anonymous impl's methods, which share one capture (`expr.anon-impl.2`).
-        let of_anon: BTreeSet<ExprId> = self
+        let mut anons: Vec<(ExprId, Vec<(FnId, ExprId)>)> = self
             .body
             .exprs
             .iter()
-            .filter_map(|(_, x)| match &x.kind {
-                ExprKind::AnonImpl { methods, .. } => Some(methods.iter().map(|&(_, c)| c)),
+            .filter_map(|(id, x)| match &x.kind {
+                ExprKind::AnonImpl { methods, .. } => Some((id, methods.clone())),
                 _ => None,
             })
-            .flatten()
             .collect();
+        let of_anon: BTreeSet<ExprId> = (anons.iter())
+            .flat_map(|(_, methods)| methods.iter().map(|&(_, c)| c))
+            .collect();
+        // The locals each of those methods may hold a copy of.
+        let mut copies: HashMap<ExprId, BTreeSet<LocalId>> = HashMap::new();
         for &c in &self.closures.clone() {
             let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
                 continue;
             };
-            let (kind, mut captures) =
-                self.captured(c, *body, &parents, &kinds, of_anon.contains(&c));
+            let (kind, mut captures, copied) = self.captured(c, *body, &parents, &kinds);
             kinds.insert(c, kind);
+            if of_anon.contains(&c) {
+                // Chosen for the impl's methods together: [`Checker::share_anon_captures`].
+                copies.insert(c, copied);
+            } else {
+                for cap in &mut captures {
+                    if let Capture::Local(l, m) = cap
+                        && copied.contains(l)
+                    {
+                        *m = CaptureMode::Move;
+                    }
+                }
+            }
             if stored.contains(&index(c).fit::<u32>()) {
                 self.own_captures(c, &mut captures);
             }
@@ -727,22 +742,28 @@ impl Checker<'_> {
             new.captures = types.into();
             finals.insert(index(c).fit::<u32>(), Arc::new(new));
             self.out.captures.insert(c, captures);
+            // An impl is complete once its methods are: before a closure that captures it, whose
+            // type holds the impl's, and so what it captures.
+            if of_anon.contains(&c) {
+                let done = |(_, c): &(FnId, ExprId)| kinds.contains_key(c);
+                for (anon, methods) in anons.extract_if(.., |(_, ms)| ms.iter().all(done)) {
+                    self.share_anon_captures(anon, &methods, &copies, &mut finals);
+                }
+            }
         }
-        self.share_anon_captures(&mut finals);
         finals
     }
 
-    /// The kind of closure `c`, and what its body `body` captures. `parents` is the closure each
-    /// closure is written in, `kinds` the kinds of those completed, and `of_anon` whether it is
-    /// an anonymous impl's method.
+    /// The kind of closure `c`, what its body `body` captures, and which of the locals it
+    /// borrows it may hold a copy of instead. `parents` is the closure each closure is written
+    /// in, and `kinds` the kinds of those completed.
     fn captured(
         &self,
         c: ExprId,
         body: ExprId,
         parents: &HashMap<ExprId, Option<ExprId>>,
         kinds: &HashMap<ExprId, ClosureKind>,
-        of_anon: bool,
-    ) -> (ClosureKind, Vec<Capture>) {
+    ) -> (ClosureKind, Vec<Capture>, BTreeSet<LocalId>) {
         let mut walk = Walk {
             cx: self,
             closure: c,
@@ -761,7 +782,6 @@ impl Checker<'_> {
             .iter()
             .filter(|&(l, m)| {
                 *m == CaptureMode::Shared
-                    && !of_anon
                     && !walk.borrowed.contains(l)
                     && !self.body.locals[*l].mutable
                     && self.body.escape != Some(*l)
@@ -777,14 +797,10 @@ impl Checker<'_> {
         } else {
             ClosureKind::Fn
         };
-        let mut captures: Vec<Capture> = (locals.iter())
-            .map(|(&l, &m)| match copied.contains(&l) {
-                true => Capture::Local(l, CaptureMode::Move),
-                false => Capture::Local(l, m),
-            })
-            .collect();
+        let mut captures: Vec<Capture> =
+            locals.iter().map(|(&l, &m)| Capture::Local(l, m)).collect();
         captures.extend(self.captured_evidence(&visited));
-        (kind, captures)
+        (kind, captures, copied)
     }
 
     /// The evidence a closure whose body's expressions are `visited` takes from around it.
@@ -1055,90 +1071,95 @@ impl Checker<'_> {
             .collect()
     }
 
-    /// An anonymous impl captures once for all its methods (`expr.anon-impl.2`): each local any
-    /// of them uses, as the strongest of their uses needs (owned, if the impl is boxed), and each
-    /// handler, in one list every method's closure takes as its captures. The impl's value is
-    /// that list. A `&self` method may only read what the impl owns, and no method moves out of
-    /// it (E0801).
-    fn share_anon_captures(&mut self, finals: &mut HashMap<u32, Arc<ClosureTy>>) {
-        let anons: Vec<(ExprId, Vec<(FnId, ExprId)>)> = self
-            .body
-            .exprs
+    /// Anonymous impl `anon`, of methods `methods`, captures once for all of them
+    /// (`expr.anon-impl.2`): each local any of them uses, as the strongest of their uses needs
+    /// (owned, if the impl is boxed), and each handler, in one list every method's closure takes
+    /// as its captures. The impl's value is that list. A local is held as a copy if each method
+    /// that uses it may hold one, as `copies` says: a method that borrows it borrows the one
+    /// place. A `&self` method may only read what the impl owns, and no method moves out of it
+    /// (E0801).
+    fn share_anon_captures(
+        &mut self,
+        anon: ExprId,
+        methods: &[(FnId, ExprId)],
+        copies: &HashMap<ExprId, BTreeSet<LocalId>>,
+        finals: &mut HashMap<u32, Arc<ClosureTy>>,
+    ) {
+        let mut locals: BTreeMap<LocalId, CaptureMode> = BTreeMap::new();
+        let mut evidence: Vec<Evidence> = Vec::new();
+        let mut borrowed: BTreeSet<LocalId> = BTreeSet::new();
+        for &(_, c) in methods {
+            for cap in self.out.captures.get(&c).cloned().unwrap_or_default() {
+                match cap {
+                    Capture::Local(l, m) => {
+                        let e = locals.entry(l).or_insert(m);
+                        *e = (*e).max(m);
+                        if !copies.get(&c).is_some_and(|held| held.contains(&l)) {
+                            borrowed.insert(l);
+                        }
+                    }
+                    Capture::Evidence(ev) if !evidence.contains(&ev) => evidence.push(ev),
+                    Capture::Evidence(_) => {}
+                }
+            }
+        }
+        let mut shared: Vec<Capture> = (locals.iter())
+            .map(|(&l, &m)| match borrowed.contains(&l) {
+                true => Capture::Local(l, m),
+                false => Capture::Local(l, CaptureMode::Move),
+            })
+            .collect();
+        shared.extend(evidence.into_iter().map(Capture::Evidence));
+        if self.stored_anons.contains(&anon) {
+            self.own_captures(anon, &mut shared);
+        }
+        let owned: BTreeSet<LocalId> = shared
             .iter()
-            .filter_map(|(id, x)| match &x.kind {
-                ExprKind::AnonImpl { methods, .. } => Some((id, methods.clone())),
+            .filter_map(|c| match c {
+                Capture::Local(l, CaptureMode::Move) => Some(*l),
                 _ => None,
             })
             .collect();
-        for (anon, methods) in anons {
-            let mut locals: BTreeMap<LocalId, CaptureMode> = BTreeMap::new();
-            let mut evidence: Vec<Evidence> = Vec::new();
-            for &(_, c) in &methods {
-                for cap in self.out.captures.get(&c).cloned().unwrap_or_default() {
-                    match cap {
-                        Capture::Local(l, m) => {
-                            let e = locals.entry(l).or_insert(m);
-                            *e = (*e).max(m);
-                        }
-                        Capture::Evidence(ev) if !evidence.contains(&ev) => evidence.push(ev),
-                        Capture::Evidence(_) => {}
-                    }
-                }
+        let types = self.capture_types(&shared, finals);
+        for &(func, c) in methods {
+            // What this method does with what it captures.
+            let own = self.out.captures.get(&c).cloned().unwrap_or_default();
+            let by_ref = self.items.fns[func].self_kind == Some(SelfKind::Ref);
+            let moves = own.iter().find_map(|cap| match cap {
+                Capture::Local(l, CaptureMode::Move) => Some(*l),
+                _ => None,
+            });
+            let changes = own.iter().find_map(|cap| match cap {
+                Capture::Local(l, CaptureMode::Mut) if owned.contains(l) => Some(*l),
+                _ => None,
+            });
+            if let Some(l) = moves {
+                let n = self.body.locals[l].name.clone();
+                self.report(
+                    Code::E0801,
+                    self.body.exprs[c].range,
+                    format!(
+                        "this method moves `{n}` out of the impl, which a method of an \
+                         anonymous impl cannot: the impl keeps it for its next call"
+                    ),
+                );
+            } else if let (true, Some(l)) = (by_ref, changes) {
+                let n = self.body.locals[l].name.clone();
+                self.report(
+                    Code::E0801,
+                    self.body.exprs[c].range,
+                    format!(
+                        "this method takes `&self`, so it cannot change `{n}`, which the \
+                         impl owns: only a `&mut self` method can"
+                    ),
+                );
             }
-            let mut shared: Vec<Capture> =
-                locals.iter().map(|(&l, &m)| Capture::Local(l, m)).collect();
-            shared.extend(evidence.into_iter().map(Capture::Evidence));
-            if self.stored_anons.contains(&anon) {
-                self.own_captures(anon, &mut shared);
+            if let Some(old) = finals.get(&index(c).fit::<u32>()).cloned() {
+                let mut new = (*old).clone();
+                new.captures = types.clone().into();
+                finals.insert(index(c).fit::<u32>(), Arc::new(new));
             }
-            let owned: BTreeSet<LocalId> = shared
-                .iter()
-                .filter_map(|c| match c {
-                    Capture::Local(l, CaptureMode::Move) => Some(*l),
-                    _ => None,
-                })
-                .collect();
-            let types = self.capture_types(&shared, finals);
-            for &(func, c) in &methods {
-                // What this method does with what it captures.
-                let own = self.out.captures.get(&c).cloned().unwrap_or_default();
-                let by_ref = self.items.fns[func].self_kind == Some(SelfKind::Ref);
-                let moves = own.iter().find_map(|cap| match cap {
-                    Capture::Local(l, CaptureMode::Move) => Some(*l),
-                    _ => None,
-                });
-                let changes = own.iter().find_map(|cap| match cap {
-                    Capture::Local(l, CaptureMode::Mut) if owned.contains(l) => Some(*l),
-                    _ => None,
-                });
-                if let Some(l) = moves {
-                    let n = self.body.locals[l].name.clone();
-                    self.report(
-                        Code::E0801,
-                        self.body.exprs[c].range,
-                        format!(
-                            "this method moves `{n}` out of the impl, which a method of an \
-                             anonymous impl cannot: the impl keeps it for its next call"
-                        ),
-                    );
-                } else if let (true, Some(l)) = (by_ref, changes) {
-                    let n = self.body.locals[l].name.clone();
-                    self.report(
-                        Code::E0801,
-                        self.body.exprs[c].range,
-                        format!(
-                            "this method takes `&self`, so it cannot change `{n}`, which the \
-                             impl owns: only a `&mut self` method can"
-                        ),
-                    );
-                }
-                if let Some(old) = finals.get(&index(c).fit::<u32>()).cloned() {
-                    let mut new = (*old).clone();
-                    new.captures = types.clone().into();
-                    finals.insert(index(c).fit::<u32>(), Arc::new(new));
-                }
-                self.out.captures.insert(c, shared.clone());
-            }
+            self.out.captures.insert(c, shared.clone());
         }
     }
 }

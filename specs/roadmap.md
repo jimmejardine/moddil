@@ -382,8 +382,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 - `parallel_map`'s output as uninitialised places, not `Option`s, and a grain size below which
   a half is not split.
 - `Split`, by which hash maps and trees take part.
-- An anonymous impl's methods borrow each local they read, even a `Copy` one that never
-  changes, where a closure holds a copy (`expr.closure.capture.2`).
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,

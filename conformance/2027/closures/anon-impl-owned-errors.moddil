@@ -1,0 +1,32 @@
+// covers: expr.anon-impl.2, alloc.owned.1
+// An impl that copies a borrow holds one: it is not `Owned`.
+
+trait Time {
+    fn now(&self) -> int;
+}
+
+fn kept<T: Time + Owned>(t: T) -> int {
+    t.now()
+}
+
+fn copies_a_borrow() -> int {
+    let n = 3;
+    let r = &n;
+    let t = impl Time {
+        fn now(&self) -> int {
+            let c = r;
+            *c
+        }
+    };
+    kept(t)  //~ E0402
+}
+
+fn borrows() -> int {
+    let n = [3];
+    let t = impl Time {
+        fn now(&self) -> int {
+            n[0]
+        }
+    };
+    kept(t)  //~ E0402
+}

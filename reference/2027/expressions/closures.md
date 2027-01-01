@@ -61,8 +61,8 @@ the borrows it holds last as long as it does.
 `Copy` field of it read (`k + p.y`). Such a local never changes, so the copy is the local's value
 whenever the closure runs, and the closure may outlive it: a task started in a loop holds the
 loop body's locals (`for i in 0..n { let k = i * 2; s.spawn(|| k + i); }`). A local declared
-`mut` is borrowed, as one the body borrows is (`&k`, `k.len()`, `xs[i]`), and so is each local
-of an anonymous impl's methods (**expr.anon-impl.2**).
+`mut` is borrowed, as one the body borrows is (`&k`, `k.len()`, `xs[i]`). An anonymous impl
+holds copies by the same rule (**expr.anon-impl.2**).
 
 **expr.closure.copy.1** A closure is `Copy` and `Clone` if it is `Fn`, changing nothing it holds,
 and each value it holds is `Copy`: shared borrows of what it reads, `Copy` values it owns, and
@@ -192,7 +192,10 @@ used as a value of its trait, as a `dyn` borrow (`&dyn Trait`, or `&mut dyn Trai
 **expr.anon-impl.2** An anonymous impl captures once for all its methods: each local any of them
 uses, as the strongest of those uses needs (a shared borrow, an `&mut` borrow, or the value), is
 one capture the impl's value holds and every method reaches through `self`, so what one method
-changes the others see. Boxed as a `Box<dyn Trait>` it owns what it captures, moved in (copied,
+changes the others see. A `Copy` local not declared `mut` that every method using it only uses by
+value is held as a copy (**expr.closure.capture.2**), so the impl may outlive it: be a function's
+result, or what a task started in a loop holds; if one method borrows it, it is borrowed for
+them all. Boxed as a `Box<dyn Trait>` it owns what it captures, moved in (copied,
 if `Copy`) as a stored closure's are (**expr.closure.stored.1**, E0802 for a capture that holds a
 borrow). A `&self` method may change a local the impl borrows `&mut`, but not one it owns, which
 only a `&mut self` method may change; and no method moves out of what the impl captures (E0801).
