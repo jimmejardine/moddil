@@ -817,13 +817,8 @@ January 2027.
   for the state it needs, so a loaded machine neither fails them nor is waited for.
 
 **P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
-`mods/`, `crates/sema`; the first L, with a decision on its syntax; the rest S or M). Found by
+`mods/`, `crates/sema`; each S or M). Found by
 the codebase review of January 2027.
-- The prelude writes each integer type's methods out in full: `convert.moddil` has twelve
-  `impl`s of 70 to 90 lines (`int`, `i8` … `isize`), the same but for the type's name, 870
-  lines for 80; `float.moddil` does so for its four types. An `impl` written once for a list
-  of types (`impl for T in (i8, i16, …)`, or a template applied to the primitive types), which
-  the checker expands. It is what a user's mod needs for its own families of types too (L).
 - A derive's template repeats its checks of the attributes in each `impl` it makes:
   `mods/serde` `lib.moddil` has 52 lines twice (`serialize` and `deserialize`, the `rename_all`
   checks), and `mods/cli` 57 lines twice (an argument made from a field, for a command and

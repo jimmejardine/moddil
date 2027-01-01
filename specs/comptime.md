@@ -218,8 +218,12 @@ struct Order {
   `#[derive_for(i8, i16, …)] const fn int_add(t: type) -> Impl<Add> { … }`. The impl is written
   once, and the types it is made for are written in the same place. Generation stays visible at
   one annotation, typed and checked like any template. The prelude's numeric impls
-  (`prelude/numbers.moddil`) are made this way. `#[derive_for]` is prelude-only: user types use
-  `#[derive]` at their declaration.
+  (`prelude/numbers.moddil`) are made this way. A mod uses it for its own traits over the built-in
+  types, and for its own types. *Why not `impl Tr for T in (i8, i16, …)`:* it would be a second
+  way to write a template, with its own rules for what `T` may do.
+  - With the result `Impl`, the template is an `impl t { … }` of the types' own methods: the
+    prelude's for the numbers (`prelude/convert.moddil`, `prelude/float.moddil`), a mod's for its
+    own structs and enums.
   - `#[derive_for(tuples(2..=12))]` makes a template's impl for each size of tuple, with every
     element type bounded. A tuple's elements reflect as fields named `0`, `1`, …, so the prelude's
     `Clone`, `Debug` and `Hash` for tuples are one template each.

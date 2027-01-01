@@ -134,9 +134,9 @@ pub(crate) fn derive_for_attr(node: &SyntaxNode) -> Option<(TextRange, Vec<Strin
 
 /// The types one entry of `#[derive_for(…)]` stands for, each with the impl's generic
 /// parameters (`<A: Tr, B: Tr>`, or nothing): a built-in type's name, or `tuples(m..=n)`, the
-/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`. (`odd_ints` and
-/// `odd_signed` stand for what a program names: [`OddTemplate`].)
-fn for_types(entry: &str, tr: &str) -> Vec<(String, String)> {
+/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`, if there is one.
+/// (`odd_ints`, `odd_signed` and `odd_unsigned` stand for what a program names: [`OddTemplate`].)
+fn for_types(entry: &str, tr: Option<&str>) -> Vec<(String, String)> {
     let sizes = entry
         .strip_prefix("tuples(")
         .and_then(|r| r.strip_suffix(')'))
@@ -157,7 +157,9 @@ fn for_types(entry: &str, tr: &str) -> Vec<(String, String)> {
                 .iter()
                 .map(|c| (*c as char).to_string())
                 .collect();
-            let bounds: Vec<String> = names.iter().map(|p| format!("{p}: {tr}")).collect();
+            let bounds: Vec<String> = (names.iter())
+                .map(|p| tr.map_or_else(|| p.clone(), |tr| format!("{p}: {tr}")))
+                .collect();
             (
                 format!("<{}>", bounds.join(", ")),
                 format!("({})", names.join(", ")),
@@ -238,8 +240,9 @@ fn odd_widths(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
 /// A derive function's template, as its impls are written from it: read once from the
 /// function, whatever the number of types it is derived for.
 struct Template {
-    /// The trait its `-> Impl<Tr>` names.
-    trait_: String,
+    /// The trait its `-> Impl<Tr>` names; `None` for an impl of the type's own methods
+    /// (`-> Impl`).
+    trait_: Option<String>,
     /// The template's associated types (`type Output = t;`), each followed by a space: their
     /// tokens, `None` where the function's parameter stands for the type.
     assoc: Vec<Option<String>>,
@@ -249,6 +252,7 @@ impl Template {
     /// The template of derive function `node`, if its result names a trait.
     fn of(node: &SyntaxNode) -> Option<Template> {
         let trait_ = impl_trait(node)?;
+        let trait_ = (!trait_.is_empty()).then_some(trait_);
         let var = ast::FnItem::cast(node.clone())
             .and_then(|f| f.params())
             .and_then(|l| l.params().next())
@@ -283,20 +287,38 @@ impl Template {
             .iter()
             .map(|piece| piece.as_deref().unwrap_or(ty))
             .collect();
-        format!("impl{params} {} for {ty} {{ {assoc}}}", self.trait_)
+        match &self.trait_ {
+            Some(tr) => format!("impl{params} {tr} for {ty} {{ {assoc}}}"),
+            None => format!("impl{params} {ty} {{ }}"),
+        }
+    }
+
+    /// The impls the template makes for `entry` of its `#[derive_for(…)]`, put in `out` as
+    /// made by the attribute, `attr` of `src`.
+    fn impls_for(&self, entry: &str, src: Src, attr: TextRange, out: &mut Expansion) {
+        for (params, ty) in for_types(entry, self.trait_.as_deref()) {
+            out.push(&self.impl_for(&params, &ty), src, attr);
+        }
     }
 }
 
-/// The trait a derive function's `-> Impl<Tr>` names.
-fn impl_trait(node: &SyntaxNode) -> Option<String> {
+/// The trait a derive function's `-> Impl<Tr>` names: empty text for `-> Impl`, the type's own
+/// methods. `None` if its result is neither.
+pub(crate) fn impl_trait(node: &SyntaxNode) -> Option<String> {
     let ret = ast::FnItem::cast(node.clone())?.ret_type()?;
     let text = ret.syntax().text().to_string();
-    let inner = text
-        .trim_start_matches("->")
-        .trim()
-        .strip_prefix("Impl<")?
-        .strip_suffix('>')?;
+    let text = text.trim_start_matches("->").trim();
+    if text == "Impl" {
+        return Some(String::new());
+    }
+    let inner = text.strip_prefix("Impl<")?.strip_suffix('>')?;
     Some(inner.trim().to_string())
+}
+
+/// Whether `entry` of a `#[derive_for(…)]` stands for the integers of odd widths a program
+/// names: the prelude's alone, whose impls are made for each program.
+pub(crate) fn is_odd_entry(entry: &str) -> bool {
+    matches!(entry, "odd_ints" | "odd_signed" | "odd_unsigned")
 }
 
 fn name_of(node: &SyntaxNode) -> String {
@@ -372,18 +394,15 @@ static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
         {
             let template = Arc::new(template);
             for entry in entries {
-                if matches!(entry.as_str(), "odd_ints" | "odd_signed") {
+                if is_odd_entry(&entry) {
                     prelude.odd.push(OddTemplate {
                         template: template.clone(),
                         attr,
-                        signed: entry == "odd_signed",
+                        entry,
                     });
                     continue;
                 }
-                for (params, ty) in for_types(&entry, &template.trait_) {
-                    let item = template.impl_for(&params, &ty);
-                    prelude.expansion.push(&item, Src::Prelude, attr);
-                }
+                template.impls_for(&entry, Src::Prelude, attr, &mut prelude.expansion);
             }
             continue;
         }
@@ -395,7 +414,7 @@ static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
 /// The prelude's expansion, and what of it waits for a program.
 struct Prelude {
     expansion: Expansion,
-    /// Each `odd_ints` or `odd_signed` a derive function's `#[derive_for(…)]` lists, in order.
+    /// Each `odd_ints`, `odd_signed` or `odd_unsigned` a derive function's `#[derive_for(…)]` lists, in order.
     odd: Vec<OddTemplate>,
 }
 
@@ -407,8 +426,19 @@ struct OddTemplate {
     template: Arc<Template>,
     /// Its `#[derive_for(…)]`.
     attr: TextRange,
-    /// Whether it lists only the signed ones (`odd_signed`).
-    signed: bool,
+    /// What it lists: all of them (`odd_ints`), or those of one signedness.
+    entry: String,
+}
+
+impl OddTemplate {
+    /// Whether it is for integer type `n`.
+    fn is_for(&self, n: Num) -> bool {
+        match self.entry.as_str() {
+            "odd_signed" => n.is_signed(),
+            "odd_unsigned" => !n.is_signed(),
+            _ => true,
+        }
+    }
 }
 
 /// The derived source of a program: the prelude's ([`prelude`]), then the impls its files'
@@ -461,7 +491,7 @@ pub(crate) fn expand_onto(
     // The prelude's impls for the integers of odd widths the program names
     // (`comptime.derive.for.1`).
     for t in &PRELUDE.odd {
-        for n in odd.iter().filter(|n| !t.signed || n.is_signed()) {
+        for n in odd.iter().filter(|n| t.is_for(**n)) {
             let item = t.template.impl_for("", n.name());
             out.push(&item, Src::Prelude, t.attr);
         }
@@ -487,7 +517,17 @@ pub(crate) fn expand_onto(
         let module = || paths.get(*file as usize).cloned().unwrap_or_default();
         match node.kind() {
             // A wrapped function's items (`attr.around.1`).
-            K::FN_ITEM => wrapped_items(src, node, None, module(), out),
+            K::FN_ITEM => {
+                wrapped_items(src, node, None, module(), out);
+                // A derive function's `#[derive_for(…)]` (`comptime.derive.for.1`).
+                if let Some((attr, entries)) = derive_for_attr(node)
+                    && let Some(template) = Template::of(node)
+                {
+                    for entry in entries.iter().filter(|e| !is_odd_entry(e)) {
+                        template.impls_for(entry, src, attr, out);
+                    }
+                }
+            }
             // Those of each wrapped method of an impl, inherent or of a trait
             // (`attr.around.method.1`).
             K::IMPL_ITEM => {

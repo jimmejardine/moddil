@@ -109,6 +109,14 @@ test "the float functions, on f64s, rounded once" {
     x.powi(2)  // => 2.25
     ;
     x.is_finite()  // => true
+    ;
+    // Of its two arguments, not of one twice.
+    x.atan2(-1.5)  // => 2.355
+    ;
+    let y: bf16 = 1.0;
+    y.atan2(-1.0)  // => 2.36
+    ;
+    x.total_cmp(&two)  // => Ordering::Less
 }
 
 test "text" {

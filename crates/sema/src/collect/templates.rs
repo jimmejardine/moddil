@@ -123,20 +123,17 @@ impl Collector<'_> {
             .child_tokens()
             .take_while(|t| t.kind() != K::FN_KW)
             .any(|t| t.kind() == K::CONST_KW);
-        let ret_ok = f.as_ref().and_then(ast::FnItem::ret_type).is_some_and(|r| {
-            r.syntax()
-                .text()
-                .to_string()
-                .trim_start_matches("->")
-                .trim()
-                .starts_with("Impl<")
-        });
+        let for_attr = crate::derive::derive_for_attr(node);
+        // `-> Impl`, the type's own methods, is for the types a `#[derive_for]` lists.
+        let made = crate::derive::impl_trait(node);
+        let own = made.as_deref() == Some("");
+        let ret_ok = made.is_some() && (!own || for_attr.is_some());
         let template = template_impl(node);
         let header_ok = template.as_ref().is_some_and(|i| {
             let types: Vec<ast::Type> = i.children().filter_map(ast::Type::cast).collect();
-            i.token(K::FOR_KW).is_some()
+            i.token(K::FOR_KW).is_some() != own
                 && types
-                    .get(1)
+                    .get(usize::from(!own))
                     .is_some_and(|t| t.syntax().text().to_string().trim() == var)
         });
         if !is_const || !ret_ok || template.is_none() || !header_ok || var.is_empty() {
@@ -144,17 +141,19 @@ impl Collector<'_> {
                 Code::E1006,
                 name_range,
                 "a derive function is `const fn f(t: type) -> Impl<Tr>`, its body one \
-                 `impl Tr for t { … }`",
+                 `impl Tr for t { … }`; or, with `#[derive_for(…)]`, `-> Impl` and \
+                 `impl t { … }`",
             ));
         }
-        // `#[derive_for(…)]` makes impls for built-in types: the prelude's, for now
-        // (`comptime.derive.for.1`).
+        // The integers of odd widths are those a program names, so only the prelude's impls
+        // are made for them (`comptime.derive.for.1`).
         if src != Src::Prelude
-            && let Some((range, _)) = crate::derive::derive_for_attr(node)
+            && let Some((range, entries)) = for_attr
+            && entries.iter().any(|e| crate::derive::is_odd_entry(e))
         {
             ds.push(Diagnostic::unsupported(
                 range,
-                "`#[derive_for]` outside the prelude",
+                "`odd_ints`, `odd_signed` and `odd_unsigned` outside the prelude",
             ));
         }
         // The attributes it reads on a type's fields and variants (`comptime.derive.reads.1`).
@@ -268,18 +267,24 @@ impl Collector<'_> {
             self.tree.impls[index as usize].assoc = assoc.clone();
         }
         for m in members {
-            let Some(fi) = ast::FnItem::cast(m) else {
+            let container = Container::Impl(index);
+            let mut sig = if m.kind() == K::CONST_ITEM {
+                let mut sig = self.const_sig_in(&m, src, container, generics, Some(self_ty));
+                sig.template.clone_from(&self.template);
+                sig
+            } else if let Some(fi) = ast::FnItem::cast(m) {
+                self.fn_sig(
+                    &fi,
+                    src,
+                    container,
+                    generics,
+                    Some(self_ty),
+                    None,
+                    trait_ref.map(|t| (t.clone(), assoc.clone())),
+                )
+            } else {
                 continue;
             };
-            let mut sig = self.fn_sig(
-                &fi,
-                src,
-                Container::Impl(index),
-                generics,
-                Some(self_ty),
-                None,
-                trait_ref.map(|t| (t.clone(), assoc.clone())),
-            );
             sig.origin = origin;
             self.tree.impls[index as usize]
                 .methods

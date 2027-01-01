@@ -1431,6 +1431,18 @@ pub struct ImplDef {
     pub module: u32,
 }
 
+impl ImplDef {
+    /// The source it is written in: of a derived impl, the one that has the attribute it comes
+    /// from, which is the prelude's if it has no origin in a file (`comptime.derive.for.1`).
+    pub fn written_in(&self) -> Src {
+        match (self.src, self.origin) {
+            (Src::Derived, Some(o)) => Src::File(o.file),
+            (Src::Derived, None) => Src::Prelude,
+            (src, _) => src,
+        }
+    }
+}
+
 /// The impls of a tree, in the order they were collected (a slice of them, as it is read), and
 /// which of them are of each trait. An impl is added with `Impls::push`, and is of the same
 /// trait ever after.
@@ -2449,7 +2461,7 @@ impl ItemTree {
     pub fn builtin_method(&self, ty: &Ty, name: &str) -> Option<u32> {
         self.impls
             .iter()
-            .filter(|i| i.trait_ref.is_none() && i.src == Src::Prelude && i.self_ty == *ty)
+            .filter(|i| i.trait_ref.is_none() && i.written_in() == Src::Prelude && i.self_ty == *ty)
             .flat_map(|i| i.methods.iter().copied())
             .find(|&m| self.fns[m as usize].name == name)
     }

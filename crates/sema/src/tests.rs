@@ -188,7 +188,7 @@ fn every_attribute_of_a_list_is_read() {
         &[("E1013", 3)],
     );
     err(
-        "trait T { fn t(&self) -> int; }\n#[bounded, derive_for(i8)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
+        "trait T { fn t(&self) -> int; }\n#[bounded, derive_for(odd_ints)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
         &[("I0001", 2)],
     );
     // A file's own: `component` is read after an attribute that is not supported.
@@ -210,9 +210,9 @@ fn beyond_s0_is_not_supported_yet() {
     // `#[root_capability]` outside a stub mod.
     err("#[root_capability] struct S { h: int }", &[("I0001", 1)]);
     err("fn f() { let s = b\"x\"; }", &[("I0001", 1)]);
-    // `#[derive_for]` outside the prelude (`comptime.derive.for.1`).
+    // The integers of odd widths outside the prelude (`comptime.derive.for.1`).
     err(
-        "trait T { fn t(&self) -> int; }\n#[derive_for(i8)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
+        "trait T { fn t(&self) -> int; }\n#[derive_for(odd_ints)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
         &[("I0001", 2)],
     );
     // A const parameter whose struct has a field of a type no const value has

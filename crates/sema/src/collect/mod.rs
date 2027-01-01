@@ -79,7 +79,7 @@ struct Base {
     /// [`Collector::derivers`]: the prelude's.
     derivers: HashMap<u32, Site>,
     /// [`Collector::derive_for`].
-    derive_for: HashMap<TextRange, u32>,
+    derive_for: HashMap<(Src, TextRange), u32>,
 }
 
 fn base() -> &'static Base {
@@ -397,7 +397,7 @@ struct Left {
     /// [`Collector::derivers`].
     derivers: HashMap<u32, Site>,
     /// [`Collector::derive_for`].
-    derive_for: HashMap<TextRange, u32>,
+    derive_for: HashMap<(Src, TextRange), u32>,
     /// [`Collector::derive_by_names`].
     derive_by_names: HashMap<u32, (String, TextRange)>,
     /// [`Collector::extern_fns`].
@@ -722,9 +722,9 @@ struct Collector<'a> {
     /// Each derive function (`comptime.derive.1`), by index among the functions: its source,
     /// its module and its node.
     derivers: HashMap<u32, (Src, u32, SyntaxNode)>,
-    /// Each prelude derive function's `#[derive_for(…)]` (`comptime.derive.for.1`), by the
-    /// attribute's range: the function, whose template each impl it makes is.
-    derive_for: HashMap<TextRange, u32>,
+    /// Each derive function's `#[derive_for(…)]` (`comptime.derive.for.1`), by the
+    /// attribute's source and range: the function, whose template each impl it makes is.
+    derive_for: HashMap<(Src, TextRange), u32>,
     /// The template of each derive function asked for it ([`Collector::template_methods`]).
     templates: HashMap<u32, Option<SyntaxNode>>,
     /// While a template's methods are collected: what its parameter is.
@@ -877,16 +877,16 @@ impl Collector<'_> {
             .map_or(PRELUDE_MODULE, |(_, m)| *m)
     }
 
-    /// The module the derived item `node` belongs to: its type's.
     /// For a derived impl at `range`: the derive function whose `#[derive_for(…)]` made it
     /// (`comptime.derive.for.1`), if one did.
     fn derive_for_of(&self, range: TextRange) -> Option<u32> {
         match self.reporter.origin_src(range) {
-            Some((Src::Prelude, attr)) => self.derive_for.get(&attr).copied(),
-            _ => None,
+            Some(made_by) => self.derive_for.get(&made_by).copied(),
+            None => None,
         }
     }
 
+    /// The module the derived item `node` belongs to: its type's.
     fn derived_module(&self, node: &SyntaxNode) -> u32 {
         match self.reporter.origin_src(node.text_range()) {
             Some((Src::File(f), _)) => self.file_modules[f as usize],
@@ -1170,10 +1170,9 @@ impl Collector<'_> {
             if templates::is_deriver(node) {
                 self.derivers
                     .insert((first_free + k) as u32, (*src, *module, node.clone()));
-                if *src == Src::Prelude
-                    && let Some((range, _)) = derive::derive_for_attr(node)
-                {
-                    self.derive_for.insert(range, (first_free + k) as u32);
+                if let Some((range, _)) = derive::derive_for_attr(node) {
+                    let made_by = (*src, range);
+                    self.derive_for.insert(made_by, (first_free + k) as u32);
                 }
             }
         }

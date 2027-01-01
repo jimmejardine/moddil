@@ -27,1142 +27,121 @@ impl Display for RangeError {
     }
 }
 
+// The least and the greatest of each integer type (`num.limits.1`).
+
 impl int {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: int) -> int {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: int) -> int {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `int` has none that is a `int`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> int {
-        if self < 0 { -self } else { self }
-    }
-
-    // The least and the greatest `int` (`num.limits.1`).
     const MIN: int = -9_223_372_036_854_775_807 - 1;
     const MAX: int = 9_223_372_036_854_775_807;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `int` (`num.ops.1`).
-    fn checked_add(self, other: int) -> Option<int> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `int`.
-    fn checked_sub(self, other: int) -> Option<int> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `int`.
-    fn checked_mul(self, other: int) -> Option<int> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl i8 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: i8) -> i8 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: i8) -> i8 {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `i8` has none that is a `i8`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> i8 {
-        if self < 0 { -self } else { self }
-    }
-
-    // The least and the greatest `i8` (`num.limits.1`).
     const MIN: i8 = -128;
     const MAX: i8 = 127;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `i8` (`num.ops.1`).
-    fn checked_add(self, other: i8) -> Option<i8> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `i8`.
-    fn checked_sub(self, other: i8) -> Option<i8> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `i8`.
-    fn checked_mul(self, other: i8) -> Option<i8> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl i16 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: i16) -> i16 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: i16) -> i16 {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `i16` has none that is a `i16`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> i16 {
-        if self < 0 { -self } else { self }
-    }
-
-    // The least and the greatest `i16` (`num.limits.1`).
     const MIN: i16 = -32_768;
     const MAX: i16 = 32_767;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `i16` (`num.ops.1`).
-    fn checked_add(self, other: i16) -> Option<i16> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `i16`.
-    fn checked_sub(self, other: i16) -> Option<i16> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `i16`.
-    fn checked_mul(self, other: i16) -> Option<i16> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl i32 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: i32) -> i32 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: i32) -> i32 {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `i32` has none that is a `i32`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> i32 {
-        if self < 0 { -self } else { self }
-    }
-
-    // The least and the greatest `i32` (`num.limits.1`).
     const MIN: i32 = -2_147_483_648;
     const MAX: i32 = 2_147_483_647;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `i32` (`num.ops.1`).
-    fn checked_add(self, other: i32) -> Option<i32> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `i32`.
-    fn checked_sub(self, other: i32) -> Option<i32> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `i32`.
-    fn checked_mul(self, other: i32) -> Option<i32> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl i128 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: i128) -> i128 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: i128) -> i128 {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `i128` has none that is a `i128`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> i128 {
-        if self < 0 { -self } else { self }
-    }
-
-    // The least and the greatest `i128` (`num.limits.1`).
     const MIN: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_727 - 1;
     const MAX: i128 = 170_141_183_460_469_231_731_687_303_715_884_105_727;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `i128` (`num.ops.1`).
-    fn checked_add(self, other: i128) -> Option<i128> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `i128`.
-    fn checked_sub(self, other: i128) -> Option<i128> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `i128`.
-    fn checked_mul(self, other: i128) -> Option<i128> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl u8 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: u8) -> u8 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: u8) -> u8 {
-        if other > self { other } else { self }
-    }
-
-    // The least and the greatest `u8` (`num.limits.1`).
     const MIN: u8 = 0;
     const MAX: u8 = 255;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `u8` (`num.ops.1`).
-    fn checked_add(self, other: u8) -> Option<u8> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `u8`.
-    fn checked_sub(self, other: u8) -> Option<u8> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `u8`.
-    fn checked_mul(self, other: u8) -> Option<u8> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl u16 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: u16) -> u16 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: u16) -> u16 {
-        if other > self { other } else { self }
-    }
-
-    // The least and the greatest `u16` (`num.limits.1`).
     const MIN: u16 = 0;
     const MAX: u16 = 65_535;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `u16` (`num.ops.1`).
-    fn checked_add(self, other: u16) -> Option<u16> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `u16`.
-    fn checked_sub(self, other: u16) -> Option<u16> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `u16`.
-    fn checked_mul(self, other: u16) -> Option<u16> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl u32 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: u32) -> u32 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: u32) -> u32 {
-        if other > self { other } else { self }
-    }
-
-    // The least and the greatest `u32` (`num.limits.1`).
     const MIN: u32 = 0;
     const MAX: u32 = 4_294_967_295;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `u32` (`num.ops.1`).
-    fn checked_add(self, other: u32) -> Option<u32> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `u32`.
-    fn checked_sub(self, other: u32) -> Option<u32> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `u32`.
-    fn checked_mul(self, other: u32) -> Option<u32> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl u64 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: u64) -> u64 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: u64) -> u64 {
-        if other > self { other } else { self }
-    }
-
-    // The least and the greatest `u64` (`num.limits.1`).
     const MIN: u64 = 0;
     const MAX: u64 = 18_446_744_073_709_551_615;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `u64` (`num.ops.1`).
-    fn checked_add(self, other: u64) -> Option<u64> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `u64`.
-    fn checked_sub(self, other: u64) -> Option<u64> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `u64`.
-    fn checked_mul(self, other: u64) -> Option<u64> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
 impl u128 {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: u128) -> u128 {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: u128) -> u128 {
-        if other > self { other } else { self }
-    }
-
-    // The least and the greatest `u128` (`num.limits.1`).
     const MIN: u128 = 0;
     const MAX: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `u128` (`num.ops.1`).
-    fn checked_add(self, other: u128) -> Option<u128> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `u128`.
-    fn checked_sub(self, other: u128) -> Option<u128> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `u128`.
-    fn checked_mul(self, other: u128) -> Option<u128> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
 }
 
-impl usize {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: usize) -> usize {
-        if other < self { other } else { self }
-    }
+// What the numbers have, each written once, as a template `#[derive_for]` makes for the types it
+// lists (`comptime.derive.for.1`).
 
-    fn max(self, other: usize) -> usize {
-        if other > self { other } else { self }
-    }
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not a `usize` (`num.ops.1`).
-    fn checked_add(self, other: usize) -> Option<usize> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not a `usize`.
-    fn checked_sub(self, other: usize) -> Option<usize> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not a `usize`.
-    fn checked_mul(self, other: usize) -> Option<usize> {
-        let r = self *% other;
-        if self == 0 || r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
-}
-
-impl isize {
-    // The lesser and the greater of it and `other`.
-    fn min(self, other: isize) -> isize {
-        if other < self { other } else { self }
-    }
-
-    fn max(self, other: isize) -> isize {
-        if other > self { other } else { self }
-    }
-
-    // Its distance from zero; the least `isize` has none that is a `isize`, and traps as `-x`
-    // of it does (`expr.arith.overflow.1`).
-    fn abs(self) -> isize {
-        if self < 0 { -self } else { self }
-    }
-
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-
-    // The low bits of the value, as a `T` (an integer type).
-    #[intrinsic]
-    fn truncate<T: Number>(self) -> T;
-    // The value's bits read as a `T` of the same width, two's complement.
-    #[intrinsic]
-    fn wrap<T: Number>(self) -> T;
-    // The value, or the end of `T`'s range it is past.
-    #[intrinsic]
-    fn saturate<T: Number>(self) -> T;
-
-    // `self + other`, or `None` if that is not an `isize` (`num.ops.1`).
-    fn checked_add(self, other: isize) -> Option<isize> {
-        let r = self +% other;
-        // It wrapped if the sum moved against `other`'s sign.
-        if (other >= 0) == (r >= self) { Some(r) } else { None }
-    }
-
-    // `self - other`, or `None` if that is not an `isize`.
-    fn checked_sub(self, other: isize) -> Option<isize> {
-        let r = self -% other;
-        if (other >= 0) == (r <= self) { Some(r) } else { None }
-    }
-
-    // `self * other`, or `None` if that is not an `isize`.
-    fn checked_mul(self, other: isize) -> Option<isize> {
-        let r = self *% other;
-        if self == 0 {
-            return Some(0);
-        }
-        if self == -1 {
-            // Only the least value is its own negation (besides 0), and it has no positive.
-            return if other != 0 && other == other *% -1 { None } else { Some(r) };
-        }
-        // Dividing back gives `other` exactly if nothing wrapped.
-        if r / self == other { Some(r) } else { None }
-    }
-
-    // How many of the value's bits are 1, two's complement (`num.bits.1`).
-    fn count_ones(self) -> int {
-        let mut x = self;
-        let mut n = 0;
-        while x != 0 {
-            // Clears the lowest 1 bit.
-            x = x & (x -% 1);
-            n += 1;
-        }
-        n
-    }
-}
-
-impl f32 {
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value with `digits` digits after the point, rounded to the nearest (`{x:.3}`,
-    // `expr.fmt.spec.3`).
-    #[intrinsic]
-    fn fixed_text(&self, digits: int) -> &str;
-
-    // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
-    // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
-    #[intrinsic]
-    fn exp_text(&self, digits: int, upper: bool) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-}
-
-impl f16 {
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value with `digits` digits after the point, rounded to the nearest (`{x:.3}`,
-    // `expr.fmt.spec.3`).
-    #[intrinsic]
-    fn fixed_text(&self, digits: int) -> &str;
-
-    // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
-    // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
-    #[intrinsic]
-    fn exp_text(&self, digits: int, upper: bool) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-}
-
-impl bf16 {
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value with `digits` digits after the point, rounded to the nearest (`{x:.3}`,
-    // `expr.fmt.spec.3`).
-    #[intrinsic]
-    fn fixed_text(&self, digits: int) -> &str;
-
-    // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
-    // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
-    #[intrinsic]
-    fn exp_text(&self, digits: int, upper: bool) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-}
-
-impl f64 {
-    // The value as `Display` writes it.
-    #[intrinsic]
-    fn text(&self) -> &str;
-
-    // The value with `digits` digits after the point, rounded to the nearest (`{x:.3}`,
-    // `expr.fmt.spec.3`).
-    #[intrinsic]
-    fn fixed_text(&self, digits: int) -> &str;
-
-    // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
-    // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
-    #[intrinsic]
-    fn exp_text(&self, digits: int, upper: bool) -> &str;
-
-    // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
-    // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
-    #[intrinsic]
-    fn checked_to<T: Number>(self) -> Option<T>;
-
-    // The value as a `T`, failing with `RangeError` if it is not one exactly.
-    fn to<T: Number>(self) -> T with fail(RangeError) {
-        match self.checked_to::<T>() {
-            Some(v) => v,
-            None    => fail(RangeError),
-        }
-    }
-}
-
-// What every integer has, for those of odd widths (`num.types.3`), made for each the program names:
-// the methods the others have of their own (`num.convert.1`, `num.checked.1`, `num.bits.1`).
-trait __OddInt: Copy {
-    fn text(&self) -> &str;
-    fn checked_to<T: Number>(self) -> Option<T>;
-    fn to<T: Number>(self) -> T with fail(RangeError);
-    fn truncate<T: Number>(self) -> T;
-    fn wrap<T: Number>(self) -> T;
-    fn saturate<T: Number>(self) -> T;
-    fn checked_add(self, other: Self) -> Option<Self>;
-    fn checked_sub(self, other: Self) -> Option<Self>;
-    fn checked_mul(self, other: Self) -> Option<Self>;
-    fn count_ones(self) -> int;
-}
-
-#[derive_for(odd_ints)]
-const fn odd_int(t: type) -> Impl<__OddInt> {
-    impl __OddInt for t {
+// The methods of every number (`num.convert.1`).
+#[derive_for(int, i8, i16, i32, i128, u8, u16, u32, u64, u128, isize, usize, odd_ints, f16, bf16, f32, f64)]
+const fn number(t: type) -> Impl {
+    impl t {
         // The value as `Display` writes it.
         #[intrinsic]
         fn text(&self) -> &str;
 
+        // The value as a `T`, if it is one exactly: an integer in `T`'s range, or a float that is a
+        // whole number in it (for an integer `T`), or that `T` holds exactly (for a float `T`).
         #[intrinsic]
         fn checked_to<T: Number>(self) -> Option<T>;
 
+        // The value as a `T`, failing with `RangeError` if it is not one exactly.
         fn to<T: Number>(self) -> T with fail(RangeError) {
             match self.checked_to::<T>() {
                 Some(v) => v,
                 None    => fail(RangeError),
             }
         }
+    }
+}
 
+// The methods of every integer (`num.convert.1`, `num.checked.1`, `num.bits.1`).
+#[derive_for(int, i8, i16, i32, i128, u8, u16, u32, u64, u128, isize, usize, odd_ints)]
+const fn integer(t: type) -> Impl {
+    impl t {
+        // The lesser and the greater of it and `other`.
+        fn min(self, other: t) -> t {
+            if other < self { other } else { self }
+        }
+
+        fn max(self, other: t) -> t {
+            if other > self { other } else { self }
+        }
+
+        // The low bits of the value, as a `T` (an integer type).
         #[intrinsic]
         fn truncate<T: Number>(self) -> T;
+        // The value's bits read as a `T` of the same width, two's complement.
         #[intrinsic]
         fn wrap<T: Number>(self) -> T;
+        // The value, or the end of `T`'s range it is past.
         #[intrinsic]
         fn saturate<T: Number>(self) -> T;
 
-        // Exactly in an `i128`, which holds every value of an odd width, then back.
+        // `self + other`, or `None` if that is not a `t` (`num.ops.1`).
         fn checked_add(self, other: t) -> Option<t> {
-            let a: i128 = self;
-            let b: i128 = other;
-            match a.checked_add(b) {
-                Some(r) => r.checked_to::<t>(),
-                None    => None,
-            }
+            let r = self +% other;
+            // It wrapped if the sum moved against `other`'s sign.
+            if (other >= 0) == (r >= self) { Some(r) } else { None }
         }
 
+        // `self - other`, or `None` if that is not a `t`.
         fn checked_sub(self, other: t) -> Option<t> {
-            let a: i128 = self;
-            let b: i128 = other;
-            match a.checked_sub(b) {
-                Some(r) => r.checked_to::<t>(),
-                None    => None,
-            }
+            let r = self -% other;
+            if (other >= 0) == (r <= self) { Some(r) } else { None }
         }
 
-        fn checked_mul(self, other: t) -> Option<t> {
-            let a: i128 = self;
-            let b: i128 = other;
-            match a.checked_mul(b) {
-                Some(r) => r.checked_to::<t>(),
-                None    => None,
-            }
-        }
-
-        // How many of the value's bits are 1, in its width and two's complement.
+        // How many of the value's bits are 1, two's complement (`num.bits.1`).
         fn count_ones(self) -> int {
             let mut x = self;
             let mut n = 0;
@@ -1173,5 +152,59 @@ const fn odd_int(t: type) -> Impl<__OddInt> {
             }
             n
         }
+    }
+}
+
+// The methods of the signed integers.
+#[derive_for(int, i8, i16, i32, i128, isize, odd_signed)]
+const fn signed(t: type) -> Impl {
+    impl t {
+        // Its distance from zero; the least `t` has none that is a `t`, and traps as `-x`
+        // of it does (`expr.arith.overflow.1`).
+        fn abs(self) -> t {
+            if self < 0 { -self } else { self }
+        }
+
+        // `self * other`, or `None` if that is not a `t`.
+        fn checked_mul(self, other: t) -> Option<t> {
+            let r = self *% other;
+            if self == 0 {
+                return Some(0);
+            }
+            if self == -1 {
+                // Only the least value is its own negation (besides 0), and it has no positive.
+                return if other != 0 && other == other *% -1 { None } else { Some(r) };
+            }
+            // Dividing back gives `other` exactly if nothing wrapped.
+            if r / self == other { Some(r) } else { None }
+        }
+    }
+}
+
+// The methods of the unsigned integers.
+#[derive_for(u8, u16, u32, u64, u128, usize, odd_unsigned)]
+const fn unsigned(t: type) -> Impl {
+    impl t {
+        // `self * other`, or `None` if that is not a `t`.
+        fn checked_mul(self, other: t) -> Option<t> {
+            let r = self *% other;
+            if self == 0 || r / self == other { Some(r) } else { None }
+        }
+    }
+}
+
+// How a float is written with a number of digits.
+#[derive_for(f16, bf16, f32, f64)]
+const fn float_text(t: type) -> Impl {
+    impl t {
+        // The value with `digits` digits after the point, rounded to the nearest (`{x:.3}`,
+        // `expr.fmt.spec.3`).
+        #[intrinsic]
+        fn fixed_text(&self, digits: int) -> &str;
+
+        // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
+        // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
+        #[intrinsic]
+        fn exp_text(&self, digits: int, upper: bool) -> &str;
     }
 }

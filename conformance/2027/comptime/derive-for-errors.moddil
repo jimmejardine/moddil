@@ -1,0 +1,57 @@
+// covers: comptime.derive.for.1, comptime.derive.for.2
+
+trait Named {
+    fn name(&self) -> int;
+}
+
+impl Named for u8 {
+    fn name(&self) -> int {
+        1
+    }
+}
+
+#[derive_for(u8, u16)]  //~ E0406
+const fn named(t: type) -> Impl<Named> {
+    impl Named for t {
+        fn name(&self) -> int {
+            2
+        }
+    }
+}
+
+#[derive_for(u8)]  //~ E0414
+const fn methods(t: type) -> Impl {
+    impl t {
+        fn mine(&self) -> int {
+            2
+        }
+    }
+}
+
+const fn bare(t: type) -> Impl {  //~ E1006
+    impl t {
+        fn mine(&self) -> int {
+            2
+        }
+    }
+}
+
+#[derive_for(u8)]                  //~ E0414
+const fn mixed(t: type) -> Impl {  //~ E1006
+    impl Named for t {
+        fn name(&self) -> int {
+            2
+        }
+    }
+}
+
+#[derive_for(odd_ints)]  //~ I0001
+const fn odd(t: type) -> Impl<Named> {
+    impl Named for t {
+        fn name(&self) -> int {
+            2
+        }
+    }
+}
+
+fn main() {}

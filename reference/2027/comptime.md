@@ -626,6 +626,24 @@ the types they are for are written in one place, with no `#[derive]` on the type
 (`impl<A: Tr, B: Tr> Tr for (A, B)`). A tuple's elements are its fields, named `0`, `1`, … in
 order, for `inline for`, `f.name` and `x.[f]`, and `t { [f]: e, … }` makes the tuple, each element
 given once (E1007). Another built-in type has no fields, so a template instantiated for one uses
-no field reflection (E1007). The prelude writes the impls of the sized integers and the floats
+no field reflection (E1007). A struct or an enum is listed by its name, and is reflected as one
+with a `#[derive]` is. What an impl written by hand may not be, these may not: a second impl for
+a type is an error (E0406). The prelude writes the impls of the sized integers and the floats
 this way ([`prelude/numbers.moddil`](prelude/numbers.moddil)), and tuples' `Clone`, `Debug` and
-`Hash`. Outside the prelude, `#[derive_for]` is not supported yet (I0001).
+`Hash`; its `odd_ints`, `odd_signed` and `odd_unsigned`, the integers of odd widths a program
+names, are its own (I0001 elsewhere).
+
+```rust
+#[derive_for(u8, u16, u32)]
+const fn checksum(t: type) -> Impl<Checksum> {
+    impl Checksum for t {
+        fn checksum(self) -> int { self.checked_to::<int>().unwrap_or(0) % 97 }
+    }
+}
+```
+
+**comptime.derive.for.2** A derive function with `#[derive_for(…)]` may make the listed types'
+own methods: its result is `Impl`, and its body one `impl t { … }`, of methods and consts. The
+types are then the mod's own structs and enums (E0414), as for any impl of methods; the prelude
+writes the numbers' methods this way ([`prelude/convert.moddil`](prelude/convert.moddil)).
+Without `#[derive_for]`, a derive function's result is `Impl<Tr>` (E1006).

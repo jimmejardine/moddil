@@ -1,0 +1,99 @@
+// covers: comptime.derive.for.1, comptime.derive.for.2
+// A mod's own `#[derive_for]`: a trait's impls for built-in types, tuples and its own types, and
+// the methods of its own types.
+
+trait Width {
+    fn bits(&self) -> int;
+    fn name() -> &str;
+}
+
+#[derive_for(u8, i16, f32, bool)]
+const fn width(t: type) -> Impl<Width> {
+    impl Width for t {
+        fn bits(&self) -> int {
+            t::name().len()
+        }
+
+        fn name() -> &str {
+            t.name
+        }
+    }
+}
+
+trait Total {
+    fn total(&self) -> int;
+}
+
+impl Total for int {
+    fn total(&self) -> int {
+        *self
+    }
+}
+
+#[derive_for(tuples(2..=3), Point, Size)]
+const fn total(t: type) -> Impl<Total> {
+    impl Total for t {
+        fn total(&self) -> int {
+            let mut sum = 0;
+            inline for f in fields(t) {
+                sum += self.[f].total();
+            }
+            sum
+        }
+    }
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+struct Size {
+    w: int,
+    h: int,
+    d: int,
+}
+
+#[derive_for(Point, Size)]
+const fn sides(t: type) -> Impl {
+    impl t {
+        const SCALE: int = 10;
+
+        fn scaled(&self) -> t {
+            t { inline for f in fields(t) { [f]: self.[f] * t::SCALE, } }
+        }
+
+        fn of(n: int) -> Self {
+            Self { inline for f in fields(t) { [f]: n, } }
+        }
+    }
+}
+
+test "impls for built-in types" {
+    let a: u8 = 1;
+    let b: i16 = 1;
+    a.bits() + b.bits()  // => 5
+    ;
+    f32::name()  // => "f32"
+    ;
+    true.bits()  // => 4
+    ;
+}
+
+test "impls for tuples and a mod's own types" {
+    (1, 2).total()  // => 3
+    ;
+    (1, 2, (3, 4)).total()  // => 10
+    ;
+    Point { x: 3, y: 4 }.total()  // => 7
+    ;
+}
+
+test "methods of a mod's own types" {
+    Point { x: 3, y: 4 }.scaled().total()  // => 70
+    ;
+    Size::of(2).scaled().total()  // => 60
+    ;
+    Size::SCALE  // => 10
+    ;
+}

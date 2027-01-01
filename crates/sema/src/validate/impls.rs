@@ -158,13 +158,16 @@ impl ImplCheck<'_, '_> {
     /// An inherent impl is only for the file's own structs and enums.
     fn inherent(&mut self) {
         let imp = self.imp;
+        // One a `#[derive_for]` makes is written where its attribute is
+        // (`comptime.derive.for.2`).
+        let src = imp.written_in();
         match imp.self_ty.adt() {
-            Some(a) if self.tree.adts[a as usize].src == imp.src => {}
+            Some(a) if [imp.src, src].contains(&self.tree.adts[a as usize].src) => {}
             // A refinement's, checked above.
             None if matches!(imp.self_ty, Ty::Refined(..)) => {}
             Some(_) | None if imp.self_ty == Ty::Error => {}
             // The prelude gives the built-in types their methods.
-            None if imp.src == Src::Prelude
+            None if src == Src::Prelude
                 && matches!(
                     imp.self_ty,
                     Ty::Int
