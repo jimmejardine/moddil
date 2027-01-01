@@ -2,7 +2,7 @@
 //! [`WasmModule`], each function translated from its Cranelift IR.
 //!
 //! A run's module is kept ([`compile_kept`]) in the cache of what a compiler made
-//! (`moddil_interp::checked::made`), under the key of the program whole, as a native run's
+//! (`moddil_check::cache::made`), under the key of the program whole, as a native run's
 //! object is: the next run of the program as it is lowers and generates nothing. With the
 //! module's bytes is kept what a run reads beside them: where its scratch is, each entry's
 //! types, the sites by their numbers, and the types its vtables are of.
@@ -83,13 +83,13 @@ fn kept<'db>(
     of: &str,
     compile: impl FnOnce() -> Result<Compiled<'db>, CompileError>,
 ) -> Result<Compiled<'db>, CompileError> {
-    if !moddil_interp::checked::keeps() {
+    if !moddil_check::cache::keeps() {
         return compile();
     }
     // All the code depends on beside the program and this compiler.
     let verifying = moddil_env::VERIFY_ELIDED.is_set();
     let how = format!("a WebAssembly module, {of}, verifying {verifying}");
-    if let Some(parts) = moddil_interp::checked::made(db, program, &how)
+    if let Some(parts) = moddil_check::cache::made(db, program, &how)
         && let Ok([beside, bytes]) = <[Vec<u8>; 2]>::try_from(parts)
         && let Ok(beside) = postcard::from_bytes::<Beside>(&beside)
     {
@@ -112,7 +112,7 @@ fn kept<'db>(
     };
     let written = postcard::to_stdvec(&beside).map_err(CompileError::internal)?;
     let parts = [written, c.bytes];
-    moddil_interp::checked::keep_made(db, program, &how, &parts);
+    moddil_check::cache::keep_made(db, program, &how, &parts);
     let [_, bytes] = parts;
     Ok(Compiled {
         bytes,

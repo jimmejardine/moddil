@@ -1,0 +1,29 @@
+[package]
+name = "moddil-check"
+description = "Checks a program whole: every diagnostic, those of evaluating its consts too, and the cache of what this compiler checked and made"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+la-arena.workspace = true
+moddil-env.workspace = true
+moddil-ffi.workspace = true
+moddil-gpu.workspace = true
+moddil-interp.workspace = true
+moddil-layout.workspace = true
+moddil-mir.workspace = true
+moddil-project.workspace = true
+moddil-sema.workspace = true
+moddil-syntax.workspace = true
+# The cache: its keys and its entries.
+rusqlite.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

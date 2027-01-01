@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 moddil-env.workspace = true
-moddil-interp.workspace = true
+moddil-check.workspace = true
 moddil-mir.workspace = true
 moddil-layout.workspace = true
 moddil-lower.workspace = true
@@ -51,6 +51,7 @@ harness = false
 
 # For the benchmarks' LLVM column: `moddil-llvm` runs its code through this crate.
 [dev-dependencies]
+moddil-interp.workspace = true
 moddil-llvm.workspace = true
 
 # The compiled code's benchmarks (P118), a column a backend, run by `ci.py bench` too.

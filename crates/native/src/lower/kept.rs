@@ -1,6 +1,6 @@
 //! A run's code, kept: what the entries of a program reach compiled into an object file,
 //! which is loaded ([`crate::Image`]) in place of code made in memory and kept in the cache
-//! of what a compiler made (`moddil_interp::checked::made`), under the key of the program
+//! of what a compiler made (`moddil_check::cache::made`), under the key of the program
 //! whole, so the next run of the program as it is generates nothing.
 //!
 //! The object is for this machine's own processor, as the code made in memory is, and its
@@ -37,7 +37,7 @@ pub(crate) fn compile_kept<'db>(
     entries: &[Item],
     threads: Threads,
 ) -> Result<Compiled<'db>, CompileError> {
-    if !Image::loads() || cfg!(moddil_tsan) || !moddil_interp::checked::keeps() {
+    if !Image::loads() || cfg!(moddil_tsan) || !moddil_check::cache::keeps() {
         return compile(db, program, entries, threads);
     }
     // It runs here: for this machine's own processor.
@@ -57,7 +57,7 @@ pub(crate) fn compile_kept<'db>(
     {
         return Ok(compiled);
     }
-    if let Some(parts) = moddil_interp::checked::made(db, program, &how)
+    if let Some(parts) = moddil_check::cache::made(db, program, &how)
         && let [beside, object] = &parts[..]
         && let Ok(beside) = postcard::from_bytes::<Beside>(beside)
         && let Ok(compiled) = load(db, program, beside, object, true)
@@ -91,7 +91,7 @@ pub(crate) fn compile_kept<'db>(
     let object = c.module.finish().emit().map_err(CompileError::internal)?;
     let written = postcard::to_stdvec(&beside).map_err(CompileError::internal)?;
     let compiled = load(db, program, beside, &object, false)?;
-    moddil_interp::checked::keep_made(db, program, &how, &[written, object]);
+    moddil_check::cache::keep_made(db, program, &how, &[written, object]);
     Ok(compiled)
 }
 
@@ -112,7 +112,7 @@ pub(crate) fn build_parts(
     how: crate::Build,
     made_as: &str,
 ) -> Result<Option<crate::BuiltParts>, CompileError> {
-    if whole() || how.release || !moddil_interp::checked::keeps() {
+    if whole() || how.release || !moddil_check::cache::keeps() {
         return Ok(None);
     }
     super::units::build(db, program, main, how, made_as)

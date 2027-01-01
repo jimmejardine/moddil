@@ -88,7 +88,7 @@ pub fn build_parts(
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, Native> {
-    if moddil_native::parts::whole() || !moddil_interp::checked::keeps() {
+    if moddil_native::parts::whole() || !moddil_check::cache::keeps() {
         return Ok(None);
     }
     built(db, program, index, how, made_as).map_err(Native::Unsupported)
@@ -106,8 +106,7 @@ fn built(
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
         Some(whole.parts.into_iter().map(|p| p.0).collect())
     };
-    if let Some((whole, units)) =
-        moddil_interp::checked::made_of_units(db, program, &made_as, &keys)
+    if let Some((whole, units)) = moddil_check::cache::made_of_units(db, program, &made_as, &keys)
         && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
         && let Some(units) = units
             .iter()
@@ -203,7 +202,7 @@ fn built(
         lowered.push((key, name, functions, base, c));
     }
     let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();
-    let before = moddil_interp::checked::made_units(&keys);
+    let before = moddil_check::cache::made_units(&keys);
     let (mut objects, mut parts, mut linked) = (Vec::new(), Vec::new(), Vec::new());
     let (mut sites, mut dyn_types, mut tags) = (Vec::new(), Vec::new(), Vec::new());
     // A site no code has the number of, in the room a part left: of no file.
@@ -227,7 +226,7 @@ fn built(
                 let object = machine.object(&c.ir)?;
                 let frames = eh::table(&object, &format!("{FRAMES}${}", tag(&name)))
                     .map_err(CompileError::internal)?;
-                moddil_interp::checked::keep_unit(&key, &name, &[packed(&object, &frames)]);
+                moddil_check::cache::keep_unit(&key, &name, &[packed(&object, &frames)]);
                 [object, frames]
             }
         };
@@ -267,7 +266,7 @@ fn built(
         tables: tables.clone(),
     })
     .map_err(CompileError::internal)?;
-    moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
+    moddil_check::cache::keep_made(db, program, &made_as, &[written]);
     objects.push(tables);
     Ok(Some(BuiltParts {
         kept: parts.iter().all(|p| p.kept),

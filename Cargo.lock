@@ -1165,6 +1165,7 @@ dependencies = [
  "ariadne",
  "cc",
  "clap",
+ "moddil-check",
  "moddil-env",
  "moddil-ffi",
  "moddil-fmt",
@@ -1188,9 +1189,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "moddil-check"
+version = "0.0.0"
+dependencies = [
+ "la-arena",
+ "moddil-env",
+ "moddil-ffi",
+ "moddil-gpu",
+ "moddil-interp",
+ "moddil-layout",
+ "moddil-mir",
+ "moddil-project",
+ "moddil-sema",
+ "moddil-syntax",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "moddil-conformance"
 version = "0.0.0"
 dependencies = [
+ "moddil-check",
  "moddil-ffi",
  "moddil-interp",
  "moddil-llvm",
@@ -1257,20 +1278,14 @@ name = "moddil-interp"
 version = "0.0.0"
 dependencies = [
  "la-arena",
- "moddil-env",
  "moddil-ffi",
- "moddil-gpu",
  "moddil-layout",
  "moddil-mir",
  "moddil-os",
- "moddil-project",
  "moddil-sched",
  "moddil-sema",
  "moddil-syntax",
- "rusqlite",
  "salsa",
- "serde_json",
- "sha2",
  "smallvec",
 ]
 
@@ -1289,8 +1304,8 @@ version = "0.0.0"
 dependencies = [
  "corosensei",
  "libloading",
+ "moddil-check",
  "moddil-env",
- "moddil-interp",
  "moddil-layout",
  "moddil-lower",
  "moddil-mir",
@@ -1323,8 +1338,8 @@ version = "0.0.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
+ "moddil-check",
  "moddil-fmt",
- "moddil-interp",
  "moddil-project",
  "moddil-sema",
  "moddil-sources",
@@ -1362,6 +1377,7 @@ dependencies = [
  "cranelift-object",
  "gimli",
  "libloading",
+ "moddil-check",
  "moddil-env",
  "moddil-ffi",
  "moddil-interp",
@@ -1514,8 +1530,8 @@ version = "0.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-module",
+ "moddil-check",
  "moddil-env",
- "moddil-interp",
  "moddil-layout",
  "moddil-mir",
  "moddil-native",

@@ -84,7 +84,7 @@ pub type Loaded = Result<Project, Vec<moddil_project::Problem>>;
 /// implementation.
 ///
 /// What the check found is kept here too. The database keeps the front end's part of it, but
-/// not the last part (`moddil_interp::diagnostics`: the consts evaluated, the literals held
+/// not the last part (`moddil_check::diagnostics`: the consts evaluated, the literals held
 /// to their refinements), which is worked out again each time it is asked for: six seconds
 /// for a test that depends on every standard mod, which each implementation spent again.
 pub struct Checked {
@@ -104,9 +104,9 @@ impl Checked {
     /// `project` checked, its diagnostics worked out. Its mods in the directory `standard`
     /// (the repository's `mods/`) are checked, and their MIR validated, once for all the
     /// tests that depend on them, and then trusted
-    /// ([`moddil_interp::checked::diagnostics_trusting`]); its own are checked here.
+    /// ([`moddil_check::cache::diagnostics_trusting`]); its own are checked here.
     pub fn new(project: &Project, standard: &Path) -> Checked {
-        let mut db = moddil_interp::database();
+        let mut db = moddil_check::database();
         let checks = moddil_sema::Checks::of(&db, project);
         let program = checks.program();
         let wasm = checks.program_for(project, Target::WASM);
@@ -132,7 +132,7 @@ impl Checked {
             }
             (of_it.iter()).all(|target| invalid(db, under, *target).is_empty())
         };
-        let found = moddil_interp::checked::diagnostics_trusting(&mut db, &checks, &theirs, sound);
+        let found = moddil_check::cache::diagnostics_trusting(&mut db, &checks, &theirs, sound);
         Checked {
             found: Arc::new(found),
             db,
@@ -146,7 +146,7 @@ impl Checked {
     fn found(&self, program: Program) -> Vec<moddil_sema::Diagnostic> {
         match self.found.iter().find(|(p, _)| *p == program) {
             Some((_, found)) => found.clone(),
-            None => moddil_interp::diagnostics(&self.db, program),
+            None => moddil_check::diagnostics(&self.db, program),
         }
     }
 
@@ -159,7 +159,7 @@ impl Checked {
     fn has_errors(&self, program: Program) -> bool {
         match self.found.iter().find(|(p, _)| *p == program) {
             Some((_, found)) => found.iter().any(|d| d.severity == Severity::Error),
-            None => moddil_interp::has_errors(&self.db, program),
+            None => moddil_check::has_errors(&self.db, program),
         }
     }
 }

@@ -694,7 +694,7 @@ it; M). A cache process started from a build directory (`target/debug/moddil.exe
 file on Windows, so the next build of the compiler fails at its link, and the process never
 sees the new compiler it is meant to end for.
 - `moddil cache start` copies the compiler to `moddil-agent-<hash>.exe` (no `.exe` off Windows)
-  and starts the copy. `<hash>` is the compiler's identity (`moddil_interp::checked::identity`),
+  and starts the copy. `<hash>` is the compiler's identity (`moddil_check::cache::identity`),
   so one compiler has one copy, and a copy already there is used as it is. Decided: the copy
   lies in the per-user cache directory, beside the cache's database.
 - The process watches the file it was copied from: when that file changes or goes, the process
@@ -844,11 +844,6 @@ January 2027.
 `crates/mir`, `crates/rt`, `crates/native`, `crates/llvm`, `crates/wasm`; each M or L). Found
 by the codebase review of January 2027: four edges of the crates' graph are there for
 something that belongs to neither end.
-- Checking a program is the interpreter's: `crates/interp` holds the database's making
-  (`database`), a program's diagnostics and the cache of checked mods (`checked.rs`, 1,100
-  lines), so `crates/native`, `crates/llvm`, `crates/wasm`, `crates/lsp` and the CLI depend on
-  the interpreter to check before they compile. These move to a crate of their own, below
-  every runner (L).
 - `crates/llvm` and `crates/wasm` depend on `crates/native`, the Cranelift backend, for what
   is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
   functions. That is a crate of what the backends share, beside `crates/lower`,

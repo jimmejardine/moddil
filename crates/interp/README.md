@@ -11,8 +11,7 @@ a value that is not there).
 - It compiles nothing. `moddil-native`, `moddil-llvm` and `moddil-wasm` do.
 - It does not schedule tasks or talk to the OS itself: `moddil-sched` and `moddil-os`, which the
   native runtime shares.
-- The cache of checked mods lives here today (`src/checked.rs`) and is not the interpreter's
-  business: the roadmap moves it out.
+- It gives no diagnostics: `moddil-check` asks it for a const's value, and says what went wrong.
 
 ## Where to start reading
 
@@ -21,7 +20,6 @@ a value that is not there).
 - `src/value.rs`: `Value` and `Pointer`.
 - `src/natives/`: the prelude's functions the interpreter does itself.
 - `src/frozen.rs`: a value made a compile-time one (`moddil_mir::FrozenValue`), and back.
-- `src/checked.rs`: the cache of checked mods.
 
 ## What must stay true
 
@@ -77,7 +75,7 @@ moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, ra
 
 - Running programs and tests before any backend exists.
 - **Compile-time evaluation** ([`specs/comptime.md`](../../specs/comptime.md)), and, through the
-  `Evaluator` its [`database()`](src/tags.rs) gives sema, the tags a tagged literal's fields come
+  `Evaluator` `moddil-check`'s `database` gives sema ([`TagEvaluator`](src/tags.rs)), the tags a tagged literal's fields come
   from (`comptime.tag.fields.2`), each run in a program of its own mod and its dependencies, and
   the calls in lengths (`generic.const.4`, [`src/lengths.rs`](src/lengths.rs)), each run as a
   const item in a copy of the program, in rounds until the ones whose code needs another's are

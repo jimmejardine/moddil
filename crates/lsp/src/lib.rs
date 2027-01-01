@@ -112,7 +112,7 @@ impl Analysis {
     /// No programs yet. Its tags give their literals fields (`comptime.tag.fields.2`).
     pub fn new() -> Self {
         Self {
-            db: moddil_interp::database(),
+            db: moddil_check::database(),
             ..Self::default()
         }
     }
@@ -234,10 +234,10 @@ impl Analysis {
             return Vec::new();
         };
         // Every setting's, one that not every setting has saying which do. A mod checked
-        // before as it is now is not checked again (`moddil_interp::checked`).
+        // before as it is now is not checked again (`moddil_check::cache`).
         let found = match &self.roots[r].checks {
-            Some(c) => moddil_interp::checked::diagnostics(&mut self.db, c).0,
-            None => moddil_interp::diagnostics(&self.db, self.roots[r].program),
+            Some(c) => moddil_check::cache::diagnostics(&mut self.db, c).0,
+            None => moddil_check::diagnostics(&self.db, self.roots[r].program),
         };
         let root = &self.roots[r];
         let files = root.program.files(&self.db);

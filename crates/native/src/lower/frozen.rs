@@ -44,7 +44,7 @@ impl Values {
         if let Some(v) = self.0.borrow().get(&key) {
             return v.clone();
         }
-        let v = match moddil_interp::frozen_instance(db, program, item, targs.to_vec()) {
+        let v = match moddil_check::frozen_instance(db, program, item, targs.to_vec()) {
             Ok(Ok(v)) => Ok(Ok(Rc::new(v))),
             Ok(Err(what)) => Ok(Err(what)),
             Err(_) => Err(()),

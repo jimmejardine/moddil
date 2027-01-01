@@ -11,6 +11,7 @@ publish.workspace = true
 
 [dependencies]
 moddil-ffi.workspace = true
+moddil-check.workspace = true
 moddil-interp.workspace = true
 moddil-llvm.workspace = true
 moddil-native.workspace = true

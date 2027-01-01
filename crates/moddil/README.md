@@ -79,7 +79,7 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
   (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,
   `explain`, `perf` and `doc` are a command each.
-- **A mod checked before is not checked again** (`moddil_interp::checked`): what
+- **A mod checked before is not checked again** (`moddil_check::cache`): what
   checking a mod's bodies found is kept in `checked/` of the per-user cache (`MODDIL_CACHE`,
   or the platform's), in one SQLite database a compiler (the file it runs from: a compiler
   built again starts another), under a hash of the target, the

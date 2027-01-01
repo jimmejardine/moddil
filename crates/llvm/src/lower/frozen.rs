@@ -18,18 +18,18 @@ impl Compiler<'_> {
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Value, CompileError> {
-        let value =
-            match moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec()) {
-                Ok(Ok(v)) => v,
-                Ok(Err(what)) => {
-                    return Err(CompileError::unsupported(format!("`{name}` holds {what}")));
-                }
-                Err(_) => {
-                    return Err(CompileError::unsupported(format!(
-                        "evaluating `{name}` when compiling fails"
-                    )));
-                }
-            };
+        let value = match moddil_check::frozen_instance(self.db, self.program, item, targs.to_vec())
+        {
+            Ok(Ok(v)) => v,
+            Ok(Err(what)) => {
+                return Err(CompileError::unsupported(format!("`{name}` holds {what}")));
+            }
+            Err(_) => {
+                return Err(CompileError::unsupported(format!(
+                    "evaluating `{name}` when compiling fails"
+                )));
+            }
+        };
         let data = value.data(&mut self.layouts, ty)?;
         // Each declared before any is filled, as they point to each other. Writable where
         // an `Rc` in it counts its owners.

@@ -1,7 +1,7 @@
 //! A run's code, kept a mod at a time: what the entries of a program reach is compiled into
 //! an object for each mod that has some of it, and the objects are loaded together
 //! ([`crate::Image::load_all`]). A mod's object is kept in the cache of what the compiler
-//! made (`moddil_interp::checked::made_units`) under a key of all its bytes are made from,
+//! made (`moddil_check::cache::made_units`) under a key of all its bytes are made from,
 //! so a program that changed generates the code of the mods whose code changed and reads
 //! the others'.
 //!
@@ -725,7 +725,7 @@ fn lower<'db>(
         lowered.push((key, name, functions, c));
     }
     let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();
-    let before = moddil_interp::checked::made_units(&keys);
+    let before = moddil_check::cache::made_units(&keys);
     let mut whole = Whole {
         parts: Vec::new(),
         entries: entered,
@@ -751,7 +751,7 @@ fn lower<'db>(
             Some(object) => object,
             None => {
                 let object = c.object()?;
-                moddil_interp::checked::keep_unit(&key, &name, std::slice::from_ref(&object));
+                moddil_check::cache::keep_unit(&key, &name, std::slice::from_ref(&object));
                 object
             }
         });
@@ -791,7 +791,7 @@ pub(super) fn compile<'db>(
         let whole = postcard::from_bytes::<Whole>(whole).ok()?;
         Some(whole.parts.into_iter().map(|p| p.0).collect())
     };
-    if let Some((whole, objects)) = moddil_interp::checked::made_of_units(db, program, &how, &keys)
+    if let Some((whole, objects)) = moddil_check::cache::made_of_units(db, program, &how, &keys)
         && let Ok(whole) = postcard::from_bytes::<Whole>(&whole)
         && let Ok(mut compiled) = load(db, program, whole, &objects, &vec![true; objects.len()])
     {
@@ -804,7 +804,7 @@ pub(super) fn compile<'db>(
     };
     let written = postcard::to_stdvec(&l.whole).map_err(CompileError::internal)?;
     let compiled = load(db, program, l.whole, &l.objects, &l.kept)?;
-    moddil_interp::checked::keep_made(db, program, &how, &[written]);
+    moddil_check::cache::keep_made(db, program, &how, &[written]);
     Ok(Some(compiled))
 }
 
@@ -842,7 +842,7 @@ pub(crate) fn build(
         Some(whole.parts.into_iter().map(|p| p.0).collect())
     };
     if let Some((whole, mut objects)) =
-        moddil_interp::checked::made_of_units(db, program, &made_as, &keys)
+        moddil_check::cache::made_of_units(db, program, &made_as, &keys)
         && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
     {
         objects.push(whole.tables);
@@ -913,7 +913,7 @@ pub(crate) fn build(
         tables,
     };
     let written = postcard::to_stdvec(&linked).map_err(CompileError::internal)?;
-    moddil_interp::checked::keep_made(db, program, &made_as, &[written]);
+    moddil_check::cache::keep_made(db, program, &made_as, &[written]);
     let mut objects = l.objects;
     objects.push(linked.tables);
     Ok(Some(crate::BuiltParts {

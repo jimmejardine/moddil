@@ -1,8 +1,6 @@
 #![doc = include_str!("../README.md")]
 
 mod calls;
-pub mod checked;
-mod checks;
 mod cmem;
 mod dispatch;
 mod frozen;
@@ -17,10 +15,8 @@ mod tags;
 mod texts;
 mod value;
 
-use std::sync::Arc;
-
 use moddil_mir::{FrozenValue, TrapClass};
-use moddil_sema::{Database, Db, Diagnostic, Item, Program};
+use moddil_sema::{Db, Item, Program};
 use moddil_syntax::TextRange;
 
 pub use moddil_sched::TRAPPED;
@@ -29,12 +25,6 @@ pub use tags::TagEvaluator;
 pub use value::{Pointer, Value};
 
 use machine::Run;
-
-/// A database for compiling programs whose tags give their literals fields: it evaluates them
-/// while collecting (`comptime.tag.fields.2`).
-pub fn database() -> Database {
-    Database::with_evaluator(Arc::new(TagEvaluator::default()))
-}
 
 /// The size and alignment of a value of type `ty`, as compiled code lays it out on a 64-bit
 /// target (`moddil-layout`: a struct's fields reordered, an enum in a niche), so the
@@ -221,6 +211,27 @@ pub fn frozen_instance(
     machine::run_frozen(db, program, item, targs, Some(fuel_of(db, program, item)))
 }
 
+/// Calls `item` of `program` with `args` as compiling does, for the instance of type arguments
+/// `targs`, with [`FUEL`] steps at most: what it gives.
+///
+/// # Errors
+///
+/// The trap, if it traps or runs out of fuel; or the error, if one escapes.
+pub fn evaluate(
+    db: &dyn Db,
+    program: Program,
+    item: Item,
+    targs: Vec<moddil_sema::Ty>,
+    args: &[Value],
+) -> Result<Value, Stop> {
+    let how = Run {
+        type_args: targs,
+        fuel: Some(FUEL),
+        ..Run::default()
+    };
+    machine::run(db, program, item, args, &mut |_, _, _| {}, how)
+}
+
 /// The steps evaluating `item` when compiling may take: [`FUEL`], or what a `#[fuel(n)]` on
 /// the const or the block's statement gives (`comptime.eval.2`).
 pub fn fuel_of(db: &dyn Db, program: Program, item: Item) -> u64 {
@@ -238,20 +249,6 @@ pub fn fuel_of(db: &dyn Db, program: Program, item: Item) -> u64 {
         Item::Test(_) => None,
     };
     given.unwrap_or(FUEL)
-}
-
-/// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
-/// no errors, those of evaluating its const items when compiling (E1004), and of a value that
-/// cannot be static data (E1008).
-pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    checks::diagnostics(db, program)
-}
-
-/// Whether `program` has any errors, including those of evaluating its consts.
-pub fn has_errors(db: &dyn Db, program: Program) -> bool {
-    diagnostics(db, program)
-        .iter()
-        .any(|d| d.severity == moddil_sema::Severity::Error)
 }
 
 thread_local! {

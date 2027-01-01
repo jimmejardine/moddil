@@ -134,7 +134,7 @@ so both are the same code.
   sections copied into one block of memory that can run, its COFF or ELF relocations for
   x86-64 applied, what it names outside itself found among the runtime's functions and words
   and the C libraries loaded, its `moddil_unwind_table` registered). The object is kept in
-  the cache of what the compiler made (`moddil_interp::checked::made`) with what a run reads
+  the cache of what the compiler made (`moddil_check::cache::made`) with what a run reads
   beside the code (each entry's symbols and types, the sites, the types of its vtables),
   under the key of the program whole, the entries, the threads and the processor's features:
   the next run of the program as it is loads it and generates nothing. Where objects are
@@ -149,7 +149,7 @@ so both are the same code.
   other in the object of the mod its item is written in. A module that wraps Cranelift's
   (`Unit`) hashes each function's IR, each datum and each declaration into the object's key
   and compiles nothing until the key is known: an object kept under it
-  (`moddil_interp::checked::made_units`) is read in place of the compiling. So that an
+  (`moddil_check::cache::made_units`) is read in place of the compiling. So that an
   object is the same whatever the rest of the program is, its functions are compiled in the
   order of their names, another object's function and a `const`'s slot are symbols, and a
   site's number and a vtable's type number are the object's own, added to a symbol the

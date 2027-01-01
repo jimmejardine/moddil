@@ -1,5 +1,5 @@
 //! The suite trusts the cache of checked mods for the standard mods a test depends on, and
-//! for nothing else (`moddil_interp::checked::diagnostics_trusting`).
+//! for nothing else (`moddil_check::cache::diagnostics_trusting`).
 
 use std::path::Path;
 use std::process::Command;
@@ -28,7 +28,7 @@ fn checks_in_a_process() {
         .iter()
         .map(|((file, line), code)| format!("{}:{line} {code}", file.replace('\\', "/")))
         .collect();
-    let held = moddil_interp::checked::held().by_mod;
+    let held = moddil_check::cache::held().by_mod;
     let held: Vec<String> = held.iter().map(|(m, (n, _))| format!("{m} {n}")).collect();
     println!("found [{}] kept [{}]", found.join(", "), held.join(", "));
 }

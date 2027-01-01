@@ -186,7 +186,7 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
     // as it says.
     let kept = !moddil_env::LLVM_IR.is_set() && (by.is_some() || !llvm);
     let started = std::time::Instant::now();
-    if kept && let Some(objects) = moddil_interp::checked::made(db, program, &made_as) {
+    if kept && let Some(objects) = moddil_check::cache::made(db, program, &made_as) {
         if crate::program::TIMINGS.get() == Some(&true) {
             eprintln!("timings: the code from the cache, as a build made it before");
         }
@@ -221,7 +221,7 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         eprintln!("timings: the code generated in {took}");
     }
     if kept {
-        moddil_interp::checked::keep_made(db, program, &made_as, &objects);
+        moddil_check::cache::keep_made(db, program, &made_as, &objects);
     }
     Ok(objects)
 }
@@ -335,8 +335,8 @@ pub(crate) fn wheel(
         config: Vec::new(),
     });
     let with_shims = Program::new(db, files, mods, *program.target(db));
-    let diagnostics = moddil_interp::diagnostics(db, with_shims);
-    if moddil_interp::has_errors(db, with_shims) {
+    let diagnostics = moddil_check::diagnostics(db, with_shims);
+    if moddil_check::has_errors(db, with_shims) {
         let shim_file = with_shims.files(db).len() as u32 - 1;
         for d in &diagnostics {
             if d.file == shim_file {

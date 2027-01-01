@@ -31,7 +31,7 @@ pub(crate) fn load(path: &Path) -> Result<Project, String> {
 pub(crate) static CONFIGURATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 /// What `--timings` shows of a check that read the program in `read` and was done after
-/// `done`, `cached` being what `moddil_interp::checked::diagnostics` gave of the cache.
+/// `done`, `cached` being what `moddil_check::cache::diagnostics` gave of the cache.
 pub(crate) fn timings(
     read: std::time::Duration,
     done: std::time::Duration,
@@ -139,12 +139,12 @@ impl Checked {
             .iter()
             .map(|f| (f.display.clone(), f.text.clone()))
             .collect();
-        let mut db = moddil_interp::database();
+        let mut db = moddil_check::database();
         // Each setting that chooses its types or items differently is a program of its own,
         // and each is checked: a diagnostic only some settings have says which.
         let checks = moddil_sema::Checks::of(&db, &project);
         let program = checks.program();
-        let (all, cached) = moddil_interp::checked::diagnostics(&mut db, &checks);
+        let (all, cached) = moddil_check::cache::diagnostics(&mut db, &checks);
         if TIMINGS.get() == Some(&true) {
             for line in timings(read, started.elapsed(), &cached) {
                 eprintln!("{line}");
@@ -232,7 +232,7 @@ impl Checked {
     /// decides which mods' C code a run loads and a build links, and whether it runs as
     /// WebAssembly. Finding them walks every instance the program reaches, a second for a
     /// small program on the standard mods, so they are kept with what this compiler made of
-    /// the program (`moddil_interp::checked::made`): a program that did not change reaches
+    /// the program (`moddil_check::cache::made`): a program that did not change reaches
     /// what it did.
     pub(crate) fn reached_c(
         &self,
@@ -240,7 +240,7 @@ impl Checked {
         target: moddil_syntax::target::Target,
     ) -> Vec<u32> {
         let how = format!("the C reached for {target:?}");
-        if let Some(parts) = moddil_interp::checked::made(&self.db, program, &how)
+        if let Some(parts) = moddil_check::cache::made(&self.db, program, &how)
             && let [kept] = &parts[..]
             && let (fns, []) = kept.as_chunks::<4>()
         {
@@ -248,7 +248,7 @@ impl Checked {
         }
         let reached = moddil_mir::reached_c(&self.db, program, target);
         let kept = reached.iter().flat_map(|f| f.to_le_bytes()).collect();
-        moddil_interp::checked::keep_made(&self.db, program, &how, &[kept]);
+        moddil_check::cache::keep_made(&self.db, program, &how, &[kept]);
         reached
     }
 }

@@ -15,8 +15,7 @@ use moddil_sema::hir::{ExprId, ExprKind, TagText};
 use moddil_sema::{Code, Db, Diagnostic, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
-use crate::machine::{self, Run};
-use crate::{FUEL, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of};
+use moddil_interp::{Stop, Value, evaluate, frozen, frozen_instance, frozen_item, fuel_of};
 
 /// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
 /// no errors, those of evaluating its const items when compiling (E1004), and of a value that
@@ -267,18 +266,7 @@ fn check_literal(
         return Some(d);
     }
     let v = literal_value(at.body, at.e, &items.plain(refined))?;
-    match machine::run(
-        db,
-        program,
-        Item::Fn(r.holds),
-        &[v],
-        &mut |_, _, _| {},
-        Run {
-            type_args: type_args.to_vec(),
-            fuel: Some(FUEL),
-            ..Run::default()
-        },
-    ) {
+    match evaluate(db, program, Item::Fn(r.holds), type_args.to_vec(), &[v]) {
         Ok(Value::Tuple(xs)) if xs.first() == Some(&Value::Bool(true)) => None,
         Ok(_) => Some(Diagnostic::error(
             Code::E1101,
@@ -309,17 +297,12 @@ fn check_decimal(
         Some(i) => format!("`{ty}` (in `{i}`)"),
         None => format!("`{ty}`"),
     };
-    match machine::run(
+    match evaluate(
         db,
         program,
         Item::Fn(fits),
+        vec![ty.clone()],
         &[Value::Int(units), Value::Int(scale)],
-        &mut |_, _, _| {},
-        Run {
-            type_args: vec![ty.clone()],
-            fuel: Some(FUEL),
-            ..Run::default()
-        },
     ) {
         Ok(Value::Bool(true)) => None,
         Ok(_) => Some(Diagnostic::error(

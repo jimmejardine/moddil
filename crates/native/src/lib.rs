@@ -174,7 +174,7 @@ impl<'db> Tests<'db> {
     }
 
     /// As [`Tests::compile`], the code kept: read from the cache of what this compiler made
-    /// (`moddil_interp::checked::made`) if it compiled these tests before for the program as
+    /// (`moddil_check::cache::made`) if it compiled these tests before for the program as
     /// it is, and kept there if not, so that the next run generates nothing.
     ///
     /// # Errors

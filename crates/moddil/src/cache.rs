@@ -1,6 +1,6 @@
 //! `moddil cache show` and `moddil cache clean`: what the per-user cache holds
 //! (`moddil_project::cache_dir`), shown and removed. The cache of checked mods itself is
-//! `moddil_interp::checked`.
+//! `moddil_check::cache`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -68,7 +68,7 @@ pub(crate) fn show() {
         let all = entries(part);
         // The checked mods are rows of a database a compiler.
         if part == "checked" {
-            let held = moddil_interp::checked::held();
+            let held = moddil_check::cache::held();
             let (compilers, mods, oldest) = (held.compilers, held.mods.0, held.oldest);
             let total: u64 = all.iter().map(|e| e.1).sum();
             println!(

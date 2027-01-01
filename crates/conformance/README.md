@@ -89,7 +89,7 @@ The runner for the [conformance suite](../../conformance/README.md).
   is not in the list: where WASM has no host (no Node, or one that cannot run a module with
   tasks), or no LLVM is installed, each area's test prints how many files that kept from
   running, and why.
-- Trusts the cache of checked mods (`moddil_interp::checked::diagnostics_trusting`) for the
+- Trusts the cache of checked mods (`moddil_check::cache::diagnostics_trusting`) for the
   standard mods (`mods/`) a test depends on, and for nothing else: this build of the suite
   checks each, and validates its MIR, once, in the first test process that wants it, while
   the others wait. Every file of the test, those of other mods in its directory included, is

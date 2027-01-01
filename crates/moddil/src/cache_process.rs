@@ -76,7 +76,7 @@ fn id() -> String {
     let cache = moddil_project::cache_dir();
     let hash = Sha256::digest(format!(
         "{user}\n{}\n{}",
-        moddil_interp::checked::compiler(),
+        moddil_check::cache::compiler(),
         cache.display()
     ));
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
@@ -385,7 +385,7 @@ fn shape(mut project: Project) -> (Project, Vec<String>) {
 fn serve() -> std::io::Result<()> {
     static ASKED: AtomicU64 = AtomicU64::new(0);
     let began = Instant::now();
-    let compiler = moddil_interp::checked::identity();
+    let compiler = moddil_check::cache::identity();
     // Away from any directory a command was run in: none is kept from being removed.
     let home = moddil_project::cache_dir();
     let _ = std::fs::create_dir_all(&home);
@@ -396,7 +396,7 @@ fn serve() -> std::io::Result<()> {
             std::thread::sleep(Duration::from_secs(1).min(idle));
             let since = began.elapsed().as_secs() - ASKED.load(Ordering::Relaxed);
             // The compiler it is was replaced: its answers would be an old compiler's.
-            if since >= idle.as_secs() || moddil_interp::checked::identity() != compiler {
+            if since >= idle.as_secs() || moddil_check::cache::identity() != compiler {
                 os::leave();
                 std::process::exit(0);
             }
@@ -504,7 +504,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
             {
                 warm.remove(oldest);
             }
-            let db = moddil_interp::database();
+            let db = moddil_check::database();
             let checks = Checks::of(&db, &project);
             warm.push(Warm {
                 asked,
@@ -522,7 +522,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         _ => warm.last_mut()?,
     };
     w.used = Instant::now();
-    let (all, cached) = moddil_interp::checked::diagnostics(&mut w.db, &w.checks);
+    let (all, cached) = moddil_check::cache::diagnostics(&mut w.db, &w.checks);
     let mut shown: Vec<u8> = Vec::new();
     if request["timings"] == true {
         for line in program::timings(read, started.elapsed(), &cached) {

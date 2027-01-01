@@ -41,9 +41,9 @@ impl Suite {
             .join("benches")
             .join(dir);
         let project = moddil_project::load(&path).unwrap_or_else(|p| panic!("{dir}: {p:?}"));
-        let db = moddil_interp::database();
+        let db = moddil_check::database();
         let program = Program::of_project(&db, &project);
-        let errors: Vec<String> = moddil_interp::diagnostics(&db, program)
+        let errors: Vec<String> = moddil_check::diagnostics(&db, program)
             .iter()
             .filter(|d| d.severity == moddil_sema::Severity::Error)
             .map(|d| {

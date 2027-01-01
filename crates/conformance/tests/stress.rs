@@ -175,9 +175,9 @@ fn trees(n: u64) -> (String, Vec<String>, Vec<i64>) {
 
 /// The trees' file, checked once: its database and program.
 fn checked(file: &str) -> (Database, Program) {
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &project(file));
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{file}");
     (db, program)
 }
@@ -367,9 +367,9 @@ fn spinning_tasks_give_way_in_parallel() {
     );
     let mut p = project(&text);
     p.mods[0].unsafe_ok = true;
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &p);
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
     let options = moddil_native::Options {
         parallel: true,
@@ -410,9 +410,9 @@ fn recursing_tasks_give_way_in_parallel() {
     );
     let mut p = project(&text);
     p.mods[0].unsafe_ok = true;
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &p);
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
     let options = moddil_native::Options {
         parallel: true,
@@ -440,9 +440,9 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
                 let mut j = 0;\n            while j < 20000000 {\n                j += 1;\n            \
                 }\n            let zero = 0;\n            j / zero\n        });\n        let mut i = 0;\n        \
                 while i >= 0 {\n            i += 1;\n        }\n    });\n    1\n}\n";
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &project(text));
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
     let options = moddil_native::Options {
         parallel: true,
@@ -533,9 +533,9 @@ test "naps at once" {
     let mut p = project(text);
     p.mods[0].unsafe_ok = true;
     p.mods[0].ffi_ok = true;
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &p);
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
     let options = moddil_native::Options {
         parallel: true,
@@ -581,9 +581,9 @@ fn a_race_in_compiled_code_is_reported_in_parallel() {
                 s.spawn(|| scribble(word.get()));\n    });\n    1  // => 1\n}\n";
     let mut p = project(text);
     p.mods[0].unsafe_ok = true;
-    let db = moddil_interp::database();
+    let db = moddil_check::database();
     let program = Program::of_project(&db, &p);
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    let diagnostics = moddil_check::diagnostics(&db, program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
     let options = moddil_native::Options {
         parallel: true,
