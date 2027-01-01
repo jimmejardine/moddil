@@ -490,7 +490,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         if !self.body.cleanups.is_empty() {
             self.depth = Some(self.c.frames.depth(&mut self.c.module, &mut self.b));
         }
-        let reachable = self.reachable();
+        let reachable = self.body.reachable();
         for r in reachable {
             self.blocks.push(r.then(|| self.b.create_block()));
         }
@@ -568,24 +568,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let landing = self.b.create_block();
         self.landings.push((cleanup, landing));
         Some(landing)
-    }
-
-    /// Which blocks control can reach, or unwinding (cleanup code): not those the instance's
-    /// body left empty (a branch for another target, the error edge of a call that cannot
-    /// fail here).
-    fn reachable(&self) -> Vec<bool> {
-        let mut seen = vec![false; self.body.blocks.len()];
-        let mut todo: Vec<usize> = (0..self.body.blocks.len())
-            .filter(|&b| self.body.blocks[b].cleanup)
-            .collect();
-        todo.push(0);
-        while let Some(b) = todo.pop() {
-            if !std::mem::replace(&mut seen[b], true) {
-                let next = self.body.blocks[b].terminator.successors();
-                todo.extend(next.into_iter().map(|b| b.index()));
-            }
-        }
-        seen
     }
 
     fn block(&self, b: usize) -> Result<ir::Block, String> {

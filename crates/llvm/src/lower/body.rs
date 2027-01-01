@@ -251,7 +251,7 @@ impl Lower<'_, '_> {
             let at = self.c.ir.offset(self.task, DEPTH as u64);
             self.depth = Some(self.c.ir.load(self.c.ir.i32, at, 4));
         }
-        for r in self.reachable() {
+        for r in self.body.reachable() {
             let block = r.then(|| self.new_block());
             self.blocks.push(block);
         }
@@ -306,22 +306,6 @@ impl Lower<'_, '_> {
         let pad = self.new_block();
         self.landings.push((cleanup, pad));
         Some(pad)
-    }
-
-    /// Which blocks control can reach, or unwinding (cleanup code).
-    fn reachable(&self) -> Vec<bool> {
-        let mut seen = vec![false; self.body.blocks.len()];
-        let mut todo: Vec<usize> = (0..self.body.blocks.len())
-            .filter(|&b| self.body.blocks[b].cleanup)
-            .collect();
-        todo.push(0);
-        while let Some(b) = todo.pop() {
-            if !std::mem::replace(&mut seen[b], true) {
-                let next = self.body.blocks[b].terminator.successors();
-                todo.extend(next.into_iter().map(|b| b.index()));
-            }
-        }
-        seen
     }
 
     pub(super) fn block(&self, b: usize) -> Result<Block, String> {

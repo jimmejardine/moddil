@@ -579,6 +579,26 @@ impl Place {
 }
 
 impl Body {
+    /// Which blocks control can reach, or unwinding (cleanup code): not those an instance's
+    /// body left empty (a branch for another target, the error edge of a call that cannot
+    /// fail here).
+    pub fn reachable(&self) -> Vec<bool> {
+        let mut seen = vec![false; self.blocks.len()];
+        let mut todo: Vec<usize> = (0..self.blocks.len())
+            .filter(|&b| self.blocks[b].cleanup)
+            .collect();
+        todo.push(0);
+        while let Some(b) = todo.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                let next = self.blocks[b].terminator.successors();
+                todo.extend(next.into_iter().map(|b| b.index()));
+            }
+        }
+        seen
+    }
+}
+
+impl Body {
     /// The type of `place` in this body (in terms of its type parameters).
     pub fn place_ty(&self, items: &moddil_sema::ItemTree, place: &Place) -> Ty {
         self.prefix_ty(items, place, place.projection.len())
