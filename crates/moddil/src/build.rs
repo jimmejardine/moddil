@@ -181,7 +181,8 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
         }
         return Ok(objects);
     }
-    // A debug build's code is an object for each mod, each kept by what it is made from.
+    // The code is an object for each mod, each kept by what it is made from: a debug
+    // build's by Cranelift, a release build's by LLVM.
     if kept {
         let built = if llvm {
             moddil_llvm::build_parts(db, program, main, build, &made_as)

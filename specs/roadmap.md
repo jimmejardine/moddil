@@ -659,7 +659,16 @@ again. Left, in the order of what each gives:
   function's own (0.1 s of a run of 600 functions).
 - **The executable**, a link saved (0.2 s): keyed by the objects, the C code, the runtime
   library and the linker.
-- **WASM's function bodies**, as Cranelift's code, for a program that changed.
+- **WASM's function bodies**, for a program that changed, after the key of a mod's code
+  without its IR (above), not before. Of the 0.2 to 0.3 s a `--wasm` run of a small program on
+  the standard mods takes to make its module after a change, translating Cranelift's IR to
+  WASM is 0.02 s and putting the module together 0.01 s; the rest is the MIR and its lowering
+  to IR, which a key of the IR needs made. Then a mod's bodies are kept as they are translated,
+  before `WasmModule::finish` numbers anything: a body names a function and a data object by
+  its symbol and a signature by its types (`Op::Call`, `Op::DataAddr`, `Env::type_index`), and
+  the numbers are given as the module is put together, as now. (A numbering that does not move
+  would leave every mod a range of the function table and of the types, and a change to what a
+  mod reaches moves the ranges after it.)
 
 **P154. Standard input and a stop under the parallel runtime** (`crates/os` `stdin.rs`,
 `net.rs`, `crates/sched`, `mods/runtime`; `os.stdio.3`, `task.select.4`)
