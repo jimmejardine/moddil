@@ -529,7 +529,18 @@ impl<'a> Reach<'a> {
     fn trait_bound(&mut self, of: &Ty, trait_ref: &TraitRef, assoc: &[&Ty], depth: u32) {
         let mut named = self.named(of);
         let mut written = false;
-        for t in trait_ref.args.iter().chain(assoc.iter().copied()) {
+        // A borrow a closure is called with, of what holds none (`&str`), is only lent to it
+        // (`view.borrow.6`). In a place that holds borrows (`&mut Vec<&int>`) it may put one
+        // it captured.
+        let closure = self.is_closure(trait_ref.trait_).is_some();
+        for t in trait_ref.args.iter() {
+            named.extend(self.named(t));
+            written |= match t {
+                Ty::Tuple(ts) if closure => ts.iter().any(|p| !self.lent_only(p)),
+                t => self.written(t),
+            };
+        }
+        for &t in assoc {
             named.extend(self.named(t));
             written |= self.written(t);
         }
@@ -602,6 +613,14 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// Whether a parameter declared `p` shows no borrow but the one it is passed as.
+    fn lent_only(&self, p: &Ty) -> bool {
+        match p {
+            Ty::Ref(_, to) => !self.written(to),
+            other => !self.written(other),
+        }
+    }
+
     /// What the declaration of trait `t` lets its methods do with the values of the types
     /// the trait names (`view.borrow.5`). First, put a borrow as written in one, or take one
     /// out: a method takes a value or a place that holds borrows as written (not a borrow
@@ -614,10 +633,6 @@ impl<'a> Reach<'a> {
     }
 
     fn trait_writes_in(&self, t: u32, seen: &mut Vec<u32>) -> (bool, bool) {
-        let lent_only = |p: &Ty| match p {
-            Ty::Ref(_, to) => !self.written(to),
-            other => !self.written(other),
-        };
         let (mut writes, mut hides) = (false, false);
         for &m in &self.items.traits[t as usize].methods {
             let sig = &self.items.fns[m as usize];
@@ -625,7 +640,7 @@ impl<'a> Reach<'a> {
             writes |= sig.ret_lends
                 || opaque
                 || self.items.may_take_borrow(&sig.ret)
-                || sig.params.iter().any(|p| !lent_only(&p.ty));
+                || sig.params.iter().any(|p| !self.lent_only(&p.ty));
             hides |= opaque
                 || self.items.owns_dyn(&sig.ret)
                 || sig.params.iter().any(|p| self.items.owns_dyn(&p.ty));
@@ -789,6 +804,20 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// Whether the argument declared `from` is a borrow of a type that is known and holds no
+    /// borrow (`&str`), and the places `into` gives `&mut` access to hold borrows only in the
+    /// `dyn` values they own (`&mut Vec<Box<dyn Observer>>`). Such a place is taken to keep
+    /// the borrow only where the declaration of the values' trait lets a method keep one:
+    /// the body shows every other borrow put there, and is refused it.
+    fn only_lent(&self, from: &Ty, into: &Ty) -> bool {
+        let place = match into {
+            Ty::Ref(_, to) => to,
+            other => other,
+        };
+        let plain = matches!(from, Ty::Ref(_, to) if !self.written(to));
+        plain && !self.written(place) && self.fresh(from) == Flow::No
+    }
+
     /// What of an argument declared `from` the places an argument declared `into` gives
     /// `&mut` access to may keep; `same` says they are one argument, whose own borrow is
     /// never kept in what it reaches.
@@ -802,7 +831,7 @@ impl<'a> Reach<'a> {
             return Flow::Held;
         }
         let seen = self.items.seen_as(into);
-        if seen.keeps_passed || seen.keeps_held {
+        if (seen.keeps_passed || seen.keeps_held) && !self.only_lent(from, into) {
             return Flow::Passed;
         }
         if !self.changes(into) {

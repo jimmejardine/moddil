@@ -151,7 +151,9 @@ follows, each for the reason it gives:
   what a `from` clause names (E0308 in the body otherwise). A
   place that owns a `dyn` value which may hold a borrow (`&mut Box<dyn Trait>`,
   `&mut Vec<Box<dyn Trait>>`) keeps what every other argument holds, and the borrow passed
-  for it; and a bound whose trait has a method that takes or gives such a value, or gives an
+  for it: but not a borrow that is only lent, of a type known to the signature that holds no
+  borrow (`&str`), which it keeps only where the declaration of the value's trait lets a method
+  keep one (the body shows every other such borrow put there: E0308); and a bound whose trait has a method that takes or gives such a value, or gives an
   `impl Trait`, ties it to the types the bound names. A struct that holds such a value in a
   field is asked as the value is (**view.hold.1**), so no type hides one.
 
@@ -163,7 +165,8 @@ trait Get { fn get(&self) -> int; }
 fn boxed(v: &Vec<int>) -> Box<dyn Get> from v { … }   // the result may borrow `v`
 fn make(kind: &str) -> Box<dyn Get> { … }        // holds no borrow of `kind`: no `from` names it
 fn wrap<T: Get>(x: T) -> Box<dyn Get> { … }      // holds what `x` does: a `T` is not known
-fn fill(out: &mut Vec<Box<dyn Get>>, v: &Vec<int>) { … }   // `*out` may keep the borrow of `v`
+fn fire(to: &mut Vec<Box<dyn Get>>, v: &Vec<int>) { … }    // `*to` keeps no borrow of `v`
+fn fill<T: Get>(out: &mut Vec<Box<dyn Get>>, x: T) { … }   // `*out` may keep what `x` holds
 trait Owning: Owned { fn get(&self) -> int; }
 fn owned(v: &Vec<int>) -> Box<dyn Owning> { … }  // holds no borrow: the trait says so
 fn count<T>(xs: &Vec<T>, x: T) -> int { … }      // keeps nothing: a `T` is only moved
@@ -216,6 +219,10 @@ closure itself is its first argument, holding what it captured. It permits:
   lender's item (**iter.lend.1**); these are lent to the closure;
 - into a place one of `A, …` gives `&mut` access to: what the closure holds, and what the other
   arguments hold as the rule for another argument's place says (**view.borrow.3**).
+
+A `dyn Fn…` type that names a borrow only in `A, …` is no view for it: a stored closure holds
+nothing of what its type says it is called with (`fn adder(s: &str) -> Box<dyn Fn(&str) -> int>`
+gives no borrow of `s`).
 
 The types named in `A, …` reach `F`, `R` and `E` and each other; `F` reaches `R` and `E`. The
 bound is read as the function wrote it, so a closure given for `F: FnMut(T)` keeps what it is

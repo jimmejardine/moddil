@@ -1,7 +1,8 @@
 // covers: view.2, view.borrow.4
 //
 // A struct may hold a `dyn` value, and is then asked as the value is: it holds the borrows
-// the value was made with.
+// the value was made with. Its callers see none of that, so a function does not put there a
+// borrow it is only lent.
 
 trait Get {
     fn get(&self) -> int;
@@ -39,13 +40,13 @@ fn churn() {
 }
 
 fn add(sc: &mut Scene, v: &Vec<int>) {
-    sc.items.push(Box::new(Hs { s: v }));
+    sc.items.push(Box::new(Hs { s: v }));  //~ E0308
 }
 test "t" {
     let mut sc = Scene { items: [] };
     {
         let v: Vec<int> = [7, 7, 7, 7];
-        add(&mut sc, &v);  //~ E0308
+        add(&mut sc, &v);
     }
     churn();
     assert(sc.items[0].get() == 7);

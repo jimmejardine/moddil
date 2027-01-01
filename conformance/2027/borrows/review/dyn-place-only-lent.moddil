@@ -1,0 +1,65 @@
+// covers: view.borrow.4, view.borrow.6
+//
+// A place that owns `dyn` values keeps no borrow it is only lent, of a type that holds none: the callers of
+// `fire` end the text's borrow with the call. Nor does a stored closure keep what its type says it is called
+// with, so a function that gives one back holds no borrow of its text.
+
+trait Watch {
+    fn saw(&mut self, text: &str);
+    fn total(&self) -> int;
+}
+struct Lengths {
+    sum: int,
+}
+impl Watch for Lengths {
+    fn saw(&mut self, text: &str) {
+        self.sum += text.len();
+    }
+    fn total(&self) -> int {
+        self.sum
+    }
+}
+
+fn fire(ws: &mut Vec<Box<dyn Watch>>, text: &str) {
+    for w in ws.iter_mut() {
+        w.saw(text);
+    }
+}
+fn call(hs: &mut Vec<Box<dyn FnMut(&str)>>, text: &str) {
+    for i in 0..hs.len() {
+        (hs[i])(text);
+    }
+}
+fn longer_by(text: &str) -> Box<dyn Fn(&str) -> int> {
+    let n = text.len();
+    Box::new(|s: &str| s.len() + n)
+}
+
+test "a place of trait values" {
+    let mut ws: Vec<Box<dyn Watch>> = [];
+    ws.push(Box::new(Lengths { sum: 0 }));
+    for i in 0..3 {
+        let s = i.to_string();
+        fire(&mut ws, &s);
+    }
+    assert(ws[0].total() == 3);
+}
+test "a place of closures" {
+    let mut hs: Vec<Box<dyn FnMut(&str)>> = [];
+    let mut n = 0;
+    hs.push(Box::new(|s: &str| {
+        n += s.len();
+    }));
+    for i in 0..3 {
+        let s = i.to_string();
+        call(&mut hs, &s);
+    }
+    assert(hs.len() == 1);
+}
+test "a stored closure holds none of what it is called with" {
+    let f = {
+        let s = 123.to_string();
+        longer_by(&s)
+    };
+    assert(f("ab") == 5);
+}

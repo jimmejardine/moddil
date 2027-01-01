@@ -1251,7 +1251,10 @@ impl<'a> Solver<'a> {
         }
         let mut out = Answer::Yes(Source::Builtin);
         for p in held.parts() {
-            if matches!(p.via, crate::held::Via::Raw | crate::held::Via::Named) {
+            if matches!(
+                p.via,
+                crate::held::Via::Raw | crate::held::Via::Named | crate::held::Via::Lent
+            ) {
                 continue;
             }
             let a = match &p.ty {

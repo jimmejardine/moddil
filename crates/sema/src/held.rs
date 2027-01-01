@@ -39,13 +39,16 @@ pub enum Via {
     /// Not held: named by a `dyn Trait`'s arguments, a closure's signature, a function
     /// pointer, an associated type or an `impl Trait`.
     Named,
+    /// Not held: named by a `dyn` closure type only as what its calls lend it (`&str` in a
+    /// `dyn Fn(&str) -> int`), of which it keeps nothing (`view.borrow.6`).
+    Lent,
 }
 
 impl Via {
     /// Through a borrow (`mutable` or shared), from here.
     fn borrowed(self, mutable: bool) -> Via {
         match (self, mutable) {
-            (Via::Named | Via::Raw | Via::Shared, _) => self,
+            (Via::Named | Via::Lent | Via::Raw | Via::Shared, _) => self,
             (_, true) => Via::Mut,
             (_, false) => Via::Shared,
         }
@@ -54,8 +57,21 @@ impl Via {
     /// Through a raw pointer, from here.
     fn pointed(self) -> Via {
         match self {
-            Via::Named => Via::Named,
+            Via::Named | Via::Lent => self,
             _ => Via::Raw,
+        }
+    }
+
+    /// Whether a value holds or reaches the part, and does not only name its type.
+    fn held(self) -> bool {
+        !matches!(self, Via::Named | Via::Lent)
+    }
+
+    /// Named, from here.
+    fn named(self) -> Via {
+        match self {
+            Via::Lent => Via::Lent,
+            _ => Via::Named,
         }
     }
 }
@@ -350,13 +366,21 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
         Ty::Ptr(_, t) => add(t, via.pointed(), true),
         Ty::FnPtr(ps, r) => {
             for t in ps.iter() {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
-            add(r, Via::Named, true);
+            add(r, via.named(), true);
         }
         Ty::Dyn(tr, fixed) => {
-            for t in tr.args.iter().chain(fixed.iter().map(|(_, t)| t)) {
-                add(t, Via::Named, true);
+            // A closure keeps nothing of what its `dyn` type says it is called with.
+            let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+                .into_iter()
+                .any(|l| tree.lang(l) == Some(tr.trait_));
+            let args = if closure { Via::Lent } else { via.named() };
+            for t in tr.args.iter() {
+                add(t, args, true);
+            }
+            for (_, t) in fixed.iter() {
+                add(t, via.named(), true);
             }
         }
         Ty::Closure(c) => {
@@ -364,7 +388,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
                 add(t, via, true);
             }
             for t in (c.args.iter().chain(c.params.iter())).chain([&c.ret, &c.fails]) {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
         }
         Ty::Anon(a) => {
@@ -372,7 +396,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
                 add(t, via, true);
             }
             for t in (a.trait_ref.args.iter()).chain(a.methods.iter().map(|(_, t)| t)) {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
         }
         Ty::Refined(_, _, args) => {
@@ -382,7 +406,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
                 add(&base, via, slot);
             }
             for t in args.iter() {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
         }
         Ty::Adt(a, _, args) => {
@@ -399,14 +423,14 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
             }
         }
         Ty::Assoc(a) => {
-            add(&a.self_ty, Via::Named, true);
+            add(&a.self_ty, via.named(), true);
             for t in a.trait_ref.args.iter() {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
         }
         Ty::Opaque(o) => {
             for t in o.args.iter() {
-                add(t, Via::Named, true);
+                add(t, via.named(), true);
             }
         }
         _ => {}
@@ -490,7 +514,9 @@ impl ItemTree {
     /// reaches or names a borrow, a closure or a view.
     pub fn is_view(&self, ty: &Ty) -> bool {
         self.held(ty).asks(Q::View, &|p| {
-            matches!(p.ty, Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_)) || self.is_view_adt(&p.ty)
+            p.via != Via::Lent
+                && (matches!(p.ty, Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_))
+                    || self.is_view_adt(&p.ty))
         })
     }
 
@@ -514,8 +540,9 @@ impl ItemTree {
         }];
         let mut open = false;
         while let Some(part) = todo.pop() {
-            if matches!(part.ty, Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_))
-                || self.is_view_adt(&part.ty)
+            if part.via != Via::Lent
+                && (matches!(part.ty, Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_))
+                    || self.is_view_adt(&part.ty))
             {
                 return true;
             }
@@ -641,7 +668,7 @@ impl ItemTree {
         };
         let held = self.held(ty);
         held.asks(Q::Allocates, &|p| {
-            p.via != Via::Named
+            p.via.held()
                 && match &p.ty {
                     Ty::Dyn(tr, _) => self.supertraits_of(tr.trait_).contains(&alloc),
                     Ty::Adt(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Refined(..) => {
@@ -660,7 +687,7 @@ impl ItemTree {
         }) || (!bounded.is_empty()
             && (held.open
                 || held
-                    .find(|p| p.via != Via::Named && bounded.contains(&p.ty))
+                    .find(|p| p.via.held() && bounded.contains(&p.ty))
                     .is_some()))
     }
 
@@ -700,7 +727,7 @@ impl ItemTree {
     /// gives a second owner of the same memory (an `Rc`), a cell, or a type not known here.
     pub fn gives_heap(&self, ty: &Ty) -> bool {
         self.held(ty).asks(Q::GivesHeap, &|p| match p.via {
-            Via::Named => false,
+            Via::Named | Via::Lent => false,
             Via::Shared => {
                 self.is_shared_state(&p.ty)
                     || matches!(p.ty, Ty::Ptr(..))
@@ -716,7 +743,7 @@ impl ItemTree {
     /// through a shared borrow of state changed without one.
     pub fn writes_through(&self, ty: &Ty) -> bool {
         self.held(ty).asks(Q::WritesThrough, &|p| match p.via {
-            Via::Named => false,
+            Via::Named | Via::Lent => false,
             Via::Shared => self.is_shared_state(&p.ty),
             _ => matches!(p.ty, Ty::Ref(true, _)) || self.is_shared_state(&p.ty),
         })
@@ -726,7 +753,7 @@ impl ItemTree {
     /// or reaches state changed without a `&mut` borrow.
     pub fn shared_writes(&self, ty: &Ty) -> bool {
         self.held(ty).asks(Q::SharedWrites, &|p| {
-            p.via != Via::Named && self.is_shared_state(&p.ty)
+            p.via.held() && self.is_shared_state(&p.ty)
         })
     }
 
@@ -741,7 +768,7 @@ impl ItemTree {
             return Some(ty.clone());
         }
         held.find(|p| {
-            p.via != Via::Named
+            p.via.held()
                 && match &p.ty {
                     Ty::Dyn(..) => !keeps_nothing(&p.ty),
                     t if unknown(t) => true,
@@ -813,7 +840,7 @@ impl ItemTree {
             return true;
         }
         let mut borrowed = Vec::new();
-        for p in held.parts().into_iter().filter(|p| p.via != Via::Named) {
+        for p in held.parts().into_iter().filter(|p| p.via.held()) {
             match &p.ty {
                 Ty::Ref(_, to) => {
                     if matches!(**to, Ty::Dyn(..)) {
@@ -827,7 +854,7 @@ impl ItemTree {
                 t if self.is_view_adt(t) => {
                     let shows = self
                         .held(t)
-                        .any(|q| q.via != Via::Named && matches!(q.ty, Ty::Ref(..)));
+                        .any(|q| q.via.held() && matches!(q.ty, Ty::Ref(..)));
                     if !shows {
                         return true;
                     }
@@ -848,7 +875,7 @@ impl ItemTree {
             return true;
         }
         let mut borrowed = Vec::new();
-        for p in held.parts().into_iter().filter(|p| p.via != Via::Named) {
+        for p in held.parts().into_iter().filter(|p| p.via.held()) {
             match &p.ty {
                 Ty::Ref(m, to) => {
                     let writes = match m {
@@ -867,7 +894,7 @@ impl ItemTree {
                 t if self.is_view_adt(t) => {
                     let shows = self
                         .held(t)
-                        .any(|q| q.via != Via::Named && matches!(q.ty, Ty::Ref(..)));
+                        .any(|q| q.via.held() && matches!(q.ty, Ty::Ref(..)));
                     if !shows {
                         return true;
                     }
@@ -904,7 +931,7 @@ impl ItemTree {
             return false;
         }
         self.held(ty).any(|p| {
-            if matches!(p.via, Via::Shared | Via::Named) {
+            if matches!(p.via, Via::Shared | Via::Named | Via::Lent) {
                 return false;
             }
             if !nominal && unknown(&p.ty) {
@@ -934,7 +961,7 @@ impl ItemTree {
     /// `Owned` as a supertrait.
     pub fn may_be_view_but(&self, ty: &Ty, owned: &[Ty]) -> bool {
         let may = |owned: &[Ty], p: &Part| {
-            p.via != Via::Named
+            p.via.held()
                 && match &p.ty {
                     Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) => !owned.contains(&p.ty),
                     Ty::Dyn(..) => !self.owned_dyn(&p.ty),

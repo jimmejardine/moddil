@@ -1,7 +1,8 @@
 // covers: view.borrow.4
 //
-// A `dyn` value may hold any borrow it was made with, and a place that owns one keeps what
-// it is given: only its trait's declaration, or `Owned`, says otherwise.
+// A `dyn` value may hold any borrow it was made with. A place that owns one is taken to keep a
+// borrow of a type that holds none only if the value's trait lets a method keep one: so the
+// body that puts such a borrow there is refused it. Of a type not known, it keeps what it is given.
 
 view Slot {
     r: &Vec<int>,
@@ -34,14 +35,29 @@ impl Get for Own {
 }
 
 fn add(gs: &mut Vec<Box<dyn Get>>, x: &Vec<int>) {
-    gs.push(Box::new(Slot { r: x }));
+    gs.push(Box::new(Slot { r: x }));  //~ E0308
 }
 test "t" {
     let mut gs: Vec<Box<dyn Get>> = [];
     {
         let v: Vec<int> = [7];
-        add(&mut gs, &v);  //~ E0308
+        add(&mut gs, &v);
     }
     churn();
+    assert(gs[0].get() == 7);
+}
+
+fn put<T: Get>(gs: &mut Vec<Box<dyn Get>>, x: T) {
+    gs.push(Box::new(x));
+}
+fn add_through(gs: &mut Vec<Box<dyn Get>>, x: &Vec<int>) {
+    put(gs, Slot { r: x });  //~ E0308
+}
+test "what a type parameter's value holds is kept" {
+    let mut gs: Vec<Box<dyn Get>> = [];
+    {
+        let v: Vec<int> = [7];
+        put(&mut gs, Slot { r: &v });  //~ E0308
+    }
     assert(gs[0].get() == 7);
 }

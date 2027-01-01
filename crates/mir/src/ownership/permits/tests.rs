@@ -247,11 +247,43 @@ const ROWS: &[Row] = &[
         keeps: &[],
     },
     Row {
-        text: "fn f(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>) {}",
+        text: "fn f(out: &mut Vec<Box<dyn Get>>, x: &Vec<int>, y: Box<dyn Get>) {}",
+        name: "f",
+        result: &[No, No, No],
+        error: &[No, No, No],
+        keeps: &[(1, 0, No), (2, 0, Passed)],
+    },
+    // Unless the trait lets a method keep one; or the borrow is of a type not known, or
+    // of one that holds borrows.
+    Row {
+        text: "fn f(out: &mut Vec<Box<dyn Place>>, x: &Vec<int>) {}",
         name: "f",
         result: &[No, No],
         error: &[No, No],
         keeps: &[(1, 0, Passed)],
+    },
+    Row {
+        text: "fn f<T: Get>(out: &mut Vec<Box<dyn Get>>, x: &T, y: &Vec<&int>) {}",
+        name: "f",
+        result: &[No, No, No],
+        error: &[No, No, No],
+        keeps: &[(1, 0, Passed), (2, 0, Passed)],
+    },
+    // A closure keeps nothing of what its `dyn` type says it is called with; it may put
+    // what it captured in a place it is given.
+    Row {
+        text: "fn f(hs: &mut Vec<Box<dyn FnMut(&str)>>, x: &str) -> Box<dyn Fn(&str) -> int> {}",
+        name: "f",
+        result: &[Passed, No],
+        error: &[No, No],
+        keeps: &[(1, 0, No)],
+    },
+    Row {
+        text: "fn f(h: Box<dyn Fn(&mut Vec<&int>)>, out: &mut Vec<&int>) {}",
+        name: "f",
+        result: &[No, No],
+        error: &[No, No],
+        keeps: &[(0, 1, Passed)],
     },
     Row {
         text: "fn f(out: &mut Vec<Box<dyn Kept>>, x: &Vec<int>) -> Box<dyn Kept> {}",
