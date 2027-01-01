@@ -59,8 +59,9 @@ pub struct CMake {
     pub targets: Vec<String>,
     /// The static libraries it makes that are linked in, by name.
     pub link: Vec<String>,
-    /// For a project in a fetched source, the archive's SHA-256: its build's key, in place of
-    /// its files, which its own build may write to.
+    /// For a project in a fetched source, the archive's SHA-256: its build's key, with where
+    /// the project is inside the archive, in place of its files, which its own build may
+    /// write to. The source is in a directory the SHA-256 names.
     pub pinned: Option<String>,
 }
 
@@ -431,15 +432,27 @@ fn tree(dir: &Path, h: &mut u64) {
 /// No `cmake`, what CMake reported, or a library it did not make.
 fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathBuf>, String> {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv(&mut h, b"moddil-cmake 1");
+    fnv(&mut h, b"moddil-cmake 2");
     // The triple alone: a CMake project's code is its own default's, whichever processor the
     // build is for.
     fnv(&mut h, t.triple().as_bytes());
     match &cm.pinned {
         Some(sha) => {
             fnv(&mut h, sha.as_bytes());
-            // As the cache spells it, which is one way.
-            fnv(&mut h, cm.dir.to_string_lossy().as_bytes());
+            // Where the project is inside the archive, which the pin names the directory of:
+            // not where the cache is, so one build serves every checkout that shares it.
+            let mut inside = cm
+                .dir
+                .components()
+                .skip_while(|c| c.as_os_str() != sha.as_str());
+            if inside.next().is_some() {
+                for c in inside {
+                    fnv(&mut h, c.as_os_str().to_string_lossy().as_bytes());
+                    fnv(&mut h, b"/");
+                }
+            } else {
+                fnv(&mut h, place(&cm.dir).to_string_lossy().as_bytes());
+            }
         }
         None => tree(&place(&cm.dir), &mut h),
     }
