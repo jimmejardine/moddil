@@ -1057,6 +1057,76 @@ review of January 2027.
   have some thirty such lines each in `packages-and-supply-chain.md`, `ui.md`, `types.md` and
   `correctness.md`. `ci.py fmt` checks the width, of the comments and of the specs' prose.
 
+**P177. Crate names that no longer say what the crate is** (`crates/`, `Cargo.toml`, every
+document that names a crate; L as one change, by a script; the choice of each name is the
+user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its
+directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
+- `moddil-native` is the Cranelift backend and its JIT, and LLVM's code is native too: it
+  becomes `moddil-cranelift`, and what every backend shares (P173) `moddil-backend`. The
+  conformance suite's runner keeps its name, `native`, which says how the code runs.
+- `moddil` is the language, the CLI's crate (`crates/moddil`) and the umbrella mod
+  (`mods/moddil`): the crate becomes `moddil-cli`, its binary still `moddil`.
+- `moddil-interp` is the interpreter, compile-time evaluation, a program's checking and the
+  cache of checked mods; once P173 moves the last two to a crate of their own
+  (`moddil-check`), the name fits what is left.
+- `moddil-sema` (46,000 lines) and `moddil-mir` (34,000) are each several crates under one
+  name: `sema` is names, types, traits, effects, units and the derives' templates; `mir` is
+  the IR, the ownership checker, the removal of proved checks and the making of instances.
+  The ownership checker (`moddil-ownership`) and the templates are the two that stand alone,
+  and a change to one no longer rebuilds the other.
+- Three descriptions in the manifests are of an earlier crate: `moddil-rt` ("traps and test
+  observations, for now"), `moddil-llvm` ("so far, how its code unwinds") and `moddil-wasm`'s
+  crate documentation ("(M1)"). `moddil-os` is the host's side of `core::os`, not an operating
+  system's interface in general, and `moddil-project` reads mods: both are named again or
+  keep their names with that said first in their documentation.
+
+**P178. A README at the top of each crate, written for whoever changes it next** (`crates/`,
+`tools/ci.py`; M for the eight that are missing, M for the check, L to bring the others to
+the shape). Found by the codebase review of January 2027: eight crates have no README
+(`ffi`, `gpu`, `lsp`, `os`, `py`, `sched`, `sources`, `test-support`), and the others run
+from 14 lines (`show`) to 760 (`mir`), each in its own order, so an agent that opens a crate
+cannot tell quickly what it may change there.
+- Every README opens with the same five short sections, in this order: what the crate is for
+  (two sentences); what it does not do, and which crate does; where to start reading (its
+  entry points, by name); what must stay true (its invariants, each with the test that holds
+  it); how to check a change (the `ci.py quick` areas and the `cargo nextest` filter). What a
+  README has beyond that (`mir`'s 700 lines on its passes) follows under its own headings.
+- The crate's documentation is the README (`#![doc = include_str!("../README.md")]`), so
+  `cargo doc` and the file are one text; no crate does this today, and each says its purpose
+  twice, in `lib.rs` and in the README.
+- `ci.py links` fails for a crate with no README, for one without the five sections, and for
+  an entry point or a test the README names that is not in the source.
+- `crates/README.md` keeps the map: one line a crate, and the graph of what depends on what,
+  made from `cargo metadata` and checked, not drawn by hand.
+- `CLAUDE.md` says to read a crate's README before changing the crate, and to change the
+  README in the same commit as what it describes.
+
+**P179. Practices the repository does not have yet** (`tools/ci.py`, `.github/workflows`,
+`crates/moddil`, `crates/lsp`, `crates/syntax`; each M). Found by the codebase review of
+January 2027.
+- Nothing throws arbitrary input at the compiler. The grammar's generated cases and the
+  corpus are all well-formed or nearly: a fuzzer (`cargo fuzz`, or `proptest` in the tests)
+  for the lexer and the parser (no panic, and the tree's text is the input), for `moddil fmt`
+  (formatting twice gives the same), and for the checker on mutated conformance tests (a
+  diagnostic, never a panic).
+- A panic in the compiler is shown as Rust's: no message that it is the compiler's fault,
+  with the version, the command and the file being compiled, and no exit code of its own.
+  `crates/lsp` catches none, so one panic in `crates/sema` ends the language server and the
+  editor's session; only the cache process catches them. A panic hook in the CLI, and a
+  `catch_unwind` around each request of the server.
+- `cargo doc` is run by no step: it gives 60 warnings today (17 links that resolve to
+  nothing, 27 from public documentation to private items, 15 ambiguous). A `doc` step with
+  `-D warnings`, in `checks.yml`. Nor is `miri` run on `crates/rt`'s 248 `unsafe` blocks
+  (`loom`, `shuttle` and TSan cover their ordering, not their memory), nor the tests'
+  coverage measured, which P172's table needs anyway.
+- The repository has no `.gitattributes`: the index is LF, a checkout's endings are each
+  machine's setting, and 15 files in a Windows checkout have both endings (nine conformance
+  tests among them). `* text=auto eol=lf`, and `.moddil` named as text.
+- The workflows name their actions by tag, not by commit (14 `uses:`), and no job has a
+  `timeout-minutes`, so a hung test holds a runner for six hours. Unused dependencies
+  (`cargo machete`) and spelling (`typos`) are checked by nothing; `deny` is the only step
+  about dependencies.
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
