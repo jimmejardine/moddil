@@ -1063,8 +1063,10 @@ of January 2027.
   unused (17 places). `crates/os` has `unix.rs` (41 lines) and `win.rs` (150) already: each
   platform becomes a module with the same functions, chosen once, and what is common calls
   it.
-- `crates/os` `stdin.rs` defines `Waited` three times, once a platform, with `allow(dead_code)`
-  on the variants a platform never makes: one definition outside the platforms' modules (M).
+- `crates/os` compiles for Windows and for Unix only (its dependencies `errno` and `ctrlc`
+  refuse the rest), yet `stdin.rs` and others keep a third branch, `not(any(windows, unix))`,
+  that no build reaches: it is removed, or the crate is made to build for `wasm32-wasip1` and a
+  check builds it (M).
 
 ## Showcases
 

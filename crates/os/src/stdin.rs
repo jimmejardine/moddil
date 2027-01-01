@@ -178,19 +178,19 @@ fn pump() {
         let waited = sys::wait(&mut buf, || input().wanted());
         let mut i = input();
         match waited {
-            sys::Waited::Read(n) => i.bring(&buf[..n]),
-            sys::Waited::Ready if i.flows() => {
+            Waited::Read(n) => i.bring(&buf[..n]),
+            Waited::Ready if i.flows() => {
                 // If another reader took it meanwhile, it is looked at again.
                 if let Some(n) = sys::read(&mut buf) {
                     i.bring(&buf[..n]);
                 }
             }
-            sys::Waited::Ready if i.asks() => {
+            Waited::Ready if i.asks() => {
                 i.ready = true;
                 i.token();
             }
             // Nobody wants it; or its reader left while it waited.
-            sys::Waited::Stopped | sys::Waited::Ready => {}
+            Waited::Stopped | Waited::Ready => {}
         }
     }
 }
@@ -362,10 +362,10 @@ pub(crate) fn close() {
 pub fn read_when_ready(buf: &mut [u8], wanted: impl Fn() -> bool) -> Option<usize> {
     loop {
         match sys::wait(buf, &wanted) {
-            sys::Waited::Stopped => return None,
-            sys::Waited::Read(n) => return Some(n),
-            sys::Waited::Ready if !wanted() => return None,
-            sys::Waited::Ready => {
+            Waited::Stopped => return None,
+            Waited::Read(n) => return Some(n),
+            Waited::Ready if !wanted() => return None,
+            Waited::Ready => {
                 if let Some(n) = sys::read(buf) {
                     return Some(n);
                 }
@@ -374,19 +374,21 @@ pub fn read_when_ready(buf: &mut [u8], wanted: impl Fn() -> bool) -> Option<usiz
     }
 }
 
+/// What a wait for standard input came to. Only Windows' wait reads, and is stopped.
+enum Waited {
+    /// A read would not wait.
+    Ready,
+    /// Bytes were read into the buffer: how many, none at the end.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Read(usize),
+    /// Nobody wants it any more.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Stopped,
+}
+
 #[cfg(unix)]
 mod sys {
-    /// What a wait for standard input came to.
-    pub(super) enum Waited {
-        /// A read would not wait.
-        Ready,
-        /// Bytes were read into the buffer: how many, none at the end.
-        #[allow(dead_code)]
-        Read(usize),
-        /// Nobody wants it any more.
-        #[allow(dead_code)]
-        Stopped,
-    }
+    use super::Waited;
 
     pub(super) fn stop() {}
 
@@ -440,15 +442,7 @@ mod sys {
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-    /// What a wait for standard input came to.
-    pub(super) enum Waited {
-        /// A read would not wait.
-        Ready,
-        /// Bytes were read into the buffer: how many, none at the end.
-        Read(usize),
-        /// Nobody wants it any more.
-        Stopped,
-    }
+    use super::Waited;
 
     /// The event that ends a wait for the console ([`stop`]): made when first asked for, and
     /// kept for the process's life. Null if the OS gave none.
@@ -613,13 +607,7 @@ mod sys {
 
 #[cfg(not(any(windows, unix)))]
 mod sys {
-    pub(super) enum Waited {
-        Ready,
-        #[allow(dead_code)]
-        Read(usize),
-        #[allow(dead_code)]
-        Stopped,
-    }
+    use super::Waited;
 
     pub(super) fn stop() {}
 
