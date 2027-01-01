@@ -20,6 +20,10 @@ fn passes(dir: &str, how: Option<&str>) {
         eprintln!("skipped: it simulates with `moddil/sim`, under the deterministic runtime only");
         return;
     }
+    // Natively, under either runtime, the code is the same, and the run that comes second
+    // reads what the first generated (the cache of what a compiler made): so one at a time.
+    // Both at once generated it twice, each with a process a core.
+    let _turn = matches!(how, None | Some("--runtime=parallel")).then(|| turn(dir));
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .arg("test")
         .args(how)
@@ -34,6 +38,20 @@ fn passes(dir: &str, how: Option<&str>) {
         .filter_map(|l| l.strip_suffix(" passed, 0 failed"))
         .find_map(|n| n.trim().parse::<usize>().ok());
     assert!(passed.is_some_and(|n| n > 0), "no tests ran: {stdout}");
+}
+
+/// The turn of a native run of the project at `dir`, held until it is dropped: a lock on a
+/// file named for the project, which the tests, a process each, wait for.
+fn turn(dir: &str) -> std::fs::File {
+    let name: String = dir
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let turns = Path::new(env!("CARGO_TARGET_TMPDIR")).join("projects");
+    std::fs::create_dir_all(&turns).expect("a directory");
+    let turn = std::fs::File::create(turns.join(name)).expect("a file to lock");
+    turn.lock().expect("the project's turn");
+    turn
 }
 
 /// The projects that use `moddil/sim`, whose cells assume one task at a time: the parallel
