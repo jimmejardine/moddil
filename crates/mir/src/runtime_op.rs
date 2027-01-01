@@ -2,6 +2,7 @@
 //! that the MIR interpreter, which does them itself, and the back ends, which call `moddil-rt`
 //! for them, agree on what there is.
 
+use moddil_sema::FnId;
 use moddil_sema::{Container, Ty};
 
 /// A group of operations: each one's name, and the built-in function of the prelude that
@@ -241,8 +242,8 @@ impl RuntimeOp {
 }
 
 /// The runtime's operation that built-in function `f` of the prelude stands for, if it is one.
-pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
-    let sig = &items.fns[f as usize];
+pub fn runtime_op(items: &moddil_sema::ItemTree, f: FnId) -> Option<RuntimeOp> {
+    let sig = &items.fns[f];
     if !sig.is_intrinsic() {
         return None;
     }
@@ -253,8 +254,8 @@ pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
         _ => {}
     }
     let owner = match sig.container {
-        Container::Impl(k) => match &items.impls[k as usize].self_ty {
-            Ty::Adt(a, ..) => items.adts[*a as usize].name.as_str(),
+        Container::Impl(k) => match &items.impls[k].self_ty {
+            Ty::Adt(a, ..) => items.adts[*a].name.as_str(),
             _ => return None,
         },
         _ => "",

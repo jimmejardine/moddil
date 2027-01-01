@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use moddil_mir::{Code, Instance, Mono};
-use moddil_sema::{Item, Src};
+use moddil_sema::{Item, ModId, Src};
 
 use crate::program::Checked;
 
@@ -30,14 +30,14 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         .collect();
     // A function nothing here reaches, which has one compiled form: no type parameter, its
     // own or its impl's.
-    for (f, sig) in items.fns.iter().enumerate() {
+    for (f, sig) in items.fns.entries() {
         let whole = sig.has_body
             && sig.src.is_file()
             && sig.generics.params.is_empty()
-            && items.mod_of(sig.module) == 0
-            && Some(f as u32) != items.main_fn();
+            && items.mod_of(sig.module) == ModId::ROOT
+            && Some(f) != items.main_fn();
         if whole {
-            roots.push(Instance::new(Item::Fn(f as u32), Vec::new()));
+            roots.push(Instance::new(Item::Fn(f), Vec::new()));
         }
     }
     if roots.is_empty() {
@@ -55,21 +55,21 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         let Code::Item(instance) = code else { continue };
         // The mod's own code: a function's, a test's, or a closure's written in one.
         let module = match instance.item.owner() {
-            Item::Fn(f) => items.fns[f as usize].module,
-            Item::Test(t) => items.tests[t as usize].module,
+            Item::Fn(f) => items.fns[f].module,
+            Item::Test(t) => items.tests[t].module,
             Item::Closure(..) => continue,
         };
         let Some(body) = mono.body(instance.item) else {
             continue;
         };
         let Src::File(file) = body.src else { continue };
-        if items.mod_of(module) != 0 || only.is_some_and(|name| body.name != name) {
+        if items.mod_of(module) != ModId::ROOT || only.is_some_and(|name| body.name != name) {
             continue;
         }
         let left = mono.checks_left(instance).unwrap_or_default();
         // An item's instances have the same source: each check of it is listed once.
         let (mut lines, mut gone) = (Vec::new(), Vec::new());
-        let (name, text) = &files[file as usize];
+        let (name, text) = &files[file.index()];
         // A check as a line: where it is, its class, its source and what is said of it.
         let entry = |range: moddil_syntax::TextRange,
                      class: moddil_mir::TrapClass,

@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use moddil_sema::{ItemTree, TraitRef, Ty};
+use moddil_sema::{FnId, ItemTree, TraitId, TraitRef, Ty};
 
 /// The header's first word: the type's number among the types `dyn` borrows point to.
 pub const TYPE: usize = 0;
@@ -50,7 +50,7 @@ pub fn words(methods: usize, supertraits: usize) -> usize {
 /// So the vtable of a trait starts with the methods of its first supertrait; its supertraits'
 /// own vtables follow the methods ([`supertraits`]).
 #[must_use]
-pub fn methods(items: &ItemTree, self_ty: &Ty, tr: &TraitRef) -> Vec<(u32, TraitRef)> {
+pub fn methods(items: &ItemTree, self_ty: &Ty, tr: &TraitRef) -> Vec<(FnId, TraitRef)> {
     let mut out = Vec::new();
     methods_into(items, self_ty, tr, &mut out, &mut HashSet::new());
     out
@@ -60,13 +60,13 @@ fn methods_into(
     items: &ItemTree,
     self_ty: &Ty,
     tr: &TraitRef,
-    out: &mut Vec<(u32, TraitRef)>,
-    seen: &mut HashSet<u32>,
+    out: &mut Vec<(FnId, TraitRef)>,
+    seen: &mut HashSet<TraitId>,
 ) {
     if !seen.insert(tr.trait_) {
         return;
     }
-    let def = &items.traits[tr.trait_ as usize];
+    let def = &items.traits[tr.trait_];
     let mut args = vec![self_ty.clone()];
     args.extend(tr.args.iter().cloned());
     for sup in &def.supertraits {
@@ -88,14 +88,14 @@ pub fn supertraits(items: &ItemTree, self_ty: &Ty, tr: &TraitRef) -> Vec<TraitRe
         self_ty: &Ty,
         tr: &TraitRef,
         out: &mut Vec<TraitRef>,
-        seen: &mut HashSet<u32>,
+        seen: &mut HashSet<TraitId>,
     ) {
         if !seen.insert(tr.trait_) {
             return;
         }
         let mut args = vec![self_ty.clone()];
         args.extend(tr.args.iter().cloned());
-        for sup in &items.traits[tr.trait_ as usize].supertraits {
+        for sup in &items.traits[tr.trait_].supertraits {
             let sup = sup.subst(&args);
             walk(items, self_ty, &sup, out, seen);
             if !out.contains(&sup) {

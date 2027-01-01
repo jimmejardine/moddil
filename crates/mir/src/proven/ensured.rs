@@ -35,6 +35,7 @@
 //! check removed were to fail, take the first to in a run; every fact it was proven by is of a
 //! call that returned before it, whose own checks, removed or not, passed; so it passes.
 
+use moddil_sema::FnId;
 use std::collections::{BTreeSet, HashMap};
 
 use moddil_sema::{Callee, Db, Item, Owner};
@@ -149,7 +150,7 @@ fn ensures<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Ensures {
     let mut found = Pass::new(&mono, body).ensures();
     // Each clause as it is written, if a file of the program's has it.
     if let Some(file) = body.src.file()
-        && let Some(file) = program.files(db).get(file as usize)
+        && let Some(file) = program.files(db).get(file.index())
     {
         let text = file.source.text(db);
         for clause in &mut found.clauses {
@@ -166,12 +167,12 @@ fn ensures<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Ensures {
 #[derive(Default)]
 pub(super) struct Noted<'db> {
     /// What the call that ends each block runs, if its clauses are read.
-    calls: HashMap<usize, Option<(u32, &'db Ensures)>>,
+    calls: HashMap<usize, Option<(FnId, &'db Ensures)>>,
     /// The clauses noted, each by its function and its index among that one's.
-    pub(super) used: BTreeSet<(u32, usize)>,
+    pub(super) used: BTreeSet<(FnId, usize)>,
     /// A clause that is not noted, and whether none is: to find what each one proves
     /// ([`super::left`]).
-    pub(super) without: Vec<(u32, usize)>,
+    pub(super) without: Vec<(FnId, usize)>,
     pub(super) none: bool,
 }
 
@@ -186,7 +187,7 @@ enum Value {
 
 /// The clauses of a call, with the sides read before it.
 pub(super) struct Pending<'db> {
-    func: u32,
+    func: FnId,
     all: &'db Ensures,
     before: Vec<[Option<Value>; 2]>,
 }
@@ -592,7 +593,7 @@ impl<'db> Pass<'_, 'db> {
     /// The function the call that ends block `b` runs and what it ensures, if the pass
     /// notes that: it is the one that removes checks, and the call names an instance of a
     /// function with a body that no runner does itself, which has clauses the pass reads.
-    fn ensured_of(&mut self, b: usize, callee: &Callee) -> Option<(u32, &'db Ensures)> {
+    fn ensured_of(&mut self, b: usize, callee: &Callee) -> Option<(FnId, &'db Ensures)> {
         if self.asks() || self.ensuring.is_some() || self.noted.none {
             return None;
         }
@@ -774,8 +775,8 @@ impl<'db> Pass<'_, 'db> {
 
     /// The clause `k` of function `func`, as a message names it: `` `ensures result >= 0`
     /// of `abs` ``.
-    pub(super) fn ensured_name(&mut self, func: u32, k: usize) -> String {
-        let name = &self.items.fns[func as usize].name;
+    pub(super) fn ensured_name(&mut self, func: FnId, k: usize) -> String {
+        let name = &self.items.fns[func].name;
         let found = (self.noted.calls.values().flatten()).find(|(f, _)| *f == func);
         match found.and_then(|(_, all)| all.clauses.get(k)?.text.as_ref()) {
             Some(text) => format!("`ensures {text}` of `{name}`"),

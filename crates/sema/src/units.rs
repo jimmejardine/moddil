@@ -8,6 +8,7 @@
 
 #![allow(clippy::should_implement_trait)]
 
+use crate::{DimensionId, ParamId, UnitId};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -295,7 +296,7 @@ impl Scale {
 
 /// A dimension: declared base dimensions (by index among the `dimension` items) to their
 /// powers. One is the empty map: a dimensionless quantity is a plain number.
-pub type Dim = BTreeMap<u32, Ratio>;
+pub type Dim = BTreeMap<DimensionId, Ratio>;
 
 /// Multiplies `d` by `e` to the power `k`.
 pub fn dim_mul(d: &mut Dim, e: &Dim, k: Ratio) -> Option<()> {
@@ -314,9 +315,9 @@ pub fn dim_mul(d: &mut Dim, e: &Dim, k: Ratio) -> Option<()> {
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum UnitAtom {
     /// A declared unit, by its index among the `unit` items, with its name.
-    Named(u32, Arc<str>),
+    Named(UnitId, Arc<str>),
     /// A unit parameter of the item being checked (`unit.param.1`), as a type parameter's index.
-    Param(u32, Arc<str>),
+    Param(ParamId, Arc<str>),
     /// A unit being inferred, by its variable's index in the checker's table.
     Infer(u32),
 }
@@ -488,17 +489,17 @@ impl fmt::Debug for UnitTy {
 mod tests {
     use super::*;
 
-    fn unit(i: u32, n: &str) -> UnitTy {
+    fn unit(i: UnitId, n: &str) -> UnitTy {
         UnitTy::atom(UnitAtom::Named(i, n.into()))
     }
 
     #[test]
     fn powers_normalise() {
-        let m = unit(0, "m");
+        let m = unit(UnitId::new(0), "m");
         let half = Ratio::new(1, 2).unwrap();
         assert_eq!(m.pow(half).mul(&m.pow(half)), m);
         assert!(m.div(&m).is_one());
-        let s = unit(1, "s");
+        let s = unit(UnitId::new(1), "s");
         assert_eq!(format!("{:?}", m.div(&s.pow(Ratio::int(2)))), "m/s^2");
     }
 
@@ -662,7 +663,7 @@ impl crate::items::ItemTree {
         for (a, e) in u.parts() {
             match a {
                 UnitAtom::Named(i, _) => {
-                    dim_mul(&mut d, &self.units[*i as usize].dim, *e)?;
+                    dim_mul(&mut d, &self.units[*i].dim, *e)?;
                 }
                 _ => return None,
             }
@@ -676,7 +677,7 @@ impl crate::items::ItemTree {
         let mut s = Scale::ONE;
         for (a, e) in u.parts() {
             if let UnitAtom::Named(i, _) = a {
-                s = s.mul(self.units[*i as usize].scale.pow(*e));
+                s = s.mul(self.units[*i].scale.pow(*e));
             }
         }
         s
@@ -685,16 +686,16 @@ impl crate::items::ItemTree {
     /// The offset of `u`, if it is one affine unit to the first power (`unit.affine.1`).
     fn offset_of(&self, u: &UnitTy) -> Option<Scale> {
         match u.parts() {
-            [(UnitAtom::Named(i, _), e)] if *e == Ratio::ONE => self.units[*i as usize].offset,
+            [(UnitAtom::Named(i, _), e)] if *e == Ratio::ONE => self.units[*i].offset,
             _ => None,
         }
     }
 
     /// Whether `u` has an affine unit in it (`unit.affine.1`).
     pub fn is_affine(&self, u: &UnitTy) -> bool {
-        u.parts().iter().any(
-            |(a, _)| matches!(a, UnitAtom::Named(i, _) if self.units[*i as usize].offset.is_some()),
-        )
+        u.parts()
+            .iter()
+            .any(|(a, _)| matches!(a, UnitAtom::Named(i, _) if self.units[*i].offset.is_some()))
     }
 
     /// Whether a value in unit `from` converts to unit `to` (`unit.type.3`): its parameters

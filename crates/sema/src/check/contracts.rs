@@ -7,12 +7,12 @@
 use serde_json::{Map, Value, json};
 
 use crate::items::{Container, ItemTree, Placement, Vis};
-use crate::{Code, Db, Diagnostic, Program, Ty};
+use crate::{AdtId, Code, Db, Diagnostic, FileId, ModId, ModuleId, Program, Ty};
 
 /// A component's contract, as `moddil contracts` writes it.
 pub struct Contract {
     /// Its mod.
-    pub mod_: u32,
+    pub mod_: ModId,
     /// Its name: its module's path, joined with `.` (`shop.api`), and its file's stem.
     pub name: String,
     /// Its schema, as the file's text.
@@ -22,8 +22,8 @@ pub struct Contract {
 /// A component whose operations other components call (`dist.remote.1`): its module, its file,
 /// and where its `#![component(…)]` is.
 struct Component {
-    module: u32,
-    file: u32,
+    module: ModuleId,
+    file: FileId,
     attr: moddil_syntax::TextRange,
 }
 
@@ -33,22 +33,22 @@ fn components(db: &dyn Db, program: Program, items: &ItemTree) -> Vec<Component>
     let mods = program.mods(db);
     let files = program.files(db);
     let mut out = Vec::new();
-    for (m, module) in items.modules.iter().enumerate() {
+    for (m, module) in items.modules.entries() {
         let (Some(placement), Some(file)) = (module.component, module.file) else {
             continue;
         };
         let remote = mods
-            .get(module.mod_ as usize)
+            .get(module.mod_.index())
             .is_some_and(crate::db::ModInfo::has_remote);
         if placement == Placement::Client || module.path.is_empty() || !remote {
             continue;
         }
-        let root = crate::parse(db, files[file as usize].source).syntax();
+        let root = crate::parse(db, files[file.index()].source).syntax();
         let Some(code) = moddil_syntax::component_code(&root, &module.path) else {
             continue;
         };
         out.push(Component {
-            module: m as u32,
+            module: m,
             file,
             attr: code.attr,
         });
@@ -58,7 +58,7 @@ fn components(db: &dyn Db, program: Program, items: &ItemTree) -> Vec<Component>
 
 /// The schema of component `c`.
 fn schema(items: &ItemTree, c: &Component) -> Value {
-    let module = &items.modules[c.module as usize];
+    let module = &items.modules[c.module];
     let mut operations = Map::new();
     let mut named: Vec<Ty> = Vec::new();
     for sig in &items.fns {
@@ -104,7 +104,7 @@ fn schema(items: &ItemTree, c: &Component) -> Value {
         collect_adts(&t, &mut parts);
         for (a, t) in parts {
             let name = t.to_string();
-            let adt = &items.adts[a as usize];
+            let adt = &items.adts[a];
             if !adt.src.is_file() || types.contains_key(&name) {
                 continue;
             }
@@ -151,7 +151,7 @@ fn schema(items: &ItemTree, c: &Component) -> Value {
 }
 
 /// The ADTs `t` names, itself and its type arguments, each with its type.
-fn collect_adts(t: &Ty, out: &mut Vec<(u32, Ty)>) {
+fn collect_adts(t: &Ty, out: &mut Vec<(AdtId, Ty)>) {
     match t {
         Ty::Adt(a, _, args) => {
             out.push((*a, t.clone()));
@@ -171,7 +171,7 @@ pub fn contracts(db: &dyn Db, program: Program) -> Vec<Contract> {
     components(db, program, items)
         .iter()
         .map(|c| {
-            let module = &items.modules[c.module as usize];
+            let module = &items.modules[c.module];
             let text = serde_json::to_string_pretty(&schema(items, c)).expect("a JSON value");
             Contract {
                 mod_: module.mod_,
@@ -191,10 +191,10 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     }
     let mut out = Vec::new();
     for c in components(db, program, items) {
-        let module = &items.modules[c.module as usize];
+        let module = &items.modules[c.module];
         let name = module.path.join(".");
         let Some((_, text)) = mods
-            .get(module.mod_ as usize)
+            .get(module.mod_.index())
             .and_then(|m| m.contracts.iter().find(|(n, _)| *n == name))
         else {
             continue;

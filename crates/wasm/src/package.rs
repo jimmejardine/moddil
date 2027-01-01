@@ -8,7 +8,7 @@
 
 use moddil_mir::CompileError;
 use moddil_rt::TRAPPED;
-use moddil_sema::{Database, Db, Program};
+use moddil_sema::{Database, Db, FnId, Program};
 
 use crate::compile::{Compiled, compile_main, compile_main_kept};
 use crate::module::{RECORD_WORDS, shim};
@@ -55,7 +55,7 @@ fn base64(bytes: &[u8]) -> String {
 pub fn package(
     db: &dyn Db,
     program: Program,
-    main: u32,
+    main: FnId,
     name: &str,
 ) -> Result<Package, CompileError> {
     Ok(packaged(compile_main(db, program, main)?, name))
@@ -71,7 +71,7 @@ pub fn package(
 pub fn package_kept(
     db: &Database,
     program: Program,
-    main: u32,
+    main: FnId,
     name: &str,
 ) -> Result<(Package, bool), CompileError> {
     let c = compile_main_kept(db, program, main)?;

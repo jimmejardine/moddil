@@ -3,7 +3,7 @@
 use moddil_layout::{Scalar, Shape, Tag, vtable, wide};
 use moddil_mir::CompileError;
 use moddil_mir::{AggregateKind, Const, Operand, Place, Rvalue};
-use moddil_sema::{ConstValue, Lang, TraitRef, Ty};
+use moddil_sema::{ConstValue, LangType, TraitRef, Ty};
 
 use crate::{Cmp, Emit, Errors, Numbers, Operands, PlaceRef, Places, Val};
 
@@ -63,7 +63,7 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
                 Val::Scalar(if let Ty::Errors(_) = target.ty {
                     let a = self.addr_of(&target)?;
                     let id = self.load(Scalar::I64, a, 0);
-                    let is = self.cmp_int(Cmp::Eq, id, i64::from(*n));
+                    let is = self.cmp_int(Cmp::Eq, id, i64::from(n.raw()));
                     self.boolean(is)
                 } else {
                     self.byte(u8::from(target.ty.adt() == Some(*n)))
@@ -193,10 +193,10 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
         let w = self.wb();
         if let Ty::Adt(b, ..) = from {
             let items = self.items();
-            let is = |l: Lang| items.lang(l) == Some(*b);
+            let is = |l: LangType| items.lang(l) == Some(*b);
             // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
             // (`rc.dyn.1`).
-            if is(Lang::Rc) || is(Lang::Weak) {
+            if is(LangType::Rc) || is(LangType::Weak) {
                 let (inner, tr) = unsized_to(from, &dest.ty)?;
                 let p = match v {
                     Val::Scalar(p) => self.as_ptr(p),
@@ -210,7 +210,7 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
                 return Ok(());
             }
             // `Box<T>` as `Box<dyn Trait>`: its `Buf` takes the vtable of `T`.
-            if is(Lang::Box) {
+            if is(LangType::Box) {
                 let (inner, tr) = unsized_to(from, &dest.ty)?;
                 let Val::Mem(src) = v else {
                     return Err(CompileError::internal("a box without its value"));

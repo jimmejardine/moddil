@@ -3,6 +3,7 @@
 //! negative for the lengths a call gives is an error at that call (E0201). It is found from the
 //! bodies: the function's own, and those of the functions it gives its lengths to.
 
+use moddil_sema::FnId;
 use std::collections::HashMap;
 
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
@@ -52,13 +53,13 @@ struct Lengths<'a> {
     items: &'a ItemTree,
     /// Each instance decided, or being decided (taken as sound while it is, for recursion):
     /// the type without a length, as it is written.
-    memo: HashMap<(u32, Vec<Ty>), Option<Ty>>,
+    memo: HashMap<(FnId, Vec<Ty>), Option<Ty>>,
 }
 
 impl Lengths<'_> {
     /// The function a call runs and its arguments, if they are all known: no parameter of the
     /// caller is left in them.
-    fn target(&self, callee: &Callee) -> Option<(u32, Vec<Ty>)> {
+    fn target(&self, callee: &Callee) -> Option<(FnId, Vec<Ty>)> {
         let (f, args) = match callee {
             Callee::Fn { func, args } => (*func, args.clone()),
             Callee::Trait { func, args } => {
@@ -78,7 +79,7 @@ impl Lengths<'_> {
 
     /// The type of function `f` that has no length when its parameters are `args`, as it is
     /// written, if there is one: in its signature, its body, or a function it calls.
-    fn instance(&mut self, f: u32, args: &[Ty], depth: u32) -> Option<Ty> {
+    fn instance(&mut self, f: FnId, args: &[Ty], depth: u32) -> Option<Ty> {
         let key = (f, args.to_vec());
         if let Some(known) = self.memo.get(&key) {
             return known.clone();
@@ -89,8 +90,8 @@ impl Lengths<'_> {
         found
     }
 
-    fn decide(&mut self, f: u32, args: &[Ty], depth: u32) -> Option<Ty> {
-        let sig = &self.items.fns[f as usize];
+    fn decide(&mut self, f: FnId, args: &[Ty], depth: u32) -> Option<Ty> {
+        let sig = &self.items.fns[f];
         let written = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
         if let Some(t) = written.into_iter().find(|t| self.bad(&t.subst(args))) {
             return Some(t.clone());

@@ -13,6 +13,7 @@
 //! one that runs past the limit is stopped by ending the process: it is reported as timed out,
 //! and the others it had started run again, in processes of their own.
 
+use moddil_sema::TestId;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -34,7 +35,7 @@ const MARK: &str = "\u{1}moddil-test ";
 /// between workers.
 pub(crate) fn serve(
     checked: &Checked,
-    indices: &[u32],
+    indices: &[TestId],
     seeds: &[u64],
     options: Options,
 ) -> ExitCode {
@@ -45,7 +46,7 @@ pub(crate) fn serve(
         workers,
         || checked.db.clone(),
         |db, worker| {
-            let share: Vec<u32> = indices
+            let share: Vec<TestId> = indices
                 .iter()
                 .copied()
                 .skip(worker)
@@ -64,7 +65,7 @@ pub(crate) fn serve(
                 }
             }
             for (k, &index) in share.iter().enumerate() {
-                let t = &items.tests[index as usize];
+                let t = &items.tests[index];
                 let run = under_seeds(seeds, |seed| match &compiled {
                     Ok(tests) => {
                         // Under each seed: a time limit is each run's.
@@ -138,12 +139,12 @@ fn unescaped(text: &str) -> String {
 /// under a seed stopped after `timeout`: how each went, in their order. `name` is a test's name.
 pub(super) fn run(
     path: &Path,
-    indices: &[u32],
+    indices: &[TestId],
     seeds: &[u64],
     options: Options,
     cases: i64,
     timeout: Option<Duration>,
-    name: &dyn Fn(u32) -> String,
+    name: &dyn Fn(TestId) -> String,
 ) -> Vec<TestRun> {
     let mut done = HashMap::new();
     let batch = Batch {
@@ -169,13 +170,13 @@ struct Batch<'a> {
     /// How many values each property is to hold for, or 0.
     cases: i64,
     timeout: Option<Duration>,
-    name: &'a dyn Fn(u32) -> String,
+    name: &'a dyn Fn(TestId) -> String,
 }
 
 /// How a process ended, when it did not finish its tests.
 struct Ended {
     /// The tests it had started.
-    started: HashSet<u32>,
+    started: HashSet<TestId>,
     /// What it wrote to standard error.
     crash: Vec<u8>,
     /// Whether it was ended for a test that ran past its time limit: then the others it had not
@@ -185,7 +186,7 @@ struct Ended {
 
 impl Batch<'_> {
     /// Runs `indices` in one process, and what it did not finish in others.
-    fn run(&self, indices: &[u32], done: &mut HashMap<u32, TestRun>) {
+    fn run(&self, indices: &[TestId], done: &mut HashMap<TestId, TestRun>) {
         let before = done.len();
         let Ended {
             started,
@@ -202,7 +203,7 @@ impl Batch<'_> {
                 return;
             }
         };
-        let unfinished: Vec<u32> = indices
+        let unfinished: Vec<TestId> = indices
             .iter()
             .copied()
             .filter(|i| !done.contains_key(i))
@@ -225,7 +226,7 @@ impl Batch<'_> {
             }
             return;
         }
-        let (flying, waiting): (Vec<u32>, Vec<u32>) =
+        let (flying, waiting): (Vec<TestId>, Vec<TestId>) =
             unfinished.into_iter().partition(|i| started.contains(i));
         for i in flying {
             self.run(&[i], done);
@@ -239,8 +240,8 @@ impl Batch<'_> {
     /// that run past the time limit. `None` if it finished them all; how it ended if not.
     fn process(
         &self,
-        indices: &[u32],
-        done: &mut HashMap<u32, TestRun>,
+        indices: &[TestId],
+        done: &mut HashMap<TestId, TestRun>,
     ) -> std::io::Result<Option<Ended>> {
         let seeds: Vec<String> = self.seeds.iter().map(u64::to_string).collect();
         let mut child = Command::new(std::env::current_exe()?)
@@ -269,7 +270,7 @@ impl Batch<'_> {
                     "sim"
                 }
             ))
-            .args(indices.iter().map(u32::to_string))
+            .args(indices.iter().map(TestId::to_string))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -293,7 +294,7 @@ impl Batch<'_> {
         });
         let mut started = HashSet::new();
         // The tests running, and when each started under its seed.
-        let mut running: HashMap<u32, (Instant, u64)> = HashMap::new();
+        let mut running: HashMap<TestId, (Instant, u64)> = HashMap::new();
         let mut finished = false;
         let mut killed = false;
         loop {
@@ -351,7 +352,7 @@ impl Batch<'_> {
                     eprintln!("timings: {line}");
                 }
                 ["start", i, seed] => {
-                    if let (Ok(i), Ok(seed)) = (i.parse::<u32>(), seed.parse::<u64>()) {
+                    if let (Ok(i), Ok(seed)) = (i.parse::<TestId>(), seed.parse::<u64>()) {
                         started.insert(i);
                         running.insert(i, (Instant::now(), seed));
                     }

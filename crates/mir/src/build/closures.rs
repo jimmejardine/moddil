@@ -6,9 +6,9 @@
 //! its arguments, as a tuple. Inside it, a captured local is a place in the first: through the
 //! borrow, or the value itself.
 
-use moddil_sema::Lang;
 use moddil_sema::hir::{ExprId, ExprKind};
-use moddil_sema::{Callee, Capture, CaptureMode, Evidence, SelfKind, Ty};
+use moddil_sema::{Callee, Capture, CaptureMode, Evidence, FnId, SelfKind, Ty};
+use moddil_sema::{LangTrait, LangType};
 
 use super::Builder;
 use crate::{AggregateKind, Const, Local, Operand, Place, Rvalue};
@@ -73,12 +73,12 @@ impl Builder<'_> {
 
     /// Whether call `e` calls a closure (or a value of a type bounded by a closure trait): its
     /// callee is a closure trait's method, and it is not named by a path.
-    pub(super) fn closure_call(&self, e: ExprId, callee: ExprId) -> Option<u32> {
+    pub(super) fn closure_call(&self, e: ExprId, callee: ExprId) -> Option<FnId> {
         let Some(Callee::Trait { func, .. }) = self.types.callee(e) else {
             return None;
         };
         let t = self.items.trait_of(*func)?;
-        let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+        let closure = [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
             .iter()
             .any(|&n| self.items.lang(n) == Some(t));
         let named = matches!(
@@ -93,14 +93,14 @@ impl Builder<'_> {
     pub(super) fn call_closure(
         &mut self,
         e: ExprId,
-        func: u32,
+        func: FnId,
         dest: Local,
         callee: ExprId,
         args: &[ExprId],
     ) {
-        let recv = match self.items.fns[func as usize].self_kind {
+        let recv = match self.items.fns[func].self_kind {
             Some(SelfKind::Ref | SelfKind::RefMut) => {
-                let m = self.items.fns[func as usize].self_kind == Some(SelfKind::RefMut);
+                let m = self.items.fns[func].self_kind == Some(SelfKind::RefMut);
                 let mut place = self.place(callee);
                 let mut ty = self.ty(callee);
                 // One reached through a borrow (`expr.closure.call.1`).
@@ -112,7 +112,7 @@ impl Builder<'_> {
                 }
                 // A stored closure is called through its box (`expr.closure.stored.1`).
                 if let Ty::Adt(b, _, xs) = &ty
-                    && Some(*b) == self.items.lang(Lang::Box)
+                    && Some(*b) == self.items.lang(LangType::Box)
                 {
                     let inner = xs[0].clone();
                     place = self.through_box(place, ty.clone(), inner.clone(), m, self.range(e));

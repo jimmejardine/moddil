@@ -1,4 +1,5 @@
 use super::*;
+use crate::TestId;
 
 /// The codes reported for `text`, with the 1-based line each starts on.
 fn codes(text: &str) -> Vec<(String, u32)> {
@@ -137,7 +138,7 @@ fn the_prelude_and_its_derives_check_cleanly() {
             .iter()
             .chain(&infer(&db, owner).diagnostics)
             .collect();
-        let sig = &items.fns[i as usize];
+        let sig = &items.fns[i];
         assert!(ds.is_empty(), "`{}` ({:?}): {ds:#?}", sig.name, sig.src);
     }
 }
@@ -157,7 +158,7 @@ fn the_prelude_installs_no_allocator() {
         assert!(
             !installs_alloc_in(&db, owner),
             "`{}` installs an allocator",
-            items.fns[i as usize].name
+            items.fns[i].name
         );
     }
 }
@@ -228,7 +229,7 @@ fn tests_observe_annotated_lines() {
     let text = "test \"t\" {\n  1 + 2; // => 3\n  if true { 4 } else { 5 } // => 4\n  6 // => 6\n}";
     let db = Database::default();
     let file = Program::checked(&db, text, diagnostics);
-    let owner = Owner::new(&db, file, Item::Test(0));
+    let owner = Owner::new(&db, file, Item::Test(TestId::new(0)));
     let lowered = body(&db, owner);
     let root = lowered.body.root.expect("a body");
     let hir::ExprKind::Block {
@@ -707,16 +708,16 @@ fn effects_2() {
 /// The codes reported for a program of files (module path and text) in mods (name and
 /// dependencies), with each code's file and 1-based line.
 fn program_codes(
-    files: &[(u32, &[&str], &str)],
-    mods: &[(&str, &[(&str, u32)])],
-) -> Vec<(String, u32, u32)> {
+    files: &[(usize, &[&str], &str)],
+    mods: &[(&str, &[(&str, usize)])],
+) -> Vec<(String, usize, u32)> {
     let db = Database::default();
     let pfiles = files
         .iter()
         .enumerate()
         .map(|(i, (m, path, text))| ProgramFile {
             source: SourceFile::new(&db, format!("f{i}.moddil"), (*text).to_string()),
-            mod_: *m,
+            mod_: ModId::new(*m),
             module: path.iter().map(|s| (*s).to_string()).collect(),
             exe: false,
             compiler_from: None,
@@ -726,7 +727,10 @@ fn program_codes(
         .iter()
         .map(|(n, deps)| ModInfo {
             name: (*n).to_string(),
-            deps: deps.iter().map(|(d, i)| ((*d).to_string(), *i)).collect(),
+            deps: deps
+                .iter()
+                .map(|(d, i)| ((*d).to_string(), ModId::new(*i)))
+                .collect(),
             stub: false,
             capabilities: moddil_project::Capabilities::default(),
             alloc_checked: false,
@@ -739,10 +743,10 @@ fn program_codes(
     diagnostics(&db, program)
         .iter()
         .map(|d| {
-            let text = files[d.file as usize].2;
+            let text = files[d.file.index()].2;
             (
                 d.code.as_str().to_string(),
-                d.file,
+                d.file.index(),
                 moddil_syntax::line_col(text, d.range.start).0,
             )
         })
@@ -755,7 +759,7 @@ fn modules() {
     let a =
         "pub(mod) struct Point { pub(mod) x: int }\npub(mod) fn norm(p: Point) -> int { p.x }\n";
     let b = "pub(mod) fn g() -> int { mod::f() }\n";
-    let one: &[(&str, &[(&str, u32)])] = &[("m", &[])];
+    let one: &[(&str, &[(&str, usize)])] = &[("m", &[])];
     assert_eq!(
         program_codes(&[(0, &[], root), (0, &["a"], a), (0, &["b"], b)], one),
         vec![]
@@ -771,7 +775,7 @@ fn modules() {
     );
     // Another mod sees only `pub` items.
     let dep = "pub(mod) fn inner() -> int { 1 }\npub fn outer() -> int { inner() }\n";
-    let two: &[(&str, &[(&str, u32)])] = &[("app", &[("dep", 1)]), ("dep", &[])];
+    let two: &[(&str, &[(&str, usize)])] = &[("app", &[("dep", 1)]), ("dep", &[])];
     assert_eq!(
         program_codes(
             &[
@@ -924,28 +928,13 @@ test \"t\" { assert(1 == 1); }",
         let db = Database::default();
         let program = Program::single(&db, "test.moddil".to_string(), text.to_string());
         let tree = item_tree(&db, program);
-        assert!(tree.fns[..prelude.fns.len()] == prelude.fns[..], "{text}");
-        assert!(
-            tree.adts[..prelude.adts.len()] == prelude.adts[..],
-            "{text}"
-        );
-        assert!(
-            tree.types[..prelude.types.len()] == prelude.types[..],
-            "{text}"
-        );
-        assert!(tree.dimensions[..prelude.dimensions.len()] == prelude.dimensions[..]);
-        assert!(
-            tree.units[..prelude.units.len()] == prelude.units[..],
-            "{text}"
-        );
-        assert!(
-            tree.traits[..prelude.traits.len()] == prelude.traits[..],
-            "{text}"
-        );
-        assert!(
-            tree.impls[..prelude.impls.len()] == prelude.impls[..],
-            "{text}"
-        );
+        assert!(tree.fns.starts_with(&prelude.fns), "{text}");
+        assert!(tree.adts.starts_with(&prelude.adts), "{text}");
+        assert!(tree.types.starts_with(&prelude.types), "{text}");
+        assert!(tree.dimensions.starts_with(&prelude.dimensions));
+        assert!(tree.units.starts_with(&prelude.units), "{text}");
+        assert!(tree.traits.starts_with(&prelude.traits), "{text}");
+        assert!(tree.impls.starts_with(&prelude.impls), "{text}");
         // The prelude's modules too, whose mod comes after the program's.
         for (mine, base) in tree.modules.iter().zip(&prelude.modules) {
             assert!(mine.path == base.path, "{text}");
@@ -992,16 +981,20 @@ struct Q { x: int }
 #[test]
 fn every_lang_key_names_an_item_of_the_prelude() {
     let prelude = collect::prelude();
-    for &key in Lang::ALL {
-        let i = prelude.lang(key).expect("an item of the prelude") as usize;
-        let names = [
-            prelude.traits.get(i).map(|t| t.name.as_str()),
-            prelude.adts.get(i).map(|a| a.name.as_str()),
-            prelude.dimensions.get(i).map(|d| d.name.as_str()),
-            prelude.units.get(i).map(|u| u.name.as_str()),
-        ];
-        assert!(names.contains(&Some(key.name())), "{key:?}");
+    for &key in LangTrait::ALL {
+        let t = prelude.lang(key).expect("a trait of the prelude");
+        assert_eq!(prelude.traits[t].name, key.name());
     }
+    for &key in LangType::ALL {
+        let a = prelude.lang(key).expect("a type of the prelude");
+        assert_eq!(prelude.adts[a].name, key.name());
+    }
+    let (angle, radian) = (prelude.angle(), prelude.radian());
+    assert_eq!(
+        prelude.dimensions[angle.expect("a dimension")].name,
+        "Angle"
+    );
+    assert_eq!(prelude.units[radian.expect("a unit")].name, "rad");
 }
 
 /// The secondary labels of the one diagnostic reported for `text`: each one's line.

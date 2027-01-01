@@ -4,6 +4,7 @@
 //! attribute they come from, and the rest (the prelude's, or derived code with no attribute in
 //! the file) are kept hidden, for tests.
 
+use crate::FileId;
 use moddil_syntax::TextRange;
 
 use crate::Diagnostic;
@@ -45,7 +46,7 @@ impl<'a> Reporter<'a> {
     }
 
     /// Reports `d`, found in file `file`.
-    pub(super) fn push_in(&mut self, file: u32, d: Diagnostic) {
+    pub(super) fn push_in(&mut self, file: FileId, d: Diagnostic) {
         self.shown.push(d.in_file(file));
     }
 

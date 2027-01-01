@@ -1,5 +1,6 @@
 //! Types.
 
+use crate::{AdtId, FnId, ParamId, TraitId, TypeId};
 use std::fmt;
 use std::sync::Arc;
 
@@ -50,10 +51,10 @@ pub enum Ty {
     /// `bool`, a `char`, a string or an enum's variant, compared by value.
     Value(Arc<ConstValue>),
     /// A struct or enum, by its index in the item tree, with its name and type arguments.
-    Adt(u32, Arc<str>, Arc<[Ty]>),
+    Adt(AdtId, Arc<str>, Arc<[Ty]>),
     /// A refined type (`refine.1`), by its index among the `type` items, with its name and type
     /// arguments (`refine.generic.1`). Its values are its base's that its predicate holds for.
-    Refined(u32, Arc<str>, Arc<[Ty]>),
+    Refined(TypeId, Arc<str>, Arc<[Ty]>),
     /// A borrow: `&T` (shared) or `&mut T` (exclusive).
     Ref(bool, Arc<Ty>),
     /// A raw pointer (`type.ptr.1`): `*const T` or `*mut T`. It carries no borrow, so nothing
@@ -80,7 +81,7 @@ pub enum Ty {
     Opaque(Arc<OpaqueTy>),
     /// A type parameter of the item being checked, by its index in the item's generics (for a
     /// trait's items, `Self` is parameter 0), with its name.
-    Param(u32, Arc<str>),
+    Param(ParamId, Arc<str>),
     /// An associated type that cannot be resolved yet: `T::Output` for a type parameter `T`.
     Assoc(Arc<AssocTy>),
     /// An error set of two or more error types (structs and enums), in a canonical order: the
@@ -121,7 +122,7 @@ pub enum ConstValue {
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtValue {
     /// The struct or enum, by its index in the item tree.
-    pub adt: u32,
+    pub adt: AdtId,
     /// Its name.
     pub name: Arc<str>,
     /// The variant's index (0 for a struct).
@@ -335,10 +336,10 @@ fn len_sum_text(s: &LenSum) -> String {
 
 /// Where a term's atom sorts in a [`LenSum`]: parameters by index, then variables by number,
 /// then the other operations by how they are written.
-fn len_atom_key(t: &Ty) -> (u8, u32, String) {
+fn len_atom_key(t: &Ty) -> (u8, usize, String) {
     match t {
-        Ty::Param(i, _) => (0, *i, String::new()),
-        Ty::Infer(v) => (1, *v, String::new()),
+        Ty::Param(i, _) => (0, i.index(), String::new()),
+        Ty::Infer(v) => (1, *v as usize, String::new()),
         t => (2, 0, format!("{t:?}")),
     }
 }
@@ -353,7 +354,7 @@ pub struct AnonTy {
     /// The trait it implements.
     pub trait_ref: TraitRef,
     /// Its methods: each the trait's method it defines, and the closure type of its body.
-    pub methods: Arc<[(u32, Ty)]>,
+    pub methods: Arc<[(FnId, Ty)]>,
 }
 
 impl AnonTy {
@@ -622,7 +623,7 @@ impl Num {
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OpaqueTy {
     /// The function.
-    pub func: u32,
+    pub func: FnId,
     /// The type arguments for the function's type parameters.
     pub args: Arc<[Ty]>,
     /// How it is written.
@@ -676,7 +677,7 @@ pub struct AssocTy {
 #[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitRef {
     /// The trait, by its index in the item tree.
-    pub trait_: u32,
+    pub trait_: TraitId,
     /// Its name.
     pub name: Arc<str>,
     /// Its type arguments (not including `Self`).
@@ -959,10 +960,7 @@ impl Ty {
     #[must_use]
     pub fn subst(&self, args: &[Ty]) -> Ty {
         match self {
-            Ty::Param(i, _) => args
-                .get(*i as usize)
-                .cloned()
-                .unwrap_or_else(|| self.clone()),
+            Ty::Param(i, _) => args.get(i.index()).cloned().unwrap_or_else(|| self.clone()),
             t => t.map(&mut |x| x.subst(args)),
         }
     }
@@ -1079,7 +1077,7 @@ impl Ty {
     }
 
     /// The struct or enum's index in the item tree, if it is one.
-    pub fn adt(&self) -> Option<u32> {
+    pub fn adt(&self) -> Option<AdtId> {
         match self {
             Ty::Adt(i, ..) => Some(*i),
             _ => None,

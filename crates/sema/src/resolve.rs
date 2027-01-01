@@ -3,7 +3,7 @@
 //!
 //! Collecting signatures and lowering bodies both use it.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -14,7 +14,7 @@ use crate::modules::PathError;
 use crate::traits::elaborate;
 use crate::ty::{AssocTy, ConstValue, TraitRef};
 use crate::units::{UnitAtom, UnitTy};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FnId, ModuleId, ParamId, TraitId, Ty, TypeId};
 
 /// One segment of a path: its name, where it is, and its generic arguments (`Vec::<int>`).
 #[derive(Clone, Debug)]
@@ -73,13 +73,13 @@ pub(crate) struct Scope<'a> {
     /// `self_ty`: what a bound bounds (`T: Add` is `T: Add<T>`), or what an impl is for.
     pub default_self: Option<Ty>,
     /// Inside a trait: the trait, so `Self::Name` is its associated type.
-    pub trait_ctx: Option<u32>,
+    pub trait_ctx: Option<TraitId>,
     /// Inside an impl of a trait: the trait and the impl's associated types.
     pub impl_assoc: Option<(TraitRef, Vec<Option<Ty>>)>,
     /// Whether `_` and a generic struct or enum without arguments leave types to infer.
     pub holes: bool,
     /// The module whose names are in scope.
-    pub module: u32,
+    pub module: ModuleId,
     /// Whether the text is derived source, not the module's file: its ranges are not the
     /// file's, so the calls in its lengths have no values (`generic.const.4`).
     pub derived: bool,
@@ -91,7 +91,7 @@ pub(crate) struct Scope<'a> {
     pub named: Vec<(String, Ty)>,
     /// The first struct or enum of those being collected, while they are: each of their
     /// fields is checked where it is written ([`ItemTree::shows_view`]).
-    pub collecting: u32,
+    pub collecting: usize,
 }
 
 impl<'a> Scope<'a> {
@@ -113,11 +113,11 @@ impl<'a> Scope<'a> {
             trait_ctx: None,
             impl_assoc: None,
             holes: false,
-            module: crate::items::PRELUDE_MODULE,
+            module: ModuleId::PRELUDE,
             derived: false,
             template: None,
             named: Vec::new(),
-            collecting: u32::MAX,
+            collecting: usize::MAX,
         }
     }
 
@@ -136,7 +136,7 @@ impl<'a> Scope<'a> {
         self.params
             .iter()
             .rposition(|p| p.name == name)
-            .map(|i| Ty::Param(i as u32, name.into()))
+            .map(|i| Ty::Param(ParamId::new(i), name.into()))
     }
 }
 
@@ -190,7 +190,10 @@ pub(crate) fn resolve_unit(
             && let Some(i) = scope.params.iter().rposition(|p| p.name == *one)
         {
             if scope.params[i].unit {
-                return Some(UnitTy::atom(UnitAtom::Param(i as u32, one.as_str().into())));
+                return Some(UnitTy::atom(UnitAtom::Param(
+                    ParamId::new(i),
+                    one.as_str().into(),
+                )));
             }
             diags.push(Diagnostic::error(
                 Code::E0223,
@@ -299,7 +302,7 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             resolve_type(&inner, scope, diags)
         }
         ast::Type::Impl(_) => match scope.impls.iter().find(|(r, _)| *r == range) {
-            Some(&(_, i)) => Ty::Param(i as u32, scope.params[i].name.as_str().into()),
+            Some(&(_, i)) => Ty::Param(ParamId::new(i), scope.params[i].name.as_str().into()),
             None => {
                 diags.push(Diagnostic::unsupported(
                     range,
@@ -364,7 +367,7 @@ fn named_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> 
     }
     // A const parameter is a length, not a type, but for the argument of another one.
     if let Ty::Param(i, name) = &t
-        && scope.params.get(*i as usize).is_some_and(|p| p.konst)
+        && scope.params.get(i.index()).is_some_and(|p| p.konst)
         && node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG)
     {
         diags.push(Diagnostic::error(
@@ -377,7 +380,7 @@ fn named_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> 
     // A unit, or a unit parameter, is a unit parameter's argument, not a type
     // (`unit.param.1`).
     let unit_param = matches!(&t, Ty::Param(i, _)
-        if scope.params.get(*i as usize).is_some_and(|p| p.unit));
+        if scope.params.get(i.index()).is_some_and(|p| p.unit));
     // As an argument it is written in brackets, `::<[cm]>`, which parses as a slice
     // type of it.
     let bracketed = node.parent().is_some_and(|p| {
@@ -585,7 +588,7 @@ pub(crate) fn dyn_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnos
         b.child(K::FN_SUGAR).is_none()
             && b.child(K::PATH)
                 .and_then(|p| trait_path(&p, scope, &mut Vec::new()))
-                .is_some_and(|(t, _)| scope.tree.lang(Lang::Owned) == Some(t.trait_))
+                .is_some_and(|(t, _)| scope.tree.lang(LangTrait::Owned) == Some(t.trait_))
     };
     let (bound, says) = match bounds.as_slice() {
         [b] => (b, None),
@@ -658,13 +661,13 @@ pub(crate) fn dyn_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnos
 /// The type `type` item `t` names, written as `seg`: a generic alias's with `seg`'s arguments
 /// for its parameters (`type.alias.generic.1`), or left to infer where types may be.
 fn alias_type(
-    t: u32,
+    t: TypeId,
     seg: &Segment,
     range: TextRange,
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
 ) -> Ty {
-    let def = &scope.tree.types[t as usize];
+    let def = &scope.tree.types[t];
     let want = def.params.len();
     if want == 0 {
         if let Some(a) = &seg.args {
@@ -700,8 +703,14 @@ fn alias_type(
 
 /// `type` item `t`'s bounds on its parameters, met by `args` where they are known
 /// (`type.alias.bound.1`): E0402 for one that is not.
-fn alias_bounds(t: u32, args: &[Ty], range: TextRange, scope: &Scope, diags: &mut Vec<Diagnostic>) {
-    let def = &scope.tree.types[t as usize];
+fn alias_bounds(
+    t: TypeId,
+    args: &[Ty],
+    range: TextRange,
+    scope: &Scope,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let def = &scope.tree.types[t];
     for p in &def.preds {
         let ty = p.ty.subst(args);
         if ty.has_param() || ty.has_infer() || ty.has_error() {
@@ -723,7 +732,7 @@ fn alias_bounds(t: u32, args: &[Ty], range: TextRange, scope: &Scope, diags: &mu
 /// `f::Args` (`Type::method::Args`), written as `seg`: the alias of wrapped function `f`'s
 /// arguments, with `seg`'s arguments for the function's type parameters.
 fn args_alias(
-    f: u32,
+    f: FnId,
     seg: &Segment,
     range: TextRange,
     scope: &Scope,
@@ -737,7 +746,7 @@ fn args_alias(
                 range,
                 format!(
                     "`{}::Args` has no type to name: a parameter's type is `impl Trait`",
-                    scope.tree.fns[f as usize].name
+                    scope.tree.fns[f].name
                 ),
             ));
             Ty::Error
@@ -748,7 +757,7 @@ fn args_alias(
                 range,
                 format!(
                     "`{}` has no `Args`: only a wrapped function has (`#[around(…)]`)",
-                    scope.tree.fns[f as usize].name
+                    scope.tree.fns[f].name
                 ),
             ));
             Ty::Error
@@ -756,8 +765,8 @@ fn args_alias(
     }
 }
 
-fn type_of_item(tree: &ItemTree, t: u32) -> Ty {
-    let def = &tree.types[t as usize];
+fn type_of_item(tree: &ItemTree, t: TypeId) -> Ty {
+    let def = &tree.types[t];
     match def.refinement {
         Some(_) => Ty::Refined(t, def.name.as_str().into(), Vec::new().into()),
         None => def.ty.clone(),
@@ -790,7 +799,7 @@ pub(crate) fn array_len(e: &ast::Expr, scope: &Scope, diags: &mut Vec<Diagnostic
         && let Some(i) = scope.params.iter().rposition(|p| p.name == one.name)
     {
         if scope.params[i].konst {
-            return Ty::Param(i as u32, one.name.as_str().into());
+            return Ty::Param(ParamId::new(i), one.name.as_str().into());
         }
         diags.push(Diagnostic::error(
             Code::E0201,
@@ -819,7 +828,7 @@ pub(crate) fn const_param(scope: &Scope, name: &str) -> Option<Ty> {
     let i = scope.params.iter().rposition(|p| p.name == name)?;
     scope.params[i]
         .konst
-        .then(|| Ty::Param(i as u32, name.into()))
+        .then(|| Ty::Param(ParamId::new(i), name.into()))
 }
 
 /// What a name or call in a const expression in `scope` stands for ([`crate::constfold::Names`]).
@@ -896,7 +905,7 @@ impl crate::constvalue::Consts for ScopeConsts<'_, '_> {
         const_name(self.0, name)
     }
 
-    fn item(&mut self, f: u32) -> Option<Result<ConstValue, String>> {
+    fn item(&mut self, f: FnId) -> Option<Result<ConstValue, String>> {
         self.0.tree.const_data.get(&f).cloned()
     }
 
@@ -924,7 +933,7 @@ fn value_arg(t: &ast::Type, scope: &Scope) -> Option<Result<ConstValue, String>>
     match crate::constvalue::named(&segs, value_at(scope))? {
         Named::Variant(..) if segs.len() < 2 => None,
         Named::Variant(a, v) => {
-            let def = &scope.tree.adts[a as usize];
+            let def = &scope.tree.adts[a];
             let variant = &def.variants[v as usize];
             Some(if !def.generics.params.is_empty() {
                 Err(format!("`{}` has type parameters", def.name))
@@ -967,8 +976,8 @@ fn behind_borrow(node: &SyntaxNode) -> bool {
 
 /// Whether struct or enum `adt` is the prelude's `Box`, `Rc` or `Weak`, whose argument may be a
 /// `dyn` type (`type.box.dyn.1`, `rc.dyn.1`).
-fn holds_dyn(tree: &ItemTree, adt: u32) -> bool {
-    [Lang::Box, Lang::Rc, Lang::Weak]
+fn holds_dyn(tree: &ItemTree, adt: AdtId) -> bool {
+    [LangType::Box, LangType::Rc, LangType::Weak]
         .into_iter()
         .any(|key| tree.lang(key) == Some(adt))
 }
@@ -1194,13 +1203,13 @@ pub(crate) fn const_args(
 }
 
 pub(crate) fn adt_args(
-    adt: u32,
+    adt: AdtId,
     args: Option<&SyntaxNode>,
     range: TextRange,
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
 ) -> Vec<Ty> {
-    let def = &scope.tree.adts[adt as usize];
+    let def = &scope.tree.adts[adt];
     let want = def.generics.params.len();
     match args {
         Some(a) => {
@@ -1220,7 +1229,11 @@ pub(crate) fn adt_args(
             if arity(&format!("`{}`", def.name), want, types.len(), range, diags) {
                 let mut types = types;
                 const_args(&def.generics.params, &mut types, range, diags);
-                if [scope.tree.lang(Lang::Simd), scope.tree.lang(Lang::Mask)].contains(&Some(adt))
+                if [
+                    scope.tree.lang(LangType::Simd),
+                    scope.tree.lang(LangType::Mask),
+                ]
+                .contains(&Some(adt))
                     && !simd_args(&types, range, diags)
                 {
                     return vec![Ty::Error; want];
@@ -1338,7 +1351,7 @@ pub(crate) fn path_type(
             let what = match tree.lookup(scope.module, name) {
                 Some(Def::Adt(a)) => {
                     let args = adt_args(a, one.args.as_ref(), range, scope, diags);
-                    return tree.adts[a as usize].ty_with(a, args);
+                    return tree.adts[a].ty_with(a, args);
                 }
                 Some(Def::Type(t)) => {
                     return alias_type(t, one, range, scope, diags);
@@ -1391,8 +1404,8 @@ pub(crate) fn path_type(
                 // (`comptime.tag.fields.3`).
                 Ok((Def::Fn(f), n)) if n + 1 == segs.len() && last.name == "Fields" => {
                     no_args(last, diags);
-                    match tree.fns[f as usize].tag_fields {
-                        Some(a) => tree.adts[a as usize].ty_with(a, Vec::new()),
+                    match tree.fns[f].tag_fields {
+                        Some(a) => tree.adts[a].ty_with(a, Vec::new()),
                         None => {
                             diags.push(Diagnostic::error(
                                 Code::E0102,
@@ -1400,7 +1413,7 @@ pub(crate) fn path_type(
                                 format!(
                                     "`{}` has no `Fields`: only a const holding a tagged literal \
                                      with fields has",
-                                    tree.fns[f as usize].name
+                                    tree.fns[f].name
                                 ),
                             ));
                             Ty::Error
@@ -1428,11 +1441,11 @@ pub(crate) fn path_type(
                             g.name == segs[n].name && g.container == crate::Container::Trait(t)
                         }) =>
                 {
-                    args_alias(f as u32, last, range, scope, diags)
+                    args_alias(FnId::new(f), last, range, scope, diags)
                 }
                 Ok((Def::Adt(a), n)) if n == segs.len() => {
                     let args = adt_args(a, last.args.as_ref(), range, scope, diags);
-                    tree.adts[a as usize].ty_with(a, args)
+                    tree.adts[a].ty_with(a, args)
                 }
                 Ok((Def::Type(t), n)) if n == segs.len() => {
                     alias_type(t, last, range, scope, diags)
@@ -1445,7 +1458,7 @@ pub(crate) fn path_type(
                 Ok((Def::Adt(a), n)) if n + 1 == segs.len() => {
                     let base = &segs[n - 1];
                     let args = adt_args(a, base.args.as_ref(), base.range, scope, diags);
-                    let b = tree.adts[a as usize].ty_with(a, args);
+                    let b = tree.adts[a].ty_with(a, args);
                     no_args(last, diags);
                     assoc_type(&b, false, &last.name, range, scope, diags)
                 }
@@ -1491,13 +1504,13 @@ pub(crate) fn assoc_type(
 ) -> Ty {
     let tree = scope.tree;
     if is_self && let Some((tr, assoc)) = &scope.impl_assoc {
-        let def = &tree.traits[tr.trait_ as usize];
+        let def = &tree.traits[tr.trait_];
         if let Some(i) = def.assoc.iter().position(|(n, _)| n == name) {
             return assoc.get(i).cloned().flatten().unwrap_or(Ty::Error);
         }
     }
     if is_self && let Some(t) = scope.trait_ctx {
-        let def = &tree.traits[t as usize];
+        let def = &tree.traits[t];
         if let Some(i) = def.assoc.iter().position(|(n, _)| n == name) {
             let args: Vec<Ty> = def.generics.identity().into_iter().skip(1).collect();
             return Ty::Assoc(Arc::new(AssocTy {
@@ -1516,7 +1529,7 @@ pub(crate) fn assoc_type(
         if p.ty != *base {
             continue;
         }
-        let def = &tree.traits[p.trait_ref.trait_ as usize];
+        let def = &tree.traits[p.trait_ref.trait_];
         if let Some(i) = def.assoc.iter().position(|(n, _)| n == name) {
             if let Some((_, t)) = p.assoc.iter().find(|(k, _)| *k == i as u32) {
                 return t.clone();
@@ -1544,7 +1557,7 @@ fn named_assoc(base: &Ty, name: &str, scope: &Scope) -> Option<Ty> {
     let tree = scope.tree;
     let mut solver = crate::traits::Solver::new(tree, scope.preds);
     let mut found = None;
-    for (t, def) in tree.traits.iter().enumerate() {
+    for (t, def) in tree.traits.entries() {
         let Some(i) = def.assoc.iter().position(|(n, _)| n == name) else {
             continue;
         };
@@ -1552,7 +1565,7 @@ fn named_assoc(base: &Ty, name: &str, scope: &Scope) -> Option<Ty> {
             continue;
         }
         let trait_ref = TraitRef {
-            trait_: t as u32,
+            trait_: t,
             name: def.name.as_str().into(),
             args: Vec::new().into(),
         };
@@ -1579,7 +1592,7 @@ pub(crate) fn qualified_args(
     path: &SyntaxNode,
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
-) -> Option<Option<(u32, Segment)>> {
+) -> Option<Option<(FnId, Segment)>> {
     let after: Vec<SyntaxNode> = path
         .children()
         .filter(|c| c.kind() == K::PATH_SEGMENT)
@@ -1656,7 +1669,7 @@ fn qualified_type(path: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>)
     let Some(name) = name else {
         return Ty::Error;
     };
-    let def = &scope.tree.traits[trait_ref.trait_ as usize];
+    let def = &scope.tree.traits[trait_ref.trait_];
     match def.assoc.iter().position(|(n, _)| *n == name) {
         Some(i) => Ty::Assoc(Arc::new(AssocTy {
             self_ty: base,
@@ -1710,7 +1723,7 @@ pub(crate) fn trait_path(
         diags.push(Diagnostic::error(Code::E0401, range, what));
         return None;
     };
-    let def = &scope.tree.traits[t as usize];
+    let def = &scope.tree.traits[t];
     let want = def.generics.params.len() - 1;
     let (args, assoc) = match &seg.args {
         Some(a) => generic_args(a, scope, diags),
@@ -1757,7 +1770,7 @@ pub(crate) fn trait_path(
 /// The bounds of `bounded` parameters and of the `where` clause of `item`.
 /// Whether `node`, bounding `ty`, is a function's unit parameter's declaration (`unit.param.3`).
 fn fn_unit_param(node: &SyntaxNode, ty: &Ty, scope: &Scope) -> bool {
-    matches!(ty, Ty::Param(i, _) if scope.params.get(*i as usize).is_some_and(|p| p.unit))
+    matches!(ty, Ty::Param(i, _) if scope.params.get(i.index()).is_some_and(|p| p.unit))
         && node.kind() == K::TYPE_PARAM
         && node
             .parent()
@@ -1773,7 +1786,7 @@ pub(crate) fn dim_bounds(
 ) -> Vec<(usize, crate::units::Dim)> {
     let mut out = Vec::new();
     for (i, node) in bounded {
-        let ty = Ty::Param(*i as u32, scope.params[*i].name.as_str().into());
+        let ty = Ty::Param(ParamId::new(*i), scope.params[*i].name.as_str().into());
         if !fn_unit_param(node, &ty, scope) {
             continue;
         }
@@ -1790,7 +1803,7 @@ pub(crate) fn dim_bounds(
             if let Ok((Def::Dimension(d), n)) = scope.tree.path(scope.module, &segs)
                 && n == segs.len()
             {
-                out.push((*i, scope.tree.dimensions[d as usize].dim.clone()));
+                out.push((*i, scope.tree.dimensions[d].dim.clone()));
             }
         }
     }
@@ -1805,7 +1818,7 @@ pub(crate) fn preds_of(
 ) -> Vec<Pred> {
     let mut out: Vec<Pred> = Vec::new();
     for (i, node) in bounded {
-        let ty = Ty::Param(*i as u32, scope.params[*i].name.as_str().into());
+        let ty = Ty::Param(ParamId::new(*i), scope.params[*i].name.as_str().into());
         // Each parameter's bounds see those of the parameters before it:
         // `impl<I: Iterator, F: FnMut(I::Item) -> B>`.
         let mut seen = scope.preds.to_vec();
@@ -1878,9 +1891,9 @@ fn closure_bound(
     let closure_trait = |name| tree.lang(name);
     let Some(t) = found.filter(|t| {
         [
-            closure_trait(Lang::Fn),
-            closure_trait(Lang::FnMut),
-            closure_trait(Lang::FnOnce),
+            closure_trait(LangTrait::Fn),
+            closure_trait(LangTrait::FnMut),
+            closure_trait(LangTrait::FnOnce),
         ]
         .contains(&Some(*t))
     }) else {
@@ -1899,12 +1912,12 @@ fn closure_bound(
         .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
     let from = bound_sources(sugar, &args, tree, diags);
     let args: Arc<[Ty]> = vec![Ty::tuple(args)].into();
-    let trait_ref = |t: u32| TraitRef {
+    let trait_ref = |t: TraitId| TraitRef {
         trait_: t,
-        name: tree.traits[t as usize].name.as_str().into(),
+        name: tree.traits[t].name.as_str().into(),
         args: args.clone(),
     };
-    let once = closure_trait(Lang::FnOnce).expect("the prelude's `FnOnce`");
+    let once = closure_trait(LangTrait::FnOnce).expect("the prelude's `FnOnce`");
     // The control effects the bound lists (`expr.closure.control.1`).
     let control = effects.map_or(0, |e| bound_effects(e, scope, &mut Vec::new()).control);
     vec![
@@ -2179,12 +2192,12 @@ pub(crate) fn bounds(
 /// template, holds for what `tree`'s program is checked for (`comptime.config.type.1`).
 fn setting_holds(
     tree: &ItemTree,
-    module: u32,
+    module: ModuleId,
     cond: &ast::Expr,
 ) -> Result<bool, (TextRange, String)> {
     let config = tree
         .mods
-        .get(tree.modules[module as usize].mod_ as usize)
+        .get(tree.modules[module].mod_)
         .map_or(&[][..], |m| &m.config[..]);
     let target = tree
         .target

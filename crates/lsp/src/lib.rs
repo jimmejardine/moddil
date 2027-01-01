@@ -8,7 +8,7 @@ mod text;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use moddil_sema::{Database, Diagnostic, Program};
+use moddil_sema::{Database, Diagnostic, FileId, ModId, Program};
 use moddil_syntax::TextRange;
 use query::Place;
 use salsa::Setter;
@@ -118,7 +118,7 @@ impl Analysis {
     }
 
     /// The root and file index of `path`, loading its program the first time.
-    fn locate(&mut self, path: &Path) -> Option<(usize, u32)> {
+    fn locate(&mut self, path: &Path) -> Option<(usize, FileId)> {
         let path = canonical(path);
         if let Some(found) = self.find(&path) {
             return Some(found);
@@ -133,12 +133,12 @@ impl Analysis {
         self.find(&path)
     }
 
-    fn find(&self, path: &Path) -> Option<(usize, u32)> {
+    fn find(&self, path: &Path) -> Option<(usize, FileId)> {
         self.roots.iter().enumerate().find_map(|(r, root)| {
             root.paths
                 .iter()
                 .position(|p| p == path)
-                .map(|f| (r, f as u32))
+                .map(|f| (r, FileId::new(f)))
         })
     }
 
@@ -189,7 +189,7 @@ impl Analysis {
         let Some((r, f)) = self.locate(path) else {
             return false;
         };
-        let source = self.roots[r].program.files(&self.db)[f as usize].source;
+        let source = self.roots[r].program.files(&self.db)[f.index()].source;
         if source.text(&self.db) != &text {
             source.set_text(&mut self.db).to(text);
         }
@@ -208,7 +208,7 @@ impl Analysis {
             return Some(text.clone());
         }
         let (r, f) = self.locate(path)?;
-        let source = self.roots[r].program.files(&self.db)[f as usize].source;
+        let source = self.roots[r].program.files(&self.db)[f.index()].source;
         Some(source.text(&self.db).clone())
     }
 
@@ -244,14 +244,17 @@ impl Analysis {
         let mut out: Vec<(PathBuf, Vec<Problem>)> = files
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.mod_ == 0)
+            .filter(|(_, f)| f.mod_ == ModId::ROOT)
             .map(|(i, _)| (root.paths[i].clone(), Vec::new()))
             .collect();
         for d in found {
-            if files.get(d.file as usize).is_none_or(|f| f.mod_ != 0) {
+            if files
+                .get(d.file.index())
+                .is_none_or(|f| f.mod_ != ModId::ROOT)
+            {
                 continue;
             }
-            let p = &root.paths[d.file as usize];
+            let p = &root.paths[d.file.index()];
             if let Some((_, ps)) = out.iter_mut().find(|(q, _)| q == p) {
                 ps.push(problem(&d));
             }
@@ -272,7 +275,7 @@ impl Analysis {
         let (r, f) = self.locate(path)?;
         match query::Query::new(&self.db, self.roots[r].program, f).definition(offset)? {
             Place::File(file, range) => {
-                Some((self.roots[r].paths.get(file as usize)?.clone(), range))
+                Some((self.roots[r].paths.get(file.index())?.clone(), range))
             }
             Place::Library(range) => {
                 let (rel, text, at) = moddil_sources::file_at(range.start as usize)?;

@@ -1,4 +1,4 @@
-use moddil_sema::{Database, Program};
+use moddil_sema::{Database, Program, TestId};
 
 use super::*;
 
@@ -21,9 +21,7 @@ fn run_main(text: &str, args: &[Value]) -> Result<Value, Stop> {
     let items = moddil_sema::item_tree(&db, file);
     let main = items
         .fns
-        .iter()
-        .position(|g| !args.is_empty() && g.name == "f" && g.src.is_file())
-        .map(|i| i as u32)
+        .id_of(|g| !args.is_empty() && g.name == "f" && g.src.is_file())
         .or_else(|| items.main_fn())
         .expect("a main");
     call_fn(&db, file, main, args, &mut |_, _, _| {})
@@ -157,9 +155,15 @@ fn tests_report_observed_values() {
     let db = Database::default();
     let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
     let mut seen = Vec::new();
-    run_test(&db, file, 0, TestOptions::default(), &mut |_, range, v| {
-        seen.push((moddil_syntax::line_col(text, range.start).0, v));
-    })
+    run_test(
+        &db,
+        file,
+        TestId::new(0),
+        TestOptions::default(),
+        &mut |_, range, v| {
+            seen.push((moddil_syntax::line_col(text, range.start).0, v));
+        },
+    )
     .expect("no trap");
     assert_eq!(seen, vec![(3, Value::Int(3)), (4, Value::Int(2))]);
 }

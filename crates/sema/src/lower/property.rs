@@ -8,6 +8,7 @@
 //! `prop::holds_contracts`, told by a closure that calls `prop::site` at `f`'s name where a broken
 //! `requires` of that call is reported.
 
+use crate::FnId;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -180,7 +181,7 @@ impl Lowerer<'_> {
         if test.implied
             && let Some(f) = test.subject
         {
-            for p in &self.items.fns[f as usize].params {
+            for p in &self.items.fns[f].params {
                 let ty = crate::collect::implied::made_as(self.items, &p.ty);
                 let local = self.out.body.locals.alloc(Local {
                     name: p.name.clone().unwrap_or_else(|| "_".to_string()),
@@ -366,7 +367,7 @@ impl Lowerer<'_> {
     }
 
     /// The function `name` of the mod this one depends on as `prop`.
-    fn prop_fn(&self, name: &str) -> Option<u32> {
+    fn prop_fn(&self, name: &str) -> Option<FnId> {
         let path = [moddil_syntax::DEPS_ROOT, "prop", name];
         match self.items.path(self.types.module, &path) {
             Ok((Def::Fn(f), 3)) => Some(f),
@@ -375,8 +376,8 @@ impl Lowerer<'_> {
     }
 
     /// Function `func` as a value, its type arguments inferred.
-    fn fn_value_of(&mut self, func: u32, range: TextRange) -> ExprId {
-        let generics = &self.items.fns[func as usize].generics;
+    fn fn_value_of(&mut self, func: FnId, range: TextRange) -> ExprId {
+        let generics = &self.items.fns[func].generics;
         let want = generics.params.len() - generics.parent as usize;
         self.alloc(
             ExprKind::Fn {
@@ -394,7 +395,7 @@ impl Lowerer<'_> {
         let Some(subject) = test.subject else {
             return self.missing(at);
         };
-        let sig = &self.items.fns[subject as usize];
+        let sig = &self.items.fns[subject];
         // How it takes each, its receiver first: by value, or borrowed, and then whether as a
         // slice of it.
         let takes: Vec<Option<(bool, bool)>> = sig

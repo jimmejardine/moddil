@@ -4,7 +4,7 @@
 
 use moddil_mir::OsOp;
 use moddil_os::files::{CANCELLED, Files, NO_FS, OTHER};
-use moddil_sema::{Lang, Num};
+use moddil_sema::{LangType, Num};
 
 use super::Machine;
 use crate::sched::{OsSource, RunOs};
@@ -226,7 +226,7 @@ impl Machine<'_> {
     /// The `Receiver` of the channel the OS feeds from `kind`, of handle `which`.
     fn os_channel(&mut self, kind: OsSource, which: usize) -> Value {
         let c = self.sched.os_channel(kind, which);
-        self.natives.handle(Lang::Receiver, c)
+        self.natives.handle(LangType::Receiver, c)
     }
 
     /// The program's argument number `i`, or none.

@@ -8,7 +8,7 @@ use moddil_backend::TargetSpec;
 use moddil_backend::target::ObjectFormat;
 use moddil_project::Capability;
 use moddil_project::Project;
-use moddil_sema::{ItemTree, ModInfo, Program, ProgramFile, SourceFile};
+use moddil_sema::{FileId, FnId, ItemTree, ModId, ModInfo, Program, ProgramFile, SourceFile};
 
 use crate::program::Checked;
 use crate::{link, report, wheel};
@@ -73,7 +73,7 @@ fn native_object<T>(
         Ok(o) => Ok(o),
         Err(moddil_backend::Native::Unsupported(what)) => {
             if let Some(d) = what.diagnostic()
-                && let Some((file, text)) = files.get(d.file as usize)
+                && let Some((file, text)) = files.get(d.file.index())
             {
                 report::diagnostic(file, text, &d);
                 return Err(format!("`{name}` cannot be built yet"));
@@ -87,10 +87,12 @@ fn native_object<T>(
 
 /// The functions marked `#[export]` of mod `mod_` (`ffi.export.1`), in the order they are
 /// declared.
-fn exports(items: &ItemTree, mod_: u32) -> Vec<u32> {
-    (0..items.fns.len() as u32)
+fn exports(items: &ItemTree, mod_: ModId) -> Vec<FnId> {
+    items
+        .fns
+        .ids()
         .filter(|&f| {
-            let sig = &items.fns[f as usize];
+            let sig = &items.fns[f];
             sig.export.is_some() && items.mod_of(sig.module) == mod_
         })
         .collect()
@@ -151,7 +153,7 @@ pub(crate) struct How<'a> {
 /// Cranelift is asked for: where no LLVM is installed, or the program reaches what LLVM's
 /// lowering does not compile yet, the build fails, and says `--backend cranelift` builds
 /// it without (unless LLVM was asked for by name).
-fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
+fn objects(checked: &Checked, main: FnId, how: &How<'_>) -> Result<Vec<Vec<u8>>, String> {
     let (db, program) = (&checked.db, checked.program);
     let build = moddil_backend::Build {
         target: *how.target,
@@ -213,7 +215,7 @@ fn objects(checked: &Checked, main: u32, how: &How<'_>) -> Result<Vec<Vec<u8>>, 
 /// [`objects`], generated.
 fn generated(
     checked: &Checked,
-    main: u32,
+    main: FnId,
     how: &How<'_>,
     build: moddil_backend::Build,
     llvm: bool,
@@ -287,14 +289,14 @@ pub(crate) fn wheel(
         .first()
         .map_or("module", |m| m.name.as_str())
         .to_string();
-    let bindings = moddil_py::generate(items, &name, 0).map_err(|problems| {
+    let bindings = moddil_py::generate(items, &name, ModId::ROOT).map_err(|problems| {
         let mut lines = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
         lines.push(format!("`{name}` cannot be built as a Python module yet"));
         lines.join("\nmoddil: ")
     })?;
     let python = wheel::find_python(target)?;
     // The program with the shims: a mod of their own, over the user's.
-    let shim_mod = project.mods.len() as u32;
+    let shim_mod = ModId::new(project.mods.len());
     let mut files: Vec<ProgramFile> = program.files(db).clone();
     files.push(ProgramFile {
         source: SourceFile::new(db, "<python shims>".to_string(), bindings.shims.clone()),
@@ -306,7 +308,7 @@ pub(crate) fn wheel(
     let mut mods: Vec<ModInfo> = program.mods(db).clone();
     mods.push(ModInfo {
         name: "__python".to_string(),
-        deps: vec![(name.clone(), 0)],
+        deps: vec![(name.clone(), ModId::ROOT)],
         stub: false,
         // The shims are glue, all of it C's and the runtime's.
         capabilities: [Capability::Ffi, Capability::Runtime, Capability::Unsafe]
@@ -320,7 +322,7 @@ pub(crate) fn wheel(
     let with_shims = Program::new(db, files, mods, *program.target(db));
     let diagnostics = moddil_check::diagnostics(db, with_shims);
     if moddil_check::has_errors(db, with_shims) {
-        let shim_file = with_shims.files(db).len() as u32 - 1;
+        let shim_file = FileId::new(with_shims.files(db).len() - 1);
         for d in &diagnostics {
             if d.file == shim_file {
                 report::diagnostic("<python shims>", &bindings.shims, d);
@@ -413,7 +415,7 @@ pub(crate) fn library(
 ) -> Result<(), String> {
     let (db, program, project) = (&checked.db, checked.program, &checked.project);
     let items = checked.items();
-    let exports = exports(items, 0);
+    let exports = exports(items, ModId::ROOT);
     let name = project
         .mods
         .first()
@@ -434,7 +436,7 @@ pub(crate) fn library(
     // The exports, and `moddil_trapped`, which says whether the last call trapped (`ffi.export.3`).
     let symbols: Vec<String> = exports
         .iter()
-        .map(|&f| items.fns[f as usize].name.clone())
+        .map(|&f| items.fns[f].name.clone())
         .chain(["moddil_trapped".to_string()])
         .collect();
     let header = moddil_native::header(db, program, &exports, &name);

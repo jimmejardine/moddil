@@ -2,12 +2,13 @@
 //! (`test.property.8`): one for each of its functions with contracts that no property with an
 //! empty block is for, and whose parameters values can be made for.
 
+use crate::{FileId, FnId, ModId, ModuleId};
 use moddil_syntax::ast;
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::node_at;
 use crate::db::{Db, Program};
-use crate::items::{Container, Def, FnSig, ItemTree, Lang, TestSig};
+use crate::items::{Container, Def, FnSig, ItemTree, LangTrait, LangType, TestSig};
 use crate::traits::{Answer, Solver};
 use crate::ty::{TraitRef, Ty};
 
@@ -22,7 +23,7 @@ pub(crate) fn made_as(items: &ItemTree, ty: &Ty) -> Ty {
     };
     match &**inner {
         Ty::Str => items.string_ty(),
-        Ty::Slice(item) => match items.lang(Lang::Vec) {
+        Ty::Slice(item) => match items.lang(LangType::Vec) {
             Some(v) => Ty::Adt(v, "Vec".into(), [(**item).clone()].into()),
             None => Ty::Error,
         },
@@ -34,33 +35,32 @@ pub(crate) fn made_as(items: &ItemTree, ty: &Ty) -> Ty {
 /// files.
 pub(super) fn properties(
     tree: &ItemTree,
-    file: &dyn Fn(u32) -> Option<SyntaxNode>,
+    file: &dyn Fn(FileId) -> Option<SyntaxNode>,
 ) -> Vec<TestSig> {
-    let Some(root) = (tree.modules.iter()).position(|m| m.mod_ == 0) else {
+    let Some(root) = (tree.modules.iter()).position(|m| m.mod_ == ModId::ROOT) else {
         return Vec::new();
     };
     let prop = [moddil_syntax::DEPS_ROOT, "prop", "Arbitrary"];
-    let Ok((Def::Trait(arbitrary), 3)) = tree.path(root as u32, &prop) else {
+    let Ok((Def::Trait(arbitrary), 3)) = tree.path(ModuleId::new(root), &prop) else {
         // The manifest says it needs `prop` (E0704).
         return Vec::new();
     };
     let wanted = [
         Some(arbitrary),
-        tree.lang(Lang::Clone),
-        tree.lang(Lang::Debug),
+        tree.lang(LangTrait::Clone),
+        tree.lang(LangTrait::Debug),
     ];
-    let written: std::collections::HashSet<u32> = (tree.tests.iter())
+    let written: std::collections::HashSet<FnId> = (tree.tests.iter())
         .filter(|t| t.bare)
         .filter_map(|t| t.subject)
         .collect();
-    let mut roots: std::collections::HashMap<u32, Option<SyntaxNode>> =
+    let mut roots: std::collections::HashMap<FileId, Option<SyntaxNode>> =
         std::collections::HashMap::new();
     let mut solver = Solver::new(tree, &[]);
     let mut out = Vec::new();
-    for (f, sig) in tree.fns.iter().enumerate() {
-        let f = f as u32;
+    for (f, sig) in tree.fns.entries() {
         let Some(at) = sig.src.file() else { continue };
-        if tree.mod_of(sig.module) != 0 || written.contains(&f) || !plain(sig, tree) {
+        if tree.mod_of(sig.module) != ModId::ROOT || written.contains(&f) || !plain(sig, tree) {
             continue;
         }
         let root = roots.entry(at).or_insert_with(|| file(at));
@@ -75,7 +75,7 @@ pub(super) fn properties(
             wanted.iter().flatten().all(|&t| {
                 let want = TraitRef {
                     trait_: t,
-                    name: tree.traits[t as usize].name.as_str().into(),
+                    name: tree.traits[t].name.as_str().into(),
                     args: [].into(),
                 };
                 matches!(solver.implements(&ty, &want), Answer::Yes(_))
@@ -108,7 +108,7 @@ pub(super) fn properties(
 fn plain(sig: &FnSig, tree: &ItemTree) -> bool {
     let own = match sig.container {
         Container::Free => true,
-        Container::Impl(i) => tree.impls[i as usize].trait_ref.is_none(),
+        Container::Impl(i) => tree.impls[i].trait_ref.is_none(),
         Container::Trait(_) => false,
     };
     own && sig.has_body
@@ -139,9 +139,9 @@ pub(super) fn is_skip(attr: &ast::Attr) -> bool {
 
 /// `sig`'s name in its mod: `clamp`, `money::Amount::split`.
 fn path(tree: &ItemTree, sig: &FnSig) -> String {
-    let mut names = tree.modules[sig.module as usize].path.clone();
+    let mut names = tree.modules[sig.module].path.clone();
     if let Container::Impl(i) = sig.container {
-        names.push(tree.impls[i as usize].self_ty.to_string());
+        names.push(tree.impls[i].self_ty.to_string());
     }
     names.push(sig.name.clone());
     names.join("::")
@@ -153,6 +153,6 @@ pub fn runs(db: &dyn Db, program: Program, t: &TestSig) -> bool {
     let (true, Some(f)) = (t.implied, t.subject) else {
         return true;
     };
-    let needs = &crate::check::effects(db, program).fns[f as usize];
+    let needs = &crate::check::effects(db, program).fns[f];
     needs.needs.is_empty() && needs.control == 0
 }

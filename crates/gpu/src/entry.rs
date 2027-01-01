@@ -5,7 +5,7 @@
 use moddil_layout::Tag;
 use moddil_mir::CompileError;
 use moddil_mir::Terminator;
-use moddil_sema::{Callee, Item, Num, Ty};
+use moddil_sema::{Callee, FnId, Item, Num, Ty};
 use naga::{
     AtomicFunction, BinaryOperator, Binding, BuiltIn, EntryPoint, Expression, GlobalVariable,
     Handle, Literal, Scalar, ScalarKind, ShaderStage, Statement as S,
@@ -62,8 +62,8 @@ impl Bytes {
 
 impl Lowering<'_> {
     /// Lowers kernel `kernel` and what it calls, and writes the entry point that calls it.
-    pub(crate) fn entry(&mut self, kernel: u32) -> Result<(), CompileError> {
-        let sig = &self.items.fns[kernel as usize];
+    pub(crate) fn entry(&mut self, kernel: FnId) -> Result<(), CompileError> {
+        let sig = &self.items.fns[kernel];
         if !sig.is_kernel() {
             return Err(CompileError::unsupported(format!(
                 "`{}` is not a `#[kernel]`",
@@ -127,7 +127,7 @@ impl Lowering<'_> {
     }
 
     /// Whether kernel `kernel` draws with `Tile::each`, so each thread of a tile draws a pixel.
-    fn draws_each(&self, kernel: u32) -> Result<bool, CompileError> {
+    fn draws_each(&self, kernel: FnId) -> Result<bool, CompileError> {
         let body = self
             .mono
             .body(Item::Fn(kernel))

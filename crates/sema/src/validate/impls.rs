@@ -1,6 +1,6 @@
 //! Checks on the impls: each against its trait, and impls that could apply to the same type.
 
-use crate::items::Lang;
+use crate::items::LangTrait;
 use moddil_project::Capability;
 use std::collections::HashMap;
 
@@ -11,7 +11,7 @@ use crate::items::{Counts, FnSig, ImplDef, ItemTree, Src};
 use crate::traits::{Answer, Solver, Table};
 use crate::ty::Num;
 use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, ImplId, ParamId, TraitId, Ty, TypeId};
 
 /// Checks each impl of a trait against the trait: it defines every required method and
 /// associated type and nothing else, its methods have the trait's signatures, and the type
@@ -19,7 +19,7 @@ use crate::{Code, Diagnostic, Ty};
 /// struct or enum, for all its type arguments.
 pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    for imp in &tree.impls[from.impls..] {
+    for imp in tree.impls.since(from.impls) {
         let mut check = ImplCheck {
             tree,
             imp,
@@ -48,7 +48,7 @@ impl ImplCheck<'_, '_> {
             self.inherent();
             return;
         };
-        if tree.lang(Lang::Refined) == Some(tr.trait_) && imp.src != Src::Prelude {
+        if tree.lang(LangTrait::Refined) == Some(tr.trait_) && imp.src != Src::Prelude {
             self.report(Diagnostic::error(
                 Code::E0406,
                 imp.range,
@@ -63,7 +63,7 @@ impl ImplCheck<'_, '_> {
         self.methods(tr, &args);
         self.supertraits(tr, &args);
         // Destructors, and a linear struct's `abandon` (`lin.abandon.1`), which is one.
-        if [Lang::Drop, Lang::Abandon]
+        if [LangTrait::Drop, LangTrait::Abandon]
             .into_iter()
             .any(|l| tree.lang(l) == Some(tr.trait_))
         {
@@ -80,7 +80,7 @@ impl ImplCheck<'_, '_> {
     fn assoc_cycles(&mut self) {
         let (tree, imp) = (self.tree, self.imp);
         if let Some(tr) = &imp.trait_ref {
-            let names = &tree.traits[tr.trait_ as usize].assoc;
+            let names = &tree.traits[tr.trait_].assoc;
             for (k, t) in imp.assoc.iter().enumerate() {
                 let Some(t) = t else { continue };
                 let mut solver = Solver::new(tree, &imp.generics.preds);
@@ -106,17 +106,14 @@ impl ImplCheck<'_, '_> {
     fn of_refinement(&mut self) -> bool {
         let (tree, imp) = (self.tree, self.imp);
         if let Ty::Refined(t, name, _) = &imp.self_ty {
-            let def = &tree.types[*t as usize];
+            let def = &tree.types[*t];
             let why = if def.src != imp.src {
                 Some(format!(
                     "methods and impls of `{name}` are written where it is declared; define a \
                      trait for them instead"
                 ))
             } else if imp.trait_ref.is_none()
-                && imp
-                    .methods
-                    .iter()
-                    .any(|&f| tree.fns[f as usize].name == "new")
+                && imp.methods.iter().any(|&f| tree.fns[f].name == "new")
             {
                 Some(format!(
                     "`{name}::new` is the refinement's own (`refine.new.1`): name this \
@@ -138,12 +135,12 @@ impl ImplCheck<'_, '_> {
     /// an allocator gives memory compiled code writes to (`alloc.trait.1`).
     fn unsafe_traits(&mut self, tr: &TraitRef) {
         let (tree, imp) = (self.tree, self.imp);
-        let is = |l: Lang| tree.lang(l) == Some(tr.trait_);
-        let why = if is(Lang::KeepsNothing) {
+        let is = |l: LangTrait| tree.lang(l) == Some(tr.trait_);
+        let why = if is(LangTrait::KeepsNothing) {
             "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
              or allocates past a call, so it is implemented only in a mod whose manifest \
              lists the `unsafe` capability"
-        } else if is(Lang::Alloc) {
+        } else if is(LangTrait::Alloc) {
             "an allocator gives memory the program writes to, so `Alloc` is implemented \
              only in a mod whose manifest lists the `unsafe` capability"
         } else {
@@ -163,7 +160,7 @@ impl ImplCheck<'_, '_> {
         // (`comptime.derive.for.2`).
         let src = imp.written_in();
         match imp.self_ty.adt() {
-            Some(a) if [imp.src, src].contains(&self.tree.adts[a as usize].src) => {}
+            Some(a) if [imp.src, src].contains(&self.tree.adts[a].src) => {}
             // A refinement's, checked above.
             None if matches!(imp.self_ty, Ty::Refined(..)) => {}
             Some(_) | None if imp.self_ty == Ty::Error => {}
@@ -196,7 +193,7 @@ impl ImplCheck<'_, '_> {
     /// (`item.trait.assoc.bound.1`). `args` is the trait's arguments, its `Self` first.
     fn assoc_types(&mut self, tr: &TraitRef, args: &[Ty]) {
         let (tree, imp) = (self.tree, self.imp);
-        let tdef = &tree.traits[tr.trait_ as usize];
+        let tdef = &tree.traits[tr.trait_];
         for (k, (n, _)) in tdef.assoc.iter().enumerate() {
             if imp.assoc.get(k).is_none_or(Option::is_none) {
                 self.report(Diagnostic::error(
@@ -231,14 +228,10 @@ impl ImplCheck<'_, '_> {
     /// The impl defines each method its trait requires, as the trait declares it, and no other.
     fn methods(&mut self, tr: &TraitRef, args: &[Ty]) {
         let (tree, imp) = (self.tree, self.imp);
-        let tdef = &tree.traits[tr.trait_ as usize];
+        let tdef = &tree.traits[tr.trait_];
         for &tm in &tdef.methods {
-            let tsig = &tree.fns[tm as usize];
-            let Some(&im) = imp
-                .methods
-                .iter()
-                .find(|&&m| tree.fns[m as usize].name == tsig.name)
-            else {
+            let tsig = &tree.fns[tm];
+            let Some(&im) = imp.methods.iter().find(|&&m| tree.fns[m].name == tsig.name) else {
                 if !tsig.has_body && !tsig.is_intrinsic() {
                     self.report(Diagnostic::error(
                         Code::E0407,
@@ -248,18 +241,14 @@ impl ImplCheck<'_, '_> {
                 }
                 continue;
             };
-            let isig = &tree.fns[im as usize];
+            let isig = &tree.fns[im];
             if let Some(d) = signature_mismatch(tree, args, tsig, isig) {
                 self.found.push((isig.src, isig.origin, d));
             }
         }
         for &im in &imp.methods {
-            let isig = &tree.fns[im as usize];
-            if !tdef
-                .methods
-                .iter()
-                .any(|&m| tree.fns[m as usize].name == isig.name)
-            {
+            let isig = &tree.fns[im];
+            if !tdef.methods.iter().any(|&m| tree.fns[m].name == isig.name) {
                 self.found.push((
                     isig.src,
                     isig.origin,
@@ -276,7 +265,7 @@ impl ImplCheck<'_, '_> {
     /// The impl's type implements the trait's supertraits.
     fn supertraits(&mut self, tr: &TraitRef, args: &[Ty]) {
         let (tree, imp) = (self.tree, self.imp);
-        let tdef = &tree.traits[tr.trait_ as usize];
+        let tdef = &tree.traits[tr.trait_];
         let mut solver = Solver::new(tree, &imp.generics.preds);
         for s in &tdef.supertraits {
             let s = s.subst(args);
@@ -297,7 +286,7 @@ impl ImplCheck<'_, '_> {
     fn destructor(&mut self) {
         let (tree, imp) = (self.tree, self.imp);
         let own = imp.self_ty.adt().is_some_and(|a| {
-            let def = &tree.adts[a as usize];
+            let def = &tree.adts[a];
             def.src == imp.src && imp.self_ty.args() == imp.generics.identity().as_slice()
         });
         if !own && imp.self_ty != Ty::Error {
@@ -325,7 +314,7 @@ fn own_bounds(tree: &ItemTree, imp: &ImplDef) -> bool {
         return imp.generics.preds.is_empty();
     };
     let args = imp.self_ty.args();
-    let own = &tree.adts[a as usize].generics.preds;
+    let own = &tree.adts[a].generics.preds;
     imp.generics.preds.iter().all(|p| {
         own.iter()
             .any(|q| q.ty.subst(args) == p.ty && q.trait_ref.subst(args) == p.trait_ref)
@@ -338,11 +327,11 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
     let mut seen = Seen::default();
     let mut s = Solver::new(tree, &[]);
-    for (j, later) in tree.impls.iter().enumerate() {
+    for (j, later) in tree.impls.entries() {
         if later.self_ty == Ty::Error {
             continue;
         }
-        let earlier = if j < from.impls {
+        let earlier = if j.index() < from.impls {
             Vec::new()
         } else {
             seen.may_overlap(later)
@@ -438,11 +427,8 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 )),
                 None => {
                     for &m in &b.methods {
-                        let name = &tree.fns[m as usize].name;
-                        if let Some(&first) = a
-                            .methods
-                            .iter()
-                            .find(|&&x| tree.fns[x as usize].name == *name)
+                        let name = &tree.fns[m].name;
+                        if let Some(&first) = a.methods.iter().find(|&&x| tree.fns[x].name == *name)
                         {
                             found.push((
                                 b.src,
@@ -450,13 +436,13 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                                 shown(
                                     Diagnostic::error(
                                         Code::E0103,
-                                        tree.fns[m as usize].name_range,
+                                        tree.fns[m].name_range,
                                         format!(
                                             "`{}` already has a method called `{name}`",
                                             b.self_ty
                                         ),
                                     ),
-                                    tree.fns[first as usize].name_range,
+                                    tree.fns[first].name_range,
                                     "first defined here",
                                 ),
                             ));
@@ -476,21 +462,21 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 #[derive(Default)]
 struct Seen {
     /// By trait, `None` for the inherent impls.
-    by_trait: HashMap<Option<u32>, OfTrait>,
+    by_trait: HashMap<Option<TraitId>, OfTrait>,
 }
 
 /// The impls of one trait, in the tree's order.
 #[derive(Default)]
 struct OfTrait {
-    all: Vec<usize>,
+    all: Vec<ImplId>,
     /// Those for types of each outermost form.
-    by_head: HashMap<Head, Vec<usize>>,
+    by_head: HashMap<Head, Vec<ImplId>>,
     /// Those for a type that may be of any form.
-    open: Vec<usize>,
+    open: Vec<ImplId>,
 }
 
 impl Seen {
-    fn add(&mut self, index: usize, imp: &ImplDef) {
+    fn add(&mut self, index: ImplId, imp: &ImplDef) {
         let of_trait = self.by_trait.entry(trait_of(imp)).or_default();
         of_trait.all.push(index);
         match Head::of(&imp.self_ty) {
@@ -500,7 +486,7 @@ impl Seen {
     }
 
     /// The impls seen that `imp` could overlap, in the tree's order.
-    fn may_overlap(&self, imp: &ImplDef) -> Vec<usize> {
+    fn may_overlap(&self, imp: &ImplDef) -> Vec<ImplId> {
         let Some(of_trait) = self.by_trait.get(&trait_of(imp)) else {
             return Vec::new();
         };
@@ -515,7 +501,7 @@ impl Seen {
 }
 
 /// The trait `imp` is of, if it is of one.
-fn trait_of(imp: &ImplDef) -> Option<u32> {
+fn trait_of(imp: &ImplDef) -> Option<TraitId> {
     imp.trait_ref.as_ref().map(|t| t.trait_)
 }
 
@@ -533,8 +519,8 @@ enum Head {
     Array,
     Slice,
     Buf,
-    Adt(u32),
-    Refined(u32),
+    Adt(AdtId),
+    Refined(TypeId),
     Ref(bool),
     Ptr(bool),
     FnPtr(usize),
@@ -623,7 +609,7 @@ fn signature_mismatch(
     for k in 0..t_own {
         let p = &isig.generics.params[isig.generics.parent as usize + k];
         subst.push(Ty::Param(
-            isig.generics.parent + k as u32,
+            ParamId::new(isig.generics.parent as usize + k),
             p.name.as_str().into(),
         ));
     }
@@ -663,7 +649,7 @@ fn signature_mismatch(
                 ));
             }
             for (k, fixed) in &p.assoc {
-                let name = tree.traits[tr.trait_ as usize].assoc[*k as usize].0.clone();
+                let name = tree.traits[tr.trait_].assoc[*k as usize].0.clone();
                 let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
                     self_ty: isig.ret.clone(),
                     trait_ref: tr.clone(),
@@ -715,9 +701,9 @@ fn signature_mismatch(
 /// leaves it open.
 fn unmet(s: &mut Solver, bounds: &[(Ty, TraitRef)]) -> bool {
     let tree = s.tree;
-    let closed = |t: u32| {
-        let def = &tree.traits[t as usize];
-        def.src != Src::Prelude || Lang::ALL.iter().all(|k| k.name() != def.name)
+    let closed = |t: TraitId| {
+        let def = &tree.traits[t];
+        def.src != Src::Prelude || LangTrait::ALL.iter().all(|k| k.name() != def.name)
     };
     for (open, _) in bounds {
         if !matches!(open, Ty::Infer(_)) {
@@ -725,7 +711,7 @@ fn unmet(s: &mut Solver, bounds: &[(Ty, TraitRef)]) -> bool {
         }
         // A type that meets them meets each bound of a trait without built-in impls: the
         // impls of those traits are what it can be.
-        let on: Vec<u32> = bounds
+        let on: Vec<TraitId> = bounds
             .iter()
             .filter(|(t, r)| t == open && closed(r.trait_))
             .map(|(_, r)| r.trait_)
@@ -736,21 +722,26 @@ fn unmet(s: &mut Solver, bounds: &[(Ty, TraitRef)]) -> bool {
         let mut candidates: Vec<(usize, Ty)> = Vec::new();
         for &t in &on {
             for &i in tree.impls.of_trait(t) {
-                let imp = &tree.impls[i as usize];
+                let imp = &tree.impls[i];
                 if matches!(imp.self_ty, Ty::Param(..)) {
                     return false;
                 }
                 candidates.push((imp.generics.params.len(), imp.self_ty.clone()));
             }
         }
-        for (t, def) in tree.traits.iter().enumerate() {
+        for (t, def) in tree.traits.entries() {
             // Its parameters but `Self`, each left to a variable.
             let n = def.generics.params.len().saturating_sub(1);
             let tr = TraitRef {
-                trait_: t as u32,
+                trait_: t,
                 name: def.name.as_str().into(),
-                args: (0..n as u32)
-                    .map(|k| Ty::Param(k, def.generics.params[k as usize + 1].name.as_str().into()))
+                args: (0..n)
+                    .map(|k| {
+                        Ty::Param(
+                            ParamId::new(k),
+                            def.generics.params[k + 1].name.as_str().into(),
+                        )
+                    })
                     .collect(),
             };
             candidates.push((n, Ty::Dyn(tr, std::sync::Arc::from([]))));

@@ -7,7 +7,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 use super::{Collector, Site, name_of, vis_of};
 use crate::items::{Def, DimensionDef, Src, UnitDef, Vis};
 use crate::units::{Dim, Ratio, Scale, dim_mul};
-use crate::{Code, Diagnostic};
+use crate::{Code, Diagnostic, DimensionId, ModuleId, UnitId};
 
 /// The names item `item` writes as (part of) a unit: `U` of `f64[U]`, `f64[U^2]`,
 /// `Vec<f64[U]>`.
@@ -156,20 +156,20 @@ pub(super) struct UnitItems {
     units: Vec<Site>,
     dim_state: Vec<State>,
     unit_state: Vec<State>,
-    first_dim: u32,
-    first_unit: u32,
+    first_dim: DimensionId,
+    first_unit: UnitId,
 }
 
 impl Collector<'_> {
     /// Declares the names of the `dimension` and `unit` items `dims` and `units`.
     pub(super) fn unit_skeletons(&mut self, dims: &[Site], units: &[Site]) -> UnitItems {
-        let first_dim = self.tree.dimensions.len() as u32;
-        let first_unit = self.tree.units.len() as u32;
+        let first_dim = self.tree.dimensions.next_id();
+        let first_unit = self.tree.units.next_id();
         for (src, module, node) in dims {
             self.enter(*src, *module);
             let (name, name_range) = name_of(node);
             let vis = item_vis(*src, node);
-            let index = self.tree.dimensions.len() as u32;
+            let index = self.tree.dimensions.next_id();
             self.declare(*src, &name, Def::Dimension(index), vis, name_range);
             self.tree.dimensions.push(DimensionDef {
                 name,
@@ -184,7 +184,7 @@ impl Collector<'_> {
             self.enter(*src, *module);
             let (name, name_range) = name_of(node);
             let vis = item_vis(*src, node);
-            let index = self.tree.units.len() as u32;
+            let index = self.tree.units.next_id();
             self.declare(*src, &name, Def::Unit(index), vis, name_range);
             self.tree.units.push(UnitDef {
                 name,
@@ -226,7 +226,7 @@ impl Collector<'_> {
     fn unit_name(
         &mut self,
         src: Src,
-        module: u32,
+        module: ModuleId,
         node: &SyntaxNode,
         dimension: bool,
     ) -> Option<Def> {
@@ -257,7 +257,7 @@ impl Collector<'_> {
 
     /// Dimension `k` of `items`, resolved.
     fn dim_def(&mut self, items: &mut UnitItems, k: usize) -> Option<Dim> {
-        let index = items.first_dim as usize + k;
+        let index = items.first_dim.after(k);
         match items.dim_state[k] {
             State::Done => return Some(self.tree.dimensions[index].dim.clone()),
             State::Busy => {
@@ -286,7 +286,7 @@ impl Collector<'_> {
         }
         let dim = match expr {
             // A base dimension: itself.
-            None => Some(Dim::from([(index as u32, Ratio::ONE)])),
+            None => Some(Dim::from([(index, Ratio::ONE)])),
             Some(e) => eval::<Dim>(&e, &mut |a| {
                 let Def::Dimension(d) = self.unit_name(src, module, a, true)? else {
                     return None;
@@ -300,27 +300,27 @@ impl Collector<'_> {
         Some(dim)
     }
 
-    fn dim_of_index(&mut self, items: &mut UnitItems, d: u32) -> Option<Dim> {
-        match d.checked_sub(items.first_dim) {
-            Some(k) if (k as usize) < items.dims.len() => self.dim_def(items, k as usize),
-            _ => Some(self.tree.dimensions[d as usize].dim.clone()),
+    fn dim_of_index(&mut self, items: &mut UnitItems, d: DimensionId) -> Option<Dim> {
+        match d.index().checked_sub(items.first_dim.index()) {
+            Some(k) if k < items.dims.len() => self.dim_def(items, k),
+            _ => Some(self.tree.dimensions[d].dim.clone()),
         }
     }
 
-    fn unit_of_index(&mut self, items: &mut UnitItems, u: u32) -> Option<UnitDef> {
-        match u.checked_sub(items.first_unit) {
-            Some(k) if (k as usize) < items.units.len() => {
-                self.unit_def(items, k as usize);
+    fn unit_of_index(&mut self, items: &mut UnitItems, u: UnitId) -> Option<UnitDef> {
+        match u.index().checked_sub(items.first_unit.index()) {
+            Some(k) if k < items.units.len() => {
+                self.unit_def(items, k);
             }
             _ => {}
         }
-        let def = self.tree.units[u as usize].clone();
+        let def = self.tree.units[u].clone();
         Some(def)
     }
 
     /// Unit `k` of `items`, resolved.
     fn unit_def(&mut self, items: &mut UnitItems, k: usize) {
-        let index = items.first_unit as usize + k;
+        let index = items.first_unit.after(k);
         match items.unit_state[k] {
             State::Done => return,
             State::Busy => {

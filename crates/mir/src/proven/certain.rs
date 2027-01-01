@@ -31,7 +31,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use moddil_sema::{Callee, Code, Db, Diagnostic, Item, Owner, Program, Ty};
+use moddil_sema::{Callee, Code, Db, Diagnostic, FnId, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use super::{Cond, Flag, InBlock, Kind, Known, Lin, MAX, MIN, Pass, State, ZERO};
@@ -54,7 +54,7 @@ pub(super) struct Report<'db> {
     unwinding: HashSet<(TextRange, TrapClass)>,
     /// Where the `requires` a call breaks is written, if in the body's own file: by the
     /// call's place and the function it runs.
-    clauses: HashMap<(TextRange, u32), TextRange>,
+    clauses: HashMap<(TextRange, FnId), TextRange>,
     /// For a `bool` local a call gave that is known to be false: what is known of the
     /// condition the callee gave ([`Summary::result`]).
     told: HashMap<Local, String>,
@@ -70,8 +70,8 @@ struct Seen {
     range: TextRange,
     class: TrapClass,
     /// For a call, the function it runs (two calls may be written at one place: a `for`'s
-    /// `into_iter` and `next`); `u32::MAX` for an `Assert`.
-    callee: u32,
+    /// `into_iter` and `next`); `None` for an `Assert`.
+    callee: Option<FnId>,
     /// Whether one in its block is reported ([`loud`]).
     loud: bool,
     /// If the facts refute it: what the message says of it, and what is known of its
@@ -172,7 +172,7 @@ pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Dia
     let Item::Fn(f) = owner.item(db) else {
         return Vec::new();
     };
-    let sig = &items.fns[f as usize];
+    let sig = &items.fns[f];
     if !sig.src.is_file() || sig.template.is_some() || sig.is_const_item() {
         return Vec::new();
     }
@@ -234,11 +234,15 @@ fn unwinding(body: &Body) -> HashSet<(TextRange, TrapClass)> {
 fn reports(
     seen: &[Seen],
     unwinding: &HashSet<(TextRange, TrapClass)>,
-    clauses: &HashMap<(TextRange, u32), TextRange>,
+    clauses: &HashMap<(TextRange, FnId), TextRange>,
 ) -> Vec<Diagnostic> {
-    let mut checks: Vec<(TextRange, TrapClass, u32)> =
+    let mut checks: Vec<(TextRange, TrapClass, Option<FnId>)> =
         seen.iter().map(|s| (s.range, s.class, s.callee)).collect();
-    checks.sort_by_key(|(range, class, callee)| (range.start, range.end, *class as u8, *callee));
+    checks.sort_by_key(|(range, class, callee)| {
+        // An `Assert` after the calls written where it is.
+        let callee = callee.map_or(usize::MAX, FnId::index);
+        (range.start, range.end, *class as u8, callee)
+    });
     checks.dedup();
     let mut out = Vec::new();
     for check in checks {
@@ -281,7 +285,9 @@ fn reports(
                 .join("; or "),
         };
         let mut d = Diagnostic::error(Code::E1104, check.0, message);
-        if let Some(&clause) = clauses.get(&(check.0, check.2)) {
+        if let Some(f) = check.2
+            && let Some(&clause) = clauses.get(&(check.0, f))
+        {
             d = d.with_label(clause, "the clause it breaks");
         }
         out.push(d);
@@ -300,7 +306,7 @@ fn summary<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Summary {
     let mut summary = Pass::new(&mono, body).summarise();
     // Each clause as it is written, if a file of the program's has it.
     if let Some(file) = body.src.file()
-        && let Some(file) = program.files(db).get(file as usize)
+        && let Some(file) = program.files(db).get(file.index())
     {
         let text = file.source.text(db);
         for clause in &mut summary.requires {
@@ -413,7 +419,7 @@ impl<'db> Pass<'_, 'db> {
     fn see(
         &mut self,
         b: usize,
-        (range, class, callee): (TextRange, TrapClass, u32),
+        (range, class, callee): (TextRange, TrapClass, Option<FnId>),
         refuted: Option<(String, String)>,
     ) {
         if let Some(report) = &mut self.report {
@@ -531,17 +537,13 @@ impl<'db> Pass<'_, 'db> {
         }
         if !self.certainly(st, cond, !expected) {
             if reported(class) {
-                self.see(b, (range, class, u32::MAX), None);
+                self.see(b, (range, class, None), None);
             }
             return;
         }
         if reported(class) && self.consistent(st) {
             let known = self.values(st, cond, computed, class);
-            self.see(
-                b,
-                (range, class, u32::MAX),
-                Some((Self::traps(class), known)),
-            );
+            self.see(b, (range, class, None), Some((Self::traps(class), known)));
         }
         st.dead = true;
     }
@@ -562,7 +564,7 @@ impl<'db> Pass<'_, 'db> {
         if self.certainly(st, cond, !expected) {
             st.dead = true;
         } else if reported(class) {
-            self.see(b, (range, class, u32::MAX), None);
+            self.see(b, (range, class, None), None);
         }
     }
 
@@ -587,7 +589,7 @@ impl<'db> Pass<'_, 'db> {
         let (never_true, never_false) = Self::constant(st, here, cond);
         if !(if expected { never_true } else { never_false }) {
             if reported(class) {
-                self.see(b, (range, class, u32::MAX), None);
+                self.see(b, (range, class, None), None);
             }
             return;
         }
@@ -600,11 +602,7 @@ impl<'db> Pass<'_, 'db> {
             && reported(class)
             && self.consistent(st)
         {
-            self.see(
-                b,
-                (range, class, u32::MAX),
-                Some((Self::traps(class), known)),
-            );
+            self.see(b, (range, class, None), Some((Self::traps(class), known)));
         }
         st.dead = true;
     }
@@ -777,7 +775,7 @@ impl<'db> Pass<'_, 'db> {
     /// The function a call of `callee` runs and what its body says of every call, if it is
     /// one function with a body whose conditions are worth reading: one with a `requires`, or
     /// a struct's invariants.
-    fn summary_of(&self, callee: &Callee) -> Option<(u32, &'db Summary)> {
+    fn summary_of(&self, callee: &Callee) -> Option<(FnId, &'db Summary)> {
         let report = self.report.as_ref()?;
         let f = match callee {
             Callee::Fn { func, .. } => *func,
@@ -798,7 +796,7 @@ impl<'db> Pass<'_, 'db> {
             return None;
         }
         let owner = Owner::new(report.db, report.program, Item::Fn(f));
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         let read =
             sig.name == "__holds" || !moddil_sema::body(report.db, owner).body.requires.is_empty();
         read.then(|| (f, summary(report.db, owner)))
@@ -902,7 +900,7 @@ impl<'db> Pass<'_, 'db> {
                 && self.consistent(st)
             {
                 // The values are of the callee's names, not of any the caller has.
-                let name = &self.items.fns[f as usize].name;
+                let name = &self.items.fns[f].name;
                 let known = match &known[..] {
                     [] => String::new(),
                     [one] => format!("`{name}`'s {one}"),
@@ -912,9 +910,13 @@ impl<'db> Pass<'_, 'db> {
                     "this call breaks `requires {}` of `{name}` whenever it runs",
                     clause.written()
                 );
-                self.see(b, (range, TrapClass::Precondition, f), Some((what, known)));
+                self.see(
+                    b,
+                    (range, TrapClass::Precondition, Some(f)),
+                    Some((what, known)),
+                );
                 // A second label at the clause, where the one file has both.
-                let same_file = self.items.fns[f as usize].src == self.body.src;
+                let same_file = self.items.fns[f].src == self.body.src;
                 if let Some(report) = self.report.as_mut().filter(|_| same_file) {
                     report.clauses.insert((range, f), clause.range);
                 }
@@ -924,7 +926,7 @@ impl<'db> Pass<'_, 'db> {
             }
         }
         if may_pass {
-            self.see(b, (range, TrapClass::Precondition, f), None);
+            self.see(b, (range, TrapClass::Precondition, Some(f)), None);
         }
         if st.dead {
             return None;
@@ -957,7 +959,7 @@ impl<'db> Pass<'_, 'db> {
     /// never returns.
     pub(super) fn came_back(&self, st: &mut State, callee: &Callee, dest: &Place) {
         if self.report.is_some()
-            && ((self.items.fns.get(callee.func() as usize)).is_some_and(|f| f.ret == Ty::Never)
+            && ((self.items.fns.get(callee.func())).is_some_and(|f| f.ret == Ty::Never)
                 || self.body.place_ty(self.items, dest) == Ty::Never)
         {
             st.dead = true;
@@ -1052,8 +1054,8 @@ impl<'db> Pass<'_, 'db> {
                 continue;
             };
             let field = match self.body.prefix_ty(self.items, &d.place, k) {
-                Ty::Adt(a, ..) if !self.items.adts[a as usize].is_enum => {
-                    (self.items.adts[a as usize].variants.first())
+                Ty::Adt(a, ..) if !self.items.adts[a].is_enum => {
+                    (self.items.adts[a].variants.first())
                         .and_then(|v| v.fields.get(*n as usize))
                         .map(|f| f.name.clone())
                 }

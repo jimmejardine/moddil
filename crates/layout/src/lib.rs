@@ -158,7 +158,7 @@ pub fn unsized_adt(items: &ItemTree, ty: &Ty) -> bool {
     let Ty::Adt(a, ..) = ty else {
         return false;
     };
-    let def = &items.adts[*a as usize];
+    let def = &items.adts[*a];
     if def.is_enum {
         return false;
     }
@@ -376,7 +376,7 @@ impl<'a> Layouts<'a> {
                 Ok(scalar(t, None))
             }
             Ty::Adt(a, ..) => {
-                let def = &self.items.adts[*a as usize];
+                let def = &self.items.adts[*a];
                 if def.is_enum {
                     self.enumeration(ty, def.variants.len() as u32)
                 } else {

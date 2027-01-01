@@ -33,7 +33,7 @@ pub trait Errors<'a, 'db: 'a>: Emit<'a, 'db> {
         let id = ty
             .adt()
             .ok_or_else(|| CompileError::unsupported(format!("an error of type `{ty}`")))?;
-        let tag = self.int(i64::from(id));
+        let tag = self.int(i64::from(id.raw()));
         self.store(tag, to, 0);
         let at = self.offset(to, ERROR_VALUE);
         self.write(&PlaceRef::at(at, ty.clone()), v)
@@ -83,7 +83,7 @@ pub trait Errors<'a, 'db: 'a>: Emit<'a, 'db> {
         for m in ms {
             let Some(a) = m.adt() else { continue };
             let size = self.layout(m)?.size;
-            let is = self.cmp_int(Cmp::Eq, id, i64::from(a));
+            let is = self.cmp_int(Cmp::Eq, id, i64::from(a.raw()));
             let k = self.int(i64::from(ERROR_VALUE + size));
             n = self.pick(is, k, n);
         }

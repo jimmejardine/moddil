@@ -9,8 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{DataId, Linkage};
 use moddil_mir::CompileError;
-use moddil_sema::Lang;
-use moddil_sema::{Db, Item, Program, Ty};
+use moddil_sema::{Db, FnId, Item, LangType, Program, Ty};
 
 use super::abi::entry_block;
 use super::build::build;
@@ -252,7 +251,7 @@ pub(crate) fn compile_object(
 pub(crate) fn compile_library(
     db: &dyn Db,
     program: Program,
-    exports: &[u32],
+    exports: &[FnId],
     spec: TargetSpec,
 ) -> Result<Vec<u8>, CompileError> {
     let builder = cranelift_object::ObjectBuilder::new(
@@ -309,7 +308,7 @@ impl<M: Target> Compiler<'_, M> {
     /// `()` and `ExitCode`, which are not printed).
     /// Whether a built program shows `main`'s result `ret`: any but `()` and an `ExitCode`.
     fn shows(&mut self, ret: &Ty) -> Result<bool, CompileError> {
-        let exit = self.prelude_ty(Lang::ExitCode)?;
+        let exit = self.prelude_ty(LangType::ExitCode)?;
         Ok(*ret != Ty::Unit && ret.adt() != exit.adt())
     }
 
@@ -325,7 +324,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), CompileError> {
-        let exit = self.prelude_ty(Lang::ExitCode)?;
+        let exit = self.prelude_ty(LangType::ExitCode)?;
         let shown = self.shows(ret)?;
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();

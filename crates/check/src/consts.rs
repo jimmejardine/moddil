@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{FrozenValue, TrapClass};
 use moddil_sema::hir::{ExprId, ExprKind, TagText};
-use moddil_sema::{Code, Db, Diagnostic, Item, Owner, Program, Ty};
+use moddil_sema::{Code, Db, Diagnostic, FnId, Home, Item, ModId, Owner, Program, Ty, TypeId};
 use moddil_syntax::TextRange;
 
 use moddil_interp::{Stop, Value, evaluate, frozen, frozen_instance, frozen_item, fuel_of};
@@ -28,9 +28,9 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     // A kernel that cannot run on a GPU (`gpu.kernel.2`).
     out.extend(moddil_gpu::check(db, program));
     let items = moddil_sema::item_tree(db, program);
-    for (i, f) in items.fns.iter().enumerate() {
+    for (i, f) in items.fns.entries() {
         // A generic or trait's const is checked for each instance (`comptime.static.1`).
-        if !f.is_const_item() || !items.is_frozen_const(i as u32) {
+        if !f.is_const_item() || !items.is_frozen_const(i) {
             continue;
         }
         if !f
@@ -40,7 +40,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         {
             continue;
         }
-        let item = Item::Fn(i as u32);
+        let item = Item::Fn(i);
         let of = Evaluated {
             item,
             name: format!("`{}`", f.name),
@@ -48,7 +48,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             range: f.name_range,
             tagged: None,
         };
-        if let Some(d) = of.diagnostic(db, program, frozen(db, program, i as u32)) {
+        if let Some(d) = of.diagnostic(db, program, frozen(db, program, i)) {
             out.extend(moddil_sema::in_file(items, item, &[d]));
         }
     }
@@ -70,8 +70,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             }
             let index = e.into_raw().into_u32();
             let item = match base {
-                Item::Fn(i) => Item::Closure(i, false, index),
-                Item::Test(i) => Item::Closure(i, true, index),
+                Item::Fn(i) => Item::Closure(Home::Fn(i), index),
+                Item::Test(i) => Item::Closure(Home::Test(i), index),
                 Item::Closure(..) => continue,
             };
             let of = Evaluated {
@@ -236,7 +236,7 @@ fn check_literal(
     let Ty::Refined(t, _, type_args) = refined else {
         return None;
     };
-    let def = &items.types[*t as usize];
+    let def = &items.types[*t];
     let r = def.refinement.as_ref()?;
     let range = at.body.exprs[at.e].range;
     let shown = match &at.instance {
@@ -340,8 +340,8 @@ fn value_types(db: &dyn Db, program: Program, owner: Owner<'_>) -> Vec<(TextRang
         return Vec::new();
     };
     let at = match owner.item(db).owner() {
-        Item::Fn(f) => items.fns[f as usize].name_range,
-        Item::Test(t) => items.tests[t as usize].name_range,
+        Item::Fn(f) => items.fns[f].name_range,
+        Item::Test(t) => items.tests[t].name_range,
         Item::Closure(..) => TextRange::default(),
     };
     let mut seen = HashSet::new();
@@ -520,13 +520,13 @@ fn settled(db: &dyn Db, program: Program) -> impl Fn(Item) -> bool {
     };
     let none = program.trusted(db).is_empty();
     move |item| {
-        let (Item::Fn(f) | Item::Closure(f, false, _)) = item else {
+        let (Item::Fn(f) | Item::Closure(Home::Fn(f), _)) = item else {
             return false;
         };
         if none || reported.contains(&Item::Fn(f)) {
             return false;
         }
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         let file = match (sig.src, sig.origin) {
             (moddil_sema::Src::File(file), _) => file,
             (moddil_sema::Src::Derived, Some(origin)) => origin.file,
@@ -543,7 +543,7 @@ fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
     moddil_sema::reported_owners(db, program)
         .into_iter()
         .filter_map(|owner| match owner.item(db) {
-            Item::Fn(f) if items.fns[f as usize].generics.params.is_empty() => Some(Item::Fn(f)),
+            Item::Fn(f) if items.fns[f].generics.params.is_empty() => Some(Item::Fn(f)),
             Item::Test(t) => Some(Item::Test(t)),
             Item::Fn(_) | Item::Closure(..) => None,
         })
@@ -563,11 +563,11 @@ fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
 fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     // Each predicate's functions, and the refinement they are of.
-    let mut of: HashMap<u32, usize> = HashMap::new();
+    let mut of: HashMap<FnId, TypeId> = HashMap::new();
     let mut generic = false;
-    for (t, def) in items.types.iter().enumerate() {
+    for (t, def) in items.types.entries() {
         let Some(r) = &def.refinement else { continue };
-        if !items.fns[r.holds as usize].src.is_file() {
+        if !items.fns[r.holds].src.is_file() {
             continue;
         }
         generic = generic || !def.params.is_empty();
@@ -589,14 +589,14 @@ fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         .collect();
     roots.sort_by_key(|r| match r.item {
         Item::Fn(f) => f,
-        _ => 0,
+        _ => FnId::new(0),
     });
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
     let mut out = Vec::new();
     // The refinements that cannot be checked: E1004 at each, once.
     let unchecked = |out: &mut Vec<Diagnostic>, generic: bool| {
         let mut told = HashSet::new();
-        let mut fs: Vec<(&u32, &usize)> = of.iter().collect();
+        let mut fs: Vec<(&FnId, &TypeId)> = of.iter().collect();
         fs.sort();
         for (&f, &t) in fs {
             if items.types[t].params.is_empty() == generic || !told.insert(t) {
@@ -714,31 +714,25 @@ fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     if checked {
         let first = roots.iter().find_map(|r| {
             let (range, module) = match r.item {
-                Item::Fn(f) => (
-                    items.fns[f as usize].name_range,
-                    items.fns[f as usize].module,
-                ),
-                Item::Test(t) => (
-                    items.tests[t as usize].name_range,
-                    items.tests[t as usize].module,
-                ),
+                Item::Fn(f) => (items.fns[f].name_range, items.fns[f].module),
+                Item::Test(t) => (items.tests[t].name_range, items.tests[t].module),
                 Item::Closure(..) => return None,
             };
             let message =
                 format!("checking the manifest's `alloc = \"checked\"` for the program {over}");
             let d = Diagnostic::error(Code::E1004, range, message);
             let ds = moddil_sema::in_file(items, r.item, &[d]);
-            (items.mod_of(module) == 0 && !ds.is_empty()).then_some(ds)
+            (items.mod_of(module) == ModId::ROOT && !ds.is_empty()).then_some(ds)
         });
         out.extend(first.unwrap_or_default());
     }
     let mut own = Vec::new();
-    for (f, sig) in items.fns.iter().enumerate() {
+    for (f, sig) in items.fns.entries() {
         if !sig.no_alloc || !sig.src.is_file() {
             continue;
         }
         if sig.generics.params.is_empty() {
-            own.push(moddil_mir::Instance::new(Item::Fn(f as u32), Vec::new()));
+            own.push(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
             continue;
         }
         let message = format!(
@@ -746,14 +740,14 @@ fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             sig.name
         );
         let d = Diagnostic::error(Code::E1004, sig.name_range, message);
-        out.extend(moddil_sema::in_file(items, Item::Fn(f as u32), &[d]));
+        out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
     }
     match moddil_mir::call_graph(&mono, &own, CAP) {
         Some(graph) => out.extend(allocation_in(items, &graph, false)),
         None => {
             for r in &own {
                 let Item::Fn(f) = r.item else { continue };
-                let sig = &items.fns[f as usize];
+                let sig = &items.fns[f];
                 let message = format!("checking `#[no_alloc]` for `{}` {over}", sig.name);
                 let d = Diagnostic::error(Code::E1004, sig.name_range, message);
                 out.extend(moddil_sema::in_file(items, r.item, &[d]));
@@ -777,7 +771,7 @@ fn allocation_in(
     };
     let promises = |i: usize| {
         owner(i).is_some_and(|instance| match instance.item.owner() {
-            Item::Fn(f) => items.fns[f as usize].no_alloc,
+            Item::Fn(f) => items.fns[f].no_alloc,
             _ => false,
         })
     };
@@ -785,10 +779,10 @@ fn allocation_in(
     let own = |i: usize| {
         owner(i).is_some_and(|instance| match instance.item.owner() {
             Item::Fn(f) => {
-                let sig = &items.fns[f as usize];
-                sig.src.is_file() && items.mod_of(sig.module) == 0
+                let sig = &items.fns[f];
+                sig.src.is_file() && items.mod_of(sig.module) == ModId::ROOT
             }
-            Item::Test(t) => items.mod_of(items.tests[t as usize].module) == 0,
+            Item::Test(t) => items.mod_of(items.tests[t].module) == ModId::ROOT,
             Item::Closure(..) => false,
         })
     };
@@ -819,8 +813,8 @@ fn allocation_in(
             // A drop has no place of its own: the function's name.
             let range = if range.is_empty() {
                 match instance.item.owner() {
-                    Item::Fn(f) => items.fns[f as usize].name_range,
-                    Item::Test(t) => items.tests[t as usize].name_range,
+                    Item::Fn(f) => items.fns[f].name_range,
+                    Item::Test(t) => items.tests[t].name_range,
                     Item::Closure(..) => range,
                 }
             } else {
@@ -877,10 +871,10 @@ fn check_growth(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     else {
         return Vec::new();
     };
-    let (Item::Fn(f) | Item::Closure(f, false, _)) = instance.item else {
+    let (Item::Fn(f) | Item::Closure(Home::Fn(f), _)) = instance.item else {
         return Vec::new();
     };
-    let sig = &items.fns[f as usize];
+    let sig = &items.fns[f];
     let message = format!(
         "`{}` is reached with type arguments that grow without end: each instance of it \
          reaches one with other, larger type arguments (`f::<T>` calling `f::<Option<T>>`), \
@@ -930,7 +924,9 @@ fn unchecked(db: &dyn Db, program: Program, generic: &Generic, values: &[Item]) 
 /// not compute theirs once.
 fn generic_values(db: &dyn Db, program: Program) -> Vec<Item> {
     let items = moddil_sema::item_tree(db, program);
-    let consts = (0..items.fns.len() as u32)
+    let consts = items
+        .fns
+        .ids()
         .map(Item::Fn)
         .filter(|item| generic_value(db, program, *item).is_some());
     let blocks = moddil_sema::reported_owners(db, program)
@@ -943,7 +939,7 @@ fn generic_values(db: &dyn Db, program: Program) -> Vec<Item> {
             let exprs = moddil_sema::body(db, o).body.exprs.iter();
             exprs
                 .filter(|(_, x)| matches!(x.kind, ExprKind::ConstBlock(_)))
-                .map(move |(e, _)| Item::Closure(f, false, e.into_raw().into_u32()))
+                .map(move |(e, _)| Item::Closure(Home::Fn(f), e.into_raw().into_u32()))
         });
     consts.chain(blocks).collect()
 }
@@ -956,12 +952,15 @@ fn generic_value(db: &dyn Db, program: Program, item: Item) -> Option<(Item, Tex
     let items = moddil_sema::item_tree(db, program);
     match item {
         Item::Fn(f) => {
-            let sig = &items.fns[f as usize];
+            let sig = &items.fns[f];
             (sig.is_const_item() && sig.has_body && !items.is_frozen_const(f))
                 .then(|| (item, sig.name_range, format!("`{}`", sig.name)))
         }
-        Item::Closure(i, test, e) => {
-            let base = if test { Item::Test(i) } else { Item::Fn(i) };
+        Item::Closure(home, e) => {
+            let base = match home {
+                Home::Fn(f) => Item::Fn(f),
+                Home::Test(t) => Item::Test(t),
+            };
             let owner = Owner::new(db, program, base);
             let body = &moddil_sema::body(db, owner).body;
             let id = ExprId::from_raw(la_arena::RawIdx::from_u32(e));
@@ -984,8 +983,8 @@ fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[Ty]) -> Str
         .collect::<Vec<_>>()
         .join(", ");
     let name = match item.owner() {
-        Item::Fn(f) => items.fns[f as usize].name.clone(),
-        Item::Test(t) => format!("test \"{}\"", items.tests[t as usize].name),
+        Item::Fn(f) => items.fns[f].name.clone(),
+        Item::Test(t) => format!("test \"{}\"", items.tests[t].name),
         Item::Closure(..) => "a closure".to_string(),
     };
     let named = if args.is_empty() {

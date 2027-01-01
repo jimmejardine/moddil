@@ -4,7 +4,7 @@
 //! scope) and a [`Scope`] (what the names in types refer to). The lowering is split by topic:
 //! [`paths`] (what a value path names), [`exprs`] and [`patterns`].
 
-use crate::items::Lang;
+use crate::items::LangType;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -14,7 +14,10 @@ use crate::hir::{
 };
 use crate::items::{Container, Def, FnSig, Src};
 use crate::resolve::{Scope, generic_args, resolve_type};
-use crate::{Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
+use crate::{
+    AdtId, Code, Db, Diagnostic, FnId, Item, ItemTree, ModuleId, Owner, ParamId, TraitId, Ty,
+    TypeId,
+};
 
 mod exprs;
 mod fold;
@@ -45,10 +48,10 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     let program = owner.program(db);
     let items = crate::typed_item_tree(db, program);
     let (src, module) = match owner.item(db) {
-        Item::Fn(i) => (items.fns[i as usize].src, items.fns[i as usize].module),
+        Item::Fn(i) => (items.fns[i].src, items.fns[i].module),
         Item::Closure(..) => unreachable!("a closure's body is its function's or test's"),
         Item::Test(t) => {
-            let t = &items.tests[t as usize];
+            let t = &items.tests[t];
             (Src::File(t.file), t.module)
         }
     };
@@ -56,10 +59,10 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     // An example in a doc comment (`test.doc.1`): its own source, whose ranges are the file's.
     let example = match owner.item(db) {
         Item::Test(i)
-            if !items.tests[i as usize].property
-                && node_at(&root, K::TEST_ITEM, items.tests[i as usize].node).is_none() =>
+            if !items.tests[i].property
+                && node_at(&root, K::TEST_ITEM, items.tests[i].node).is_none() =>
         {
-            let at = items.tests[i as usize].node;
+            let at = items.tests[i].node;
             moddil_syntax::doc_examples(&root, text)
                 .into_iter()
                 .find(|e| e.range == at)
@@ -73,13 +76,13 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     let text = example.as_ref().map_or(text, |e| e.source.as_str());
     let mut cx = Lowerer::new(items, text, src, module);
     match owner.item(db) {
-        Item::Fn(i) => cx.function(&items.fns[i as usize], &root),
+        Item::Fn(i) => cx.function(&items.fns[i], &root),
         // One that is not run: its function needs more than a test has.
-        Item::Test(i) if !crate::runs(db, program, &items.tests[i as usize]) => cx.nothing(),
-        Item::Test(i) if items.tests[i as usize].property => {
-            cx.property(&items.tests[i as usize], &root);
+        Item::Test(i) if !crate::runs(db, program, &items.tests[i]) => cx.nothing(),
+        Item::Test(i) if items.tests[i].property => {
+            cx.property(&items.tests[i], &root);
         }
-        Item::Test(i) => cx.test(&items.tests[i as usize], &root),
+        Item::Test(i) => cx.test(&items.tests[i], &root),
         Item::Closure(..) => {}
     }
     cx.out
@@ -106,13 +109,13 @@ impl Binds {
 enum Resolved {
     Local(LocalId),
     /// A function, with the type arguments for its own parameters.
-    Fn(u32, Vec<Ty>),
+    Fn(FnId, Vec<Ty>),
     /// A struct (variant 0) or an enum's variant, with the type's arguments.
-    Ctor(u32, u32, Vec<Ty>),
+    Ctor(AdtId, u32, Vec<Ty>),
     /// `Type::name`.
     AssocFn(Ty, String, TextRange, Option<Vec<Ty>>),
     /// `Trait::name`: the trait, the method, the trait's arguments and the method's.
-    TraitFn(u32, u32, Vec<Ty>, Option<Vec<Ty>>),
+    TraitFn(TraitId, FnId, Vec<Ty>, Option<Vec<Ty>>),
 }
 
 struct Lowerer<'a> {
@@ -141,7 +144,7 @@ struct Lowerer<'a> {
     src: Src,
     /// The parts of the template being lowered, innermost last (`comptime.template.part.1`):
     /// each one's function, and the closure its call is in.
-    parts: Vec<(u32, Option<ExprId>)>,
+    parts: Vec<(FnId, Option<ExprId>)>,
     /// How many `unsafe` blocks the expression being lowered is in (`expr.unsafe.1`).
     unsafe_depth: u32,
     /// While a selectable function's rest is lowered: where its receive is, and the local that
@@ -157,7 +160,7 @@ struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     /// A lowerer of a body in module `module` of source `src`, whose text is `text`.
-    fn new(items: &'a ItemTree, text: &'a str, src: Src, module: u32) -> Lowerer<'a> {
+    fn new(items: &'a ItemTree, text: &'a str, src: Src, module: ModuleId) -> Lowerer<'a> {
         Lowerer {
             text,
             items,
@@ -254,12 +257,12 @@ impl<'a> Lowerer<'a> {
         self.types.template = sig.template.as_ref().map(|t| (t.var.as_str(), &t.ty));
         match sig.container {
             Container::Impl(k) => {
-                let imp = &items.impls[k as usize];
+                let imp = &items.impls[k];
                 self.types.self_ty = Some(imp.self_ty.clone());
                 self.types.impl_assoc = imp.trait_ref.clone().map(|t| (t, imp.assoc.clone()));
             }
             Container::Trait(t) => {
-                self.types.self_ty = Some(Ty::Param(0, "Self".into()));
+                self.types.self_ty = Some(Ty::Param(ParamId::SELF, "Self".into()));
                 self.types.trait_ctx = Some(t);
             }
             Container::Free => {}
@@ -323,11 +326,11 @@ impl<'a> Lowerer<'a> {
 
     /// The body of refinement `t`'s `new` (`refine.new.1`), whose signature is `sig`:
     /// `{ let (ok, v) = holds(self); if ok { v as X } else { fail RefinementError { … } } }`.
-    fn refinement_new(&mut self, sig: &FnSig, t: u32) -> ExprId {
+    fn refinement_new(&mut self, sig: &FnSig, t: TypeId) -> ExprId {
         let items = self.items;
         let range = sig.name_range;
         let this = self.out.body.params[0];
-        let def = &items.types[t as usize];
+        let def = &items.types[t];
         let r = def.refinement.as_ref().expect("a refinement");
         // With `new`'s type parameters, which are the refinement's.
         let holds = self.alloc(
@@ -417,7 +420,7 @@ impl<'a> Lowerer<'a> {
             )]),
             range,
         );
-        let Some(adt) = self.items.lang(Lang::RefinementError) else {
+        let Some(adt) = self.items.lang(LangType::RefinementError) else {
             return self.missing(range);
         };
         let err = self.alloc(
@@ -541,7 +544,7 @@ impl<'a> Lowerer<'a> {
 
     /// `let local = Cap { 0, … };`: a root capability of type `adt`, its handle zero
     /// (`test.cap.1`).
-    fn root_capability(&mut self, local: LocalId, adt: u32, range: TextRange) -> Stmt {
+    fn root_capability(&mut self, local: LocalId, adt: AdtId, range: TextRange) -> Stmt {
         let init = self.zeroed(adt, range);
         let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
         Stmt::Let {
@@ -556,8 +559,8 @@ impl<'a> Lowerer<'a> {
 impl Lowerer<'_> {
     /// `Cap { 0, … }`: struct `adt` with each field zero, one that is a struct itself (the
     /// handles `Stdio` hands out) made so too.
-    fn zeroed(&mut self, adt: u32, range: TextRange) -> ExprId {
-        let types: Vec<Ty> = self.items.adts[adt as usize].variants[0]
+    fn zeroed(&mut self, adt: AdtId, range: TextRange) -> ExprId {
+        let types: Vec<Ty> = self.items.adts[adt].variants[0]
             .fields
             .iter()
             .map(|f| f.ty.clone())
@@ -567,7 +570,7 @@ impl Lowerer<'_> {
             .enumerate()
             .map(|(k, ty)| {
                 let value = match ty {
-                    Ty::Adt(inner, ..) if !self.items.adts[*inner as usize].is_enum => {
+                    Ty::Adt(inner, ..) if !self.items.adts[*inner].is_enum => {
                         self.zeroed(*inner, range)
                     }
                     _ => self.alloc(ExprKind::Int(ast::IntValue::from(0)), range),

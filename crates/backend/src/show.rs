@@ -4,10 +4,9 @@
 //! show `main`'s result with). What holds the bytes is a [`Memory`]: native code's own, while
 //! the values are alive, or a snapshot of a WASM module's.
 
-use moddil_sema::Lang;
 use std::collections::HashMap;
 
-use moddil_sema::{ItemTree, Shape as VariantShape, Ty};
+use moddil_sema::{AdtId, ItemTree, LangType, Shape as VariantShape, Ty};
 pub use moddil_show::Memory;
 use moddil_show::{Fields, Node, Pointee, Types, Variant};
 
@@ -165,7 +164,7 @@ impl<'a> Show<'a> {
                 value: moddil_layout::ERROR_VALUE,
                 members: ms
                     .iter()
-                    .filter_map(|t| Some((t.adt()?, self.describe(t))))
+                    .filter_map(|t| Some((t.adt()?.raw(), self.describe(t))))
                     .collect(),
             },
             Ty::Buf(elem) => Node::Buf {
@@ -174,8 +173,8 @@ impl<'a> Show<'a> {
             },
             // A `String` is shown as its text, in quotes; a `Vec` as the literal that makes one.
             Ty::Adt(a, ..)
-                if let vec = items.lang(Lang::Vec) == Some(*a)
-                    && (vec || items.lang(Lang::String) == Some(*a)) =>
+                if let vec = items.lang(LangType::Vec) == Some(*a)
+                    && (vec || items.lang(LangType::String) == Some(*a)) =>
             {
                 let Shape::Fields(fs) = &l.shape else {
                     return Node::Opaque(ty.to_string());
@@ -211,7 +210,7 @@ impl<'a> Show<'a> {
                 for (v, fs) in fields.iter().enumerate() {
                     let def = items.variant(*a, v as u32);
                     variants.push(Variant {
-                        path: items.adts[*a as usize].path(v as u32),
+                        path: items.adts[*a].path(v as u32),
                         fields: match def.shape {
                             VariantShape::Unit => Fields::Unit,
                             VariantShape::Tuple => Fields::Tuple,
@@ -250,7 +249,11 @@ impl<'a> Show<'a> {
     /// The error at `p`, tagged: its value, as the member of `errors` its id says.
     pub fn error(&mut self, mem: &dyn Memory, errors: &[Ty], p: u64) -> String {
         let id = mem.bits(p, 8) as u32;
-        match errors.iter().find(|t| t.adt() == Some(id)).cloned() {
+        match errors
+            .iter()
+            .find(|t| t.adt().map(AdtId::raw) == Some(id))
+            .cloned()
+        {
             Some(t) => self.render(mem, &t, p + u64::from(moddil_layout::ERROR_VALUE)),
             None => "<an error>".to_string(),
         }

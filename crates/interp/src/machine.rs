@@ -5,8 +5,7 @@ use moddil_mir::{
     AggregateKind, Body, CatchOp, FnKind, Intrinsic, MemOp, Place, Projection, PtrOp, Rvalue,
     Statement, Terminator, TrapClass,
 };
-use moddil_sema::Lang;
-use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
+use moddil_sema::{Callee, ConstValue, Db, FileId, FnId, Item, LangType, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use crate::calls::{CallPlan, plan};
@@ -14,7 +13,7 @@ use crate::dispatch::Dispatch;
 use crate::natives::Natives;
 use crate::ops;
 use crate::sched::{Outcome, Scheduler};
-use crate::stack::{Frame, PendingDrop, Ret, Stack};
+use crate::stack::{Frame, PendingDrop, Ret, Stack, Static};
 use crate::value::{Pointer, Value};
 use crate::{MAX_DEPTH, Observer, Stop, Trap};
 
@@ -307,8 +306,8 @@ impl<'a> Machine<'a> {
         let name = self.stack.shown(v.clone()).render(items);
         let ty = match &v {
             Value::Adt { adt, .. } => {
-                let n = items.adts[*adt as usize].generics.params.len();
-                items.adts[*adt as usize].ty_with(*adt, vec![Ty::Error; n])
+                let n = items.adts[*adt].generics.params.len();
+                items.adts[*adt].ty_with(*adt, vec![Ty::Error; n])
             }
             _ => Ty::Error,
         };
@@ -582,7 +581,7 @@ impl<'a> Machine<'a> {
             }
             Statement::Trace { step, range, note } => {
                 use moddil_mir::TraceStep as S;
-                let file = self.stack.body().src.file().unwrap_or(0);
+                let file = self.stack.body().src.file().unwrap_or(FileId::new(0));
                 // The note's text: a `&str`, shown as Moddil source, without its quotes.
                 let text = note.as_ref().map(|n| {
                     let v = self.stack.operand(n);
@@ -661,7 +660,11 @@ impl<'a> Machine<'a> {
             }
             Statement::Observe { range, value } => {
                 let v = self.stack.shown(self.stack.operand(value));
-                observer(self.stack.body().src.file().unwrap_or(0), *range, v);
+                observer(
+                    self.stack.body().src.file().unwrap_or(FileId::new(0)),
+                    *range,
+                    v,
+                );
             }
             // A mark runs nothing: its call was not run (`Machine::terminator`). Where the
             // proven checks are kept to be checked, it is one of them.
@@ -801,7 +804,7 @@ impl<'a> Machine<'a> {
                 let error = self.stack.operand(e);
                 if self.stack.at_root() {
                     return Some(Err(Stop::Failed {
-                        file: self.stack.body().src.file().unwrap_or(0),
+                        file: self.stack.body().src.file().unwrap_or(FileId::new(0)),
                         range: self.stack.terminator_span(),
                         error: self.stack.shown(error),
                         trace: self
@@ -1013,7 +1016,7 @@ impl<'a> Machine<'a> {
     /// The value of const item `f` for the instance of type arguments `targs`, computed in the
     /// run, where it is used (`comptime.static.1`): under the run's hash seed. It was checked
     /// when compiling, so it does not fail, unless it is one whose value needs its own.
-    fn const_value(&mut self, f: u32, targs: Vec<Ty>) -> Value {
+    fn const_value(&mut self, f: FnId, targs: Vec<Ty>) -> Value {
         let _in = Evaluating::enter(Item::Fn(f), &targs);
         let how = Run {
             type_args: targs,
@@ -1093,7 +1096,7 @@ impl<'a> Machine<'a> {
             }
             Rvalue::StaticRef(callee) => {
                 let f = &callee.func();
-                if let Some(r) = self.stack.static_ref(*f) {
+                if let Some(r) = self.stack.static_ref(Static::of(*f)) {
                     return r;
                 }
                 if Evaluating::is(Item::Fn(*f), &[]) {
@@ -1106,12 +1109,12 @@ impl<'a> Machine<'a> {
                     && let Ok(Ok(fv)) = crate::frozen(self.db, self.program, *f)
                 {
                     let v = crate::frozen::thaw(&mut self.stack, &fv);
-                    self.stack.set_static(*f, v);
-                    return self.stack.static_ref(*f).expect("set");
+                    self.stack.set_static(Static::of(*f), v);
+                    return self.stack.static_ref(Static::of(*f)).expect("set");
                 }
                 let v = self.const_value(*f, Vec::new());
-                self.stack.set_static(*f, v);
-                self.stack.static_ref(*f).expect("just set")
+                self.stack.set_static(Static::of(*f), v);
+                self.stack.static_ref(Static::of(*f)).expect("just set")
             }
             Rvalue::Use(a) => self.stack.take(a),
             Rvalue::Unary(op, a) => ops::unary(*op, self.stack.operand(a)),
@@ -1200,7 +1203,7 @@ impl<'a> Machine<'a> {
                 self.stack.take(a)
             }
             // `Box<T>` as `Box<dyn Trait>`: its value keeps its type (`type.box.dyn.1`).
-            Rvalue::Unsize(a, from) if matches!(self.concrete(from), Ty::Adt(b, ..) if Some(b) == self.dispatch.items().lang(Lang::Box)) =>
+            Rvalue::Unsize(a, from) if matches!(self.concrete(from), Ty::Adt(b, ..) if Some(b) == self.dispatch.items().lang(LangType::Box)) =>
             {
                 let Ty::Adt(_, _, args) = self.concrete(from) else {
                     unreachable!()
@@ -1233,7 +1236,7 @@ impl<'a> Machine<'a> {
             // its type where it is, as a box's does, for every owner.
             Rvalue::Unsize(a, from)
                 if matches!(self.concrete(from), Ty::Adt(b, ..)
-                    if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(b) == self.dispatch.items().lang(n))) =>
+                    if [LangType::Rc, LangType::Weak].iter().any(|&n| Some(b) == self.dispatch.items().lang(n))) =>
             {
                 let Ty::Adt(_, _, args) = self.concrete(from) else {
                     unreachable!()

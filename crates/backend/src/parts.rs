@@ -2,53 +2,49 @@
 //! mod that has some of it.
 
 use moddil_mir::{Code, Instance};
-use moddil_sema::{Item, ItemTree, ProgramFile, Src, Ty};
+use moddil_sema::{FileId, Item, ItemTree, ModId, ProgramFile, Src, Ty};
 use sha2::{Digest, Sha256};
 
 /// The unit of the program's own mod: the program's first.
-pub const OWN: u32 = 0;
+pub const OWN: ModId = ModId::ROOT;
 
 /// The unit of what names no mod: the prelude's functions, and the glue of types no mod
 /// declares.
-pub const PRELUDE: u32 = u32::MAX;
+pub const PRELUDE: ModId = ModId::PRELUDE;
 
 /// The mod a thing from `src` is written in, which a derived one has from where its
 /// `derive` is: `None` for the prelude's.
-fn mod_of(files: &[ProgramFile], src: Src, origin: Option<u32>) -> Option<u32> {
+fn mod_of(files: &[ProgramFile], src: Src, origin: Option<FileId>) -> Option<ModId> {
     let file = match src {
         Src::File(f) => Some(f),
         Src::Derived => origin,
         Src::Prelude => None,
     };
-    files.get(file? as usize).map(|f| f.mod_)
+    files.get(file?.index()).map(|f| f.mod_)
 }
 
 /// The mod a function, a test or a closure is written in.
-fn mod_of_item(items: &ItemTree, files: &[ProgramFile], item: Item) -> Option<u32> {
+fn mod_of_item(items: &ItemTree, files: &[ProgramFile], item: Item) -> Option<ModId> {
     match item.owner() {
         Item::Fn(f) => {
-            let sig = items.fns.get(f as usize)?;
+            let sig = items.fns.get(f)?;
             mod_of(files, sig.src, sig.origin.map(|o| o.file))
         }
-        Item::Test(t) => mod_of(files, Src::File(items.tests.get(t as usize)?.file), None),
+        Item::Test(t) => mod_of(files, Src::File(items.tests.get(t)?.file), None),
         Item::Closure(..) => None,
     }
 }
 
 /// The mods `ty` names, added to `mods`: those its structs, enums, refinements, traits and
 /// closures are written in.
-fn mods_of(items: &ItemTree, files: &[ProgramFile], ty: &Ty, mods: &mut Vec<u32>) {
+fn mods_of(items: &ItemTree, files: &[ProgramFile], ty: &Ty, mods: &mut Vec<ModId>) {
     let found = std::cell::RefCell::new(Vec::new());
     ty.any(&|t| {
         let of = match t {
-            Ty::Adt(a, ..) => {
-                (items.adts.get(*a as usize)).and_then(|d| mod_of(files, d.src, None))
-            }
-            Ty::Refined(r, ..) => {
-                (items.types.get(*r as usize)).and_then(|d| mod_of(files, d.src, None))
-            }
+            Ty::Adt(a, ..) => (items.adts.get(*a)).and_then(|d| mod_of(files, d.src, None)),
+            Ty::Refined(r, ..) => (items.types.get(*r)).and_then(|d| mod_of(files, d.src, None)),
             Ty::Dyn(tr, _) => {
-                (items.traits.get(tr.trait_ as usize)).and_then(|d| mod_of(files, d.src, None))
+                (items.traits.get(tr.trait_)).and_then(|d| mod_of(files, d.src, None))
             }
             Ty::Closure(c) => mod_of_item(items, files, c.owner),
             Ty::Anon(a) => mod_of_item(items, files, a.owner),
@@ -64,7 +60,7 @@ fn mods_of(items: &ItemTree, files: &[ProgramFile], ty: &Ty, mods: &mut Vec<u32>
 /// The unit `code`'s function is compiled in: the program's own mod's if it names anything
 /// of that mod; or else the mod its item is written in, or the last its type names; the
 /// prelude's if it names none.
-pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
+pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> ModId {
     let mut named = Vec::new();
     let mut tys = |tys: &[Ty]| {
         for ty in tys {
@@ -97,10 +93,10 @@ pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> u32 {
 }
 
 /// The name of unit `unit`'s part: its mod's, or the prelude's.
-pub fn name_of(items: &ItemTree, unit: u32) -> String {
+pub fn name_of(items: &ItemTree, unit: ModId) -> String {
     match unit {
         PRELUDE => "the prelude".to_string(),
-        m => (items.mods.get(m as usize)).map_or_else(|| format!("mod {m}"), |d| d.name.clone()),
+        m => (items.mods.get(m)).map_or_else(|| format!("mod {m}"), |d| d.name.clone()),
     }
 }
 

@@ -11,13 +11,13 @@ use super::{Local, Lowerer, node_at};
 use crate::hir::{ExprId, ExprKind, LocalId, PatKind, Stmt};
 use crate::items::{Part, PartParam};
 use crate::resolve::resolve_type;
-use crate::{Code, Ty};
+use crate::{Code, FnId, Ty};
 
 impl<'a> Lowerer<'a> {
     /// The call `node` of `func`, which is `part`.
-    pub(super) fn part_call(&mut self, func: u32, part: &'a Part, node: &SyntaxNode) -> ExprId {
+    pub(super) fn part_call(&mut self, func: FnId, part: &'a Part, node: &SyntaxNode) -> ExprId {
         let range = node.text_range();
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         let why = if self.template.is_none() {
             Some("a part of a template is called only by a template, or by another part of one")
         } else if sig.src != self.src {
@@ -123,13 +123,13 @@ impl<'a> Lowerer<'a> {
     /// and only `reflected` and `names` are in scope.
     fn within_part<T>(
         &mut self,
-        func: u32,
+        func: FnId,
         var: &'a str,
         reflected: Vec<(String, Reflect)>,
         names: Names,
         lower: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let module = self.items.fns[func as usize].module;
+        let module = self.items.fns[func].module;
         let template = self.types.template.map(|(_, ty)| (var, ty));
         let outer = (
             std::mem::replace(&mut self.names, names),
@@ -159,7 +159,7 @@ impl<'a> Lowerer<'a> {
 
     /// The type `written` in part `func`'s signature, where `var` names the template's type.
     /// What is wrong with it is reported where the part is collected.
-    fn part_type(&mut self, func: u32, var: &'a str, written: Option<ast::Type>) -> Ty {
+    fn part_type(&mut self, func: FnId, var: &'a str, written: Option<ast::Type>) -> Ty {
         let Some(t) = written else { return Ty::Error };
         self.within_part(func, var, Vec::new(), Names::default(), |this| {
             resolve_type(&t, &this.types, &mut Vec::new())

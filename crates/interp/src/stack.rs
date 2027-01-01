@@ -2,7 +2,7 @@
 //! borrow is a [`Pointer`] into a frame, and only this module reads or writes through one.
 
 use moddil_mir::{Body, Const, Local, Operand, Place, Projection, Statement, Terminator};
-use moddil_sema::{Db, ItemTree, Program, Src, Ty};
+use moddil_sema::{AdtId, Db, FileId, FnId, ItemTree, Program, Src, Ty};
 use moddil_syntax::TextRange;
 
 use crate::cmem::{CMEM, CMem, Pinned};
@@ -34,8 +34,22 @@ pub(crate) enum Ret {
     TryBuf(Pointer, usize, Box<Value>, (i64, i64), usize, Pointer),
 }
 
+/// A value kept as static data, by its number: a pointer to one has the number for its local.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Static(u32);
+
+impl Static {
+    /// The empty slice, which `core::gpu`'s calls give.
+    pub(crate) const EMPTY: Static = Static(u32::MAX - 1);
+
+    /// The value of const item `f`.
+    pub(crate) fn of(f: FnId) -> Static {
+        Static(f.raw())
+    }
+}
+
 /// A destructor call waiting to run: the function, its type arguments, and the value.
-pub(crate) type DropCall = (u32, Vec<Ty>, Value);
+pub(crate) type DropCall = (FnId, Vec<Ty>, Value);
 
 /// One call being run.
 pub(crate) struct Frame<'a> {
@@ -123,7 +137,7 @@ pub(crate) struct Stack<'a> {
     homes: std::cell::Cell<bool>,
     /// The values of the const items borrowed so far: static data, which a [`Pointer`] with
     /// [`STATIC`] for its frame points into.
-    statics: std::collections::HashMap<u32, Value>,
+    statics: std::collections::HashMap<Static, Value>,
     /// The values `core::ffi::into_raw` keeps alive behind a raw pointer (`ffi.core.1`), which a
     /// [`Pointer`] with [`HEAP`] for its frame points into, until `from_raw` takes them back.
     heap: std::collections::HashMap<u32, Value>,
@@ -135,7 +149,7 @@ pub(crate) struct Stack<'a> {
     /// Where each text is, so a position's text is told from other text (`text.pos.1`).
     pub(crate) texts: crate::texts::Texts<Pointer>,
     /// Each `const { }` block's static number, by its item.
-    blocks: std::collections::HashMap<(moddil_sema::Item, Vec<Ty>), u32>,
+    blocks: std::collections::HashMap<(moddil_sema::Item, Vec<Ty>), Static>,
 }
 
 /// The frame of a pointer to static data: the const item is its local.
@@ -260,14 +274,14 @@ impl<'a> Stack<'a> {
         self.current = t;
     }
 
-    /// A borrow of const item `f`'s value, if it has been computed.
-    pub(crate) fn static_ref(&self, f: u32) -> Option<Value> {
-        self.statics.contains_key(&f).then(|| {
+    /// A borrow of static `s`'s value, if it has been computed.
+    pub(crate) fn static_ref(&self, s: Static) -> Option<Value> {
+        self.statics.contains_key(&s).then(|| {
             Value::Ref(
                 Pointer {
                     task: 0,
                     frame: STATIC,
-                    local: f,
+                    local: s.0,
                     path: Path::new(),
                     span: None,
                 },
@@ -276,17 +290,17 @@ impl<'a> Stack<'a> {
         })
     }
 
-    /// The static number of a `const { }` block's value (`comptime.block.2`), or of a generic
+    /// The static of a `const { }` block's value (`comptime.block.2`), or of a generic
     /// const's (`comptime.static.1`), by its item and its instance's type arguments: numbered
     /// after the functions, so it never meets a const item's.
-    pub(crate) fn block_static(&mut self, item: moddil_sema::Item, targs: Vec<Ty>) -> u32 {
-        let next = u32::MAX / 2 + self.blocks.len() as u32;
+    pub(crate) fn block_static(&mut self, item: moddil_sema::Item, targs: Vec<Ty>) -> Static {
+        let next = Static(u32::MAX / 2 + self.blocks.len() as u32);
         *self.blocks.entry((item, targs)).or_insert(next)
     }
 
-    /// Keeps const item `f`'s value as static data.
-    pub(crate) fn set_static(&mut self, f: u32, v: Value) {
-        self.statics.insert(f, v);
+    /// Keeps `v` as the value of static `s`.
+    pub(crate) fn set_static(&mut self, s: Static, v: Value) {
+        self.statics.insert(s, v);
     }
 
     /// What the run has given C (`ffi.native.2`).
@@ -500,7 +514,7 @@ impl<'a> Stack<'a> {
         &self,
         range: Option<TextRange>,
         at_call: bool,
-    ) -> (u32, TextRange, bool) {
+    ) -> (FileId, TextRange, bool) {
         let top = self.top();
         if at_call && self.frames().len() > 1 {
             let caller = self
@@ -511,7 +525,7 @@ impl<'a> Stack<'a> {
                 .find(|f| !f.tracked())
                 .unwrap_or(top);
             return (
-                caller.body.src.file().unwrap_or(0),
+                caller.body.src.file().unwrap_or(FileId::new(0)),
                 caller.call_site(),
                 false,
             );
@@ -528,7 +542,7 @@ impl<'a> Stack<'a> {
             .find(|f| !f.tracked())
             .unwrap_or(top);
         (
-            caller.body.src.file().unwrap_or(0),
+            caller.body.src.file().unwrap_or(FileId::new(0)),
             caller.call_site(),
             false,
         )
@@ -648,7 +662,7 @@ impl<'a> Stack<'a> {
     /// applied, or, through a value kept as its bytes, the place in them.
     fn find(&self, ptr: &Pointer) -> Found<'_> {
         let mut v = if ptr.frame == STATIC {
-            &self.statics[&ptr.local]
+            &self.statics[&Static(ptr.local)]
         } else if ptr.frame == HEAP {
             &self.heap[&ptr.local]
         } else {
@@ -857,7 +871,7 @@ impl<'a> Stack<'a> {
 
     /// The struct or enum and the variant of the value at `place`, if it is one of those,
     /// without copying it.
-    pub(crate) fn tag_of(&self, place: &Place) -> Option<(u32, u32)> {
+    pub(crate) fn tag_of(&self, place: &Place) -> Option<(AdtId, u32)> {
         let ptr = self.resolve(place);
         let tag = |v: &Value| match v {
             Value::Adt { adt, variant, .. } => Some((*adt, *variant)),

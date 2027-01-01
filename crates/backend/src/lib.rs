@@ -9,6 +9,7 @@ mod run;
 pub mod show;
 
 use moddil_mir::{CompileError, TrapClass};
+use moddil_sema::FileId;
 use moddil_syntax::{Runner, TextRange};
 
 pub use image::Image;
@@ -53,7 +54,7 @@ pub enum Native {
     /// deadlock, what each task waits for.
     Trap(
         TrapClass,
-        u32,
+        FileId,
         TextRange,
         Vec<(TextRange, Option<String>)>,
         Option<String>,
@@ -63,15 +64,15 @@ pub enum Native {
     /// An error left the run: where it was raised (the file and its source), the error as
     /// Moddil source, its trace (`err.trace.1`), and the types of the errors suppressed with it
     /// (`err.suppressed.1`).
-    Failed(u32, TextRange, String, Vec<TraceStep>, Vec<String>),
+    Failed(FileId, TextRange, String, Vec<TraceStep>, Vec<String>),
 }
 
 /// An observed `// =>` value: the file, the expression and its value as Moddil source.
-pub type Observed = (u32, TextRange, String);
+pub type Observed = (FileId, TextRange, String);
 
 /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note written
 /// after the `?`.
-pub type TraceStep = (u32, TextRange, Option<String>);
+pub type TraceStep = (FileId, TextRange, Option<String>);
 
 /// How a run or a build goes: the order its tasks run in, and how many threads its code may
 /// run on.

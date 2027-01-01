@@ -9,7 +9,7 @@ use moddil_mir::{
     BlockId, Body, Code, Instance, Mono, Operand, Place, SimdOp, Site, Terminator, TrapClass,
 };
 use moddil_rt::RtFn;
-use moddil_sema::{ClosureTy, Db, Item, ItemTree, Program, TraitRef, Ty};
+use moddil_sema::{ClosureTy, Db, FileId, FnId, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{Ir, PlaceRef, Val};
@@ -33,7 +33,7 @@ pub struct Ctx<'a> {
     /// The instance's type arguments, which a `const { }` block's value is computed for.
     pub targs: &'a [Ty],
     /// The file its code is from.
-    pub file: u32,
+    pub file: FileId,
     /// Whether it is `#[track_caller]`, the prelude's or derived code: its traps are reported
     /// where untracked code called it.
     pub tracked: bool,
@@ -74,7 +74,7 @@ impl<'a> Ctx<'a> {
             Code::Item(Instance { item, targs }) => (
                 targs,
                 matches!(item, Item::Closure(..)),
-                matches!(item, Item::Fn(f) if items.fns[*f as usize].bounded),
+                matches!(item, Item::Fn(f) if items.fns[*f].bounded),
             ),
             Code::Drop(_)
             | Code::Rebias(_)
@@ -86,7 +86,7 @@ impl<'a> Ctx<'a> {
         Ctx {
             body,
             targs,
-            file: body.src.file().unwrap_or(0),
+            file: body.src.file().unwrap_or(FileId::new(0)),
             tracked: body.track_caller || !body.src.is_file(),
             closure,
             safe_points: preempts && !bounded,
@@ -172,12 +172,12 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     fn error_vtables(&mut self, errors: &Ty) -> Result<Self::V, CompileError>;
     /// Function `f`'s address as a C function pointer (`type.fnptr.1`): a C function's own, or
     /// a Moddil function's C-ABI wrapper's.
-    fn fn_pointer(&mut self, f: u32) -> Result<Self::V, CompileError>;
+    fn fn_pointer(&mut self, f: FnId) -> Result<Self::V, CompileError>;
     /// A C-ABI drop of `ty`, which needs one, for the runtime.
     fn c_drop(&mut self, ty: &Ty) -> Result<Self::V, CompileError>;
     /// The address of `const` item `f`'s slot for `targs`, its value a `ty`
     /// ([`moddil_layout::statics`]).
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Self::V, CompileError>;
+    fn static_slot(&mut self, f: FnId, targs: &[Ty], ty: &Ty) -> Result<Self::V, CompileError>;
     /// The address of what the scheduler runs a task of closure type `c` with.
     fn task_code(&mut self, c: &ClosureTy) -> Result<Self::V, CompileError>;
     /// The address of the word that holds the running task's number, in code that may run on
@@ -187,7 +187,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     /// (`comptime.static.1`).
     fn frozen_static(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<Self::V>, CompileError>;
@@ -198,7 +198,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     // ----- functions -------------------------------------------------------------------------
 
     /// Function `f` for `targs`, declared (and to be compiled).
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, CompileError>;
+    fn declare_fn(&mut self, f: FnId, targs: &[Ty]) -> Result<Self::Func, CompileError>;
     /// An instance, declared.
     fn declare(&mut self, instance: &Instance) -> Result<Self::Func, CompileError>;
     /// A closure's body, or what calls it once, declared.
@@ -270,8 +270,12 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     // ----- C, and vectors --------------------------------------------------------------------
 
     /// A call of C function `f` (`ffi.extern.1`), in the platform's C convention.
-    fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef<Self>)
-    -> Result<(), CompileError>;
+    fn foreign(
+        &mut self,
+        f: FnId,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<(), CompileError>;
     /// A call of a C function pointer (`type.fnptr.1`), of the value with the arguments' tuple.
     fn fn_ptr_call(
         &mut self,
@@ -351,7 +355,7 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     }
 
     /// As [`Emit::trap`], at `range` of file `file`.
-    fn trap_in(&mut self, class: TrapClass, file: u32, range: TextRange) {
+    fn trap_in(&mut self, class: TrapClass, file: FileId, range: TextRange) {
         let cx = self.cx();
         let (file, range) = match cx.in_call {
             Some(call) => (cx.file, call),
@@ -366,13 +370,13 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     /// A trap of kind `class` reported at `range` of file `file` and nowhere else, whatever
     /// code this is: a kernel's check that failed on the GPU, which is reported where the
     /// kernel's source makes it (`gpu.trap.1`), not where the code that learnt of it is.
-    fn trap_there(&mut self, class: TrapClass, file: u32, range: TextRange) {
+    fn trap_there(&mut self, class: TrapClass, file: FileId, range: TextRange) {
         self.trap_site(class, file, range, false);
     }
 
     /// Ends the block with a trap of kind `class` at `range` of file `file`, in tracked code
     /// or not.
-    fn trap_site(&mut self, class: TrapClass, file: u32, range: TextRange, tracked: bool) {
+    fn trap_site(&mut self, class: TrapClass, file: FileId, range: TextRange, tracked: bool) {
         let mut n = self.number_site(Site::Trap(class, file, range));
         // A trap no isolated scope takes says so in its site's top bit, which the runtime
         // takes off.

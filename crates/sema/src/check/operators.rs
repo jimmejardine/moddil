@@ -6,23 +6,22 @@ use moddil_syntax::TextRange;
 use crate::hir::{BinaryOp, CompareOp, ExprId, ExprKind, UnaryOp};
 use crate::traits::Answer;
 use crate::ty::TraitRef;
-use crate::{Code, Ty};
+use crate::{Callee, Code, FnId, Ty};
 
 use super::Checker;
 use super::units::Operands;
-use crate::Callee;
-use crate::items::Lang;
+use crate::items::LangTrait;
 
 impl Checker<'_> {
     /// The prelude trait for an operator, and its method.
-    pub(super) fn op_trait(&self, name: Lang, method: &str) -> Option<(TraitRef, u32)> {
+    pub(super) fn op_trait(&self, name: LangTrait, method: &str) -> Option<(TraitRef, FnId)> {
         let tr = self.items.lang_ref(name)?;
-        let def = &self.items.traits[tr.trait_ as usize];
+        let def = &self.items.traits[tr.trait_];
         let m = def
             .methods
             .iter()
             .copied()
-            .find(|&m| self.items.fns[m as usize].name == method)?;
+            .find(|&m| self.items.fns[m].name == method)?;
         Some((tr, m))
     }
 
@@ -100,7 +99,7 @@ impl Checker<'_> {
         range: TextRange,
         symbol: &str,
         operand: &Ty,
-        names: (Lang, &str),
+        names: (LangTrait, &str),
     ) -> Option<Ty> {
         self.operator_with(e, range, symbol, operand, None, names)
     }
@@ -114,14 +113,10 @@ impl Checker<'_> {
         symbol: &str,
         operand: &Ty,
         rhs: Option<&Ty>,
-        (tr, method): (Lang, &str),
+        (tr, method): (LangTrait, &str),
     ) -> Option<Ty> {
         let (mut trait_ref, func) = self.op_trait(tr, method)?;
-        let generic = self.items.traits[trait_ref.trait_ as usize]
-            .generics
-            .params
-            .len()
-            > 1;
+        let generic = self.items.traits[trait_ref.trait_].generics.params.len() > 1;
         if generic {
             trait_ref.args = vec![rhs.unwrap_or(operand).clone()].into();
         }
@@ -141,7 +136,7 @@ impl Checker<'_> {
         let mut args = vec![operand.clone()];
         args.extend(trait_ref.args.iter().cloned());
         self.out.calls.insert(e, Callee::Trait { func, args });
-        let def = &self.items.traits[trait_ref.trait_ as usize];
+        let def = &self.items.traits[trait_ref.trait_];
         let out = match def.assoc.iter().position(|(n, _)| n == "Output") {
             Some(i) => Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
                 self_ty: operand.clone(),
@@ -178,7 +173,7 @@ impl Checker<'_> {
             return match self.norm(&b) {
                 Ty::Int | Ty::Num(_) => Ty::quantity(b, u),
                 Ty::Infer(_) if self.solver.table.lit_kind(&b).is_some() => Ty::quantity(b, u),
-                bt => match self.operator(e, range, "-", &bt, (Lang::Neg, "neg")) {
+                bt => match self.operator(e, range, "-", &bt, (LangTrait::Neg, "neg")) {
                     Some(Ty::Error) | None => Ty::Error,
                     Some(t) => Ty::quantity(t, u),
                 },
@@ -213,9 +208,9 @@ impl Checker<'_> {
             }
             _ => {
                 let names = if op == UnaryOp::Neg {
-                    (Lang::Neg, "neg")
+                    (LangTrait::Neg, "neg")
                 } else {
-                    (Lang::Not, "not")
+                    (LangTrait::Not, "not")
                 };
                 self.operator(e, range, sym, &t, names).unwrap_or(Ty::Error)
             }
@@ -275,11 +270,11 @@ impl Checker<'_> {
             return lt;
         }
         let names = match op {
-            BinaryOp::Add => Some((Lang::Add, "add")),
-            BinaryOp::Sub => Some((Lang::Sub, "sub")),
-            BinaryOp::Mul => Some((Lang::Mul, "mul")),
-            BinaryOp::Div => Some((Lang::Div, "div")),
-            BinaryOp::Rem => Some((Lang::Rem, "rem")),
+            BinaryOp::Add => Some((LangTrait::Add, "add")),
+            BinaryOp::Sub => Some((LangTrait::Sub, "sub")),
+            BinaryOp::Mul => Some((LangTrait::Mul, "mul")),
+            BinaryOp::Div => Some((LangTrait::Div, "div")),
+            BinaryOp::Rem => Some((LangTrait::Rem, "rem")),
             _ => None,
         };
         let lit = self.solver.table.lit_kind(&lt).is_some();
@@ -430,12 +425,12 @@ impl Checker<'_> {
                 ),
                 _ => {
                     let (tr, method) = match op {
-                        CompareOp::Eq => (Lang::PartialEq, "eq"),
-                        CompareOp::Ne => (Lang::PartialEq, "ne"),
-                        CompareOp::Lt => (Lang::PartialOrd, "lt"),
-                        CompareOp::Le => (Lang::PartialOrd, "le"),
-                        CompareOp::Gt => (Lang::PartialOrd, "gt"),
-                        CompareOp::Ge => (Lang::PartialOrd, "ge"),
+                        CompareOp::Eq => (LangTrait::PartialEq, "eq"),
+                        CompareOp::Ne => (LangTrait::PartialEq, "ne"),
+                        CompareOp::Lt => (LangTrait::PartialOrd, "lt"),
+                        CompareOp::Le => (LangTrait::PartialOrd, "le"),
+                        CompareOp::Gt => (LangTrait::PartialOrd, "gt"),
+                        CompareOp::Ge => (LangTrait::PartialOrd, "ge"),
                     };
                     if let Some((trait_ref, func)) = self.op_trait(tr, method) {
                         if self.solver.implements(&j, &trait_ref) == Answer::No {

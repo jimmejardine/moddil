@@ -69,10 +69,9 @@ impl FnLowering<'_, '_, '_> {
         };
         let func = items
             .fns
-            .iter()
-            .enumerate()
-            .find(|(i, f)| f.name == "word" && items.trait_of(*i as u32) == Some(t))
-            .map(|(i, _)| i as u32)
+            .entries()
+            .find(|(i, f)| f.name == "word" && items.trait_of(*i) == Some(t))
+            .map(|(i, _)| i)
             .ok_or("`Pixel::word`")?;
         let Call::Direct(word, _) = &*self.l.mono.method(func, vec![pixel.clone()]) else {
             return Err(CompileError::unsupported(format!(

@@ -5,6 +5,7 @@
 //! carry documentation; the structs and fields say what they are.
 #![allow(missing_docs)]
 
+use crate::{FileId, FnId, ModId, TestId};
 use moddil_project::Capabilities;
 use moddil_syntax::target::Target;
 
@@ -41,7 +42,7 @@ pub struct Program {
     /// some.
     #[default]
     #[returns(ref)]
-    pub trusted: Vec<u32>,
+    pub trusted: Vec<ModId>,
     /// What a check of this very program found before, if the one that made the program has
     /// it ([`Kept`]): its items and effects are these, and are not collected again.
     #[default]
@@ -166,16 +167,13 @@ impl Kept {
     }
 }
 
-/// A file's index in its [`Program`].
-pub type FileId = u32;
-
 /// A file of a program, and the module it is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ProgramFile {
     /// The file.
     pub source: SourceFile,
     /// The mod it belongs to, by index.
-    pub mod_: u32,
+    pub mod_: ModId,
     /// The module's path in its mod: empty for the root module, `["book", "levels"]` for
     /// `book/levels.moddil`.
     pub module: Vec<String>,
@@ -193,7 +191,7 @@ pub struct ModInfo {
     /// Its name, as its manifest gives it.
     pub name: String,
     /// The mods it depends on: the name it calls each by, and the mod's index.
-    pub deps: Vec<(String, u32)>,
+    pub deps: Vec<(String, ModId)>,
     /// Whether it is a stub (`mod.stub.1`).
     pub stub: bool,
     /// The capabilities its manifest declares (`mod.caps.1`).
@@ -228,7 +226,7 @@ pub(crate) fn checked_for(target: Target) -> Target {
 
 impl Program {
     /// Has the program trust `mods` from here on ([`Program::trusted`]).
-    pub fn trust(self, db: &mut Database, mods: Vec<u32>) {
+    pub fn trust(self, db: &mut Database, mods: Vec<ModId>) {
         use salsa::Setter;
         self.set_trusted(db).to(mods);
     }
@@ -260,7 +258,7 @@ impl Program {
     /// does not depend on the file stays found.
     pub fn retext(self, db: &mut Database, file: FileId, text: String) {
         use salsa::Setter;
-        let source = self.files(db)[file as usize].source;
+        let source = self.files(db)[file.index()].source;
         source.set_text(db).to(text);
     }
 
@@ -271,7 +269,7 @@ impl Program {
             db,
             vec![ProgramFile {
                 source,
-                mod_: 0,
+                mod_: ModId::ROOT,
                 module: Vec::new(),
                 exe: false,
                 compiler_from: None,
@@ -347,14 +345,14 @@ impl Program {
         mods: &[ModInfo],
         target: Target,
     ) -> Option<Program> {
-        if mods.len() < 2 || files.iter().all(|f| f.mod_ == 0) {
+        if mods.len() < 2 || files.iter().all(|f| f.mod_ == ModId::ROOT) {
             return None;
         }
         let files = files
             .iter()
             .map(|f| ProgramFile {
                 source: match f.mod_ {
-                    0 => SourceFile::new(db, f.source.path(db).clone(), String::new()),
+                    ModId::ROOT => SourceFile::new(db, f.source.path(db).clone(), String::new()),
                     _ => f.source,
                 },
                 ..f.clone()
@@ -372,7 +370,7 @@ impl Program {
             .iter()
             .map(|f| ProgramFile {
                 source: SourceFile::new(db, f.display.clone(), f.text.clone()),
-                mod_: f.mod_,
+                mod_: ModId::new(f.mod_ as usize),
                 module: f.module.clone(),
                 exe: f.exe,
                 compiler_from: None,
@@ -383,7 +381,9 @@ impl Program {
             .iter()
             .map(|m| ModInfo {
                 name: m.name.clone(),
-                deps: m.deps.clone(),
+                deps: (m.deps.iter())
+                    .map(|(name, d)| (name.clone(), ModId::new(*d as usize)))
+                    .collect(),
                 stub: m.stub,
                 capabilities: m.capabilities,
                 alloc_checked: m.alloc_checked,
@@ -417,31 +417,43 @@ pub struct Owner<'db> {
 )]
 pub enum Item {
     /// `fn`.
-    Fn(u32),
+    Fn(FnId),
     /// `test`.
-    Test(u32),
-    /// A closure: the index of the function (or, if the flag is set, test) whose body it is
-    /// written in, and its expression's index in that body. Its body has its own MIR; it is
-    /// checked with the body it is in.
-    Closure(u32, bool, u32),
+    Test(TestId),
+    /// A closure: whose body it is written in, and its expression's index in that body. Its body
+    /// has its own MIR; it is checked with the body it is in.
+    Closure(Home, u32),
+}
+
+/// What a closure is written in the body of.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum Home {
+    /// `fn`.
+    Fn(FnId),
+    /// `test`.
+    Test(TestId),
 }
 
 impl Item {
     /// The function or test whose body this is, or is written in.
     pub fn owner(self) -> Item {
         match self {
-            Item::Closure(i, false, _) => Item::Fn(i),
-            Item::Closure(i, true, _) => Item::Test(i),
+            Item::Closure(Home::Fn(i), _) => Item::Fn(i),
+            Item::Closure(Home::Test(i), _) => Item::Test(i),
             item => item,
         }
     }
 
     /// The closure at expression `expr` of the body of `owner` (a function or test).
     pub fn closure(owner: Item, expr: u32) -> Item {
-        match owner.owner() {
-            Item::Test(i) => Item::Closure(i, true, expr),
-            Item::Fn(i) | Item::Closure(i, _, _) => Item::Closure(i, false, expr),
-        }
+        let home = match owner {
+            Item::Fn(i) => Home::Fn(i),
+            Item::Test(i) => Home::Test(i),
+            Item::Closure(home, _) => home,
+        };
+        Item::Closure(home, expr)
     }
 }
 
@@ -515,18 +527,18 @@ pub enum Evaluated {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LengthRequest {
     /// The program's files: each one's path, text, mod and module path.
-    pub files: Vec<(String, String, u32, Vec<String>)>,
+    pub files: Vec<(String, String, ModId, Vec<String>)>,
     /// Its mods.
     pub mods: Vec<ModInfo>,
     /// The target the program is built for.
     pub target: Target,
     /// The calls: each one's file, by its index in `files`, and where it starts and ends there.
-    pub calls: Vec<(u32, u32, u32)>,
+    pub calls: Vec<(FileId, u32, u32)>,
     /// For each call, whether its value may be of another type than `int`: it is all of a const
     /// argument (`at::<{ made() }>()`, `generic.const.5`).
     pub whole: Vec<bool>,
     /// The const items to run for their values (`generic.const.5`): each one's file and name.
-    pub items: Vec<(u32, String)>,
+    pub items: Vec<(FileId, String)>,
 }
 
 /// A tag to evaluate for its literal's fields: the program of the tag's mod (mod 0) and its
@@ -534,7 +546,7 @@ pub struct LengthRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TagRequest {
     /// The program's files: each one's path, text, mod and module path.
-    pub files: Vec<(String, String, u32, Vec<String>)>,
+    pub files: Vec<(String, String, ModId, Vec<String>)>,
     /// Its mods.
     pub mods: Vec<ModInfo>,
     /// The module the tag is in, by its path in mod 0.

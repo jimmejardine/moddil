@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Write};
 
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
 use moddil_backend::TraceStep;
-use moddil_sema::{Diagnostic, ItemTree, Severity};
+use moddil_sema::{Diagnostic, FileId, ItemTree, Severity};
 use moddil_syntax::TextRange;
 
 fn config() -> Config {
@@ -71,7 +71,7 @@ pub(crate) enum Stopped {
     /// A trap: where, what (its class, and its reason if it has one), and, for a failed
     /// `assert`, each part of its condition with its value if it was evaluated.
     Trap {
-        file: u32,
+        file: FileId,
         range: TextRange,
         what: String,
         parts: Vec<(TextRange, Option<String>)>,
@@ -81,7 +81,7 @@ pub(crate) enum Stopped {
     /// An error left it: where, the error as Moddil source, its trace (`err.trace.1`) and the
     /// errors suppressed with it (`err.suppressed.1`).
     Failed {
-        file: u32,
+        file: FileId,
         range: TextRange,
         error: String,
         trace: Vec<TraceStep>,
@@ -150,7 +150,7 @@ impl Stopped {
         db: &dyn moddil_sema::Db,
         program: moddil_sema::Program,
         class: moddil_mir::TrapClass,
-        file: u32,
+        file: FileId,
         range: TextRange,
     ) -> String {
         use moddil_mir::TrapClass;
@@ -245,7 +245,7 @@ impl Stopped {
                 parts,
                 waits,
             } => {
-                let (name, text) = &files[*file as usize];
+                let (name, text) = &files[file.index()];
                 let span = (name.as_str(), range.to_range());
                 let mut report = Report::build(ReportKind::Error, span.clone())
                     .with_config(config())
@@ -269,7 +269,7 @@ impl Stopped {
                 trace,
                 suppressed,
             } => {
-                let (name, text) = &files[*file as usize];
+                let (name, text) = &files[file.index()];
                 let span = (name.as_str(), range.to_range());
                 let mut report = Report::build(ReportKind::Error, span.clone())
                     .with_config(config())
@@ -286,7 +286,7 @@ impl Stopped {
                     .write((name.as_str(), Source::from(text.as_str())), w);
             }
             Stopped::NotCompiled(d) => {
-                let (name, text) = &files[d.file as usize];
+                let (name, text) = &files[d.file.index()];
                 let colour = std::io::stderr().is_terminal();
                 diagnostic_to(w, colour, name, text, d);
             }
@@ -320,7 +320,7 @@ fn trace_lines(files: &[(String, String)], trace: &[TraceStep]) -> Vec<String> {
         .enumerate()
         .map(|(i, (file, range, note))| {
             let (name, text) = files
-                .get(*file as usize)
+                .get(file.index())
                 .map_or(("", ""), |(n, t)| (n.as_str(), t.as_str()));
             let (line, col) = moddil_syntax::line_col(text, range.start);
             let what = if i == 0 { "raised at" } else { "passed on at" };
@@ -337,10 +337,10 @@ fn trace_lines(files: &[(String, String)], trace: &[TraceStep]) -> Vec<String> {
 pub(crate) fn wrong_values(
     w: &mut dyn Write,
     files: &[(String, String)],
-    file: u32,
+    file: FileId,
     wrong: &[(TextRange, String)],
 ) {
-    let (name, text) = &files[file as usize];
+    let (name, text) = &files[file.index()];
     for (range, message) in wrong {
         let span = (name.as_str(), range.to_range());
         let report = Report::build(ReportKind::Error, span.clone())

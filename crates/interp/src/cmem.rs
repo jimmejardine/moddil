@@ -21,7 +21,7 @@ use std::sync::Arc;
 use moddil_ffi::CType;
 use moddil_layout::c_abi::{CLayout, Part};
 use moddil_layout::{Layouts, NATIVE_WORD, Scalar, Shape};
-use moddil_sema::{ItemTree, Num, Ty};
+use moddil_sema::{AdtId, FnId, ItemTree, Num, Ty};
 
 use crate::value::{Cap, Path, Pointer, Value};
 
@@ -41,7 +41,7 @@ pub(crate) struct CMem {
     /// The address of the copy kept of what each pointer into a const item's value points to.
     consts: HashMap<Pointer, u64>,
     /// The callbacks given to C: their code's address, and the function it runs.
-    callbacks: HashMap<u64, u32>,
+    callbacks: HashMap<u64, FnId>,
     /// The places in C's memory pointers have reached (an address and a type), by index, and
     /// the index of each.
     places: RefCell<Places>,
@@ -61,8 +61,8 @@ pub(crate) fn size_align(items: &ItemTree, ty: &Ty) -> Result<(usize, usize), St
     }
     match &base {
         // A struct's fields are C's too.
-        Ty::Adt(a, ..) if items.adts[*a as usize].repr_c => {
-            for f in &items.adts[*a as usize].variants[0].fields {
+        Ty::Adt(a, ..) if items.adts[*a].repr_c => {
+            for f in &items.adts[*a].variants[0].fields {
                 size_align(items, &f.ty)?;
             }
         }
@@ -85,8 +85,8 @@ fn stride(items: &ItemTree, ty: &Ty) -> Result<usize, String> {
 }
 
 /// Field `i` of `#[repr(C)]` struct `adt`: its offset and its type.
-pub(crate) fn field(items: &ItemTree, adt: u32, i: u32) -> Result<(usize, Ty), String> {
-    let def = &items.adts[adt as usize];
+pub(crate) fn field(items: &ItemTree, adt: AdtId, i: u32) -> Result<(usize, Ty), String> {
+    let def = &items.adts[adt];
     let ty = Ty::Adt(adt, def.name.as_str().into(), Vec::new().into());
     // Its fields are C's types, so its layout is C's.
     size_align(items, &ty)?;
@@ -107,7 +107,7 @@ fn layout(items: &ItemTree, ty: &Ty) -> Result<CLayout, String> {
     CLayout::flatten(size as u32, align as u32, ty, |t| {
         Ok(match t {
             Ty::Adt(a, ..) => Part::Fields(
-                (0..items.adts[*a as usize].variants[0].fields.len() as u32)
+                (0..items.adts[*a].variants[0].fields.len() as u32)
                     .map(|i| field(items, *a, i).map(|(off, t)| (off as u32, t)))
                     .collect::<Result<_, _>>()?,
             ),
@@ -139,9 +139,7 @@ pub(crate) fn ctype(items: &ItemTree, ty: &Ty) -> Result<CType, String> {
                 return Err(format!("`{n}`, of an odd width, given to C", n = n.name()));
             }
         },
-        Ty::Adt(a, ..) if items.adts[*a as usize].repr_c => {
-            CType::Struct(Arc::new(layout(items, ty)?))
-        }
+        Ty::Adt(a, ..) if items.adts[*a].repr_c => CType::Struct(Arc::new(layout(items, ty)?)),
         t => return Err(format!("a `{t}` given to C")),
     })
 }
@@ -206,7 +204,8 @@ impl CMem {
                     .map(|t| ctype(items, t))
                     .collect::<Result<Vec<_>, _>>()?;
                 let hold = self.hold().clone();
-                let code = moddil_ffi::callback(&hold, u64::from(*f), &params, &ctype(items, r)?)?;
+                let code =
+                    moddil_ffi::callback(&hold, u64::from(f.raw()), &params, &ctype(items, r)?)?;
                 self.callbacks.insert(code as u64, *f);
                 code as u64
             }
@@ -286,7 +285,7 @@ impl CMem {
         ty: &Ty,
     ) -> Result<Value, String> {
         if let Ty::Adt(a, ..) = ty {
-            let n = items.adts[*a as usize].variants[0].fields.len();
+            let n = items.adts[*a].variants[0].fields.len();
             let mut fields = Vec::with_capacity(n);
             for i in 0..n {
                 let (off, t) = field(items, *a, i as u32)?;

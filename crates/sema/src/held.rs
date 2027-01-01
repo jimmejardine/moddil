@@ -18,11 +18,12 @@
 //! types than a program holds ([`ItemTree::WALKED`]): [`Held::open`] then says the value may
 //! hold anything, and every question answers so.
 
+use crate::ParamId;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::items::{Def, ItemTree, Lang};
+use crate::items::{Def, ItemTree, LangTrait, LangType};
 use crate::ty::{Num, Ty};
 
 /// How a part of a value is reached from the value.
@@ -372,7 +373,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
         }
         Ty::Dyn(tr, fixed) => {
             // A closure keeps nothing of what its `dyn` type says it is called with.
-            let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+            let closure = [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
                 .into_iter()
                 .any(|l| tree.lang(l) == Some(tr.trait_));
             let args = if closure { Via::Lent } else { via.named() };
@@ -410,7 +411,7 @@ fn holds_of(tree: &ItemTree, part: &Part, open: &mut bool) -> Vec<Part> {
             }
         }
         Ty::Adt(a, _, args) => {
-            let n = tree.adts.get(*a as usize).map_or(0, |d| d.variants.len());
+            let n = tree.adts.get(*a).map_or(0, |d| d.variants.len());
             for v in 0..n as u32 {
                 for t in tree.field_types(ty, v) {
                     add(&t, via, true);
@@ -494,7 +495,7 @@ impl ItemTree {
     }
 
     fn is_view_adt(&self, t: &Ty) -> bool {
-        matches!(t, Ty::Adt(a, ..) if self.adts.get(*a as usize).is_some_and(|d| d.is_view))
+        matches!(t, Ty::Adt(a, ..) if self.adts.get(*a).is_some_and(|d| d.is_view))
     }
 
     /// Whether `ty` is a `dyn Trait + Owned`, or a `dyn Trait` whose trait has `Owned` as a
@@ -506,7 +507,7 @@ impl ItemTree {
         if ty.dyn_says_owned() {
             return true;
         }
-        self.lang(Lang::Owned).is_some_and(|o| {
+        self.lang(LangTrait::Owned).is_some_and(|o| {
             crate::traits::with_supertraits(self, ty, d)
                 .iter()
                 .any(|t| t.trait_ == o)
@@ -528,10 +529,10 @@ impl ItemTree {
     /// parameters and is no view. Each field of such a one is asked about where it is
     /// written, so none holds a borrow that this would be the one to find; and asking each
     /// field of a large model about all of it would take the square of its size.
-    pub(crate) fn shows_view(&self, ty: &Ty, collecting: u32) -> bool {
+    pub(crate) fn shows_view(&self, ty: &Ty, collecting: usize) -> bool {
         let settled = |t: &Ty| {
-            matches!(t, Ty::Adt(a, ..) if *a >= collecting
-            && self.adts.get(*a as usize).is_some_and(|d| {
+            matches!(t, Ty::Adt(a, ..) if a.index() >= collecting
+            && self.adts.get(*a).is_some_and(|d| {
                 !d.is_view && d.generics.params.is_empty()
             }))
         };
@@ -593,7 +594,7 @@ impl ItemTree {
     /// borrow in a value of it: nothing in it is a `&mut` borrow, a closure or a type not
     /// known to the function, but its type parameters that `open` says nothing is asked of,
     /// whose values it can only move.
-    pub fn holds_no_borrow(&self, ty: &Ty, open: &dyn Fn(u32) -> bool) -> bool {
+    pub fn holds_no_borrow(&self, ty: &Ty, open: &dyn Fn(ParamId) -> bool) -> bool {
         !self.holds_where(ty, &|t| match t {
             Ty::Param(i, _) => !open(*i),
             other => matches!(
@@ -626,7 +627,7 @@ impl ItemTree {
     fn is_cell(&self, t: &Ty) -> bool {
         matches!(t, Ty::Adt(a, ..)
             if self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
-                || [Lang::Sender, Lang::Receiver]
+                || [LangType::Sender, LangType::Receiver]
                     .into_iter()
                     .any(|key| self.lang(key) == Some(*a)))
     }
@@ -666,7 +667,7 @@ impl ItemTree {
     /// say have it ([`ItemTree::allocators`]). Memory allocated with no `unsafe` code comes
     /// from a value of such a type.
     pub fn may_allocate(&self, ty: &Ty, bounded: &[Ty]) -> bool {
-        let Some(alloc) = self.lang(Lang::Alloc) else {
+        let Some(alloc) = self.lang(LangTrait::Alloc) else {
             return false;
         };
         let held = self.held(ty);
@@ -697,7 +698,7 @@ impl ItemTree {
     /// The types the bounds `preds` say are allocators: those bounded by `Alloc`, or by a
     /// trait that has it.
     pub fn allocators(&self, preds: &[crate::Pred]) -> Vec<Ty> {
-        let Some(alloc) = self.lang(Lang::Alloc) else {
+        let Some(alloc) = self.lang(LangTrait::Alloc) else {
             return Vec::new();
         };
         crate::traits::elaborate(self, preds)
@@ -712,7 +713,7 @@ impl ItemTree {
     fn is_shared_state(&self, t: &Ty) -> bool {
         unknown(t)
             || self.is_cell(t)
-            || matches!(t, Ty::Adt(a, ..) if self.lang(Lang::Scope) == Some(*a))
+            || matches!(t, Ty::Adt(a, ..) if self.lang(LangType::Scope) == Some(*a))
     }
 
     /// Whether dropping a value of type `ty` gives memory back to the allocator it came from
@@ -735,7 +736,7 @@ impl ItemTree {
                 self.is_shared_state(&p.ty)
                     || matches!(p.ty, Ty::Ptr(..))
                     || matches!(&p.ty, Ty::Adt(a, ..)
-                        if [Lang::Rc, Lang::Weak].into_iter().any(|k| self.lang(k) == Some(*a)))
+                        if [LangType::Rc, LangType::Weak].into_iter().any(|k| self.lang(k) == Some(*a)))
             }
             _ => matches!(p.ty, Ty::Buf(_) | Ty::Ptr(..)) || unknown(&p.ty),
         })
@@ -776,10 +777,10 @@ impl ItemTree {
                     Ty::Dyn(..) => !keeps_nothing(&p.ty),
                     t if unknown(t) => true,
                     Ty::Adt(a, _, args) => {
-                        let shared = [Lang::Rc, Lang::Weak]
+                        let shared = [LangType::Rc, LangType::Weak]
                             .into_iter()
                             .any(|k| self.lang(k) == Some(*a));
-                        let channel = [Lang::Sender, Lang::Receiver]
+                        let channel = [LangType::Sender, LangType::Receiver]
                             .into_iter()
                             .any(|k| self.lang(k) == Some(*a));
                         (shared && args.iter().any(|t| self.shared_writes(t)))
@@ -799,7 +800,7 @@ impl ItemTree {
             p.via == Via::Own
                 && match &p.ty {
                     Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) => true,
-                    Ty::Adt(a, ..) => self.is_cell(&p.ty) || self.lang(Lang::Scope) == Some(*a),
+                    Ty::Adt(a, ..) => self.is_cell(&p.ty) || self.lang(LangType::Scope) == Some(*a),
                     _ => false,
                 }
         })

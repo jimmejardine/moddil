@@ -9,7 +9,9 @@
 //! [`Permits::of_closure`] for a closure's call (`view.borrow.6`). Nothing about a body, or
 //! about the types a call gives, goes into one.
 
-use moddil_sema::{Container, ItemTree, Keep, Lang, Pred, Seen, TraitRef, Ty};
+use moddil_sema::{
+    Container, FnId, ItemTree, Keep, LangTrait, ParamId, Pred, Seen, TraitId, TraitRef, Ty,
+};
 
 /// What of an argument may be somewhere after a call.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -87,7 +89,7 @@ impl Permits {
 
     /// What the signature of function `func` permits: of the trait's declaration, for an
     /// impl's method.
-    pub(super) fn of_fn(items: &ItemTree, func: u32) -> Permits {
+    pub(super) fn of_fn(items: &ItemTree, func: FnId) -> Permits {
         match super::trait_method(items, func) {
             // Its type parameters are the trait's, not those the method is called with.
             Some(t) => Permits::of_decl(items, t),
@@ -98,8 +100,8 @@ impl Permits {
     /// What the signature of function `func` permits, as it is declared: for an impl's
     /// method, its own, which bounds what it can do with values of its type parameters
     /// (`view.borrow.4`), though its callers see the trait's.
-    fn of_decl(items: &ItemTree, func: u32) -> Permits {
-        let sig = &items.fns[func as usize];
+    fn of_decl(items: &ItemTree, func: FnId) -> Permits {
+        let sig = &items.fns[func];
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let g = Reach::of(items, func);
         let view = |t: &Ty| items.is_view(t) || matches!(t, Ty::Opaque(_));
@@ -282,7 +284,7 @@ pub(super) struct Reach<'a> {
     n: usize,
     reach: Vec<Vec<bool>>,
     /// The traits whose declarations are being read, or were: one met again adds nothing.
-    read: Vec<(u32, Vec<usize>)>,
+    read: Vec<(TraitId, Vec<usize>)>,
     /// The types whose borrows the bounds make a type parameter's value of: what a closure
     /// bound lends its closure (`F: Fn(&T) -> U` makes a `U` of a borrow of a `T`, and of
     /// no other borrow). `None` where a bound does not say which: any borrow.
@@ -303,12 +305,12 @@ pub(super) struct Reach<'a> {
     shared: Vec<Ty>,
     /// The trait whose declaration of a method is read, as its callers see it. A method's
     /// `from` clause says what that method keeps, and nothing of the trait's others.
-    declares: Option<u32>,
+    declares: Option<TraitId>,
 }
 
 impl<'a> Reach<'a> {
     /// Of the signature of function `func`, as it is declared.
-    pub(super) fn of(items: &'a ItemTree, func: u32) -> Self {
+    pub(super) fn of(items: &'a ItemTree, func: FnId) -> Self {
         Self::read(items, func, false)
     }
 
@@ -316,7 +318,7 @@ impl<'a> Reach<'a> {
     /// told. The `from` clauses, which say what the borrows of some parameters do, are read
     /// here as what any borrow may do: the body is then held to the signature
     /// ([`Permits`]).
-    pub(super) fn of_body(items: &'a ItemTree, func: u32) -> Self {
+    pub(super) fn of_body(items: &'a ItemTree, func: FnId) -> Self {
         Self::read(items, func, true)
     }
 
@@ -328,8 +330,8 @@ impl<'a> Reach<'a> {
             .any(|&(p, f)| p as usize == param && into.iter().any(|&b| self.reach[f][b]))
     }
 
-    fn read(items: &'a ItemTree, func: u32, body: bool) -> Self {
-        let sig = &items.fns[func as usize];
+    fn read(items: &'a ItemTree, func: FnId, body: bool) -> Self {
+        let sig = &items.fns[func];
         let params: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
         let mut g = Reach::new(items, sig.generics.params.len());
         if body {
@@ -344,16 +346,16 @@ impl<'a> Reach<'a> {
             _ => None,
         };
         let outer: &[Pred] = match sig.container {
-            Container::Impl(k) => &items.impls[k as usize].generics.preds,
+            Container::Impl(k) => &items.impls[k].generics.preds,
             Container::Trait(t) => {
                 // The impl knows `Self` and the trait's parameters, and what the trait's
                 // declaration says of them: its supertraits, its associated types' bounds
                 // and its other methods.
-                let of = &items.traits[t as usize];
+                let of = &items.traits[t];
                 let own = of.generics.params.len().min(g.n);
                 let args: Vec<Ty> = (of.generics.params.iter().enumerate())
                     .take(own)
-                    .map(|(i, p)| Ty::Param(i as u32, p.name.as_str().into()))
+                    .map(|(i, p)| Ty::Param(ParamId::new(i), p.name.as_str().into()))
                     .collect();
                 if let Some(this) = args.first() {
                     let tr = TraitRef {
@@ -371,7 +373,7 @@ impl<'a> Reach<'a> {
         for p in &preds {
             let shared = preds
                 .iter()
-                .any(|q| q.ty == p.ty && g.is_closure(q.trait_ref.trait_) == Some(Lang::Fn));
+                .any(|q| q.ty == p.ty && g.is_closure(q.trait_ref.trait_) == Some(LangTrait::Fn));
             if shared && !g.shared.contains(&p.ty) {
                 g.shared.push(p.ty.clone());
             }
@@ -407,7 +409,7 @@ impl<'a> Reach<'a> {
     /// bound but closures': what they fail with may hold it all the same.
     pub(super) fn keeps_nothing(&self, t: &Ty) -> bool {
         self.shared.contains(t)
-            && matches!(t, Ty::Param(i, _) if self.bounded.get(*i as usize) == Some(&false))
+            && matches!(t, Ty::Param(i, _) if self.bounded.get(i.index()) == Some(&false))
     }
 
     /// Whether what a value of node `a` holds may come to be held by a value of node `b`.
@@ -454,15 +456,15 @@ impl<'a> Reach<'a> {
             return true;
         };
         let opaque = self.items.holds_where(place, &|t| match t {
-            Ty::Param(i, _) => self.bounded.get(*i as usize) != Some(&false),
+            Ty::Param(i, _) => self.bounded.get(i.index()) != Some(&false),
             Ty::Assoc(_) | Ty::Dyn(..) | Ty::Opaque(_) | Ty::Infer(_) => true,
             _ => false,
         });
         opaque || self.items.holds_lent(place, lent)
     }
 
-    fn is_closure(&self, t: u32) -> Option<Lang> {
-        [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+    fn is_closure(&self, t: TraitId) -> Option<LangTrait> {
+        [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
             .into_iter()
             .find(|&l| self.items.lang(l) == Some(t))
     }
@@ -478,7 +480,7 @@ impl<'a> Reach<'a> {
         let mut out = Vec::new();
         for p in held.parts() {
             match &p.ty {
-                Ty::Param(i, _) if (*i as usize) < self.n => out.push(*i as usize),
+                Ty::Param(i, _) if i.index() < self.n => out.push(i.index()),
                 Ty::Dyn(..) if self.items.may_be_view(&p.ty) => out.push(self.hidden()),
                 // An `impl Trait` hides what it is made of: any type parameter's value too.
                 Ty::Opaque(_) => out.extend((0..self.n).chain([self.hidden()])),
@@ -628,7 +630,7 @@ impl<'a> Reach<'a> {
         }
         // A trait with a method may give a borrow of another type out of a borrow of the
         // value.
-        let decl = &self.items.traits[trait_ref.trait_ as usize];
+        let decl = &self.items.traits[trait_ref.trait_];
         if !decl.methods.is_empty() {
             for &q in &named {
                 if let Some(b) = self.bounded.get_mut(q) {
@@ -653,7 +655,7 @@ impl<'a> Reach<'a> {
         }
         let mut args = vec![of.clone()];
         args.extend(trait_ref.args.iter().cloned());
-        let decl = &self.items.traits[trait_ref.trait_ as usize];
+        let decl = &self.items.traits[trait_ref.trait_];
         // Its supertraits, with the bound's types for the trait's parameters.
         for s in &decl.supertraits {
             let s = s.subst(&args);
@@ -705,14 +707,14 @@ impl<'a> Reach<'a> {
     /// that makes its result, which is no borrow, of one (`item.fn.ret-borrow.2`). Second,
     /// the same of a hidden value: a method takes or gives a `dyn` value that may hold a
     /// borrow, or gives an `impl Trait`.
-    fn trait_writes(&self, t: u32) -> (bool, bool) {
+    fn trait_writes(&self, t: TraitId) -> (bool, bool) {
         self.trait_writes_in(t, &mut vec![t])
     }
 
-    fn trait_writes_in(&self, t: u32, seen: &mut Vec<u32>) -> (bool, bool) {
+    fn trait_writes_in(&self, t: TraitId, seen: &mut Vec<TraitId>) -> (bool, bool) {
         let (mut writes, mut hides) = (false, false);
-        for &m in &self.items.traits[t as usize].methods {
-            let sig = &self.items.fns[m as usize];
+        for &m in &self.items.traits[t].methods {
+            let sig = &self.items.fns[m];
             let opaque = matches!(sig.ret, Ty::Opaque(_));
             let keeps = self.declares != Some(t) && sig.params.iter().any(|p| !p.from.is_empty());
             writes |= sig.ret_lends
@@ -845,7 +847,7 @@ impl<'a> Reach<'a> {
             | Ty::Closure(_)
             | Ty::Anon(_) => true,
             Ty::Param(i, _) => {
-                let i = *i as usize;
+                let i = i.index();
                 self.lent.is_none()
                     || self.bounded.get(i) != Some(&false)
                     || self.called.get(i) != Some(&false)

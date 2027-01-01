@@ -1,7 +1,7 @@
 //! Patterns: testing a place against a pattern and binding its names.
 
 use moddil_sema::hir::{LocalId, PatId, PatKind};
-use moddil_sema::{Ty, tuple_positions};
+use moddil_sema::{AdtId, Ty, TypeId, tuple_positions};
 use moddil_syntax::TextRange;
 
 use super::Builder;
@@ -248,12 +248,12 @@ impl Builder<'_> {
     fn test_refined(
         &mut self,
         pat: PatId,
-        refinement: u32,
+        refinement: TypeId,
         inner: PatId,
         place: &Place,
         fail: BlockId,
     ) {
-        let r = self.items.types[refinement as usize]
+        let r = self.items.types[refinement]
             .refinement
             .as_ref()
             .expect("a refinement");
@@ -477,13 +477,13 @@ impl Builder<'_> {
     fn test_adt(
         &mut self,
         pat: PatId,
-        adt: u32,
+        adt: AdtId,
         variant: u32,
         fields: &[(u32, PatId)],
         place: &Place,
         fail: BlockId,
     ) {
-        let inner = if self.items.adts[adt as usize].is_enum {
+        let inner = if self.items.adts[adt].is_enum {
             let d = self.temp(Ty::Int);
             self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
             self.test_cmp(
@@ -514,7 +514,7 @@ impl Builder<'_> {
         // A `linear struct` it owns is taken apart for good: each field is moved out, so that
         // nothing is left for its `abandon` to run on (`lin.abandon.1`), and what the pattern
         // binds finds the fields where they moved to.
-        let def = &self.items.adts[adt as usize];
+        let def = &self.items.adts[adt];
         if def.linear && !def.is_enum && !place.is_indirect() {
             for (i, t) in self.items.field_types(&ty, 0).into_iter().enumerate() {
                 let from = inner.field(i as u32);

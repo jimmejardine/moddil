@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use moddil_sema::{Checks, Code, Database, Diagnostic, Program, Severity};
+use moddil_sema::{Checks, Code, Database, Diagnostic, FileId, ModId, Program, Severity};
 use moddil_syntax::TextRange;
 use sha2::{Digest, Sha256};
 
@@ -326,7 +326,7 @@ fn keys(db: &Database, program: Program) -> Vec<(String, Parts)> {
         let deps = std::mem::take(&mut own.deps);
         let settings = Sha256::new().chain_update(format!("{:?}\n{own:?}", program.target(db)));
         parts.push(("s".to_string(), hex(settings)));
-        for f in files.iter().filter(|f| f.mod_ as usize == m) {
+        for f in files.iter().filter(|f| f.mod_.index() == m) {
             let text = f.source.text(db);
             let hash = Sha256::new()
                 .chain_update(format!("{} {:?}\0", f.exe, f.compiler_from))
@@ -338,7 +338,7 @@ fn keys(db: &Database, program: Program) -> Vec<(String, Parts)> {
             parts.push((format!("f{module}"), hex(hash)));
         }
         for (name, dep) in deps {
-            let k = key(db, program, dep as usize, keys, open);
+            let k = key(db, program, dep.index(), keys, open);
             parts.push((format!("d{name}"), k));
         }
         open.pop();
@@ -441,11 +441,11 @@ fn why(before: Option<&Parts>, now: &Parts) -> String {
 
 /// The files of mod `m`, by their indices in the program: an entry names a file by its place
 /// among them.
-fn files_of(db: &Database, program: Program, m: usize) -> Vec<u32> {
+fn files_of(db: &Database, program: Program, m: usize) -> Vec<FileId> {
     let files = program.files(db).iter().enumerate();
     files
-        .filter(|(_, f)| f.mod_ as usize == m)
-        .map(|(i, _)| i as u32)
+        .filter(|(_, f)| f.mod_.index() == m)
+        .map(|(i, _)| FileId::new(i))
         .collect()
 }
 
@@ -457,7 +457,7 @@ fn range(v: &serde_json::Value) -> Option<TextRange> {
 }
 
 /// An entry's diagnostics, in the files `files`; `None` if it is not one this compiler wrote.
-fn read(text: &str, files: &[u32]) -> Option<Vec<Diagnostic>> {
+fn read(text: &str, files: &[FileId]) -> Option<Vec<Diagnostic>> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let mut out = Vec::new();
     for d in v.as_array()? {
@@ -480,7 +480,7 @@ fn read(text: &str, files: &[u32]) -> Option<Vec<Diagnostic>> {
     Some(out)
 }
 
-fn written(ds: &[&Diagnostic], files: &[u32]) -> String {
+fn written(ds: &[&Diagnostic], files: &[FileId]) -> String {
     let pair = |r: TextRange| serde_json::json!([r.start, r.end]);
     let all: Vec<serde_json::Value> = ds
         .iter()
@@ -600,8 +600,9 @@ impl Mods {
         if let Some(store) = &store {
             store.used(&read_long_ago);
         }
-        let trusted: Vec<u32> = (0..mods as u32)
-            .filter(|m| kept[*m as usize].is_some())
+        let trusted: Vec<ModId> = (0..mods)
+            .filter(|m| kept[*m].is_some())
+            .map(ModId::new)
             .collect();
         if *program.trusted(db) != trusted {
             program.trust(db, trusted);
@@ -668,8 +669,8 @@ impl Mods {
                 .iter()
                 .filter(|d| {
                     files
-                        .get(d.file as usize)
-                        .is_some_and(|f| f.mod_ as usize == m)
+                        .get(d.file.index())
+                        .is_some_and(|f| f.mod_.index() == m)
                 })
                 .collect();
             // What a template's method found may be of another mod's type.
@@ -948,7 +949,7 @@ pub fn keep_made(db: &Database, program: Program, how: &str, parts: &[Vec<u8>]) 
 pub fn diagnostics_trusting(
     db: &mut Database,
     checks: &Checks,
-    theirs: &[u32],
+    theirs: &[ModId],
     sound: impl Fn(&Database, Program, Program) -> bool,
 ) -> Vec<(Program, Vec<Diagnostic>)> {
     let programs = checks.programs().to_vec();
@@ -969,7 +970,7 @@ pub fn diagnostics_trusting(
 fn trust_theirs(
     db: &mut Database,
     program: Program,
-    theirs: &[u32],
+    theirs: &[ModId],
     sound: &impl Fn(&Database, Program, Program) -> bool,
 ) -> Option<Vec<Diagnostic>> {
     let under = program.under(db).filter(|_| !theirs.is_empty())?;
@@ -980,9 +981,9 @@ fn trust_theirs(
         let mut all = Vec::new();
         let mut long_ago = Vec::new();
         for &m in theirs {
-            let key = &keys[m as usize].0;
+            let key = &keys[m.index()].0;
             let (found, old) = store.entry(key)?;
-            all.extend(read(&found, &files_of(db, program, m as usize))?);
+            all.extend(read(&found, &files_of(db, program, m.index()))?);
             if old {
                 long_ago.push(key.as_str());
             }
@@ -997,10 +998,7 @@ fn trust_theirs(
             // entries: the others then check them with the program, side by side. The file is
             // named for them and this compiler, whatever program depends on them. Without locks
             // each does.
-            let mut of: Vec<&str> = theirs
-                .iter()
-                .map(|m| keys[*m as usize].0.as_str())
-                .collect();
+            let mut of: Vec<&str> = theirs.iter().map(|m| keys[m.index()].0.as_str()).collect();
             of.sort_unstable();
             let of = hex(Sha256::new()
                 .chain_update(compiler())
@@ -1027,13 +1025,13 @@ fn trust_theirs(
                     let mut made = Vec::new();
                     let mut all = Vec::new();
                     for &m in theirs {
-                        let (key, parts) = &keys[m as usize];
-                        let own = files_of(db, program, m as usize);
+                        let (key, parts) = &keys[m.index()];
+                        let own = files_of(db, program, m.index());
                         let ds: Vec<&Diagnostic> =
                             found.iter().filter(|d| own.contains(&d.file)).collect();
                         all.extend(ds.iter().map(|d| (*d).clone()));
-                        let name = program.mods(db)[m as usize].name.as_str();
-                        let id = seen_at(db, program, m as usize);
+                        let name = program.mods(db)[m.index()].name.as_str();
+                        let id = seen_at(db, program, m.index());
                         made.push((key.as_str(), name, written(&ds, &own), id, parts));
                     }
                     store.keep(&made)?;

@@ -9,7 +9,7 @@ use crate::hir::{Arm, Body, ExprId, LocalId, PatId};
 use crate::items::ItemTree;
 use crate::traits::{Answer, Solver};
 use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, Ty, exhaust};
+use crate::{Code, Diagnostic, TraitId, Ty, exhaust};
 
 /// A bound a type must meet, found while checking.
 pub(super) struct Obligation {
@@ -33,7 +33,7 @@ impl Obligations {
         &self,
         solver: &mut Solver,
         ty: &Ty,
-        pick: impl Fn(u32) -> bool,
+        pick: impl Fn(TraitId) -> bool,
     ) -> Option<Ty> {
         if !matches!(ty, Ty::Infer(_)) {
             return None;

@@ -1,6 +1,6 @@
 //! Traits and impls: trait headers, their methods and associated types, and each impl.
 
-use crate::items::Lang;
+use crate::items::LangTrait;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -12,7 +12,7 @@ use crate::items::{
 };
 use crate::resolve::{Scope, bounds, preds_of, resolve_type, trait_path};
 use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, Ty};
+use crate::{Code, Diagnostic, FnId, ImplId, ParamId, TraitId, Ty};
 
 use super::{Collector, name_of, vis_of};
 
@@ -60,7 +60,7 @@ impl Collector<'_> {
             Src::File(_) => vis_of(node),
             _ => Vis::Pub,
         };
-        let index = self.tree.traits.len() as u32;
+        let index = self.tree.traits.next_id();
         self.declare(src, &name, Def::Trait(index), vis, name_range);
         if let Some(d) = super::templates::derive_by_attr(node) {
             self.derive_by_names.insert(index, d);
@@ -87,7 +87,7 @@ impl Collector<'_> {
         });
     }
 
-    pub(super) fn trait_header(&mut self, i: usize, src: Src, node: &SyntaxNode) {
+    pub(super) fn trait_header(&mut self, i: TraitId, src: Src, node: &SyntaxNode) {
         self.unsupported_parts(src, node, true);
         self.derive_by(i, src, node);
         let def = &self.tree.traits[i];
@@ -100,11 +100,11 @@ impl Collector<'_> {
             .enumerate()
             .map(|(k, p)| (k + 1, p))
             .collect();
-        let self_ty = Ty::Param(0, "Self".into());
+        let self_ty = Ty::Param(ParamId::SELF, "Self".into());
         let scope = Scope {
             params: &params,
             self_ty: Some(self_ty.clone()),
-            trait_ctx: Some(i as u32),
+            trait_ctx: Some(i),
             ..self.scope()
         };
         let mut ds = Vec::new();
@@ -118,7 +118,7 @@ impl Collector<'_> {
             &Scope {
                 params: &params,
                 self_ty: Some(self_ty),
-                trait_ctx: Some(i as u32),
+                trait_ctx: Some(i),
                 ..self.scope()
             },
             &mut ds,
@@ -131,7 +131,7 @@ impl Collector<'_> {
             .iter()
             .enumerate()
             .skip(1)
-            .map(|(k, p)| Ty::Param(k as u32, p.name.as_str().into()))
+            .map(|(k, p)| Ty::Param(ParamId::new(k), p.name.as_str().into()))
             .collect();
         for (k, m) in node
             .child(K::TRAIT_BODY)
@@ -141,9 +141,9 @@ impl Collector<'_> {
             .enumerate()
         {
             let this = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
-                self_ty: Ty::Param(0, "Self".into()),
+                self_ty: Ty::Param(ParamId::SELF, "Self".into()),
                 trait_ref: TraitRef {
-                    trait_: i as u32,
+                    trait_: i,
                     name: self.tree.traits[i].name.as_str().into(),
                     args: identity.clone().into(),
                 },
@@ -155,8 +155,8 @@ impl Collector<'_> {
                 &this,
                 &Scope {
                     params: &params,
-                    self_ty: Some(Ty::Param(0, "Self".into())),
-                    trait_ctx: Some(i as u32),
+                    self_ty: Some(Ty::Param(ParamId::SELF, "Self".into())),
+                    trait_ctx: Some(i),
                     ..self.scope()
                 },
                 &mut ds,
@@ -167,7 +167,7 @@ impl Collector<'_> {
                         &t,
                         &Scope {
                             params: &params,
-                            trait_ctx: Some(i as u32),
+                            trait_ctx: Some(i),
                             ..self.scope()
                         },
                         &mut ds,
@@ -185,8 +185,8 @@ impl Collector<'_> {
             &mut with_defaults,
             &Scope {
                 params: &params,
-                self_ty: Some(Ty::Param(0, "Self".into())),
-                trait_ctx: Some(i as u32),
+                self_ty: Some(Ty::Param(ParamId::SELF, "Self".into())),
+                trait_ctx: Some(i),
                 ..self.scope()
             },
             &mut ds,
@@ -203,11 +203,11 @@ impl Collector<'_> {
     }
 
     /// The bound a trait's items have on `Self`: `Self: Trait<…>`.
-    pub(super) fn self_pred(&self, t: u32) -> Pred {
-        let def = &self.tree.traits[t as usize];
+    pub(super) fn self_pred(&self, t: TraitId) -> Pred {
+        let def = &self.tree.traits[t];
         let args: Vec<Ty> = def.generics.identity().into_iter().skip(1).collect();
         Pred {
-            ty: Ty::Param(0, "Self".into()),
+            ty: Ty::Param(ParamId::SELF, "Self".into()),
             trait_ref: TraitRef {
                 trait_: t,
                 name: def.name.as_str().into(),
@@ -220,9 +220,9 @@ impl Collector<'_> {
         }
     }
 
-    pub(super) fn trait_methods(&mut self, i: usize, src: Src, node: &SyntaxNode) {
+    pub(super) fn trait_methods(&mut self, i: TraitId, src: Src, node: &SyntaxNode) {
         let mut generics = self.tree.traits[i].generics.clone();
-        generics.preds.insert(0, self.self_pred(i as u32));
+        generics.preds.insert(0, self.self_pred(i));
         generics.parent = generics.params.len() as u32;
         let mut names: HashMap<String, TextRange> = HashMap::new();
         for m in node
@@ -231,21 +231,15 @@ impl Collector<'_> {
             .flat_map(|b| b.children().collect::<Vec<_>>())
         {
             let m_node = m.clone();
-            let self_ty = Ty::Param(0, "Self".into());
+            let self_ty = Ty::Param(ParamId::SELF, "Self".into());
             let sig = if m.kind() == K::CONST_ITEM {
-                self.const_sig_in(
-                    &m,
-                    src,
-                    Container::Trait(i as u32),
-                    &generics,
-                    Some(&self_ty),
-                )
+                self.const_sig_in(&m, src, Container::Trait(i), &generics, Some(&self_ty))
             } else if let Some(f) = ast::FnItem::cast(m) {
                 self.fn_sig(
                     &f,
                     src,
                     super::sigs::Declared {
-                        container: Container::Trait(i as u32),
+                        container: Container::Trait(i),
                         parent: &generics,
                         self_ty: Some(&self_ty),
                         impl_assoc: None,
@@ -265,11 +259,11 @@ impl Collector<'_> {
             } else {
                 names.insert(sig.name.clone(), sig.name_range);
             }
-            let f = self.tree.fns.len() as u32;
+            let f = self.tree.fns.next_id();
             self.tree.traits[i].methods.push(f);
             self.tree.fns.push(sig);
             self.contract_fns(f, &m_node);
-            self.trait_select_fns(i as u32, f);
+            self.trait_select_fns(i, f);
         }
     }
 
@@ -277,7 +271,7 @@ impl Collector<'_> {
     /// (`contract.trait.1`): its `requires`, the values its `ensures` name with `old`, and its
     /// `ensures`, each taking its parameters as borrows, in the trait's file and scope, for each
     /// impl's method to call.
-    fn contract_fns(&mut self, f: u32, node: &SyntaxNode) {
+    fn contract_fns(&mut self, f: FnId, node: &SyntaxNode) {
         let contracts: Vec<SyntaxNode> = node
             .children()
             .filter(|c| c.kind() == K::CONTRACT)
@@ -285,7 +279,7 @@ impl Collector<'_> {
         if contracts.is_empty() {
             return;
         }
-        let sig = self.tree.fns[f as usize].clone();
+        let sig = self.tree.fns[f].clone();
         let requires = contracts.iter().any(|c| c.token(K::REQUIRES_KW).is_some());
         let ensures: Vec<&SyntaxNode> = contracts
             .iter()
@@ -384,14 +378,14 @@ impl Collector<'_> {
             ensures_params: ensures_params.clone(),
         };
         if requires {
-            fns.requires = Some(self.tree.fns.len() as u32);
+            fns.requires = Some(self.tree.fns.next_id());
             let h = hidden("requires", ContractPart::Requires, params.clone(), Ty::Bool);
             self.tree.fns.push(h);
         }
         // The olds' type is the tuple their function's body gives: an opaque result, which the
         // `ensures` function sees as it is (`contract.old.1`).
         let olds_ty = olds.then(|| {
-            let index = self.tree.fns.len() as u32;
+            let index = self.tree.fns.next_id();
             let ty = Ty::Opaque(std::sync::Arc::new(crate::ty::OpaqueTy {
                 func: index,
                 args: sig.generics.identity().into(),
@@ -423,17 +417,17 @@ impl Collector<'_> {
                     from: Vec::new(),
                 });
             }
-            fns.ensures = Some(self.tree.fns.len() as u32);
+            fns.ensures = Some(self.tree.fns.next_id());
             let h = hidden("ensures", ContractPart::Ensures, ps, Ty::Unit);
             self.tree.fns.push(h);
         }
-        self.tree.fns[f as usize].contract_fns = Some(fns);
+        self.tree.fns[f].contract_fns = Some(fns);
     }
 
     pub(super) fn impl_item(&mut self, src: Src, node: &SyntaxNode) {
         let origin = self.reporter.origin(src, node.text_range());
         self.unsupported_parts(src, node, false);
-        let index = self.tree.impls.len() as u32;
+        let index = self.tree.impls.next_id();
         let (params, bounded) = self.params(src, origin, node.child(K::GENERIC_PARAMS), &[]);
         let header = self.impl_header(src, origin, node, &params);
         let (self_ty, trait_ref) = (&header.self_ty, header.trait_ref.as_ref());
@@ -469,7 +463,7 @@ impl Collector<'_> {
             .then(|| self.derive_for_of(node.text_range()))
             .flatten();
         let fn_free = members.iter().all(|m| m.kind() != K::FN_ITEM);
-        let of_trait = trait_ref.and_then(|t| self.tree.traits[t.trait_ as usize].derive_by);
+        let of_trait = trait_ref.and_then(|t| self.tree.traits[t.trait_].derive_by);
         let template = derive_for.or(of_trait).filter(|_| derived && fn_free);
         let generics = Generics {
             parent: params.len() as u32,
@@ -581,11 +575,11 @@ impl Collector<'_> {
         // trait, as the built-in derives do (`comptime.template.1`).
         if self.derive_for_of(node.text_range()).is_none()
             && let Some(t) = &header.trait_ref
-            && self.tree.traits[t.trait_ as usize].derive_by.is_some()
+            && self.tree.traits[t.trait_].derive_by.is_some()
         {
             for (k, p) in params.iter().enumerate().filter(|(_, p)| !p.konst) {
                 preds.push(Pred {
-                    ty: Ty::Param(k as u32, p.name.as_str().into()),
+                    ty: Ty::Param(ParamId::new(k), p.name.as_str().into()),
                     trait_ref: t.clone(),
                     assoc: Vec::new(),
                     control: 0,
@@ -600,9 +594,9 @@ impl Collector<'_> {
             && args
                 .iter()
                 .enumerate()
-                .all(|(k, t)| matches!(t, Ty::Param(i, _) if *i == k as u32))
+                .all(|(k, t)| matches!(t, Ty::Param(i, _) if *i == ParamId::new(k)))
         {
-            for p in &self.tree.adts[*a as usize].generics.preds {
+            for p in &self.tree.adts[*a].generics.preds {
                 if !preds
                     .iter()
                     .any(|q| q.ty == p.ty && q.trait_ref == p.trait_ref)
@@ -623,10 +617,10 @@ impl Collector<'_> {
         self_ty: &Ty,
         ds: &mut Vec<Diagnostic>,
     ) -> Vec<Option<Ty>> {
-        let n_assoc = trait_ref.map_or(0, |t| self.tree.traits[t.trait_ as usize].assoc.len());
+        let n_assoc = trait_ref.map_or(0, |t| self.tree.traits[t.trait_].assoc.len());
         let mut assoc: Vec<Option<Ty>> = vec![None; n_assoc];
         let defaults: Vec<Option<Ty>> = trait_ref.map_or_else(Vec::new, |t| {
-            self.tree.traits[t.trait_ as usize].assoc_defaults.clone()
+            self.tree.traits[t.trait_].assoc_defaults.clone()
         });
         for m in members {
             if m.token(K::DEFAULT_KW).is_some() {
@@ -644,7 +638,7 @@ impl Collector<'_> {
                     ));
                     continue;
                 };
-                let tdef = &self.tree.traits[tr.trait_ as usize];
+                let tdef = &self.tree.traits[tr.trait_];
                 let Some(k) = tdef.assoc.iter().position(|(x, _)| *x == n) else {
                     ds.push(Diagnostic::error(
                         Code::E0408,
@@ -674,7 +668,7 @@ impl Collector<'_> {
         }
         // A packed struct's bits (`num.packed.1`): the integer as wide as its fields.
         if let Some(t) = trait_ref
-            && self.tree.lang(Lang::Packed) == Some(t.trait_)
+            && self.tree.lang(LangTrait::Packed) == Some(t.trait_)
             && self.tree.is_packed(self_ty)
             && let Some(slot) = assoc.get_mut(0)
         {
@@ -689,8 +683,8 @@ impl Collector<'_> {
     }
 
     /// The methods and constants among `members` of impl `index`.
-    fn impl_methods(&mut self, index: u32, members: Vec<SyntaxNode>, generics: &Generics) {
-        let imp = &self.tree.impls[index as usize];
+    fn impl_methods(&mut self, index: ImplId, members: Vec<SyntaxNode>, generics: &Generics) {
+        let imp = &self.tree.impls[index];
         let (src, origin, self_ty) = (imp.src, imp.origin, imp.self_ty.clone());
         let (trait_ref, assoc) = (imp.trait_ref.clone(), imp.assoc.clone());
         // A function and a method may share a name, told apart by `self`
@@ -726,8 +720,8 @@ impl Collector<'_> {
             } else {
                 names.insert(key, sig.name_range);
             }
-            let f = self.tree.fns.len() as u32;
-            self.tree.impls[index as usize].methods.push(f);
+            let f = self.tree.fns.next_id();
+            self.tree.impls[index].methods.push(f);
             self.tree.fns.push(sig);
             if let Some(n) = &fn_node {
                 self.impl_select_fns(index, f, n);
@@ -753,7 +747,7 @@ fn unfixed_params(params: &[GenericParam], preds: &[Pred], header: &ImplHeader) 
         .iter()
         .enumerate()
         .map(|(k, p)| {
-            let me = Ty::Param(k as u32, p.name.as_str().into());
+            let me = Ty::Param(ParamId::new(k), p.name.as_str().into());
             header.self_ty.any(&|t| *t == me)
                 || header
                     .trait_ref
@@ -765,7 +759,7 @@ fn unfixed_params(params: &[GenericParam], preds: &[Pred], header: &ImplHeader) 
         let mut more = false;
         for p in preds {
             let by_fixed = match &p.ty {
-                Ty::Param(k, _) => fixed.get(*k as usize).copied().unwrap_or(true),
+                Ty::Param(k, _) => fixed.get(k.index()).copied().unwrap_or(true),
                 _ => true,
             };
             if !by_fixed {
@@ -773,7 +767,7 @@ fn unfixed_params(params: &[GenericParam], preds: &[Pred], header: &ImplHeader) 
             }
             for (_, t) in &p.assoc {
                 for (k, f) in fixed.iter_mut().enumerate() {
-                    let me = Ty::Param(k as u32, params[k].name.as_str().into());
+                    let me = Ty::Param(ParamId::new(k), params[k].name.as_str().into());
                     if !*f && t.any(&|x| *x == me) {
                         *f = true;
                         more = true;

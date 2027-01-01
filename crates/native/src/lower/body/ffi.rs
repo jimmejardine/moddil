@@ -4,7 +4,7 @@ use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_ffi::CType;
 use moddil_mir::CompileError;
 use moddil_mir::Operand;
-use moddil_sema::Ty;
+use moddil_sema::{FnId, Ty};
 
 use super::Lower;
 use crate::backend::Target;
@@ -21,12 +21,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// parallel runtime may run it (`ffi.blocking.1`).
     pub(super) fn call_c(
         &mut self,
-        f: u32,
+        f: FnId,
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {
         let id = self.c.foreign_fn(f)?;
-        let sig = &self.c.items.fns[f as usize];
+        let sig = &self.c.items.fns[f];
         let blocking = sig.is_blocking() && self.c.rt.preempt().is_some();
         let variadic = sig.is_variadic();
         let (params, ret): (Vec<Ty>, Ty) = (
@@ -161,7 +161,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// them (`moddil_ffi::variadic`).
     fn variadic_call(
         &mut self,
-        f: u32,
+        f: FnId,
         id: cranelift_module::FuncId,
         tys: &[Ty],
         fixed: usize,

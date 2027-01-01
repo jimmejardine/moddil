@@ -5,14 +5,14 @@
 //! `if const c { … } else { … }` is the branch `c` chooses, `c` being such reflection. What
 //! comes out is ordinary HIR, checked like hand-written code.
 
-use crate::items::Lang;
+use crate::items::LangType;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::Lowerer;
 use crate::hir::{Arm, ExprId, ExprKind, Local, PatKind, Stmt};
 use crate::reflect::{Predicate, Subject};
-use crate::{Code, Ty};
+use crate::{AdtId, Code, FnId, Ty};
 
 /// A field: of variant `variant` (0 for a struct or a tuple), the `k`th.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl Lowerer<'_> {
 
     /// For a struct literal `node` whose path is a reflected variant (`v { [f]: e, … }`): the
     /// template's enum and that variant (`comptime.template.variant.1`).
-    pub(super) fn variant_literal(&self, node: &SyntaxNode) -> Option<(u32, u32)> {
+    pub(super) fn variant_literal(&self, node: &SyntaxNode) -> Option<(AdtId, u32)> {
         let path = node.child(K::PATH).and_then(ast::Path::cast)?;
         let segs = path.segments();
         let [one] = segs.as_slice() else {
@@ -100,7 +100,7 @@ impl Lowerer<'_> {
         }
         let t = self.template?;
         Some(match t.adt {
-            Some(adt) => self.items.adts[adt as usize].name.clone(),
+            Some(adt) => self.items.adts[adt].name.clone(),
             None => t.ty.to_string(),
         })
     }
@@ -114,7 +114,7 @@ impl Lowerer<'_> {
         let t = self.template?;
         Some(
             t.adt
-                .map(|adt| self.items.adts[adt as usize].doc.clone())
+                .map(|adt| self.items.adts[adt].doc.clone())
                 .unwrap_or_default(),
         )
     }
@@ -133,9 +133,9 @@ impl Lowerer<'_> {
     }
 
     /// The enum the template is instantiated for, if it is one.
-    fn template_enum(&self) -> Option<u32> {
+    fn template_enum(&self) -> Option<AdtId> {
         let adt = self.template?.adt?;
-        self.items.adts[adt as usize].is_enum.then_some(adt)
+        self.items.adts[adt].is_enum.then_some(adt)
     }
 
     /// How many fields the template's type has: a struct's, or a tuple's elements, named `0`,
@@ -267,7 +267,7 @@ impl Lowerer<'_> {
                     );
                     return None;
                 };
-                let count = self.items.adts[adt as usize].variants.len() as u32;
+                let count = self.items.adts[adt].variants.len() as u32;
                 Some((n, (0..count).map(Reflect::Variant).collect()))
             }
             _ => {
@@ -401,7 +401,7 @@ impl Lowerer<'_> {
 
     /// The pattern of the variant of enum `adt` that `known` says a value is, which binds the
     /// fields the code lowered with it known read.
-    fn known_pat(&mut self, adt: u32, known: &Known, range: TextRange) -> crate::hir::PatId {
+    fn known_pat(&mut self, adt: AdtId, known: &Known, range: TextRange) -> crate::hir::PatId {
         let mut fields = Vec::new();
         for (i, local) in known.locals.iter().enumerate() {
             if let Some(local) = *local {
@@ -457,7 +457,7 @@ impl Lowerer<'_> {
         // An enum's only variant is every value of it: there is no arm for the others, which
         // no value would reach (W0201, reported in the template), so an `else` that is written
         // is no part of the impl, as the branch an `if const` does not take is none.
-        let only = self.items.adts[adt as usize].variants.len() == 1;
+        let only = self.items.adts[adt].variants.len() == 1;
         let no = match subs.get(2) {
             _ if only => None,
             Some(other) => Some(self.expr(other)),
@@ -759,7 +759,7 @@ impl Lowerer<'_> {
         let Some(adt) = self.template.and_then(|t| t.adt) else {
             return true;
         };
-        if self.items.adts[adt as usize].is_enum {
+        if self.items.adts[adt].is_enum {
             return true;
         }
         self.items
@@ -861,7 +861,7 @@ impl Lowerer<'_> {
                 }];
                 // An enum's only variant is every value of it: an arm for the others would be
                 // one no value reaches (W0201), reported in the template.
-                if self.items.adts[adt as usize].variants.len() > 1 {
+                if self.items.adts[adt].variants.len() > 1 {
                     let wild = self.alloc_pat(PatKind::Wild, range);
                     let no = self.alloc(ExprKind::Bool(false), range);
                     arms.push(Arm {
@@ -943,7 +943,7 @@ impl Lowerer<'_> {
     fn type_attrs(&self) -> Vec<crate::items::AttrUse> {
         self.template
             .and_then(|t| t.adt)
-            .map(|adt| self.items.adts[adt as usize].attrs.clone())
+            .map(|adt| self.items.adts[adt].attrs.clone())
             .unwrap_or_default()
     }
 
@@ -1019,7 +1019,7 @@ impl Lowerer<'_> {
                     // A function, as its path names it where the attribute is written
                     // (`comptime.derive.reads.3`).
                     AttrValue::Fn(func, given) => {
-                        let sig = &self.items.fns[func as usize];
+                        let sig = &self.items.fns[func];
                         let own = sig.generics.params.len() - sig.generics.parent as usize;
                         let callee = ExprKind::Fn {
                             func,
@@ -1067,7 +1067,7 @@ impl Lowerer<'_> {
                     }
                     // A trait's function, for the type its use gives it.
                     AttrValue::TraitFn(trait_, func, args) => {
-                        let n = self.items.traits[trait_ as usize].generics.params.len();
+                        let n = self.items.traits[trait_].generics.params.len();
                         ExprKind::TraitFn {
                             trait_,
                             func,
@@ -1286,7 +1286,7 @@ impl Lowerer<'_> {
 
     /// The hidden const that is reflected field `k`'s default value, if it has one
     /// (`item.struct.default.1`).
-    fn field_default(&self, k: FieldRef) -> Option<u32> {
+    fn field_default(&self, k: FieldRef) -> Option<FnId> {
         self.field_def(k)
             .and_then(|f| f.default_value)
             .and_then(|(_, func)| func)
@@ -1317,7 +1317,7 @@ impl Lowerer<'_> {
         // The refinement's `new`, with the arguments the field's type gives the refinement
         // (`NonEmpty<int>`'s `T`).
         let refined = match &ty {
-            Ty::Refined(t, _, given) => self.items.types[*t as usize]
+            Ty::Refined(t, _, given) => self.items.types[*t]
                 .refinement
                 .as_ref()
                 .map(|r| (r.new, given.to_vec())),
@@ -1336,7 +1336,7 @@ impl Lowerer<'_> {
                     // Of a type that names a type parameter, that of the template's type.
                     let args = match self.template.map(|t| &t.ty) {
                         Some(Ty::Adt(_, _, args))
-                            if !self.items.fns[func as usize].generics.params.is_empty() =>
+                            if !self.items.fns[func].generics.params.is_empty() =>
                         {
                             args.to_vec()
                         }
@@ -1480,7 +1480,7 @@ impl Lowerer<'_> {
                 let receiver = subs.first()?;
                 // `t.is_enum()`: whether the template is instantiated for an enum; and the
                 // shape of a struct `t` or a variant `v` (`comptime.template.variant.1`).
-                let shape = |this: &Self, asked: Predicate, adt: u32, variant: u32| {
+                let shape = |this: &Self, asked: Predicate, adt: AdtId, variant: u32| {
                     let def = this.items.variant(adt, variant);
                     match asked {
                         Predicate::IsUnit => Some(def.fields.is_empty()),
@@ -1525,7 +1525,7 @@ impl Lowerer<'_> {
                     match self.predicate(node, receiver, &method, Subject::Named)? {
                         Predicate::IsRefined => Some(matches!(ty, Ty::Refined(..))),
                         Predicate::IsOption => Some(
-                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
+                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(LangType::Option)),
                         ),
                         Predicate::Implements => self.implements(node, &ty, false),
                         Predicate::Inherits => self.implements(node, &ty, true),
@@ -1538,7 +1538,7 @@ impl Lowerer<'_> {
                         Predicate::IsRefined => Some(matches!(ty, Ty::Refined(..))),
                         Predicate::IsPub => Some(self.field_is_pub(k)),
                         Predicate::IsOption => Some(
-                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
+                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(LangType::Option)),
                         ),
                         Predicate::IsDefault => Some(self.field_def(k).is_some_and(|f| f.default)),
                         Predicate::HasDefault => Some(self.field_default(k).is_some()),
@@ -1715,11 +1715,11 @@ impl Lowerer<'_> {
         if self.template.is_none() {
             let subs = e.sub_exprs();
             // The mod's configuration is put in (`comptime.config.2`), which leaves the target.
-            let module = &self.items.modules[self.types.module as usize];
+            let module = &self.items.modules[self.types.module];
             let config = self
                 .items
                 .mods
-                .get(module.mod_ as usize)
+                .get(module.mod_)
                 .map_or(&[][..], |m| &m.config[..]);
             let pred = subs.first().map(|c| {
                 let p = moddil_syntax::target::Pred::from_expr(c)?;

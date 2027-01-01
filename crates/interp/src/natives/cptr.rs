@@ -9,7 +9,7 @@
 #![allow(unsafe_code)]
 
 use moddil_mir::{FfiOp, PtrOp, TrapClass};
-use moddil_sema::{Lang, Num, Ty};
+use moddil_sema::{LangType, Num, Ty};
 
 use super::{Natives, pointer};
 use crate::cmem::size_align;
@@ -107,7 +107,7 @@ impl Natives<'_> {
             // A box's value, kept on the heap behind a raw pointer, and taken back
             // (`ffi.core.1`).
             FfiOp::IntoRaw => Ok(match &args[0] {
-                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(Lang::Box) => {
+                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(LangType::Box) => {
                     match &fields[..] {
                         [Value::Buf(cap, xs)] if xs.len() == 1 => {
                             stack.alloc_from(xs[0].clone(), cap.owner.clone(), cap.home.take())
@@ -128,7 +128,7 @@ impl Natives<'_> {
                     cap.home = crate::value::Home::new(home.boxed(cap.clone()));
                 }
                 Ok(Value::Adt {
-                    adt: self.prelude_adt(Lang::Box),
+                    adt: self.prelude_adt(LangType::Box),
                     variant: 0,
                     fields: vec![Value::Buf(cap, vec![v])],
                 })

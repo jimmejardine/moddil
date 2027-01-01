@@ -3,7 +3,9 @@
 //! a placeholder name at the cursor (so `x.` parses as a field access), then restored.
 
 use moddil_sema::hir::ExprKind;
-use moddil_sema::{Database, Def, ItemTree, Owner, PRELUDE_MODULE, Program, Src, Ty};
+use moddil_sema::{
+    Database, Def, FileId, FnId, ItemTree, ModuleId, Owner, Program, Src, TestId, Ty,
+};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 use salsa::Setter;
 
@@ -52,10 +54,10 @@ fn is_ident(c: char) -> bool {
 pub(crate) fn complete(
     db: &mut Database,
     program: Program,
-    file: u32,
+    file: FileId,
     offset: u32,
 ) -> Vec<Completion> {
-    let source = program.files(db)[file as usize].source;
+    let source = program.files(db)[file.index()].source;
     let text = source.text(db).clone();
     let offset = (offset as usize).min(text.len());
     let before = &text[..offset];
@@ -105,19 +107,18 @@ fn trailing_path(s: &str) -> Vec<&str> {
 }
 
 /// The module file `file` is.
-fn module_of(items: &ItemTree, file: u32) -> u32 {
+fn module_of(items: &ItemTree, file: FileId) -> ModuleId {
     items
         .modules
-        .iter()
-        .position(|m| m.file == Some(file))
-        .unwrap_or(0) as u32
+        .id_of(|m| m.file == Some(file))
+        .unwrap_or(ModuleId::PRELUDE)
 }
 
 /// The body the placeholder at `at` is in, and the expression it is.
 fn placeholder_expr(
     db: &Database,
     program: Program,
-    file: u32,
+    file: FileId,
     at: u32,
 ) -> Option<(Owner<'_>, moddil_sema::hir::ExprId)> {
     let items = moddil_sema::typed_item_tree(db, program);
@@ -128,13 +129,13 @@ fn placeholder_expr(
         .filter(|(_, f)| {
             f.src == Src::File(file) && f.has_body && f.node.start <= at && at <= f.node.end
         })
-        .map(|(i, f)| (moddil_sema::Item::Fn(i as u32), f.node));
+        .map(|(i, f)| (moddil_sema::Item::Fn(FnId::new(i)), f.node));
     let tests = items
         .tests
         .iter()
         .enumerate()
         .filter(|(_, t)| t.file == file && t.node.start <= at && at <= t.node.end)
-        .map(|(i, t)| (moddil_sema::Item::Test(i as u32), t.node));
+        .map(|(i, t)| (moddil_sema::Item::Test(TestId::new(i)), t.node));
     let (item, _) = fns.chain(tests).min_by_key(|(_, r)| r.len())?;
     let owner = Owner::new(db, program, item);
     let body = &moddil_sema::body(db, owner).body;
@@ -148,7 +149,7 @@ fn placeholder_expr(
 }
 
 /// The fields and methods of the value before the `.` at the placeholder at `at`.
-fn members(db: &Database, program: Program, file: u32, at: u32) -> Vec<Completion> {
+fn members(db: &Database, program: Program, file: FileId, at: u32) -> Vec<Completion> {
     let Some((owner, e)) = placeholder_expr(db, program, file, at) else {
         return Vec::new();
     };
@@ -172,7 +173,8 @@ fn members(db: &Database, program: Program, file: u32, at: u32) -> Vec<Completio
 /// Whether impls for `impl_ty` apply to a value of `t`, by their outermost type.
 fn same_head(impl_ty: &Ty, t: &Ty) -> bool {
     match (impl_ty, t) {
-        (Ty::Adt(a, ..), Ty::Adt(b, ..)) | (Ty::Refined(a, ..), Ty::Refined(b, ..)) => a == b,
+        (Ty::Adt(a, ..), Ty::Adt(b, ..)) => a == b,
+        (Ty::Refined(a, ..), Ty::Refined(b, ..)) => a == b,
         (Ty::Num(a), Ty::Num(b)) => a == b,
         (Ty::Slice(_), Ty::Slice(_))
         | (Ty::Tuple(_), Ty::Tuple(_))
@@ -189,12 +191,12 @@ fn type_members(
     db: &Database,
     program: Program,
     items: &ItemTree,
-    from: u32,
+    from: ModuleId,
     t: &Ty,
 ) -> Vec<Completion> {
     let mut out = Vec::new();
     if let Ty::Adt(a, _, args) = t {
-        let adt = &items.adts[*a as usize];
+        let adt = &items.adts[*a];
         if !adt.is_enum
             && let Some(v) = adt.variants.first()
         {
@@ -215,7 +217,7 @@ fn type_members(
         }
         let mut names: Vec<&str> = Vec::new();
         for &m in &imp.methods {
-            let f = &items.fns[m as usize];
+            let f = &items.fns[m];
             names.push(&f.name);
             if f.self_kind.is_some()
                 && (imp.trait_ref.is_some() || items.visible(f.module, f.vis, from))
@@ -225,8 +227,8 @@ fn type_members(
         }
         // A trait's methods the impl does not write: its defaults.
         if let Some(tr) = &imp.trait_ref {
-            for &m in &items.traits[tr.trait_ as usize].methods {
-                let f = &items.fns[m as usize];
+            for &m in &items.traits[tr.trait_].methods {
+                let f = &items.fns[m];
                 if f.self_kind.is_some() && !names.contains(&f.name.as_str()) {
                     out.push(method(db, program, items, m));
                 }
@@ -236,9 +238,9 @@ fn type_members(
     out
 }
 
-fn method(db: &Database, program: Program, items: &ItemTree, f: u32) -> Completion {
+fn method(db: &Database, program: Program, items: &ItemTree, f: FnId) -> Completion {
     Completion {
-        label: items.fns[f as usize].name.clone(),
+        label: items.fns[f].name.clone(),
         kind: CompletionKind::Method,
         detail: signature(db, program, f),
     }
@@ -249,26 +251,23 @@ fn of_def(db: &Database, program: Program, items: &ItemTree, name: &str, def: De
     let (kind, detail) = match def {
         Def::Fn(f) => (CompletionKind::Function, signature(db, program, f)),
         Def::Adt(a) => {
-            let adt = &items.adts[a as usize];
+            let adt = &items.adts[a];
             let kw = if adt.is_enum { "enum" } else { "struct" };
             (CompletionKind::Type, format!("{kw} {}", adt.name))
         }
         Def::Type(t) => (
             CompletionKind::Type,
-            format!(
-                "type {} = {}",
-                items.types[t as usize].name, items.types[t as usize].ty
-            ),
+            format!("type {} = {}", items.types[t].name, items.types[t].ty),
         ),
         Def::Trait(t) => (
             CompletionKind::Trait,
-            format!("trait {}", items.traits[t as usize].name),
+            format!("trait {}", items.traits[t].name),
         ),
         Def::Variant(a, v) => (
             CompletionKind::Variant,
             format!(
                 "{}::{}",
-                items.adts[a as usize].name, items.adts[a as usize].variants[v as usize].name
+                items.adts[a].name, items.adts[a].variants[v as usize].name
             ),
         ),
         Def::Module(m) => (
@@ -277,11 +276,11 @@ fn of_def(db: &Database, program: Program, items: &ItemTree, name: &str, def: De
         ),
         Def::Dimension(d) => (
             CompletionKind::Type,
-            format!("dimension {}", items.dimensions[d as usize].name),
+            format!("dimension {}", items.dimensions[d].name),
         ),
         Def::Unit(u) => (
             CompletionKind::Type,
-            format!("unit {}", items.units[u as usize].name),
+            format!("unit {}", items.units[u].name),
         ),
     };
     Completion {
@@ -296,10 +295,10 @@ fn module_names(
     db: &Database,
     program: Program,
     items: &ItemTree,
-    m: u32,
-    from: u32,
+    m: ModuleId,
+    from: ModuleId,
 ) -> Vec<Completion> {
-    let module = &items.modules[m as usize];
+    let module = &items.modules[m];
     let mut out = Vec::new();
     for (name, e) in &module.items {
         if items.visible(m, e.vis, from) {
@@ -327,7 +326,7 @@ fn module_names(
 
 /// The members of what `segs` names, seen from module `from`: a module's names, an enum's
 /// variants, a type's associated functions, a trait's methods.
-fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
+fn path_members(items: &ItemTree, from: ModuleId, segs: &[&str]) -> Vec<Completion> {
     // Path completion reads only the item tree, which needs no database writes; signatures do,
     // through `effects`, so details here are short.
     let short = |name: &str, kind, detail: String| Completion {
@@ -344,7 +343,7 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
     let mut out = Vec::new();
     match def {
         Def::Module(m) => {
-            let module = &items.modules[m as usize];
+            let module = &items.modules[m];
             for (name, e) in &module.items {
                 if items.visible(m, e.vis, from) {
                     out.push(short(name, kind_of(e.def), String::new()));
@@ -363,7 +362,7 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
             }
         }
         Def::Adt(a) => {
-            let adt = &items.adts[a as usize];
+            let adt = &items.adts[a];
             if adt.is_enum {
                 for v in &adt.variants {
                     out.push(short(&v.name, CompletionKind::Variant, adt.name.clone()));
@@ -374,7 +373,7 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
                     continue;
                 }
                 for &m in &imp.methods {
-                    let f = &items.fns[m as usize];
+                    let f = &items.fns[m];
                     if imp.trait_ref.is_some() || items.visible(f.module, f.vis, from) {
                         out.push(short(&f.name, CompletionKind::Function, String::new()));
                     }
@@ -382,9 +381,9 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
             }
         }
         Def::Trait(t) => {
-            for &m in &items.traits[t as usize].methods {
+            for &m in &items.traits[t].methods {
                 out.push(short(
-                    &items.fns[m as usize].name,
+                    &items.fns[m].name,
                     CompletionKind::Function,
                     String::new(),
                 ));
@@ -407,14 +406,14 @@ fn kind_of(def: Def) -> CompletionKind {
 
 /// The names in scope at the placeholder at `at`: the locals whose scope holds it, the innermost
 /// of each name, then the module's names and the prelude's.
-fn scope(db: &Database, program: Program, file: u32, at: u32) -> Vec<Completion> {
+fn scope(db: &Database, program: Program, file: FileId, at: u32) -> Vec<Completion> {
     let items = moddil_sema::typed_item_tree(db, program);
     let from = module_of(items, file);
     let mut out = Vec::new();
     if let Some((owner, _)) = placeholder_expr(db, program, file, at) {
         let body = &moddil_sema::body(db, owner).body;
         let types = moddil_sema::infer(db, owner);
-        let text = program.files(db)[file as usize].source.text(db).clone();
+        let text = program.files(db)[file.index()].source.text(db).clone();
         let nodes = moddil_syntax::parse(&text).syntax().descendants();
         // The latest binding of a name first, so it is the one kept.
         let mut seen: Vec<String> = Vec::new();
@@ -438,7 +437,7 @@ fn scope(db: &Database, program: Program, file: u32, at: u32) -> Vec<Completion>
         }
     }
     out.extend(module_names(db, program, items, from, from));
-    out.extend(module_names(db, program, items, PRELUDE_MODULE, from));
+    out.extend(module_names(db, program, items, ModuleId::PRELUDE, from));
     out
 }
 

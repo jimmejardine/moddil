@@ -4,7 +4,7 @@ use moddil_layout::{Scalar, scalar_of, statics, wide};
 use moddil_mir::CompileError;
 use moddil_mir::{Const, Operand};
 use moddil_rt::RtFn;
-use moddil_sema::{Callee, Num, Ty};
+use moddil_sema::{Callee, FnId, Num, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{Calls, Cmp, Emit, PlaceRef, Places, Run, Threads, Val, odd_width, signed};
@@ -127,17 +127,17 @@ pub trait Operands<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The const item a call of `callee` reads, and its instance's type arguments: a trait's
     /// const found for the type it is called for.
-    fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), CompileError> {
+    fn const_of(&self, callee: &Callee) -> Result<(FnId, Vec<Ty>), CompileError> {
         let found = self.mono().constant(callee, &[]);
         found.ok_or_else(|| CompileError::unsupported("a trait's const for a type without it"))
     }
 
     /// The address of `const` item `f`'s value for `targs`, computed the first time it is
     /// asked for.
-    fn static_ref(&mut self, f: u32, targs: &[Ty]) -> Result<Self::V, CompileError> {
+    fn static_ref(&mut self, f: FnId, targs: &[Ty]) -> Result<Self::V, CompileError> {
         // Computed when compiling, and written as data (`comptime.static.1`): a generic one
         // for each instance.
-        let ret = &self.items().fns[f as usize].ret;
+        let ret = &self.items().fns[f].ret;
         let ty = self.mono().concrete(ret, targs);
         if let Some(at) = self.frozen_static(f, targs, &ty)? {
             return Ok(at);

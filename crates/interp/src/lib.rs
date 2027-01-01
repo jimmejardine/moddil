@@ -16,7 +16,7 @@ mod texts;
 mod value;
 
 use moddil_mir::{FrozenValue, TrapClass};
-use moddil_sema::{Db, Item, Program};
+use moddil_sema::{Db, FileId, FnId, Item, Program, TestId};
 use moddil_syntax::TextRange;
 
 pub use moddil_sched::TRAPPED;
@@ -44,7 +44,7 @@ pub struct Trap {
     /// What kind of trap.
     pub class: TrapClass,
     /// The file it is in, by its index in the program.
-    pub file: u32,
+    pub file: FileId,
     /// Where.
     pub range: TextRange,
     /// For a failed `assert`: each part of the condition and its value, or `None` if it was not
@@ -69,7 +69,7 @@ pub enum Stop {
     /// the function or test, and the error.
     Failed {
         /// The file the error left from.
-        file: u32,
+        file: FileId,
         /// Where the error left.
         range: TextRange,
         /// The error.
@@ -96,7 +96,7 @@ pub struct ErrorTrace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceStep {
     /// The file.
-    pub file: u32,
+    pub file: FileId,
     /// The `fail` or `?`.
     pub range: TextRange,
     /// The note after the `?`.
@@ -108,7 +108,7 @@ pub const MAX_DEPTH: usize = 10_000;
 
 /// Reports the values of observed expressions (those followed by `// =>`): their file, range and
 /// value.
-pub type Observer<'a> = &'a mut dyn FnMut(u32, TextRange, Value);
+pub type Observer<'a> = &'a mut dyn FnMut(FileId, TextRange, Value);
 
 /// Calls function `index` of `program` with `args`.
 ///
@@ -124,7 +124,7 @@ pub type Observer<'a> = &'a mut dyn FnMut(u32, TextRange, Value);
 fn call_fn(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     args: &[Value],
     observer: Observer<'_>,
 ) -> Result<Value, Stop> {
@@ -140,7 +140,7 @@ fn call_fn(
 pub fn run_main(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     args: &[Value],
     argv: Vec<String>,
 ) -> Result<Value, Stop> {
@@ -173,7 +173,7 @@ pub const FUEL: u64 = 10_000_000;
 pub fn frozen(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
 ) -> Result<Result<FrozenValue, String>, Stop> {
     frozen_item(db, program, Item::Fn(index))
 }
@@ -241,7 +241,7 @@ pub fn fuel_of(db: &dyn Db, program: Program, item: Item) -> u64 {
             let b = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, item)).body;
             b.root.and_then(|r| b.fuel.get(&r).copied())
         }
-        Item::Closure(_, _, e) => {
+        Item::Closure(_, e) => {
             let base = moddil_sema::Owner::new(db, program, item.owner());
             let b = &moddil_sema::body(db, base).body;
             let e = moddil_sema::hir::ExprId::from_raw(la_arena::RawIdx::from_u32(e));
@@ -296,13 +296,13 @@ pub struct TestOptions {
 pub fn run_test(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: TestId,
     options: TestOptions,
     observer: Observer<'_>,
 ) -> Result<(), Stop> {
     let item = Item::Test(index);
     // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`).
-    let os = (!moddil_sema::item_tree(db, program).tests[index as usize]
+    let os = (!moddil_sema::item_tree(db, program).tests[index]
         .caps
         .is_empty())
     .then(Vec::new);

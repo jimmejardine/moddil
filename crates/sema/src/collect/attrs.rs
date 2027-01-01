@@ -3,6 +3,7 @@
 //! a variant of one carries `#[serde(rename = "id", omit_none)]`, which the template asks for
 //! (`comptime.template.field.4`, `comptime.template.attrs.1`).
 
+use crate::{AdtId, FnId, ModuleId, TraitId};
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -413,7 +414,7 @@ pub(super) struct AttrFn {
     range: TextRange,
     /// The struct or enum, and the variant and the field of it the attribute is on, if it is
     /// on one.
-    at: (usize, Option<usize>, Option<usize>),
+    at: (AdtId, Option<usize>, Option<usize>),
     /// The attribute's name.
     attr: String,
     /// What is named.
@@ -438,13 +439,13 @@ struct Named {
 /// A function or a const, a type and the name of a function of it, or a trait and a function
 /// it declares.
 enum NamedItem {
-    Free(u32),
+    Free(FnId),
     Assoc(Ty, String),
-    Trait(u32, u32),
+    Trait(TraitId, FnId),
 }
 
 /// The attributes of `d` itself, of its variant `v`, or of that variant's field `f`.
-fn attrs_at(d: &mut AdtDef, (_, v, f): (usize, Option<usize>, Option<usize>)) -> &mut Vec<AttrUse> {
+fn attrs_at(d: &mut AdtDef, (_, v, f): (AdtId, Option<usize>, Option<usize>)) -> &mut Vec<AttrUse> {
     match (v, f) {
         (Some(v), Some(f)) => &mut d.variants[v].fields[f].attrs,
         (Some(v), None) => &mut d.variants[v].attrs,
@@ -454,7 +455,7 @@ fn attrs_at(d: &mut AdtDef, (_, v, f): (usize, Option<usize>, Option<usize>)) ->
 
 impl Collector<'_> {
     /// What derive function `f` reads.
-    pub(super) fn reads(&self, f: u32) -> Reads {
+    pub(super) fn reads(&self, f: FnId) -> Reads {
         self.derivers
             .get(&f)
             .map(|(_, module, node)| {
@@ -470,7 +471,7 @@ impl Collector<'_> {
     /// The signature `text` writes, `fn(&Self, int) -> Self with fail(E)`, its types as module
     /// `module` names them and `Self` what the key is written on
     /// (`comptime.derive.reads.4`); `None` if it is not one.
-    pub(super) fn fn_shape(&self, module: u32, text: &str) -> Option<FnShape> {
+    pub(super) fn fn_shape(&self, module: ModuleId, text: &str) -> Option<FnShape> {
         let (head, effects) = match split_word(text, "with") {
             Some((head, effects)) => (head, Some(effects)),
             None => (text, None),
@@ -535,7 +536,7 @@ impl Collector<'_> {
     pub(super) fn check_attr_uses(&mut self, first: usize, adts: &[Site]) -> Vec<AttrFn> {
         let mut fns = Vec::new();
         for (i, (src, module, node)) in adts.iter().enumerate() {
-            let at = first + i;
+            let at = AdtId::new(first + i);
             let def = &self.tree.adts[at];
             let name = def.name.clone();
             // Where an attribute is: on the type, a variant or a field.
@@ -556,11 +557,7 @@ impl Collector<'_> {
             if sites.is_empty() {
                 continue;
             }
-            let own = Ty::Adt(
-                at as u32,
-                name.as_str().into(),
-                def.generics.identity().into(),
-            );
+            let own = Ty::Adt(at, name.as_str().into(), def.generics.identity().into());
             self.enter(*src, *module);
             let mut reads: Reads = Vec::new();
             for (_, names) in derive::derive_attrs(node) {
@@ -647,7 +644,7 @@ impl Collector<'_> {
             // `Trait::name`: of whatever type the key's signature makes `Self`.
             NamedItem::Trait(t, f) => {
                 of_trait = true;
-                let n = self.tree.traits[*t as usize].generics.params.len();
+                let n = self.tree.traits[*t].generics.params.len();
                 (*f, solver.fresh_n(n))
             }
             NamedItem::Assoc(ty, name) => {
@@ -661,13 +658,13 @@ impl Collector<'_> {
                 let ty = open(ty, &mut solver);
                 let mut found = None;
                 for &i in self.tree.impls.inherent() {
-                    let imp = &self.tree.impls[i as usize];
-                    let named = |f: &&u32| self.tree.fns[**f as usize].name == *name;
+                    let imp = &self.tree.impls[i];
+                    let named = |f: &&FnId| self.tree.fns[**f].name == *name;
                     let Some(&f) = imp
                         .methods
                         .iter()
                         .filter(named)
-                        .find(|&&f| self.tree.fns[f as usize].self_kind.is_none())
+                        .find(|&&f| self.tree.fns[f].self_kind.is_none())
                     else {
                         continue;
                     };
@@ -681,18 +678,18 @@ impl Collector<'_> {
                 }
                 // Or else what a trait the type implements gives it, as `Type::name` is found
                 // in code.
-                let mut given_by: Vec<(u32, Vec<Ty>)> = Vec::new();
+                let mut given_by: Vec<(FnId, Vec<Ty>)> = Vec::new();
                 if found.is_none() {
-                    for (t, def) in self.tree.traits.iter().enumerate() {
+                    for (t, def) in self.tree.traits.entries() {
                         let Some(&f) = def.methods.iter().find(|&&f| {
-                            let sig = &self.tree.fns[f as usize];
+                            let sig = &self.tree.fns[f];
                             sig.name == *name && sig.self_kind.is_none()
                         }) else {
                             continue;
                         };
                         let trait_args = solver.fresh_n(def.generics.params.len() - 1);
                         let trait_ref = crate::ty::TraitRef {
-                            trait_: t as u32,
+                            trait_: t,
                             name: def.name.as_str().into(),
                             args: trait_args.clone().into(),
                         };
@@ -728,7 +725,7 @@ impl Collector<'_> {
                 }
             }
         };
-        let sig = &self.tree.fns[func as usize];
+        let sig = &self.tree.fns[func];
         match (konst, sig.is_const_item()) {
             (true, false) => {
                 return Some(format!(" is the path of a const: `{path}` is a function"));
@@ -781,7 +778,7 @@ impl Collector<'_> {
                 && solver.unify(&is.fails, &shape.fails);
             // A trait's function is one of a type that has the trait.
             if fits && let NamedItem::Trait(t, _) = target {
-                let def = &self.tree.traits[*t as usize];
+                let def = &self.tree.traits[*t];
                 let n = def.generics.params.len();
                 let self_ty = solver.deep(&args[0]);
                 let trait_ref = crate::ty::TraitRef {
@@ -817,7 +814,7 @@ impl Collector<'_> {
     fn check_attr_use(
         &self,
         a: &mut AttrUse,
-        (adt, own): (usize, &Ty),
+        (adt, own): (AdtId, &Ty),
         place: Place,
         reads: &Reads,
         ds: &mut Vec<Diagnostic>,
@@ -986,11 +983,11 @@ impl Collector<'_> {
                     Ok((Def::Fn(f), n)) if free && n == names.len() => NamedItem::Free(f),
                     // `Trait::name`: a function the trait declares, without a `self`.
                     Ok((Def::Trait(t), n)) if free && n + 1 == names.len() => {
-                        let method = self.tree.traits[t as usize]
+                        let method = self.tree.traits[t]
                             .methods
                             .iter()
                             .copied()
-                            .find(|&f| self.tree.fns[f as usize].name == last.0);
+                            .find(|&f| self.tree.fns[f].name == last.0);
                         match method {
                             Some(f) => NamedItem::Trait(t, f),
                             None => {

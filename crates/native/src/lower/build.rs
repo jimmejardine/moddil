@@ -156,7 +156,7 @@ impl<'db, M: Target> Compiler<'db, M> {
                     // with its handle zero, as the interpreter makes it.
                     let roots = params
                         .iter()
-                        .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));
+                        .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a].root));
                     if !roots {
                         return Err(CompileError::unsupported("an entry point with parameters"));
                     }

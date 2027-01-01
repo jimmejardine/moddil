@@ -1,6 +1,6 @@
 //! Signatures: functions (free, trait and impl methods) and tests.
 
-use crate::items::Lang;
+use crate::items::LangTrait;
 use moddil_project::Capability;
 use std::collections::HashMap;
 
@@ -12,7 +12,7 @@ use crate::items::{
 };
 use crate::resolve::{Scope, effect_type, preds_of, resolve_type};
 use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FileId, FnId, Ty};
 
 use super::{Collector, name_of, simple_binding};
 
@@ -59,7 +59,7 @@ impl Collector<'_> {
             && self
                 .tree
                 .mods
-                .get(self.tree.mod_of(self.module) as usize)
+                .get(self.tree.mod_of(self.module))
                 .is_some_and(|m| m.stub);
         if !has_body
             && !attrs.intrinsic
@@ -150,9 +150,7 @@ impl Collector<'_> {
             let tile_adt = self
                 .tree
                 .adts
-                .iter()
-                .position(|a| a.name == "Tile" && a.src == Src::Prelude)
-                .map(|a| a as u32);
+                .id_of(|a| a.name == "Tile" && a.src == Src::Prelude);
             check_kernel(at, container, &params, &ret.ty, &effects, tile_adt, &mut ds);
         }
         if foreign || attrs.export.is_some() {
@@ -311,14 +309,14 @@ impl Collector<'_> {
             // has its index. A trait's method's is each impl's own (`type.impl.ret.3`).
             Some(t @ ast::Type::Impl(_)) => {
                 let ty = Ty::Opaque(std::sync::Arc::new(crate::ty::OpaqueTy {
-                    func: u32::MAX,
+                    func: FnId::UNKNOWN,
                     args: generics.identity().into(),
                     name: t.syntax().text().to_string().trim().into(),
                 }));
                 opaque = crate::resolve::bounds(t.syntax(), &ty, scope, ds);
                 // A closure it returns may be called after it has returned, so its type fixes
                 // its errors, as a stored closure's does (`expr.closure.result.1`).
-                let once = self.tree.lang(Lang::FnOnce);
+                let once = self.tree.lang(LangTrait::FnOnce);
                 if opaque.iter().any(|p| Some(p.trait_ref.trait_) == once) {
                     for p in &mut opaque {
                         if Some(p.trait_ref.trait_) == once && !p.assoc.iter().any(|(k, _)| *k == 1)
@@ -478,7 +476,7 @@ impl Collector<'_> {
                 .tree
                 .lookup(self.module, &super::wrapper_names(range).0)
         {
-            ret = self.tree.adts[w as usize].ty_with(w, vec![ret]);
+            ret = self.tree.adts[w].ty_with(w, vec![ret]);
             if let Some(crate::items::Def::Adt(a)) = self
                 .tree
                 .lookup(self.module, &super::tags::fields_name(range))
@@ -520,12 +518,12 @@ impl Collector<'_> {
 
     /// The function a test's subject `path` names: a free function, a function of a type's
     /// inherent impl, or a trait's method.
-    fn test_subject(&self, path: &SyntaxNode) -> Option<u32> {
+    fn test_subject(&self, path: &SyntaxNode) -> Option<FnId> {
         let segs = crate::resolve::path_segments(path)?;
         let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
         let (def, n) = self.tree.path(self.module, &names).ok()?;
         let last = *names.last()?;
-        let named = |f: &u32| self.tree.fns[*f as usize].name == last;
+        let named = |f: &FnId| self.tree.fns[*f].name == last;
         match def {
             crate::items::Def::Fn(f) if n == names.len() => Some(f),
             crate::items::Def::Adt(a) if n + 1 == names.len() => self
@@ -534,11 +532,9 @@ impl Collector<'_> {
                 .iter()
                 .filter(|i| i.trait_ref.is_none() && i.self_ty.adt() == Some(a))
                 .find_map(|i| i.methods.iter().copied().find(named)),
-            crate::items::Def::Trait(t) if n + 1 == names.len() => self.tree.traits[t as usize]
-                .methods
-                .iter()
-                .copied()
-                .find(named),
+            crate::items::Def::Trait(t) if n + 1 == names.len() => {
+                self.tree.traits[t].methods.iter().copied().find(named)
+            }
             _ => None,
         }
     }
@@ -549,7 +545,7 @@ impl Collector<'_> {
     pub(super) fn test_sigs(
         &mut self,
         t: &SyntaxNode,
-        file: u32,
+        file: FileId,
         doc: Option<String>,
     ) -> Vec<TestSig> {
         let sig = self.test_sig(t, file, doc);
@@ -584,7 +580,7 @@ impl Collector<'_> {
     }
 
     /// The signature of test `t` in `file`; `doc`, for an example in a doc comment, its name.
-    fn test_sig(&mut self, node: &SyntaxNode, file: u32, doc: Option<String>) -> TestSig {
+    fn test_sig(&mut self, node: &SyntaxNode, file: FileId, doc: Option<String>) -> TestSig {
         let property = node.kind() == K::PROPERTY_ITEM;
         let bare = property
             && node
@@ -1089,7 +1085,7 @@ fn check_kernel(
     params: &[ParamSig],
     ret: &Ty,
     effects: &Effects,
-    tile_adt: Option<u32>,
+    tile_adt: Option<AdtId>,
     ds: &mut Vec<Diagnostic>,
 ) {
     let tile = |t: &Ty| matches!(t, Ty::Ref(true, inner) if matches!(&**inner, Ty::Adt(a, _, _) if Some(*a) == tile_adt));
@@ -1243,7 +1239,7 @@ pub(super) fn effect_clause(
         }
         // The allocator in scope is ambient: no signature names it (`alloc.ambient.1`).
         if let Ty::Dyn(tr, _) = &ty
-            && Some(tr.trait_) == scope.tree.lang(Lang::Alloc)
+            && Some(tr.trait_) == scope.tree.lang(LangTrait::Alloc)
         {
             ds.push(Diagnostic::error(
                 Code::E0612,

@@ -17,8 +17,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 
 use moddil_sema::{
-    Database, Evaluator, Item, LengthRequest, Lengths, ModInfo, Program, ProgramFile, SourceFile,
-    Src, TagAnswer, TagRequest,
+    Database, Evaluator, FileId, FnId, Item, LengthRequest, Lengths, ModId, ModInfo, Program,
+    ProgramFile, SourceFile, Src, TagAnswer, TagRequest,
 };
 use salsa::Setter;
 
@@ -110,12 +110,12 @@ impl TagEvaluator {
         // be private to its module, at the end of the tag's file: only the probe's errors count
         // there, for the mod's other code may use the fields not yet found. A tag that does not
         // compile fails when it runs.
-        let mut at = ((probe.program.files(&probe.db).len() - 1) as u32, 0);
+        let mut at = (FileId::new(probe.program.files(&probe.db).len() - 1), 0);
         if request.own
             && let Some(i) = request
                 .files
                 .iter()
-                .position(|(_, _, m, module)| *m == 0 && *module == request.module)
+                .position(|(_, _, m, module)| *m == ModId::ROOT && *module == request.module)
         {
             let text = format!(
                 "{}
@@ -128,7 +128,7 @@ impl TagEvaluator {
             if *file.text(&probe.db) != text {
                 file.set_text(&mut probe.db).to(text);
             }
-            at = (i as u32, request.files[i].1.len() as u32);
+            at = (FileId::new(i), request.files[i].1.len() as u32);
         } else if *probe.file.text(&probe.db) != source {
             probe.file.set_text(&mut probe.db).to(source);
         }
@@ -153,7 +153,7 @@ impl TagEvaluator {
             crate::machine::run(
                 db,
                 probe.program,
-                Item::Fn(f as u32),
+                Item::Fn(FnId::new(f)),
                 std::slice::from_ref(&text),
                 &mut |_, _, _| {},
                 Run {
@@ -188,7 +188,7 @@ impl TagEvaluator {
 
 /// The program of `files` and `mods`, and an empty file for the extra module, in mod 0. What
 /// is added to a file's text afterwards is the compiler's.
-pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Probe {
+pub(crate) fn build(files: &[(String, String, ModId, Vec<String>)], mods: &[ModInfo]) -> Probe {
     build_for(
         files,
         mods,
@@ -199,7 +199,7 @@ pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInf
 
 /// As [`build`], for `target`, in the database `db`.
 pub(crate) fn build_for(
-    files: &[(String, String, u32, Vec<String>)],
+    files: &[(String, String, ModId, Vec<String>)],
     mods: &[ModInfo],
     target: moddil_syntax::target::Target,
     db: Database,
@@ -217,7 +217,7 @@ pub(crate) fn build_for(
     let file = SourceFile::new(&db, format!("<{PROBE_MODULE}>"), String::new());
     list.push(ProgramFile {
         source: file,
-        mod_: 0,
+        mod_: ModId::ROOT,
         module: vec![PROBE_MODULE.to_string()],
         exe: false,
         compiler_from: Some(0),

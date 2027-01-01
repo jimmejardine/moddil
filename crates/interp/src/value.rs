@@ -1,7 +1,6 @@
 //! Values, and the pointers borrows hold.
 
-use moddil_sema::Lang;
-use moddil_sema::{ItemTree, Shape, Ty};
+use moddil_sema::{AdtId, FnId, ItemTree, LangType, Shape, Ty};
 
 /// A value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,7 +27,7 @@ pub enum Value {
     /// A struct (variant 0) or an enum's variant, with its fields in order.
     Adt {
         /// The struct or enum, by its index in the file's item tree.
-        adt: u32,
+        adt: AdtId,
         /// The variant.
         variant: u32,
         /// The fields' values.
@@ -58,7 +57,7 @@ pub enum Value {
     Foreign(u64),
     /// A Moddil function as a C function pointer (`type.fnptr.1`): it crosses to C as a
     /// callback.
-    FnPtr(u32),
+    FnPtr(FnId),
     /// A value kept as its bytes in C's layout, once C has been given a pointer into it
     /// (`ffi.native.1`). Only a place holds one: a value read from a place is never this.
     Pinned(Box<crate::cmem::Pinned>),
@@ -191,12 +190,12 @@ impl Value {
                 format!("[{}]", xs.join(", "))
             }
             // A `String` is shown as its text, in quotes.
-            Value::Adt { adt, .. } if items.lang(Lang::String) == Some(*adt) => {
+            Value::Adt { adt, .. } if items.lang(LangType::String) == Some(*adt) => {
                 format!("{:?}", string_text(items, self).unwrap_or_default())
             }
             // A `Vec` is shown as the literal that makes one.
             Value::Adt { adt, fields, .. }
-                if items.lang(Lang::Vec) == Some(*adt) && fields.len() == 1 =>
+                if items.lang(LangType::Vec) == Some(*adt) && fields.len() == 1 =>
             {
                 fields[0].render(items)
             }
@@ -210,7 +209,7 @@ impl Value {
                 variant,
                 fields,
             } => {
-                let path = items.adts[*adt as usize].path(*variant);
+                let path = items.adts[*adt].path(*variant);
                 let def = items.variant(*adt, *variant);
                 match def.shape {
                     Shape::Unit => path,
@@ -241,7 +240,7 @@ impl Value {
 }
 
 /// The prelude's struct or enum `name`.
-fn prelude_adt(items: &ItemTree, key: Lang) -> u32 {
+fn prelude_adt(items: &ItemTree, key: LangType) -> AdtId {
     items.lang(key).expect("a prelude type")
 }
 
@@ -251,7 +250,7 @@ pub(crate) fn string_text(items: &ItemTree, v: &Value) -> Option<String> {
     let Value::Adt { adt, fields, .. } = v else {
         return None;
     };
-    if *adt != prelude_adt(items, Lang::String) {
+    if *adt != prelude_adt(items, LangType::String) {
         return None;
     }
     let Some(Value::Adt {
@@ -284,13 +283,13 @@ pub(crate) fn make_string(items: &ItemTree, text: &str) -> Value {
         let mut xs: Vec<Value> = bytes.iter().map(|&b| byte(b)).collect();
         xs.resize(23, byte(0));
         Value::Adt {
-            adt: prelude_adt(items, Lang::StringRepr),
+            adt: prelude_adt(items, LangType::StringRepr),
             variant: 0,
             fields: vec![Value::Array(xs), byte(bytes.len() as u8)],
         }
     } else {
         Value::Adt {
-            adt: prelude_adt(items, Lang::StringRepr),
+            adt: prelude_adt(items, LangType::StringRepr),
             variant: 1,
             fields: vec![Value::Buf(
                 Cap::new(bytes.len()),
@@ -299,7 +298,7 @@ pub(crate) fn make_string(items: &ItemTree, text: &str) -> Value {
         }
     };
     Value::Adt {
-        adt: prelude_adt(items, Lang::String),
+        adt: prelude_adt(items, LangType::String),
         variant: 0,
         fields: vec![repr],
     }

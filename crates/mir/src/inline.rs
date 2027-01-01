@@ -175,7 +175,7 @@ fn reached(body: &Body) -> Option<Vec<usize>> {
 
 /// Whether the loops of `item`'s body have no safe points (`attr.bounded.1`).
 fn bounded(items: &ItemTree, item: Item) -> bool {
-    matches!(item, Item::Fn(f) if items.fns[f as usize].bounded)
+    matches!(item, Item::Fn(f) if items.fns[f].bounded)
 }
 
 /// What a parameter of a callee put in is, in its caller.

@@ -1,10 +1,10 @@
 //! `moddil run`: a program's `main` natively, on the MIR interpreter or as WebAssembly.
 
+use moddil_sema::{FnId, ItemTree};
 use std::process::ExitCode;
 
 use moddil_backend::Options;
 use moddil_interp::Value;
-use moddil_sema::ItemTree;
 use moddil_syntax::Runner;
 
 use crate::program::Checked;
@@ -75,20 +75,20 @@ pub(crate) fn run(
 /// it gives an `ExitCode`, as the compiled runs give them.
 fn interpreted(
     checked: &Checked,
-    main: u32,
+    main: FnId,
     args: Vec<String>,
 ) -> Result<(String, Option<u8>), Stopped> {
     let items = checked.items();
     // The root capabilities `main` takes (`main.root.1`): checked, so each is a struct marked
     // `#[root_capability]`, made here with its fields (its handle) zero.
-    let roots: Vec<Value> = items.fns[main as usize]
+    let roots: Vec<Value> = items.fns[main]
         .params
         .iter()
         .map(|p| match p.ty {
             moddil_sema::Ty::Adt(adt, ..) => Value::Adt {
                 adt,
                 variant: 0,
-                fields: items.adts[adt as usize].variants[0]
+                fields: items.adts[adt].variants[0]
                     .fields
                     .iter()
                     .map(|_| Value::Int(0))

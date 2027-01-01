@@ -4,10 +4,11 @@
 //! too. A call that gives an unsized type where that does not hold is E0605. The language has no
 //! `Sized` to write: this is found from the bodies.
 
-use moddil_sema::Lang;
 use std::collections::HashMap;
 
-use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
+use moddil_sema::{
+    Callee, Code, Db, Diagnostic, FnId, Item, ItemTree, LangType, Owner, ParamId, Program, Ty,
+};
 
 use crate::{Terminator, mir};
 
@@ -32,7 +33,7 @@ pub fn dyn_args<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
             continue;
         };
         for (k, a) in args.iter().enumerate() {
-            if cx.is_unsized(a) && !cx.allows(f, k as u32) {
+            if cx.is_unsized(a) && !cx.allows(f, ParamId::new(k)) {
                 out.push(Diagnostic::error(
                     Code::E0605,
                     range,
@@ -55,7 +56,7 @@ struct Sized<'a> {
     items: &'a ItemTree,
     /// Each function's type parameter decided, or being decided (taken as allowed while it is,
     /// for recursion).
-    memo: HashMap<(u32, u32), bool>,
+    memo: HashMap<(FnId, ParamId), bool>,
 }
 
 impl Sized<'_> {
@@ -63,7 +64,7 @@ impl Sized<'_> {
     fn is_unsized(&self, t: &Ty) -> bool {
         match t {
             Ty::Dyn(..) => true,
-            Ty::Adt(a, ..) if !self.items.adts[*a as usize].is_enum => self
+            Ty::Adt(a, ..) if !self.items.adts[*a].is_enum => self
                 .items
                 .field_types(t, 0)
                 .last()
@@ -73,7 +74,7 @@ impl Sized<'_> {
     }
 
     /// Whether function `f` may be given an unsized type for its type parameter `k`.
-    fn allows(&mut self, f: u32, k: u32) -> bool {
+    fn allows(&mut self, f: FnId, k: ParamId) -> bool {
         if let Some(&ok) = self.memo.get(&(f, k)) {
             return ok;
         }
@@ -83,8 +84,8 @@ impl Sized<'_> {
         ok
     }
 
-    fn decide(&mut self, f: u32, k: u32) -> bool {
-        let sig = &self.items.fns[f as usize];
+    fn decide(&mut self, f: FnId, k: ParamId) -> bool {
+        let sig = &self.items.fns[f];
         // The intrinsics that take a pointer to an unsized value (`core.ptr.1`).
         if sig.is_intrinsic() {
             return match sig.name.as_str() {
@@ -112,7 +113,7 @@ impl Sized<'_> {
                 // (the others are not callable on one).
                 Callee::Trait { func, args } if matches!(args.first(), Some(Ty::Param(i, _)) if *i == k) =>
                 {
-                    let m = &self.items.fns[*func as usize];
+                    let m = &self.items.fns[*func];
                     let by_ref = matches!(
                         m.self_kind,
                         Some(moddil_sema::SelfKind::Ref | moddil_sema::SelfKind::RefMut)
@@ -128,7 +129,7 @@ impl Sized<'_> {
                 },
             };
             for (j, a) in args.iter().enumerate() {
-                if self.may_be_unsized(a, k) && !self.allows(g, j as u32) {
+                if self.may_be_unsized(a, k) && !self.allows(g, ParamId::new(j)) {
                     return false;
                 }
             }
@@ -138,10 +139,10 @@ impl Sized<'_> {
 
     /// Whether type `t`, of a body generic over parameter `k`, is unsized when `k` is: `k`
     /// itself, or a struct whose last field's type is.
-    fn may_be_unsized(&self, t: &Ty, k: u32) -> bool {
+    fn may_be_unsized(&self, t: &Ty, k: ParamId) -> bool {
         match t {
             Ty::Param(i, _) => *i == k,
-            Ty::Adt(a, ..) if !self.items.adts[*a as usize].is_enum => self
+            Ty::Adt(a, ..) if !self.items.adts[*a].is_enum => self
                 .items
                 .field_types(t, 0)
                 .last()
@@ -153,12 +154,12 @@ impl Sized<'_> {
     /// Whether a value of type `t` is one with parameter `k` unsized: `k` appears in it only
     /// behind a pointer (`&`, `*`, `Box`, `Rc`, `Weak`, or a `Buf`'s, whose values are on the
     /// heap: a `Box<dyn Trait>`'s is a `Buf<dyn Trait>`).
-    fn value_ok(&self, t: &Ty, k: u32) -> bool {
+    fn value_ok(&self, t: &Ty, k: ParamId) -> bool {
         match t {
             Ty::Param(i, _) => *i != k,
             Ty::Ref(_, inner) | Ty::Ptr(_, inner) | Ty::Buf(inner) => self.place_ok(inner, k),
             Ty::Adt(a, _, args)
-                if [Lang::Box, Lang::Rc, Lang::Weak]
+                if [LangType::Box, LangType::Rc, LangType::Weak]
                     .iter()
                     .any(|&n| self.items.lang(n) == Some(*a)) =>
             {
@@ -178,11 +179,11 @@ impl Sized<'_> {
     /// Whether a place of type `t`, behind a pointer, may be one with parameter `k` unsized:
     /// `k` itself, a slice of it (a `Buf<dyn Trait>`'s values, `[dyn Trait]`), or a struct whose
     /// last field holds it that way and whose others do not.
-    fn place_ok(&self, t: &Ty, k: u32) -> bool {
+    fn place_ok(&self, t: &Ty, k: ParamId) -> bool {
         match t {
             Ty::Param(..) => true,
             Ty::Slice(elem) => self.place_ok(elem, k),
-            Ty::Adt(a, ..) if !self.items.adts[*a as usize].is_enum => {
+            Ty::Adt(a, ..) if !self.items.adts[*a].is_enum => {
                 let fs = self.items.field_types(t, 0);
                 match fs.split_last() {
                     Some((last, rest)) => {

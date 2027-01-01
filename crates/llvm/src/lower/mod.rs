@@ -39,7 +39,7 @@ use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
 use moddil_lower::{Declared, Form, Threads, is_closure, types_of};
 use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Site, Slot};
 use moddil_rt::{Abi, RtData, RtFn};
-use moddil_sema::{ClosureTy, Db, Item, ItemTree, Lang, Program, TraitRef, Ty};
+use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, LangType, ModId, Program, TraitRef, Ty};
 
 use crate::ffi::{self, Type, Value};
 use crate::ir::Ir;
@@ -60,8 +60,8 @@ pub(crate) enum Link {
 /// has in every part and the unit it is of, and the unit this module is.
 pub(crate) struct Part {
     pub(crate) names: Rc<Instances>,
-    pub(crate) units: Rc<Vec<u32>>,
-    pub(crate) me: u32,
+    pub(crate) units: Rc<Vec<ModId>>,
+    pub(crate) me: ModId,
     /// The part's name among those linked, which its symbols of the program's tables have.
     pub(crate) tag: String,
     /// Where the part's sites begin among the program's.
@@ -150,15 +150,15 @@ pub(crate) struct Compiler<'db> {
     vtables: HashMap<(Ty, TraitRef), Value>,
     pub(crate) dyn_types: Vec<Ty>,
     /// Each `const` item's slot: its state, then its value.
-    statics: HashMap<(u32, Vec<Ty>), Value>,
+    statics: HashMap<(FnId, Vec<Ty>), Value>,
     /// Each value computed when compiling, written as data: a const item's, or a
     /// `const { }` block's.
     frozen: HashMap<(Item, Vec<Ty>), Value>,
     tramps: HashMap<Ty, Value>,
     c_drops: HashMap<Ty, Value>,
     /// The C functions declared, and the wrappers C calls Moddil functions through.
-    foreigns: HashMap<u32, (Value, c::CSig)>,
-    callbacks: HashMap<u32, Value>,
+    foreigns: HashMap<FnId, (Value, c::CSig)>,
+    callbacks: HashMap<FnId, Value>,
     /// In an object a linker links: its frames' table, and what registers it.
     frames_table: Option<Value>,
     register: Option<Value>,
@@ -494,11 +494,11 @@ impl<'db> Compiler<'db> {
 
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the
     /// first time it is named.
-    pub(crate) fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, CompileError> {
+    pub(crate) fn declare_fn(&mut self, f: FnId, targs: &[Ty]) -> Result<Func, CompileError> {
         if !matches!(self.mono.kind(f), FnKind::Body(_)) {
             return Err(CompileError::unsupported(format!(
                 "the built-in function `{}`",
-                self.items.fns[f as usize].name
+                self.items.fns[f].name
             )));
         }
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
@@ -741,7 +741,7 @@ impl<'db> Compiler<'db> {
     /// The slot of `const` item `f` for `targs`, whose value is laid out as `ty`'s.
     pub(crate) fn static_slot(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Value, CompileError> {
@@ -772,7 +772,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The methods of `tr` and its supertraits, in vtable order.
-    pub(crate) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(u32, TraitRef)> {
+    pub(crate) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(FnId, TraitRef)> {
         moddil_layout::vtable::methods(self.items, self_ty, tr)
     }
 
@@ -838,7 +838,7 @@ impl<'db> Compiler<'db> {
     }
 
     /// The prelude's struct or enum `key`, as a type without arguments.
-    pub(crate) fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
+    pub(crate) fn prelude_ty(&self, key: LangType) -> Result<Ty, CompileError> {
         let name = key.name();
         let a = self
             .items
@@ -873,10 +873,10 @@ impl<'db> Compiler<'db> {
 
     /// The names of the functions compiled, each with its code, and of those compiled a
     /// second time for a vtable's slot, and the functions C calls through a wrapper.
-    pub(crate) fn listed(self) -> (Instances, Vec<Code>, Vec<u32>) {
+    pub(crate) fn listed(self) -> (Instances, Vec<Code>, Vec<FnId>) {
         let (names, mut in_slots) = self.declared.into_parts();
         in_slots.sort_by_cached_key(|c| moddil_mir::symbol(self.items, c));
-        let mut callbacks: Vec<u32> = self.callbacks.into_keys().collect();
+        let mut callbacks: Vec<FnId> = self.callbacks.into_keys().collect();
         callbacks.sort_unstable();
         (names, in_slots, callbacks)
     }

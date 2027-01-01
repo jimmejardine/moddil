@@ -4,7 +4,7 @@
 //! program reports a trap from.
 
 use moddil_layout::Data;
-use moddil_sema::Ty;
+use moddil_sema::{FileId, Ty};
 use moddil_syntax::TextRange;
 
 use crate::TrapClass;
@@ -13,18 +13,18 @@ use crate::TrapClass;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Site {
     /// A check: its class, the file and where.
-    Trap(TrapClass, u32, TextRange),
+    Trap(TrapClass, FileId, TextRange),
     /// A call: the file, where, and whether the code that makes it is tracked
     /// (`#[track_caller]`, the prelude's or derived code). Too deep a call traps here, and a
     /// trap in tracked code is reported at the innermost call untracked code makes.
-    Call(u32, TextRange, bool),
+    Call(FileId, TextRange, bool),
     /// A `// =>` observation: the file, the expression, and its type.
-    Observe(u32, TextRange, Ty),
+    Observe(FileId, TextRange, Ty),
     /// A `fail`: the file and where (the error of a run is reported at the last one).
-    Fail(u32, TextRange),
+    Fail(FileId, TextRange),
     /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note
     /// written after the `?` if it is known when compiling (the runtime records the text).
-    Trace(u32, TextRange, Option<String>),
+    Trace(FileId, TextRange, Option<String>),
     /// A part of a failed `assert`'s condition: where it is, its type if it was evaluated, and
     /// whether it is the first part.
     Part(TextRange, Option<Ty>, bool),
@@ -55,7 +55,7 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
                 *range,
             ),
             Site::Observe(file, range, _) => (2, false, String::new(), *file, *range),
-            Site::Part(range, ..) => (2, false, String::new(), 0, *range),
+            Site::Part(range, ..) => (2, false, String::new(), FileId::new(0), *range),
             Site::Fail(file, range) => (3, false, String::new(), *file, *range),
             // A trace's step: its note where a trap's class is.
             Site::Trace(file, range, note) => {
@@ -63,7 +63,7 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
             }
         };
         let (path, text) = files
-            .get(file as usize)
+            .get(file.index())
             .map_or(("", ""), |(p, t)| (p.as_str(), t.as_str()));
         let (line, col) = moddil_syntax::line_col(text, range.start);
         let (co, cl) = intern(&class);
@@ -98,8 +98,8 @@ mod tests {
         )];
         let at = TextRange { start: 13, end: 16 };
         let sites = [
-            Site::Trap(TrapClass::Overflow, 0, at),
-            Site::Call(0, at, true),
+            Site::Trap(TrapClass::Overflow, FileId::new(0), at),
+            Site::Call(FileId::new(0), at, true),
         ];
         let [count, table, strings]: [Data<()>; 3] = tables(&sites, &files);
         let bytes = |d: &Data<()>| match d.init() {

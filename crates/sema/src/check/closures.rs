@@ -7,14 +7,14 @@
 //! are found from how its body uses the enclosing locals, and so whether it is `Fn`, `FnMut` or
 //! only `FnOnce`.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::hir::{ExprId, ExprKind, LocalId, PatId, Stmt};
 use crate::items::SelfKind;
 use crate::ty::{AssocTy, ClosureKind, ClosureTy, TraitRef};
-use crate::{Callee, Code, Ty};
+use crate::{Callee, Code, FnId, TraitId, Ty};
 
 use super::needs::Evidence;
 use super::raised::FailCx;
@@ -55,18 +55,18 @@ enum Use {
 impl Checker<'_> {
     /// The stored closure type `o`'s function says its result is (`expr.closure.result.1`).
     pub(super) fn opaque_fn(&self, o: &crate::ty::OpaqueTy) -> Option<Ty> {
-        let f = self.items.fns.get(o.func as usize)?;
+        let f = self.items.fns.get(o.func)?;
         f.opaque_fn.as_ref().map(|d| d.subst(&o.args))
     }
 
     /// The closure traits, by index: `FnOnce`, `FnMut` and `Fn`.
-    pub(super) fn closure_trait(&self, t: u32) -> Option<ClosureKind> {
+    pub(super) fn closure_trait(&self, t: TraitId) -> Option<ClosureKind> {
         let lang = |n| self.items.lang(n);
-        if lang(Lang::Fn) == Some(t) {
+        if lang(LangTrait::Fn) == Some(t) {
             Some(ClosureKind::Fn)
-        } else if lang(Lang::FnMut) == Some(t) {
+        } else if lang(LangTrait::FnMut) == Some(t) {
             Some(ClosureKind::FnMut)
-        } else if lang(Lang::FnOnce) == Some(t) {
+        } else if lang(LangTrait::FnOnce) == Some(t) {
             Some(ClosureKind::FnOnce)
         } else {
             None
@@ -77,7 +77,7 @@ impl Checker<'_> {
     pub(super) fn closure_assoc(&self, ty: &Ty, args: &Ty, index: u32) -> Ty {
         let once = self
             .items
-            .lang(Lang::FnOnce)
+            .lang(LangTrait::FnOnce)
             .expect("the prelude's `FnOnce`");
         Ty::Assoc(Arc::new(AssocTy {
             self_ty: ty.clone(),
@@ -114,9 +114,9 @@ impl Checker<'_> {
         }
         let mut params = Vec::new();
         if let Some(args) = self.obligations.closure_args(&mut self.solver, &h, |t| {
-            self.items.lang(Lang::Fn) == Some(t)
-                || self.items.lang(Lang::FnMut) == Some(t)
-                || self.items.lang(Lang::FnOnce) == Some(t)
+            self.items.lang(LangTrait::Fn) == Some(t)
+                || self.items.lang(LangTrait::FnMut) == Some(t)
+                || self.items.lang(LangTrait::FnOnce) == Some(t)
         }) {
             params = match self.norm(&args) {
                 Ty::Tuple(ts) => ts.to_vec(),
@@ -210,8 +210,7 @@ impl Checker<'_> {
                 None => self.fresh(),
             },
         };
-        let option =
-            matches!(self.norm(&rt), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option));
+        let option = matches!(self.norm(&rt), Ty::Adt(a, ..) if Some(a) == self.items.lang(LangType::Option));
         let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
         let saved_range = self.ret_range.take();
         let saved_loops = std::mem::take(&mut self.loops);
@@ -254,13 +253,13 @@ impl Checker<'_> {
         &mut self,
         e: ExprId,
         trait_ref: &TraitRef,
-        methods: &[(u32, ExprId)],
+        methods: &[(FnId, ExprId)],
     ) -> Ty {
         let mut args = vec![Ty::Error];
         args.extend(trait_ref.args.iter().cloned());
         let mut out = Vec::new();
         for &(func, closure) in methods {
-            let sig = &self.items.fns[func as usize];
+            let sig = &self.items.fns[func];
             let params: Vec<Ty> = sig
                 .params
                 .iter()
@@ -287,7 +286,7 @@ impl Checker<'_> {
         // What the trait asks of a type that implements it, by what the type holds: asked of
         // the impl, once what it captures is known.
         for sup in crate::traits::with_supertraits(self.items, &made, trait_ref) {
-            if [Lang::Owned, Lang::Copy, Lang::Clone]
+            if [LangTrait::Owned, LangTrait::Copy, LangTrait::Clone]
                 .into_iter()
                 .any(|l| self.items.lang(l) == Some(sup.trait_))
             {
@@ -319,7 +318,7 @@ impl Checker<'_> {
         }
         // A stored closure is called through its box (`expr.closure.stored.1`).
         if let Ty::Adt(b, _, xs) = &t
-            && Some(*b) == self.items.lang(Lang::Box)
+            && Some(*b) == self.items.lang(LangType::Box)
             && let d @ Ty::Dyn(..) = self.norm(&xs[0])
         {
             t = d;
@@ -580,7 +579,7 @@ impl Checker<'_> {
     /// A task may not outlive the handlers it uses (`task.with.1`): one spawned into a scope
     /// whose closure is outside a `with` that installs a handler the task uses is E0610.
     fn check_spawns(&mut self) {
-        let alloc = self.items.lang(Lang::Alloc);
+        let alloc = self.items.lang(LangTrait::Alloc);
         // The `with Alloc` blocks: a task started in one allocates from its allocator
         // (`alloc.task.1`).
         let allocs: Vec<moddil_syntax::TextRange> = self
@@ -848,14 +847,14 @@ impl Checker<'_> {
                 self.check_unique(callee);
             }
             let key = match kind {
-                ClosureKind::Fn => Lang::Fn,
-                ClosureKind::FnMut => Lang::FnMut,
-                ClosureKind::FnOnce => Lang::FnOnce,
+                ClosureKind::Fn => LangTrait::Fn,
+                ClosureKind::FnMut => LangTrait::FnMut,
+                ClosureKind::FnOnce => LangTrait::FnOnce,
             };
             let Some(tr) = self.items.lang(key) else {
                 continue;
             };
-            let func = self.items.traits[tr as usize].methods[0];
+            let func = self.items.traits[tr].methods[0];
             self.out.calls.insert(
                 e,
                 Callee::Trait {
@@ -868,7 +867,7 @@ impl Checker<'_> {
 
     /// The closure trait a call of a value of type `t` goes through.
     fn called_kind(&self, t: &Ty) -> ClosureKind {
-        let of_trait = |tr: u32| self.closure_trait(tr).unwrap_or(ClosureKind::FnOnce);
+        let of_trait = |tr: TraitId| self.closure_trait(tr).unwrap_or(ClosureKind::FnOnce);
         match t {
             Ty::Closure(c) => c.kind,
             Ty::Dyn(tr, _) => of_trait(tr.trait_),
@@ -951,12 +950,12 @@ impl Checker<'_> {
 
     /// Why a closure may not implement trait `tr`, or the impl that gives a type with one may
     /// not apply, for a message.
-    fn why_not_copied(&self, tr: u32) -> &'static str {
-        let is = |l: Lang| self.items.lang(l) == Some(tr);
-        if is(Lang::Owned) {
+    fn why_not_copied(&self, tr: TraitId) -> &'static str {
+        let is = |l: LangTrait| self.items.lang(l) == Some(tr);
+        if is(LangTrait::Owned) {
             "a closure is `Owned` only if it borrows nothing: each local it uses is \
              moved in, and holds no borrow itself, and it uses no handler from around it"
-        } else if is(Lang::Copy) || is(Lang::Clone) {
+        } else if is(LangTrait::Copy) || is(LangTrait::Clone) {
             "a closure is `Copy` and `Clone` only if it changes nothing it holds and \
              holds only `Copy` values"
         } else {
@@ -1061,7 +1060,7 @@ impl Checker<'_> {
     /// that list. A `&self` method may only read what the impl owns, and no method moves out of
     /// it (E0801).
     fn share_anon_captures(&mut self, finals: &mut HashMap<u32, Arc<ClosureTy>>) {
-        let anons: Vec<(ExprId, Vec<(u32, ExprId)>)> = self
+        let anons: Vec<(ExprId, Vec<(FnId, ExprId)>)> = self
             .body
             .exprs
             .iter()
@@ -1102,7 +1101,7 @@ impl Checker<'_> {
             for &(func, c) in &methods {
                 // What this method does with what it captures.
                 let own = self.out.captures.get(&c).cloned().unwrap_or_default();
-                let by_ref = self.items.fns[func as usize].self_kind == Some(SelfKind::Ref);
+                let by_ref = self.items.fns[func].self_kind == Some(SelfKind::Ref);
                 let moves = own.iter().find_map(|cap| match cap {
                     Capture::Local(l, CaptureMode::Move) => Some(*l),
                     _ => None,
@@ -1233,7 +1232,7 @@ impl Walk<'_, '_> {
             _ => None,
         };
         let of = match described.as_ref().unwrap_or(of) {
-            Ty::Adt(b, _, xs) if Some(*b) == self.cx.items.lang(Lang::Box) => &xs[0],
+            Ty::Adt(b, _, xs) if Some(*b) == self.cx.items.lang(LangType::Box) => &xs[0],
             t => t,
         };
         let kind = match of {

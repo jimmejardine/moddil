@@ -5,7 +5,7 @@
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_module::{FuncId, Module, ModuleResult};
 use moddil_mir::CompileError;
-use moddil_sema::{Db, Item, ItemTree, Program, Ty};
+use moddil_sema::{Db, FnId, Item, ItemTree, Program, Ty};
 
 pub use crate::lower::{ERROR_VALUE, Entry, Site};
 
@@ -123,7 +123,7 @@ pub fn lower<'db, M: Target>(
 pub fn lower_main<M: Target>(
     db: &dyn Db,
     program: Program,
-    main: u32,
+    main: FnId,
     module: M,
 ) -> Result<Lowered<'_, M>, CompileError> {
     lower_with(db, program, &[Item::Fn(main)], module, true)

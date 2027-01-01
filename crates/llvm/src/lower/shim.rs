@@ -12,7 +12,7 @@ use moddil_layout::{Data, Pass, Shape, Tag};
 use moddil_mir::{Does, Helper, Instance, Rebias, Shim};
 use moddil_rt::RtFn;
 use moddil_rt::frames::{DEPTH, KEPT};
-use moddil_sema::{ClosureTy, Item, Lang, Ty};
+use moddil_sema::{ClosureTy, Item, LangType, Ty};
 
 use super::{Compiler, Entry, Func, Link, scalar_type};
 use crate::ffi::{self, Value};
@@ -357,7 +357,7 @@ impl Compiler<'_> {
                 Item::Fn(f) => {
                     let target = self.declare_fn(f, &[])?;
                     let roots = (target.params.iter())
-                        .all(|p| matches!(p, Ty::Adt(a, ..) if self.items.adts[*a as usize].root));
+                        .all(|p| matches!(p, Ty::Adt(a, ..) if self.items.adts[*a].root));
                     if !roots {
                         return Err(CompileError::unsupported("an entry point with parameters"));
                     }
@@ -396,7 +396,7 @@ impl Compiler<'_> {
     /// index in it, and the table; a length of 0 for `()` and `ExitCode`, which are not
     /// printed).
     pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), CompileError> {
-        let exit = self.prelude_ty(Lang::ExitCode)?;
+        let exit = self.prelude_ty(LangType::ExitCode)?;
         let shown = *ret != Ty::Unit && ret.adt() != exit.adt();
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();

@@ -2,6 +2,7 @@
 //! wrappers C calls a Moddil function through (a callback, an `#[export]`).
 
 use moddil_mir::CompileError;
+use moddil_sema::{FnId, Ty};
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
@@ -11,7 +12,6 @@ use moddil_layout::c_abi::{self, CLayout, Part};
 use moddil_lower::signed;
 use moddil_mir::{Does, OnTrap, Shim};
 use moddil_rt::RtFn;
-use moddil_sema::Ty;
 
 use super::Compiler;
 use super::abi::{Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, store_pass, zero};
@@ -88,11 +88,11 @@ impl<M: Target> Compiler<'_, M> {
 
     /// The thunk a call of variadic C function `f`, imported as `id`, goes through where the
     /// call must set `al` (System V x86-64, `moddil_ffi::variadic`): made the first time.
-    pub(super) fn variadic_thunk(&mut self, f: u32, id: FuncId) -> Result<FuncId, CompileError> {
+    pub(super) fn variadic_thunk(&mut self, f: FnId, id: FuncId) -> Result<FuncId, CompileError> {
         if let Some(&thunk) = self.va_thunks.get(&f) {
             return Ok(thunk);
         }
-        let name = format!("moddil_va_{}", self.items.fns[f as usize].name);
+        let name = format!("moddil_va_{}", self.items.fns[f].name);
         let sig = Signature::new(self.module.isa().default_call_conv());
         let thunk = self
             .module
@@ -114,11 +114,11 @@ impl<M: Target> Compiler<'_, M> {
     /// C function `f` (`ffi.extern.1`), imported by its symbol with the platform's C signature
     /// (8- and 16-bit integers as 32, structs as [`moddil_ffi::abi`] says), the first time it is
     /// called.
-    pub(super) fn foreign_fn(&mut self, f: u32) -> Result<FuncId, CompileError> {
+    pub(super) fn foreign_fn(&mut self, f: FnId) -> Result<FuncId, CompileError> {
         if let Some(&id) = self.foreigns.get(&f) {
             return Ok(id);
         }
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         let (name, params, ret) = (
             sig.name.clone(),
             sig.params.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
@@ -135,7 +135,7 @@ impl<M: Target> Compiler<'_, M> {
 
     /// The C-ABI wrapper of Moddil function `f`, through which C calls it when it is given C as
     /// a function pointer (`type.fnptr.1`): made the first time it is.
-    pub(super) fn callback_fn(&mut self, f: u32) -> Result<FuncId, CompileError> {
+    pub(super) fn callback_fn(&mut self, f: FnId) -> Result<FuncId, CompileError> {
         if let Some(&id) = self.callbacks.get(&f) {
             return Ok(id);
         }
@@ -163,7 +163,7 @@ impl<M: Target> Compiler<'_, M> {
     /// in the platform's C convention ([`Compiler::c_wrapper`]).
     pub(super) fn export_wrapper(
         &mut self,
-        f: u32,
+        f: FnId,
         target: FuncId,
         params: &[Ty],
         ret: &Ty,

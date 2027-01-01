@@ -7,7 +7,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 use crate::derive;
 use crate::items::{AdtDef, AttrUse, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
 use crate::resolve::{Scope, preds_of, resolve_type};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, Ty};
 
 use super::{Collector, name_of, vis_of};
 
@@ -20,7 +20,7 @@ impl Collector<'_> {
             Src::File(_) => vis_of(node),
             _ => Vis::Pub,
         };
-        let index = self.tree.adts.len() as u32;
+        let index = self.tree.adts.next_id();
         self.declare(src, &name, Def::Adt(index), vis, name_range);
         if bare {
             // `Some`, `None`, `Ok` and `Err` are the prelude's names too.
@@ -64,7 +64,7 @@ impl Collector<'_> {
         });
     }
 
-    pub(super) fn adt_fields(&mut self, i: usize, src: Src, node: &SyntaxNode) {
+    pub(super) fn adt_fields(&mut self, i: AdtId, src: Src, node: &SyntaxNode) {
         self.unsupported_parts(src, node, true);
         let mut ds = Vec::new();
         // Its const parameters' types, an enum declared after it among them (`generic.const.5`).
@@ -169,7 +169,7 @@ impl Collector<'_> {
             && self
                 .tree
                 .mods
-                .get(self.tree.mod_of(self.module) as usize)
+                .get(self.tree.mod_of(self.module))
                 .is_some_and(|m| m.stub || m.capabilities.has(Capability::Os));
         for attr in ast::attrs(node) {
             let path = attr.path();

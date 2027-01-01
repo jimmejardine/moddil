@@ -4,12 +4,12 @@ use std::path::Path;
 
 use moddil_backend::Observed;
 use moddil_project::Project;
-use moddil_sema::{Database, Program};
+use moddil_sema::{Database, ModId, Program, TestId};
 
 /// A benchmark: a test of the mod, named `the name, 1000`.
 pub struct Benchmark {
     /// Its test, by index in the program.
-    pub test: u32,
+    pub test: TestId,
     /// The test's whole name, with the count.
     pub title: String,
     /// Its name, without the count.
@@ -48,7 +48,7 @@ impl Suite {
             .iter()
             .filter(|d| d.severity == moddil_sema::Severity::Error)
             .map(|d| {
-                let f = &project.files[d.file as usize];
+                let f = &project.files[d.file.index()];
                 let line = moddil_syntax::line_col(&f.text, d.range.start).0;
                 format!(
                     "{} line {line}: {} {}",
@@ -62,9 +62,8 @@ impl Suite {
         let items = moddil_sema::item_tree(&db, program);
         let benchmarks = items
             .tests
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| items.mod_of(t.module) == 0)
+            .entries()
+            .filter(|(_, t)| items.mod_of(t.module) == ModId::ROOT)
             .filter(|(_, t)| filter.is_none_or(|f| f.split('|').any(|f| t.name.contains(f))))
             .map(|(i, t)| {
                 let (name, ops) = match t.name.rsplit_once(", ") {
@@ -72,7 +71,7 @@ impl Suite {
                     None => (t.name.as_str(), 1.0),
                 };
                 Benchmark {
-                    test: i as u32,
+                    test: i,
                     title: t.name.clone(),
                     name: name.to_string(),
                     ops,
@@ -94,7 +93,7 @@ impl Suite {
             return Some("it has no `// =>` line that ran: nothing checks its result".to_string());
         }
         for (file, range, value) in observed {
-            let f = &self.project.files[*file as usize];
+            let f = &self.project.files[file.index()];
             let line = moddil_syntax::line_col(&f.text, range.end).0;
             let text = f.text.lines().nth(line as usize - 1).unwrap_or("");
             let expected = text

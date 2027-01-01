@@ -12,7 +12,7 @@ use moddil_mir::CompileError;
 use moddil_mir::{BlockId, Code, FnKind, Instance, Mono, Operand, Place, SimdOp, Site};
 use moddil_rt::RtFn;
 use moddil_rt::unwind::UNWIND;
-use moddil_sema::{ClosureTy, Db, Item, ItemTree, Program, TraitRef, Ty};
+use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
 use super::trap::ColdPath;
@@ -596,7 +596,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         Ok(self.data_addr(data))
     }
 
-    fn fn_pointer(&mut self, f: u32) -> Result<ir::Value, CompileError> {
+    fn fn_pointer(&mut self, f: FnId) -> Result<ir::Value, CompileError> {
         let id = if self.c.mono.kind(f) == FnKind::Foreign {
             self.c.foreign_fn(f)?
         } else {
@@ -610,7 +610,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         Ok(self.func_addr(id))
     }
 
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<ir::Value, CompileError> {
+    fn static_slot(&mut self, f: FnId, targs: &[Ty], ty: &Ty) -> Result<ir::Value, CompileError> {
         let l = self.c.layouts.of(ty)?;
         let data = self.c.static_slot(f, targs, &l)?;
         Ok(self.data_addr(data))
@@ -628,7 +628,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
 
     fn frozen_static(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<ir::Value>, CompileError> {
@@ -646,7 +646,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         Ok(self.data_addr(data))
     }
 
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Self::Func, CompileError> {
+    fn declare_fn(&mut self, f: FnId, targs: &[Ty]) -> Result<Self::Func, CompileError> {
         self.c.declare_fn(f, targs)
     }
 
@@ -863,7 +863,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
 
     fn foreign(
         &mut self,
-        f: u32,
+        f: FnId,
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {

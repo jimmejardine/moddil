@@ -255,7 +255,9 @@ fn plain(items: &ItemTree, t: &Ty) -> Ty {
     loop {
         t = match &t {
             Ty::Refined(..) => items.base(&t),
-            Ty::Assoc(a) if items.lang(moddil_sema::Lang::Refined) == Some(a.trait_ref.trait_) => {
+            Ty::Assoc(a)
+                if items.lang(moddil_sema::LangTrait::Refined) == Some(a.trait_ref.trait_) =>
+            {
                 a.self_ty.clone()
             }
             _ => break,
@@ -634,7 +636,7 @@ impl Validator<'_> {
             Ty::Opaque(o)
                 if !instance
                     && o.args.iter().any(Ty::has_param)
-                    && items.fns.get(o.func as usize).is_some_and(|f| {
+                    && items.fns.get(o.func).is_some_and(|f| {
                         matches!(f.container, moddil_sema::Container::Trait(_))
                     }) =>
             {
@@ -915,7 +917,7 @@ impl Validator<'_> {
         else {
             return;
         };
-        let Some(sig) = self.items.fns.get(callee.func() as usize) else {
+        let Some(sig) = self.items.fns.get(callee.func()) else {
             return;
         };
         let predicate = match callee {
@@ -926,8 +928,8 @@ impl Validator<'_> {
                 sig.name == "__keeps"
                     && self
                         .items
-                        .lang(moddil_sema::Lang::Refined)
-                        .is_some_and(|t| self.items.traits[t as usize].methods.contains(func))
+                        .lang(moddil_sema::LangTrait::Refined)
+                        .is_some_and(|t| self.items.traits[t].methods.contains(func))
             }
         };
         if !predicate {
@@ -982,7 +984,7 @@ impl Validator<'_> {
             Rvalue::ErrorIs(p, adt) => {
                 self.place(p);
                 let n = self.items.adts.len();
-                if *adt as usize >= n {
+                if adt.index() >= n {
                     self.fail(
                         Rule::OperandType,
                         format!("`error_is` of #{adt}, of {n} structs and enums"),
@@ -1031,7 +1033,7 @@ impl Validator<'_> {
             Rvalue::StaticBlock(_) => None,
             Rvalue::FnPtr(f) => {
                 let n = self.items.fns.len();
-                if *f as usize >= n {
+                if f.index() >= n {
                     self.fail(Rule::Call, format!("`fn_ptr` of #{f}, of {n} functions"));
                 }
                 None
@@ -1064,7 +1066,7 @@ impl Validator<'_> {
                 None
             }
             AggregateKind::Adt { adt, variant, .. } => {
-                let Some(def) = self.items.adts.get(*adt as usize) else {
+                let Some(def) = self.items.adts.get(*adt) else {
                     let n = self.items.adts.len();
                     self.fail(
                         Rule::OperandType,
@@ -1120,7 +1122,7 @@ impl Validator<'_> {
     /// A callee: a function that exists, its type arguments types MIR may hold.
     fn callee(&mut self, callee: &moddil_sema::Callee) -> bool {
         let n = self.items.fns.len();
-        if callee.func() as usize >= n {
+        if callee.func().index() >= n {
             self.fail(
                 Rule::Call,
                 format!("a call of #{}, of {n} functions", callee.func()),
@@ -1213,7 +1215,7 @@ impl Validator<'_> {
                         self.fail(Rule::Select, format!("an arm failed is a `{t:?}`"));
                     }
                     let held = arm.send.as_ref().map(|p| self.place(p));
-                    let option = self.items.lang(moddil_sema::Lang::Option);
+                    let option = self.items.lang(moddil_sema::LangType::Option);
                     match (arm.op, held) {
                         (crate::SelectOp::Send, None) => {
                             self.fail(Rule::Select, "an arm that sends has no value to send");
@@ -1277,7 +1279,7 @@ impl Validator<'_> {
         result: Option<&Ty>,
         error: Option<Option<Ty>>,
     ) {
-        let f = callee.func() as usize;
+        let f = callee.func();
         let sig = &self.items.fns[f];
         let Some(fx) = self.fx.fns.get(f) else {
             return;
@@ -1336,7 +1338,7 @@ impl Validator<'_> {
                 if self.items.prelude_fn("scope") == Some(callee.func())
                     && given.get(crate::SCOPE_ISOLATE) == Some(&plain)
                 {
-                    let trapped = self.items.lang(moddil_sema::Lang::Trapped);
+                    let trapped = self.items.lang(moddil_sema::LangType::Trapped);
                     left.retain(|m| m.adt().is_none() || m.adt() != trapped);
                 }
                 if !left.is_empty() {

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use moddil_layout::{Data, Layout, vtable};
-use moddil_sema::{Lang, TraitRef, Ty};
+use moddil_sema::{LangTrait, TraitRef, Ty};
 
 use crate::instance::{Code, Mono, Slot};
 
@@ -72,14 +72,14 @@ impl Mono<'_> {
     /// prelude's `Error`.
     pub fn error_vtables(&self, errors: &Ty, word: u32) -> Option<Data<DataRef>> {
         let tr = TraitRef {
-            trait_: self.items().lang(Lang::Error)?,
+            trait_: self.items().lang(LangTrait::Error)?,
             name: "Error".into(),
             args: Arc::from([]),
         };
         let members = errors.members();
         let mut words = vec![members.len() as u64];
         for m in &members {
-            words.extend([u64::from(m.adt().unwrap_or(u32::MAX)), 0]);
+            words.extend([m.adt().map_or(u64::from(u32::MAX), |a| a.index() as u64), 0]);
         }
         let mut data = Data::words(&words, word);
         for (k, m) in members.into_iter().enumerate() {

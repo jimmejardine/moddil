@@ -21,7 +21,7 @@
 
 use std::sync::Arc;
 
-use moddil_sema::{Callee, Def, ItemTree, PRELUDE_MODULE, Src, Ty};
+use moddil_sema::{AdtId, Callee, Def, FnId, ItemTree, ModuleId, Src, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{BasicBlock, BlockId, Body, Local, LocalDecl, Operand, Place, Rvalue, Statement};
@@ -42,7 +42,7 @@ fn site(items: &ItemTree, t: &Terminator) -> Option<(Site, Ty)> {
     let Terminator::Call { callee, args, .. } = t else {
         return None;
     };
-    let sig = items.fns.get(callee.func() as usize)?;
+    let sig = items.fns.get(callee.func())?;
     if sig.src != Src::Prelude || args.len() != 1 {
         return None;
     }
@@ -81,22 +81,22 @@ fn reached(body: &Body, from: usize) -> Vec<bool> {
 /// The prelude's items the pass names.
 struct Prelude {
     /// `RcSpare`.
-    spare: u32,
+    spare: AdtId,
     /// `__rc_spare`.
-    none: u32,
+    none: FnId,
     /// `__rc_unwrap_keep`.
-    keep: u32,
+    keep: FnId,
     /// `__rc_make_in`, or `__rc_make_in_checked`.
-    make: (u32, &'static str),
+    make: (FnId, &'static str),
     /// `__rc_spare_free`.
-    free: u32,
+    free: FnId,
 }
 
 impl Prelude {
     fn find(items: &ItemTree, checked: bool) -> Option<Prelude> {
         let Def::Adt(spare) = items
             .modules
-            .get(PRELUDE_MODULE as usize)?
+            .get(ModuleId::PRELUDE)?
             .items
             .get("RcSpare")?
             .def
@@ -175,7 +175,7 @@ pub(crate) fn reuse(items: &ItemTree, body: &mut Body, checked: &mut dyn FnMut()
     let spares: Vec<(Local, Ty)> = types
         .iter()
         .map(|(ty, _)| {
-            let spare = items.adts[prelude.spare as usize].ty_with(prelude.spare, vec![ty.clone()]);
+            let spare = items.adts[prelude.spare].ty_with(prelude.spare, vec![ty.clone()]);
             (pass.local(spare.clone()), spare)
         })
         .collect();
@@ -253,7 +253,7 @@ impl Pass<'_> {
 
     /// Frees what `spare` holds before each terminator that leaves the body: the terminator
     /// goes to a block of its own, after a call of `free`.
-    fn free_at_exits(&mut self, free: u32, ty: &Ty, spare: Local, spare_ty: &Ty) {
+    fn free_at_exits(&mut self, free: FnId, ty: &Ty, spare: Local, spare_ty: &Ty) {
         for b in 0..self.body.blocks.len() {
             let leaves = matches!(
                 self.body.blocks[b].terminator,
@@ -299,7 +299,7 @@ impl Pass<'_> {
 
     /// Each spare holding nothing before anything else runs: the entry block becomes the
     /// calls of `none`, one after another, and what it held follows them.
-    fn begin(&mut self, none: u32, types: &[(Ty, Vec<(usize, Site)>)], spares: &[(Local, Ty)]) {
+    fn begin(&mut self, none: FnId, types: &[(Ty, Vec<(usize, Site)>)], spares: &[(Local, Ty)]) {
         let first = self.body.blocks[0].clone();
         let (span, node) = (
             first

@@ -21,6 +21,8 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   inference and the checks of a body.
 - `src/items.rs` and `src/ty.rs`: the item tree's data and the types; `src/items/questions.rs`:
   what is asked of the tree.
+- `src/ids.rs`: the id of each kind of item (`FnId`, `AdtId`, `TraitId`, …), and `IdVec`, the
+  table one indexes.
 - `src/diag.rs`: every diagnostic code (`CODES`).
 
 ## What must stay true
@@ -29,6 +31,8 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   what depends on it (`src/tests.rs`).
 - Invalid source gives diagnostics, never a panic; a type that could not be found is `Ty::Error`,
   which raises no second diagnostic.
+- An item is named by an id of its kind, never by a number: a table of items is an `IdVec`, which
+  only its own kind's id indexes, so taking a function for a type does not compile.
 - A diagnostic's code is one of `CODES`, and each has a test under `conformance/2027` that expects
   it.
 

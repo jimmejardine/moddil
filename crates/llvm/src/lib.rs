@@ -14,7 +14,7 @@ use moddil_backend::{Loaded, Native, Observed, Options, Threads};
 use moddil_layout::TargetSpec;
 use moddil_mir::CompileError;
 use moddil_mir::Site;
-use moddil_sema::{Db, Item, ItemTree, Program, Ty};
+use moddil_sema::{Db, FnId, Item, ItemTree, Program, TestId, Ty};
 
 pub use emit::Opt;
 
@@ -147,7 +147,7 @@ impl<'db> Compiled<'db> {
 pub fn build_object(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     how: moddil_backend::Build,
 ) -> Result<Vec<Vec<u8>>, Native> {
     let built = || -> Result<Vec<Vec<u8>>, CompileError> {
@@ -197,17 +197,14 @@ impl<'db> Tests<'db> {
     pub fn compile(
         db: &'db dyn Db,
         program: Program,
-        indices: &[u32],
+        indices: &[TestId],
         threads: Threads,
         opt: Opt,
     ) -> Result<Tests<'db>, Native> {
         let entries: Vec<Item> = indices.iter().map(|&i| Item::Test(i)).collect();
         let compiled = Compiled::compile(db, program, &entries, threads, opt)?;
         let tests = &moddil_sema::item_tree(db, program).tests;
-        let os = indices
-            .iter()
-            .map(|&i| !tests[i as usize].caps.is_empty())
-            .collect();
+        let os = indices.iter().map(|&i| !tests[i].caps.is_empty()).collect();
         Ok(Tests { compiled, os })
     }
 
@@ -230,7 +227,7 @@ impl<'db> Tests<'db> {
 pub fn run_test(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: TestId,
     options: Options,
     opt: Opt,
 ) -> (Vec<Observed>, Result<(), Native>) {
@@ -252,7 +249,7 @@ pub fn run_test(
 pub fn run_main(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     args: Vec<String>,
     options: Options,
     opt: Opt,

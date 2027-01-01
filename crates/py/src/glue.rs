@@ -1,5 +1,6 @@
 //! The C glue: a CPython extension module over the shims, against the stable ABI (3.11).
 
+use moddil_sema::AdtId;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -426,7 +427,7 @@ fn call_body(g: &Gen<'_>, c: &Callable, self_h: Option<&str>, fail_value: &str) 
         .collect();
     kw.push("NULL".to_string());
     let unpack: Vec<String> = (0..n).map(|i| format!("&o{i}")).collect();
-    let pyname = &g.items.fns[c.f as usize].name;
+    let pyname = &g.items.fns[c.f].name;
     let _ = writeln!(
         s,
         "    static char *kw[] = {{{}}};\n    if (!PyArg_ParseTupleAndKeywords(args, kwds, \"{}:{pyname}\", kw{}{})) return {fail_value};",
@@ -518,7 +519,7 @@ fn fn_c(f: &Callable) -> String {
 
 /// The path, inside the mod, of the module exported function `f` is in.
 fn fn_path<'a>(g: &Gen<'a>, f: &Callable) -> &'a [String] {
-    &g.items.modules[g.items.fns[f.f as usize].module as usize].path
+    &g.items.modules[g.items.fns[f.f].module].path
 }
 
 /// Writes the module's C source, `g.glue`: the prototypes of what the Moddil library gives, the
@@ -527,8 +528,8 @@ fn fn_path<'a>(g: &Gen<'a>, f: &Callable) -> &'a [String] {
 pub(crate) fn write(
     g: &mut Gen<'_>,
     fns: &[Callable],
-    methods: &[(u32, Vec<Callable>)],
-    errors: &[u32],
+    methods: &[(AdtId, Vec<Callable>)],
+    errors: &[AdtId],
     handles: &[PyTy],
 ) {
     let name = g.name;
@@ -575,8 +576,8 @@ fn prototypes(
     g: &Gen<'_>,
     c: &mut String,
     fns: &[Callable],
-    methods: &[(u32, Vec<Callable>)],
-    errors: &[u32],
+    methods: &[(AdtId, Vec<Callable>)],
+    errors: &[AdtId],
     handles: &[PyTy],
 ) {
     let _ = writeln!(c, "/* The shims, in the Moddil library. */");
@@ -631,7 +632,7 @@ fn prototypes(
 
 /// The prototypes of the getters of struct `a`'s fields, named from `prefix`, and (`setters`)
 /// of the setters of those that are numbers or `bool`s.
-fn field_protos(g: &Gen<'_>, c: &mut String, prefix: &str, a: u32, setters: bool) {
+fn field_protos(g: &Gen<'_>, c: &mut String, prefix: &str, a: AdtId, setters: bool) {
     for (f, t) in g.fields(a) {
         let outs = c_outs(&t).join(", ");
         let _ = writeln!(c, "extern int32_t {prefix}_get_{f}(void *, {outs});");
@@ -647,13 +648,13 @@ fn field_protos(g: &Gen<'_>, c: &mut String, prefix: &str, a: u32, setters: bool
 }
 
 /// The prototypes of what gives error `e`'s text, variant and fields.
-fn error_protos(g: &Gen<'_>, c: &mut String, e: u32) {
+fn error_protos(g: &Gen<'_>, c: &mut String, e: AdtId) {
     let ce = g.cname(e);
     let _ = writeln!(c, "extern int32_t __py_err_{ce}(void *, void **);");
     field_protos(g, c, &format!("__py_errf_{ce}"), e, false);
-    if g.items.adts[e as usize].is_enum {
+    if g.items.adts[e].is_enum {
         let _ = writeln!(c, "extern int32_t __py_errv_{ce}(void *, int64_t *);");
-        for k in 0..g.items.adts[e as usize].variants.len() {
+        for k in 0..g.items.adts[e].variants.len() {
             for (f, t) in g.variant_fields(e, k) {
                 let outs = c_outs(&t).join(", ");
                 let _ = writeln!(c, "extern int32_t __py_errf_{ce}_{k}_{f}(void *, {outs});");
@@ -702,11 +703,11 @@ fn copied_result(c: &mut String, tag: &str, make: &str) {
 /// The exception of error `e`: an instance of the error's class, with its fields as attributes;
 /// an enum's, its variant's name as `variant` and that variant's fields (a tuple variant's as
 /// `_0`, `_1`, …).
-fn exception(g: &Gen<'_>, c: &mut String, e: u32) {
+fn exception(g: &Gen<'_>, c: &mut String, e: AdtId) {
     let ce = g.cname(e);
     let mut fields = String::new();
     let mut sets = String::new();
-    if g.items.adts[e as usize].is_enum {
+    if g.items.adts[e].is_enum {
         variant_attrs(g, e, &mut fields, &mut sets);
     }
     for (f, t) in g.fields(e) {
@@ -731,9 +732,9 @@ fn exception(g: &Gen<'_>, c: &mut String, e: u32) {
 
 /// For the exception of enum `e`: the C reading its variant's name and fields (`fields`), and
 /// setting them as the exception's attributes (`sets`).
-fn variant_attrs(g: &Gen<'_>, e: u32, fields: &mut String, sets: &mut String) {
+fn variant_attrs(g: &Gen<'_>, e: AdtId, fields: &mut String, sets: &mut String) {
     let ce = g.cname(e);
-    let variants = g.items.adts[e as usize].variants.clone();
+    let variants = g.items.adts[e].variants.clone();
     let most = 1
         + (0..variants.len())
             .map(|k| g.variant_fields(e, k).len())
@@ -773,7 +774,7 @@ fn variant_attrs(g: &Gen<'_>, e: u32, fields: &mut String, sets: &mut String) {
 }
 
 /// The instances of class `a`, made from handles, and their end.
-fn instance(g: &Gen<'_>, c: &mut String, a: u32) {
+fn instance(g: &Gen<'_>, c: &mut String, a: AdtId) {
     let s = g.cname(a);
     let _ = writeln!(
         c,
@@ -802,7 +803,7 @@ fn py_function(
 
 /// The class of exported struct `a`, with methods `ms`: its methods, its properties, and its
 /// type.
-fn class(g: &Gen<'_>, c: &mut String, a: u32, ms: &[Callable]) {
+fn class(g: &Gen<'_>, c: &mut String, a: AdtId, ms: &[Callable]) {
     let (name, s, cs) = (g.name, g.sname(a), g.cname(a));
     let defs = class_methods(g, c, a, ms);
     let gets = properties(g, c, a);
@@ -817,12 +818,12 @@ fn class(g: &Gen<'_>, c: &mut String, a: u32, ms: &[Callable]) {
 
 /// The methods `ms` of the class of struct `a`, and its `__init__` (its `new`, if it has one):
 /// their entries in the class's method table.
-fn class_methods(g: &Gen<'_>, c: &mut String, a: u32, ms: &[Callable]) -> Vec<String> {
+fn class_methods(g: &Gen<'_>, c: &mut String, a: AdtId, ms: &[Callable]) -> Vec<String> {
     let (s, cs) = (g.sname(a), g.cname(a));
     let mut defs = Vec::new();
     let mut has_init = false;
     for m in ms {
-        let mname = g.items.fns[m.f as usize].name.clone();
+        let mname = g.items.fns[m.f].name.clone();
         let own = matches!(m.ret, PyTy::Struct(b, None) if b == a);
         if m.receiver.is_none() && mname == "new" && own {
             let body = call_body(g, m, None, "-1");
@@ -857,7 +858,7 @@ fn class_methods(g: &Gen<'_>, c: &mut String, a: u32, ms: &[Callable]) -> Vec<St
 }
 
 /// The properties of the class of struct `a`, its fields: their entries in the class's table.
-fn properties(g: &Gen<'_>, c: &mut String, a: u32) -> Vec<String> {
+fn properties(g: &Gen<'_>, c: &mut String, a: AdtId) -> Vec<String> {
     let (s, cs) = (g.sname(a), g.cname(a));
     let mut gets = Vec::new();
     for (f, t) in g.fields(a) {
@@ -888,7 +889,7 @@ fn properties(g: &Gen<'_>, c: &mut String, a: u32) -> Vec<String> {
 }
 
 /// The modules: the root, and one for each module inside the mod that exports something.
-fn module_paths(g: &Gen<'_>, fns: &[Callable], errors: &[u32]) -> BTreeSet<Vec<String>> {
+fn module_paths(g: &Gen<'_>, fns: &[Callable], errors: &[AdtId]) -> BTreeSet<Vec<String>> {
     let mut paths = BTreeSet::new();
     for p in fns
         .iter()
@@ -910,7 +911,7 @@ fn method_tables(g: &Gen<'_>, c: &mut String, fns: &[Callable], paths: &BTreeSet
         let defs: Vec<String> = fns
             .iter()
             .filter(|f| fn_path(g, f) == *p)
-            .map(|f| def(&g.items.fns[f.f as usize].name, &fn_c(f), ""))
+            .map(|f| def(&g.items.fns[f.f].name, &fn_c(f), ""))
             .collect();
         let table = if p.is_empty() {
             "methods".to_string()
@@ -932,7 +933,7 @@ fn module_init(
     c: &mut String,
     paths: &BTreeSet<Vec<String>>,
     arrays: bool,
-    errors: &[u32],
+    errors: &[AdtId],
 ) {
     let name = g.name;
     let _ = writeln!(

@@ -2,13 +2,13 @@
 //! arithmetic and comparisons, and the conversions between units of one dimension, recorded on
 //! the expressions whose values are converted and computed once the units are known.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
 use super::Checker;
 use crate::hir::{BinaryOp, ExprId, ExprKind, PatId, PatKind};
 use crate::units::{Factor, UnitAtom, UnitTy};
-use crate::{Code, Ty};
+use crate::{Code, Ty, UnitId};
 use moddil_syntax::ast::IntValue;
 
 /// A conversion found while checking, of expression `expr`'s value (of type `base` in unit
@@ -70,12 +70,12 @@ impl Checker<'_> {
             let mut known = true;
             for (a, e) in u.parts() {
                 let d = match a {
-                    UnitAtom::Named(i, _) => Some(self.items.units[*i as usize].dim.clone()),
+                    UnitAtom::Named(i, _) => Some(self.items.units[*i].dim.clone()),
                     UnitAtom::Param(i, _) => own.and_then(|f| {
-                        self.items.fns[f as usize]
+                        self.items.fns[f]
                             .generics
                             .params
-                            .get(*i as usize)
+                            .get(i.index())
                             .and_then(|p| p.dim.clone())
                     }),
                     _ => None,
@@ -152,8 +152,9 @@ impl Checker<'_> {
         let i = self.items.units.iter().position(|x| {
             x.dim == d && x.offset.is_none() && x.scale == crate::units::Scale::ONE
         })?;
+        let i = UnitId::new(i);
         let name = self.items.units[i].name.as_str();
-        Some(UnitTy::atom(UnitAtom::Named(i as u32, name.into())))
+        Some(UnitTy::atom(UnitAtom::Named(i, name.into())))
     }
 
     /// `l op r` where an operand is a quantity (`unit.op.*`).
@@ -183,11 +184,11 @@ impl Checker<'_> {
         let builtin =
             matches!(lb, Ty::Int | Ty::Num(_)) || self.solver.table.lit_kind(&lb).is_some();
         let names = match op {
-            BinaryOp::Add => (Lang::Add, "add"),
-            BinaryOp::Sub => (Lang::Sub, "sub"),
-            BinaryOp::Mul => (Lang::Mul, "mul"),
-            BinaryOp::Div => (Lang::Div, "div"),
-            BinaryOp::Rem => (Lang::Rem, "rem"),
+            BinaryOp::Add => (LangTrait::Add, "add"),
+            BinaryOp::Sub => (LangTrait::Sub, "sub"),
+            BinaryOp::Mul => (LangTrait::Mul, "mul"),
+            BinaryOp::Div => (LangTrait::Div, "div"),
+            BinaryOp::Rem => (LangTrait::Rem, "rem"),
             _ => {
                 self.report(
                     Code::E0227,
@@ -740,8 +741,7 @@ impl Checker<'_> {
             u,
             ..
         } = call;
-        let (Some(angle), Some(rad)) = (self.items.lang(Lang::Angle), self.items.lang(Lang::Rad))
-        else {
+        let (Some(angle), Some(rad)) = (self.items.angle(), self.items.radian()) else {
             return Ty::Error;
         };
         let one_angle = crate::units::Dim::from([(angle, crate::units::Ratio::ONE)]);
@@ -749,7 +749,7 @@ impl Checker<'_> {
         let mut k = crate::units::Ratio::ZERO;
         for (a, x) in u.parts() {
             let is_angle = matches!(a, UnitAtom::Named(i, _)
-                if self.items.units[*i as usize].dim == one_angle);
+                if self.items.units[*i].dim == one_angle);
             if is_angle {
                 k = k.add(*x).unwrap_or(k);
             } else {
@@ -826,7 +826,7 @@ impl Checker<'_> {
             self.refused(call, Code::E0227, why);
             return Some(Ty::Error);
         };
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         let own = sig.generics.params.len() - sig.generics.parent as usize;
         let self_kind = sig.self_kind;
         let mut targs = parent;
@@ -881,7 +881,7 @@ impl Checker<'_> {
             MethodUnit::Angle => {
                 let rad = self
                     .items
-                    .lang(Lang::Rad)
+                    .radian()
                     .map(|r| UnitTy::atom(UnitAtom::Named(r, "rad".into())))
                     .filter(|rad| self.items.converts(u, rad));
                 let Some(rad) = rad else {
@@ -926,7 +926,7 @@ impl Checker<'_> {
 
     /// The prelude's `Round`, as a type.
     fn round_ty(&self) -> Ty {
-        self.prelude_adt(Lang::Round, Vec::new())
+        self.prelude_adt(LangType::Round, Vec::new())
     }
 
     /// Infers `args`, which a call takes none of (E0202 if there are some).
@@ -993,9 +993,9 @@ impl Checker<'_> {
 
 impl Checker<'_> {
     /// The prelude's struct or enum `name`, with type arguments `args`.
-    fn prelude_adt(&self, name: Lang, args: Vec<Ty>) -> Ty {
+    fn prelude_adt(&self, name: LangType, args: Vec<Ty>) -> Ty {
         match self.items.lang(name) {
-            Some(a) => self.items.adts[a as usize].ty_with(a, args),
+            Some(a) => self.items.adts[a].ty_with(a, args),
             None => Ty::Error,
         }
     }
@@ -1032,7 +1032,7 @@ impl Checker<'_> {
         let to = self.solver.resolve_units(&to);
         let decimal = self
             .items
-            .lang_ref(Lang::FromDecimalLiteral)
+            .lang_ref(LangTrait::FromDecimalLiteral)
             .is_some_and(|tr| {
                 matches!(b, Ty::Adt(..))
                     && matches!(
@@ -1067,11 +1067,11 @@ impl Checker<'_> {
         };
         let mut table = String::new();
         let mut seen = std::collections::HashSet::new();
-        for (i, def) in self.items.units.iter().enumerate() {
+        for (i, def) in self.items.units.entries() {
             if def.dim != dim || !seen.insert(def.name.clone()) {
                 continue;
             }
-            let from = UnitTy::atom(UnitAtom::Named(i as u32, def.name.as_str().into()));
+            let from = UnitTy::atom(UnitAtom::Named(i, def.name.as_str().into()));
             let conv = self.items.conversion(&from, &to, true);
             // A type without built-in arithmetic converts between units of one scale only
             // (`unit.conv.3`).
@@ -1085,9 +1085,9 @@ impl Checker<'_> {
                 table.push_str(&l);
             }
         }
-        let err = self.prelude_adt(Lang::UnitParseError, Vec::new());
+        let err = self.prelude_adt(LangType::UnitParseError, Vec::new());
         self.out.unit_parses.insert(e, (table, how));
-        Some(self.prelude_adt(Lang::Result, vec![q, err]))
+        Some(self.prelude_adt(LangType::Result, vec![q, err]))
     }
 }
 

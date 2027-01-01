@@ -66,7 +66,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use moddil_sema::{ItemTree, Ty};
+use moddil_sema::{FnId, ItemTree, LangTrait, LangType, Ty};
 
 use crate::{
     AggregateKind, BinOp, Body, BufOp, Const, ConvertOp, FnKind, Intrinsic, Local, Mono, Operand,
@@ -254,7 +254,7 @@ const CLAUSES: usize = 32;
 /// its index among that one's, or a mark, by its block and index.
 #[derive(Clone, Copy)]
 enum Without {
-    Clause(u32, usize),
+    Clause(FnId, usize),
     Mark(usize, usize),
 }
 
@@ -1211,8 +1211,8 @@ struct Pass<'a, 'db> {
     named: Vec<Named>,
     /// `Range`'s `next` and an iterator's `into_iter`, if the prelude has them as the pass
     /// knows them.
-    range_next: Option<u32>,
-    into_iter: Option<u32>,
+    range_next: Option<FnId>,
+    into_iter: Option<FnId>,
     /// `Option`'s `Some`, by its index.
     some: Option<u32>,
     /// For each local, whether it is a drop flag ([`Body::flags`]).
@@ -1362,7 +1362,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 _ => None,
             },
             moddil_sema::Callee::Trait { .. } => {
-                let range = self.items.lang(moddil_sema::Lang::Range)?;
+                let range = self.items.lang(LangType::Range)?;
                 if !matches!(callee.args().first(), Some(Ty::Adt(a, ..)) if *a == range) {
                     return None;
                 }
@@ -1624,7 +1624,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             Ty::Tuple(parts) => parts.iter().any(|p| self.holds(p, t, depth - 1)),
             Ty::Array(of, _) => self.holds(of, t, depth - 1),
             Ty::Adt(a, ..) => {
-                let Some(adt) = self.items.adts.get(*a as usize) else {
+                let Some(adt) = self.items.adts.get(*a) else {
                     return true;
                 };
                 (0..adt.variants.len() as u32).any(|v| {
@@ -1894,9 +1894,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 fields,
             ) => {
                 let variant = match kind {
-                    AggregateKind::Adt { adt, variant, .. }
-                        if self.items.adts[*adt as usize].is_enum =>
-                    {
+                    AggregateKind::Adt { adt, variant, .. } if self.items.adts[*adt].is_enum => {
                         Some(*variant)
                     }
                     _ => None,
@@ -2107,7 +2105,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             return "a refinement's predicate".to_string();
         };
         let clause = match ty {
-            Ty::Refined(k, ..) => (self.items.types[*k as usize].refinement.as_ref())
+            Ty::Refined(k, ..) => (self.items.types[*k].refinement.as_ref())
                 .map(|r| r.clause.split_whitespace().collect::<Vec<_>>().join(" ")),
             _ => None,
         };
@@ -2808,9 +2806,8 @@ fn other_field(a: &[Projection], b: &[Projection]) -> bool {
 /// `Range`'s `next`, an iterator's `into_iter` and `Option`'s `Some`, in the prelude: the
 /// one method of `Range`'s impl of `Iterator`, the one method of the impl of `IntoIterator`
 /// for every iterator (a type parameter's), and the one variant of `Option` with a field.
-fn prelude(items: &ItemTree) -> (Option<u32>, Option<u32>, Option<u32>) {
-    use moddil_sema::Lang;
-    let method = |trait_: Lang, of: &dyn Fn(&Ty) -> bool| {
+fn prelude(items: &ItemTree) -> (Option<FnId>, Option<FnId>, Option<u32>) {
+    let method = |trait_: LangTrait, of: &dyn Fn(&Ty) -> bool| {
         let trait_ = items.lang(trait_)?;
         let mut found = items.impls.iter().filter(|i| {
             i.src == moddil_sema::Src::Prelude
@@ -2822,14 +2819,14 @@ fn prelude(items: &ItemTree) -> (Option<u32>, Option<u32>, Option<u32>) {
             _ => None,
         }
     };
-    let range = items.lang(Lang::Range);
+    let range = items.lang(LangType::Range);
     let next = method(
-        Lang::Iterator,
-        &|t| matches!(t, Ty::Adt(a, ..) if Some(*a) == range),
+        LangTrait::Iterator,
+        &|t| matches!(t, Ty::Adt(a, ..) if Some(a) == range.as_ref()),
     );
-    let into_iter = method(Lang::IntoIterator, &|t| matches!(t, Ty::Param(..)));
-    let some = items.lang(Lang::Option).and_then(|o| {
-        let variants = &items.adts[o as usize].variants;
+    let into_iter = method(LangTrait::IntoIterator, &|t| matches!(t, Ty::Param(..)));
+    let some = items.lang(LangType::Option).and_then(|o| {
+        let variants = &items.adts[o].variants;
         let mut with = (0..variants.len()).filter(|&v| !variants[v].fields.is_empty());
         match (with.next(), with.next()) {
             (Some(v), None) => Some(v as u32),

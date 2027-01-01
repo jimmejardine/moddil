@@ -20,7 +20,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Solver, Ty};
+use moddil_sema::{
+    AdtId, Container, Db, FnId, Home, Item, ItemTree, LangTrait, LangType, ModId, ModuleId,
+    Program, Solver, TraitId, Ty,
+};
 
 use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
@@ -172,14 +175,14 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
     let mut out = String::from("_M");
     let mut exact = String::new();
     let module = match instance.item.owner() {
-        Item::Fn(f) => items.fns[f as usize].module,
-        Item::Test(t) => items.tests[t as usize].module,
+        Item::Fn(f) => items.fns[f].module,
+        Item::Test(t) => items.tests[t].module,
         Item::Closure(..) => unreachable!("an owner"),
     };
-    let def = &items.modules[module as usize];
+    let def = &items.modules[module];
     match def.mod_ {
-        PRELUDE_MOD => out.push_str("prelude"),
-        m => plain(&items.mods[m as usize].name, &mut out),
+        ModId::PRELUDE => out.push_str("prelude"),
+        m => plain(&items.mods[m].name, &mut out),
     }
     for part in &def.path {
         out.push('.');
@@ -187,15 +190,15 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
     }
     match instance.item.owner() {
         Item::Fn(f) => {
-            let sig = &items.fns[f as usize];
+            let sig = &items.fns[f];
             match sig.container {
                 Container::Free => {}
                 Container::Trait(t) => {
                     out.push('.');
-                    plain(&items.traits[t as usize].name, &mut out);
+                    plain(&items.traits[t].name, &mut out);
                 }
                 Container::Impl(i) => {
-                    let imp = &items.impls[i as usize];
+                    let imp = &items.impls[i];
                     let of = imp.self_ty.to_string();
                     out.push('.');
                     plain(&of, &mut out);
@@ -215,11 +218,11 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         }
         Item::Test(t) => {
             let _ = write!(out, ".test{t}.");
-            plain(&items.tests[t as usize].name, &mut out);
+            plain(&items.tests[t].name, &mut out);
         }
         Item::Closure(..) => unreachable!("an owner"),
     }
-    if let Item::Closure(_, _, expr) = instance.item {
+    if let Item::Closure(_, expr) = instance.item {
         let _ = write!(out, ".closure{expr}");
     }
     if !instance.targs.is_empty() {
@@ -302,7 +305,7 @@ pub struct Reached {
     /// then what each in turn reaches, in its body's order).
     pub instances: Instances,
     /// The C functions it may call, in the order first reached.
-    pub foreign: Vec<u32>,
+    pub foreign: Vec<FnId>,
     /// For each of `instances`, whether it is compiled as itself: something calls it or
     /// names it, or a vtable's slot holds it whose calls agree with it on a status
     /// ([`Mono::returns_status`], [`Mono::slot_fails`]).
@@ -330,19 +333,19 @@ fn marked(flags: &mut Vec<bool>, i: usize) {
 /// (to C and to Python).
 pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
     let items = moddil_sema::item_tree(db, program);
-    let root = |module: u32| items.mod_of(module) == 0;
+    let root = |module: ModuleId| items.mod_of(module) == ModId::ROOT;
     let mut out = Vec::new();
     if let Some(m) = items.main_fn() {
         out.push(Instance::new(Item::Fn(m), Vec::new()));
     }
-    for (t, test) in items.tests.iter().enumerate() {
+    for (t, test) in items.tests.entries() {
         if root(test.module) {
-            out.push(Instance::new(Item::Test(t as u32), Vec::new()));
+            out.push(Instance::new(Item::Test(t), Vec::new()));
         }
     }
-    for (f, sig) in items.fns.iter().enumerate() {
+    for (f, sig) in items.fns.entries() {
         if (sig.export.is_some() || sig.py_export) && root(sig.module) {
-            out.push(Instance::new(Item::Fn(f as u32), Vec::new()));
+            out.push(Instance::new(Item::Fn(f), Vec::new()));
         }
     }
     out
@@ -365,11 +368,11 @@ pub trait Lowering {
     /// If the value of const `f`, for the type arguments `targs`, is computed when compiling
     /// and is data (`comptime.static.1`): the functions the value points to
     /// (`comptime.static.2`). Otherwise the const is an instance, run when it is first used.
-    fn frozen_const(&self, f: u32, targs: &[Ty]) -> Option<Vec<u32>>;
+    fn frozen_const(&self, f: FnId, targs: &[Ty]) -> Option<Vec<FnId>>;
 
     /// The functions the value of the `const { }` block `item` points to, for the type
     /// arguments `targs` (`comptime.block.2`): it is always computed when compiling.
-    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<u32>;
+    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<FnId>;
 }
 
 /// As [`collect`], for a back end that compiles each instance's own body ([`Mono::code`]),
@@ -587,12 +590,12 @@ pub fn observes(which: Intrinsic) -> bool {
 /// given alone (`refine.pure.1`): how many owners or weak handles an `Rc`'s value has, whether
 /// a `Weak`'s value is still there, and the way into a cell, which is changed through a shared
 /// borrow.
-pub fn observer(items: &ItemTree, f: u32) -> bool {
-    let sig = &items.fns[f as usize];
+pub fn observer(items: &ItemTree, f: FnId) -> bool {
+    let sig = &items.fns[f];
     let Container::Impl(k) = sig.container else {
         return false;
     };
-    let of = &items.impls[k as usize];
+    let of = &items.impls[k];
     if of.trait_ref.is_some() {
         return false;
     }
@@ -600,8 +603,8 @@ pub fn observer(items: &ItemTree, f: u32) -> bool {
         return false;
     };
     let name = sig.name.as_str();
-    (items.lang(Lang::Rc) == Some(a) && matches!(name, "strong_count" | "weak_count"))
-        || (items.lang(Lang::Weak) == Some(a) && name == "upgrade")
+    (items.lang(LangType::Rc) == Some(a) && matches!(name, "strong_count" | "weak_count"))
+        || (items.lang(LangType::Weak) == Some(a) && name == "upgrade")
         || (items.core_item("cell", "UnsafeCell") == Some(moddil_sema::Def::Adt(a))
             && name == "get")
 }
@@ -610,7 +613,7 @@ pub fn observer(items: &ItemTree, f: u32) -> bool {
 /// holds.
 struct Table {
     ty: Ty,
-    trait_: (u32, Vec<Ty>),
+    trait_: (TraitId, Vec<Ty>),
     slots: Vec<Option<usize>>,
 }
 
@@ -619,7 +622,7 @@ enum Unknown {
     /// A `fn` value's: a function whose address the program takes.
     FnValue,
     /// A `dyn` value's method: the trait, and the method's slot, if it has one.
-    Method((u32, Vec<Ty>), Option<usize>),
+    Method((TraitId, Vec<Ty>), Option<usize>),
 }
 
 /// The calls walked so far, for [`call_graph`].
@@ -833,7 +836,11 @@ const C_CAP: usize = 100_000;
 /// ([`roots`]), in the order found (`ffi.native.1`, `ffi.c.1`): those its instances reach, so
 /// only the `if const` branches for `target` count (`comptime.target.1`), and of a trait's
 /// method only the impls of the types it is called on, made a `dyn` of or dropped as.
-pub fn reached_c(db: &dyn Db, program: Program, target: moddil_syntax::target::Target) -> Vec<u32> {
+pub fn reached_c(
+    db: &dyn Db,
+    program: Program,
+    target: moddil_syntax::target::Target,
+) -> Vec<FnId> {
     let items = moddil_sema::item_tree(db, program);
     if !items.fns.iter().any(|f| f.is_c()) {
         return Vec::new();
@@ -841,9 +848,7 @@ pub fn reached_c(db: &dyn Db, program: Program, target: moddil_syntax::target::T
     let mono = Mono::new(db, program, target);
     match collect(&mono, &roots(db, program), C_CAP) {
         Some(reached) => reached.foreign,
-        None => (0..items.fns.len() as u32)
-            .filter(|&f| items.fns[f as usize].is_c())
-            .collect(),
+        None => items.fns.ids().filter(|&f| items.fns[f].is_c()).collect(),
     }
 }
 
@@ -857,7 +862,7 @@ pub fn reaches_c(
     let items = moddil_sema::item_tree(db, program);
     reached_c(db, program, target)
         .last()
-        .map(|&f| items.fns[f as usize].name.clone())
+        .map(|&f| items.fns[f].name.clone())
 }
 
 /// A walk of what a program reaches.
@@ -866,10 +871,10 @@ struct Collector<'a, 'db> {
     /// The back end collected for, if it is one that compiles instances.
     lowering: Option<&'a dyn Lowering>,
     out: Reached,
-    foreign: HashSet<u32>,
+    foreign: HashSet<FnId>,
     shims: HashSet<Shim>,
     /// The vtables walked: a type's, for a trait.
-    vtables: HashSet<(Ty, u32, Vec<Ty>)>,
+    vtables: HashSet<(Ty, TraitId, Vec<Ty>)>,
     /// The calls walked, if they are kept ([`call_graph`]).
     graph: Option<Graph>,
     /// The instance being walked, by its index.
@@ -951,9 +956,7 @@ impl Collector<'_, '_> {
     fn blamed(&self, mut i: usize, instance: Instance) -> Instance {
         let items = self.mono.items();
         let own = |inst: &Instance| match inst.item {
-            Item::Fn(f) | Item::Closure(f, false, _) => {
-                !items.built_in(items.fns[f as usize].module)
-            }
+            Item::Fn(f) | Item::Closure(Home::Fn(f), _) => !items.built_in(items.fns[f].module),
             _ => false,
         };
         if own(&instance) {
@@ -976,7 +979,7 @@ impl Collector<'_, '_> {
     /// `code`, which a vtable's slot for trait method `method` holds: as itself where the
     /// slot's calls agree with it on a status, and in its second form where they expect one
     /// it does not give.
-    fn in_slot(&mut self, code: &Code, method: u32) -> usize {
+    fn in_slot(&mut self, code: &Code, method: FnId) -> usize {
         if self.mono.returns_status(code) == self.mono.slot_fails(method) {
             return self.held(code);
         }
@@ -989,7 +992,7 @@ impl Collector<'_, '_> {
     /// from the allocator in scope, whose functions it so calls, unless it asks the default
     /// allocator itself (`own`).
     fn asks(&mut self, traps: bool, own: bool) {
-        let alloc = self.mono.items().lang(Lang::Alloc).filter(|_| !own);
+        let alloc = self.mono.items().lang(LangTrait::Alloc).filter(|_| !own);
         if let Some(g) = &mut self.graph
             && let Some(at) = g.from
         {
@@ -1021,7 +1024,7 @@ impl Collector<'_, '_> {
         }
     }
 
-    fn c(&mut self, f: u32) {
+    fn c(&mut self, f: FnId) {
         if self.foreign.insert(f) {
             self.out.foreign.push(f);
         }
@@ -1109,7 +1112,7 @@ impl Collector<'_, '_> {
 
     /// Function `f`, named with type arguments `targs` and not called: a C function, or one
     /// with a body.
-    fn function(&mut self, f: u32, targs: Vec<Ty>) {
+    fn function(&mut self, f: FnId, targs: Vec<Ty>) {
         match self.mono.kind(f) {
             FnKind::Foreign => self.c(f),
             FnKind::Body(_) => {
@@ -1123,7 +1126,7 @@ impl Collector<'_, '_> {
     }
 
     /// The functions a value computed when compiling points to (`comptime.static.2`).
-    fn pointed_to(&mut self, fns: &[u32]) {
+    fn pointed_to(&mut self, fns: &[FnId]) {
         for &f in fns {
             self.pointer(f);
         }
@@ -1131,7 +1134,7 @@ impl Collector<'_, '_> {
 
     /// Function `f`'s address as C takes one (`type.fnptr.1`): a C function's own, or the
     /// wrapper of one with a body.
-    fn pointer(&mut self, f: u32) {
+    fn pointer(&mut self, f: FnId) {
         if matches!(self.mono.kind(f), FnKind::Body(_)) {
             self.shim(Shim::Callback(f));
         }
@@ -1470,7 +1473,7 @@ impl Collector<'_, '_> {
     /// drops through its `Error` vtable.
     fn error(&mut self, ty: &Ty) {
         let items = self.mono.items();
-        let Some(error) = items.lang(Lang::Error) else {
+        let Some(error) = items.lang(LangTrait::Error) else {
             return;
         };
         let members: Vec<Ty> = match ty {
@@ -1498,7 +1501,7 @@ impl Collector<'_, '_> {
     fn drop_fields(&mut self, ty: &Ty) {
         let items = self.mono.items();
         let Ty::Adt(a, ..) = ty else { return };
-        for v in 0..items.adts[*a as usize].variants.len().max(1) {
+        for v in 0..items.adts[*a].variants.len().max(1) {
             for field in items.field_types(ty, v as u32) {
                 self.drop(&self.mono.concrete(&field, &[]));
             }
@@ -1520,8 +1523,8 @@ impl Collector<'_, '_> {
 /// (`type.box.dyn.1`, `rc.dyn.1`), or the type a borrow made a `dyn` borrow points to. `None`
 /// for what takes no vtable: an array as a slice, a `dyn` borrow as one of a supertrait.
 fn unsized_as<'t>(items: &ItemTree, from: &'t Ty, to: &'t Ty) -> Option<(&'t Ty, &'t Ty)> {
-    let owner = |a: u32| {
-        [Lang::Box, Lang::Rc, Lang::Weak]
+    let owner = |a: AdtId| {
+        [LangType::Box, LangType::Rc, LangType::Weak]
             .iter()
             .any(|&l| items.lang(l) == Some(a))
     };

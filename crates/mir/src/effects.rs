@@ -78,7 +78,7 @@ impl Mono<'_> {
         match code {
             Code::Item(instance) => !matches!(
                 instance.item,
-                moddil_sema::Item::Fn(f) if self.items().fns[f as usize].bounded
+                moddil_sema::Item::Fn(f) if self.items().fns[f].bounded
             ),
             Code::Drop(_)
             | Code::Rebias(_)

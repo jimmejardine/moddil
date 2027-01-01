@@ -1,9 +1,10 @@
 #![doc = include_str!("../README.md")]
 
-use moddil_sema::Lang;
 use std::fmt::Write as _;
 
-use moddil_sema::{Container, ItemTree, Num, SelfKind, Ty, Vis};
+use moddil_sema::{
+    AdtId, Container, FnId, ItemTree, LangType, ModId, ModuleId, Num, SelfKind, Ty, Vis,
+};
 
 /// What [`generate`] gives.
 pub struct Bindings {
@@ -35,7 +36,7 @@ enum PyTy {
     /// `Option<T>`, as a result.
     Option(Box<PyTy>),
     /// An exported struct: by value, or by `&` (`false`) or `&mut` (`true`).
-    Struct(u32, Option<bool>),
+    Struct(AdtId, Option<bool>),
 }
 
 /// A number as an element of a slice or a `Vec`.
@@ -87,7 +88,7 @@ fn elem(t: &Ty) -> Option<Elem> {
 }
 
 /// The prelude's struct `name`, with its type arguments, if `t` is one.
-fn prelude_adt<'t>(items: &ItemTree, t: &'t Ty, name: Lang) -> Option<&'t [Ty]> {
+fn prelude_adt<'t>(items: &ItemTree, t: &'t Ty, name: LangType) -> Option<&'t [Ty]> {
     match t {
         Ty::Adt(a, _, args) if items.lang(name) == Some(*a) => Some(args),
         _ => None,
@@ -106,21 +107,25 @@ fn classify(items: &ItemTree, t: &Ty, result: bool) -> Option<PyTy> {
         Ty::Ref(false, inner) if **inner == Ty::Str => PyTy::Str,
         Ty::Ref(m, inner) => match &**inner {
             Ty::Slice(e) => PyTy::Slice(elem(e)?, *m),
-            Ty::Adt(a, ..) if items.adts[*a as usize].py_export => PyTy::Struct(*a, Some(*m)),
+            Ty::Adt(a, ..) if items.adts[*a].py_export => PyTy::Struct(*a, Some(*m)),
             _ => return None,
         },
-        t if prelude_adt(items, t, Lang::String).is_some() => PyTy::String,
-        t if prelude_adt(items, t, Lang::Vec).is_some() => {
-            PyTy::Vec(elem(prelude_adt(items, t, Lang::Vec)?.first()?)?)
+        t if prelude_adt(items, t, LangType::String).is_some() => PyTy::String,
+        t if prelude_adt(items, t, LangType::Vec).is_some() => {
+            PyTy::Vec(elem(prelude_adt(items, t, LangType::Vec)?.first()?)?)
         }
-        t if result && prelude_adt(items, t, Lang::Option).is_some() => {
-            let inner = classify(items, prelude_adt(items, t, Lang::Option)?.first()?, true)?;
+        t if result && prelude_adt(items, t, LangType::Option).is_some() => {
+            let inner = classify(
+                items,
+                prelude_adt(items, t, LangType::Option)?.first()?,
+                true,
+            )?;
             if matches!(inner, PyTy::Option(_) | PyTy::Unit) {
                 return None;
             }
             PyTy::Option(Box::new(inner))
         }
-        Ty::Adt(a, ..) if items.adts[*a as usize].py_export => PyTy::Struct(*a, None),
+        Ty::Adt(a, ..) if items.adts[*a].py_export => PyTy::Struct(*a, None),
         _ => return None,
     })
 }
@@ -136,7 +141,7 @@ enum Recv {
 
 /// A callable: a free function, a method, or an associated function.
 struct Callable {
-    f: u32,
+    f: FnId,
     /// The shim's name.
     shim: String,
     /// How Moddil calls it: `stats::mean`, `stats::Counter::new`, or a method's name.
@@ -146,7 +151,7 @@ struct Callable {
     params: Vec<(String, PyTy)>,
     ret: PyTy,
     /// The error type (a struct or enum), if it can fail.
-    error: Option<u32>,
+    error: Option<AdtId>,
 }
 
 /// The `::`-ended Moddil path of a module inside the mod (`geo::`), or nothing for the root.
@@ -165,20 +170,22 @@ fn c_prefix(path: &[String]) -> String {
 /// # Errors
 ///
 /// Each function or struct whose signature Python cannot carry, and why.
-pub fn generate(items: &ItemTree, name: &str, root_mod: u32) -> Result<Bindings, Vec<String>> {
+pub fn generate(items: &ItemTree, name: &str, root_mod: ModId) -> Result<Bindings, Vec<String>> {
     let mut problems = Vec::new();
-    let in_mod = |module: u32| items.mod_of(module) == root_mod;
-    let structs: Vec<u32> = (0..items.adts.len() as u32)
-        .filter(|&a| items.adts[a as usize].py_export && in_mod(items.adts[a as usize].module))
+    let in_mod = |module: ModuleId| items.mod_of(module) == root_mod;
+    let structs: Vec<AdtId> = items
+        .adts
+        .ids()
+        .filter(|&a| items.adts[a].py_export && in_mod(items.adts[a].module))
         .collect();
-    let mut errors: Vec<u32> = Vec::new();
-    let mut callable = |f: u32,
+    let mut errors: Vec<AdtId> = Vec::new();
+    let mut callable = |f: FnId,
                         receiver: Option<Recv>,
                         path: String,
                         shim: String,
                         problems: &mut Vec<String>|
      -> Option<Callable> {
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         let mut params = Vec::new();
         let skip = usize::from(receiver.is_some());
         for p in sig.params.iter().skip(skip) {
@@ -238,13 +245,13 @@ pub fn generate(items: &ItemTree, name: &str, root_mod: u32) -> Result<Bindings,
         })
     };
     let mut fns = Vec::new();
-    for (f, sig) in items.fns.iter().enumerate() {
-        let path = &items.modules[sig.module as usize].path;
+    for (f, sig) in items.fns.entries() {
+        let path = &items.modules[sig.module].path;
         if sig.py_export
             && matches!(sig.container, Container::Free)
             && in_mod(sig.module)
             && let Some(c) = callable(
-                f as u32,
+                f,
                 None,
                 format!("{name}::{}{}", mod_path(path), sig.name),
                 format!("__py_{}{}", c_prefix(path), sig.name),
@@ -255,10 +262,10 @@ pub fn generate(items: &ItemTree, name: &str, root_mod: u32) -> Result<Bindings,
         }
     }
     // Each exported struct's inherent `pub fn`s.
-    let mut methods: Vec<(u32, Vec<Callable>)> = Vec::new();
+    let mut methods: Vec<(AdtId, Vec<Callable>)> = Vec::new();
     for &a in &structs {
-        let sname = items.adts[a as usize].name.clone();
-        let spath = &items.modules[items.adts[a as usize].module as usize].path;
+        let sname = items.adts[a].name.clone();
+        let spath = &items.modules[items.adts[a].module].path;
         let (moddil, cname) = (
             format!("{name}::{}{sname}", mod_path(spath)),
             format!("{}{sname}", c_prefix(spath)),
@@ -269,7 +276,7 @@ pub fn generate(items: &ItemTree, name: &str, root_mod: u32) -> Result<Bindings,
                 continue;
             }
             for &m in &imp.methods {
-                let sig = &items.fns[m as usize];
+                let sig = &items.fns[m];
                 if sig.vis != Vis::Pub {
                     continue;
                 }
@@ -321,7 +328,7 @@ struct Gen<'a> {
     shims: String,
     glue: String,
     pyi: String,
-    structs: Vec<u32>,
+    structs: Vec<AdtId>,
 }
 
 /// A safety reason for the shims' `unsafe` blocks: the glue keeps every pointer valid.
@@ -329,22 +336,22 @@ const WHY: &str = "the generated C glue passes live Python buffers and handles t
 
 impl Gen<'_> {
     /// A struct's or error's name, as Python sees it.
-    fn sname(&self, a: u32) -> String {
-        self.items.adts[a as usize].name.clone()
+    fn sname(&self, a: AdtId) -> String {
+        self.items.adts[a].name.clone()
     }
 
     /// The path of the module inside the mod that declares `a`.
-    fn module_of(&self, a: u32) -> &[String] {
-        &self.items.modules[self.items.adts[a as usize].module as usize].path
+    fn module_of(&self, a: AdtId) -> &[String] {
+        &self.items.modules[self.items.adts[a].module].path
     }
 
     /// Its C identifier: its name, after its module's path.
-    fn cname(&self, a: u32) -> String {
+    fn cname(&self, a: AdtId) -> String {
         format!("{}{}", c_prefix(self.module_of(a)), self.sname(a))
     }
 
     /// Its path in Moddil.
-    fn mpath(&self, a: u32) -> String {
+    fn mpath(&self, a: AdtId) -> String {
         format!(
             "{}::{}{}",
             self.name,
@@ -437,8 +444,8 @@ impl Gen<'_> {
     fn shim(&mut self, c: &Callable) {
         let mut params = Vec::new();
         if c.receiver.is_some() {
-            let a = match self.items.fns[c.f as usize].container {
-                Container::Impl(k) => match &self.items.impls[k as usize].self_ty {
+            let a = match self.items.fns[c.f].container {
+                Container::Impl(k) => match &self.items.impls[k].self_ty {
                     Ty::Adt(a, ..) => *a,
                     _ => unreachable!("an exported struct's impl"),
                 },
@@ -500,7 +507,7 @@ impl Gen<'_> {
 
     /// The getters (and, with `setters`, the setters of numbers and `bool`s) of struct `a`'s
     /// properties, as shims named `{prefix}_get_{field}` and `{prefix}_set_{field}`.
-    fn field_shims(&mut self, prefix: &str, a: u32, setters: bool) {
+    fn field_shims(&mut self, prefix: &str, a: AdtId, setters: bool) {
         let ty = self.mpath(a);
         for (fname, t) in self.fields(a) {
             let outs = self.shim_outs(&t).join(", ");
@@ -531,7 +538,7 @@ impl Gen<'_> {
         }
     }
 
-    fn write(&mut self, fns: &[Callable], methods: &[(u32, Vec<Callable>)], errors: &[u32]) {
+    fn write(&mut self, fns: &[Callable], methods: &[(AdtId, Vec<Callable>)], errors: &[AdtId]) {
         let name = self.name;
         let _ = writeln!(
             self.shims,
@@ -557,7 +564,7 @@ impl Gen<'_> {
             }
         }
         for &e in errors {
-            for k in 0..self.items.adts[e as usize].variants.len() {
+            for k in 0..self.items.adts[e].variants.len() {
                 for (_, t) in self.variant_fields(e, k) {
                     note(&t, &mut handles);
                 }
@@ -589,7 +596,7 @@ impl Gen<'_> {
                 "#[export(status)]\npub fn __py_err_{c}(h: *mut {ty}, out: *mut *mut String) -> i32 {{\n    let b = unsafe(\"{WHY}\") {{ ffi::from_raw(h) }};\n    let e = b.into_inner();\n    let t: String = fmt\"{{e:?}}\";\n    unsafe(\"{WHY}\") {{ *out = ffi::into_raw(Box::new(t)); }}\n    0\n}}\n"
             );
             self.field_shims(&format!("__py_errf_{c}"), e, false);
-            if self.items.adts[e as usize].is_enum {
+            if self.items.adts[e].is_enum {
                 self.variant_shims(e);
             }
         }
@@ -610,9 +617,9 @@ impl Gen<'_> {
 
     /// For an enum error `e`: a shim giving its variant's index, and one for each field of each
     /// variant Python sees, which stores it if the error is that variant.
-    fn variant_shims(&mut self, e: u32) {
+    fn variant_shims(&mut self, e: AdtId) {
         let (c, ty) = (self.cname(e), self.mpath(e));
-        let variants = self.items.adts[e as usize].variants.clone();
+        let variants = self.items.adts[e].variants.clone();
         let several = variants.len() > 1;
         let mut arms = String::new();
         for (k, v) in variants.iter().enumerate() {
@@ -657,8 +664,8 @@ impl Gen<'_> {
 
     /// The fields of enum `a`'s variant `k` Python sees, as its exception's attributes: name (a
     /// position for a tuple variant's) and type.
-    fn variant_fields(&self, a: u32, k: usize) -> Vec<(String, PyTy)> {
-        let adt = &self.items.adts[a as usize];
+    fn variant_fields(&self, a: AdtId, k: usize) -> Vec<(String, PyTy)> {
+        let adt = &self.items.adts[a];
         if !adt.is_enum {
             return Vec::new();
         }
@@ -677,8 +684,8 @@ impl Gen<'_> {
 
     /// Struct `a`'s `pub` fields Python sees, as properties (or an error's, as its exception's
     /// attributes): name and type. An enum has none.
-    fn fields(&self, a: u32) -> Vec<(String, PyTy)> {
-        let adt = &self.items.adts[a as usize];
+    fn fields(&self, a: AdtId) -> Vec<(String, PyTy)> {
+        let adt = &self.items.adts[a];
         if adt.is_enum {
             return Vec::new();
         }

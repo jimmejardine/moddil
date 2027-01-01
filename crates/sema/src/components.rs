@@ -3,6 +3,7 @@
 //! components, as [`moddil_syntax::component_code`] writes them. Only a mod that depends on
 //! `moddil/remote` (as `remote`) gets it: the code names it.
 
+use crate::{FileId, ModId};
 use moddil_syntax::{SyntaxNode, TextRange};
 
 use crate::derive::Expansion;
@@ -11,8 +12,8 @@ use crate::items::Src;
 /// A file of the program: its index, its mod, its module's path, its syntax, and whether its mod
 /// depends on `remote`.
 pub(crate) struct File<'a> {
-    pub(crate) index: u32,
-    pub(crate) mod_: u32,
+    pub(crate) index: FileId,
+    pub(crate) mod_: ModId,
     pub(crate) module: &'a [String],
     pub(crate) root: SyntaxNode,
     pub(crate) remote: bool,
@@ -29,7 +30,7 @@ fn push(out: &mut Expansion, item: &str, src: Src, at: TextRange, named: bool) {
 
 /// The code of the components among `files`, appended to `out`.
 pub(crate) fn expand(files: &[File<'_>], out: &mut Expansion) {
-    let mut by_mod: Vec<(u32, String)> = Vec::new();
+    let mut by_mod: Vec<(ModId, String)> = Vec::new();
     for file in files.iter().filter(|f| f.remote) {
         let Some(code) = moddil_syntax::component_code(&file.root, file.module) else {
             continue;

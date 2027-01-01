@@ -49,7 +49,7 @@ pub(crate) fn settings(checked: &Checked, path: &Path, cases: i64) -> &'static [
     let mut names: Vec<&str> = checked
         .tests()
         .into_iter()
-        .map(|i| &items.tests[i as usize])
+        .map(|i| &items.tests[i])
         .filter(|t| t.property)
         .map(|t| t.name.as_str())
         .collect();

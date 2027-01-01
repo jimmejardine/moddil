@@ -1,5 +1,5 @@
 use moddil_mir::TrapClass;
-use moddil_sema::{Database, Item, Program};
+use moddil_sema::{Database, FileId, Item, Program, TestId};
 
 use super::*;
 
@@ -211,7 +211,9 @@ fn tests_observe_values() {
     if !host_available() {
         return;
     }
-    let runs = Hosts::new().run_tests(&db, file, &[0, 1], 0).expect("ran");
+    let runs = Hosts::new()
+        .run_tests(&db, file, &[TestId::new(0), TestId::new(1)], 0)
+        .expect("ran");
     let shown: Vec<Vec<&str>> = runs
         .iter()
         .map(|(observed, result)| {
@@ -269,7 +271,7 @@ fn a_kept_host_runs_each_program_as_a_new_one_does() {
     let db = Database::default();
     let run = |hosts: &Hosts, text: &str| {
         let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-        let tests: Vec<u32> = (0..moddil_sema::item_tree(&db, file).tests.len() as u32).collect();
+        let tests: Vec<TestId> = (moddil_sema::item_tree(&db, file).tests.ids()).collect();
         hosts.run_tests(&db, file, &tests, 0)
     };
     let alone: Vec<Result<TestRuns, Wasm>> = programs
@@ -334,7 +336,7 @@ fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
             hash_of(&1)                             // => its hash
         }\n",
     );
-    let hashes = |tests: &[u32], seed: u64| -> Vec<Option<String>> {
+    let hashes = |tests: &[TestId], seed: u64| -> Vec<Option<String>> {
         let runs = Hosts::new().run_tests(&db, file, tests, seed).expect("ran");
         runs.into_iter()
             .map(|(observed, end)| match end {
@@ -345,14 +347,14 @@ fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
             .collect()
     };
     for seed in [7, 8] {
-        let alone = hashes(&[0], seed);
+        let alone = hashes(&[TestId::new(0)], seed);
         assert_eq!(
-            hashes(&[0, 1, 2], seed),
+            hashes(&[TestId::new(0), TestId::new(1), TestId::new(2)], seed),
             [alone[0].clone(), None, alone[0].clone()],
             "under hash seed {seed}"
         );
     }
-    assert_ne!(hashes(&[0], 7), hashes(&[0], 8));
+    assert_ne!(hashes(&[TestId::new(0)], 7), hashes(&[TestId::new(0)], 8));
 }
 
 #[test]
@@ -604,7 +606,7 @@ fn a_first_frame_larger_than_the_stack_is_a_stack_overflow() {
                 assert_eq!(class, TrapClass::StackOverflow, "{text}");
                 assert_eq!(
                     (file, range),
-                    (0, moddil_syntax::TextRange::default()),
+                    (FileId::new(0), moddil_syntax::TextRange::default()),
                     "{text}"
                 );
             }
@@ -757,8 +759,8 @@ fn digests() -> Vec<u64> {
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let db = Database::default();
             let file = moddil_mir::checked(&db, &text);
-            let tests = moddil_sema::item_tree(&db, file).tests.len() as u32;
-            let items: Vec<Item> = (0..tests).map(Item::Test).collect();
+            let tests = moddil_sema::item_tree(&db, file).tests.ids();
+            let items: Vec<Item> = tests.map(Item::Test).collect();
             let compiled = compile(&db, file, &items).expect("compiled to WASM");
             let mut h = DefaultHasher::new();
             compiled.bytes.hash(&mut h);

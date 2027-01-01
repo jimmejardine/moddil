@@ -8,7 +8,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::{Container, Def, FnSig, Generics, ParamSig, Src, Template};
-use crate::{Code, Diagnostic, Ty};
+use crate::{Code, Diagnostic, FnId, ImplId, TraitId, Ty};
 
 use super::{Collector, name_of};
 
@@ -65,18 +65,18 @@ fn template_impl(node: &SyntaxNode) -> Option<SyntaxNode> {
 impl Collector<'_> {
     /// The derive function of the trait `path` names here, if its `#[derive_by]` names one
     /// (resolved, or still to be).
-    pub(super) fn derive_fn(&self, path: &str) -> Option<u32> {
+    pub(super) fn derive_fn(&self, path: &str) -> Option<FnId> {
         let t = self.trait_named(path)?;
         self.tree
             .traits
-            .get(t as usize)
+            .get(t)
             .and_then(|d| d.derive_by)
-            .or_else(|| self.derive_by_names.get(&t).map(|_| u32::MAX))
+            .or_else(|| self.derive_by_names.get(&t).map(|_| FnId::UNKNOWN))
     }
 
     /// Trait `i`'s `#[derive_by(f)]` (`attr.derive-by.1`): `f` is a derive function of this
     /// module, and its template implements the trait. Any other attribute waits.
-    pub(super) fn derive_by(&mut self, i: usize, src: Src, node: &SyntaxNode) {
+    pub(super) fn derive_by(&mut self, i: TraitId, src: Src, node: &SyntaxNode) {
         let mut ds = Vec::new();
         for attr in ast::attrs(node) {
             // `#[placement(…)]` is read with the trait (`dist.placement.1`).
@@ -179,7 +179,7 @@ impl Collector<'_> {
 
     /// The template of derive function `f`, which is `node`: looked for in its body once,
     /// however many impls are derived by it.
-    fn template_of(&mut self, f: u32, node: &SyntaxNode) -> Option<SyntaxNode> {
+    fn template_of(&mut self, f: FnId, node: &SyntaxNode) -> Option<SyntaxNode> {
         let found = self.templates.entry(f);
         found.or_insert_with(|| template_impl(node)).clone()
     }
@@ -189,12 +189,12 @@ impl Collector<'_> {
     /// methods, collected where the template is, with its parameter and `Self` naming the type it is for.
     pub(super) fn template_methods(
         &mut self,
-        f: u32,
-        index: u32,
+        f: FnId,
+        index: ImplId,
         generics: &Generics,
         for_types: bool,
     ) {
-        let imp = &self.tree.impls[index as usize];
+        let imp = &self.tree.impls[index];
         let (self_ty, trait_ref) = (&imp.self_ty.clone(), imp.trait_ref.clone());
         let (mut assoc, origin) = (imp.assoc.clone(), imp.origin);
         let Some((src, module, node)) = self.derivers.get(&f).cloned() else {
@@ -237,7 +237,7 @@ impl Collector<'_> {
         // parameter naming the type: before the methods, whose signatures may name them. One
         // may be chosen by `if const` (`comptime.template.type.1`).
         if let Some(tr) = &trait_ref {
-            let names = self.tree.traits[tr.trait_ as usize].assoc.clone();
+            let names = self.tree.traits[tr.trait_].assoc.clone();
             let mut ds = Vec::new();
             for m in members.iter().filter(|m| m.kind() == K::ASSOC_TYPE) {
                 let (n, r) = name_of(m);
@@ -261,7 +261,7 @@ impl Collector<'_> {
                 assoc[k] = Some(crate::resolve::resolve_type(&t, &scope, &mut ds));
             }
             self.reporter.report(src, origin, ds);
-            self.tree.impls[index as usize].assoc = assoc.clone();
+            self.tree.impls[index].assoc = assoc.clone();
         }
         for m in members {
             let container = Container::Impl(index);
@@ -284,9 +284,7 @@ impl Collector<'_> {
                 continue;
             };
             sig.origin = origin;
-            self.tree.impls[index as usize]
-                .methods
-                .push(self.tree.fns.len() as u32);
+            self.tree.impls[index].methods.push(self.tree.fns.next_id());
             self.tree.fns.push(sig);
         }
         self.template = None;

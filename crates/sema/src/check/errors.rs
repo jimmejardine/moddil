@@ -4,11 +4,11 @@
 //! can fail (a `defer` block, a destructor). `fail`, `?`, `?!`, `try` and `catch` are checked
 //! here, and so is each call of a function that can fail.
 
-use crate::items::Lang;
+use crate::items::LangType;
 use moddil_syntax::TextRange;
 
 use crate::hir::{Arm, ExprId, ExprKind, PatId, PatKind};
-use crate::{Code, Ty, exhaust};
+use crate::{AdtId, Code, FnId, Ty, exhaust};
 
 use super::Checker;
 use super::raised::FailCx;
@@ -47,13 +47,13 @@ impl Checker<'_> {
 
     /// Whether a call of `func` with type arguments `args` can fail, and so must be marked: the
     /// errors it can fail with, recorded for the `?` or `?!` around it (E0501 if there is none).
-    pub(super) fn fallible_call(&mut self, e: ExprId, func: u32, args: &[Ty], range: TextRange) {
+    pub(super) fn fallible_call(&mut self, e: ExprId, func: FnId, args: &[Ty], range: TextRange) {
         self.fx_read.push(func);
-        let fails = self.fx.fns[func as usize].fails.subst(args);
+        let fails = self.fx.fns[func].fails.subst(args);
         let mut fails = self.solver.deep(&fails);
         // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`).
         if self.not_isolated(e, func) {
-            let trapped = self.items.lang(Lang::Trapped);
+            let trapped = self.items.lang(LangType::Trapped);
             let kept: Vec<Ty> = fails
                 .members()
                 .into_iter()
@@ -142,7 +142,7 @@ impl Checker<'_> {
         }
         let range = self.range(x);
         match self.norm(&t) {
-            Ty::Adt(a, _, args) if Some(a) == self.items.lang(Lang::Result) => {
+            Ty::Adt(a, _, args) if Some(a) == self.items.lang(LangType::Result) => {
                 self.out.propagated.insert(e, Propagated::Result);
                 let err = self.norm(&args[1]);
                 if let Ty::Infer(_) = err {
@@ -151,7 +151,7 @@ impl Checker<'_> {
                 }
                 (args[0].clone(), Some(err.members()))
             }
-            Ty::Adt(a, _, args) if Some(a) == self.items.lang(Lang::Option) => {
+            Ty::Adt(a, _, args) if Some(a) == self.items.lang(LangType::Option) => {
                 self.out.propagated.insert(e, Propagated::Option);
                 (args[0].clone(), None)
             }
@@ -277,7 +277,7 @@ impl Checker<'_> {
 
     /// Whether `t` is a `Result`.
     fn is_result(&mut self, t: &Ty) -> bool {
-        matches!(self.norm(t), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Result))
+        matches!(self.norm(t), Ty::Adt(a, ..) if Some(a) == self.items.lang(LangType::Result))
     }
 
     /// Checks `body` with errors going to `cx`.
@@ -295,9 +295,9 @@ impl Checker<'_> {
         let (errors, option) = self.raised.leave();
         let Some(arms) = catch else {
             let wrap = if option == Some(true) {
-                Lang::Option
+                LangType::Option
             } else {
-                Lang::Result
+                LangType::Result
             };
             let Some(adt) = self.items.lang(wrap) else {
                 return Ty::Error;
@@ -307,7 +307,7 @@ impl Checker<'_> {
             } else {
                 vec![t, Ty::errors(errors)]
             };
-            return self.items.adts[adt as usize].ty_with(adt, args);
+            return self.items.adts[adt].ty_with(adt, args);
         };
         if option == Some(true) {
             self.report(
@@ -325,7 +325,7 @@ impl Checker<'_> {
         let set = Ty::errors(errors.clone());
         self.out.try_errors.insert(e, set.clone());
         let mut result = t;
-        let mut rows: Vec<(Option<u32>, PatId, bool)> = Vec::new();
+        let mut rows: Vec<(Option<AdtId>, PatId, bool)> = Vec::new();
         for arm in arms {
             let tested = match &self.body.pats[arm.pat].kind {
                 PatKind::OfType { adt, .. } | PatKind::Adt { adt, .. } => Some(*adt),
@@ -335,7 +335,7 @@ impl Checker<'_> {
                 Some(adt) => match errors.iter().find(|m| m.adt() == Some(adt)) {
                     Some(m) => m.clone(),
                     None => {
-                        let name = &self.items.adts[adt as usize].name;
+                        let name = &self.items.adts[adt].name;
                         let what = if errors.is_empty() {
                             "nothing here can fail".to_string()
                         } else {
@@ -413,7 +413,7 @@ impl Checker<'_> {
 impl Checker<'_> {
     /// Whether call `e` of `func` is of the prelude's `scope` with `isolate` left out or known to
     /// be `false` when checking (`task.isolate.1`).
-    fn not_isolated(&self, e: ExprId, func: u32) -> bool {
+    fn not_isolated(&self, e: ExprId, func: FnId) -> bool {
         if self.items.prelude_fn("scope") != Some(func) {
             return false;
         }

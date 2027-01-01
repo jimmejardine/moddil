@@ -16,9 +16,9 @@
 //! the receiver carries is the impl's: the arm waits only until it is ready, and if chosen calls
 //! the method itself, which receives.
 
-use moddil_sema::Lang;
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
-use moddil_sema::{Callee, Container, Ty};
+use moddil_sema::{Callee, FnId, Ty};
+use moddil_sema::{LangTrait, LangType};
 
 use super::Builder;
 use crate::{
@@ -47,10 +47,10 @@ enum Rest {
     /// A closure of the function's body, of this type.
     Part(Ty),
     /// A trait's hidden method, with the call's type arguments (`task.select.5`).
-    Method(u32, Vec<Ty>),
+    Method(FnId, Vec<Ty>),
     /// The trait's method itself, called through `dyn` with the call's type arguments once its
     /// impl's receiver is ready (`task.select.5`): the impl receives and does the rest.
-    Call(u32, Vec<Ty>),
+    Call(FnId, Vec<Ty>),
 }
 
 impl Builder<'_> {
@@ -95,7 +95,7 @@ impl Builder<'_> {
             .expect("a checked operation")
             .clone();
         let func = callee.func();
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         // A selectable function with no body (a stub mod's) has no parts: it traps.
         let through_bound = match (&callee, sig.select_fns) {
             (Callee::Trait { .. }, Some(fns)) => Some(fns),
@@ -154,14 +154,13 @@ impl Builder<'_> {
                 self.eval_into(value, args[0]);
                 let option = self
                     .items
-                    .lang(Lang::Option)
+                    .lang(LangType::Option)
                     .expect("the prelude's `Option`");
-                let t = self.items.adts[option as usize]
-                    .ty_with(option, vec![self.cfg.local_ty(value)]);
+                let t = self.items.adts[option].ty_with(option, vec![self.cfg.local_ty(value)]);
                 let held = self.temp(t);
                 self.wrap(
                     held,
-                    Lang::Option,
+                    LangType::Option,
                     1,
                     vec![Operand::Move(Place::local(value))],
                 );
@@ -175,7 +174,7 @@ impl Builder<'_> {
             Some((_, Rest::Part(Ty::Closure(c)), _)) => {
                 c.params.last().cloned().unwrap_or(Ty::Error)
             }
-            Some((_, Rest::Method(f, targs), _)) => self.items.fns[*f as usize]
+            Some((_, Rest::Method(f, targs), _)) => self.items.fns[*f]
                 .params
                 .last()
                 .map_or(Ty::Error, |p| p.ty.subst(targs)),
@@ -185,7 +184,7 @@ impl Builder<'_> {
         };
         let fails = match &rest {
             Some(_) => Ty::Never,
-            None => self.fx.fns[func as usize].fails.subst(callee.args()),
+            None => self.fx.fns[func].fails.subst(callee.args()),
         };
         let error_ty = if fails == Ty::Never { Ty::Unit } else { fails };
         let result = self.temp(result_ty);
@@ -228,21 +227,21 @@ impl Builder<'_> {
         &mut self,
         call: ExprId,
         callee: &Callee,
-        (recv_f, rest_f): (u32, u32),
+        (recv_f, rest_f): (FnId, FnId),
         erased: bool,
     ) -> (Operand, RestCall) {
         let targs = callee.args().to_vec();
-        let params: Vec<Ty> = self.items.fns[recv_f as usize]
+        let params: Vec<Ty> = self.items.fns[recv_f]
             .params
             .iter()
             .map(|p| p.ty.subst(&targs))
             .collect();
         let args = self.selectable_args(call, &params);
-        let rx_ty = match self.items.lang(Lang::Receiver) {
+        let rx_ty = match self.items.lang(LangType::Receiver) {
             Some(r) if erased => {
                 Ty::reference(false, Ty::Adt(r, "Receiver".into(), vec![Ty::Unit].into()))
             }
-            _ => self.items.fns[recv_f as usize].ret.subst(&targs),
+            _ => self.items.fns[recv_f].ret.subst(&targs),
         };
         let rx = self.temp(rx_ty);
         let ops = args
@@ -450,7 +449,7 @@ impl Builder<'_> {
             self.on_error
                 .insert(c, super::errors::OnError::Propagate(None));
         }
-        let fn_call = self.trait_method(Lang::Fn, "call");
+        let fn_call = self.trait_method(LangTrait::Fn, "call");
         self.call_into(
             call,
             Callee::Trait {
@@ -467,17 +466,16 @@ impl Builder<'_> {
     }
 
     /// Method `name` of the prelude's trait `tr`.
-    fn trait_method(&self, tr: Lang, name: &str) -> u32 {
+    fn trait_method(&self, tr: LangTrait, name: &str) -> FnId {
         let t = self.items.lang(tr).expect("a prelude trait");
-        self.items
-            .fns
-            .iter()
-            .position(|f| matches!(f.container, Container::Trait(k) if k == t) && f.name == name)
-            .expect("the trait's method") as u32
+        let mut methods = self.items.traits[t].methods.iter().copied();
+        methods
+            .find(|&m| self.items.fns[m].name == name)
+            .expect("the trait's method")
     }
 
     /// The prelude's free function `name`.
-    pub(super) fn prelude_fn(&self, name: &str) -> u32 {
+    pub(super) fn prelude_fn(&self, name: &str) -> FnId {
         self.items.prelude_fn(name).expect("a prelude function")
     }
 }

@@ -4,6 +4,7 @@
 //! [`Statement::Assert`]: crate::Statement::Assert
 //! [`Terminator::Trap`]: crate::Terminator::Trap
 
+use moddil_sema::FileId;
 use std::fmt;
 
 /// Why a program traps.
@@ -92,7 +93,7 @@ pub fn reason(
     db: &dyn moddil_sema::Db,
     program: moddil_sema::Program,
     class: TrapClass,
-    file: u32,
+    file: FileId,
     range: moddil_syntax::TextRange,
 ) -> Option<String> {
     use moddil_sema::hir::ExprKind;

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use cranelift_module::DataId;
 use moddil_mir::{Code, DataRef, Slot};
-use moddil_sema::{TraitRef, Ty};
+use moddil_sema::{FnId, TraitRef, Ty};
 
 use super::Compiler;
 use super::data::{self, Addr};
@@ -16,7 +16,7 @@ use crate::backend::Target;
 impl<M: Target> Compiler<'_, M> {
     /// The methods of `tr` and its supertraits, in vtable order
     /// ([`moddil_layout::vtable::methods`]).
-    pub(super) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(u32, TraitRef)> {
+    pub(super) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(FnId, TraitRef)> {
         moddil_layout::vtable::methods(self.items, self_ty, tr)
     }
 

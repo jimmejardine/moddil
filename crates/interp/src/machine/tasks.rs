@@ -5,14 +5,13 @@
 use moddil_mir::{
     GpuOp, Handle, Helper, Intrinsic, Place, RuntimeOp, SelectArm, SelectOp, TaskOp, TrapClass,
 };
-use moddil_sema::Lang;
-use moddil_sema::{Item, Ty};
+use moddil_sema::{FileId, Item, LangType, Ty};
 use moddil_syntax::TextRange;
 
 use super::Machine;
 use crate::calls::tuple;
 use crate::sched::{Failure, Op, Outcome, Wait};
-use crate::stack::{Frame, Ret};
+use crate::stack::{Frame, Ret, Static};
 use crate::value::{Pointer, Value};
 use crate::{Stop, Trap};
 
@@ -223,7 +222,7 @@ impl Machine<'_> {
                 };
                 self.sched.place(t, on, me);
                 self.captured(&values[1], t, me);
-                let task = self.natives.handle(Lang::Task, t);
+                let task = self.natives.handle(LangType::Task, t);
                 return self.deliver(ret, Ok(task));
             }
             TaskOp::Stop => {
@@ -241,8 +240,8 @@ impl Machine<'_> {
                 self.sched.holds(c, me, true, None);
                 self.sched.holds(c, me, false, None);
                 let pair = Value::Tuple(vec![
-                    self.natives.handle(Lang::Sender, c),
-                    self.natives.handle(Lang::Receiver, c),
+                    self.natives.handle(LangType::Sender, c),
+                    self.natives.handle(LangType::Receiver, c),
                 ]);
                 return self.deliver(ret, Ok(pair));
             }
@@ -252,14 +251,14 @@ impl Machine<'_> {
             }
             TaskOp::Timer => {
                 let c = self.sched.timer(values[0].as_int());
-                let rx = self.natives.handle(Lang::Receiver, c);
+                let rx = self.natives.handle(LangType::Receiver, c);
                 return self.deliver(ret, Ok(rx));
             }
             TaskOp::Clone => {
                 let c = id_of(&self.stack.deref(&values[0]));
                 self.sched.clone_sender(c);
                 self.sched.holds(c, me, true, None);
-                let sender = self.natives.handle(Lang::Sender, c);
+                let sender = self.natives.handle(LangType::Sender, c);
                 return self.deliver(ret, Ok(sender));
             }
             // Rebias glue's, which only compiled code runs: the interpreter finds the ends in
@@ -343,15 +342,14 @@ impl Machine<'_> {
     /// A call of the `core` mod's `gpu` module, `op` (`gpu.1`): the interpreter has no GPU, so
     /// a kernel has no WGSL, values no bytes, nothing is dispatched, and a frame asks to stop.
     fn gpu_call(&mut self, op: GpuOp, values: &[Value]) -> Value {
-        // A slot for the empty slice the calls give, as statics are kept.
-        const EMPTY: u32 = u32::MAX - 1;
         match op {
             GpuOp::Source => Value::Str("".into()),
             GpuOp::Bytes | GpuOp::Memory | GpuOp::Crossing => {
-                if self.stack.static_ref(EMPTY).is_none() {
-                    self.stack.set_static(EMPTY, Value::Array(Vec::new()));
+                if self.stack.static_ref(Static::EMPTY).is_none() {
+                    self.stack
+                        .set_static(Static::EMPTY, Value::Array(Vec::new()));
                 }
-                self.stack.static_ref(EMPTY).expect("just set")
+                self.stack.static_ref(Static::EMPTY).expect("just set")
             }
             // A value has no memory to give beside it. No launch starts, so none completes, is
             // collected or is given up; the channel of one that did not start has no sender.
@@ -367,7 +365,7 @@ impl Machine<'_> {
             }
             GpuOp::Completion => {
                 let c = self.sched.os_channel(crate::sched::OsSource::Launch, 0);
-                self.natives.handle(Lang::Receiver, c)
+                self.natives.handle(LangType::Receiver, c)
             }
             GpuOp::Trap => unreachable!("no kernel ran, so none trapped"),
             GpuOp::Release | GpuOp::Show => Value::Unit,
@@ -593,7 +591,7 @@ impl Machine<'_> {
             }
             Pending::Send(c, v, t) => {
                 if !self.sched.receiver_alive(c) {
-                    return Attempt::Done(Err(self.natives.unit_struct(Lang::Closed)));
+                    return Attempt::Done(Err(self.natives.unit_struct(LangType::Closed)));
                 }
                 if !self.sched.can_send(c) {
                     return Attempt::Wait(Pending::Send(c, v, t), Wait::Send(c));
@@ -611,7 +609,7 @@ impl Machine<'_> {
                 if self.sched.receiver_alive(c) {
                     Attempt::Done(Ok(Value::Unit))
                 } else {
-                    Attempt::Done(Err(self.natives.unit_struct(Lang::Closed)))
+                    Attempt::Done(Err(self.natives.unit_struct(LangType::Closed)))
                 }
             }
             Pending::Recv(c) => {
@@ -640,7 +638,7 @@ impl Machine<'_> {
                 }
                 if !self.sched.receiver_alive(c) {
                     self.stack
-                        .store(&op.error, self.natives.unit_struct(Lang::Closed));
+                        .store(&op.error, self.natives.unit_struct(LangType::Closed));
                     self.stack.store(&op.failed, Value::Bool(true));
                 }
                 Attempt::Done(Ok(Value::Int(index as i64)))
@@ -673,7 +671,7 @@ impl Machine<'_> {
             let mut trap = if self.stack.depth() == 0 {
                 Trap {
                     class: TrapClass::Deadlock,
-                    file: 0,
+                    file: FileId::new(0),
                     range: TextRange::default(),
                     parts: Vec::new(),
                     reason: None,
@@ -767,7 +765,7 @@ impl Machine<'_> {
     /// what was noted of it when it happened.
     fn trapped(&self, t: &Trap) -> Value {
         let files = self.program.files(self.db);
-        let at = files.get(t.file as usize).map_or_else(String::new, |f| {
+        let at = files.get(t.file.index()).map_or_else(String::new, |f| {
             let (line, col) = moddil_syntax::line_col(f.source.text(self.db), t.range.start);
             format!("{}:{line}:{col}", f.source.path(self.db))
         });
@@ -822,7 +820,7 @@ impl Machine<'_> {
                     }
                     Ok(Value::Unit)
                 } else {
-                    Err(self.natives.unit_struct(Lang::Closed))
+                    Err(self.natives.unit_struct(LangType::Closed))
                 }
             }
             Op::Join(t) => match self.sched.take(t) {

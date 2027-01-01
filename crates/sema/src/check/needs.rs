@@ -8,7 +8,7 @@
 //! since, until nothing grows. A `pub` function, a trait's method and an entry point write
 //! theirs out, and a need they do not list is an error.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -16,15 +16,15 @@ use moddil_syntax::TextRange;
 use crate::db::Program;
 use crate::hir::{ExprId, Handler};
 use crate::items::{Container, ItemTree, Vis};
-use crate::{Code, Db, Diagnostic, Item, Owner, Ty};
+use crate::{Code, Db, Diagnostic, FnId, IdVec, Item, Owner, Ty};
 
 use super::{Checker, Inference, check_body, index};
 
 /// Every function's effects and errors: as written, or as inferred for a private function.
 #[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Effects {
-    /// For each function of the item tree, by index.
-    pub fns: Vec<FnEffects>,
+    /// For each function of the item tree.
+    pub fns: IdVec<FnId, FnEffects>,
     /// Functions whose effects never settled (E0607).
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -67,11 +67,11 @@ pub(super) enum Mode {
 
 /// Whether function `i`'s effects and errors are inferred: it is a private function or method
 /// of an inherent impl of the file, with a body, other than `main`.
-pub(crate) fn inferred(items: &ItemTree, i: u32) -> bool {
-    let f = &items.fns[i as usize];
+pub(crate) fn inferred(items: &ItemTree, i: FnId) -> bool {
+    let f = &items.fns[i];
     let container = match f.container {
         Container::Free => true,
-        Container::Impl(k) => items.impls[k as usize].trait_ref.is_none(),
+        Container::Impl(k) => items.impls[k].trait_ref.is_none(),
         Container::Trait(_) => false,
     };
     (f.src.is_file() || f.component_code)
@@ -103,7 +103,7 @@ pub(crate) fn show_effect(t: &Ty) -> String {
 /// are its only if it lists them.
 fn with_closure_fails(items: &ItemTree, f: &crate::FnSig) -> Ty {
     let mut members = f.fails.members();
-    let once = items.lang(Lang::FnOnce);
+    let once = items.lang(LangTrait::FnOnce);
     let taken = |ty: &Ty| {
         f.generics.preds.iter().any(
             |q| matches!(&q.ty, Ty::Assoc(a) if a.name.as_ref() == "Fails" && a.self_ty == *ty),
@@ -136,7 +136,7 @@ fn with_closure_fails(items: &ItemTree, f: &crate::FnSig) -> Ty {
 /// The index of a type parameter, or 0.
 fn param_index(t: &Ty) -> usize {
     match t {
-        Ty::Param(i, _) => *i as usize,
+        Ty::Param(i, _) => i.index(),
         _ => 0,
     }
 }
@@ -152,14 +152,14 @@ pub(crate) struct Settled {
     fx: Effects,
     /// The types of each function whose effects are inferred, as its last check gave them:
     /// with the effects of every function it calls as they are in `fx`.
-    pub(super) bodies: HashMap<u32, Inference>,
+    pub(super) bodies: HashMap<FnId, Inference>,
 }
 
 /// One function's last check.
 struct Checked {
     types: Inference,
     /// The functions whose effects it read, and how often each had grown by then.
-    read: Vec<(u32, u32)>,
+    read: Vec<(FnId, u32)>,
     /// How many times it has been checked.
     times: u32,
 }
@@ -167,26 +167,26 @@ struct Checked {
 /// For each function of `open`, a number that is no greater than that of any function it
 /// reads (`reads`, of the functions of `open` only): the functions of one cycle of calls have
 /// one number, and a function called has a smaller number than its caller outside its cycle.
-fn components(count: usize, open: &[u32], reads: &dyn Fn(u32) -> Vec<u32>) -> Vec<u32> {
+fn components(count: usize, open: &[FnId], reads: &dyn Fn(FnId) -> Vec<FnId>) -> Vec<u32> {
     // Tarjan's strongly connected components, without recursion: a component is numbered as
     // it is closed, after every component it reaches.
     const NONE: u32 = u32::MAX;
     let mut index = vec![NONE; count];
     let mut low = vec![0u32; count];
     let mut rank = vec![NONE; count];
-    let mut stack: Vec<u32> = Vec::new();
+    let mut stack: Vec<FnId> = Vec::new();
     let (mut next, mut closed) = (0u32, 0u32);
     for &root in open {
-        if index[root as usize] != NONE {
+        if index[root.index()] != NONE {
             continue;
         }
         // The functions being visited, each with the functions it reads still to visit.
-        let mut visiting: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut visiting: Vec<(FnId, Vec<FnId>)> = Vec::new();
         let mut enter = Some(root);
         loop {
             if let Some(f) = enter.take() {
-                index[f as usize] = next;
-                low[f as usize] = next;
+                index[f.index()] = next;
+                low[f.index()] = next;
                 next += 1;
                 stack.push(f);
                 visiting.push((f, reads(f)));
@@ -196,21 +196,21 @@ fn components(count: usize, open: &[u32], reads: &dyn Fn(u32) -> Vec<u32>) -> Ve
             };
             let f = *f;
             match rest.pop() {
-                Some(g) if index[g as usize] == NONE => enter = Some(g),
+                Some(g) if index[g.index()] == NONE => enter = Some(g),
                 // One still on the stack is of a cycle with `f`.
-                Some(g) if rank[g as usize] == NONE => {
-                    low[f as usize] = low[f as usize].min(index[g as usize]);
+                Some(g) if rank[g.index()] == NONE => {
+                    low[f.index()] = low[f.index()].min(index[g.index()]);
                 }
                 Some(_) => {}
                 None => {
                     visiting.pop();
                     if let Some((caller, _)) = visiting.last() {
-                        let caller = *caller as usize;
-                        low[caller] = low[caller].min(low[f as usize]);
+                        let caller = caller.index();
+                        low[caller] = low[caller].min(low[f.index()]);
                     }
-                    if low[f as usize] == index[f as usize] {
+                    if low[f.index()] == index[f.index()] {
                         while let Some(g) = stack.pop() {
-                            rank[g as usize] = closed;
+                            rank[g.index()] = closed;
                             if g == f {
                                 break;
                             }
@@ -244,10 +244,9 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
     let mut fx = Effects {
         fns: items
             .fns
-            .iter()
-            .enumerate()
+            .entries()
             .map(|(i, f)| match beneath {
-                Some(fx) if i < settled_before => fx.fns[i].clone(),
+                Some(fx) if i.index() < settled_before => fx.fns[i].clone(),
                 _ => FnEffects {
                     needs: canonical(f.effects.iter().map(|e| e.ty.clone()).collect()),
                     fails: with_closure_fails(items, f),
@@ -258,31 +257,31 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
         diagnostics: beneath.map_or_else(Vec::new, |fx| fx.diagnostics.clone()),
     };
     let count = items.fns.len();
-    let open: Vec<u32> = (settled_before as u32..count as u32)
+    let open: Vec<FnId> = (items.fns.ids_from(settled_before))
         .filter(|&i| inferred(items, i))
         .collect();
-    let mut checked: HashMap<u32, Checked> = HashMap::new();
+    let mut checked: HashMap<FnId, Checked> = HashMap::new();
     // How often each function's effects have grown, and the functions whose check read them.
     let mut grown = vec![0u32; count];
-    let mut readers: Vec<Vec<u32>> = vec![Vec::new(); count];
+    let mut readers: Vec<Vec<FnId>> = vec![Vec::new(); count];
     // The functions whose effects grew at their last check allowed.
-    let mut unsettled: Vec<u32> = Vec::new();
-    let check = |i: u32,
+    let mut unsettled: Vec<FnId> = Vec::new();
+    let check = |i: FnId,
                  fx: &mut Effects,
-                 checked: &mut HashMap<u32, Checked>,
+                 checked: &mut HashMap<FnId, Checked>,
                  grown: &mut Vec<u32>,
-                 readers: &mut Vec<Vec<u32>>,
-                 unsettled: &mut Vec<u32>|
+                 readers: &mut Vec<Vec<FnId>>,
+                 unsettled: &mut Vec<FnId>|
      -> bool {
         let times = checked.get(&i).map_or(0, |c| c.times) + 1;
         let (out, read) = check_body(db, Owner::new(db, program, Item::Fn(i)), fx);
         for &g in &read {
-            if !readers[g as usize].contains(&i) {
-                readers[g as usize].push(i);
+            if !readers[g.index()].contains(&i) {
+                readers[g.index()].push(i);
             }
         }
-        let read = read.iter().map(|&g| (g, grown[g as usize])).collect();
-        let f = &fx.fns[i as usize];
+        let read = read.iter().map(|&g| (g, grown[g.index()])).collect();
+        let f = &fx.fns[i];
         let mut next = f.clone();
         out.escaping.add_to(&mut next);
         let types = out;
@@ -297,8 +296,8 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
             }
             return false;
         }
-        fx.fns[i as usize] = next;
-        grown[i as usize] += 1;
+        fx.fns[i] = next;
+        grown[i.index()] += 1;
         true
     };
     // Each once, which finds what each reads; then again those that read what has grown since,
@@ -322,14 +321,14 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
             .filter(|g| checked.contains_key(g))
             .collect()
     });
-    let stale = |i: u32, checked: &HashMap<u32, Checked>, grown: &[u32]| {
+    let stale = |i: FnId, checked: &HashMap<FnId, Checked>, grown: &[u32]| {
         let read = &checked[&i].read;
-        read.iter().any(|&(g, at)| grown[g as usize] != at)
+        read.iter().any(|&(g, at)| grown[g.index()] != at)
     };
-    let mut todo: std::collections::BTreeSet<(u32, u32)> = open
+    let mut todo: std::collections::BTreeSet<(u32, FnId)> = open
         .iter()
         .filter(|&&i| stale(i, &checked, &grown))
-        .map(|&i| (rank[i as usize], i))
+        .map(|&i| (rank[i.index()], i))
         .collect();
     while let Some((_, i)) = todo.pop_first() {
         if !stale(i, &checked, &grown) {
@@ -343,12 +342,12 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
             &mut readers,
             &mut unsettled,
         ) {
-            todo.extend(readers[i as usize].iter().map(|&r| (rank[r as usize], r)));
+            todo.extend(readers[i.index()].iter().map(|&r| (rank[r.index()], r)));
         }
     }
     unsettled.sort_unstable();
     for &i in &unsettled {
-        let f = &items.fns[i as usize];
+        let f = &items.fns[i];
         fx.diagnostics.push(Diagnostic::error(
             Code::E0607,
             f.name_range,
@@ -371,10 +370,10 @@ pub fn effects(db: &dyn Db, program: Program) -> Effects {
 
 impl Checker<'_> {
     /// Records what a call of `func` with type arguments `args` needs.
-    pub(super) fn needs_of_call(&mut self, e: ExprId, func: u32, args: &[Ty], range: TextRange) {
+    pub(super) fn needs_of_call(&mut self, e: ExprId, func: FnId, args: &[Ty], range: TextRange) {
         self.fx_read.push(func);
-        let control = self.fx.fns[func as usize].control;
-        let needs: Vec<Ty> = self.fx.fns[func as usize]
+        let control = self.fx.fns[func].control;
+        let needs: Vec<Ty> = self.fx.fns[func]
             .needs
             .iter()
             .map(|t| t.subst(args))
@@ -412,7 +411,8 @@ impl Checker<'_> {
             let t = self.infer(h.value);
             self.handler_fits(h, &t);
             effects.push(h.effect.clone());
-            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(Lang::Runtime)) {
+            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(LangType::Runtime))
+            {
                 self.scope.runtime(h.range);
             }
         }
@@ -510,10 +510,10 @@ impl Checker<'_> {
                     // A trait's handler from outside an allocator's block could keep what the
                     // block allocates, past the block (`alloc.handler.1`), unless its trait
                     // promises it keeps nothing (`alloc.handler.2`).
-                    let alloc = self.items.lang(Lang::Alloc);
+                    let alloc = self.items.lang(LangTrait::Alloc);
                     let inside_alloc = (met.inside.iter())
                         .any(|(_, _, x)| matches!(x, Ty::Dyn(tr, _) if Some(tr.trait_) == alloc));
-                    let keeps_nothing = match (&t, self.items.lang(Lang::KeepsNothing)) {
+                    let keeps_nothing = match (&t, self.items.lang(LangTrait::KeepsNothing)) {
                         (Ty::Dyn(tr, _), Some(k)) => {
                             self.items.supertraits_of(tr.trait_).contains(&k)
                         }
@@ -595,7 +595,7 @@ impl Checker<'_> {
         // `Weak<T>` as `Rc<dyn Trait>` or `Weak<dyn Trait>` (`rc.dyn.1`).
         if let (Ty::Adt(a, _, xs), Ty::Adt(b, _, ys)) = (&f, &x)
             && a == b
-            && [Lang::Box, Lang::Rc, Lang::Weak]
+            && [LangType::Box, LangType::Rc, LangType::Weak]
                 .iter()
                 .any(|&n| Some(*a) == self.items.lang(n))
             && let Ty::Dyn(tr, fixed) = self.norm(&ys[0])
@@ -735,7 +735,7 @@ impl Checker<'_> {
     /// (`type.box.dyn.owned.1`).
     fn dyn_owned(&mut self, to: &Ty, of: &Ty, range: TextRange) {
         if self.norm(to).dyn_says_owned()
-            && let Some(owned) = self.items.lang_ref(Lang::Owned)
+            && let Some(owned) = self.items.lang_ref(LangTrait::Owned)
         {
             self.require(of.clone(), owned, range);
         }
@@ -763,9 +763,9 @@ impl Checker<'_> {
             return false;
         }
         let (tr, method) = if m2 {
-            (Lang::DerefMut, "deref_mut")
+            (LangTrait::DerefMut, "deref_mut")
         } else {
-            (Lang::Deref, "deref")
+            (LangTrait::Deref, "deref")
         };
         let Some((trait_ref, func)) = self.op_trait(tr, method) else {
             return false;
@@ -791,8 +791,8 @@ impl Checker<'_> {
 
     /// Gives each named effect of the signature (`with time: Time`) its type: a shared borrow
     /// of the effect.
-    pub(super) fn effect_locals(&mut self, func: u32) {
-        let sig = &self.items.fns[func as usize];
+    pub(super) fn effect_locals(&mut self, func: FnId) {
+        let sig = &self.items.fns[func];
         for &(local, k) in &self.body.effect_locals {
             let t = match &sig.effects[k].ty {
                 Ty::Error => Ty::Error,
@@ -808,15 +808,17 @@ pub(super) type EvidenceMap = HashMap<ExprId, Vec<Evidence>>;
 
 #[cfg(test)]
 mod tests {
-    use super::components;
+    use super::{FnId, components};
 
     /// A function called has a smaller number than its caller, and the functions of a cycle
     /// of calls have one number: what orders the checks again of [`super::settled`].
     #[test]
     fn a_function_called_is_numbered_before_its_caller() {
         // 0 calls 1 and 4; 1, 2 and 3 call each other in a ring; 3 calls 4 too; 5 itself.
-        let calls: [&[u32]; 6] = [&[1, 4], &[2], &[3], &[1, 4], &[], &[5]];
-        let rank = components(6, &[0, 1, 2, 3, 4, 5], &|f| calls[f as usize].to_vec());
+        let calls: [&[usize]; 6] = [&[1, 4], &[2], &[3], &[1, 4], &[], &[5]];
+        let rank = components(6, &(0..6).map(FnId::new).collect::<Vec<_>>(), &|f| {
+            calls[f.index()].iter().map(|&g| FnId::new(g)).collect()
+        });
         assert_eq!(rank[1], rank[2]);
         assert_eq!(rank[2], rank[3]);
         assert!(rank[4] < rank[1], "{rank:?}");

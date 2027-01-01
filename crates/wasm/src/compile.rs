@@ -10,7 +10,7 @@
 use moddil_layout::Layouts;
 use moddil_mir::CompileError;
 use moddil_mir::Site;
-use moddil_sema::{Database, Db, Item, ItemTree, Program, Ty};
+use moddil_sema::{Database, Db, FnId, Item, ItemTree, Program, Ty};
 
 use crate::module::{Layout, WasmModule};
 
@@ -68,7 +68,7 @@ pub fn compile_kept<'db>(
 pub fn compile_main_kept(
     db: &Database,
     program: Program,
-    main: u32,
+    main: FnId,
 ) -> Result<Compiled<'_>, CompileError> {
     kept(db, program, &format!("a build's `main` {main}"), || {
         compile_main(db, program, main)
@@ -152,7 +152,7 @@ pub fn compile<'db>(
 pub fn compile_main(
     db: &dyn Db,
     program: Program,
-    main: u32,
+    main: FnId,
 ) -> Result<Compiled<'_>, CompileError> {
     finish(moddil_native::backend::lower_main(
         db,

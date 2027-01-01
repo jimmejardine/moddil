@@ -11,11 +11,11 @@ fn lowered(text: &str) -> (String, Vec<Site>) {
     let text = format!("{TILE}{text}");
     let program = Program::checked(&db, &text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, program);
-    let kernel = (items.fns.iter())
-        .position(|f| f.is_kernel() && f.src.is_file())
+    let kernel = (items.fns)
+        .id_of(|f| f.is_kernel() && f.src.is_file())
         .expect("a kernel");
     let mut layouts = Layouts::new(items, Scalar::I64);
-    wgsl_sites(&db, program, kernel as u32, &mut layouts).unwrap_or_else(|e| panic!("{e}"))
+    wgsl_sites(&db, program, kernel, &mut layouts).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The WGSL of the one kernel in `text`.

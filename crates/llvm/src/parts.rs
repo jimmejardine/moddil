@@ -23,12 +23,13 @@
 //!   function that registers every part's table of frames, which the entry calls.
 
 use moddil_mir::CompileError;
+use moddil_sema::{FileId, FnId, ModId};
 use std::rc::Rc;
 
 use moddil_backend::parts::{OWN, PRELUDE, name_of, tag, unit_of};
 use moddil_backend::{Build, BuiltParts, CodePart, Native};
 use moddil_mir::Site;
-use moddil_sema::{Database, Item, Lang, Program, Ty};
+use moddil_sema::{Database, Item, LangType, Program, Ty};
 use moddil_syntax::TextRange;
 use sha2::{Digest, Sha256};
 
@@ -84,7 +85,7 @@ fn unpacked(bytes: &[u8]) -> Option<[Vec<u8>; 2]> {
 pub fn build_parts(
     db: &Database,
     program: Program,
-    index: u32,
+    index: FnId,
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, Native> {
@@ -97,7 +98,7 @@ pub fn build_parts(
 fn built(
     db: &Database,
     program: Program,
-    index: u32,
+    index: FnId,
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, CompileError> {
@@ -140,14 +141,14 @@ fn built(
     };
     let items = moddil_sema::item_tree(db, program);
     let files = program.files(db);
-    let units: Vec<u32> = (names.iter())
+    let units: Vec<ModId> = (names.iter())
         .map(|(code, _)| unit_of(items, files, code))
         .collect();
     let units = Rc::new(units);
     let unit_of_code = |code: &moddil_mir::Code| names.index_of(code).map_or(OWN, |i| units[i]);
     // The program's own last: a part's sites begin after the room of those before it, and
     // the program's own is the one that changes. The prelude's first, then each mod's.
-    let mut order: Vec<u32> = units.iter().copied().filter(|u| *u != OWN).collect();
+    let mut order: Vec<ModId> = units.iter().copied().filter(|u| *u != OWN).collect();
     order.sort_unstable_by(|a, b| b.cmp(a));
     order.dedup();
     let prelude = order.iter().take_while(|u| **u == PRELUDE).count();
@@ -206,7 +207,7 @@ fn built(
     let (mut objects, mut parts, mut linked) = (Vec::new(), Vec::new(), Vec::new());
     let (mut sites, mut dyn_types, mut tags) = (Vec::new(), Vec::new(), Vec::new());
     // A site no code has the number of, in the room a part left: of no file.
-    let unused = Site::Fail(u32::MAX, TextRange::default());
+    let unused = Site::Fail(FileId::new(u32::MAX as usize), TextRange::default());
     for ((key, name, functions, base, mut c), before) in lowered.into_iter().zip(before) {
         tags.push(tag(&name));
         sites.resize(base as usize, unused.clone());
@@ -237,7 +238,7 @@ fn built(
     // What is the program's alone.
     let mut c = compiler(None)?;
     c.begin();
-    let exit = c.prelude_ty(Lang::ExitCode)?;
+    let exit = c.prelude_ty(LangType::ExitCode)?;
     if ret != Ty::Unit && ret.adt() != exit.adt() && !dyn_types.is_empty() {
         let show = moddil_backend::show::Show::new(items, &dyn_types, c.layouts.word());
         if !show.table(&ret).0.dyns.is_empty() {

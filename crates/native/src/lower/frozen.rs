@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use moddil_mir::Builtin;
 use moddil_mir::{Frozen, FrozenRef, FrozenValue};
-use moddil_sema::{Db, Item, Program, Ty};
+use moddil_sema::{Db, FnId, Item, Program, Ty};
 
 use super::data::{self, Addr};
 use super::{Compiler, Threads};
@@ -56,7 +56,7 @@ impl Values {
 
 impl Does<'_> {
     /// The functions the value of `item`, for `targs`, points to, if compiling computes it.
-    fn pointed_to(&self, item: Item, targs: &[Ty]) -> Option<Vec<u32>> {
+    fn pointed_to(&self, item: Item, targs: &[Ty]) -> Option<Vec<FnId>> {
         let Ok(Ok(v)) = self.values.of(self.db, self.program, item, targs) else {
             return None;
         };
@@ -70,7 +70,7 @@ impl Does<'_> {
 }
 
 /// The functions `v` points to (`comptime.static.2`), added to `fns`.
-fn fns_of(v: &Frozen, fns: &mut Vec<u32>) {
+fn fns_of(v: &Frozen, fns: &mut Vec<FnId>) {
     match v {
         Frozen::Fn(f) => fns.push(*f),
         Frozen::Tuple(xs)
@@ -92,7 +92,7 @@ impl moddil_mir::Lowering for Does<'_> {
             && moddil_lower::atomic_scalar(targs, super::abi::word_of(self.word)).is_some()
     }
 
-    fn frozen_const(&self, f: u32, targs: &[Ty]) -> Option<Vec<u32>> {
+    fn frozen_const(&self, f: FnId, targs: &[Ty]) -> Option<Vec<FnId>> {
         let items = moddil_sema::item_tree(self.db, self.program);
         // A const that is not generic is frozen or it is not; a generic one is where its
         // value is one static data can hold.
@@ -102,7 +102,7 @@ impl moddil_mir::Lowering for Does<'_> {
         self.pointed_to(Item::Fn(f), targs)
     }
 
-    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<u32> {
+    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<FnId> {
         self.pointed_to(item, targs).unwrap_or_default()
     }
 }
@@ -113,11 +113,11 @@ impl<M: Target> Compiler<'_, M> {
     /// can hold.
     pub(super) fn frozen_static(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<DataId>, CompileError> {
-        let name = self.items.fns[f as usize].name.clone();
+        let name = self.items.fns[f].name.clone();
         if !targs.is_empty() {
             // A generic or trait's const, for this instance (`comptime.static.1`): one whose
             // value static data cannot hold is computed when it is first used.

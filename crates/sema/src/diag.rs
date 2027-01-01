@@ -6,6 +6,7 @@
 //! Codes starting with `I` are this implementation's own (such as "not supported yet") and are not
 //! part of conformance.
 
+use crate::FileId;
 use std::fmt;
 
 use moddil_syntax::TextRange;
@@ -452,7 +453,7 @@ pub struct Diagnostic {
     /// Secondary ranges with their messages, in the same file.
     pub labels: Vec<(TextRange, String)>,
     /// The file it is in, by its index in the program.
-    pub file: u32,
+    pub file: FileId,
 }
 
 impl Diagnostic {
@@ -464,13 +465,13 @@ impl Diagnostic {
             range,
             message: message.into(),
             labels: Vec::new(),
-            file: 0,
+            file: FileId::new(0),
         }
     }
 
     /// The same diagnostic, in file `file`.
     #[must_use]
-    pub fn in_file(mut self, file: u32) -> Self {
+    pub fn in_file(mut self, file: FileId) -> Self {
         self.file = file;
         self
     }

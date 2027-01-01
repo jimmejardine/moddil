@@ -9,7 +9,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_lower::{Emit, Lanes, PlaceRef, Places, Val, lane_type};
 use moddil_mir::{Operand, SimdOp};
-use moddil_sema::{Lang, Ty};
+use moddil_sema::{LangType, Ty};
 use moddil_syntax::TextRange;
 
 use super::{Loc, Lower};
@@ -25,7 +25,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        if self.c.items.lang(Lang::Simd) != Some(*a) {
+        if self.c.items.lang(LangType::Simd) != Some(*a) {
             return None;
         }
         let (t, n) = lane_type(args).ok()?;

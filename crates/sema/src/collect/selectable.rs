@@ -8,7 +8,7 @@
 //! `take`'s result. Each impl's `take` fills them in from its own body, split as a selectable
 //! function's is, and defines the associated type as what its receiver carries.
 
-use crate::items::Lang;
+use crate::items::LangType;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -17,12 +17,12 @@ use super::Collector;
 use crate::items::{FnKind, FnSig, ParamSig};
 use crate::lower::selectable::receive_first;
 use crate::ty::AssocTy;
-use crate::{Code, Diagnostic, Ty};
+use crate::{Code, Diagnostic, FnId, ImplId, ParamId, TraitId, Ty};
 
 impl Collector<'_> {
     /// The hidden parts of trait `t`'s method `f`, if it is `#[selectable]`.
-    pub(super) fn trait_select_fns(&mut self, t: u32, f: u32) {
-        let sig = self.tree.fns[f as usize].clone();
+    pub(super) fn trait_select_fns(&mut self, t: TraitId, f: FnId) {
+        let sig = self.tree.fns[f].clone();
         if !sig.selectable {
             return;
         }
@@ -32,39 +32,39 @@ impl Collector<'_> {
             self.reporter.report(sig.src, sig.origin, vec![d]);
             return;
         }
-        let k = self.tree.traits[t as usize].assoc.len() as u32;
+        let k = self.tree.traits[t].assoc.len() as u32;
         let name = format!("{}::Received", sig.name);
-        let def = &mut self.tree.traits[t as usize];
+        let def = &mut self.tree.traits[t];
         def.assoc.push((name.clone(), sig.name_range));
         def.assoc_defaults.push(None);
         let item = Ty::Assoc(Arc::new(AssocTy {
-            self_ty: Ty::Param(0, "Self".into()),
+            self_ty: Ty::Param(ParamId::SELF, "Self".into()),
             trait_ref: self.self_pred(t).trait_ref,
             index: k,
             name: name.into(),
         }));
         let fns = self.push_parts(f, &sig, &item);
-        self.tree.traits[t as usize].methods.extend([fns.0, fns.1]);
+        self.tree.traits[t].methods.extend([fns.0, fns.1]);
     }
 
     /// The hidden parts of impl `index`'s method `f`, written `node`, if the trait's method it
     /// defines is `#[selectable]`: E0217 if it is not marked so too. A body that does not
     /// receive first is reported with the method (E0217), and its parts have none.
-    pub(super) fn impl_select_fns(&mut self, index: u32, f: u32, node: &ast::FnItem) {
-        let sig = self.tree.fns[f as usize].clone();
-        let Some(tr) = self.tree.impls[index as usize].trait_ref.clone() else {
+    pub(super) fn impl_select_fns(&mut self, index: ImplId, f: FnId, node: &ast::FnItem) {
+        let sig = self.tree.fns[f].clone();
+        let Some(tr) = self.tree.impls[index].trait_ref.clone() else {
             return;
         };
-        let def = &self.tree.traits[tr.trait_ as usize];
+        let def = &self.tree.traits[tr.trait_];
         let Some(m) = def
             .methods
             .iter()
             .copied()
-            .find(|&m| self.tree.fns[m as usize].name == sig.name)
+            .find(|&m| self.tree.fns[m].name == sig.name)
         else {
             return;
         };
-        let Some((recv, _)) = self.tree.fns[m as usize].select_fns else {
+        let Some((recv, _)) = self.tree.fns[m].select_fns else {
             return;
         };
         if !sig.selectable {
@@ -87,7 +87,7 @@ impl Collector<'_> {
             .and_then(|(_, place)| self.place_ty(&sig, &place))
             .and_then(|t| self.received_item(&t))
             .unwrap_or(Ty::Error);
-        let k = match &self.tree.fns[recv as usize].ret {
+        let k = match &self.tree.fns[recv].ret {
             Ty::Ref(_, r) => match &**r {
                 Ty::Adt(_, _, args) => match args.first() {
                     Some(Ty::Assoc(a)) => Some(a.index as usize),
@@ -97,20 +97,20 @@ impl Collector<'_> {
             },
             _ => None,
         };
-        if let Some(slot) = k.and_then(|k| self.tree.impls[index as usize].assoc.get_mut(k)) {
+        if let Some(slot) = k.and_then(|k| self.tree.impls[index].assoc.get_mut(k)) {
             *slot = Some(item.clone());
         }
         let fns = self.push_parts(f, &sig, &item);
-        self.tree.impls[index as usize]
-            .methods
-            .extend([fns.0, fns.1]);
+        self.tree.impls[index].methods.extend([fns.0, fns.1]);
     }
 
     /// Adds method `f`'s (whose signature is `sig`) two hidden parts, for a receiver carrying
     /// `item`: its receiver and its rest, by index among the functions.
-    fn push_parts(&mut self, f: u32, sig: &FnSig, item: &Ty) -> (u32, u32) {
-        let (Some(rx), Some(opt)) = (self.tree.lang(Lang::Receiver), self.tree.lang(Lang::Option))
-        else {
+    fn push_parts(&mut self, f: FnId, sig: &FnSig, item: &Ty) -> (FnId, FnId) {
+        let (Some(rx), Some(opt)) = (
+            self.tree.lang(LangType::Receiver),
+            self.tree.lang(LangType::Option),
+        ) else {
             return (f, f);
         };
         let part = |name: &str, rest: bool| FnSig {
@@ -154,11 +154,11 @@ impl Collector<'_> {
         rest.fails_range = sig.fails_range;
         rest.effects = sig.effects.clone();
         rest.control = sig.control;
-        let at = self.tree.fns.len() as u32;
+        let at = self.tree.fns.next_id();
         self.tree.fns.push(receiver);
         self.tree.fns.push(rest);
-        self.tree.fns[f as usize].select_fns = Some((at, at + 1));
-        (at, at + 1)
+        self.tree.fns[f].select_fns = Some((at, at.after(1)));
+        (at, at.after(1))
     }
 
     /// The type of `place`, a parameter of `sig` or a field of one, as written: a borrow's
@@ -184,7 +184,7 @@ impl Collector<'_> {
                 let Ty::Adt(a, _, args) = t else {
                     return None;
                 };
-                let def = self.tree.adts.get(a as usize)?;
+                let def = self.tree.adts.get(a)?;
                 if def.is_enum {
                     return None;
                 }
@@ -203,7 +203,7 @@ impl Collector<'_> {
     fn received_item(&self, t: &Ty) -> Option<Ty> {
         match t {
             Ty::Ref(_, inner) => self.received_item(inner),
-            Ty::Adt(a, _, args) if Some(*a) == self.tree.lang(Lang::Receiver) => {
+            Ty::Adt(a, _, args) if Some(*a) == self.tree.lang(LangType::Receiver) => {
                 args.first().cloned()
             }
             _ => None,

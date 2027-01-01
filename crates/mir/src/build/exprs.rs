@@ -1,11 +1,11 @@
 //! Expressions and statements: each HIR expression kind as blocks and statements.
 
-use moddil_sema::Lang;
 use moddil_sema::hir::{
     Align, Arm, BinaryOp, ExprId, ExprKind, FmtPiece, Halt, Handler, LocalId, LogicOp, PatKind,
     Radix, Spec, Stmt, UnaryOp,
 };
-use moddil_sema::{Callee, Container, Evidence, Item, ItemTree, Ty};
+use moddil_sema::{AdtId, Callee, Container, Evidence, FnId, Home, Item, ItemTree, ParamId, Ty};
+use moddil_sema::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
 use super::places::Found;
@@ -72,7 +72,7 @@ impl Builder<'_> {
             let outer = self.uncoerced.replace(e);
             self.eval_into(t, e);
             self.uncoerced = outer;
-            let path = self.items.adts[adt as usize].path(0);
+            let path = self.items.adts[adt].path(0);
             self.cfg.assign(
                 dest,
                 Rvalue::Aggregate(
@@ -104,7 +104,7 @@ impl Builder<'_> {
             let mutable = self
                 .items
                 .fns
-                .get(callee.func() as usize)
+                .get(callee.func())
                 .is_some_and(|f| f.name == "deref_mut");
             let pointee = match &ty {
                 Ty::Ref(_, inner) => (**inner).clone(),
@@ -407,7 +407,7 @@ impl Builder<'_> {
             ExprKind::Try { body, catch: None } => {
                 let option = matches!(
                     self.ty(e),
-                    Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)
+                    Ty::Adt(a, ..) if Some(a) == self.items.lang(LangType::Option)
                 );
                 self.try_block(dest, body, option);
             }
@@ -562,7 +562,7 @@ impl Builder<'_> {
         &mut self,
         dest: Local,
         e: ExprId,
-        adt: u32,
+        adt: AdtId,
         variant: u32,
         fields: &[(u32, ExprId)],
         range: TextRange,
@@ -573,7 +573,7 @@ impl Builder<'_> {
         for (&(i, _), op) in fields.iter().zip(ops) {
             ordered[i as usize] = op;
         }
-        let path = self.items.adts[adt as usize].path(variant);
+        let path = self.items.adts[adt].path(variant);
         self.cfg.assign(
             dest,
             Rvalue::Aggregate(AggregateKind::Adt { adt, variant, path }, ordered),
@@ -791,7 +791,12 @@ impl Builder<'_> {
         let v = self.temp(inner);
         self.eval_into(v, value);
         let some = self.temp(slot_ty);
-        self.wrap(some, Lang::Option, 1, vec![Operand::Move(Place::local(v))]);
+        self.wrap(
+            some,
+            LangType::Option,
+            1,
+            vec![Operand::Move(Place::local(v))],
+        );
         let slot = self.local_place(slot);
         self.cfg.terminate(Terminator::Escape {
             slot,
@@ -975,7 +980,7 @@ impl Builder<'_> {
         let mutable = self
             .items
             .fns
-            .get(callee.func() as usize)
+            .get(callee.func())
             .is_some_and(|f| f.name == "deref_mut");
         self.part_in_place(receiver);
         let mut place = self.place(receiver);
@@ -986,7 +991,7 @@ impl Builder<'_> {
         }
         let target = match self.types.callee(e) {
             Some(c) => {
-                let f = &self.items.fns[c.func() as usize];
+                let f = &self.items.fns[c.func()];
                 match f.params.first().map(|p| p.ty.subst(c.args())) {
                     Some(Ty::Ref(_, t)) => (*t).clone(),
                     Some(t) => t,
@@ -998,7 +1003,7 @@ impl Builder<'_> {
         // What the dereference gives, if that is of a refinement the method's base is lent
         // as (`b.clear()`, `b` a `Box` of a refined `Vec`): the call checks it
         // (`refine.base.3`).
-        let given = (self.items.fns.get(callee.func() as usize))
+        let given = (self.items.fns.get(callee.func()))
             .map(|f| self.solver.deep(&f.ret.subst(callee.args())));
         let target = match given {
             Some(Ty::Ref(_, t)) if matches!(&*t, Ty::Refined(..)) => (*t).clone(),
@@ -1150,7 +1155,7 @@ impl Builder<'_> {
                     }
                     moddil_sema::ArgSlot::Default(d) => {
                         let given = self.items.default_args(d, callee.func(), callee.args());
-                        let ty = self.items.fns[d as usize].ret.subst(&given);
+                        let ty = self.items.fns[d].ret.subst(&given);
                         let generic = !given.is_empty();
                         let callee = Callee::Fn {
                             func: d,
@@ -1219,12 +1224,12 @@ impl Builder<'_> {
     }
 
     /// Whether the body being built is a method of an impl of struct `adt`.
-    pub(super) fn own_method_of(&self, adt: u32) -> bool {
+    pub(super) fn own_method_of(&self, adt: AdtId) -> bool {
         let Item::Fn(f) = self.base else {
             return false;
         };
-        match self.items.fns[f as usize].container {
-            Container::Impl(k) => self.items.impls[k as usize].self_ty.adt() == Some(adt),
+        match self.items.fns[f].container {
+            Container::Impl(k) => self.items.impls[k].self_ty.adt() == Some(adt),
             _ => false,
         }
     }
@@ -1281,7 +1286,7 @@ impl Builder<'_> {
         }
         let mut ends = Vec::new();
         for (x, name) in [(start, "start"), (end, "end")] {
-            let t = self.temp(self.items.fns[method(self, name) as usize].ret.clone());
+            let t = self.temp(self.items.fns[method(self, name)].ret.clone());
             match x {
                 Some(x) => self.eval_into(t, x),
                 None => {
@@ -1357,7 +1362,8 @@ impl Builder<'_> {
             };
             self.cfg.assign(installed, value);
             // A runtime takes over before the body runs (`task.runtime.1`).
-            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(Lang::Runtime)) {
+            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(LangType::Runtime))
+            {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
                     func: self.prelude_fn("__runtime_install"),
@@ -1368,7 +1374,7 @@ impl Builder<'_> {
             }
             // An allocator, in scope for the block (`alloc.with.1`): pushed now, and popped
             // however the block is left.
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Alloc))
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(LangTrait::Alloc))
             {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
@@ -1383,7 +1389,7 @@ impl Builder<'_> {
             }
             // A logger, taking the log's events in the block (`obs.log.2`): pushed now, and
             // popped however the block is left.
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Logger))
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(LangTrait::Logger))
             {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
@@ -1397,7 +1403,7 @@ impl Builder<'_> {
             }
             // A tracer, told of the spans begun in the block (`obs.span.2`), as a logger is of
             // the log's events.
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Tracer))
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(LangTrait::Tracer))
             {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
@@ -1410,7 +1416,7 @@ impl Builder<'_> {
                 self.cfg.node = self.scopes.node();
             }
             // A meter, given the measurements made in the block (`obs.metric.2`).
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Meter))
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(LangTrait::Meter))
             {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
@@ -1442,8 +1448,8 @@ impl Builder<'_> {
             return None;
         };
         let item = match self.base {
-            Item::Fn(i) => Item::Closure(i, false, super::idx(e) as u32),
-            Item::Test(i) => Item::Closure(i, true, super::idx(e) as u32),
+            Item::Fn(i) => Item::Closure(Home::Fn(i), super::idx(e) as u32),
+            Item::Test(i) => Item::Closure(Home::Test(i), super::idx(e) as u32),
             Item::Closure(..) => return None,
         };
         self.items
@@ -1475,7 +1481,7 @@ impl Builder<'_> {
         // A default that cannot be copied is computed where it is used, each time
         // (`item.struct.default.1`): a call as any other.
         if let Some(Callee::Fn { func, .. }) = self.types.callee(e)
-            && self.items.fns[*func as usize].is_default()
+            && self.items.fns[*func].is_default()
         {
             let ty = self.ty(e);
             if !self.is_copy(&ty) {
@@ -1484,7 +1490,7 @@ impl Builder<'_> {
         }
         match self.types.callee(e) {
             Some(c @ (Callee::Fn { func, .. } | Callee::Trait { func, .. }))
-                if args.is_empty() && self.items.fns[*func as usize].is_const_item() =>
+                if args.is_empty() && self.items.fns[*func].is_const_item() =>
             {
                 Some(c.clone())
             }
@@ -1577,9 +1583,9 @@ impl Builder<'_> {
         };
         let template = crate::events::template(&pieces);
         let made = self.prelude_fn("__event_args");
-        let values_ty = self.items.fns[made as usize].ret.clone();
+        let values_ty = self.items.fns[made].ret.clone();
         let values = self.temp(values_ty.clone());
-        let call = |func: u32| Callee::Fn {
+        let call = |func: FnId| Callee::Fn {
             func,
             args: Vec::new(),
         };
@@ -1657,11 +1663,11 @@ impl Builder<'_> {
         let ExprKind::Fmt(pieces) = &self.hir.exprs[*arg].kind else {
             return None;
         };
-        let sig = &self.items.fns[self.types.callee(e)?.func() as usize];
-        let tw = self.items.lang(Lang::TextWrite)?;
+        let sig = &self.items.fns[self.types.callee(e)?.func()];
+        let tw = self.items.lang(LangTrait::TextWrite)?;
         let of_text_write = match sig.container {
             Container::Trait(t) => t == tw,
-            Container::Impl(k) => self.items.impls[k as usize]
+            Container::Impl(k) => self.items.impls[k]
                 .trait_ref
                 .as_ref()
                 .is_some_and(|t| t.trait_ == tw),
@@ -1679,7 +1685,7 @@ impl Builder<'_> {
         };
         let tw = self
             .items
-            .lang_ref(Lang::TextWrite)
+            .lang_ref(LangTrait::TextWrite)
             .expect("the prelude's `TextWrite`");
         let r = self.temp(Ty::reference(true, inner.clone()));
         self.cfg.assign(r, Rvalue::Ref(true, place));
@@ -1702,7 +1708,7 @@ impl Builder<'_> {
                 self.cfg.assign(borrow, Rvalue::Ref(true, Place::local(s)));
                 let tw = self
                     .items
-                    .lang_ref(Lang::TextWrite)
+                    .lang_ref(LangTrait::TextWrite)
                     .expect("the prelude's `TextWrite`");
                 let out = self.temp(Ty::reference(true, Ty::dyn_of(tw)));
                 self.cfg.assign(
@@ -1714,7 +1720,7 @@ impl Builder<'_> {
             Sink::Dyn(d) => {
                 let tw = self
                     .items
-                    .lang_ref(Lang::TextWrite)
+                    .lang_ref(LangTrait::TextWrite)
                     .expect("the prelude's `TextWrite`");
                 let out = self.temp(Ty::reference(true, Ty::dyn_of(tw)));
                 self.cfg
@@ -1732,13 +1738,13 @@ impl Builder<'_> {
             Sink::Dyn(_) => {
                 let tw = self
                     .items
-                    .lang_ref(Lang::TextWrite)
+                    .lang_ref(LangTrait::TextWrite)
                     .expect("the prelude's `TextWrite`");
-                let func = self.items.traits[tw.trait_ as usize]
+                let func = self.items.traits[tw.trait_]
                     .methods
                     .iter()
                     .copied()
-                    .find(|&m| self.items.fns[m as usize].name == "write_str")
+                    .find(|&m| self.items.fns[m].name == "write_str")
                     .expect("`TextWrite::write_str`");
                 let out = self.sink_ref(sink);
                 let unit = self.temp(Ty::Unit);
@@ -1795,12 +1801,12 @@ impl Builder<'_> {
             _ => None,
         };
         let radix = spec.radix.and_then(|r| {
-            let tr = self.items.lang(Lang::RadixText)?;
-            let func = self.items.traits[tr as usize]
+            let tr = self.items.lang(LangTrait::RadixText)?;
+            let func = self.items.traits[tr]
                 .methods
                 .iter()
                 .copied()
-                .find(|&m| self.items.fns[m as usize].name == "write_radix")?;
+                .find(|&m| self.items.fns[m].name == "write_radix")?;
             Some((r, func))
         });
         HoleText { base, radix, float }
@@ -1932,7 +1938,7 @@ impl Builder<'_> {
         let text = self.hole_text(h, spec, precision.as_ref());
         // First counted.
         let measure_new = self.prelude_fn("measure_new");
-        let measure_ty = self.items.fns[measure_new as usize].ret.clone();
+        let measure_ty = self.items.fns[measure_new].ret.clone();
         let m = self.temp(measure_ty.clone());
         let callee = Callee::Fn {
             func: measure_new,
@@ -1947,7 +1953,7 @@ impl Builder<'_> {
             _ => Operand::Const(Const::Int(-1)),
         };
         let start = self.prelude_fn("padded_start");
-        let padded_ty = self.items.fns[start as usize].ret.clone();
+        let padded_ty = self.items.fns[start].ret.clone();
         let p = self.temp(padded_ty.clone());
         let out = self.sink_ref(sink);
         let m_ref = self.temp(Ty::reference(false, measure_ty));
@@ -1993,7 +1999,7 @@ impl Builder<'_> {
     fn dyn_sink(&mut self, local: Local, ty: &Ty) -> Local {
         let tw = self
             .items
-            .lang_ref(Lang::TextWrite)
+            .lang_ref(LangTrait::TextWrite)
             .expect("the prelude's `TextWrite`");
         let r = self.temp(Ty::reference(true, ty.clone()));
         self.cfg.assign(r, Rvalue::Ref(true, Place::local(local)));
@@ -2088,9 +2094,7 @@ impl Builder<'_> {
         let inherited = self.inherited(&callee, &mut args);
         let mut lent = self.lent_as_base(&callee, &mut args);
         let placing = std::mem::take(&mut self.placing);
-        let fails = self.fx.fns[callee.func() as usize]
-            .fails
-            .subst(callee.args());
+        let fails = self.fx.fns[callee.func()].fails.subst(callee.args());
         let fails = self.solver.deep(&fails);
         let edge = self.error_edge(e, &fails);
         // With an error edge, the call's place is given a value of the function's result.
@@ -2171,7 +2175,7 @@ impl Builder<'_> {
         // what it was lent is asked once the place is written (`refine.base.3`).
         if placing {
             if let Some(this) = inherited {
-                let whole = |d: &Ty| matches!(d, Ty::Param(0, _));
+                let whole = |d: &Ty| matches!(d, Ty::Param(ParamId::SELF, _));
                 lent.extend(
                     (this.changed.into_iter())
                         .filter(|(_, d)| whole(d))
@@ -2220,7 +2224,7 @@ impl Builder<'_> {
     /// borrow just taken is lent again for the call, so that the value can be read after it.
     fn lent_as_base(&mut self, callee: &Callee, args: &mut [Operand]) -> Vec<(Ty, Place)> {
         let items = self.items;
-        let sig = &items.fns[callee.func() as usize];
+        let sig = &items.fns[callee.func()];
         let mut lent = Vec::new();
         for (k, arg) in args.iter_mut().enumerate() {
             let (Operand::Copy(p) | Operand::Move(p)) = &*arg else {
@@ -2319,14 +2323,14 @@ impl Builder<'_> {
         let items = self.items;
         match callee {
             Callee::Fn { func, args } => {
-                let sig = &items.fns[*func as usize];
+                let sig = &items.fns[*func];
                 matches!(sig.refine(), Some((_, true))).then(|| sig.ret.subst(args))
             }
             Callee::Trait { func, args } => {
-                let refined = items.lang(Lang::Refined)?;
-                let sig = &items.fns[*func as usize];
+                let refined = items.lang(LangTrait::Refined)?;
+                let sig = &items.fns[*func];
                 let is_refine =
-                    sig.name == "refine" && items.traits[refined as usize].methods.contains(func);
+                    sig.name == "refine" && items.traits[refined].methods.contains(func);
                 let this = args.first().filter(|_| is_refine)?;
                 Some(self.solver.deep(this))
             }
@@ -2347,7 +2351,7 @@ impl Builder<'_> {
         let items = self.items;
         let callee = match ty {
             Ty::Refined(k, _, args) => {
-                let Some(r) = items.types[*k as usize].refinement.as_ref() else {
+                let Some(r) = items.types[*k].refinement.as_ref() else {
                     return;
                 };
                 Callee::Fn {
@@ -2356,10 +2360,10 @@ impl Builder<'_> {
                 }
             }
             Ty::Param(..) => {
-                let keeps = items.lang(Lang::Refined).and_then(|t| {
-                    (items.traits[t as usize].methods.iter())
+                let keeps = items.lang(LangTrait::Refined).and_then(|t| {
+                    (items.traits[t].methods.iter())
                         .copied()
-                        .find(|&m| items.fns[m as usize].name == "__keeps")
+                        .find(|&m| items.fns[m].name == "__keeps")
                 });
                 let Some(func) = keeps else {
                     return;
@@ -2403,8 +2407,8 @@ impl Builder<'_> {
             return None;
         };
         let items = self.items;
-        let sig = &items.fns[*func as usize];
-        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(0, _)));
+        let sig = &items.fns[*func];
+        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _)));
         let changed: Vec<(usize, Ty)> = (0..sig.params.len().min(args.len()))
             .filter_map(|k| match &sig.params[k].ty {
                 Ty::Ref(true, t) if holds(t) => Some((k, (**t).clone())),
@@ -2418,11 +2422,11 @@ impl Builder<'_> {
         // A copy is the value it is of, `refine` checks what it makes, and no refinement is
         // of a closure.
         let exempt = [
-            Lang::Copy,
-            Lang::Refined,
-            Lang::Fn,
-            Lang::FnMut,
-            Lang::FnOnce,
+            LangTrait::Copy,
+            LangTrait::Refined,
+            LangTrait::Fn,
+            LangTrait::FnMut,
+            LangTrait::FnOnce,
         ];
         if exempt.iter().any(|&l| items.lang(l) == Some(tr.trait_)) {
             return None;
@@ -2438,7 +2442,7 @@ impl Builder<'_> {
         }
         // A clone is the value it is of where the base's `clone` is the compiler's or the
         // prelude's all the way down; one written by hand gives what it will.
-        if items.lang(Lang::Clone) == Some(tr.trait_)
+        if items.lang(LangTrait::Clone) == Some(tr.trait_)
             && matches!(ty, Ty::Refined(..))
             && self.clones_as_it_is(&ty, &mut Vec::new())
         {
@@ -2475,17 +2479,15 @@ impl Builder<'_> {
                     return true;
                 }
                 within.push(ty.clone());
-                let Some(tr) = items.lang_ref(Lang::Clone) else {
+                let Some(tr) = items.lang_ref(LangTrait::Clone) else {
                     return false;
                 };
-                let method = items.traits[tr.trait_ as usize].methods.first().copied();
+                let method = items.traits[tr.trait_].methods.first().copied();
                 let found = method.and_then(|m| self.solver.impl_method(m, ty, &tr));
                 let Some((f, _)) = found else { return false };
-                let sig = &items.fns[f as usize];
+                let sig = &items.fns[f];
                 let own = sig.origin.is_some() || sig.src == moddil_sema::Src::Prelude;
-                let fields = (0..items.adts[ty.adt().expect("an adt") as usize]
-                    .variants
-                    .len())
+                let fields = (0..items.adts[ty.adt().expect("an adt")].variants.len())
                     .flat_map(|v| items.field_types(ty, v as u32))
                     .collect::<Vec<_>>();
                 own && targs.iter().all(|t| self.clones_as_it_is(t, within))
@@ -2537,12 +2539,12 @@ impl Builder<'_> {
         range: TextRange,
         within: &mut Vec<Ty>,
     ) {
-        if !declared.any(&|t| matches!(t, Ty::Param(0, _))) {
+        if !declared.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
             return;
         }
         let items = self.items;
         match declared {
-            Ty::Param(0, _) => self.kept(&this.ty, vec![place], range),
+            Ty::Param(ParamId::SELF, _) => self.kept(&this.ty, vec![place], range),
             Ty::Tuple(ts) => {
                 for (i, t) in ts.iter().enumerate() {
                     self.kept_in(this, place.field(i as u32), t, range, within);
@@ -2551,8 +2553,8 @@ impl Builder<'_> {
             Ty::Ref(_, t) => self.kept_in(this, place.deref(), t, range, within),
             Ty::Array(t, _) | Ty::Slice(t) => self.kept_in_each(this, &place, t, range, within),
             Ty::Buf(t) => {
-                let as_slice = (0..items.fns.len() as u32).find(|&f| {
-                    items.fns[f as usize].name == "as_slice"
+                let as_slice = items.fns.ids().find(|&f| {
+                    items.fns[f].name == "as_slice"
                         && matches!(
                             crate::intrinsic::intrinsic(items, f),
                             Some(crate::Intrinsic::Buf(_))
@@ -2601,7 +2603,7 @@ impl Builder<'_> {
                 let join = self.cfg.new_block();
                 for (k, member) in members.iter().enumerate() {
                     let Some(adt) = member.adt() else { continue };
-                    if !member.any(&|t| matches!(t, Ty::Param(0, _))) {
+                    if !member.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
                         continue;
                     }
                     let is = self.temp(Ty::Bool);
@@ -2616,7 +2618,7 @@ impl Builder<'_> {
             // (A type inside itself, as a list's next node is, is entered once.)
             Ty::Adt(a, ..) if !within.contains(declared) && !items.is_packed(declared) => {
                 within.push(declared.clone());
-                let def = &items.adts[*a as usize];
+                let def = &items.adts[*a];
                 if def.is_enum {
                     let d = self.temp(Ty::Int);
                     self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
@@ -2625,7 +2627,7 @@ impl Builder<'_> {
                         let fields = items.field_types(declared, v);
                         if !fields
                             .iter()
-                            .any(|t| t.any(&|t| matches!(t, Ty::Param(0, _))))
+                            .any(|t| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))))
                         {
                             continue;
                         }
@@ -2823,10 +2825,10 @@ struct HoleText {
     base: Ty,
     /// For a spec with a base (`expr.fmt.spec.4`): the base, and `RadixText::write_radix`,
     /// which writes an integer's digits in it.
-    radix: Option<(Radix, u32)>,
+    radix: Option<(Radix, FnId)>,
     /// For a float with fixed digits (`expr.fmt.spec.3`) or in exponent form
     /// (`expr.fmt.spec.5`): its `fixed_text` or `exp_text`, and the arguments after the float.
-    float: Option<(u32, Vec<Operand>)>,
+    float: Option<(FnId, Vec<Operand>)>,
 }
 
 impl HoleText {

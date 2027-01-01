@@ -6,7 +6,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxToken, TextRange};
 
 use super::Lowerer;
 use crate::hir::{Align, ExprId, ExprKind, FmtPiece, FmtUnit, Radix, Spec};
-use crate::{Code, Diagnostic, Ty};
+use crate::{Code, Diagnostic, FnId, Ty};
 
 /// The text of a string literal token, or why it is not one.
 pub(crate) fn string_value(tok: &str) -> Result<String, String> {
@@ -301,11 +301,7 @@ impl Lowerer<'_> {
     fn tag_call(&mut self, t: &moddil_syntax::Tagged<'_>, range: TextRange) -> ExprId {
         let (tag, lit) = (t.tag, t.lit);
         let f = match self.types.tree.lookup(self.types.module, tag) {
-            Some(crate::Def::Fn(f))
-                if self.items.fns[f as usize].tag && self.items.fns[f as usize].is_const =>
-            {
-                f
-            }
+            Some(crate::Def::Fn(f)) if self.items.fns[f].tag && self.items.fns[f].is_const => f,
             _ => {
                 self.report(
                     Code::E1011,
@@ -317,7 +313,7 @@ impl Lowerer<'_> {
                 return self.missing(range);
             }
         };
-        let parts = match self.items.fns[f as usize].params.as_slice() {
+        let parts = match self.items.fns[f].params.as_slice() {
             [p] if is_str_ref(&p.ty) => false,
             [p] if matches!(&p.ty, Ty::Ref(false, t)
                 if matches!(&**t, Ty::Slice(e) if is_str_ref(e))) =>
@@ -396,7 +392,7 @@ impl Lowerer<'_> {
     /// `tag"… {e} …"` for a tag taking `&[&str]` (`comptime.tag.2`): `const { tag(&[parts]) }`,
     /// and with holes, its value's `bind((e, …,))`. The text is as written, but `{{` and `}}`
     /// are braces.
-    fn parts_call(&mut self, f: u32, t: &moddil_syntax::Tagged<'_>, range: TextRange) -> ExprId {
+    fn parts_call(&mut self, f: FnId, t: &moddil_syntax::Tagged<'_>, range: TextRange) -> ExprId {
         let (tag, lit) = (t.tag, t.lit);
         let start = range.start as usize + t.lit_at;
         let mut parts = Vec::new();

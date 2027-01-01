@@ -1,4 +1,4 @@
-use moddil_sema::{Database, Program};
+use moddil_sema::{Database, FnId, Program};
 
 use super::*;
 
@@ -383,8 +383,8 @@ fn a_signature_permits_what_the_rules_say() {
         // The last function of the name: an impl's method, after its trait's.
         let f = (items.fns.iter())
             .rposition(|f| f.name == row.name && f.src.is_file())
-            .unwrap_or_else(|| panic!("no `{}`", row.name)) as u32;
-        let permits = Permits::of_fn(items, f);
+            .unwrap_or_else(|| panic!("no `{}`", row.name));
+        let permits = Permits::of_fn(items, FnId::new(f));
         let n = row.result.len();
         let result: Vec<Flow> = (0..n).map(|i| permits.result(i)).collect();
         let error: Vec<Flow> = (0..n).map(|i| permits.error(i)).collect();

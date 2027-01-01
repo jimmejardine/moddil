@@ -16,11 +16,11 @@ use crate::check::show_effect;
 /// types of traits that cannot be used as `dyn` (E0605).
 pub(crate) fn signature_effects(tree: &mut ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for i in from.fns..tree.fns.len() {
+    for i in tree.fns.ids_from(from.fns) {
         let f = &tree.fns[i];
         let in_trait = match f.container {
             Container::Trait(_) => true,
-            Container::Impl(k) => tree.impls[k as usize].trait_ref.is_some(),
+            Container::Impl(k) => tree.impls[k].trait_ref.is_some(),
             Container::Free => false,
         };
         let mut bad = Vec::new();

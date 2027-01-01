@@ -4,12 +4,12 @@
 //! calls, is an error (E0707).
 
 use crate::items::{ItemTree, Placement};
-use crate::{Code, Db, Diagnostic, Item, Program, Ty};
+use crate::{Code, Db, Diagnostic, Item, ModuleId, Program, Ty};
 
 /// The placement of module `m`: its own component's, or that of the nearest module it is inside
 /// that is a component (`dist.component.1`).
-pub(crate) fn component_of(items: &ItemTree, m: u32) -> Option<(u32, Placement)> {
-    let module = items.modules.get(m as usize)?;
+pub(crate) fn component_of(items: &ItemTree, m: ModuleId) -> Option<(ModuleId, Placement)> {
+    let module = items.modules.get(m)?;
     items
         .modules
         .iter()
@@ -18,18 +18,18 @@ pub(crate) fn component_of(items: &ItemTree, m: u32) -> Option<(u32, Placement)>
             c.mod_ == module.mod_ && c.component.is_some() && module.path.starts_with(&c.path)
         })
         .max_by_key(|(_, c)| c.path.len())
-        .and_then(|(i, c)| c.component.map(|p| (i as u32, p)))
+        .and_then(|(i, c)| c.component.map(|p| (ModuleId::new(i), p)))
 }
 
 /// The placements effect `need` may be used in, if it says (`#[placement(…)]`).
 fn allowed(items: &ItemTree, need: &Ty) -> Option<(String, Vec<Placement>)> {
     let (name, placements) = match need {
         Ty::Dyn(tr, _) => {
-            let t = &items.traits[tr.trait_ as usize];
+            let t = &items.traits[tr.trait_];
             (t.name.clone(), t.placements.clone())
         }
         Ty::Adt(a, ..) => {
-            let d = &items.adts[*a as usize];
+            let d = &items.adts[*a];
             (d.name.clone(), d.placements.clone())
         }
         _ => return None,
@@ -45,7 +45,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     }
     let fx = crate::effects(db, program);
     let mut out = Vec::new();
-    for (f, sig) in items.fns.iter().enumerate() {
+    for (f, sig) in items.fns.entries() {
         if !sig.src.is_file() {
             continue;
         }
@@ -62,7 +62,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             if placements.contains(&placement) {
                 continue;
             }
-            let module = items.modules[component as usize].path.join("::");
+            let module = items.modules[component].path.join("::");
             let names: Vec<String> = placements
                 .iter()
                 .map(|p| format!("`{}`", p.name()))
@@ -82,7 +82,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                     list
                 ),
             );
-            out.extend(crate::in_file(items, Item::Fn(f as u32), [&d]));
+            out.extend(crate::in_file(items, Item::Fn(f), [&d]));
         }
     }
     out

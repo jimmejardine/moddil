@@ -122,7 +122,7 @@ impl From<&str> for CompileError {
 #[cfg(test)]
 mod tests {
     use super::{CompileError, Fault};
-    use moddil_sema::{Code, Src};
+    use moddil_sema::{Code, FileId, Src};
     use moddil_syntax::TextRange;
 
     fn range(a: u32, b: u32) -> TextRange {
@@ -132,18 +132,20 @@ mod tests {
     #[test]
     fn an_error_keeps_the_innermost_place() {
         let why = CompileError::unsupported("a thing")
-            .or_at(Src::File(1), TextRange::default())
-            .or_at(Src::File(1), range(3, 5))
-            .or_at(Src::File(0), range(7, 9));
-        assert_eq!(why.place(), Some((Src::File(1), range(3, 5))));
+            .or_at(Src::File(FileId::new(1)), TextRange::default())
+            .or_at(Src::File(FileId::new(1)), range(3, 5))
+            .or_at(Src::File(FileId::new(0)), range(7, 9));
+        assert_eq!(why.place(), Some((Src::File(FileId::new(1)), range(3, 5))));
     }
 
     #[test]
     fn its_diagnostic_says_whose_matter_it_is() {
         let said = |why: CompileError| {
-            let d = why.or_at(Src::File(1), range(3, 5)).diagnostic();
+            let d = why
+                .or_at(Src::File(FileId::new(1)), range(3, 5))
+                .diagnostic();
             let d = d.expect("it is in a file");
-            assert_eq!((d.file, d.range), (1, range(3, 5)));
+            assert_eq!((d.file.index(), d.range), (1, range(3, 5)));
             (d.code, d.message)
         };
         assert_eq!(

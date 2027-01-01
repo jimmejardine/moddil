@@ -1,6 +1,6 @@
 //! The C header of a library's `#[export]` functions.
 
-use moddil_sema::{Db, ItemTree, Num, Program, Ty};
+use moddil_sema::{AdtId, Db, FnId, ItemTree, Num, Program, Ty};
 
 /// `ty` as C writes it, in a header.
 fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
@@ -35,7 +35,7 @@ fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
                 format!("const {t} *")
             }
         }
-        Ty::Adt(a, ..) => items.adts[*a as usize].name.clone(),
+        Ty::Adt(a, ..) => items.adts[*a].name.clone(),
         // A function pointer (`type.fnptr.1`): `int32_t (*)(const void *, const void *)`; a
         // declaration puts its name after the `*`.
         Ty::FnPtr(ps, r) => {
@@ -52,7 +52,7 @@ fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
 }
 
 /// The structs `ty` names, behind its pointers: each once, in `out`.
-fn structs_in(ty: &Ty, out: &mut Vec<u32>) {
+fn structs_in(ty: &Ty, out: &mut Vec<AdtId>) {
     match ty {
         Ty::Ptr(_, inner) => structs_in(inner, out),
         Ty::FnPtr(ps, r) => {
@@ -67,7 +67,7 @@ fn structs_in(ty: &Ty, out: &mut Vec<u32>) {
 }
 
 /// As [`crate::header`].
-pub(crate) fn header(db: &dyn Db, program: Program, exports: &[u32], name: &str) -> String {
+pub(crate) fn header(db: &dyn Db, program: Program, exports: &[FnId], name: &str) -> String {
     let items = moddil_sema::item_tree(db, program);
     let guard: String = name
         .chars()
@@ -96,14 +96,14 @@ pub(crate) fn header(db: &dyn Db, program: Program, exports: &[u32], name: &str)
     );
     let mut structs = Vec::new();
     for &f in exports {
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         for p in &sig.params {
             structs_in(&p.ty, &mut structs);
         }
         structs_in(&sig.ret, &mut structs);
     }
     for a in &structs {
-        let adt = &items.adts[*a as usize];
+        let adt = &items.adts[*a];
         if adt.repr_c {
             out.push_str(&format!("typedef struct {} {{\n", adt.name));
             for f in &adt.variants[0].fields {
@@ -115,7 +115,7 @@ pub(crate) fn header(db: &dyn Db, program: Program, exports: &[u32], name: &str)
         }
     }
     for &f in exports {
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         let params: Vec<String> = sig
             .params
             .iter()

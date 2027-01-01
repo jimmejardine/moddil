@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use moddil_backend::show::{Memory, Show};
 use moddil_mir::Site;
 use moddil_mir::TrapClass;
-use moddil_sema::{Database, Db, Item, Program};
+use moddil_sema::{AdtId, Database, Db, FileId, FnId, Item, Program, TestId};
 use moddil_syntax::TextRange;
 
 use crate::compile::{Compiled, compile, compile_kept};
@@ -44,7 +44,7 @@ pub enum Wasm {
     /// deadlock, what each task waits for.
     Trap(
         TrapClass,
-        u32,
+        FileId,
         TextRange,
         Vec<(TextRange, Option<String>)>,
         Option<String>,
@@ -54,7 +54,7 @@ pub enum Wasm {
     /// An error left the run: where it was raised, the error as Moddil source, its trace
     /// (`err.trace.1`), and the types of the errors suppressed with it (`err.suppressed.1`).
     Failed(
-        u32,
+        FileId,
         TextRange,
         String,
         Vec<moddil_backend::TraceStep>,
@@ -71,7 +71,7 @@ pub enum Wasm {
 }
 
 /// An observed `// =>` value: the file, the expression and its value as Moddil source.
-pub type Observed = (u32, TextRange, String);
+pub type Observed = (FileId, TextRange, String);
 
 /// What a run of tests gives: each test's values observed, and how it ended.
 pub type TestRuns = Vec<(Vec<Observed>, Result<(), Wasm>)>;
@@ -697,7 +697,13 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                 .suppressed
                 .iter()
                 .map(|&(adt, at)| {
-                    moddil_backend::show_error(c.items, &mut show, &mem, adt, at as usize)
+                    moddil_backend::show_error(
+                        c.items,
+                        &mut show,
+                        &mem,
+                        AdtId::new(adt as usize),
+                        at as usize,
+                    )
                 })
                 .collect()
         };
@@ -914,7 +920,7 @@ pub struct Hosts {
 #[derive(Clone, Copy, Debug)]
 pub struct TestPlan<'a> {
     /// The tests, by their places among the program's.
-    pub tests: &'a [u32],
+    pub tests: &'a [TestId],
     /// What each test is run under in turn: the order its ready tasks take their turns in
     /// (`task.runtime.1`).
     pub seeds: &'a [u64],
@@ -994,7 +1000,7 @@ impl Hosts {
         &self,
         db: &dyn Db,
         program: Program,
-        tests: &[u32],
+        tests: &[TestId],
         hash_seed: u64,
     ) -> Result<TestRuns, Wasm> {
         let mut out = Vec::new();
@@ -1074,7 +1080,7 @@ impl Hosts {
         let all = &moddil_sema::item_tree(db, program).tests;
         let os: Vec<bool> = (plan.tests)
             .iter()
-            .map(|t| !all[*t as usize].caps.is_empty())
+            .map(|t| !all[*t].caps.is_empty())
             .collect();
         let own = os.contains(&true);
         let seed = Some(plan.hash_seed);
@@ -1128,7 +1134,7 @@ impl Hosts {
         &self,
         db: &dyn Db,
         program: Program,
-        index: u32,
+        index: FnId,
         args: &[String],
     ) -> Result<(String, Option<u8>), Wasm> {
         let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
@@ -1145,7 +1151,7 @@ impl Hosts {
         &self,
         db: &Database,
         program: Program,
-        index: u32,
+        index: FnId,
         args: &[String],
         ready: &dyn Fn(bool),
     ) -> Result<(String, Option<u8>), Wasm> {

@@ -24,7 +24,7 @@
 //!   already is not an error (a drop flag decides at run time). A value whose type has a
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
 
-use moddil_sema::{Lang, Seen};
+use moddil_sema::{FnId, LangTrait, LangType, Seen};
 use std::collections::{BTreeSet, HashSet};
 
 use moddil_sema::{
@@ -123,17 +123,17 @@ pub fn has_errors(db: &dyn Db, program: Program) -> bool {
 }
 
 /// The trait's method that function `f`, of an impl of the trait, defines.
-fn trait_method(items: &ItemTree, f: u32) -> Option<u32> {
-    let sig = &items.fns[f as usize];
+fn trait_method(items: &ItemTree, f: FnId) -> Option<FnId> {
+    let sig = &items.fns[f];
     let Container::Impl(k) = sig.container else {
         return None;
     };
-    let t = items.impls[k as usize].trait_ref.as_ref()?;
-    items.traits[t.trait_ as usize]
+    let t = items.impls[k].trait_ref.as_ref()?;
+    items.traits[t.trait_]
         .methods
         .iter()
         .copied()
-        .find(|&m| items.fns[m as usize].name == sig.name)
+        .find(|&m| items.fns[m].name == sig.name)
 }
 
 /// The ownership and borrow errors in `owner`.
@@ -171,12 +171,11 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
     };
     let items = moddil_sema::item_tree(db, owner.program(db));
     // A destructor may move the fields out of its `self`.
-    let drop = items.lang(Lang::Drop);
+    let drop = items.lang(LangTrait::Drop);
     let destructor = match owner.item(db) {
-        Item::Fn(i) => match items.fns[i as usize].container {
+        Item::Fn(i) => match items.fns[i].container {
             Container::Impl(k) => {
-                drop.is_some()
-                    && items.impls[k as usize].trait_ref.as_ref().map(|t| t.trait_) == drop
+                drop.is_some() && items.impls[k].trait_ref.as_ref().map(|t| t.trait_) == drop
             }
             _ => false,
         },
@@ -192,11 +191,11 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
     let mut fails = Ty::Never;
     let permits = match owner.item(db) {
         Item::Fn(i) => {
-            fails = items.fns[i as usize].fails.clone();
+            fails = items.fns[i].fails.clone();
             Permits::of_fn(items, i)
         }
         Item::Test(_) => Permits::of_closure(&[], true, false),
-        Item::Closure(_, _, expr) => {
+        Item::Closure(_, expr) => {
             let parent = Owner::new(db, program, owner.item(db).owner());
             let types = moddil_sema::infer(db, parent);
             let expr = moddil_sema::hir::ExprId::from_raw(expr.into());
@@ -234,10 +233,10 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
     // The types the bounds in scope say hold no borrow.
     let (owned, allocators) = match owner.item(db).owner() {
         Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             let outer: &[moddil_sema::Pred] = match sig.container {
-                Container::Impl(k) => &items.impls[k as usize].generics.preds,
-                Container::Trait(t) => &items.traits[t as usize].generics.preds,
+                Container::Impl(k) => &items.impls[k].generics.preds,
+                Container::Trait(t) => &items.traits[t].generics.preds,
                 Container::Free => &[],
             };
             let preds: Vec<_> = sig.generics.preds.iter().chain(outer).cloned().collect();
@@ -261,7 +260,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         // may not return is then one the `from` clause leaves out (E0310).
         declares_borrow: match owner.item(db) {
             Item::Fn(i) => {
-                let seen = &items.fns[trait_method(items, i).unwrap_or(i) as usize];
+                let seen = &items.fns[trait_method(items, i).unwrap_or(i)];
                 items.is_view(&seen.ret) || matches!(seen.ret, Ty::Opaque(_)) || seen.ret_lends
             }
             _ => false,
@@ -270,7 +269,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         // data (`comptime.static.3`). A default argument is one only if it can be copied: any
         // other is computed at each call that leaves the argument out (`expr.call.default.1`).
         static_result: matches!(owner.item(db), Item::Fn(i) if {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             if sig.is_default() {
                 moddil_sema::Solver::new(items, &sig.generics.preds).is_copy(&sig.ret)
             } else {
@@ -278,7 +277,7 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
             }
         }),
         written_params: match owner.item(db) {
-            Item::Fn(i) => items.fns[i as usize].params.len() as u32,
+            Item::Fn(i) => items.fns[i].params.len() as u32,
             _ => u32::MAX,
         },
     };
@@ -379,7 +378,7 @@ struct Checker<'a> {
     /// ([`ItemTree::closure_bounds`]).
     bounds: Vec<(Ty, Vec<Seen>)>,
     /// What the signatures of the functions it calls permit.
-    callees: std::collections::HashMap<u32, std::rc::Rc<Permits>>,
+    callees: std::collections::HashMap<FnId, std::rc::Rc<Permits>>,
     loans: Loans,
     /// What [`ItemTree::may_borrow_of`] said of two types, which is asked of each borrow a
     /// call is given and each place it could put it.
@@ -504,7 +503,7 @@ impl<'a> Checker<'a> {
                 && !(self.of.destructor && p.local == Local(1) && k == 0)
             {
                 let what = self.name(p);
-                let ty = self.items.adts[a as usize].name.clone();
+                let ty = self.items.adts[a].name.clone();
                 self.report(Diagnostic::error(
                     Code::E0314,
                     span,
@@ -1032,10 +1031,10 @@ impl<'a> Checker<'a> {
         if lent.is_empty() {
             return lent;
         }
-        let keeps_nothing = |t: &Ty| match (t, self.items.lang(Lang::KeepsNothing)) {
+        let keeps_nothing = |t: &Ty| match (t, self.items.lang(LangTrait::KeepsNothing)) {
             (Ty::Dyn(tr, _), Some(k)) => {
                 self.items.supertraits_of(tr.trait_).contains(&k)
-                    || self.items.lang(Lang::Alloc) == Some(tr.trait_)
+                    || self.items.lang(LangTrait::Alloc) == Some(tr.trait_)
             }
             _ => false,
         };
@@ -1468,12 +1467,12 @@ impl<'a> Checker<'a> {
     fn permits_of(&mut self, callee: &moddil_sema::Callee) -> std::rc::Rc<Permits> {
         let func = callee.func();
         let closure = self.items.trait_of(func).and_then(|t| {
-            [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+            [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
                 .into_iter()
                 .find(|&l| self.items.lang(l) == Some(t))
         });
         if let Some(kind) = closure {
-            let sig = &self.items.fns[func as usize];
+            let sig = &self.items.fns[func];
             let by_ref = matches!(sig.params.first(), Some(p) if matches!(p.ty, Ty::Ref(..)));
             let seen = match (callee.args().first(), callee.args().get(1)) {
                 (Some(Ty::Closure(c)), _) => (self.contract)(c),
@@ -1492,7 +1491,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => Vec::new(),
             };
-            return std::rc::Rc::new(Permits::of_closure(&seen, kind == Lang::Fn, by_ref));
+            return std::rc::Rc::new(Permits::of_closure(&seen, kind == LangTrait::Fn, by_ref));
         }
         if let Some(p) = self.callees.get(&func) {
             return p.clone();
@@ -2667,7 +2666,7 @@ impl<'a> Checker<'a> {
             // What a closure fails with where its bound names no error: nothing.
             if k == 1
                 && matches!(&ty, Ty::Assoc(a)
-                    if self.items.lang(Lang::FnOnce) == Some(a.trait_ref.trait_)
+                    if self.items.lang(LangTrait::FnOnce) == Some(a.trait_ref.trait_)
                         && &*a.name == "Fails")
             {
                 continue;
@@ -2697,7 +2696,7 @@ impl<'a> Checker<'a> {
         callee: &moddil_sema::Callee,
         args: &'o [Operand],
     ) -> (Vec<&'o Place>, Vec<bool>) {
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         let closure_call = self.calls_closure(callee);
         (args.iter().enumerate())
             .filter_map(|(i, a)| match a {
@@ -2741,7 +2740,7 @@ impl<'a> Checker<'a> {
     /// Whether `callee` is a closure trait's method.
     fn calls_closure(&self, callee: &moddil_sema::Callee) -> bool {
         self.items.trait_of(callee.func()).is_some_and(|t| {
-            [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+            [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
                 .into_iter()
                 .any(|l| self.items.lang(l) == Some(t))
         })
@@ -2779,14 +2778,14 @@ impl<'a> Checker<'a> {
 
     /// Whether `func` is the prelude's `Scope::spawn` (`task.spawn.1`).
     /// Whether `func` is the prelude's `Task::join`.
-    fn is_join(&self, func: u32) -> bool {
-        let sig = &self.items.fns[func as usize];
+    fn is_join(&self, func: FnId) -> bool {
+        let sig = &self.items.fns[func];
         sig.name == "join"
             && matches!(sig.container, Container::Impl(k) if {
-                let i = &self.items.impls[k as usize];
+                let i = &self.items.impls[k];
                 i.src == Src::Prelude
                     && i.trait_ref.is_none()
-                    && i.self_ty.adt().is_some_and(|a| self.items.adts[a as usize].name == "Task")
+                    && i.self_ty.adt().is_some_and(|a| self.items.adts[a].name == "Task")
             })
     }
 
@@ -2806,7 +2805,7 @@ impl<'a> Checker<'a> {
     /// or what the handle holds.
     fn of_scope(&self, l: usize) -> bool {
         matches!(self.param_ty(l), Some(Ty::Ref(_, to))
-            if to.adt().is_some_and(|a| self.items.lang(Lang::Scope) == Some(a)))
+            if to.adt().is_some_and(|a| self.items.lang(LangType::Scope) == Some(a)))
     }
 
     /// For each argument of a call of `callee`: whether the callee does not know its type,
@@ -2816,7 +2815,7 @@ impl<'a> Checker<'a> {
     /// is written for every type, and may give the bytes of any (`core::gpu::bytes`, a
     /// `&[u8]` of a `&T`).
     fn unknown_to(&self, callee: &moddil_sema::Callee, count: usize, merged: bool) -> Vec<bool> {
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         (0..count)
             .map(|i| {
                 !merged
@@ -2848,23 +2847,23 @@ impl<'a> Checker<'a> {
         self.items.may_borrow_of(ty, &of)
     }
 
-    fn is_spawn(&self, func: u32) -> bool {
-        let sig = &self.items.fns[func as usize];
+    fn is_spawn(&self, func: FnId) -> bool {
+        let sig = &self.items.fns[func];
         sig.name == "spawn"
             && matches!(sig.container, Container::Impl(k) if {
-                let i = &self.items.impls[k as usize];
+                let i = &self.items.impls[k];
                 i.src == Src::Prelude
                     && i.trait_ref.is_none()
-                    && i.self_ty.adt().is_some_and(|a| self.items.lang(Lang::Scope) == Some(a))
+                    && i.self_ty.adt().is_some_and(|a| self.items.lang(LangType::Scope) == Some(a))
             })
     }
 
     /// Whether `func` is the prelude's `str::between`, which `&s[a..b]` calls (`text.pos.1`).
-    fn is_text_between(&self, func: u32) -> bool {
-        let sig = &self.items.fns[func as usize];
+    fn is_text_between(&self, func: FnId) -> bool {
+        let sig = &self.items.fns[func];
         sig.name == "between"
             && matches!(sig.container, Container::Impl(k) if {
-                let i = &self.items.impls[k as usize];
+                let i = &self.items.impls[k];
                 i.src == Src::Prelude && i.trait_ref.is_none() && i.self_ty == Ty::Str
             })
     }
@@ -3234,7 +3233,7 @@ fn shows_raw(items: &ItemTree, ty: &Ty) -> bool {
         Ty::Ptr(..) => true,
         Ty::Tuple(ts) => all(ts),
         Ty::Adt(a, _, args) => {
-            let holder = [Lang::Option, Lang::Result]
+            let holder = [LangType::Option, LangType::Result]
                 .into_iter()
                 .any(|k| items.lang(k) == Some(*a));
             holder && all(args)

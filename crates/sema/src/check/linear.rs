@@ -2,15 +2,15 @@
 //! value to consume, or `Drop`, whose destructor would end it without consuming it (E0319). Its
 //! coercion to `dyn` is checked where coercions are.
 
-use crate::items::Lang;
+use crate::items::LangTrait;
 use crate::items::Src;
-use crate::{Code, Db, Diagnostic, Program, Solver};
+use crate::{AdtId, Code, Db, Diagnostic, Program, Solver};
 
 /// E0319 for each impl of `Copy`, `Clone` or `Drop` for a linear type, at the impl or at the
 /// `derive` that made it.
 pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = crate::item_tree(db, program);
-    let abandon = items.lang(Lang::Abandon);
+    let abandon = items.lang(LangTrait::Abandon);
     if !items.adts.iter().any(|a| a.linear)
         && !items
             .impls
@@ -27,7 +27,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             continue;
         };
         let has = items.impls.iter().any(|i| {
-            i.trait_ref.as_ref().map(|t| t.trait_) == abandon && i.self_ty.adt() == Some(a as u32)
+            i.trait_ref.as_ref().map(|t| t.trait_) == abandon
+                && i.self_ty.adt() == Some(AdtId::new(a))
         });
         if def.linear && !has {
             out.push(
@@ -47,10 +48,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     }
     for imp in &items.impls {
         let is_abandon = imp.trait_ref.as_ref().map(|t| t.trait_) == abandon;
-        let linear = imp
-            .self_ty
-            .adt()
-            .is_some_and(|a| items.adts[a as usize].linear);
+        let linear = imp.self_ty.adt().is_some_and(|a| items.adts[a].linear);
         if let (true, false, Src::File(f)) = (is_abandon && abandon.is_some(), linear, imp.src) {
             out.push(
                 Diagnostic::error(
@@ -69,7 +67,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         let Some(tr) = &imp.trait_ref else {
             continue;
         };
-        let Some(key) = [Lang::Copy, Lang::Clone, Lang::Drop]
+        let Some(key) = [LangTrait::Copy, LangTrait::Clone, LangTrait::Drop]
             .into_iter()
             .find(|&k| items.lang(k) == Some(tr.trait_))
         else {
@@ -84,7 +82,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             _ => continue,
         };
         let name = key.name();
-        let why = if key == Lang::Drop {
+        let why = if key == LangTrait::Drop {
             "its values are consumed by its own operations, never dropped; what runs when a \
              trap abandons one is its `abandon`"
         } else {

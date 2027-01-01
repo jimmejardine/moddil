@@ -12,7 +12,7 @@ use moddil_lower::{Emit, Ir, Operands, PlaceRef, Places, Threads, Val, signed};
 use moddil_mir::CompileError;
 use moddil_mir::{Does, FnKind, OnTrap, Operand, Shim};
 use moddil_rt::RtFn;
-use moddil_sema::{Item, Ty};
+use moddil_sema::{FnId, Item, Ty};
 
 use super::body::Lower;
 use super::{Compiler, Func, scalar_type};
@@ -178,11 +178,11 @@ impl Compiler<'_> {
 
     /// C function `f` (`ffi.extern.1`), declared by its symbol with the platform's C
     /// signature the first time it is named.
-    fn foreign_fn(&mut self, f: u32) -> Result<(Value, CSig), CompileError> {
+    fn foreign_fn(&mut self, f: FnId) -> Result<(Value, CSig), CompileError> {
         if let Some(known) = self.foreigns.get(&f) {
             return Ok(known.clone());
         }
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         let (name, variadic, params, ret) = (
             sig.name.clone(),
             sig.is_variadic(),
@@ -199,7 +199,7 @@ impl Compiler<'_> {
     /// The address a function pointer to function `f` holds (`type.fnptr.1`): the C
     /// function itself, or a Moddil function's C-ABI wrapper, made the first time it is
     /// named.
-    pub(crate) fn fn_pointer(&mut self, f: u32) -> Result<Value, CompileError> {
+    pub(crate) fn fn_pointer(&mut self, f: FnId) -> Result<Value, CompileError> {
         if self.mono.kind(f) == FnKind::Foreign {
             return Ok(self.foreign_fn(f)?.0);
         }
@@ -432,12 +432,12 @@ impl Lower<'_, '_> {
     /// many threads, where the parallel runtime may run it (`ffi.blocking.1`).
     pub(super) fn call_c(
         &mut self,
-        f: u32,
+        f: FnId,
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {
         let (callee, cs) = self.c.foreign_fn(f)?;
-        let sig = &self.c.items.fns[f as usize];
+        let sig = &self.c.items.fns[f];
         let blocking = sig.is_blocking() && self.c.threads == Threads::Many;
         let (params, ret): (Vec<Ty>, Ty) = (
             sig.params.iter().map(|p| p.ty.clone()).collect(),

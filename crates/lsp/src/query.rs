@@ -3,8 +3,8 @@
 
 use moddil_sema::hir::{ExprId, ExprKind, PatKind, Stmt};
 use moddil_sema::{
-    Callee, Container, Db, Def, Inference, Item, ItemTree, Lowered, Owner, Program, SPAWN, SUSPEND,
-    SelfKind, Src, Ty,
+    Callee, Container, Db, Def, FileId, FnId, Inference, Item, ItemTree, Lowered, ModuleId, Owner,
+    Program, SPAWN, SUSPEND, SelfKind, Src, TestId, Ty,
 };
 use moddil_syntax::{SyntaxKind, TextRange};
 
@@ -15,7 +15,7 @@ use crate::{Hint, HintKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     /// In a file of the program, by its index.
-    File(u32, TextRange),
+    File(FileId, TextRange),
     /// In the prelude or `core`, at this range of [`moddil_sources::PRELUDE_AND_CORE`].
     Library(TextRange),
 }
@@ -34,7 +34,7 @@ impl Place {
 pub(crate) struct Query<'db> {
     db: &'db dyn Db,
     program: Program,
-    file: u32,
+    file: FileId,
     items: &'db ItemTree,
 }
 
@@ -50,7 +50,7 @@ fn contains(r: TextRange, offset: u32) -> bool {
 }
 
 impl<'db> Query<'db> {
-    pub(crate) fn new(db: &'db dyn Db, program: Program, file: u32) -> Self {
+    pub(crate) fn new(db: &'db dyn Db, program: Program, file: FileId) -> Self {
         Query {
             db,
             program,
@@ -68,14 +68,14 @@ impl<'db> Query<'db> {
             .iter()
             .enumerate()
             .filter(|(_, s)| s.src == Src::File(f) && s.has_body)
-            .map(|(i, s)| (Item::Fn(i as u32), s.node));
+            .map(|(i, s)| (Item::Fn(FnId::new(i)), s.node));
         let tests = self
             .items
             .tests
             .iter()
             .enumerate()
             .filter(|(_, t)| t.file == f)
-            .map(|(i, t)| (Item::Test(i as u32), t.node));
+            .map(|(i, t)| (Item::Test(TestId::new(i)), t.node));
         fns.chain(tests).collect()
     }
 
@@ -120,7 +120,7 @@ impl<'db> Query<'db> {
     }
 
     /// The function `c` runs: for a trait's method, the impl's where it can be found.
-    fn resolve(&self, c: &Callee) -> u32 {
+    fn resolve(&self, c: &Callee) -> FnId {
         match c {
             Callee::Fn { func, .. } => *func,
             Callee::Trait { func, args } => {
@@ -133,17 +133,19 @@ impl<'db> Query<'db> {
     }
 
     /// The module this file is.
-    fn module(&self) -> u32 {
-        self.items
-            .modules
-            .iter()
-            .position(|m| m.file == Some(self.file))
-            .unwrap_or(0) as u32
+    fn module(&self) -> ModuleId {
+        ModuleId::new(
+            self.items
+                .modules
+                .iter()
+                .position(|m| m.file == Some(self.file))
+                .unwrap_or(0),
+        )
     }
 
     /// The identifier at `offset`, and its range.
     fn ident_at(&self, offset: u32) -> Option<(String, TextRange)> {
-        let source = self.program.files(self.db).get(self.file as usize)?.source;
+        let source = self.program.files(self.db).get(self.file.index())?.source;
         let tree = moddil_sema::parse(self.db, source).syntax();
         tree.tokens()
             .into_iter()
@@ -164,7 +166,7 @@ impl<'db> Query<'db> {
                 Ok((d, n)) if n == refs.len() => return Some(d),
                 // A variant, after its enum.
                 Ok((Def::Adt(a), n)) if n + 1 == refs.len() => {
-                    let v = self.items.adts[a as usize]
+                    let v = self.items.adts[a]
                         .variants
                         .iter()
                         .position(|v| v.name == name)?;
@@ -179,7 +181,7 @@ impl<'db> Query<'db> {
     /// The names of the path the identifier at `offset` is a segment of, up to and including it;
     /// `None` if it is in no path, or a qualified one (`<T as Tr>::X`).
     fn path_to(&self, offset: u32) -> Option<Vec<String>> {
-        let source = self.program.files(self.db).get(self.file as usize)?.source;
+        let source = self.program.files(self.db).get(self.file.index())?.source;
         let tree = moddil_sema::parse(self.db, source).syntax();
         let tok = tree
             .tokens()
@@ -212,36 +214,21 @@ impl<'db> Query<'db> {
     fn def_location(&self, def: Def) -> Option<Place> {
         let items = self.items;
         let (src, range) = match def {
-            Def::Fn(f) => (items.fns[f as usize].src, items.fns[f as usize].name_range),
-            Def::Adt(a) => (
-                items.adts[a as usize].src,
-                items.adts[a as usize].name_range,
-            ),
-            Def::Type(t) => (
-                items.types[t as usize].src,
-                items.types[t as usize].name_range,
-            ),
-            Def::Trait(t) => (
-                items.traits[t as usize].src,
-                items.traits[t as usize].name_range,
-            ),
+            Def::Fn(f) => (items.fns[f].src, items.fns[f].name_range),
+            Def::Adt(a) => (items.adts[a].src, items.adts[a].name_range),
+            Def::Type(t) => (items.types[t].src, items.types[t].name_range),
+            Def::Trait(t) => (items.traits[t].src, items.traits[t].name_range),
             Def::Variant(a, v) => (
-                items.adts[a as usize].src,
-                items.adts[a as usize].variants[v as usize].name_range,
+                items.adts[a].src,
+                items.adts[a].variants[v as usize].name_range,
             ),
             Def::Module(m) => {
-                return items.modules[m as usize]
+                return items.modules[m]
                     .file
                     .map(|f| Place::File(f, TextRange::new(0, 0)));
             }
-            Def::Dimension(d) => (
-                items.dimensions[d as usize].src,
-                items.dimensions[d as usize].name_range,
-            ),
-            Def::Unit(u) => (
-                items.units[u as usize].src,
-                items.units[u as usize].name_range,
-            ),
+            Def::Dimension(d) => (items.dimensions[d].src, items.dimensions[d].name_range),
+            Def::Unit(u) => (items.units[u].src, items.units[u].name_range),
         };
         Place::of(src, range)
     }
@@ -277,7 +264,7 @@ impl<'db> Query<'db> {
                     } if contains(*name_range, offset) => {
                         let k = b.types.field_index(e)?;
                         if let Ty::Adt(a, ..) = strip(&b.types.expr(*base)) {
-                            let adt = &self.items.adts[a as usize];
+                            let adt = &self.items.adts[a];
                             let field = adt.variants.first()?.fields.get(k as usize)?;
                             return Place::of(adt.src, field.range);
                         }
@@ -293,9 +280,9 @@ impl<'db> Query<'db> {
     pub(crate) fn hover(&self, offset: u32) -> Option<String> {
         let code = |s: String| Some(format!("```moddil\n{s}\n```"));
         // An item's own name.
-        for (i, f) in self.items.fns.iter().enumerate() {
+        for (i, f) in self.items.fns.entries() {
             if f.src == Src::File(self.file) && contains(f.name_range, offset) {
-                return code(self.signature(i as u32));
+                return code(self.signature(i));
             }
         }
         if let Some(b) = self.body_at(offset) {
@@ -343,31 +330,28 @@ impl<'db> Query<'db> {
         match self.def_at(offset)? {
             Def::Fn(f) => code(self.signature(f)),
             Def::Adt(a) => {
-                let adt = &self.items.adts[a as usize];
+                let adt = &self.items.adts[a];
                 let kw = if adt.is_enum { "enum" } else { "struct" };
                 code(format!("{kw} {}", adt.name))
             }
             Def::Type(t) => {
-                let t = &self.items.types[t as usize];
+                let t = &self.items.types[t];
                 code(format!("type {} = {}", t.name, t.ty))
             }
-            Def::Trait(t) => code(format!("trait {}", self.items.traits[t as usize].name)),
+            Def::Trait(t) => code(format!("trait {}", self.items.traits[t].name)),
             Def::Variant(a, v) => {
-                let adt = &self.items.adts[a as usize];
+                let adt = &self.items.adts[a];
                 code(format!("{}::{}", adt.name, adt.variants[v as usize].name))
             }
             Def::Module(m) => code(format!("mod {}", self.items.module_path(m))),
-            Def::Dimension(d) => code(format!(
-                "dimension {}",
-                self.items.dimensions[d as usize].name
-            )),
-            Def::Unit(u) => code(format!("unit {}", self.items.units[u as usize].name)),
+            Def::Dimension(d) => code(format!("dimension {}", self.items.dimensions[d].name)),
+            Def::Unit(u) => code(format!("unit {}", self.items.units[u].name)),
         }
     }
 
     /// Function `f`'s signature, with what it needs (as written, or inferred for a private
     /// function): `fn get(&self, key: &K) -> Option<&V> with Net, suspend, fail(E)`.
-    pub(crate) fn signature(&self, f: u32) -> String {
+    pub(crate) fn signature(&self, f: FnId) -> String {
         signature(self.db, self.program, f)
     }
 
@@ -383,7 +367,7 @@ impl<'db> Query<'db> {
                 }
                 let Some(c) = b.types.callee(e) else { continue };
                 let f = self.resolve(c);
-                let control = fx.fns.get(f as usize).map_or(0, |e| e.control);
+                let control = fx.fns.get(f).map_or(0, |e| e.control);
                 let label = match (control & SUSPEND != 0, control & SPAWN != 0) {
                     (true, true) => "suspends, spawns",
                     (true, false) => "suspends",
@@ -471,7 +455,7 @@ impl<'db> Query<'db> {
             };
             let Some(c) = b.types.callee(e) else { continue };
             let f = self.resolve(c);
-            let Some(sig) = self.items.fns.get(f as usize) else {
+            let Some(sig) = self.items.fns.get(f) else {
                 continue;
             };
             // A method call's receiver is its `self`, not one of its arguments.
@@ -519,12 +503,12 @@ pub(crate) fn strip(t: &Ty) -> Ty {
 }
 
 /// Function `f`'s signature, as [`Query::signature`].
-pub(crate) fn signature(db: &dyn Db, program: Program, f: u32) -> String {
+pub(crate) fn signature(db: &dyn Db, program: Program, f: FnId) -> String {
     let items = moddil_sema::typed_item_tree(db, program);
-    let s = &items.fns[f as usize];
+    let s = &items.fns[f];
     let owner = match s.container {
-        Container::Impl(k) => format!("{}::", items.impls[k as usize].self_ty),
-        Container::Trait(t) => format!("{}::", items.traits[t as usize].name),
+        Container::Impl(k) => format!("{}::", items.impls[k].self_ty),
+        Container::Trait(t) => format!("{}::", items.traits[t].name),
         Container::Free => String::new(),
     };
     let mut params: Vec<String> = Vec::new();
@@ -555,7 +539,7 @@ pub(crate) fn signature(db: &dyn Db, program: Program, f: u32) -> String {
     }
     let fx = moddil_sema::effects(db, program);
     let mut with: Vec<String> = Vec::new();
-    if let Some(e) = fx.fns.get(f as usize) {
+    if let Some(e) = fx.fns.get(f) {
         with.extend(e.needs.iter().map(ToString::to_string));
         if e.control & SUSPEND != 0 {
             with.push("suspend".to_string());

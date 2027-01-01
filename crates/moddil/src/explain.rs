@@ -20,7 +20,7 @@ pub(crate) fn run(checked: &Checked, item: Option<&str>) -> Result<ExitCode, Str
     }
     let mut last = None;
     for e in &pieces {
-        let (name, text) = &files[e.file as usize];
+        let (name, text) = &files[e.file.index()];
         // What it comes from, once for the pieces of each attribute or literal.
         if last != Some((e.file, e.origin)) {
             let line = moddil_syntax::line_col(text, e.origin.start).0;

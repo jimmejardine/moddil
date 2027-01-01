@@ -8,7 +8,7 @@
 //! run by [`finish`]: the trait bounds found, the deferred checks (exhaustiveness,
 //! irrefutability, copying out of a borrow), and the pass that resolves every recorded type.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use moddil_syntax::ast::IntValue;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +20,9 @@ use crate::hir::{Body, ExprId, ExprKind, LocalId, PatId};
 use crate::lower::body;
 use crate::traits::{Adjust, Solver};
 use crate::ty::{AssocTy, TraitRef};
-use crate::{Answer, Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
+use crate::{
+    AdtId, Answer, Code, Db, Diagnostic, FnId, Item, ItemTree, ModuleId, Owner, TraitId, Ty,
+};
 
 mod blocks;
 mod bounds;
@@ -62,7 +64,7 @@ pub enum ArgSlot {
     /// counted).
     Arg(usize),
     /// The parameter's default: a call of this hidden const.
-    Default(u32),
+    Default(FnId),
     /// For a `#[rest]` parameter: the named arguments no parameter has the name of, which the
     /// call's [`RestArgs`] lists (`expr.call.rest.1`).
     Rest,
@@ -88,7 +90,7 @@ pub enum Callee {
     /// type parameters (the impl's, then its own).
     Fn {
         /// The function.
-        func: u32,
+        func: FnId,
         /// Its type arguments.
         args: Vec<Ty>,
     },
@@ -97,7 +99,7 @@ pub enum Callee {
     /// parameters (`Self`, the trait's, then its own).
     Trait {
         /// The trait's method.
-        func: u32,
+        func: FnId,
         /// Its type arguments.
         args: Vec<Ty>,
     },
@@ -105,7 +107,7 @@ pub enum Callee {
 
 impl Callee {
     /// The function's declaration: the function, or the trait's method.
-    pub fn func(&self) -> u32 {
+    pub fn func(&self) -> FnId {
         match self {
             Callee::Fn { func, .. } | Callee::Trait { func, .. } => *func,
         }
@@ -241,7 +243,7 @@ pub struct Inference {
     closure_seen: HashMap<ExprId, (Vec<crate::Seen>, bool)>,
     /// The functions named where a C function pointer is wanted (`type.fnptr.1`), by the
     /// expression naming them.
-    fn_ptrs: HashMap<ExprId, u32>,
+    fn_ptrs: HashMap<ExprId, FnId>,
     escaping: Escaping,
     captures: HashMap<ExprId, Vec<Capture>>,
     passes_on: HashSet<ExprId>,
@@ -437,7 +439,7 @@ impl Inference {
 
     /// For a function named where a C function pointer is wanted (`type.fnptr.1`): the
     /// function, whose address the expression's value is.
-    pub fn fn_ptr(&self, e: ExprId) -> Option<u32> {
+    pub fn fn_ptr(&self, e: ExprId) -> Option<FnId> {
         self.fn_ptrs.get(&e).copied()
     }
 
@@ -563,7 +565,7 @@ pub fn infer<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Inference {
 /// Type checks the body of `owner`, with the effects and errors of the functions `fx` says.
 /// The value of `bool` expression `e` of `body`, if it is known when checking: a literal, `!`,
 /// `&&` and `||` of known values, or a use of a const item in `consts`.
-fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) -> Option<bool> {
+fn known_bool(body: &Body, consts: &HashMap<FnId, bool>, e: ExprId) -> Option<bool> {
     use crate::hir::{LogicOp, UnaryOp};
     match &body.exprs[e].kind {
         ExprKind::Bool(b) => Some(*b),
@@ -599,10 +601,12 @@ fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) -> Option<boo
 /// The `bool` const items of `program` whose values [`known_bool`] knows, each from its
 /// initialiser (and the consts it names), by passes until nothing more is learned.
 #[salsa::tracked(returns(ref))]
-fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
+fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<FnId, bool> {
     let items = crate::typed_item_tree(db, program);
-    let consts: Vec<u32> = (0..items.fns.len() as u32)
-        .filter(|&f| items.fns[f as usize].is_const_item() && items.fns[f as usize].ret == Ty::Bool)
+    let consts: Vec<FnId> = items
+        .fns
+        .ids()
+        .filter(|&f| items.fns[f].is_const_item() && items.fns[f].ret == Ty::Bool)
         .collect();
     let mut known = HashMap::new();
     loop {
@@ -629,7 +633,7 @@ fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
 /// The types of `owner`'s body and the problems in it, every function's effects and errors
 /// being `fx`; and the functions whose effects and errors it read there, which are all of
 /// `fx` the types depend on.
-fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) -> (Inference, Vec<u32>) {
+fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) -> (Inference, Vec<FnId>) {
     let lowered = body(db, owner);
     let items = crate::typed_item_tree(db, owner.program(db));
     let body = &lowered.body;
@@ -679,22 +683,23 @@ fn fail_cx(items: &ItemTree, fx: &Effects, owner: Item, ret: &Ty) -> FailCx {
     match owner {
         Item::Test(_) | Item::Closure(..) => FailCx::Test,
         Item::Fn(i)
-            if items.trait_of(i) == items.lang(Lang::Drop) && items.lang(Lang::Drop).is_some() =>
+            if items.trait_of(i) == items.lang(LangTrait::Drop)
+                && items.lang(LangTrait::Drop).is_some() =>
         {
             FailCx::Never("a destructor")
         }
         Item::Fn(i)
-            if items.trait_of(i) == items.lang(Lang::Abandon)
-                && items.lang(Lang::Abandon).is_some() =>
+            if items.trait_of(i) == items.lang(LangTrait::Abandon)
+                && items.lang(LangTrait::Abandon).is_some() =>
         {
             FailCx::Never("an `abandon`")
         }
         Item::Fn(i) => FailCx::Fn {
             // With its closure parameters' errors (`expr.closure.fails.1`).
-            allowed: fx.fns[i as usize].fails.members(),
-            option: matches!(ret, Ty::Adt(a, ..) if Some(*a) == items.lang(Lang::Option)),
+            allowed: fx.fns[i].fails.members(),
+            option: matches!(ret, Ty::Adt(a, ..) if Some(*a) == items.lang(LangType::Option)),
             infer: inferred(items, i),
-            taken: items.fns[i as usize]
+            taken: items.fns[i]
                 .generics
                 .preds
                 .iter()
@@ -726,10 +731,10 @@ impl<'a> Checker<'a> {
         body: &'a Body,
         fx: &'a Effects,
         owner: Item,
-        known_bools: &'a HashMap<u32, bool>,
+        known_bools: &'a HashMap<FnId, bool>,
     ) -> Checker<'a> {
         let sig = match owner {
-            Item::Fn(i) => Some((&items.fns[i as usize], &fx.fns[i as usize])),
+            Item::Fn(i) => Some((&items.fns[i], &fx.fns[i])),
             Item::Test(_) | Item::Closure(..) => None,
         };
         let ret = sig.map_or(Ty::Unit, |(s, _)| s.ret.clone());
@@ -788,13 +793,13 @@ impl<'a> Checker<'a> {
     /// For function `i`, whose result type is its own `impl Trait` (`type.impl.ret.1`): the
     /// variable standing for the type its body gives, a type of the body's choice that meets
     /// the bounds. It is the result the body is checked against.
-    fn opaque_result(&mut self, i: u32) -> Ty {
+    fn opaque_result(&mut self, i: FnId) -> Ty {
         let items = self.items;
         let h = self.fresh();
         let range = self.ret_range.unwrap_or_default();
-        for p in items.fns[i as usize].opaque.clone() {
+        for p in items.fns[i].opaque.clone() {
             for (k, fixed) in &p.assoc {
-                let name = items.traits[p.trait_ref.trait_ as usize].assoc[*k as usize]
+                let name = items.traits[p.trait_ref.trait_].assoc[*k as usize]
                     .0
                     .clone();
                 let a = Ty::Assoc(Arc::new(AssocTy {
@@ -807,7 +812,7 @@ impl<'a> Checker<'a> {
             }
             self.require(h.clone(), p.trait_ref.clone(), range);
         }
-        if let Some(d) = items.fns[i as usize].opaque_fn.clone() {
+        if let Some(d) = items.fns[i].opaque_fn.clone() {
             self.opaque_hint = Some((h.clone(), d));
         }
         self.ret = h.clone();
@@ -820,14 +825,12 @@ impl<'a> Checker<'a> {
     /// closures leave it with `escape`.
     fn escape_slot(&mut self, slot: LocalId) {
         let items = self.items;
-        let some = items.lang(Lang::Option).map_or(Ty::Error, |a| {
-            items.adts[a as usize].ty_with(a, vec![self.fn_ret.clone()])
+        let some = items.lang(LangType::Option).map_or(Ty::Error, |a| {
+            items.adts[a].ty_with(a, vec![self.fn_ret.clone()])
         });
         self.out.local_types[index(slot)] = some;
         let leaves = match self.owner {
-            Item::Fn(i) => {
-                !items.fns[i as usize].is_const_item() && !items.fns[i as usize].is_default()
-            }
+            Item::Fn(i) => !items.fns[i].is_const_item() && !items.fns[i].is_default(),
             _ => false,
         };
         if !leaves {
@@ -846,9 +849,9 @@ impl<'a> Checker<'a> {
 
     /// The parameters of function `i`, the body's owner `owner`: each local's type, the
     /// patterns that destructure them, and the locals its effects are named by.
-    fn params<'db>(&mut self, db: &'db dyn Db, owner: Owner<'db>, i: u32) {
+    fn params<'db>(&mut self, db: &'db dyn Db, owner: Owner<'db>, i: FnId) {
         let (items, body) = (self.items, self.body);
-        let sig = &items.fns[i as usize];
+        let sig = &items.fns[i];
         for (&local, p) in body.params.iter().zip(&sig.params) {
             self.out.local_types[index(local)] = p.ty.clone();
         }
@@ -959,7 +962,7 @@ impl<'a> Checker<'a> {
         // A default's type is what it is the default of's (`expr.call.default.1`,
         // `item.struct.default.1`).
         let why = match self.owner {
-            Item::Fn(i) if self.items.fns[i as usize].is_default() => "as it is the default of one",
+            Item::Fn(i) if self.items.fns[i].is_default() => "as it is the default of one",
             _ => "because of the return type",
         };
         let mut d = Diagnostic::error(
@@ -980,7 +983,7 @@ impl<'a> Checker<'a> {
         // The two parts are the function's own code, given its own parameters: what its
         // callers see of them is what they see of the function (`view.borrow.2`).
         let mut seen: Vec<crate::Seen> = match self.owner {
-            Item::Fn(i) => (items.fns[i as usize].params.iter())
+            Item::Fn(i) => (items.fns[i].params.iter())
                 .map(|p| items.seen_as(&p.ty))
                 .collect(),
             _ => Vec::new(),
@@ -990,9 +993,9 @@ impl<'a> Checker<'a> {
         let received = match &chan {
             Ty::Closure(c) => match self.norm(&c.ret) {
                 Ty::Ref(_, r) => match self.norm(&r) {
-                    Ty::Adt(a, _, args) if items.lang(Lang::Receiver) == Some(a) => items
-                        .lang(Lang::Option)
-                        .map(|o| items.adts[o as usize].ty_with(o, args.to_vec())),
+                    Ty::Adt(a, _, args) if items.lang(LangType::Receiver) == Some(a) => items
+                        .lang(LangType::Option)
+                        .map(|o| items.adts[o].ty_with(o, args.to_vec())),
                     _ => None,
                 },
                 _ => None,
@@ -1002,11 +1005,7 @@ impl<'a> Checker<'a> {
         match received {
             Some(t) => {
                 let mut params: Vec<Ty> = match self.owner {
-                    Item::Fn(i) => items.fns[i as usize]
-                        .params
-                        .iter()
-                        .map(|p| p.ty.clone())
-                        .collect(),
+                    Item::Fn(i) => items.fns[i].params.iter().map(|p| p.ty.clone()).collect(),
                     _ => Vec::new(),
                 };
                 seen.push(items.seen_as(&t));
@@ -1027,8 +1026,8 @@ impl<'a> Checker<'a> {
 
     /// A kernel's body keeps to the kernel effect set: no handlers, errors or suspension
     /// (`gpu.kernel.1`). Function `i` is the body's.
-    fn kernel_effects(&mut self, i: u32) {
-        let sig = &self.items.fns[i as usize];
+    fn kernel_effects(&mut self, i: FnId) {
+        let sig = &self.items.fns[i];
         if sig.is_kernel() && !self.out.escaping.is_empty() {
             self.out.diagnostics.push(Diagnostic::error(
                 Code::E0221,
@@ -1133,7 +1132,7 @@ struct LoopCx {
 
 struct Checker<'a> {
     /// The `bool` const items whose values are known when checking ([`known_bool`]).
-    known_bools: &'a HashMap<u32, bool>,
+    known_bools: &'a HashMap<FnId, bool>,
     body: &'a Body,
     items: &'a ItemTree,
     solver: Solver<'a>,
@@ -1158,7 +1157,7 @@ struct Checker<'a> {
     /// Every function's effects and errors.
     fx: &'a Effects,
     /// The functions whose effects and errors the body's calls read from `fx`.
-    fx_read: Vec<u32>,
+    fx_read: Vec<FnId>,
     /// The function or test being checked.
     owner: Item,
     /// Its type parameters, as types.
@@ -1184,9 +1183,9 @@ struct Checker<'a> {
     result_closures: HashSet<ExprId>,
     /// For a function returning `impl Trait`: the function, and the variable its hidden type is,
     /// which a call of itself gives (`type.impl.ret.4`).
-    self_opaque: Option<(u32, Ty)>,
+    self_opaque: Option<(FnId, Ty)>,
     /// The closure traits bounds need (`F: Fn(…)`), checked once closures' kinds are known.
-    kind_reqs: Vec<(Ty, u32, TextRange)>,
+    kind_reqs: Vec<(Ty, TraitId, TextRange)>,
     /// The traits asked of types, asked again of closures once their captures are known: a
     /// closure is `Copy`, `Clone` or `Owned` by what it captures (`expr.closure.copy.1`,
     /// `alloc.owned.1`), and so has a trait an impl gives each type that is one.
@@ -1384,7 +1383,7 @@ impl Checker<'_> {
         if !matches!(of, Ty::Param(..)) {
             return None;
         }
-        let refined = self.items.lang_ref(Lang::Refined)?;
+        let refined = self.items.lang_ref(LangTrait::Refined)?;
         if !matches!(self.solver.implements(of, &refined), Answer::Yes(_)) {
             return None;
         }
@@ -1441,7 +1440,7 @@ impl Checker<'_> {
             && let [arg] = args.as_slice()
             && matches!(self.body.exprs[*arg].kind, ExprKind::Closure { .. })
             && let Ty::Adt(b, _, xs) = self.norm(expected)
-            && Some(b) == self.items.lang(Lang::Box)
+            && Some(b) == self.items.lang(LangType::Box)
             && let d @ Ty::Dyn(..) = self.norm(&xs[0])
         {
             self.hints.boxed.set(*arg, d);
@@ -1517,7 +1516,7 @@ impl Checker<'_> {
         if self.body.exprs[callee].range != self.body.exprs[e].range {
             return false;
         }
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         let fits = sig.generics.params.is_empty()
             && sig.self_kind.is_none()
             && sig.params.len() == ps.len()
@@ -1547,7 +1546,7 @@ impl Checker<'_> {
         }
         // A C function named as a value was checked as a closure that calls it, which needs
         // `unsafe` (E0218); as a pointer it is its address, and nothing is called here.
-        if self.items.fns[func as usize].is_c() || self.items.fns[func as usize].unsafe_call {
+        if self.items.fns[func].is_c() || self.items.fns[func].unsafe_call {
             let at = self.range(e);
             self.out
                 .diagnostics
@@ -1615,18 +1614,18 @@ impl Checker<'_> {
     }
 
     /// The module the body being checked is in.
-    fn here(&self) -> u32 {
+    fn here(&self) -> ModuleId {
         match self.owner.owner() {
-            Item::Fn(i) => self.items.fns[i as usize].module,
-            Item::Test(i) => self.items.tests[i as usize].module,
-            Item::Closure(..) => crate::items::PRELUDE_MODULE,
+            Item::Fn(i) => self.items.fns[i].module,
+            Item::Test(i) => self.items.tests[i].module,
+            Item::Closure(..) => ModuleId::PRELUDE,
         }
     }
 
     /// Whether field `i` of struct `adt` can be named here; E0701 at `range` if not
     /// (`mod.vis.2`).
-    fn field_visible(&mut self, adt: u32, i: u32, range: TextRange) -> bool {
-        let def = &self.items.adts[adt as usize];
+    fn field_visible(&mut self, adt: AdtId, i: u32, range: TextRange) -> bool {
+        let def = &self.items.adts[adt];
         let Some(f) = def.variants.first().and_then(|v| v.fields.get(i as usize)) else {
             return true;
         };
@@ -1636,7 +1635,7 @@ impl Checker<'_> {
         // A derive's template reads the fields of the struct it is instantiated for: the
         // derive is the opt-in (`comptime.template.1`).
         if let Item::Fn(i) = self.owner.owner()
-            && self.items.fns[i as usize]
+            && self.items.fns[i]
                 .template
                 .as_ref()
                 .is_some_and(|t| t.adt == Some(adt))
@@ -1657,10 +1656,10 @@ impl Checker<'_> {
 
     /// Whether function `f` of an inherent impl can be called here; E0701 at `range` if not
     /// (`mod.vis.2`).
-    fn method_visible(&mut self, f: u32, range: TextRange) -> bool {
-        let sig = &self.items.fns[f as usize];
+    fn method_visible(&mut self, f: FnId, range: TextRange) -> bool {
+        let sig = &self.items.fns[f];
         let inherent = matches!(sig.container, crate::items::Container::Impl(k)
-            if self.items.impls[k as usize].trait_ref.is_none());
+            if self.items.impls[k].trait_ref.is_none());
         let derived = sig.src == crate::items::Src::Derived;
         if !inherent || derived || self.items.can_see(sig.vis, sig.module, self.here()) {
             return true;
@@ -1823,7 +1822,7 @@ impl Checker<'_> {
             if args.iter().any(Ty::has_error) {
                 continue;
             }
-            let sig = &self.items.fns[*func as usize];
+            let sig = &self.items.fns[*func];
             let written = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
             if let Some(t) = written
                 .into_iter()

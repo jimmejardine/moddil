@@ -145,7 +145,7 @@ impl Reflected<'_> {
     pub(crate) fn shape(&self, e: &ast::Expr) -> Option<Result<bool, NotDecided>> {
         let method = self.method_of_t(e)?;
         let adt = match self.ty {
-            Ty::Adt(a, ..) => Some(&self.tree.adts[*a as usize]),
+            Ty::Adt(a, ..) => Some(&self.tree.adts[*a]),
             _ => None,
         };
         let is_enum = adt.is_some_and(|a| a.is_enum);
@@ -167,7 +167,7 @@ impl Reflected<'_> {
         compare_count(e, |x| {
             let method = self.method_of_t(x)?;
             let adt = match self.ty {
-                Ty::Adt(a, ..) => Some(&self.tree.adts[*a as usize]),
+                Ty::Adt(a, ..) => Some(&self.tree.adts[*a]),
                 _ => None,
             };
             let count = match (method.as_str(), adt, self.ty) {

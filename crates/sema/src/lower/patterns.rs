@@ -6,7 +6,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 use super::{Binds, Lowerer};
 use crate::hir::{Local, LocalId, PatId, PatKind};
 use crate::items::{Def, Shape};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FnId, Ty};
 
 impl Lowerer<'_> {
     pub(super) fn pat(&mut self, p: &ast::Pat, b: &mut Binds) -> PatId {
@@ -374,7 +374,7 @@ impl Lowerer<'_> {
         };
         let def = self.items.variant(adt, variant);
         if def.shape != Shape::Unit {
-            let path = self.items.adts[adt as usize].path(variant);
+            let path = self.items.adts[adt].path(variant);
             let form = if def.shape == Shape::Tuple {
                 format!("{path}(…)")
             } else {
@@ -395,11 +395,11 @@ impl Lowerer<'_> {
     }
 
     /// The struct holding wrapped function `f`'s arguments, as a pattern's target.
-    fn args_adt(&mut self, f: u32, range: TextRange) -> Option<(u32, u32)> {
+    fn args_adt(&mut self, f: FnId, range: TextRange) -> Option<(AdtId, u32)> {
         match crate::wrap::args_items(self.items, f) {
             Some((adt, _)) => Some((adt, 0)),
             None => {
-                let name = self.items.fns[f as usize].name.clone();
+                let name = self.items.fns[f].name.clone();
                 self.report(
                     Code::E0102,
                     range,
@@ -411,7 +411,7 @@ impl Lowerer<'_> {
     }
 
     /// The struct or variant a pattern's path names.
-    fn ctor_pat_target(&mut self, node: &SyntaxNode) -> Option<(u32, u32)> {
+    fn ctor_pat_target(&mut self, node: &SyntaxNode) -> Option<(AdtId, u32)> {
         let range = node.text_range();
         // `<Type as Trait>::method::Args { … }` (`attr.around.method.2`).
         if let Some(found) = self.qualified_args(node) {
@@ -443,9 +443,7 @@ impl Lowerer<'_> {
             let names: Vec<&str> = segments.iter().map(String::as_str).collect();
             let found = self.items.path(self.types.module, &names);
             return match found {
-                Ok((Def::Adt(a), n))
-                    if n == names.len() && !self.items.adts[a as usize].is_enum =>
-                {
+                Ok((Def::Adt(a), n)) if n == names.len() && !self.items.adts[a].is_enum => {
                     Some((a, 0))
                 }
                 Ok((Def::Variant(a, v), n)) if n == names.len() => Some((a, v)),
@@ -467,7 +465,7 @@ impl Lowerer<'_> {
                     }
                 }
                 Ok((Def::Adt(a), n)) if n + 1 == names.len() => {
-                    let adt = &self.items.adts[a as usize];
+                    let adt = &self.items.adts[a];
                     match adt.variant(names[n]).filter(|_| adt.is_enum) {
                         Some(v) => Some((a, v)),
                         None => {
@@ -500,7 +498,7 @@ impl Lowerer<'_> {
         }
         match segments.as_slice() {
             [name] => match adt_named(self, name) {
-                Some(a) if !self.items.adts[a as usize].is_enum => Some((a, 0)),
+                Some(a) if !self.items.adts[a].is_enum => Some((a, 0)),
                 Some(_) => {
                     self.report(
                         Code::E0111,
@@ -527,7 +525,7 @@ impl Lowerer<'_> {
                     );
                     return None;
                 };
-                let adt = &self.items.adts[a as usize];
+                let adt = &self.items.adts[a];
                 match adt.variant(variant).filter(|_| adt.is_enum) {
                     Some(v) => Some((a, v)),
                     None => {
@@ -559,8 +557,7 @@ impl Lowerer<'_> {
             .and_then(|x| crate::resolve::path_segments(&x))
             && let [one] = segs.as_slice()
             && let Some(Def::Adt(adt)) = self.item(&one.name)
-            && (self.items.adts[adt as usize].is_enum
-                || self.items.variant(adt, 0).shape != Shape::Tuple)
+            && (self.items.adts[adt].is_enum || self.items.variant(adt, 0).shape != Shape::Tuple)
             && let [sub] = subs.as_slice()
             && !matches!(sub, ast::Pat::Rest(_))
         {
@@ -573,7 +570,7 @@ impl Lowerer<'_> {
             return PatKind::Missing;
         };
         let def = self.items.variant(adt, variant);
-        let path = self.items.adts[adt as usize].path(variant);
+        let path = self.items.adts[adt].path(variant);
         if def.shape != Shape::Tuple {
             self.report(
                 Code::E0111,
@@ -632,7 +629,7 @@ impl Lowerer<'_> {
             if def.shape == Shape::Named {
                 return true;
             }
-            let path = self.items.adts[adt as usize].path(variant);
+            let path = self.items.adts[adt].path(variant);
             self.report(Code::E0111, range, format!("`{path}` has no named fields"));
             false
         });
@@ -675,7 +672,7 @@ impl Lowerer<'_> {
                     }
                 }
                 None => {
-                    let path = self.items.adts[adt as usize].path(variant);
+                    let path = self.items.adts[adt].path(variant);
                     self.report(
                         Code::E0107,
                         name_tok.text_range(),
@@ -693,7 +690,7 @@ impl Lowerer<'_> {
             .map(|i| format!("`{}`", def.fields[i as usize].name))
             .collect();
         if !rest && !missing.is_empty() {
-            let path = self.items.adts[adt as usize].path(variant);
+            let path = self.items.adts[adt].path(variant);
             self.report(
                 Code::E0207,
                 range,

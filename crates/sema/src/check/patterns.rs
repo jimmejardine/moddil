@@ -4,7 +4,7 @@ use moddil_syntax::TextRange;
 use moddil_syntax::ast::IntValue;
 
 use crate::hir::{LocalId, PatId, PatKind};
-use crate::{Code, Ty};
+use crate::{AdtId, Code, Ty, TypeId};
 
 use super::finish::Deferred;
 use super::{Checker, index, tuple_positions};
@@ -64,7 +64,7 @@ impl Checker<'_> {
         // (`refine.pat.2`).
         let tests_value = tests_value
             || matches!(self.body.pats[p].kind, PatKind::Refined { refinement, .. }
-                if !matches!(self.items.types[refinement as usize].ty, Ty::Ref(..)));
+                if !matches!(self.items.types[refinement].ty, Ty::Ref(..)));
         // A string literal matches a `&str` itself.
         let str_lit = matches!(self.body.pats[p].kind, PatKind::Str(_))
             && matches!(&expected, Ty::Ref(_, t) if **t == Ty::Str);
@@ -114,7 +114,7 @@ impl Checker<'_> {
                 Ty::Adt(a, ..) if *a == adt => self.check_pat(pat, expected, mode),
                 Ty::Error => self.check_pat(pat, expected, mode),
                 _ => {
-                    let name = &self.items.adts[adt as usize].name;
+                    let name = &self.items.adts[adt].name;
                     self.mismatched(p, expected, &format!("`{name}`"));
                     self.check_pat(pat, &Ty::Error, mode);
                 }
@@ -210,13 +210,13 @@ impl Checker<'_> {
     fn check_member_pat(
         &mut self,
         p: PatId,
-        adt: u32,
+        adt: AdtId,
         members: &[Ty],
         expected: &Ty,
         mode: Option<bool>,
     ) {
         let Some(m) = members.iter().find(|m| m.adt() == Some(adt)) else {
-            let (name, shown) = (&self.items.adts[adt as usize].name, self.show(expected));
+            let (name, shown) = (&self.items.adts[adt].name, self.show(expected));
             self.report(
                 Code::E0201,
                 self.body.pats[p].range,
@@ -261,17 +261,17 @@ impl Checker<'_> {
     fn check_refined_pat(
         &mut self,
         p: PatId,
-        (refinement, args): (u32, &[Ty]),
+        (refinement, args): (TypeId, &[Ty]),
         pat: PatId,
         expected: &Ty,
         mode: Option<bool>,
     ) {
         let range = self.body.pats[p].range;
         let args: Vec<Ty> = args.iter().map(|t| self.instantiate(t)).collect();
-        let def = &self.items.types[refinement as usize];
+        let def = &self.items.types[refinement];
         let refined = Ty::Refined(refinement, def.name.as_str().into(), args.into());
         let base = self.items.base(&refined);
-        let def = &self.items.types[refinement as usize];
+        let def = &self.items.types[refinement];
         if !self.coerce(expected, &base) && !self.coerce(expected, &refined) {
             let shown = self.show(expected);
             let name = def.name.clone();
@@ -425,19 +425,19 @@ impl Checker<'_> {
     fn check_adt_pat(
         &mut self,
         p: PatId,
-        (adt, variant): (u32, u32),
+        (adt, variant): (AdtId, u32),
         fields: &[(u32, PatId)],
         expected: &Ty,
         mode: Option<bool>,
     ) {
-        let def = &self.items.adts[adt as usize];
+        let def = &self.items.adts[adt];
         let n = def.generics.params.len();
         let ty = match expected {
             Ty::Adt(a, ..) if *a == adt => expected.clone(),
             Ty::Error => def.ty_with(adt, vec![Ty::Error; n]),
             Ty::Infer(_) => {
                 let args = self.solver.fresh_n(n);
-                let t = self.items.adts[adt as usize].ty_with(adt, args);
+                let t = self.items.adts[adt].ty_with(adt, args);
                 self.solver.unify(expected, &t);
                 t
             }
@@ -451,7 +451,7 @@ impl Checker<'_> {
             }
         };
         let types = self.items.field_types(&ty, variant);
-        let is_struct = !self.items.adts[adt as usize].is_enum;
+        let is_struct = !self.items.adts[adt].is_enum;
         for &(i, s) in fields {
             let t = types[i as usize].clone();
             if is_struct {

@@ -11,7 +11,7 @@ use moddil_lower::{
 use moddil_mir::{BlockId, Code, Instance, Mono, Operand, Site};
 use moddil_rt::unwind::{ABORT, UNWIND};
 use moddil_rt::{RtData, RtFn};
-use moddil_sema::{ClosureTy, Db, Item, ItemTree, Program, TraitRef, Ty};
+use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
 use super::body::Lower;
@@ -597,7 +597,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         self.c.error_vtables(errors)
     }
 
-    fn fn_pointer(&mut self, f: u32) -> Result<Value, CompileError> {
+    fn fn_pointer(&mut self, f: FnId) -> Result<Value, CompileError> {
         self.c.fn_pointer(f)
     }
 
@@ -605,7 +605,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         self.c.c_drop(ty)
     }
 
-    fn static_slot(&mut self, f: u32, targs: &[Ty], ty: &Ty) -> Result<Value, CompileError> {
+    fn static_slot(&mut self, f: FnId, targs: &[Ty], ty: &Ty) -> Result<Value, CompileError> {
         self.c.static_slot(f, targs, ty)
     }
 
@@ -619,7 +619,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
 
     fn frozen_static(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<Value>, CompileError> {
@@ -630,7 +630,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
         self.c.frozen_block(item, targs, ty)
     }
 
-    fn declare_fn(&mut self, f: u32, targs: &[Ty]) -> Result<Func, CompileError> {
+    fn declare_fn(&mut self, f: FnId, targs: &[Ty]) -> Result<Func, CompileError> {
         self.c.declare_fn(f, targs)
     }
 
@@ -790,7 +790,7 @@ impl<'a, 'db: 'a> Emit<'a, 'db> for Lower<'a, 'db> {
 
     fn foreign(
         &mut self,
-        f: u32,
+        f: FnId,
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {

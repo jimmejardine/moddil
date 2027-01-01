@@ -2,6 +2,7 @@
 //! surface sugar removed (`else if` is an `if` in an `else` block, `x += e` an assignment with an
 //! operator, a tuple-struct constructor call a struct expression, parentheses are gone).
 
+use crate::{AdtId, FnId, ParamId, TraitId, TypeId};
 use la_arena::{Arena, Idx};
 use moddil_syntax::TextRange;
 
@@ -228,20 +229,20 @@ pub enum ExprKind {
         inclusive: bool,
     },
     /// A const parameter used as a value: its index in the item's generics.
-    ConstParam(u32),
+    ConstParam(ParamId),
     /// `const { e }`: compile-time code (`comptime.block.1`), which names no local, type
     /// parameter or const parameter of the body around it.
     ConstBlock(ExprId),
     /// A value of a refinement's base taken as the refined type (`X::new`'s body only): its
     /// index among the `type` items.
-    Refine(ExprId, u32),
+    Refine(ExprId, TypeId),
     /// A local.
     Local(LocalId),
     /// A function named by a path, by its index in the item tree, with the type arguments for
     /// its own type parameters ([`Ty::HOLE`](crate::Ty::HOLE) where they are inferred).
     Fn {
         /// The function.
-        func: u32,
+        func: FnId,
         /// Its type arguments.
         args: Vec<crate::Ty>,
     },
@@ -260,9 +261,9 @@ pub enum ExprKind {
     /// `Trait::name`: a trait's method, for a `Self` to infer.
     TraitFn {
         /// The trait.
-        trait_: u32,
+        trait_: TraitId,
         /// The method's declaration in the trait.
-        func: u32,
+        func: FnId,
         /// The trait's type arguments (holes when not written).
         trait_args: Vec<crate::Ty>,
         /// Type arguments written for the method's own parameters, if any.
@@ -286,7 +287,7 @@ pub enum ExprKind {
     /// A struct or variant value: `Point { x: 1, y: 2 }`, `Pair(1, 2)`, `Colour::Red`.
     Adt {
         /// The struct or enum, by its index in the item tree.
-        adt: u32,
+        adt: AdtId,
         /// The variant (0 for a struct).
         variant: u32,
         /// Each field's index and value, in source order (the order they are evaluated in).
@@ -410,7 +411,7 @@ pub enum ExprKind {
         trait_ref: crate::TraitRef,
         /// Its methods: each the trait's method it defines, and the closure that is its body
         /// (taking the method's parameters but `self`).
-        methods: Vec<(u32, ExprId)>,
+        methods: Vec<(FnId, ExprId)>,
     },
     /// `|p, …| body`: a closure.
     Closure {
@@ -688,7 +689,7 @@ pub enum PatKind {
     /// A struct or variant: `Point { x, .. }`, `Pair(a, b)`, `Colour::Red`.
     Adt {
         /// The struct or enum.
-        adt: u32,
+        adt: AdtId,
         /// The variant (0 for a struct).
         variant: u32,
         /// The fields matched, by index; the others match anything.
@@ -698,7 +699,7 @@ pub enum PatKind {
     /// predicate holds, and then `p`, as an `X`.
     Refined {
         /// The refinement, by its index among the `type` items.
-        refinement: u32,
+        refinement: TypeId,
         /// Its type arguments as written, holes where they are left to infer.
         args: Vec<crate::Ty>,
         /// The pattern for the refined value.
@@ -720,7 +721,7 @@ pub enum PatKind {
     /// In a `catch` arm, `Type(p)`: an error of the struct or enum `adt`, matched by `p`.
     OfType {
         /// The error's type.
-        adt: u32,
+        adt: AdtId,
         /// The pattern for the error.
         pat: PatId,
     },

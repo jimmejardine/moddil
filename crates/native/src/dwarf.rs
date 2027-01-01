@@ -23,6 +23,7 @@ use gimli::write::{
 };
 use gimli::{Encoding, Format, LineEncoding, RunTimeEndian, SectionId};
 use moddil_mir::CompileError;
+use moddil_sema::FileId;
 use object::write::{Object, Relocation, SymbolId};
 use object::{BinaryFormat, RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
@@ -119,7 +120,7 @@ pub(crate) fn write(
     obj: &mut Object<'_>,
     fns: &[FnLines],
     symbol: impl Fn(FuncId) -> SymbolId,
-    places: &[(u32, u32)],
+    places: &[(FileId, u32)],
     files: &[(String, String)],
 ) -> Result<(), CompileError> {
     let format = obj.format();
@@ -159,9 +160,9 @@ pub(crate) fn write(
         .collect();
     let line_of = |place: u32| -> Option<(usize, u64, u64)> {
         let (file, offset) = *places.get(place as usize)?;
-        let (_, text) = files.get(file as usize)?;
+        let (_, text) = files.get(file.index())?;
         let (line, col) = moddil_syntax::line_col(text, offset);
-        Some((file as usize, u64::from(line), u64::from(col)))
+        Some((file.index(), u64::from(line), u64::from(col)))
     };
     // The compile unit, and its functions.
     let root = dwarf.unit.root();

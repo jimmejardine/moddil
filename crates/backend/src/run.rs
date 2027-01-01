@@ -4,7 +4,7 @@
 #![allow(unsafe_code)]
 
 use moddil_mir::{CompileError, Site};
-use moddil_sema::Ty;
+use moddil_sema::{AdtId, Ty};
 use moddil_syntax::TextRange;
 
 use crate::show::{Memory, Show};
@@ -216,7 +216,7 @@ impl Loaded<'_> {
                                     items,
                                     &mut seen.show,
                                     &RawMemory,
-                                    adt,
+                                    AdtId::new(adt as usize),
                                     at,
                                 )
                             })

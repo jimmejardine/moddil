@@ -1,7 +1,7 @@
 //! Places and operands: what an expression denotes, and how its value is used (copied,
 //! moved or reborrowed), keeping each operand's value if a later operand assigns.
 
-use moddil_sema::Lang;
+use moddil_sema::LangTrait;
 use moddil_sema::Ty;
 use moddil_sema::hir::{ExprId, ExprKind, FmtPiece, Stmt};
 
@@ -161,16 +161,16 @@ impl Builder<'_> {
         range: moddil_syntax::TextRange,
     ) -> Place {
         let (tr, name) = if mutable {
-            (Lang::DerefMut, "deref_mut")
+            (LangTrait::DerefMut, "deref_mut")
         } else {
-            (Lang::Deref, "deref")
+            (LangTrait::Deref, "deref")
         };
         let t = self.items.lang(tr).expect("the prelude's `Deref`");
-        let func = self.items.traits[t as usize]
+        let func = self.items.traits[t]
             .methods
             .iter()
             .copied()
-            .find(|&f| self.items.fns[f as usize].name == name)
+            .find(|&f| self.items.fns[f].name == name)
             .expect("the prelude's `deref`");
         let callee = moddil_sema::Callee::Trait {
             func,
@@ -191,7 +191,7 @@ impl Builder<'_> {
         let mutable = self
             .items
             .fns
-            .get(callee.func() as usize)
+            .get(callee.func())
             .is_some_and(|f| f.name == "deref_mut");
         let b = self.temp(Ty::reference(mutable, callee.args()[0].clone()));
         self.cfg.assign(b, Rvalue::Ref(mutable, place));
@@ -254,7 +254,7 @@ impl Builder<'_> {
                 let mutable = self
                     .items
                     .fns
-                    .get(callee.func() as usize)
+                    .get(callee.func())
                     .is_some_and(|f| f.name == "index_mut");
                 let p = self.place(base);
                 let p = if self.types.field_through_borrow(e) {
@@ -348,7 +348,7 @@ impl Builder<'_> {
             let mutable = self
                 .items
                 .fns
-                .get(callee.func() as usize)
+                .get(callee.func())
                 .is_some_and(|f| f.name == "index_mut");
             let base_ty = callee.args()[0].clone();
             let range_ty = callee.args()[1].clone();
@@ -366,7 +366,7 @@ impl Builder<'_> {
                 fields.push(Operand::Const(Const::Bool(false)));
             }
             let r_val = self.temp(range_ty);
-            let path = self.items.adts[adt as usize].path(0);
+            let path = self.items.adts[adt].path(0);
             self.cfg.assign(
                 r_val,
                 Rvalue::Aggregate(
@@ -396,7 +396,7 @@ impl Builder<'_> {
             let mutable = self
                 .items
                 .fns
-                .get(callee.func() as usize)
+                .get(callee.func())
                 .is_some_and(|f| f.name == "as_mut_slice");
             let base_ty = match self.ty(base) {
                 Ty::Ref(_, t) => (*t).clone(),

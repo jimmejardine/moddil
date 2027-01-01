@@ -2,9 +2,8 @@
 //! suppression, or out of the function), and `?`, `?!`, `fail`, `try` and `catch` as branches
 //! on `Result`s, `Option`s and the error edges of calls.
 
-use moddil_sema::Lang;
 use moddil_sema::hir::{Arm, ExprId, PatKind};
-use moddil_sema::{Propagated, Ty};
+use moddil_sema::{LangType, Propagated, Ty};
 
 use super::Builder;
 use super::scopes::ScopeItem;
@@ -53,9 +52,9 @@ pub(super) enum OnError {
 impl Builder<'_> {
     /// The prelude's `Result` or `Option` with arguments `args`, variant `variant` built from
     /// `value`.
-    pub(super) fn wrap(&mut self, dest: Local, name: Lang, variant: u32, value: Vec<Operand>) {
+    pub(super) fn wrap(&mut self, dest: Local, name: LangType, variant: u32, value: Vec<Operand>) {
         let adt = self.items.lang(name).expect("a prelude type");
-        let path = self.items.adts[adt as usize].path(variant);
+        let path = self.items.adts[adt].path(variant);
         self.cfg.assign(
             dest,
             Rvalue::Aggregate(AggregateKind::Adt { adt, variant, path }, value),
@@ -77,7 +76,12 @@ impl Builder<'_> {
             RaisedTo::Try { dest, join, depth } => {
                 self.leave_scopes_as(depth, true);
                 self.clear_trace();
-                self.wrap(dest, Lang::Result, 1, vec![Operand::Move(Place::local(e))]);
+                self.wrap(
+                    dest,
+                    LangType::Result,
+                    1,
+                    vec![Operand::Move(Place::local(e))],
+                );
                 self.cfg.terminate(Terminator::Goto(join));
             }
             RaisedTo::Catch {
@@ -174,11 +178,11 @@ impl Builder<'_> {
         match *self.raised_to.last().expect("a target") {
             RaisedTo::Try { dest, join, depth } => {
                 self.leave_scopes_as(depth, false);
-                self.wrap(dest, Lang::Option, 0, Vec::new());
+                self.wrap(dest, LangType::Option, 0, Vec::new());
                 self.cfg.terminate(Terminator::Goto(join));
             }
             _ => {
-                self.wrap(Local::RETURN, Lang::Option, 0, Vec::new());
+                self.wrap(Local::RETURN, LangType::Option, 0, Vec::new());
                 self.leave_scopes_as(0, false);
                 self.cfg.terminate(Terminator::Return);
             }
@@ -294,9 +298,9 @@ impl Builder<'_> {
         let ty = self.ty(body);
         let op = self.use_place(Place::local(t), &ty);
         if option {
-            self.wrap(dest, Lang::Option, 1, vec![op]);
+            self.wrap(dest, LangType::Option, 1, vec![op]);
         } else {
-            self.wrap(dest, Lang::Result, 0, vec![op]);
+            self.wrap(dest, LangType::Result, 0, vec![op]);
         }
         self.cfg.terminate_into(Terminator::Goto(join), join);
     }

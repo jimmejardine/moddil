@@ -5,7 +5,7 @@
 
 use moddil_layout::TargetSpec;
 use moddil_project::{Build, CPart, Project, cache_dir, sources_dir};
-use moddil_sema::{Db, Program};
+use moddil_sema::{Db, FnId, ModId, Program};
 
 /// Each reached mod's C code, built for the machine this runs on, to load and run here: a mod
 /// whose C the program never calls is not fetched.
@@ -37,24 +37,24 @@ pub fn built_reached(
     program: Program,
     project: &Project,
     target: &TargetSpec,
-    reached: &[u32],
+    reached: &[FnId],
 ) -> Result<Vec<moddil_ffi::Built>, String> {
     let items = moddil_sema::item_tree(db, program);
     // Only the mods whose C the program may call: one it never calls is not fetched or built.
     let host = target.target;
-    let reached: std::collections::HashSet<u32> = reached
+    let reached: std::collections::HashSet<ModId> = reached
         .iter()
-        .map(|&f| items.mod_of(items.fns[f as usize].module))
+        .map(|&f| items.mod_of(items.fns[f].module))
         .collect();
     let mut out = Vec::new();
     for (i, m) in project.mods.iter().enumerate() {
-        if m.c.is_empty() || !reached.contains(&(i as u32)) {
+        if m.c.is_empty() || !reached.contains(&ModId::new(i)) {
             continue;
         }
         let exports: Vec<String> = items
             .fns
             .iter()
-            .filter(|f| f.is_c() && items.mod_of(f.module) == i as u32)
+            .filter(|f| f.is_c() && items.mod_of(f.module) == ModId::new(i))
             .map(|f| f.name.clone())
             .collect();
         // Each part fetched, in order: a later one may name an earlier one's files.

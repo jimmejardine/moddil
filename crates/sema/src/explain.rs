@@ -3,6 +3,7 @@
 //! literals with fields, and each wrapped function's body as the wrapper call it is
 //! (`attr.around.1`).
 
+use crate::FileId;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -13,7 +14,7 @@ use crate::{Db, Program, Src};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Explained {
     /// The file it comes from.
-    pub file: u32,
+    pub file: FileId,
     /// What in that file it comes from: an attribute, or a tagged literal.
     pub origin: TextRange,
     /// The item that is in: `Point`, `Counter::bump`.
@@ -85,7 +86,7 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
             });
             if let Some(text) = text {
                 out.push(Explained {
-                    file: f as u32,
+                    file: FileId::new(f),
                     origin: whole_attr(&root, first.text_range()),
                     item: item_at(&root, first.text_range()),
                     text,
@@ -120,8 +121,8 @@ fn template_of(tree: &crate::ItemTree, text: &str, range: TextRange) -> Option<S
         i.src == Src::Derived && range.start <= i.range.start && i.range.end <= range.end
     })?;
     let tr = derived.trait_ref.as_ref()?.trait_;
-    let f = tree.traits[tr as usize].derive_by?;
-    Some(tree.fns[f as usize].name.clone())
+    let f = tree.traits[tr].derive_by?;
+    Some(tree.fns[f].name.clone())
 }
 
 /// The name of the item at `range` of a file: a struct's, an enum's or a function's, a method's

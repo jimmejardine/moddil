@@ -4,13 +4,17 @@
 use moddil_project::Capabilities;
 use moddil_syntax::TextRange;
 
+use crate::ids::{
+    AdtId, DimensionId, FileId, FnId, IdVec, ImplId, ModId, ModuleId, ParamId, TestId, TraitId,
+    TypeId, UnitId,
+};
 use crate::ty::TraitRef;
 use crate::{Diagnostic, Ty};
 
 mod questions;
 
 pub(crate) use questions::COPY_CAP;
-pub use questions::Lang;
+pub use questions::{Lang, LangIds, LangTrait, LangType};
 
 /// Where an item's source is.
 #[derive(
@@ -20,14 +24,14 @@ pub enum Src {
     /// The prelude (`reference/2027/prelude/`).
     Prelude,
     /// A file of the program, by its index.
-    File(u32),
+    File(FileId),
     /// The impls the derives of the prelude and the file expand to.
     Derived,
 }
 
 impl Src {
     /// The file, if the source is one.
-    pub fn file(self) -> Option<u32> {
+    pub fn file(self) -> Option<FileId> {
         match self {
             Src::File(f) => Some(f),
             _ => None,
@@ -48,49 +52,50 @@ pub struct ItemTree {
     /// items `if const` chooses; `None` in the base, which has none.
     pub target: Option<moddil_syntax::target::Target>,
     /// The functions, including methods of traits and impls, in source order.
-    pub fns: Vec<FnSig>,
+    pub fns: IdVec<FnId, FnSig>,
     /// The value of each free `int` const item whose initialiser folds from its syntax, by its
     /// function's index, or why it does not (`generic.const.3`): what types may name.
-    pub const_values: std::collections::BTreeMap<u32, Result<i64, String>>,
+    pub const_values: std::collections::BTreeMap<FnId, Result<i64, String>>,
     /// The value of each free const item of another type a const parameter may have (`bool`,
     /// `char`, `&str`, a struct or an enum), folded from its syntax, by its function's index, or
     /// why it does not (`generic.const.5`): what a const argument may name.
-    pub const_data: std::collections::BTreeMap<u32, Result<crate::ty::ConstValue, String>>,
+    pub const_data: std::collections::BTreeMap<FnId, Result<crate::ty::ConstValue, String>>,
     /// The value of each call in a length (`generic.const.4`), by its file and where it starts
     /// and ends there, evaluated before the program is collected, or why it has none.
-    pub length_calls: std::collections::BTreeMap<(u32, u32, u32), Result<crate::Evaluated, String>>,
+    pub length_calls:
+        std::collections::BTreeMap<(FileId, u32, u32), Result<crate::Evaluated, String>>,
     /// The value of each free const item whose initialiser is code and which a const argument
     /// may name (`generic.const.5`), by its file and name, as running it gave it before the
     /// program is collected, or why it has none.
-    pub const_evals: std::collections::BTreeMap<(u32, String), Result<crate::Evaluated, String>>,
+    pub const_evals: std::collections::BTreeMap<(FileId, String), Result<crate::Evaluated, String>>,
     /// The structs and enums.
-    pub adts: Vec<AdtDef>,
+    pub adts: IdVec<AdtId, AdtDef>,
     /// The `type` items: aliases and refinements.
-    pub types: Vec<TypeDef>,
+    pub types: IdVec<TypeId, TypeDef>,
     /// The `dimension` items (`unit.dim.1`).
-    pub dimensions: Vec<DimensionDef>,
+    pub dimensions: IdVec<DimensionId, DimensionDef>,
     /// The `unit` items (`unit.decl.1`).
-    pub units: Vec<UnitDef>,
+    pub units: IdVec<UnitId, UnitDef>,
     /// Whether a type the program's files write has a unit in it: if not, erasing units
     /// (`unit.erase.1`) changes nothing.
     pub has_quantities: bool,
     /// The traits.
-    pub traits: Vec<TraitDef>,
+    pub traits: IdVec<TraitId, TraitDef>,
     /// The impls.
     pub impls: Impls,
     /// The program's tests, in the order of its files.
-    pub tests: Vec<TestSig>,
-    /// The modules: the prelude's first ([`PRELUDE_MODULE`]), then each mod's.
-    pub modules: Vec<ModuleDef>,
+    pub tests: IdVec<TestId, TestSig>,
+    /// The modules: the prelude's first ([`ModuleId::PRELUDE`]), then each mod's.
+    pub modules: IdVec<ModuleId, ModuleDef>,
     /// The mods, in the program's order: the first is the one being built.
-    pub mods: Vec<ModDef>,
+    pub mods: IdVec<ModId, ModDef>,
     /// Problems found in the items' headers, in the program's files.
     pub diagnostics: Vec<Diagnostic>,
     /// Problems found in the prelude and its derived impls, which a correct prelude has none of.
     pub hidden: Vec<Diagnostic>,
     /// The index of each well-known item of the prelude, by its [`Lang`] key: there once the
     /// prelude is collected ([`ItemTree::index_lang`]).
-    lang: Option<std::sync::Arc<[u32]>>,
+    lang: Option<std::sync::Arc<LangIds>>,
     /// What was asked of its types ([`ItemTree::held`]).
     #[serde(skip)]
     pub(crate) held: crate::held::Memo,
@@ -125,8 +130,8 @@ impl ItemTree {
     #[must_use]
     pub fn named(&self, ty: &Ty) -> Ty {
         match ty {
-            Ty::Adt(a, _, _) if self.adts[*a as usize].shown.is_some() => {
-                let shown = self.adts[*a as usize].shown.as_deref().unwrap_or_default();
+            Ty::Adt(a, _, _) if self.adts[*a].shown.is_some() => {
+                let shown = self.adts[*a].shown.as_deref().unwrap_or_default();
                 Ty::Adt(*a, shown.into(), std::sync::Arc::new([]))
             }
             t => t.map(&mut |x| self.named(x)),
@@ -144,12 +149,6 @@ impl ItemTree {
         }
     }
 }
-
-/// The prelude's module, the first.
-pub const PRELUDE_MODULE: u32 = 0;
-
-/// The mod the prelude's module belongs to: none of the program's.
-pub const PRELUDE_MOD: u32 = u32::MAX;
 
 /// Who can name an item (`modules.md`: Three visibility levels).
 #[derive(
@@ -170,21 +169,21 @@ pub enum Vis {
 )]
 pub enum Def {
     /// A free function.
-    Fn(u32),
+    Fn(FnId),
     /// A struct or enum.
-    Adt(u32),
+    Adt(AdtId),
     /// A `type` item: an alias or a refinement.
-    Type(u32),
+    Type(TypeId),
     /// A trait.
-    Trait(u32),
+    Trait(TraitId),
     /// A variant named on its own (`Some`): its enum and index.
-    Variant(u32, u32),
+    Variant(AdtId, u32),
     /// A module.
-    Module(u32),
+    Module(ModuleId),
     /// A `dimension` item (`unit.dim.1`).
-    Dimension(u32),
+    Dimension(DimensionId),
     /// A `unit` item (`unit.decl.1`).
-    Unit(u32),
+    Unit(UnitId),
 }
 
 /// A name a module declares: its item, who can name it, and where it is declared.
@@ -217,12 +216,12 @@ pub struct Import {
 /// A module: a file of a mod, or a directory of them, or the prelude.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleDef {
-    /// The mod it belongs to ([`PRELUDE_MOD`] for the prelude).
-    pub mod_: u32,
+    /// The mod it belongs to ([`ModId::PRELUDE`] for the prelude).
+    pub mod_: ModId,
     /// Its path in its mod (empty for the root module).
     pub path: Vec<String>,
     /// Its file, if it has one (a directory of modules may not).
-    pub file: Option<u32>,
+    pub file: Option<FileId>,
     /// Whether it is an executable's main module.
     pub exe: bool,
     /// The items it declares, by name.
@@ -230,7 +229,7 @@ pub struct ModuleDef {
     /// Its imports.
     pub imports: Vec<Import>,
     /// The modules inside it, by name.
-    pub children: std::collections::BTreeMap<String, u32>,
+    pub children: std::collections::BTreeMap<String, ModuleId>,
     /// Its placement, if it is a component (`#![component(server)]`, `dist.component.1`): the
     /// modules inside it are part of it.
     pub component: Option<Placement>,
@@ -238,7 +237,7 @@ pub struct ModuleDef {
 
 impl ModuleDef {
     /// A module of mod `mod_` at `path` in it, with nothing in it yet.
-    pub(crate) fn new(mod_: u32, path: Vec<String>) -> ModuleDef {
+    pub(crate) fn new(mod_: ModId, path: Vec<String>) -> ModuleDef {
         ModuleDef {
             mod_,
             path,
@@ -302,9 +301,9 @@ pub struct ModDef {
     /// Its name.
     pub name: String,
     /// Its root module (`mod`).
-    pub root: u32,
+    pub root: ModuleId,
     /// The mods it depends on, by the name it calls them.
-    pub deps: std::collections::BTreeMap<String, u32>,
+    pub deps: std::collections::BTreeMap<String, ModId>,
     /// Whether it is a stub, whose functions may be signatures only (`mod.stub.1`).
     pub stub: bool,
     /// The capabilities its manifest declares (`mod.caps.1`).
@@ -355,7 +354,7 @@ impl Generics {
         self.params
             .iter()
             .enumerate()
-            .map(|(i, p)| Ty::Param(i as u32, p.name.as_str().into()))
+            .map(|(i, p)| Ty::Param(ParamId::new(i), p.name.as_str().into()))
             .collect()
     }
 }
@@ -387,9 +386,9 @@ pub enum Container {
     /// Nothing: a free function.
     Free,
     /// An impl, by index.
-    Impl(u32),
+    Impl(ImplId),
     /// A trait, by index.
-    Trait(u32),
+    Trait(TraitId),
 }
 
 /// What the callers of a function see of one of its parameters, by the type its signature
@@ -466,7 +465,7 @@ impl Pred {
 
     /// The types a closure bound calls its closure with. `None` for another trait's bound.
     fn called_with(&self, items: &ItemTree) -> Option<&[Ty]> {
-        let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+        let closure = [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
             .into_iter()
             .any(|l| items.lang(l) == Some(self.trait_ref.trait_));
         match self.trait_ref.args.first() {
@@ -481,9 +480,9 @@ impl Pred {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotInherited {
     /// The trait the function is of: the trait asked about, or a supertrait of it.
-    pub trait_: u32,
+    pub trait_: TraitId,
     /// The function.
-    pub func: u32,
+    pub func: FnId,
     /// What it does with a value of the refinement that could not be asked.
     pub why: Unasked,
 }
@@ -554,21 +553,21 @@ pub enum FnKind {
     /// A hidden function of a refinement (`type X = T where p;`).
     Refine {
         /// The refinement's index among the `type` items.
-        of: u32,
+        of: TypeId,
         /// Whether this is `X::new`, or else `X::holds`, the predicate.
         new: bool,
     },
     /// A hidden function of a trait's method's contracts (`contract.trait.1`).
     Contract {
         /// The method.
-        of: u32,
+        of: FnId,
         /// Which part of its contracts this is.
         part: ContractPart,
     },
     /// A hidden part of a `#[selectable]` trait method, or of an impl's (`task.select.5`).
     SelectPart {
         /// The method.
-        of: u32,
+        of: FnId,
         /// Whether this is the rest of its body, or else the receiver it waits on.
         rest: bool,
     },
@@ -639,12 +638,12 @@ pub struct FnSig {
     pub tag: bool,
     /// For a const holding a tagged literal with fields, the struct its `read` gives, which
     /// `NAME::Fields` names (`comptime.tag.fields.3`).
-    pub tag_fields: Option<u32>,
+    pub tag_fields: Option<AdtId>,
     /// The control effects it lists (`with suspend, spawn`).
     pub control: Control,
     /// For each parameter with a default (`port: u16 = 443`): the hidden const that is its
     /// value (`expr.call.default.1`).
-    pub defaults: Vec<Option<u32>>,
+    pub defaults: Vec<Option<FnId>>,
     /// For a result type `impl Trait` (`type.impl.ret.1`): its bounds, on the opaque type with
     /// the function's own type parameters as its arguments.
     pub opaque: Vec<Pred>,
@@ -659,7 +658,7 @@ pub struct FnSig {
     /// For a `#[selectable]` trait method, and each impl's: its two hidden parts, by index among
     /// the functions, which a `select` reaching it through a bound calls (`task.select.5`): the
     /// receiver it waits on, and the rest of its body with what was received.
-    pub select_fns: Option<(u32, u32)>,
+    pub select_fns: Option<(FnId, FnId)>,
     /// Whether it is marked `#[export]`, callable from C under its own name (`ffi.export.1`), and
     /// what it then gives C when it traps.
     pub export: Option<CTrap>,
@@ -677,7 +676,7 @@ pub struct FnSig {
     pub vis: Vis,
     /// The module it is declared in (for a derived method, its type's; for a template's
     /// method, the template's).
-    pub module: u32,
+    pub module: ModuleId,
     /// For a derive function (`const fn f(t: type) -> Impl<Tr>`, `comptime.derive.1`): the name
     /// of its parameter, the type it is instantiated for. It is a template, never called, and
     /// its body is not lowered: each `#[derive(Tr)]` instantiates it.
@@ -721,7 +720,7 @@ pub struct Template {
     pub ty: Ty,
     /// The struct's index among the structs and enums; `None` for a built-in type, which has no
     /// fields to reflect on.
-    pub adt: Option<u32>,
+    pub adt: Option<AdtId>,
     /// The attributes its derive function reads, each with its keys
     /// (`comptime.derive.reads.1`).
     pub reads: Reads,
@@ -764,7 +763,7 @@ impl FnSig {
     /// A free function's signature with nothing but its name, where, and who can name it: no
     /// parameters, giving `()`, with no body and every flag off. A function before it is
     /// collected starts as this, and a hidden one sets what it differs in.
-    pub(crate) fn free(name: String, src: Src, module: u32, vis: Vis) -> FnSig {
+    pub(crate) fn free(name: String, src: Src, module: ModuleId, vis: Vis) -> FnSig {
         let none = TextRange::new(0, 0);
         FnSig {
             name,
@@ -847,7 +846,7 @@ impl FnSig {
     }
 
     /// For a hidden function of a refinement: the refinement, and whether this is its `new`.
-    pub fn refine(&self) -> Option<(u32, bool)> {
+    pub fn refine(&self) -> Option<(TypeId, bool)> {
         match self.kind {
             FnKind::Refine { of, new } => Some((of, new)),
             _ => None,
@@ -855,7 +854,7 @@ impl FnSig {
     }
 
     /// For a hidden function of a trait's method's contracts: the method, and which part.
-    pub fn contract(&self) -> Option<(u32, ContractPart)> {
+    pub fn contract(&self) -> Option<(FnId, ContractPart)> {
         match self.kind {
             FnKind::Contract { of, part } => Some((of, part)),
             _ => None,
@@ -863,7 +862,7 @@ impl FnSig {
     }
 
     /// For a hidden part of a selectable method: the method, and whether this is the rest.
-    pub fn select_part(&self) -> Option<(u32, bool)> {
+    pub fn select_part(&self) -> Option<(FnId, bool)> {
         match self.kind {
             FnKind::SelectPart { of, rest } => Some((of, rest)),
             _ => None,
@@ -887,11 +886,11 @@ pub enum ContractPart {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ContractFns {
     /// Its `requires`, if any.
-    pub requires: Option<u32>,
+    pub requires: Option<FnId>,
     /// Its `old(e)` values, if any `ensures` names one.
-    pub olds: Option<u32>,
+    pub olds: Option<FnId>,
     /// Its `ensures`, if any.
-    pub ensures: Option<u32>,
+    pub ensures: Option<FnId>,
     /// The method's parameters the `ensures` name, other than in `old(e)`, by position: only
     /// these are passed to it, the method having perhaps moved the others.
     pub ensures_params: Vec<usize>,
@@ -955,7 +954,7 @@ pub struct AdtDef {
     /// Who can name it.
     pub vis: Vis,
     /// The module it is declared in.
-    pub module: u32,
+    pub module: ModuleId,
     /// Whether it is a root capability, marked `#[root_capability]` (`main.root.1`).
     pub root: bool,
     /// Whether it is marked `#[repr(C)]`: laid out as C lays out its struct (`ffi.repr.1`).
@@ -990,7 +989,7 @@ pub struct DimensionDef {
     /// Which source it is in.
     pub src: Src,
     /// The module it is declared in.
-    pub module: u32,
+    pub module: ModuleId,
     /// Who can name it.
     pub vis: Vis,
     /// What it is a product of, the base dimensions to their powers: itself, for a base one.
@@ -1008,7 +1007,7 @@ pub struct UnitDef {
     /// Which source it is in.
     pub src: Src,
     /// The module it is declared in.
-    pub module: u32,
+    pub module: ModuleId,
     /// Who can name it.
     pub vis: Vis,
     /// Its dimension.
@@ -1040,7 +1039,7 @@ pub struct TypeDef {
     /// Which source it is in.
     pub src: Src,
     /// The module it is declared in.
-    pub module: u32,
+    pub module: ModuleId,
     /// Who can name it.
     pub vis: Vis,
     /// The `type` item's range.
@@ -1063,7 +1062,7 @@ impl TypeDef {
         self.params
             .iter()
             .enumerate()
-            .map(|(i, p)| Ty::Param(i as u32, p.name.as_str().into()))
+            .map(|(i, p)| Ty::Param(ParamId::new(i), p.name.as_str().into()))
             .collect()
     }
 }
@@ -1074,16 +1073,16 @@ pub struct Refinement {
     /// The predicate as written, which `RefinementError` names.
     pub clause: String,
     /// `X::holds(self: T) -> (bool, T)`: whether the predicate holds, and the value back.
-    pub holds: u32,
+    pub holds: FnId,
     /// `X::new(self: T) -> X with fail(RefinementError)`.
-    pub new: u32,
+    pub new: FnId,
     /// For a base that is not a scalar: whether `p` holds of what a `&T` points to, so a value
     /// matched through a borrow is tested where it is (`refine.pat.2`).
-    pub holds_ref: Option<u32>,
+    pub holds_ref: Option<FnId>,
     /// `X::check(self: &T) -> bool`: whether `p` holds of what the borrow points to, whatever
     /// the base is (`holds_ref`, where there is one), which is asked of a value a function of
     /// the base's trait made or changed (`refine.base.2`).
-    pub check: u32,
+    pub check: FnId,
 }
 
 /// One variant of an enum, or a struct's shape.
@@ -1141,7 +1140,7 @@ pub struct FieldDef {
     pub doc: String,
     /// Where its default value is written, if it has one (`item.struct.default.1`), and the
     /// hidden const that is the value, by its index among the functions.
-    pub default_value: Option<(TextRange, Option<u32>)>,
+    pub default_value: Option<(TextRange, Option<FnId>)>,
 }
 
 /// An attribute written on a field or a variant for a derive to read, `#[serde(rename = "id",
@@ -1197,7 +1196,7 @@ impl FnShape {
     /// What `Self` is in a declared signature until it is known what the key is written on:
     /// the field's type on a field, the type itself on a type or a variant.
     pub(crate) fn subject() -> Ty {
-        Ty::Param(u32::MAX, "Self".into())
+        Ty::Param(ParamId::SUBJECT, "Self".into())
     }
 
     /// The signature for a key written on something of type `subject`.
@@ -1205,7 +1204,7 @@ impl FnShape {
     pub(crate) fn of(&self, subject: &Ty) -> FnShape {
         fn put(t: &Ty, subject: &Ty) -> Ty {
             match t {
-                Ty::Param(u32::MAX, _) => subject.clone(),
+                Ty::Param(ParamId::SUBJECT, _) => subject.clone(),
                 t => t.map(&mut |x| put(x, subject)),
             }
         }
@@ -1363,7 +1362,7 @@ pub enum AttrValue {
     /// A function or a const, by its index in the item tree: what the path of a key declared
     /// `fn` or `const` names where the attribute is written (`comptime.derive.reads.3`), with
     /// the type arguments the path gives it, if it gives any.
-    Fn(u32, Option<Vec<Ty>>),
+    Fn(FnId, Option<Vec<Ty>>),
     /// A function of a type, `String::new`: the type as the path writes it, with holes for
     /// what it leaves out, the function's name, and the type arguments the path gives it
     /// (`comptime.derive.reads.6`).
@@ -1371,7 +1370,7 @@ pub enum AttrValue {
     /// A function a trait declares, named by the trait, `Default::default`: the trait, the
     /// function's declaration in it, and the type arguments the path gives the function. The
     /// type it is a function of is what its use infers (`comptime.derive.reads.6`).
-    TraitFn(u32, u32, Option<Vec<Ty>>),
+    TraitFn(TraitId, FnId, Option<Vec<Ty>>),
     /// A type, as the attribute's module names it, with holes for the arguments it leaves out
     /// (`comptime.derive.reads.7`).
     Type(Ty),
@@ -1421,14 +1420,14 @@ pub struct TraitDef {
     /// `Self::Name`: what a bound on the trait gives its associated type too.
     pub assoc_bounds: Vec<Vec<Pred>>,
     /// The methods, by index among the functions.
-    pub methods: Vec<u32>,
+    pub methods: Vec<FnId>,
     /// Who can name it.
     pub vis: Vis,
     /// The module it is declared in.
-    pub module: u32,
+    pub module: ModuleId,
     /// The derive function `#[derive_by(f)]` names (`attr.derive-by.1`), by index among the
     /// functions: `#[derive(Tr)]` instantiates its template.
-    pub derive_by: Option<u32>,
+    pub derive_by: Option<FnId>,
     /// The placements whose code may use it as an effect (`#[placement(server, worker)]`,
     /// `dist.placement.1`); empty for every placement.
     pub placements: Vec<Placement>,
@@ -1450,11 +1449,11 @@ pub struct ImplDef {
     /// Its associated types, by their index in the trait (`None` if missing).
     pub assoc: Vec<Option<Ty>>,
     /// The methods, by index among the functions.
-    pub methods: Vec<u32>,
+    pub methods: Vec<FnId>,
     /// For a derived impl: what it comes from.
     pub origin: Option<Origin>,
     /// The module it is declared in (for a derived impl, its type's).
-    pub module: u32,
+    pub module: ModuleId,
 }
 
 impl ImplDef {
@@ -1469,25 +1468,25 @@ impl ImplDef {
     }
 }
 
-/// The impls of a tree, in the order they were collected (a slice of them, as it is read), and
+/// The impls of a tree, in the order they were collected (a table of them, as it is read), and
 /// which of them are of each trait. An impl is added with `Impls::push`, and is of the same
 /// trait ever after.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Impls {
-    defs: Vec<ImplDef>,
+    defs: IdVec<ImplId, ImplDef>,
     /// The impls of each trait, by the trait's index, in order.
-    by_trait: Vec<Vec<u32>>,
+    by_trait: Vec<Vec<ImplId>>,
     /// The inherent impls, in order.
-    inherent: Vec<u32>,
+    inherent: Vec<ImplId>,
 }
 
 impl Impls {
     /// Adds `def`, the last of the impls.
     pub(crate) fn push(&mut self, def: ImplDef) {
-        let index = self.defs.len() as u32;
+        let index = self.defs.next_id();
         match &def.trait_ref {
             Some(t) => {
-                let t = t.trait_ as usize;
+                let t = t.trait_.index();
                 if self.by_trait.len() <= t {
                     self.by_trait.resize_with(t + 1, Vec::new);
                 }
@@ -1499,27 +1498,36 @@ impl Impls {
     }
 
     /// The impls of trait `t`, in order.
-    pub fn of_trait(&self, t: u32) -> &[u32] {
-        self.by_trait.get(t as usize).map_or(&[], Vec::as_slice)
+    pub fn of_trait(&self, t: TraitId) -> &[ImplId] {
+        self.by_trait.get(t.index()).map_or(&[], Vec::as_slice)
     }
 
     /// The inherent impls, in order.
-    pub fn inherent(&self) -> &[u32] {
+    pub fn inherent(&self) -> &[ImplId] {
         &self.inherent
     }
 }
 
 impl std::ops::Deref for Impls {
-    type Target = [ImplDef];
+    type Target = IdVec<ImplId, ImplDef>;
 
-    fn deref(&self) -> &[ImplDef] {
+    fn deref(&self) -> &IdVec<ImplId, ImplDef> {
         &self.defs
     }
 }
 
-impl std::ops::DerefMut for Impls {
-    fn deref_mut(&mut self) -> &mut [ImplDef] {
-        &mut self.defs
+impl std::ops::Index<ImplId> for Impls {
+    type Output = ImplDef;
+
+    fn index(&self, i: ImplId) -> &ImplDef {
+        &self.defs[i]
+    }
+}
+
+/// An impl may be changed in place: only `Impls::push` adds one.
+impl std::ops::IndexMut<ImplId> for Impls {
+    fn index_mut(&mut self, i: ImplId) -> &mut ImplDef {
+        &mut self.defs[i]
     }
 }
 
@@ -1546,7 +1554,7 @@ impl<'a> IntoIterator for &'a mut Impls {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Origin {
     /// The file it is in.
-    pub file: u32,
+    pub file: FileId,
     /// Where it is.
     pub range: TextRange,
 }
@@ -1559,13 +1567,13 @@ pub struct TestSig {
     /// Where the name is.
     pub name_range: TextRange,
     /// The file it is in.
-    pub file: u32,
+    pub file: FileId,
     /// The range of its `test` item.
     pub node: TextRange,
     /// The module it is in.
-    pub module: u32,
+    pub module: ModuleId,
     /// The function it is for, if it names one (`test.for.1`).
-    pub subject: Option<u32>,
+    pub subject: Option<FnId>,
     /// Whether it is an example in a doc comment (`test.doc.1`), whose code is in the example's
     /// source (`moddil_syntax::doc_examples`), not in the file's parse.
     pub doc: bool,
@@ -1605,12 +1613,12 @@ impl AdtDef {
     }
 
     /// The type with these type arguments, given the struct's or enum's index.
-    pub fn ty_with(&self, index: u32, args: Vec<Ty>) -> Ty {
+    pub fn ty_with(&self, index: AdtId, args: Vec<Ty>) -> Ty {
         Ty::Adt(index, self.name.as_str().into(), args.into())
     }
 
     /// The type with its own parameters as arguments (`Option<T>`), given its index.
-    pub fn ty(&self, index: u32) -> Ty {
+    pub fn ty(&self, index: AdtId) -> Ty {
         self.ty_with(index, self.generics.identity())
     }
 

@@ -4,7 +4,7 @@
 use moddil_syntax::TextRange;
 
 use crate::items::{Counts, ItemTree, Src};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FnId, Ty};
 
 use super::Found;
 
@@ -13,7 +13,7 @@ use super::Found;
 pub(crate) fn entry_points(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut out = Vec::new();
     for (i, f) in tree.fns.iter().enumerate().skip(from.fns) {
-        if !tree.is_main(i as u32) {
+        if !tree.is_main(FnId::new(i)) {
             continue;
         }
         if let Some(at) = f.fails_range {
@@ -39,10 +39,10 @@ pub(crate) fn entry_points(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 
 /// The root capabilities `who` takes, `taken`: each must be one, and taken once (E0608).
 fn roots(tree: &ItemTree, src: Src, who: &str, taken: &[(&Ty, TextRange)], out: &mut Vec<Found>) {
-    let mut seen: Vec<(u32, TextRange)> = Vec::new();
+    let mut seen: Vec<(AdtId, TextRange)> = Vec::new();
     for &(ty, range) in taken {
         let root = match ty {
-            Ty::Adt(a, ..) => tree.adts[*a as usize].root.then_some(*a),
+            Ty::Adt(a, ..) => tree.adts[*a].root.then_some(*a),
             Ty::Error => continue,
             _ => None,
         };

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use moddil_backend::Observed;
-use moddil_sema::{Db, Program, TestSig};
+use moddil_sema::{Db, FileId, Program, TestId, TestSig};
 use moddil_syntax::TextRange;
 
 pub(crate) use child::serve;
@@ -101,7 +101,7 @@ pub(crate) fn test(
                 hash_seed: Some(hash_seed),
                 ..options
             };
-            let name = |i: u32| items.tests[i as usize].name.clone();
+            let name = |i: TestId| items.tests[i].name.clone();
             child::run(path, &tests, seeds, options, cases, timeout, &name)
         }
         Runner::Wasm => {
@@ -136,7 +136,7 @@ pub(crate) fn test(
                     |k, seed, observed, result| {
                         // What the test wrote, which the host sent as it ran.
                         let (out, said) = moddil_os::captured();
-                        let t = &items.tests[tests[k] as usize];
+                        let t = &items.tests[tests[k]];
                         let result = result.map_err(|stop| match (stop, timeout) {
                             (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
                                 Stopped::Broken(timed_out(limit))
@@ -169,7 +169,7 @@ pub(crate) fn test(
     let mut failed = 0;
     for (run, &i) in runs.iter_mut().zip(&tests) {
         // The root capabilities it used for real, if it takes any (`test.cap.1`).
-        let caps = &items.tests[i as usize].caps;
+        let caps = &items.tests[i].caps;
         if !caps.is_empty() {
             let names: Vec<String> = caps.iter().map(|(_, ty, _)| ty.to_string()).collect();
             run.line
@@ -179,8 +179,8 @@ pub(crate) fn test(
         failed += usize::from(!run.passed);
     }
     let broken = (runs.iter().zip(&tests))
-        .filter(|(run, i)| !run.passed && items.tests[**i as usize].property)
-        .map(|(run, &i)| (items.tests[i as usize].name.as_str(), &run.said[..]));
+        .filter(|(run, i)| !run.passed && items.tests[**i].property)
+        .map(|(run, &i)| (items.tests[i].name.as_str(), &run.said[..]));
     if let Some(line) = failures::keep(path, broken) {
         println!("{line}");
     }
@@ -297,16 +297,13 @@ fn interpreted(
     db: &dyn Db,
     program: Program,
     files: &[(String, String)],
-    index: u32,
+    index: TestId,
     options: moddil_interp::TestOptions,
 ) -> TestRun {
     let items = moddil_sema::item_tree(db, program);
     let mut observed = Vec::new();
     // A trap in a function C calls ends the process: it says which test it was in.
-    moddil_interp::running(Some(format!(
-        "test \"{}\"",
-        items.tests[index as usize].name
-    )));
+    moddil_interp::running(Some(format!("test \"{}\"", items.tests[index].name)));
     // What it writes is kept, to show with how it went: it runs on this thread.
     let (result, (out, said)) = moddil_os::capture(|| {
         let result =
@@ -318,7 +315,7 @@ fn interpreted(
     moddil_interp::running(None);
     let mut run = judged(
         files,
-        &items.tests[index as usize],
+        &items.tests[index],
         &observed,
         result.map_err(|stop| match (stop, options.timeout) {
             (moddil_interp::Stop::TimedOut, Some(limit)) => Stopped::Broken(timed_out(limit)),
@@ -336,10 +333,10 @@ fn interpreted(
 fn wrong_values(
     files: &[(String, String)],
     t: &TestSig,
-    observed: &[(u32, TextRange, String)],
+    observed: &[(FileId, TextRange, String)],
     runner: Runner,
 ) -> Vec<(TextRange, String)> {
-    let file = &files[t.file as usize].1;
+    let file = &files[t.file.index()].1;
     // An example in a doc comment: its expectations are in its source (`test.doc.1`).
     let example = t.doc.then(|| {
         let parse = moddil_syntax::parse(file);

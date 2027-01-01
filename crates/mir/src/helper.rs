@@ -2,7 +2,7 @@
 //! each ([`Helper`]), so the runners and the list of what a program reaches name them alike,
 //! and none finds one by a name of its own.
 
-use moddil_sema::ItemTree;
+use moddil_sema::{FnId, ItemTree};
 
 /// A function of the prelude that a runner calls itself.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -114,7 +114,7 @@ impl Helper {
 
     /// The function, in `items`: `None` without the prelude.
     #[must_use]
-    pub fn func(self, items: &ItemTree) -> Option<u32> {
+    pub fn func(self, items: &ItemTree) -> Option<FnId> {
         match self {
             Helper::StringFromStr | Helper::StringAsStr => {
                 items.builtin_method(&items.string_ty(), self.name())

@@ -7,6 +7,7 @@
 //! A const item of another type whose initialiser is code (`const MADE: Point = made();`) is run
 //! too, as it is, if a const argument may name it (`generic.const.5`).
 
+use crate::{FileId, ModId};
 use std::collections::{BTreeMap, BTreeSet};
 
 use moddil_syntax::ast::{self, AstNode};
@@ -20,9 +21,9 @@ use super::parse;
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Evaluations {
     /// The value of each call in a length, by its file and range, or why it has none.
-    pub calls: BTreeMap<(u32, u32, u32), Result<crate::Evaluated, String>>,
+    pub calls: BTreeMap<(FileId, u32, u32), Result<crate::Evaluated, String>>,
     /// The value of each const item that was run, by its file and name, or why it has none.
-    pub items: BTreeMap<(u32, String), Result<crate::Evaluated, String>>,
+    pub items: BTreeMap<(FileId, String), Result<crate::Evaluated, String>>,
 }
 
 /// The value of each call in a length of `program`'s files, and of each const item a const
@@ -49,7 +50,7 @@ pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
     for (f, root) in roots.iter().enumerate() {
         for (c, all) in calls(root) {
             let r = c.text_range();
-            found.push((f as u32, r.start, r.end));
+            found.push((FileId::new(f), r.start, r.end));
             whole.push(all);
         }
     }
@@ -143,7 +144,7 @@ pub(crate) fn layers(db: &dyn Db, program: Program, under: Program) -> bool {
             K::CALL_EXPR | K::METHOD_CALL_EXPR | K::IF_EXPR | K::MATCH_EXPR
         )
     };
-    for file in program.files(db).iter().filter(|f| f.mod_ == 0) {
+    for file in program.files(db).iter().filter(|f| f.mod_ == ModId::ROOT) {
         let root = parse(db, file.source).syntax();
         if !calls(&root).is_empty() {
             return false;
@@ -173,7 +174,7 @@ pub(crate) fn layers(db: &dyn Db, program: Program, under: Program) -> bool {
 /// The free const items of the files `roots` to run for their values: those of a type other
 /// than `int` whose initialiser has a call, an `if` or a `match`, and whose name is written in
 /// a const or type argument, or in the initialiser of a const item that is.
-fn run_items(roots: &[SyntaxNode]) -> Vec<(u32, String)> {
+fn run_items(roots: &[SyntaxNode]) -> Vec<(FileId, String)> {
     let idents = |node: &SyntaxNode, into: &mut BTreeSet<String>| {
         for s in node.descendants_of(|k| k == K::PATH_SEGMENT) {
             if let Some(t) = s.token(K::IDENT) {
@@ -212,7 +213,7 @@ fn run_items(roots: &[SyntaxNode]) -> Vec<(u32, String)> {
                 )
             };
             let code = is_code(init.kind()) || !init.descendants_of(is_code).is_empty();
-            consts.push((f as u32, name, init, code));
+            consts.push((FileId::new(f), name, init, code));
         }
     }
     if !consts.iter().any(|c| c.3) {

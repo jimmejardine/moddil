@@ -21,7 +21,7 @@ use super::Inference;
 use crate::hir::{Body, ExprId, ExprKind, PatId, PatKind};
 use crate::items::{Container, ItemTree};
 use crate::traits::Solver;
-use crate::{Callee, Code, Diagnostic, Lang, Ty};
+use crate::{AdtId, Callee, Code, Diagnostic, LangTrait, ParamId, Ty};
 
 /// The diagnostics for the body's borrows of refined values as their bases that could outlive
 /// the check of the call they are lent to.
@@ -34,8 +34,8 @@ pub(super) fn check(
 ) -> Vec<Diagnostic> {
     // The struct whose own impl the body is in, which may break its invariants for a while.
     let own = match owner {
-        crate::Item::Fn(f) => match items.fns[f as usize].container {
-            Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
+        crate::Item::Fn(f) => match items.fns[f].container {
+            Container::Impl(k) => items.impls[k].self_ty.adt(),
             _ => None,
         },
         _ => None,
@@ -111,7 +111,7 @@ struct Lent<'a, 'b> {
     out: &'a Inference,
     solver: &'a mut Solver<'b>,
     /// The struct whose own impl the body is in, if it is in one.
-    own: Option<u32>,
+    own: Option<AdtId>,
     /// The arguments of the calls of functions and methods: where a `&mut` borrow may be lent.
     args: HashSet<ExprId>,
     found: Vec<Diagnostic>,
@@ -133,13 +133,13 @@ impl Lent<'_, '_> {
         // A closure's call takes its arguments as one tuple: none of them is lent.
         if let Callee::Trait { func, .. } = callee
             && let Some(t) = self.items.trait_of(*func)
-            && [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+            && [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
                 .iter()
                 .any(|&l| self.items.lang(l) == Some(t))
         {
             return;
         }
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         let own = usize::from(receiver.is_some());
         // Each written argument with the parameter it is given for.
         let mut given: Vec<(ExprId, usize)> = Vec::new();
@@ -187,7 +187,7 @@ impl Lent<'_, '_> {
                     // What the receiver dereferences to (`b.clear()`, `b` a `Box` of a
                     // refined `Vec`) is what the method is lent.
                     let target = self.out.method_deref(e).and_then(|d| {
-                        let made = &self.items.fns[d.func() as usize].ret;
+                        let made = &self.items.fns[d.func()].ret;
                         match self.solver.deep(&made.subst(d.args())) {
                             Ty::Ref(_, t) => Some((*t).clone()),
                             _ => None,
@@ -332,7 +332,7 @@ impl Lent<'_, '_> {
         let (crate::Item::Fn(f), Some(own)) = (owner, self.own) else {
             return;
         };
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         if !(sig.ret_lends || self.items.holds_mut_borrow(&sig.ret)) {
             return;
         }
@@ -369,7 +369,7 @@ impl Lent<'_, '_> {
         if self.own == Some(*a) {
             return false;
         }
-        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
+        let Some(tr) = self.items.lang_ref(LangTrait::Invariant) else {
             return false;
         };
         matches!(self.solver.implements(ty, &tr), crate::Answer::Yes(_))
@@ -392,14 +392,14 @@ impl Lent<'_, '_> {
         if !self.guarded(place) {
             return None;
         }
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         let param = match &sig.params.get(k)?.ty {
             Ty::Ref(true, t) => (**t).clone(),
             t => t.clone(),
         };
         let Ty::Param(..) = param else { return None };
         let outer = match sig.container {
-            Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
+            Container::Impl(n) => &self.items.impls[n].generics.preds[..],
             _ => &[],
         };
         (sig.generics.preds.iter().chain(outer))
@@ -447,10 +447,10 @@ impl Lent<'_, '_> {
         // A struct with invariants lent to a function of its own impls, which may give back
         // or hand on a borrow of a field as this body may not.
         if let Ty::Adt(a, ..) = place {
-            let sig = &self.items.fns[callee.func() as usize];
+            let sig = &self.items.fns[callee.func()];
             // One of its impls, or a trait's function called for it, which its impl is.
             let own = match (sig.container, callee) {
-                (Container::Impl(n), _) => self.items.impls[n as usize].self_ty.adt() == Some(*a),
+                (Container::Impl(n), _) => self.items.impls[n].self_ty.adt() == Some(*a),
                 (_, Callee::Trait { args, .. }) => {
                     matches!(args.first().map(|t| self.solver.deep(t)), Some(t) if t == *place)
                 }
@@ -460,7 +460,7 @@ impl Lent<'_, '_> {
             return (own && lent && self.guarded(place)).then(|| place.clone());
         }
         let Ty::Refined(..) = place else { return None };
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         let declared = &sig.params.get(k)?.ty;
         let Ty::Ref(true, to) = self.solver.deep(&declared.subst(callee.args())) else {
             return None;
@@ -471,7 +471,8 @@ impl Lent<'_, '_> {
         let Callee::Trait { func, args } = callee else {
             return None;
         };
-        let this = matches!(declared, Ty::Ref(true, t) if matches!(**t, Ty::Param(0, _)));
+        let this =
+            matches!(declared, Ty::Ref(true, t) if matches!(**t, Ty::Param(ParamId::SELF, _)));
         let tr = self.items.trait_ref_of(*func, args)?;
         (this && self.solver.inherits(place, &tr)).then(|| place.clone())
     }
@@ -488,12 +489,12 @@ impl Lent<'_, '_> {
         let Callee::Fn { func, .. } = callee else {
             return false;
         };
-        let sig = &self.items.fns[*func as usize];
+        let sig = &self.items.fns[*func];
         let outer = match sig.container {
-            Container::Impl(n) => &self.items.impls[n as usize].generics.preds[..],
+            Container::Impl(n) => &self.items.impls[n].generics.preds[..],
             _ => &[],
         };
-        let open = |i: u32| {
+        let open = |i: ParamId| {
             let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j == i));
             // In what a value of the type holds too: a field's `dyn Trait<T>`.
             let made = |t: &Ty| {

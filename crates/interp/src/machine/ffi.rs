@@ -11,13 +11,12 @@
 
 #![allow(unsafe_code)]
 
-use moddil_sema::Ty;
+use moddil_sema::{FnId, Item, Ty};
 
 use super::{Machine, Stop};
 use crate::cmem::{self, ctype, size_align};
 use crate::stack::{Frame, Ret};
 use crate::value::{Pointer, Value};
-use moddil_sema::Item;
 
 /// A copy made for a C call, of what a pointer or a struct argument holds: zeroed when the
 /// call is over, so that a secret given to C leaves no copy here (`secret.zero.1`).
@@ -59,7 +58,7 @@ fn c_type_of(items: &moddil_sema::ItemTree, v: &Value) -> Option<Ty> {
             Some(Ty::Num(*n))
         }
         Value::Adt { adt, .. } => {
-            let def = &items.adts[*adt as usize];
+            let def = &items.adts[*adt];
             let ty = Ty::Adt(*adt, def.name.as_str().into(), Vec::new().into());
             (def.repr_c && items.is_c_type(&ty)).then_some(ty)
         }
@@ -84,9 +83,9 @@ impl From<String> for CallStop {
 
 impl Machine<'_> {
     /// Calls C function `f` with `values`: its result.
-    pub(super) fn c_call(&mut self, f: u32, values: &[Value]) -> Result<Value, CallStop> {
+    pub(super) fn c_call(&mut self, f: FnId, values: &[Value]) -> Result<Value, CallStop> {
         let items = self.dispatch.items();
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         let addr = moddil_ffi::lookup(&sig.name)
             .ok_or_else(|| format!("no C library this run has loaded defines `{}`", sig.name))?;
         let mut params: Vec<Ty> = sig.params.iter().map(|p| p.ty.clone()).collect();
@@ -105,7 +104,7 @@ impl Machine<'_> {
                 Value::Foreign(_) => Ty::Ptr(false, Ty::Unit.into()),
                 Value::Ref(_, mutable) => Ty::Ptr(*mutable, Ty::Unit.into()),
                 Value::FnPtr(f) => {
-                    let sig = &items.fns[*f as usize];
+                    let sig = &items.fns[*f];
                     Ty::FnPtr(
                         sig.params.iter().map(|p| p.ty.clone()).collect(),
                         sig.ret.clone().into(),
@@ -119,8 +118,8 @@ impl Machine<'_> {
 
     /// The value of `Rvalue::FnPtr(f)` (`type.fnptr.1`): a C function's address, or the
     /// Moddil function, which crosses to C as a callback.
-    pub(super) fn fn_ptr(&self, f: u32) -> Value {
-        let sig = &self.dispatch.items().fns[f as usize];
+    pub(super) fn fn_ptr(&self, f: FnId) -> Value {
+        let sig = &self.dispatch.items().fns[f];
         if sig.is_c() {
             Value::Foreign(moddil_ffi::lookup(&sig.name).map_or(0, |a| a as u64))
         } else {
@@ -210,7 +209,7 @@ impl Machine<'_> {
         let mut stopped: Option<Stop> = None;
         let mut handler = |id: u64, args: &[u64], out: &mut [u64]| {
             // SAFETY: the machine is waiting in this call, and C calls back on this thread.
-            unsafe { (*this).callback(id as u32, args, out, &mut stopped) }
+            unsafe { (*this).callback(FnId::new(id as usize), args, out, &mut stopped) }
         };
         // SAFETY: the address is the C function the `extern` block (or a `fn` value) names,
         // called with the signature it gives; pointer arguments point into `marshalled` and
@@ -240,12 +239,12 @@ impl Machine<'_> {
     /// Runs the callback C made to function `f` with `args` (a struct's is the address of its
     /// bytes), while a C call runs: its result into `out`, a scalar's word or a struct's
     /// bytes. A trap is kept in `stopped`, and C gets zeros from then on.
-    fn callback(&mut self, f: u32, args: &[u64], out: &mut [u64], stopped: &mut Option<Stop>) {
+    fn callback(&mut self, f: FnId, args: &[u64], out: &mut [u64], stopped: &mut Option<Stop>) {
         if stopped.is_some() {
             return;
         }
         let items = self.dispatch.items();
-        let sig = &items.fns[f as usize];
+        let sig = &items.fns[f];
         let mut values = Vec::new();
         for (p, w) in sig.params.iter().zip(args) {
             values.push(match &p.ty {
@@ -285,7 +284,7 @@ impl Machine<'_> {
             // A trap has no value to give C, and C's frames cannot be left: the process ends,
             // as in native code (`type.fnptr.1`).
             Err(Stop::Trap(t)) if self.callbacks_end => {
-                let src = self.dispatch.items().fns[f as usize].name.clone();
+                let src = self.dispatch.items().fns[f].name.clone();
                 eprintln!(
                     "moddil: a trap ({}) in `{src}`, a Moddil function called from C; the process \
                      ends",
@@ -307,7 +306,7 @@ impl Machine<'_> {
 
     /// Runs function `f` with `values` to its end, above the frames already running: its
     /// result, or why it stopped (with the frames it pushed gone).
-    fn run_callback(&mut self, f: u32, values: Vec<Value>) -> Result<Value, Stop> {
+    fn run_callback(&mut self, f: FnId, values: Vec<Value>) -> Result<Value, Stop> {
         let depth = self.stack.depth();
         let code = self.body(Item::Fn(f));
         self.stack

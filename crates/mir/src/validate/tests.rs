@@ -1,6 +1,6 @@
 //! Each rule of the validator, on a body the compiler built and a test then broke by hand.
 
-use moddil_sema::{Callee, Database, Item, Owner, Program, Src, Ty};
+use moddil_sema::{Callee, Database, FileId, FnId, Item, Owner, ParamId, Program, Src, Ty};
 use moddil_syntax::TextRange;
 use moddil_syntax::target::Target;
 
@@ -40,9 +40,9 @@ fn function<'db>(db: &'db Database, name: &str) -> (Program, Owner<'db>) {
     let program = crate::checked(db, TEXT);
     let items = moddil_sema::item_tree(db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == name && f.src == Src::File(0))
+        .position(|f| f.name == name && f.src == Src::File(FileId::new(0)))
         .expect("a function of the text");
-    (program, Owner::new(db, program, Item::Fn(f as u32)))
+    (program, Owner::new(db, program, Item::Fn(FnId::new(f))))
 }
 
 /// The rules the body of `name` breaks at `phase` once `brake` has changed it. As the compiler
@@ -403,7 +403,7 @@ fn a_call_names_a_function_and_gives_it_its_arguments() {
     let rules = broken("calls", Phase::ForTarget, |b| {
         if let Terminator::Call { callee, .. } = call(b) {
             *callee = Callee::Fn {
-                func: u32::MAX,
+                func: FnId::new(u32::MAX as usize),
                 args: Vec::new(),
             };
         }
@@ -449,7 +449,7 @@ fn an_instance_has_no_type_parameter() {
     assert_eq!(broken("calls", Phase::Instance, |_| {}), []);
     let rules = broken("calls", Phase::Instance, |b| {
         b.locals
-            .push(crate::LocalDecl::temp(Ty::Param(0, "T".into())));
+            .push(crate::LocalDecl::temp(Ty::Param(ParamId::SELF, "T".into())));
     });
     assert_eq!(rules, [Rule::Concrete]);
     // An array's length is a number.

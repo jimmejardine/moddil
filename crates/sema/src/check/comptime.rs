@@ -3,8 +3,8 @@
 //! effect and no error.
 
 use crate::hir::ExprKind;
-use crate::items::Lang;
-use crate::{Callee, Code, Db, Diagnostic, Item, Program, Ty};
+use crate::items::LangTrait;
+use crate::{Callee, Code, Db, Diagnostic, FnId, Item, Program, Ty};
 
 /// The contracts of `owner`'s body are pure: no assignment, and no call of a function with an
 /// effect or an error (E1102); and `old(e)` is of a `Clone` value (E1103), kept as a copy or a
@@ -69,8 +69,8 @@ fn contracts(
         };
         // A borrow by `&mut` of what outlives the clause lets what is called change it: a
         // contract a build leaves out would then change what the program does.
-        let lent = |func: u32| {
-            let sig = &items.fns[func as usize];
+        let lent = |func: FnId| {
+            let sig = &items.fns[func];
             (given.iter().zip(&sig.params))
                 .filter(|(_, p)| matches!(p.ty, Ty::Ref(true, _)))
                 .filter(|(a, _)| !matches!(body.exprs[**a].kind, ExprKind::Ref { .. }))
@@ -98,12 +98,12 @@ fn contracts(
             _ if called.is_some() => called,
             _ => match types.callee(e) {
                 Some(Callee::Fn { func, .. }) => {
-                    let f = fx.fns.get(*func as usize);
+                    let f = fx.fns.get(*func);
                     f.filter(|f| !f.needs.is_empty() || f.fails != Ty::Never)
                         .map(|_| {
                             format!(
                                 "{what} has no effect and no error, so it cannot call `{}`",
-                                items.fns[*func as usize].name
+                                items.fns[*func].name
                             )
                         })
                 }
@@ -115,7 +115,7 @@ fn contracts(
         }
     }
     let mut solver = crate::traits::Solver::new(items, &[]);
-    let clone = items.lang_ref(Lang::Clone);
+    let clone = items.lang_ref(LangTrait::Clone);
     for &(local, e) in &body.olds {
         let t = types.local(local);
         let cloned = clone
@@ -150,13 +150,13 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         let item = owner.item(db);
         let whole = match item {
             Item::Fn(i) => {
-                let sig = &items.fns[i as usize];
+                let sig = &items.fns[i];
                 // A struct's invariants, derived into its `__Invariant` impl's `__holds`.
                 if let crate::items::Container::Impl(k) = sig.container
-                    && items.impls[k as usize]
+                    && items.impls[k]
                         .trait_ref
                         .as_ref()
-                        .is_some_and(|t| items.lang(Lang::Invariant) == Some(t.trait_))
+                        .is_some_and(|t| items.lang(LangTrait::Invariant) == Some(t.trait_))
                 {
                     out.extend(crate::in_file(
                         items,
@@ -178,7 +178,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         // (`contract.trait.1`).
         let whole_contract = match item {
             Item::Fn(i) => matches!(
-                items.fns[i as usize].contract(),
+                items.fns[i].contract(),
                 Some((
                     _,
                     crate::items::ContractPart::Requires | crate::items::ContractPart::Olds
@@ -236,7 +236,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             if pointers.contains(&e) {
                 continue;
             }
-            let f = &items.fns[*func as usize];
+            let f = &items.fns[*func];
             if f.src.is_file() && !f.is_const {
                 ds.push(Diagnostic::error(
                     Code::E1001,
@@ -250,10 +250,10 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         }
         if whole
             && let Item::Fn(i) = item
-            && let Some(effects) = fx.fns.get(i as usize)
+            && let Some(effects) = fx.fns.get(i)
             && !effects.needs.is_empty()
         {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             ds.push(Diagnostic::error(
                 Code::E1002,
                 sig.name_range,

@@ -1,6 +1,6 @@
 //! Expressions: each kind of syntax tree expression as HIR.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use moddil_project::Capability;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
@@ -12,7 +12,7 @@ use crate::hir::{
 };
 use crate::items::{Def, SelfKind, Shape};
 use crate::resolve::{generic_args, path_segments};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FnId, ParamId, TraitId, Ty};
 
 impl Lowerer<'_> {
     pub(super) fn expr(&mut self, e: &ast::Expr) -> ExprId {
@@ -50,9 +50,9 @@ impl Lowerer<'_> {
             ast::Expr::Path(_) => match self.resolve(&node) {
                 // An enum's name followed by something that is not one of its variants.
                 Some(Resolved::AssocFn(Ty::Adt(a, ..), name, at, _))
-                    if self.items.adts[a as usize].is_enum =>
+                    if self.items.adts[a].is_enum =>
                 {
-                    let ty = &self.items.adts[a as usize].name;
+                    let ty = &self.items.adts[a].name;
                     self.report(
                         Code::E0101,
                         at,
@@ -60,7 +60,7 @@ impl Lowerer<'_> {
                     );
                     self.missing(range)
                 }
-                Some(Resolved::Fn(func, _)) if self.items.fns[func as usize].deriver.is_some() => {
+                Some(Resolved::Fn(func, _)) if self.items.fns[func].deriver.is_some() => {
                     self.report(
                         Code::E1006,
                         range,
@@ -68,7 +68,7 @@ impl Lowerer<'_> {
                     );
                     self.missing(range)
                 }
-                Some(Resolved::Fn(func, _)) if self.items.fns[func as usize].part.is_some() => {
+                Some(Resolved::Fn(func, _)) if self.items.fns[func].part.is_some() => {
                     self.report(
                         Code::E1006,
                         range,
@@ -76,15 +76,13 @@ impl Lowerer<'_> {
                     );
                     self.missing(range)
                 }
-                Some(Resolved::Fn(func, args))
-                    if !self.items.fns[func as usize].is_const_item() =>
-                {
+                Some(Resolved::Fn(func, args)) if !self.items.fns[func].is_const_item() => {
                     let callee = self.alloc(ExprKind::Fn { func, args }, range);
                     self.fn_value(callee, func, range)
                 }
                 // A trait's const (`T::N`, `item.const.assoc.1`): its value, a call of it.
                 Some(r @ Resolved::TraitFn(_, func, ..))
-                    if self.items.fns[func as usize].is_const_item() =>
+                    if self.items.fns[func].is_const_item() =>
                 {
                     let callee = self.resolved(r, range);
                     self.const_use(callee, range)
@@ -96,7 +94,7 @@ impl Lowerer<'_> {
                 Some(Resolved::AssocFn(ty, name, at, args))
                     if self
                         .inherent_fn(&ty, &name)
-                        .is_some_and(|f| self.items.fns[f as usize].is_const_item()) =>
+                        .is_some_and(|f| self.items.fns[f].is_const_item()) =>
                 {
                     let callee = self.resolved(Resolved::AssocFn(ty, name, at, args), range);
                     self.const_use(callee, range)
@@ -321,7 +319,7 @@ impl Lowerer<'_> {
     }
 
     /// A single-segment path naming a const parameter in scope (and no local).
-    fn const_param(&self, node: &SyntaxNode) -> Option<u32> {
+    fn const_param(&self, node: &SyntaxNode) -> Option<ParamId> {
         let segs = node.child(K::PATH).and_then(|p| path_segments(&p))?;
         let [one] = segs.as_slice() else {
             return None;
@@ -330,7 +328,7 @@ impl Lowerer<'_> {
             return None;
         }
         let i = self.types.params.iter().rposition(|p| p.name == one.name)?;
-        self.types.params[i].konst.then_some(i as u32)
+        self.types.params[i].konst.then_some(ParamId::new(i))
     }
 
     /// `[a, b, c]` or `[x; n]` (`expr.array.1`).
@@ -479,7 +477,7 @@ impl Lowerer<'_> {
         let target = match resolved {
             _ if variant_lit.is_some() => variant_lit,
             _ if names_template => match self.template.and_then(|t| t.adt) {
-                Some(adt) if self.items.adts[adt as usize].is_enum => {
+                Some(adt) if self.items.adts[adt].is_enum => {
                     self.report(
                         Code::E1007,
                         range,
@@ -501,7 +499,7 @@ impl Lowerer<'_> {
             },
             _ if named.is_some() => match named {
                 Some(Ty::Adt(adt, _, args))
-                    if !self.items.adts[adt as usize].is_enum
+                    if !self.items.adts[adt].is_enum
                         && self.items.variant(adt, 0).shape == Shape::Named =>
                 {
                     ty_args = args.to_vec();
@@ -523,7 +521,7 @@ impl Lowerer<'_> {
                 if def.shape == Shape::Named {
                     Some((adt, variant))
                 } else {
-                    let path = self.items.adts[adt as usize].path(variant);
+                    let path = self.items.adts[adt].path(variant);
                     self.report(
                         Code::E0111,
                         range,
@@ -563,7 +561,7 @@ impl Lowerer<'_> {
                     }
                 }
                 None => {
-                    let path = self.items.adts[adt as usize].path(variant);
+                    let path = self.items.adts[adt].path(variant);
                     self.report(
                         Code::E0107,
                         name_range,
@@ -587,7 +585,7 @@ impl Lowerer<'_> {
                 Some((_, Some(func))) => {
                     // Of a type that names a type parameter, it has the literal's type
                     // arguments, which the check gives it.
-                    let holes = self.items.fns[func as usize].generics.params.len();
+                    let holes = self.items.fns[func].generics.params.len();
                     let callee = self.alloc(
                         ExprKind::Fn {
                             func,
@@ -602,7 +600,7 @@ impl Lowerer<'_> {
             }
         }
         if !missing.is_empty() {
-            let path = self.items.adts[adt as usize].path(variant);
+            let path = self.items.adts[adt].path(variant);
             self.report(
                 Code::E0207,
                 range,
@@ -937,31 +935,31 @@ impl Lowerer<'_> {
                 None => return self.missing(range),
             }
         }
-        let lang = |cx: &Self, tr: Lang, method: &str| -> Option<(u32, u32)> {
+        let lang = |cx: &Self, tr: LangTrait, method: &str| -> Option<(TraitId, FnId)> {
             let t = cx.items.lang(tr)?;
-            let f = cx.items.traits[t as usize]
+            let f = cx.items.traits[t]
                 .methods
                 .iter()
                 .copied()
-                .find(|&f| cx.items.fns[f as usize].name == method)?;
+                .find(|&f| cx.items.fns[f].name == method)?;
             Some((t, f))
         };
         let (Some((into_t, into_f)), Some((iter_t, next_f)), Some(option)) = (
-            lang(self, Lang::IntoIterator, "into_iter"),
-            lang(self, Lang::Iterator, "next"),
-            self.items.lang(Lang::Option),
+            lang(self, LangTrait::IntoIterator, "into_iter"),
+            lang(self, LangTrait::Iterator, "next"),
+            self.items.lang(LangType::Option),
         ) else {
             return self.unsupported(range, "`for` without the prelude's iterators");
         };
         let variant = |cx: &Self, name: &str| {
-            cx.items.adts[option as usize]
+            cx.items.adts[option]
                 .variants
                 .iter()
                 .position(|v| v.name == name)
                 .unwrap_or(0) as u32
         };
         let (some, none) = (variant(self, "Some"), variant(self, "None"));
-        let trait_fn = |cx: &mut Self, trait_: u32, func: u32| {
+        let trait_fn = |cx: &mut Self, trait_: TraitId, func: FnId| {
             cx.alloc(
                 ExprKind::TraitFn {
                     trait_,
@@ -1123,9 +1121,9 @@ impl Lowerer<'_> {
             .first()
             .is_some_and(|p| p.syntax().text_range().start == range.start);
         let (name, ends) = match (starts, parts.len(), inclusive) {
-            (true, 2, false) => (Lang::Range, true),
-            (true, 2, true) => (Lang::RangeInclusive, true),
-            (true, 1, false) => (Lang::RangeFrom, false),
+            (true, 2, false) => (LangType::Range, true),
+            (true, 2, true) => (LangType::RangeInclusive, true),
+            (true, 1, false) => (LangType::RangeFrom, false),
             _ => return self.unsupported(range, "this kind of range"),
         };
         let Some(adt) = self.items.lang(name) else {
@@ -1516,7 +1514,7 @@ impl Lowerer<'_> {
             }
             let resolved = self.resolve(c.syntax());
             if let Some(Resolved::Fn(func, _)) = &resolved
-                && self.items.fns[*func as usize].deriver.is_some()
+                && self.items.fns[*func].deriver.is_some()
             {
                 self.report(
                     Code::E1006,
@@ -1526,7 +1524,7 @@ impl Lowerer<'_> {
                 return self.missing(range);
             }
             if let Some(Resolved::Fn(func, _)) = &resolved
-                && let Some(part) = &self.items.fns[*func as usize].part
+                && let Some(part) = &self.items.fns[*func].part
             {
                 return self.part_call(*func, part, node);
             }
@@ -1636,8 +1634,8 @@ impl Lowerer<'_> {
     /// Function `func`, named by `callee`, used as a value (`expr.fn-value.1`): a closure taking
     /// its arguments and calling it, so it implements the closure traits with the function's
     /// signature, and the needs of its effects are met where it is named.
-    fn fn_value(&mut self, callee: ExprId, func: u32, range: TextRange) -> ExprId {
-        let n = self.items.fns[func as usize].params.len();
+    fn fn_value(&mut self, callee: ExprId, func: FnId, range: TextRange) -> ExprId {
+        let n = self.items.fns[func].params.len();
         self.value_closure(range, n, |this, args| {
             let call = this.alloc(ExprKind::Call { callee, args }, range);
             // Its errors pass on, as the function's do.
@@ -1647,23 +1645,23 @@ impl Lowerer<'_> {
 
     /// The function of an inherent impl of `ty` called `name`, if there is one: what
     /// `Type::name` names as a value.
-    fn inherent_fn(&self, ty: &Ty, name: &str) -> Option<u32> {
+    fn inherent_fn(&self, ty: &Ty, name: &str) -> Option<FnId> {
         let same = |t: &Ty| match (t, ty) {
             (Ty::Adt(a, ..), Ty::Adt(b, ..)) => a == b,
             (t, u) => t == u,
         };
-        let fns: Vec<u32> = self
+        let fns: Vec<FnId> = self
             .items
             .impls
             .iter()
             .filter(|i| i.trait_ref.is_none() && same(&i.self_ty))
             .flat_map(|i| i.methods.iter().copied())
-            .filter(|&f| self.items.fns[f as usize].name == name)
+            .filter(|&f| self.items.fns[f].name == name)
             .collect();
         // The function without `self` first (`item.impl.same-name.1`).
         fns.iter()
             .copied()
-            .find(|&f| self.items.fns[f as usize].self_kind.is_none())
+            .find(|&f| self.items.fns[f].self_kind.is_none())
             .or_else(|| fns.first().copied())
     }
 
@@ -1764,7 +1762,7 @@ impl Lowerer<'_> {
         let Some((trait_ref, _)) = found else {
             return self.missing(range);
         };
-        let def = &self.items.traits[trait_ref.trait_ as usize];
+        let def = &self.items.traits[trait_ref.trait_];
         if let Some(why) = self.items.not_dyn(trait_ref.trait_, false) {
             let name = def.name.clone();
             self.error(Diagnostic::unsupported(
@@ -1773,8 +1771,11 @@ impl Lowerer<'_> {
             ));
             return self.missing(range);
         }
-        let traits =
-            crate::traits::with_supertraits(self.items, &Ty::Param(0, "Self".into()), &trait_ref);
+        let traits = crate::traits::with_supertraits(
+            self.items,
+            &Ty::Param(ParamId::SELF, "Self".into()),
+            &trait_ref,
+        );
         let mut methods = Vec::new();
         for f in node
             .child(K::IMPL_BODY)
@@ -1788,11 +1789,11 @@ impl Lowerer<'_> {
                 .map(|n| n.text())
                 .unwrap_or_default();
             // The trait's method, or a supertrait's (`expr.anon-impl.1`).
-            let def = &self.items.traits[trait_ref.trait_ as usize];
+            let def = &self.items.traits[trait_ref.trait_];
             let Some(func) = traits
                 .iter()
-                .flat_map(|t| self.items.traits[t.trait_ as usize].methods.iter().copied())
-                .find(|&m| self.items.fns[m as usize].name == name)
+                .flat_map(|t| self.items.traits[t.trait_].methods.iter().copied())
+                .find(|&m| self.items.fns[m].name == name)
             else {
                 let t = def.name.clone();
                 self.report(
@@ -1818,7 +1819,7 @@ impl Lowerer<'_> {
                 ));
                 continue;
             }
-            let wanted = self.items.fns[func as usize].self_kind;
+            let wanted = self.items.fns[func].self_kind;
             if written != wanted {
                 let shown = |k: Option<SelfKind>| match k {
                     Some(SelfKind::Ref) => "`&self`",
@@ -1849,9 +1850,9 @@ impl Lowerer<'_> {
             methods.push((func, closure));
         }
         for t in &traits {
-            let def = &self.items.traits[t.trait_ as usize];
+            let def = &self.items.traits[t.trait_];
             for &m in &def.methods {
-                let sig = &self.items.fns[m as usize];
+                let sig = &self.items.fns[m];
                 if sig.has_body || methods.iter().any(|&(f, _)| f == m) {
                     continue;
                 }
@@ -1956,13 +1957,13 @@ impl Lowerer<'_> {
     fn ctor_call(
         &mut self,
         range: TextRange,
-        adt: u32,
+        adt: AdtId,
         variant: u32,
         ty_args: Vec<Ty>,
         args: Vec<ExprId>,
     ) -> ExprId {
         let def = self.items.variant(adt, variant);
-        let path = self.items.adts[adt as usize].path(variant);
+        let path = self.items.adts[adt].path(variant);
         if def.shape != Shape::Tuple {
             self.report(
                 Code::E0111,

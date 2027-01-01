@@ -54,7 +54,7 @@ use cranelift_module::{
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use moddil_layout::TargetSpec;
 use moddil_mir::{Code, Instance, Instances, Shim};
-use moddil_sema::{Database, Item, ItemTree, Program, Ty};
+use moddil_sema::{Database, Item, ItemTree, ModId, Program, Ty};
 use sha2::{Digest, Sha256};
 
 use super::build::LISTED;
@@ -76,9 +76,9 @@ pub(super) struct Part {
     /// Every function the program compiles to, with the name its symbol has in every part.
     names: Rc<Instances>,
     /// The unit of each of them.
-    units: Rc<Vec<u32>>,
+    units: Rc<Vec<ModId>>,
     /// The unit this module is.
-    me: u32,
+    me: ModId,
     site_base: DataId,
     /// Where the parts are loaded together. Linked together, a vtable's type number is
     /// the part's own, which nothing reads ([`build`]).
@@ -507,14 +507,14 @@ fn lower<'db>(
     };
     let items = moddil_sema::item_tree(db, program);
     let files = program.files(db);
-    let units: Vec<u32> = (reached.instances.iter())
+    let units: Vec<ModId> = (reached.instances.iter())
         .map(|(code, _)| unit_of(items, files, code))
         .collect();
     let units = Rc::new(units);
     let names = Rc::new(reached.instances);
     let flag = |flags: &[bool], i: usize| flags.get(i).copied().unwrap_or(false);
     // The program's own first, which has the entries; then the others, in their order.
-    let mut order: Vec<u32> = units.iter().copied().filter(|u| *u != OWN).collect();
+    let mut order: Vec<ModId> = units.iter().copied().filter(|u| *u != OWN).collect();
     order.sort_unstable();
     order.dedup();
     order.insert(0, OWN);
@@ -582,7 +582,7 @@ fn lower<'db>(
                     item: Item::Fn(f),
                     targs,
                 }) = code
-                    && items.fns[*f as usize].is_const_item()
+                    && items.fns[*f].is_const_item()
                 {
                     let layout = c.layouts.of(&ret)?;
                     c.static_slot(*f, targs, &layout)?;

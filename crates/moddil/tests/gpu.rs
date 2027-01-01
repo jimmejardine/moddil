@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use moddil_layout::{Layouts, NATIVE_WORD};
-use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
+use moddil_sema::{Database, Program, Ty};
 
 use moddil_test_support::{repo, write};
 
@@ -12,32 +12,7 @@ use common::tmp;
 
 fn program(db: &Database, path: &Path) -> Program {
     let project = moddil_project::load(path).expect("the example loads");
-    let files = project
-        .files
-        .iter()
-        .map(|f| ProgramFile {
-            source: SourceFile::new(db, f.display.clone(), f.text.clone()),
-            mod_: f.mod_,
-            module: f.module.clone(),
-            exe: f.exe,
-            compiler_from: None,
-        })
-        .collect();
-    let mods = project
-        .mods
-        .iter()
-        .map(|m| ModInfo {
-            name: m.name.clone(),
-            deps: m.deps.clone(),
-            stub: m.stub,
-            capabilities: m.capabilities,
-            alloc_checked: m.alloc_checked,
-            contracts_tested: m.contracts_tested,
-            contracts: m.contracts.clone(),
-            config: m.config.values(),
-        })
-        .collect();
-    Program::new(db, files, mods, moddil_syntax::target::Target::host())
+    moddil_sema::Checks::of(db, &project).program()
 }
 
 /// The WGSL of kernel `name` of the program at `root`.
@@ -53,9 +28,8 @@ fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
     let items = moddil_sema::item_tree(&db, program);
     let kernel = items
         .fns
-        .iter()
-        .position(|f| f.is_kernel() && f.name == name)
-        .unwrap_or_else(|| panic!("the kernel `{name}`")) as u32;
+        .id_of(|f| f.is_kernel() && f.name == name)
+        .unwrap_or_else(|| panic!("the kernel `{name}`"));
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -383,9 +357,9 @@ fn a_function_a_kernel_calls_fails_to_its_caller() {
     let db = Database::default();
     let program = program(&db, &root);
     let items = moddil_sema::item_tree(&db, program);
-    let kernel = (items.fns.iter())
-        .position(|f| f.is_kernel() && f.name == "requires_even")
-        .expect("the kernel") as u32;
+    let kernel = (items.fns)
+        .id_of(|f| f.is_kernel() && f.name == "requires_even")
+        .expect("the kernel");
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let (_, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));

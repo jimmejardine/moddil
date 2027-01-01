@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 use moddil_layout::{Layouts, Scalar, Shape, Tag};
 use moddil_mir::{Body, Mono, Terminator, TrapClass};
-use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty};
+use moddil_sema::{Callee, Code, Db, Diagnostic, FnId, Item, ItemTree, Owner, Program, Src, Ty};
 use moddil_syntax::TextRange;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Function, GlobalVariable, Handle, Module, Span, Type};
@@ -83,7 +83,7 @@ const U: Span = Span::UNDEFINED;
 
 /// The kernel a value of type `k` runs: a function marked `#[kernel]`, named as a value, is a
 /// closure that calls it.
-pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
+pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<FnId> {
     let items = moddil_sema::item_tree(db, program);
     let Ty::Closure(c) = k else {
         return None;
@@ -93,7 +93,7 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
         Terminator::Call {
             callee: Callee::Fn { func, .. },
             ..
-        } if items.fns[*func as usize].is_kernel() => Some(*func),
+        } if items.fns[*func].is_kernel() => Some(*func),
         _ => None,
     })
 }
@@ -106,7 +106,7 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
 pub fn wgsl(
     db: &dyn Db,
     program: Program,
-    kernel: u32,
+    kernel: FnId,
     offsets: Offsets<'_>,
 ) -> Result<String, CompileError> {
     wgsl_sites(db, program, kernel, offsets).map(|(text, _)| text)
@@ -120,7 +120,7 @@ pub fn wgsl(
 pub fn wgsl_sites(
     db: &dyn Db,
     program: Program,
-    kernel: u32,
+    kernel: FnId,
     offsets: Offsets<'_>,
 ) -> Result<(String, Vec<Site>), CompileError> {
     let lowered = lower(db, program, kernel, offsets)?;
@@ -177,7 +177,7 @@ pub fn bytes_read(
 pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     let mut out = Vec::new();
-    for (k, sig) in items.fns.iter().enumerate() {
+    for (k, sig) in items.fns.entries() {
         let Src::File(file) = sig.src else { continue };
         if !sig.is_kernel() || !sig.has_body {
             continue;
@@ -189,7 +189,7 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         // The parameters' layout does not matter here, only that they can be read: a native
         // target's.
         let mut layouts = Layouts::new(items, Scalar::I64);
-        let Err(why) = lower(db, program, k as u32, &mut layouts).and_then(|lowered| {
+        let Err(why) = lower(db, program, k, &mut layouts).and_then(|lowered| {
             validate(&lowered.module)
                 .map_err(|e| CompileError::internal(format!("its WGSL does not validate: {e}")))
         }) else {
@@ -219,7 +219,7 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 pub fn module(
     db: &dyn Db,
     program: Program,
-    kernel: u32,
+    kernel: FnId,
     offsets: Offsets<'_>,
 ) -> Result<Module, CompileError> {
     lower(db, program, kernel, offsets).map(|lowered| lowered.module)
@@ -244,7 +244,7 @@ struct Lowered {
 fn lower(
     db: &dyn Db,
     program: Program,
-    kernel: u32,
+    kernel: FnId,
     offsets: Offsets<'_>,
 ) -> Result<Lowered, CompileError> {
     let items = moddil_sema::item_tree(db, program);

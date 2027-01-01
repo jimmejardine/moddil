@@ -9,8 +9,7 @@ mod text;
 use moddil_mir::{
     ConvertOp, FloatOp, IntOp, Intrinsic, MemOp, PackedOp, PtrOp, SliceOp, StrOp, TrapClass,
 };
-use moddil_sema::Lang;
-use moddil_sema::{ItemTree, Num, Ty};
+use moddil_sema::{AdtId, ItemTree, LangType, Num, Ty};
 
 use crate::stack::Stack;
 use crate::value::{Pointer, Value};
@@ -24,28 +23,28 @@ pub(crate) struct Natives<'a> {
 /// The prelude's and `core`'s items the interpreter asks about at each built-in call, by index,
 /// found once: `Option` and `Ordering` with their variants, `Simd` and `Mask`.
 struct Prelude {
-    option: u32,
+    option: AdtId,
     some: u32,
     none: u32,
-    ordering: u32,
+    ordering: AdtId,
     less: u32,
     equal: u32,
     greater: u32,
-    simd: u32,
-    mask: u32,
+    simd: AdtId,
+    mask: AdtId,
 }
 
 impl<'a> Natives<'a> {
     pub(crate) fn new(items: &'a ItemTree) -> Self {
-        let adt = |key: Lang| items.lang(key).expect("a prelude type");
-        let variant = |adt: u32, name: &str| {
-            items.adts[adt as usize]
+        let adt = |key: LangType| items.lang(key).expect("a prelude type");
+        let variant = |adt: AdtId, name: &str| {
+            items.adts[adt]
                 .variants
                 .iter()
                 .position(|v| v.name == name)
                 .expect("a variant") as u32
         };
-        let (option, ordering) = (adt(Lang::Option), adt(Lang::Ordering));
+        let (option, ordering) = (adt(LangType::Option), adt(LangType::Ordering));
         Natives {
             items,
             prelude: Prelude {
@@ -56,8 +55,8 @@ impl<'a> Natives<'a> {
                 less: variant(ordering, "Less"),
                 equal: variant(ordering, "Equal"),
                 greater: variant(ordering, "Greater"),
-                simd: adt(Lang::Simd),
-                mask: adt(Lang::Mask),
+                simd: adt(LangType::Simd),
+                mask: adt(LangType::Mask),
             },
         }
     }
@@ -246,7 +245,7 @@ impl<'a> Natives<'a> {
     }
 
     /// A handle of the prelude's: a `Task`, `Sender` or `Receiver` for index `i`.
-    pub(crate) fn handle(&self, name: Lang, i: usize) -> Value {
+    pub(crate) fn handle(&self, name: LangType, i: usize) -> Value {
         Value::Adt {
             adt: self.prelude_adt(name),
             variant: 0,
@@ -255,7 +254,7 @@ impl<'a> Natives<'a> {
     }
 
     /// A value of the prelude's struct `name`, which has no fields (`Closed`).
-    pub(crate) fn unit_struct(&self, name: Lang) -> Value {
+    pub(crate) fn unit_struct(&self, name: LangType) -> Value {
         Value::Adt {
             adt: self.prelude_adt(name),
             variant: 0,
@@ -266,7 +265,7 @@ impl<'a> Natives<'a> {
     /// The prelude's `Trapped { class, at, note }`.
     pub(crate) fn trapped(&self, class: &str, at: &str, note: &str) -> Value {
         Value::Adt {
-            adt: self.prelude_adt(Lang::Trapped),
+            adt: self.prelude_adt(LangType::Trapped),
             variant: 0,
             fields: vec![
                 crate::value::make_string(self.items, class),
@@ -281,7 +280,7 @@ impl<'a> Natives<'a> {
         self.option(v)
     }
 
-    fn prelude_adt(&self, key: Lang) -> u32 {
+    fn prelude_adt(&self, key: LangType) -> AdtId {
         self.items.lang(key).expect("a prelude type")
     }
 
@@ -304,7 +303,7 @@ impl<'a> Natives<'a> {
                 }
             }
             Value::Owned(held) => self.ends(&held.0, load, out, shared),
-            Value::Adt { adt, fields, .. } if self.items.lang(Lang::Rc) == Some(*adt) => {
+            Value::Adt { adt, fields, .. } if self.items.lang(LangType::Rc) == Some(*adt) => {
                 // Its box's last field: the value, unless it is a `dyn` one.
                 if let Some(Value::Adt { fields, .. }) = fields.first().map(load)
                     && let Some(value) = fields.last()
@@ -333,7 +332,7 @@ impl<'a> Natives<'a> {
             }
             Value::Adt { adt, fields, .. } => {
                 let cell = self.items.core_item("cell", "UnsafeCell");
-                let opaque = self.items.lang(Lang::Rc) == Some(*adt)
+                let opaque = self.items.lang(LangType::Rc) == Some(*adt)
                     || cell == Some(moddil_sema::Def::Adt(*adt));
                 if !opaque && !self.end(v, out) {
                     for v in fields {
@@ -352,9 +351,9 @@ impl<'a> Natives<'a> {
             return false;
         };
         let is = |key| self.items.lang(key) == Some(*adt);
-        let sends = is(Lang::Sender);
+        let sends = is(LangType::Sender);
         match fields.first() {
-            Some(Value::Int(c)) if sends || is(Lang::Receiver) => {
+            Some(Value::Int(c)) if sends || is(LangType::Receiver) => {
                 out.push((*c as usize, sends));
                 true
             }

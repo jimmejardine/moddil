@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use moddil_sema::{
-    Callee, ClosureTy, Db, Item, ItemTree, Lang, Owner, Program, Solver, TraitRef, Ty,
+    Callee, ClosureTy, Db, FnId, Item, ItemTree, LangTrait, LangType, Owner, Program, Solver,
+    TraitRef, Ty,
 };
 use moddil_syntax::target::Target;
 
@@ -73,7 +74,7 @@ pub enum Code {
     /// its base ([`Slot::Kept`], `refine.base.2`): the type, the method and the trait's
     /// arguments. Given what the method is, it calls the base's and then asks the
     /// refinement's predicate of what `self` points to, which the method may have changed.
-    KeptThunk(Ty, u32, Vec<Ty>),
+    KeptThunk(Ty, FnId, Vec<Ty>),
     /// What a call by value runs of a closure, by its type, whose body is the one a call
     /// through a borrow runs: a closure that moves no capture out, and owns something to drop
     /// ([`Mono::once`], `expr.closure.capture.1`). Given the closure and its arguments' tuple
@@ -124,16 +125,16 @@ pub enum Call {
     /// A built-in function, with the call's type arguments.
     Intrinsic(Intrinsic, Vec<Ty>),
     /// A C function (`ffi.extern.1`), in the platform's C convention.
-    Foreign(u32),
+    Foreign(FnId),
     /// A stub mod's function without a body (`mod.stub.1`): calling it traps.
-    Stub(u32),
+    Stub(FnId),
     /// A `fn` value called (`type.fnptr.1`) with its arguments' tuple: the function it names,
     /// of these parameters and this result.
     FnPtr(Vec<Ty>, Ty),
     /// A method called through a `dyn` value: the method of the type it holds.
     Dyn {
         /// The trait's method.
-        method: u32,
+        method: FnId,
         /// The call's type arguments, the first the `dyn` type: a runner that knows the type
         /// the value holds asks [`Mono::method`] with it in its place.
         targs: Vec<Ty>,
@@ -163,7 +164,7 @@ pub enum Call {
     /// result. (Of another trait's method it would be a bug.)
     Copy {
         /// The trait's method.
-        method: u32,
+        method: FnId,
     },
 }
 
@@ -201,7 +202,7 @@ pub fn concrete(db: &dyn Db, program: Program, ty: &Ty, targs: &[Ty]) -> Ty {
 }
 
 /// What a trait method runs for its type arguments, as found so far.
-type Witnesses = HashMap<(u32, Vec<Ty>), Rc<Call>>;
+type Witnesses = HashMap<(FnId, Vec<Ty>), Rc<Call>>;
 
 /// A program for one target, as its instances see it. It keeps what it has found: which
 /// function each call of a trait's method runs for its type arguments (a witness table), and
@@ -214,7 +215,7 @@ pub struct Mono<'db> {
     kinds: RefCell<Vec<Option<FnKind>>>,
     methods: RefCell<Witnesses>,
     /// `Buf`'s `as_mut_slice` and `__free`, which drop glue calls, once found.
-    buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
+    buf_fns: std::cell::OnceCell<Option<(FnId, FnId)>>,
     /// Whether each type asked about can own an `Rc`.
     holds_rc: RefCell<HashMap<Ty, bool>>,
     shares_end: RefCell<HashMap<Ty, bool>>,
@@ -592,9 +593,9 @@ impl<'db> Mono<'db> {
         let Ty::Adt(a, _, args) = end else {
             return None;
         };
-        let held = if Some(*a) == self.items.lang(Lang::Sender) {
+        let held = if Some(*a) == self.items.lang(LangType::Sender) {
             if lent { SenderLent } else { SenderHeld }
-        } else if Some(*a) == self.items.lang(Lang::Receiver) {
+        } else if Some(*a) == self.items.lang(LangType::Receiver) {
             if lent { ReceiverLent } else { ReceiverHeld }
         } else {
             return None;
@@ -660,8 +661,8 @@ impl<'db> Mono<'db> {
     /// function that returns a status: whether the trait declares that the method can fail
     /// (with whatever errors, as a closure's `call` is declared to). The vtable does not say
     /// what each slot's code can do, so the caller and the code agree by the declaration.
-    pub fn slot_fails(&self, method: u32) -> bool {
-        self.items.fns[method as usize].fails != Ty::Never
+    pub fn slot_fails(&self, method: FnId) -> bool {
+        self.items.fns[method].fails != Ty::Never
     }
 
     /// Puts in `to` the types of what a value of concrete type `ty` holds by value: its fields,
@@ -676,7 +677,7 @@ impl<'db> Mono<'db> {
             Ty::Refined(..) => to.push(items.base(ty)),
             Ty::Array(elem, _) | Ty::Buf(elem) => to.push((**elem).clone()),
             Ty::Adt(a, ..) if !items.is_packed(ty) && !moddil_layout::unsized_adt(items, ty) => {
-                let variants = items.adts[*a as usize].variants.len().max(1);
+                let variants = items.adts[*a].variants.len().max(1);
                 for v in 0..variants {
                     let fields = items.field_types(ty, v as u32);
                     to.extend(fields.iter().map(|f| self.concrete(f, &[])));
@@ -709,7 +710,9 @@ impl<'db> Mono<'db> {
     /// The type `ty` shares, if it is an `Rc`.
     fn rc_of(&self, ty: &Ty) -> Option<Ty> {
         match ty {
-            Ty::Adt(a, _, args) if Some(*a) == self.items.lang(Lang::Rc) => args.first().cloned(),
+            Ty::Adt(a, _, args) if Some(*a) == self.items.lang(LangType::Rc) => {
+                args.first().cloned()
+            }
             _ => None,
         }
     }
@@ -748,11 +751,11 @@ impl<'db> Mono<'db> {
     }
 
     /// The prelude's `Buf::as_mut_slice` and `Buf::__free`.
-    pub(crate) fn buf_fns(&self) -> Option<(u32, u32)> {
+    pub(crate) fn buf_fns(&self) -> Option<(FnId, FnId)> {
         *self.buf_fns.get_or_init(|| {
             let of = |name: &str| {
-                (0..self.items.fns.len() as u32).find(|&f| {
-                    let sig = &self.items.fns[f as usize];
+                self.items.fns.ids().find(|&f| {
+                    let sig = &self.items.fns[f];
                     sig.name == name && matches!(intrinsic(self.items, f), Some(Intrinsic::Buf(_)))
                 })
             };
@@ -779,7 +782,7 @@ impl<'db> Mono<'db> {
     /// isolated.)
     pub fn fails(&self, callee: &Callee) -> Ty {
         let fx = moddil_sema::effects(self.db, self.program);
-        let Some(fx) = fx.fns.get(callee.func() as usize) else {
+        let Some(fx) = fx.fns.get(callee.func()) else {
             return Ty::Never;
         };
         if fx.fails == Ty::Never {
@@ -793,11 +796,11 @@ impl<'db> Mono<'db> {
     }
 
     /// What function `f` is to a call of it.
-    pub fn kind(&self, f: u32) -> FnKind {
-        if let Some(k) = self.kinds.borrow()[f as usize] {
+    pub fn kind(&self, f: FnId) -> FnKind {
+        if let Some(k) = self.kinds.borrow()[f.index()] {
             return k;
         }
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         let kind = if sig.is_c() {
             FnKind::Foreign
         } else if let Some(which) = intrinsic(self.items, f) {
@@ -807,7 +810,7 @@ impl<'db> Mono<'db> {
         } else {
             FnKind::Stub
         };
-        self.kinds.borrow_mut()[f as usize] = Some(kind);
+        self.kinds.borrow_mut()[f.index()] = Some(kind);
         kind
     }
 
@@ -826,7 +829,7 @@ impl<'db> Mono<'db> {
 
     /// What a call of function `f` (not a trait's method to resolve) with the concrete type
     /// arguments `targs` runs.
-    pub fn function(&self, f: u32, targs: Vec<Ty>) -> Call {
+    pub fn function(&self, f: FnId, targs: Vec<Ty>) -> Call {
         // What a trait's function left of a refinement is asked its predicate
         // (`refine.base.2`): the prelude's `__inherited` of one is its `__refined`.
         if matches!(targs.first(), Some(Ty::Refined(..)))
@@ -845,7 +848,7 @@ impl<'db> Mono<'db> {
 
     /// What a call of trait method `method` with the concrete type arguments `targs` (`Self`,
     /// the trait's, then the method's own) runs: found once for each.
-    pub fn method(&self, method: u32, targs: Vec<Ty>) -> Rc<Call> {
+    pub fn method(&self, method: FnId, targs: Vec<Ty>) -> Rc<Call> {
         let key = (method, targs);
         if let Some(found) = self.methods.borrow().get(&key) {
             return found.clone();
@@ -855,9 +858,9 @@ impl<'db> Mono<'db> {
         found
     }
 
-    fn resolve(&self, method: u32, targs: &[Ty]) -> Call {
+    fn resolve(&self, method: FnId, targs: &[Ty]) -> Call {
         let items = self.items;
-        let of = |keys: &[Lang]| {
+        let of = |keys: &[LangTrait]| {
             let t = items.trait_of(method);
             t.is_some() && keys.iter().any(|&k| items.lang(k) == t)
         };
@@ -875,7 +878,7 @@ impl<'db> Mono<'db> {
                 slot: moddil_layout::vtable::methods(items, &targs[0], tr)
                     .iter()
                     .position(|(m, _)| *m == method),
-                closure: [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+                closure: [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
                     .iter()
                     .any(|&k| items.lang(k) == Some(tr.trait_)),
             },
@@ -885,7 +888,14 @@ impl<'db> Mono<'db> {
                     .map(|m| (m.clone(), self.method(method, with_self(m))))
                     .collect(),
             ),
-            Ty::Ref(_, inner) if of(&[Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]) => {
+            Ty::Ref(_, inner)
+                if of(&[
+                    LangTrait::PartialEq,
+                    LangTrait::Eq,
+                    LangTrait::PartialOrd,
+                    LangTrait::Ord,
+                ]) =>
+            {
                 Call::Borrowed(self.method(method, with_self(inner)))
             }
             // A method it leaves out is the trait's default, for the impl's type.
@@ -894,8 +904,8 @@ impl<'db> Mono<'db> {
                 _ => self.function(method, targs.to_vec()),
             },
             // A call of the closure, not another trait's method of it (`Clone::clone`).
-            Ty::Closure(c) if of(&[Lang::FnOnce]) => Call::Closure(self.once(c)),
-            Ty::Closure(c) if of(&[Lang::Fn, Lang::FnMut]) => {
+            Ty::Closure(c) if of(&[LangTrait::FnOnce]) => Call::Closure(self.once(c)),
+            Ty::Closure(c) if of(&[LangTrait::Fn, LangTrait::FnMut]) => {
                 Call::Closure(Code::Item(Instance::closure(c)))
             }
             _ => self.of_impl(method, targs),
@@ -906,7 +916,7 @@ impl<'db> Mono<'db> {
     /// of `targs`), whatever kind of type that is: the impl's method, or the trait's default.
     /// [`Mono::method`] asks this of a type that is not called in a way of its own; a runner
     /// asks it of a `dyn` type whose value does not say what it holds.
-    pub fn of_impl(&self, method: u32, targs: &[Ty]) -> Call {
+    pub fn of_impl(&self, method: FnId, targs: &[Ty]) -> Call {
         match self.items.impl_call(method, &targs[0], targs) {
             Some((f, all)) => self.function(f, all),
             None => Call::Copy { method },
@@ -916,7 +926,7 @@ impl<'db> Mono<'db> {
     /// The `const` item a use of `callee` reads in an instance with type arguments `targs`,
     /// with its own instance's type arguments: a trait's const is the one of the impl for the
     /// type it is read for (`comptime.static.1`). `None` if the type has none.
-    pub fn constant(&self, callee: &Callee, targs: &[Ty]) -> Option<(u32, Vec<Ty>)> {
+    pub fn constant(&self, callee: &Callee, targs: &[Ty]) -> Option<(FnId, Vec<Ty>)> {
         let args: Vec<Ty> = callee
             .args()
             .iter()
@@ -944,7 +954,7 @@ impl<'db> Mono<'db> {
         moddil_layout::vtable::methods(items, ty, tr)
             .iter()
             .map(|(m, t)| match ty {
-                Ty::Closure(c) if items.trait_of(*m) == items.lang(Lang::FnOnce) => {
+                Ty::Closure(c) if items.trait_of(*m) == items.lang(LangTrait::FnOnce) => {
                     Slot::Closure(self.once(c))
                 }
                 Ty::Closure(c) => Slot::Closure(Code::Item(Instance::closure(c))),
@@ -954,7 +964,7 @@ impl<'db> Mono<'db> {
                         Ty::Closure(c) => Slot::AnonMethod(k, Instance::closure(c)),
                         _ => Slot::None,
                     },
-                    None if items.fns[*m as usize].has_body => {
+                    None if items.fns[*m].has_body => {
                         let mut args = vec![ty.clone()];
                         args.extend(t.args.iter().cloned());
                         Slot::Method(Instance::new(Item::Fn(*m), args))
@@ -962,7 +972,7 @@ impl<'db> Mono<'db> {
                     None => Slot::None,
                 },
                 _ => {
-                    let sig = &items.fns[*m as usize];
+                    let sig = &items.fns[*m];
                     // Only a method that takes `self` by borrow, with no type parameters of
                     // its own, is called through a `dyn` borrow.
                     if sig.generics.params.len() > sig.generics.parent as usize {
@@ -1008,16 +1018,16 @@ impl<'db> Mono<'db> {
     /// arguments `args`, if it needs one (`refine.base.2`): `ty` is a refinement that has
     /// the trait from its base, and the method takes `&mut self`, so it may leave a value
     /// the predicate does not hold of.
-    pub fn kept(&self, method: u32, ty: &Ty, args: &[Ty]) -> Option<Code> {
+    pub fn kept(&self, method: FnId, ty: &Ty, args: &[Ty]) -> Option<Code> {
         let items = self.items;
         let Ty::Refined(..) = ty else { return None };
-        if items.fns[method as usize].self_kind != Some(moddil_sema::SelfKind::RefMut) {
+        if items.fns[method].self_kind != Some(moddil_sema::SelfKind::RefMut) {
             return None;
         }
         let trait_ = items.trait_of(method)?;
         let tr = TraitRef {
             trait_,
-            name: items.traits[trait_ as usize].name.as_str().into(),
+            name: items.traits[trait_].name.as_str().into(),
             args: args.to_vec().into(),
         };
         (Solver::new(items, &[]).inherits(ty, &tr))
@@ -1027,9 +1037,9 @@ impl<'db> Mono<'db> {
     /// The destructor dropping a value of `ty` itself runs, if its type has one (its `Drop`'s,
     /// or a linear type's `abandon`), with its type arguments: a function's body, or a
     /// built-in one ([`Intrinsic::DropHandle`]). It then drops the fields.
-    pub fn destructor(&self, ty: &Ty) -> Option<(u32, Vec<Ty>)> {
+    pub fn destructor(&self, ty: &Ty) -> Option<(FnId, Vec<Ty>)> {
         let drop = self.items.destructor_trait(ty.adt()?)?;
-        let decl = self.items.traits[drop.trait_ as usize].methods[0];
+        let decl = self.items.traits[drop.trait_].methods[0];
         Solver::new(self.items, &[]).impl_method(decl, ty, &drop)
     }
 }

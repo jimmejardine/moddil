@@ -8,6 +8,7 @@
 //! [`crate::collect_for`] gives ([`crate::Reached::shims`]; an entry's and an export's are
 //! its roots', which the back end is given), and [`Mono::shim`].
 
+use moddil_sema::FnId;
 use moddil_sema::{CTrap, Item, Ty};
 
 use crate::collect::Instances;
@@ -28,9 +29,9 @@ pub enum Shim {
     Drop(Ty),
     /// The wrapper C calls a function through when it is given C as a function pointer
     /// (`type.fnptr.1`): C's types, in C's convention.
-    Callback(u32),
+    Callback(FnId),
     /// An `#[export]` function's wrapper (`ffi.export.1`), under the function's own name.
-    Export(u32),
+    Export(FnId),
 }
 
 /// What a wrapper C calls does when the function it calls traps.
@@ -86,7 +87,7 @@ impl Shim {
             Shim::Task(ty) => unreachable!("a task's code for `{ty}`, no closure's type"),
             Shim::Drop(ty) => after(Code::Drop(ty.clone()), "c"),
             Shim::Callback(f) => format!("moddil_callback_{f}"),
-            Shim::Export(f) => items.fns[*f as usize].name.clone(),
+            Shim::Export(f) => items.fns[*f].name.clone(),
         }
     }
 
@@ -116,7 +117,7 @@ impl Mono<'_> {
             }
             Shim::Callback(f) => Does::Wrap(Instance::new(Item::Fn(*f), Vec::new()), OnTrap::End),
             Shim::Export(f) => {
-                let sig = &self.items().fns[*f as usize];
+                let sig = &self.items().fns[*f];
                 let on_trap = match sig.export {
                     Some(CTrap::Status) => OnTrap::Status,
                     Some(CTrap::Value(v)) => OnTrap::Give(Some(v)),

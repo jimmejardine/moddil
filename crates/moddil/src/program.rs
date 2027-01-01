@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use moddil_project::Project;
-use moddil_sema::{Database, Diagnostic, ItemTree, Program, Severity};
+use moddil_sema::{Database, Diagnostic, FnId, ItemTree, ModId, Program, Severity, TestId};
 
 use crate::report;
 
@@ -152,7 +152,7 @@ impl Checked {
         }
         let shown: Vec<&Diagnostic> = all.iter().filter(|d| !excused(d)).collect();
         for d in &shown {
-            let (name, text) = &files[d.file as usize];
+            let (name, text) = &files[d.file.index()];
             report::diagnostic(name, text, d);
         }
         if shown.iter().any(|d| d.severity == Severity::Error) {
@@ -190,19 +190,21 @@ impl Checked {
     /// # Errors
     ///
     /// That it has none.
-    pub(crate) fn main_fn(&self) -> Result<u32, String> {
+    pub(crate) fn main_fn(&self) -> Result<FnId, String> {
         self.items()
             .main_fn()
             .ok_or_else(|| format!("{} has no `fn main()`", self.name))
     }
 
     /// The tests of the mod being built, not of its dependencies.
-    pub(crate) fn tests(&self) -> Vec<u32> {
+    pub(crate) fn tests(&self) -> Vec<TestId> {
         let items = self.items();
-        (0..items.tests.len() as u32)
-            .filter(|&i| items.mod_of(items.tests[i as usize].module) == 0)
+        items
+            .tests
+            .ids()
+            .filter(|&i| items.mod_of(items.tests[i].module) == ModId::ROOT)
             // One that is not written, of a function that needs more than a test has, is none.
-            .filter(|&i| moddil_sema::runs(&self.db, self.program, &items.tests[i as usize]))
+            .filter(|&i| moddil_sema::runs(&self.db, self.program, &items.tests[i]))
             .collect()
     }
 
@@ -221,7 +223,7 @@ impl Checked {
                 "{} calls C (`{}`), which runs only in native code and on the MIR interpreter, \
                  not as WebAssembly yet",
                 self.name,
-                moddil_sema::item_tree(&self.db, program).fns[f as usize].name
+                moddil_sema::item_tree(&self.db, program).fns[f].name
             )),
             None => Ok(()),
         }
@@ -238,16 +240,19 @@ impl Checked {
         &self,
         program: Program,
         target: moddil_syntax::target::Target,
-    ) -> Vec<u32> {
+    ) -> Vec<FnId> {
         let how = format!("the C reached for {target:?}");
         if let Some(parts) = moddil_check::cache::made(&self.db, program, &how)
             && let [kept] = &parts[..]
             && let (fns, []) = kept.as_chunks::<4>()
         {
-            return fns.iter().map(|b| u32::from_le_bytes(*b)).collect();
+            return fns
+                .iter()
+                .map(|b| FnId::new(u32::from_le_bytes(*b) as usize))
+                .collect();
         }
         let reached = moddil_mir::reached_c(&self.db, program, target);
-        let kept = reached.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let kept = reached.iter().flat_map(|f| f.raw().to_le_bytes()).collect();
         moddil_check::cache::keep_made(&self.db, program, &how, &[kept]);
         reached
     }

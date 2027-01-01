@@ -3,14 +3,13 @@
 //! an item: the errors it raises, a prelude type by name.
 
 use moddil_mir::CompileError;
-use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_module::{DataId, FuncId, Linkage};
 use moddil_layout::Data;
 use moddil_lower::{is_closure, types_of};
 use moddil_mir::{Code, FnKind, Instance, Rebias};
-use moddil_sema::{ClosureTy, Item, Ty};
+use moddil_sema::{ClosureTy, FnId, Item, LangType, Ty};
 
 use super::Compiler;
 use super::data;
@@ -30,13 +29,13 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// time it is named.
     pub(super) fn declare_fn(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
     ) -> Result<(FuncId, Vec<Ty>, Ty), CompileError> {
         if !matches!(self.mono.kind(f), FnKind::Body(_)) {
             return Err(CompileError::unsupported(format!(
                 "the built-in function `{}`",
-                self.items.fns[f as usize].name
+                self.items.fns[f].name
             )));
         }
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
@@ -142,7 +141,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// that returns a status: whether the trait declares that the method can fail (with
     /// whatever errors, as a closure's `call` is declared to). The vtable does not say what
     /// each slot's code can do, so the caller and the code agree by the declaration.
-    pub(super) fn slot_fails(&self, method: u32) -> bool {
+    pub(super) fn slot_fails(&self, method: FnId) -> bool {
         self.mono.slot_fails(method)
     }
 
@@ -216,7 +215,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// function, under its name with `$slot`, and the other parts name it.
     pub(super) fn static_slot(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         layout: &moddil_layout::Layout,
     ) -> Result<DataId, CompileError> {
@@ -259,7 +258,7 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// The prelude's struct or enum `name`, as a type without arguments.
-    pub(super) fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
+    pub(super) fn prelude_ty(&self, key: LangType) -> Result<Ty, CompileError> {
         let name = key.name();
         let a = self
             .items

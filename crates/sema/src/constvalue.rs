@@ -3,6 +3,7 @@
 //! the const items that hold such values. A const item whose initialiser is code was run before
 //! the program was collected ([`ran`]).
 
+use crate::{AdtId, FnId, ModuleId};
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -17,14 +18,14 @@ pub(crate) trait Consts {
     /// An `int` const item's value, or a call's, as [`crate::constfold::Names`] gives it.
     fn int(&mut self, name: Name<'_>) -> Option<Result<i64, String>>;
     /// The value of const item `f`, if it holds one of another type a const parameter may have.
-    fn item(&mut self, f: u32) -> Option<Result<ConstValue, String>>;
+    fn item(&mut self, f: FnId) -> Option<Result<ConstValue, String>>;
     /// The value of the call at `range`, if it was evaluated before the program was collected.
     fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>>;
 }
 
 /// The type a call of function `f` gives, if it is a value's other than an `int`.
-fn call_ty(tree: &ItemTree, f: u32) -> Option<Ty> {
-    let ret = &tree.fns[f as usize].ret;
+fn call_ty(tree: &ItemTree, f: FnId) -> Option<Ty> {
+    let ret = &tree.fns[f].ret;
     (*ret != Ty::Int && valued(tree, ret, &mut Vec::new()).is_ok()).then(|| ret.clone())
 }
 
@@ -32,18 +33,18 @@ fn call_ty(tree: &ItemTree, f: u32) -> Option<Ty> {
 #[derive(Clone, Copy)]
 pub(crate) struct At<'a> {
     pub tree: &'a ItemTree,
-    pub module: u32,
+    pub module: ModuleId,
 }
 
 /// The type a const parameter's value may have (`generic.const.5`): `int` (as a field), `bool`,
 /// `char`, `&str`, or a struct or enum without type parameters whose fields all are; else why
 /// not. `seen` are the structs and enums being looked into.
-pub(crate) fn valued(tree: &ItemTree, ty: &Ty, seen: &mut Vec<u32>) -> Result<(), String> {
+pub(crate) fn valued(tree: &ItemTree, ty: &Ty, seen: &mut Vec<AdtId>) -> Result<(), String> {
     match ty {
         Ty::Int | Ty::Bool | Ty::Char | Ty::Error => Ok(()),
         Ty::Ref(false, t) if **t == Ty::Str => Ok(()),
         Ty::Adt(a, name, args) => {
-            let def = &tree.adts[*a as usize];
+            let def = &tree.adts[*a];
             if !args.is_empty() || !def.generics.params.is_empty() {
                 return Err(format!("`{name}` has type parameters"));
             }
@@ -256,13 +257,13 @@ fn value_of(
 /// A struct's or variant's value, `shape` as written, its fields' values from `fields`.
 fn build(
     at: At<'_>,
-    a: u32,
+    a: AdtId,
     v: u32,
     shape: Shape,
     fields: Vec<(String, ast::Expr)>,
     c: &mut dyn Consts,
 ) -> Result<ConstValue, String> {
-    let def = &at.tree.adts[a as usize];
+    let def = &at.tree.adts[a];
     let variant = &def.variants[v as usize];
     let path = def.path(v);
     if !def.generics.params.is_empty() {
@@ -316,7 +317,7 @@ pub(crate) fn ran(tree: &ItemTree, ty: &Ty, ran: &crate::Evaluated) -> Result<Co
         (Ty::Char, E::Char(c)) => Ok(ConstValue::Char(*c)),
         (Ty::Ref(false, t), E::Str(s)) if **t == Ty::Str => Ok(ConstValue::Str(s.as_str().into())),
         (Ty::Adt(a, ..), E::Adt(v, fields)) => {
-            let def = &tree.adts[*a as usize];
+            let def = &tree.adts[*a];
             let variant = def.variants.get(*v as usize).ok_or_else(not)?;
             if variant.fields.len() != fields.len() {
                 return Err(not());
@@ -344,11 +345,11 @@ pub(crate) fn ran(tree: &ItemTree, ty: &Ty, ran: &crate::Evaluated) -> Result<Co
 /// What a path in a value names.
 pub(crate) enum Named {
     /// An enum's variant.
-    Variant(u32, u32),
+    Variant(AdtId, u32),
     /// A struct.
-    Struct(u32),
+    Struct(AdtId),
     /// A const item, by its function's index.
-    Const(u32),
+    Const(FnId),
 }
 
 /// What path `segs` names in a value, if it is something a value may name.
@@ -359,12 +360,12 @@ pub(crate) fn named(segs: &[String], at: At<'_>) -> Option<Named> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
     match at.tree.path(at.module, &names) {
         Ok((Def::Variant(a, v), n)) if n == segs.len() => Some(Named::Variant(a, v)),
-        Ok((Def::Adt(a), n)) if n == segs.len() && !at.tree.adts[a as usize].is_enum => {
+        Ok((Def::Adt(a), n)) if n == segs.len() && !at.tree.adts[a].is_enum => {
             Some(Named::Struct(a))
         }
         Ok((Def::Adt(a), n)) if n + 1 == segs.len() => {
             let last = segs.last()?;
-            let v = at.tree.adts[a as usize]
+            let v = at.tree.adts[a]
                 .variants
                 .iter()
                 .position(|x| x.name == *last)?;

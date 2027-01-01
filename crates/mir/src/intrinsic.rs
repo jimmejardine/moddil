@@ -4,7 +4,7 @@
 //! in its match.
 
 use moddil_num::MathFn;
-use moddil_sema::{Container, ItemTree, Lang, Num, Ty};
+use moddil_sema::{Container, FnId, ItemTree, LangTrait, LangType, Num, Ty};
 
 use crate::runtime_op::{RuntimeOp, ops, runtime_op};
 
@@ -350,8 +350,8 @@ impl Intrinsic {
 
 /// Which built-in function `f` is, if it is one (`#[intrinsic]`): every one of the prelude's
 /// and `core`'s is one of [`Intrinsic`].
-pub fn intrinsic(items: &ItemTree, f: u32) -> Option<Intrinsic> {
-    let sig = &items.fns[f as usize];
+pub fn intrinsic(items: &ItemTree, f: FnId) -> Option<Intrinsic> {
+    let sig = &items.fns[f];
     if !sig.is_intrinsic() {
         return None;
     }
@@ -368,12 +368,12 @@ pub fn intrinsic(items: &ItemTree, f: u32) -> Option<Intrinsic> {
         Container::Free => return MemOp::declared_as("", name).map(Intrinsic::Mem),
         // A trait's own built-in method: `Packed`'s, for the packed struct it is called for.
         Container::Trait(t) => {
-            return (items.lang(Lang::Packed) == Some(t))
+            return (items.lang(LangTrait::Packed) == Some(t))
                 .then(|| PackedOp::declared_as("", name))
                 .flatten()
                 .map(Intrinsic::Packed);
         }
-        Container::Impl(k) => &items.impls[k as usize].self_ty,
+        Container::Impl(k) => &items.impls[k].self_ty,
     };
     let convert = || ConvertOp::declared_as("", name).map(Intrinsic::Convert);
     let text = |of: &[TextOp]| {
@@ -397,19 +397,19 @@ pub fn intrinsic(items: &ItemTree, f: u32) -> Option<Intrinsic> {
             .or_else(|| MathFn::named(name).map(|f| Intrinsic::Math(*n, f))),
         Ty::Num(_) => convert().or_else(|| text(&[TextOp::Text])),
         Ty::Adt(a, ..) => {
-            let is = |key: Lang| items.lang(key) == Some(*a);
-            if is(Lang::Simd) {
+            let is = |key: LangType| items.lang(key) == Some(*a);
+            if is(LangType::Simd) {
                 SimdOp::declared_as("Simd", name).map(Intrinsic::Simd)
-            } else if is(Lang::Mask) {
+            } else if is(LangType::Mask) {
                 SimdOp::declared_as("Mask", name).map(Intrinsic::Simd)
-            } else if is(Lang::Log) {
+            } else if is(LangType::Log) {
                 LogOp::declared_as("", name).map(Intrinsic::Log)
             } else if name == "drop" {
-                let handle = if is(Lang::Task) {
+                let handle = if is(LangType::Task) {
                     Handle::Task
-                } else if is(Lang::Sender) {
+                } else if is(LangType::Sender) {
                     Handle::Sender
-                } else if is(Lang::Receiver) {
+                } else if is(LangType::Receiver) {
                     Handle::Receiver
                 } else {
                     return None;
@@ -458,8 +458,8 @@ pub enum Builtin {
 }
 
 /// Which function with a body a runner may do itself `f` is, if it is one.
-pub fn builtin(items: &ItemTree, f: u32) -> Option<Builtin> {
-    let sig = &items.fns[f as usize];
+pub fn builtin(items: &ItemTree, f: FnId) -> Option<Builtin> {
+    let sig = &items.fns[f];
     if sig.is_intrinsic() || !sig.has_body {
         return None;
     }
@@ -473,7 +473,7 @@ pub fn builtin(items: &ItemTree, f: u32) -> Option<Builtin> {
     let Container::Impl(k) = sig.container else {
         return None;
     };
-    let of = &items.impls[k as usize];
+    let of = &items.impls[k];
     // The prelude's impls are in its source, or made by its derives: a program's own impl of
     // these types is its own code.
     if of.src.file().is_some() {

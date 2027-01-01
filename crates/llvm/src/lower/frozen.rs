@@ -3,7 +3,7 @@
 
 use moddil_mir::CompileError;
 use moddil_mir::FrozenRef;
-use moddil_sema::{Item, Ty};
+use moddil_sema::{FnId, Item, Ty};
 
 use super::Compiler;
 use crate::ffi::Value;
@@ -52,7 +52,7 @@ impl Compiler<'_> {
     /// error if its value is not one static data can hold.
     pub(super) fn frozen_static(
         &mut self,
-        f: u32,
+        f: FnId,
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<Value>, CompileError> {
@@ -60,7 +60,7 @@ impl Compiler<'_> {
         if let Some(d) = self.frozen.get(&key) {
             return Ok(Some(*d));
         }
-        let name = self.items.fns[f as usize].name.clone();
+        let name = self.items.fns[f].name.clone();
         let made = if targs.is_empty() {
             if !self.items.is_frozen_const(f) {
                 return Ok(None);

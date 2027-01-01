@@ -1,6 +1,6 @@
 //! Calls: what a callee names, its signature instantiated, and its arguments checked.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
 use crate::hir::{ExprId, ExprKind};
@@ -8,22 +8,21 @@ use crate::items::{Container, Def, FnSig, Placement, Vis};
 use crate::modules::Member;
 use crate::traits::Answer;
 use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, Item, Ty};
+use crate::{AdtId, Callee, Code, Diagnostic, FnId, Item, ModuleId, TraitId, Ty};
 
 use super::{Checker, index};
-use crate::Callee;
 
 impl Checker<'_> {
     /// A component's code calls another component's functions only through its client
     /// (`dist.client.1`): E0708 for a direct call.
-    fn across_components(&mut self, func: u32, range: TextRange) {
+    fn across_components(&mut self, func: FnId, range: TextRange) {
         use super::placement::component_of;
         let here = match self.owner.owner() {
-            Item::Fn(f) => self.items.fns[f as usize].module,
-            Item::Test(t) => self.items.tests[t as usize].module,
+            Item::Fn(f) => self.items.fns[f].module,
+            Item::Test(t) => self.items.tests[t].module,
             _ => return,
         };
-        let callee = &self.items.fns[func as usize];
+        let callee = &self.items.fns[func];
         if callee.component_code {
             if let Some(operation) = self.operation_of(func) {
                 self.secret_to_client(here, operation, range);
@@ -43,7 +42,7 @@ impl Checker<'_> {
         if mine == theirs {
             return;
         }
-        let path = self.items.modules[theirs as usize].path.join("::");
+        let path = self.items.modules[theirs].path.join("::");
         let name = callee.name.clone();
         self.report(
             Code::E0708,
@@ -59,25 +58,21 @@ impl Checker<'_> {
     /// (`dist.remote.1`): the component's `pub fn` a method of its client is named after. The
     /// rest of the code is for no operation: `client()`, and the client's `within` and
     /// `retries`, which set how its calls are made (`dist.deadline.1`, `dist.retry.1`).
-    fn operation_of(&self, func: u32) -> Option<u32> {
-        let method = &self.items.fns[func as usize];
+    fn operation_of(&self, func: FnId) -> Option<FnId> {
+        let method = &self.items.fns[func];
         if !matches!(method.container, Container::Impl(_)) {
             return None;
         }
-        let entry = self.items.modules[method.module as usize]
-            .items
-            .get(&method.name)?;
+        let entry = self.items.modules[method.module].items.get(&method.name)?;
         match entry.def {
-            Def::Fn(f) if entry.vis == Vis::Pub && self.items.fns[f as usize].src.is_file() => {
-                Some(f)
-            }
+            Def::Fn(f) if entry.vis == Vis::Pub && self.items.fns[f].src.is_file() => Some(f),
             _ => None,
         }
     }
 
     /// `remote::Untrusted` (`dist.trust.1`) as the mod of module `m` names it: the struct of
     /// the mod it depends on as `remote`, as a component's generated code names that mod.
-    fn untrusted(&self, m: u32) -> Option<u32> {
+    fn untrusted(&self, m: ModuleId) -> Option<AdtId> {
         let remote = self.items.dependency(m, moddil_syntax::REMOTE)?;
         match self.items.member(remote, "Untrusted", m) {
             Member::Found(Def::Adt(a)) => Some(a),
@@ -87,9 +82,9 @@ impl Checker<'_> {
 
     /// A `client` component's call through another component's client to `operation`, whose
     /// result or errors carry a `Secret` (`dist.trust.2`): E0710.
-    fn secret_to_client(&mut self, here: u32, operation: u32, range: TextRange) {
+    fn secret_to_client(&mut self, here: ModuleId, operation: FnId, range: TextRange) {
         use super::placement::component_of;
-        let callee = &self.items.fns[operation as usize];
+        let callee = &self.items.fns[operation];
         let (Some((mine, Placement::Client)), Some((theirs, _))) = (
             component_of(self.items, here),
             component_of(self.items, callee.module),
@@ -107,7 +102,7 @@ impl Checker<'_> {
             return;
         }
         let name = callee.name.clone();
-        let client = self.items.modules[mine as usize].path.join("::");
+        let client = self.items.modules[mine].path.join("::");
         self.report(
             Code::E0710,
             range,
@@ -121,9 +116,9 @@ impl Checker<'_> {
     /// A `client` or `peer` component's call through another component's client to
     /// `operation`, which takes an argument other than as `remote::Untrusted<T>` or a refined
     /// type, which decoding checks (`dist.trust.1`): E0711, for the first such parameter.
-    fn untrusted_from_caller(&mut self, here: u32, operation: u32, range: TextRange) {
+    fn untrusted_from_caller(&mut self, here: ModuleId, operation: FnId, range: TextRange) {
         use super::placement::component_of;
-        let callee = &self.items.fns[operation as usize];
+        let callee = &self.items.fns[operation];
         let (Some((mine, placement)), Some((theirs, _))) = (
             component_of(self.items, here),
             component_of(self.items, callee.module),
@@ -147,7 +142,7 @@ impl Checker<'_> {
             p.name.clone().unwrap_or_default(),
             p.ty.clone(),
         );
-        let caller = self.items.modules[mine as usize].path.join("::");
+        let caller = self.items.modules[mine].path.join("::");
         let shown = self.show(&ty);
         self.report(
             Code::E0711,
@@ -165,12 +160,12 @@ impl Checker<'_> {
     /// the arguments are recorded for checking.
     pub(super) fn instantiate_sig(
         &mut self,
-        func: u32,
+        func: FnId,
         args: &[Ty],
         range: TextRange,
     ) -> (Vec<Ty>, Ty) {
         self.across_components(func, range);
-        let sig: &FnSig = &self.items.fns[func as usize];
+        let sig: &FnSig = &self.items.fns[func];
         let params: Vec<Ty> = sig.params.iter().map(|p| p.ty.subst(args)).collect();
         let mut ret = sig.ret.subst(args);
         // A function returning `impl Trait` that calls itself, with its own type parameters,
@@ -209,13 +204,11 @@ impl Checker<'_> {
                 };
                 // Whether the bound is `FnOnce`: one that is `Fn` or `FnMut` too may call
                 // the closure again (`view.borrow.7`).
-                let once = self.items.lang(Lang::FnOnce) == Some(tr.trait_);
+                let once = self.items.lang(LangTrait::FnOnce) == Some(tr.trait_);
                 self.bounds.declares(ty.clone(), seen, once);
             }
             for (i, fixed) in &p.assoc {
-                let name = self.items.traits[tr.trait_ as usize].assoc[*i as usize]
-                    .0
-                    .clone();
+                let name = self.items.traits[tr.trait_].assoc[*i as usize].0.clone();
                 let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
                     self_ty: ty.clone(),
                     trait_ref: tr.clone(),
@@ -254,8 +247,8 @@ impl Checker<'_> {
     }
 
     /// Reports E0412 if `func` is a destructor, which is run by dropping, not by calling.
-    fn not_drop(&mut self, func: u32, range: TextRange) {
-        let drop = self.items.lang(Lang::Drop);
+    fn not_drop(&mut self, func: FnId, range: TextRange) {
+        let drop = self.items.lang(LangTrait::Drop);
         if drop.is_some() && self.items.trait_of(func) == drop {
             self.report(
                 Code::E0412,
@@ -280,7 +273,7 @@ impl Checker<'_> {
                 args,
                 ..
             } => {
-                let sig = &self.items.fns[func as usize];
+                let sig = &self.items.fns[func];
                 let own = sig.generics.params.len() - sig.generics.parent as usize;
                 let name = sig.name.clone();
                 let mut all = vec![self.fresh()];
@@ -317,12 +310,12 @@ impl Checker<'_> {
             }
             // The function without `self`, rather than a method of the same name
             // (`item.impl.same-name.1`).
-            let named = |f: &&u32| items.fns[**f as usize].name == name;
+            let named = |f: &&FnId| items.fns[**f].name == name;
             let Some(&f) = imp
                 .methods
                 .iter()
                 .filter(named)
-                .find(|&&f| items.fns[f as usize].self_kind.is_none())
+                .find(|&&f| items.fns[f].self_kind.is_none())
                 .or_else(|| imp.methods.iter().find(named))
             else {
                 continue;
@@ -330,7 +323,7 @@ impl Checker<'_> {
             let saved = self.solver.table.clone();
             let mut args = self.solver.fresh_n(imp.generics.params.len());
             if self.solver.unify(&imp.self_ty.subst(&args), ty) {
-                let sig = &items.fns[f as usize];
+                let sig = &items.fns[f];
                 let own = sig.generics.params.len() - sig.generics.parent as usize;
                 args.extend(self.own_args(given, own, range, name));
                 self.method_visible(f, range);
@@ -338,20 +331,16 @@ impl Checker<'_> {
             }
             self.solver.table = saved;
         }
-        let mut found: Vec<(u32, Vec<Ty>)> = Vec::new();
+        let mut found: Vec<(FnId, Vec<Ty>)> = Vec::new();
         // Why a refinement does not have the function from its base's trait, if that is why.
         let mut refused = None;
-        for (t, def) in items.traits.iter().enumerate() {
-            let Some(&f) = def
-                .methods
-                .iter()
-                .find(|&&f| items.fns[f as usize].name == name)
-            else {
+        for (t, def) in items.traits.entries() {
+            let Some(&f) = def.methods.iter().find(|&&f| items.fns[f].name == name) else {
                 continue;
             };
             let trait_args = self.solver.fresh_n(def.generics.params.len() - 1);
             let trait_ref = TraitRef {
-                trait_: t as u32,
+                trait_: t,
                 name: def.name.as_str().into(),
                 args: trait_args.clone().into(),
             };
@@ -370,7 +359,7 @@ impl Checker<'_> {
             0 => {
                 let t = self.show(ty);
                 let (code, what) = match &t {
-                    Ty::Adt(a, ..) if items.adts[*a as usize].is_enum => {
+                    Ty::Adt(a, ..) if items.adts[*a].is_enum => {
                         (Code::E0101, "variant or function")
                     }
                     _ => (Code::E0403, "function"),
@@ -388,7 +377,7 @@ impl Checker<'_> {
             }
             1 => {
                 let (f, mut args) = found.pop().expect("one");
-                let sig = &items.fns[f as usize];
+                let sig = &items.fns[f];
                 let own = sig.generics.params.len() - sig.generics.parent as usize;
                 args.extend(self.own_args(given, own, range, name));
                 Some(Callee::Trait { func: f, args })
@@ -397,7 +386,7 @@ impl Checker<'_> {
                 let names: Vec<String> = found
                     .iter()
                     .filter_map(|(f, _)| items.trait_of(*f))
-                    .map(|t| format!("`{}::{name}`", items.traits[t as usize].name))
+                    .map(|t| format!("`{}::{name}`", items.traits[t].name))
                     .collect();
                 let t = self.show(ty);
                 self.report(
@@ -415,8 +404,8 @@ impl Checker<'_> {
 
     /// Checks the arguments of a call of variadic C function `func` (`ffi.variadic.1`): one for
     /// each of `params`, in their order, and after them any number of C's scalars.
-    fn variadic_args(&mut self, range: TextRange, func: u32, params: &[Ty], args: &[ExprId]) {
-        let sig = &self.items.fns[func as usize];
+    fn variadic_args(&mut self, range: TextRange, func: FnId, params: &[Ty], args: &[ExprId]) {
+        let sig = &self.items.fns[func];
         if args.len() < params.len() {
             let d = Diagnostic::error(
                 Code::E0202,
@@ -458,11 +447,11 @@ impl Checker<'_> {
         &mut self,
         e: ExprId,
         range: TextRange,
-        func: u32,
+        func: FnId,
         params: &[Ty],
         args: &[ExprId],
     ) {
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         let offset = sig.params.len().saturating_sub(params.len());
         if sig.is_variadic() {
             self.variadic_args(range, func, params, args);
@@ -503,13 +492,13 @@ impl Checker<'_> {
     }
 
     /// The trait's method `name` of lang trait `l`.
-    fn lang_method(&self, l: Lang, name: &str) -> Option<(u32, u32)> {
+    fn lang_method(&self, l: LangTrait, name: &str) -> Option<(TraitId, FnId)> {
         let t = self.items.lang(l)?;
-        let f = self.items.traits[t as usize]
+        let f = self.items.traits[t]
             .methods
             .iter()
             .copied()
-            .find(|&f| self.items.fns[f as usize].name == name)?;
+            .find(|&f| self.items.fns[f].name == name)?;
         Some((t, f))
     }
 
@@ -517,13 +506,15 @@ impl Checker<'_> {
     /// a `Lender`, and nothing `IntoIterator` makes an iterator of.
     fn lends(&mut self, ty: &Ty) -> bool {
         let items = self.items;
-        let (Some(lender), Some(into)) = (items.lang(Lang::Lender), items.lang(Lang::IntoIterator))
-        else {
+        let (Some(lender), Some(into)) = (
+            items.lang(LangTrait::Lender),
+            items.lang(LangTrait::IntoIterator),
+        ) else {
             return false;
         };
-        let of = |t: u32| TraitRef {
+        let of = |t: TraitId| TraitRef {
             trait_: t,
-            name: items.traits[t as usize].name.as_str().into(),
+            name: items.traits[t].name.as_str().into(),
             args: Vec::new().into(),
         };
         let saved = self.solver.table.clone();
@@ -536,12 +527,12 @@ impl Checker<'_> {
 
     /// Whether `IntoIterator` may make an iterator of a value of type `ty`.
     fn iterates(&mut self, ty: &Ty) -> bool {
-        let Some(into) = self.items.lang(Lang::IntoIterator) else {
+        let Some(into) = self.items.lang(LangTrait::IntoIterator) else {
             return false;
         };
         let of = TraitRef {
             trait_: into,
-            name: self.items.traits[into as usize].name.as_str().into(),
+            name: self.items.traits[into].name.as_str().into(),
             args: Vec::new().into(),
         };
         let saved = self.solver.table.clone();
@@ -614,7 +605,7 @@ impl Checker<'_> {
             return self.for_init(e, callee, *arg, next);
         }
         // A lender's `next`, in a `for` over one.
-        let lent = match self.lang_method(Lang::Lender, "next") {
+        let lent = match self.lang_method(LangTrait::Lender, "next") {
             Some((_, func)) if self.lending.contains(&e) => Some(Callee::Trait {
                 func,
                 args: vec![self.fresh()],
@@ -651,7 +642,7 @@ impl Checker<'_> {
         self.out.expr_types[index(callee)] = Ty::Unit;
         let func = target.func();
         // A path to a type's item, not called, is a const's value (`item.const.assoc.1`).
-        if self.body.const_paths.contains(&e) && !self.items.fns[func as usize].is_const_item() {
+        if self.body.const_paths.contains(&e) && !self.items.fns[func].is_const_item() {
             self.out
                 .diagnostics
                 .push(Diagnostic::unsupported(range, "a function used as a value"));
@@ -659,7 +650,7 @@ impl Checker<'_> {
         }
         self.not_drop(func, range);
         // A C function is called only in an `unsafe` block (`ffi.extern.1`).
-        if self.items.fns[func as usize].is_c() && !self.body.in_unsafe.contains(&e) {
+        if self.items.fns[func].is_c() && !self.body.in_unsafe.contains(&e) {
             self.report(
                 Code::E0218,
                 range,
@@ -668,8 +659,8 @@ impl Checker<'_> {
             );
         }
         // And one marked `#[unsafe]` (`attr.unsafe.1`): it relies on what its caller gives it.
-        if self.items.fns[func as usize].unsafe_call && !self.body.in_unsafe.contains(&e) {
-            let name = &self.items.fns[func as usize].name;
+        if self.items.fns[func].unsafe_call && !self.body.in_unsafe.contains(&e) {
+            let name = &self.items.fns[func].name;
             self.report(
                 Code::E0218,
                 range,
@@ -680,7 +671,7 @@ impl Checker<'_> {
             );
         }
         // What says whose a block of memory is, is trusted by every free (`alloc.claim.1`).
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         if sig.src == crate::Src::Prelude
             && matches!(sig.container, Container::Free)
             && matches!(sig.name.as_str(), "claim_memory" | "release_memory")
@@ -789,7 +780,7 @@ impl Checker<'_> {
                 let t = self.show(&r);
                 let hint = match r.strip_ref() {
                     Ty::Adt(a, ..)
-                        if !self.items.adts[*a as usize].is_enum
+                        if !self.items.adts[*a].is_enum
                             && self.items.variant(*a, 0).field(name).is_some() =>
                     {
                         format!(": `{name}` is a field; to call it, write `({name})`")
@@ -820,7 +811,7 @@ impl Checker<'_> {
                 return Ty::Error;
             }
         };
-        let sig = &self.items.fns[pick.func as usize];
+        let sig = &self.items.fns[pick.func];
         let own = sig.generics.params.len() - sig.generics.parent as usize;
         let mut targs = pick.parent_args.clone();
         targs.extend(self.own_args(given, own, name_range, name));
@@ -840,7 +831,7 @@ impl Checker<'_> {
         // for derived and template code, which no one reads as written.
         let written = match self.owner.owner() {
             Item::Fn(i) => {
-                let sig = &self.items.fns[i as usize];
+                let sig = &self.items.fns[i];
                 sig.src.is_file() && sig.origin.is_none() && sig.template.is_none()
             }
             _ => true,
@@ -850,11 +841,15 @@ impl Checker<'_> {
             && pick
                 .trait_ref
                 .as_ref()
-                .is_some_and(|t| self.items.lang(Lang::Clone) == Some(t.trait_))
+                .is_some_and(|t| self.items.lang(LangTrait::Clone) == Some(t.trait_))
             && let Some(a) = self.norm(r.strip_ref()).adt()
-            && [self.items.lang(Lang::Rc), self.items.lang(Lang::Weak)].contains(&Some(a))
+            && [
+                self.items.lang(LangType::Rc),
+                self.items.lang(LangType::Weak),
+            ]
+            .contains(&Some(a))
         {
-            let ty = self.items.adts[a as usize].name.clone();
+            let ty = self.items.adts[a].name.clone();
             self.report(
                 Code::E0417,
                 name_range,
@@ -881,9 +876,9 @@ impl Checker<'_> {
         if let Some((base, _)) = through {
             let mutable = pick.adjust.autoref == Some(true);
             let (tr, method) = if mutable {
-                (Lang::DerefMut, "deref_mut")
+                (LangTrait::DerefMut, "deref_mut")
             } else {
-                (Lang::Deref, "deref")
+                (LangTrait::Deref, "deref")
             };
             if let Some((trait_ref, func)) = self.op_trait(tr, method) {
                 if mutable && self.solver.implements(&base, &trait_ref) == Answer::No {
@@ -938,10 +933,10 @@ impl Checker<'_> {
         }
         self.out.adjusts.insert(e, pick.adjust);
         // A task's closure, whose handlers are checked against its scope (`task.with.1`).
-        if self.items.fns[pick.func as usize].name == "spawn"
-            && let Container::Impl(k) = self.items.fns[pick.func as usize].container
-            && let Some(a) = self.items.impls[k as usize].self_ty.adt()
-            && self.items.lang(Lang::Scope) == Some(a)
+        if self.items.fns[pick.func].name == "spawn"
+            && let Container::Impl(k) = self.items.fns[pick.func].container
+            && let Some(a) = self.items.impls[k].self_ty.adt()
+            && self.items.lang(LangType::Scope) == Some(a)
             && let Some(&f) = args.first()
         {
             self.spawns.push((e, receiver, f));
@@ -965,11 +960,11 @@ impl Checker<'_> {
         if !matches!(base, Ty::Adt(..)) {
             return None;
         }
-        let (trait_ref, _) = self.op_trait(Lang::Deref, "deref")?;
+        let (trait_ref, _) = self.op_trait(LangTrait::Deref, "deref")?;
         if self.solver.implements(&base, &trait_ref) == Answer::No {
             return None;
         }
-        let def = &self.items.traits[trait_ref.trait_ as usize];
+        let def = &self.items.traits[trait_ref.trait_];
         let i = def.assoc.iter().position(|(n, _)| n == "Output")?;
         let out = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
             self_ty: base.clone(),
@@ -992,7 +987,7 @@ impl Checker<'_> {
     ) -> super::RestArgs {
         let ty = self.norm(ty);
         let elem = crate::items::rest_elem(&ty).map_or(Ty::Error, |t| self.norm(&t));
-        let into = self.op_trait(Lang::Into, "into");
+        let into = self.op_trait(LangTrait::Into, "into");
         let mut given = Vec::new();
         for (name, i) in named {
             let a = args[*i];
@@ -1043,12 +1038,12 @@ impl Checker<'_> {
         &mut self,
         e: ExprId,
         range: TextRange,
-        func: u32,
+        func: FnId,
         params: &[Ty],
         args: &[ExprId],
         offset: usize,
     ) {
-        let sig = &self.items.fns[func as usize];
+        let sig = &self.items.fns[func];
         let names: Vec<Option<String>> = sig.params[offset..]
             .iter()
             .map(|p| p.name.clone())
@@ -1192,11 +1187,11 @@ impl Checker<'_> {
 
 /// Whether `t` carries a `Secret` (the prelude's, `secret.1`): it is one, or names one through its
 /// type arguments or its fields. `seen` holds the ADTs already looked into.
-fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> bool {
+fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<AdtId>) -> bool {
     match t {
         Ty::Adt(a, _, args) => {
-            let adt = &items.adts[*a as usize];
-            if items.lang(Lang::Secret) == Some(*a) {
+            let adt = &items.adts[*a];
+            if items.lang(LangType::Secret) == Some(*a) {
                 return true;
             }
             if args.iter().any(|x| secret_in(items, x, seen)) {

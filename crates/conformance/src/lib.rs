@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moddil_project::Project;
-use moddil_sema::{Database, Program, Severity};
+use moddil_sema::{Database, FileId, ModId, Program, Severity};
 use moddil_syntax::target::Target;
 use moddil_syntax::{Runner, SyntaxKind, line_col};
 
@@ -114,7 +114,7 @@ impl Checked {
         let wasm = checks.program_for(project, Target::WASM);
         // Not as the paths are written, which go through the test's own directory.
         let standard = standard.canonicalize().ok();
-        let theirs: Vec<u32> = (1..project.mods.len())
+        let theirs: Vec<ModId> = (1..project.mods.len())
             .filter(|m| {
                 let manifest = project.mods[*m].manifest.as_ref();
                 let manifest = manifest.and_then(|p| p.canonicalize().ok());
@@ -122,7 +122,7 @@ impl Checked {
                     .zip(standard.as_ref())
                     .is_some_and(|(p, dir)| p.starts_with(dir))
             })
-            .map(|m| m as u32)
+            .map(ModId::new)
             .collect();
         let sound = |db: &Database, p: Program, under: Program| {
             let targets = [(program, Target::host()), (wasm, Target::WASM)];
@@ -252,8 +252,8 @@ pub trait Implementation: Sync {
 }
 
 /// The line `offset` of a project file is on.
-fn line_of(project: &Project, file: u32, offset: u32) -> Line {
-    let f = &project.files[file as usize];
+fn line_of(project: &Project, file: FileId, offset: u32) -> Line {
+    let f = &project.files[file.index()];
     (f.display.clone(), line_col(&f.text, offset).0)
 }
 

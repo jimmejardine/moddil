@@ -76,7 +76,7 @@ impl FnLowering<'_, '_, '_> {
                     (Ty::Errors(_), Some((p, _))) => {
                         let which = self.w.member(p, ERROR_TYPE);
                         let which = self.w.load(which);
-                        let wanted = self.w.lit(Literal::U32(*adt));
+                        let wanted = self.w.lit(Literal::U32(adt.raw()));
                         self.w.bin(BinaryOperator::Equal, which, wanted)
                     }
                     _ => self.w.lit(Literal::Bool(t.adt() == Some(*adt))),
@@ -140,7 +140,7 @@ impl FnLowering<'_, '_, '_> {
                         let adt = from.adt().ok_or_else(|| {
                             CompileError::unsupported(format!("an error of type `{from}`"))
                         })?;
-                        self.w.lit(Literal::U32(adt))
+                        self.w.lit(Literal::U32(adt.raw()))
                     }
                 };
                 let mut parts = vec![which];

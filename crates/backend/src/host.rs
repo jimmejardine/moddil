@@ -22,7 +22,7 @@ pub(crate) fn trap_text(t: &moddil_rt::Trapped, which: u32) -> String {
             if which == 0 {
                 class.to_string()
             } else {
-                let (path, text) = &h.files[file as usize];
+                let (path, text) = &h.files[file.index()];
                 let (line, col) = moddil_syntax::line_col(text, range.start);
                 format!("{path}:{line}:{col}")
             }

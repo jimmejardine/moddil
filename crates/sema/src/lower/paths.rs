@@ -9,7 +9,7 @@ use crate::hir::{ExprId, ExprKind};
 use crate::items::{Def, Shape};
 use crate::modules::PathError;
 use crate::resolve::{adt_args, generic_args, path_segments};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FnId, ParamId, Ty};
 
 impl Lowerer<'_> {
     /// The segments of the `PATH` in `node` (without generic arguments), or `None` after
@@ -29,7 +29,7 @@ impl Lowerer<'_> {
     pub(super) fn qualified_args(
         &mut self,
         node: &SyntaxNode,
-    ) -> Option<Option<(u32, crate::resolve::Segment)>> {
+    ) -> Option<Option<(FnId, crate::resolve::Segment)>> {
         let path = node.child(K::PATH)?;
         let mut ds = Vec::new();
         let found = crate::resolve::qualified_args(&path, &self.types, &mut ds);
@@ -40,7 +40,7 @@ impl Lowerer<'_> {
     /// The type arguments of struct or enum `adt` written on a segment, or holes.
     pub(super) fn adt_args(
         &mut self,
-        adt: u32,
+        adt: AdtId,
         args: Option<&SyntaxNode>,
         range: TextRange,
     ) -> Vec<Ty> {
@@ -114,7 +114,7 @@ impl Lowerer<'_> {
                 let name = names[k];
                 if segs.len() == 1 && name == "Self" {
                     if let Some(Ty::Adt(a, _, args)) = self.types.self_ty.clone()
-                        && !self.items.adts[a as usize].is_enum
+                        && !self.items.adts[a].is_enum
                     {
                         return Some(Resolved::Ctor(a, 0, args.to_vec()));
                     }
@@ -153,7 +153,7 @@ impl Lowerer<'_> {
         let rest = &segs[n..];
         match (def, rest) {
             (Def::Fn(f), []) => {
-                let sig = &self.items.fns[f as usize];
+                let sig = &self.items.fns[f];
                 let want = sig.generics.params.len() - sig.generics.parent as usize;
                 let args = match &last.args {
                     Some(a) => {
@@ -173,11 +173,11 @@ impl Lowerer<'_> {
                 Some(Resolved::Ctor(a, v, args))
             }
             (Def::Adt(a), []) => {
-                if !self.items.adts[a as usize].is_enum {
+                if !self.items.adts[a].is_enum {
                     let args = self.adt_args(a, last.args.as_ref(), range);
                     return Some(Resolved::Ctor(a, 0, args));
                 }
-                let name = &self.items.adts[a as usize].name;
+                let name = &self.items.adts[a].name;
                 self.report(
                     Code::E0111,
                     range,
@@ -187,7 +187,7 @@ impl Lowerer<'_> {
             }
             // `X::new` of a refinement (`refine.new.1`).
             (Def::Type(t), [item]) => {
-                let def = &self.items.types[t as usize];
+                let def = &self.items.types[t];
                 // Its type arguments, as written or to infer (`refine.generic.1`).
                 let want = def.params.len();
                 let ty_seg = &segs[n - 1];
@@ -199,7 +199,7 @@ impl Lowerer<'_> {
                     }
                     (Some(_), None) => vec![Ty::Infer(Ty::HOLE); want],
                 };
-                let def = &self.items.types[t as usize];
+                let def = &self.items.types[t];
                 match &def.refinement {
                     Some(r) if item.name == "new" => Some(Resolved::Fn(r.new, args)),
                     // A function of its own (`refine.own.1`).
@@ -222,17 +222,17 @@ impl Lowerer<'_> {
             (Def::Adt(a), [item]) => {
                 let ty_seg = &segs[n - 1];
                 let args = self.adt_args(a, ty_seg.args.as_ref(), ty_seg.range);
-                let base = self.items.adts[a as usize].ty_with(a, args);
+                let base = self.items.adts[a].ty_with(a, args);
                 self.of_type(base, item)
             }
             // `Trait::method`.
             (Def::Trait(t), [item]) => {
                 let ty_seg = &segs[n - 1];
-                let def = &self.items.traits[t as usize];
+                let def = &self.items.traits[t];
                 let Some(&func) = def
                     .methods
                     .iter()
-                    .find(|&&m| self.items.fns[m as usize].name == item.name)
+                    .find(|&&m| self.items.fns[m].name == item.name)
                 else {
                     self.report(
                         Code::E0413,
@@ -308,12 +308,12 @@ impl Lowerer<'_> {
     /// function's type arguments).
     fn args_ctor(
         &mut self,
-        f: u32,
+        f: FnId,
         seg: &crate::resolve::Segment,
         range: TextRange,
     ) -> Option<Resolved> {
         let Some((adt, alias)) = crate::wrap::args_items(self.items, f) else {
-            let name = self.items.fns[f as usize].name.clone();
+            let name = self.items.fns[f].name.clone();
             self.report(
                 Code::E0102,
                 range,
@@ -321,10 +321,10 @@ impl Lowerer<'_> {
             );
             return None;
         };
-        let fields = self.items.adts[adt as usize].generics.params.len();
+        let fields = self.items.adts[adt].generics.params.len();
         let args = match (&seg.args, alias) {
             (Some(a), Some(t)) => {
-                let def = &self.items.types[t as usize];
+                let def = &self.items.types[t];
                 let want = def.params.len();
                 let ty = def.ty.clone();
                 let given = self.type_args(a, want, "`Args`");
@@ -362,7 +362,7 @@ impl Lowerer<'_> {
             n if self.types.bound(n).is_some() => self.types.bound(n).cloned()?,
             _ => {
                 let i = self.types.params.iter().rposition(|p| p.name == name)?;
-                Ty::Param(i as u32, name.into())
+                Ty::Param(ParamId::new(i), name.into())
             }
         }))
     }
@@ -380,7 +380,7 @@ impl Lowerer<'_> {
     /// `base::item`: an enum's variant, or a function of the type.
     fn of_type(&mut self, base: Ty, item: &crate::resolve::Segment) -> Option<Resolved> {
         if let Ty::Adt(a, _, args) = &base {
-            let def = &self.items.adts[*a as usize];
+            let def = &self.items.adts[*a];
             if def.is_enum
                 && let Some(v) = def.variant(&item.name)
             {
@@ -401,8 +401,8 @@ impl Lowerer<'_> {
     /// The expression for a resolved path.
     /// A function of the `core` mod's `os` module is named only in a mod whose manifest lists
     /// the `os` capability (`os.cap.1`).
-    fn check_os(&mut self, func: u32, range: TextRange) {
-        let module = self.items.core_module(self.items.fns[func as usize].module);
+    fn check_os(&mut self, func: FnId, range: TextRange) {
+        let module = self.items.core_module(self.items.fns[func].module);
         let caps = self.items.capabilities(self.types.module);
         // `core::ffi` only with the `ffi` capability (`ffi.core.1`, `mod.caps.2`).
         if module == Some("ffi") {
@@ -429,7 +429,7 @@ impl Lowerer<'_> {
             && let Some(Def::Trait(gpu)) = self.items.core_item("gpu", "Gpu")
         {
             let needs = |e: &crate::EffectSig| matches!(&e.ty, Ty::Dyn(t, _) if t.trait_ == gpu);
-            if self.items.fns[func as usize].effects.iter().any(needs) {
+            if self.items.fns[func].effects.iter().any(needs) {
                 return;
             }
         }
@@ -454,7 +454,7 @@ impl Lowerer<'_> {
         match r {
             Resolved::Local(l) => self.alloc(ExprKind::Local(l), range),
             // A const item's value: a call of it.
-            Resolved::Fn(func, args) if self.items.fns[func as usize].is_const_item() => {
+            Resolved::Fn(func, args) if self.items.fns[func].is_const_item() => {
                 let callee = self.alloc(ExprKind::Fn { func, args }, range);
                 self.alloc(
                     ExprKind::Call {
@@ -497,7 +497,7 @@ impl Lowerer<'_> {
                     ),
                     Shape::Tuple => self.unsupported(range, "a constructor used as a value"),
                     Shape::Named => {
-                        let path = self.items.adts[adt as usize].path(variant);
+                        let path = self.items.adts[adt].path(variant);
                         self.report(
                             Code::E0111,
                             range,

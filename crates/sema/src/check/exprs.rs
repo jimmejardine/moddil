@@ -1,10 +1,10 @@
 //! Expressions: the type of each kind, checked against what is expected where it is known.
 
-use crate::items::Lang;
+use crate::items::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
 use crate::hir::{Arm, ExprId, ExprKind};
-use crate::{Callee, Code, Diagnostic, Item, Ty};
+use crate::{AdtId, Callee, Code, Diagnostic, Home, Item, Ty};
 
 use super::finish::Deferred;
 use super::{Checker, LoopCx, index};
@@ -27,9 +27,9 @@ impl Checker<'_> {
                 continue;
             };
             let tr = if spec.debug {
-                Lang::Debug
+                LangTrait::Debug
             } else {
-                Lang::Display
+                LangTrait::Display
             };
             let t = self.infer(*h);
             // A quantity written in a unit is converted to it (`unit.fmt.1`).
@@ -143,7 +143,7 @@ impl Checker<'_> {
                 let t = self.norm(&t);
                 // Each element is a copy of the one value, or a clone of it
                 // (`expr.array.repeat.1`).
-                if let Some(clone) = self.items.lang_ref(Lang::Clone) {
+                if let Some(clone) = self.items.lang_ref(LangTrait::Clone) {
                     self.require(t.clone(), clone, self.range(value));
                 }
                 Ty::array(t, n)
@@ -177,10 +177,10 @@ impl Checker<'_> {
             }
             // Its value, of the type it declares (`generic.const.5`).
             &ExprKind::ConstParam(i) => match self.owner {
-                Item::Fn(f) | Item::Closure(f, false, _) => self.items.fns[f as usize]
+                Item::Fn(f) | Item::Closure(Home::Fn(f), _) => self.items.fns[f]
                     .generics
                     .params
-                    .get(i as usize)
+                    .get(i.index())
                     .and_then(|p| p.const_ty.clone())
                     .unwrap_or(Ty::Int),
                 _ => Ty::Int,
@@ -188,7 +188,7 @@ impl Checker<'_> {
             &ExprKind::ConstBlock(x) => self.infer(x),
             // In the refinement's `new`, whose type parameters are the refinement's.
             &ExprKind::Refine(x, t) => {
-                let def = &self.items.types[t as usize];
+                let def = &self.items.types[t];
                 let refined = Ty::Refined(t, def.name.as_str().into(), def.identity().into());
                 let base = def.ty.clone();
                 self.check(x, &base);
@@ -419,11 +419,13 @@ impl Checker<'_> {
             Ty::Infer(_) => self.unknown(range, "to dereference it"),
             // Through `Deref` (`type.box.1`); `DerefMut` where it is changed.
             t @ Ty::Adt(..)
-                if self.op_trait(Lang::Deref, "deref").is_some_and(|(tr, _)| {
-                    self.solver.implements(&t, &tr) != crate::traits::Answer::No
-                }) =>
+                if self
+                    .op_trait(LangTrait::Deref, "deref")
+                    .is_some_and(|(tr, _)| {
+                        self.solver.implements(&t, &tr) != crate::traits::Answer::No
+                    }) =>
             {
-                match self.operator(e, range, "*", &t, (Lang::Deref, "deref")) {
+                match self.operator(e, range, "*", &t, (LangTrait::Deref, "deref")) {
                     Some(t) => {
                         if let Some(c) = self.out.calls.remove(&e) {
                             self.out.index_calls.insert(e, c);
@@ -450,13 +452,13 @@ impl Checker<'_> {
     fn adt_expr(
         &mut self,
         e: ExprId,
-        adt: u32,
+        adt: AdtId,
         variant: u32,
         fields: &[(u32, ExprId)],
         args: &[Ty],
     ) -> Ty {
         let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
-        let ty = self.items.adts[adt as usize].ty_with(adt, args);
+        let ty = self.items.adts[adt].ty_with(adt, args);
         if let Some(x) = self.hints.built.take(e)
             && self.solver.can_unify(&ty, &x)
         {
@@ -469,14 +471,14 @@ impl Checker<'_> {
             // A default of a type that names a type parameter is the one of the literal's type
             // arguments, those its own type does not name too (`item.struct.default.1`).
             if let Some(Callee::Fn { func, args }) = self.out.callee(value).cloned()
-                && self.items.fns[func as usize].is_default()
+                && self.items.fns[func].is_default()
                 && let Ty::Adt(_, _, given) = &ty
             {
                 for (a, b) in args.iter().zip(given.iter()) {
                     self.solver.unify(a, b);
                 }
             }
-            if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e) {
+            if !self.items.adts[adt].is_enum && !self.body.made_roots.contains(&e) {
                 self.field_visible(adt, i, self.range(value));
             }
         }
@@ -719,9 +721,9 @@ impl Checker<'_> {
                     bt = self.norm(&self.items.base(&bt));
                 }
                 let (name, method, how) = match self.body.exprs[e].kind {
-                    ExprKind::Deref(_) => (Lang::DerefMut, "deref_mut", "through `*`"),
-                    ExprKind::Slice { .. } => (Lang::IndexMut, "index_mut", "by a range"),
-                    _ => (Lang::IndexMut, "index_mut", "by index"),
+                    ExprKind::Deref(_) => (LangTrait::DerefMut, "deref_mut", "through `*`"),
+                    ExprKind::Slice { .. } => (LangTrait::IndexMut, "index_mut", "by a range"),
+                    _ => (LangTrait::IndexMut, "index_mut", "by index"),
                 };
                 // `IndexMut` takes the index type `Index` did (`Index<Key>`).
                 let idx: Vec<Ty> = self.out.index_calls[&e]
@@ -758,7 +760,7 @@ impl Checker<'_> {
             ExprKind::Field { base, .. } if self.out.field_through.contains_key(&e) => {
                 let (callee, target) = self.out.field_through[&e].clone();
                 let bt = callee.args()[0].clone();
-                if let Some((tr, func)) = self.op_trait(Lang::DerefMut, "deref_mut") {
+                if let Some((tr, func)) = self.op_trait(LangTrait::DerefMut, "deref_mut") {
                     if self.solver.implements(&bt, &tr) == crate::traits::Answer::No {
                         let s = self.show(&bt);
                         self.report(
@@ -863,7 +865,7 @@ impl Checker<'_> {
             return None;
         }
         let elem = self.solver.fresh_n(1).remove(0);
-        let tr = self.items.lang_ref(Lang::FromArrayLiteral)?;
+        let tr = self.items.lang_ref(LangTrait::FromArrayLiteral)?;
         let tr = crate::ty::TraitRef {
             args: std::sync::Arc::from([elem.clone()]),
             ..tr
@@ -877,7 +879,7 @@ impl Checker<'_> {
                 for &x in &xs {
                     self.check(x, &elem);
                 }
-                let (_, f) = self.op_trait(Lang::FromArrayLiteral, "from_array")?;
+                let (_, f) = self.op_trait(LangTrait::FromArrayLiteral, "from_array")?;
                 self.out.literal_calls.insert(
                     e,
                     Callee::Trait {
@@ -891,10 +893,10 @@ impl Checker<'_> {
                 if let ExprKind::RepeatN(_, n) = self.body.exprs[e].kind {
                     self.check(n, &Ty::Int);
                 }
-                if let Some(clone) = self.items.lang_ref(Lang::Clone) {
+                if let Some(clone) = self.items.lang_ref(LangTrait::Clone) {
                     self.require(elem.clone(), clone, range);
                 }
-                let (_, f) = self.op_trait(Lang::FromArrayLiteral, "from_repeat")?;
+                let (_, f) = self.op_trait(LangTrait::FromArrayLiteral, "from_repeat")?;
                 self.out.literal_calls.insert(
                     e,
                     Callee::Trait {
@@ -918,7 +920,7 @@ impl Checker<'_> {
         let Ty::Adt(a, _, args) = &target else {
             return None;
         };
-        if self.items.lang(Lang::Wrapping) != Some(*a) {
+        if self.items.lang(LangType::Wrapping) != Some(*a) {
             return None;
         }
         let literal = match &self.body.exprs[e].kind {
@@ -971,7 +973,7 @@ impl Checker<'_> {
             }
             kind => exact(kind)?,
         };
-        let tr = self.items.lang_ref(Lang::FromDecimalLiteral)?;
+        let tr = self.items.lang_ref(LangTrait::FromDecimalLiteral)?;
         if !matches!(
             self.solver.implements(&target, &tr),
             crate::traits::Answer::Yes(_)
@@ -1107,7 +1109,7 @@ impl Checker<'_> {
                 // Through its `as_slice`, or `as_mut_slice` where it is changed.
                 Some((func, args)) => {
                     ends(self, &Ty::Int);
-                    let ret = self.items.fns[func as usize].ret.subst(&args);
+                    let ret = self.items.fns[func].ret.subst(&args);
                     self.out.index_calls.insert(e, Callee::Fn { func, args });
                     match ret {
                         Ty::Ref(_, inner) => (*inner).clone(),
@@ -1146,7 +1148,7 @@ impl Checker<'_> {
             "[]",
             t,
             Some(&range_ty),
-            (Lang::Index, "index"),
+            (LangTrait::Index, "index"),
         )?;
         if let Some(c) = self.out.calls.remove(&e) {
             self.out.index_calls.insert(e, c);
@@ -1161,9 +1163,9 @@ impl Checker<'_> {
             return None;
         };
         let name = match (start.is_some(), end.is_some(), inclusive) {
-            (true, true, false) => Lang::Range,
-            (true, true, true) => Lang::RangeInclusive,
-            (true, false, _) => Lang::RangeFrom,
+            (true, true, false) => LangType::Range,
+            (true, true, true) => LangType::RangeInclusive,
+            (true, false, _) => LangType::RangeFrom,
             _ => return None,
         };
         let adt = self.items.lang(name)?;
@@ -1181,7 +1183,7 @@ impl Checker<'_> {
         let Some(range_ty) = self.range_ty(e, start, end) else {
             return false;
         };
-        let Some((mut tr, _)) = self.op_trait(Lang::Index, "index") else {
+        let Some((mut tr, _)) = self.op_trait(LangTrait::Index, "index") else {
             return false;
         };
         tr.args = vec![range_ty].into();
@@ -1190,7 +1192,7 @@ impl Checker<'_> {
 
     /// The prelude's `StrPos`, a position in text (`text.pos.1`).
     fn strpos_ty(&self) -> Ty {
-        match self.items.lang(Lang::StrPos) {
+        match self.items.lang(LangType::StrPos) {
             Some(a) => Ty::Adt(a, "StrPos".into(), Vec::new().into()),
             None => Ty::Error,
         }
@@ -1226,7 +1228,7 @@ impl Checker<'_> {
                 // A refined index is its base's (`refine.base.1`), unless the type is indexed
                 // by the refinement itself (`Index<Port>`).
                 if matches!(it, Ty::Refined(..))
-                    && let Some((mut tr, _)) = self.op_trait(Lang::Index, "index")
+                    && let Some((mut tr, _)) = self.op_trait(LangTrait::Index, "index")
                 {
                     tr.args = vec![it.clone()].into();
                     if self.solver.implements(&bt, &tr) == crate::traits::Answer::No {
@@ -1234,7 +1236,7 @@ impl Checker<'_> {
                     }
                 }
                 let r = self.range(e);
-                match self.operator_with(e, r, "[]", &bt, Some(&it), (Lang::Index, "index")) {
+                match self.operator_with(e, r, "[]", &bt, Some(&it), (LangTrait::Index, "index")) {
                     Some(t) => {
                         if let Some(c) = self.out.calls.remove(&e) {
                             self.out.index_calls.insert(e, c);
@@ -1290,7 +1292,7 @@ impl Checker<'_> {
         if found.is_none()
             && let Some((through, target)) = self.deref_target(&bt)
             && let Some(f) = self.field_of(&target, name)
-            && let Some((trait_ref, func)) = self.op_trait(Lang::Deref, "deref")
+            && let Some((trait_ref, func)) = self.op_trait(LangTrait::Deref, "deref")
         {
             self.require(through.clone(), trait_ref, self.range(base));
             let callee = Callee::Trait {
@@ -1333,7 +1335,7 @@ impl Checker<'_> {
                 .ok()
                 .filter(|&i| i < ts.len())
                 .map(|i| (i as u32, ts[i].clone())),
-            Ty::Adt(a, ..) if !self.items.adts[*a as usize].is_enum => {
+            Ty::Adt(a, ..) if !self.items.adts[*a].is_enum => {
                 let def = self.items.variant(*a, 0);
                 def.field(name)
                     .map(|i| (i, self.items.field_types(t, 0)[i as usize].clone()))
@@ -1471,7 +1473,7 @@ impl Checker<'_> {
         let Some(callee) = self.out.calls.get(&e) else {
             return false;
         };
-        let sig = &self.items.fns[callee.func() as usize];
+        let sig = &self.items.fns[callee.func()];
         if sig.selectable {
             return true;
         }
@@ -1480,17 +1482,17 @@ impl Checker<'_> {
         }
         // The prelude's built-in operations that wait: a method of a channel's end or a task,
         // or `stop_requested`.
-        let of = |name: Lang| match sig.container {
+        let of = |name: LangType| match sig.container {
             crate::items::Container::Impl(k) => {
-                let owner = self.items.impls[k as usize].self_ty.adt();
+                let owner = self.items.impls[k].self_ty.adt();
                 owner.is_some() && owner == self.items.lang(name)
             }
             _ => false,
         };
         match sig.name.as_str() {
-            "recv" => of(Lang::Receiver),
-            "send" => of(Lang::Sender),
-            "join" => of(Lang::Task),
+            "recv" => of(LangType::Receiver),
+            "send" => of(LangType::Sender),
+            "join" => of(LangType::Task),
             "stop_requested" => self.items.prelude_fn("stop_requested") == Some(callee.func()),
             _ => false,
         }

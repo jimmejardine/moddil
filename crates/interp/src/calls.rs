@@ -4,7 +4,7 @@
 //! errors of a set and `fn` values.
 
 use moddil_mir::{Call, Instance, Intrinsic, Mono};
-use moddil_sema::{Lang, Ty};
+use moddil_sema::{FnId, LangTrait, Ty};
 
 use crate::stack::Stack;
 use crate::value::Value;
@@ -31,7 +31,7 @@ pub(crate) enum CallPlan {
     /// which asks the predicate however the method is left.
     Kept(moddil_mir::Code, Vec<Value>),
     /// A C function (`ffi.extern.1`).
-    Foreign(u32, Vec<Value>),
+    Foreign(FnId, Vec<Value>),
     /// A stub mod's function without a body (`mod.stub.1`).
     Stub,
     /// One of the prelude's built-in functions.
@@ -108,7 +108,7 @@ pub(crate) fn plan(
             };
             // An anonymous impl checks its trait's contracts where its vtable calls it.
             if let Some(Ty::Anon(a)) = &held
-                && mono.items().fns[*method as usize].contract_fns.is_some()
+                && mono.items().fns[*method].contract_fns.is_some()
                 && let Some(k) = a.methods.iter().position(|(m, _)| m == method)
             {
                 return CallPlan::Thunk(held.expect("a type"), k, values);
@@ -168,9 +168,9 @@ pub(crate) fn plan(
             let items = mono.items();
             assert_eq!(
                 items.trait_of(*method),
-                items.lang(Lang::Clone),
+                items.lang(LangTrait::Clone),
                 "no impl runs `{}`",
-                items.fns[*method as usize].name
+                items.fns[*method].name
             );
             CallPlan::Copy(stack.deref(&values[0]))
         }

@@ -1,5 +1,5 @@
 use moddil_mir::TrapClass;
-use moddil_sema::Database;
+use moddil_sema::{Database, TestId};
 
 use super::*;
 
@@ -399,7 +399,7 @@ fn everything_allocated_is_freed() {
 fn run_one_test(text: &str) -> (Vec<String>, Result<(), Native>) {
     let db = Database::default();
     let file = moddil_mir::checked(&db, text);
-    let (observed, result) = run_test(&db, file, 0, Options::default());
+    let (observed, result) = run_test(&db, file, TestId::new(0), Options::default());
     (observed.into_iter().map(|(_, _, v)| v).collect(), result)
 }
 

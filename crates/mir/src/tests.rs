@@ -1,4 +1,4 @@
-use moddil_sema::{Database, Item, Owner, Program, Src};
+use moddil_sema::{Database, FileId, FnId, Item, Owner, Program, Src};
 
 use super::*;
 
@@ -16,7 +16,7 @@ fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String
     moddil_sema::owners(&db, file)
         .into_iter()
         .filter(|o| match o.item(&db) {
-            Item::Fn(i) => items.fns[i as usize].src == Src::File(0),
+            Item::Fn(i) => items.fns[i].src == Src::File(FileId::new(0)),
             _ => true,
         })
         .flat_map(|o| {
@@ -49,7 +49,9 @@ fn each_runtime_operation_is_a_built_in_function_of_the_prelude() {
     let db = Database::default();
     let program = Program::single(&db, "t.moddil".to_string(), String::new());
     let items = moddil_sema::item_tree(&db, program);
-    let found: std::collections::HashSet<RuntimeOp> = (0..items.fns.len() as u32)
+    let found: std::collections::HashSet<RuntimeOp> = items
+        .fns
+        .ids()
         .filter_map(|f| runtime_op(items, f))
         .collect();
     let all = (OsOp::DECLARED.iter().map(|d| RuntimeOp::Os(d.0)))
@@ -78,7 +80,7 @@ fn the_prelude_passes_the_ownership_checks() {
             .chain(sized::dyn_args(&db, owner))
             .chain(linear::unconsumed(&db, owner))
             .chain(linear::generic_drops(&db, owner));
-        let name = items.fns[i as usize].name.as_str();
+        let name = items.fns[i].name.as_str();
         found.extend(ds.map(|d| (name, d.code.as_str(), d.message.as_str())));
         // Its closures' bodies too, each against the bound it was written for.
         let hir = &moddil_sema::body(&db, owner).body;
@@ -125,7 +127,7 @@ fn a_member_of_an_error_set_is_a_place_of_its_type() {
         .fails
         .clone();
     assert!(matches!(set, Ty::Errors(_)), "{set:?}");
-    let body = Body::new("f".to_string(), Src::File(0), false, set, 0);
+    let body = Body::new("f".to_string(), Src::File(FileId::new(0)), false, set, 0);
     let member = |v: u32| body.place_ty(items, &Place::local(Local::RETURN).downcast(v).field(0));
     assert_eq!(member(0), Ty::Int);
     assert_eq!(member(1), Ty::Bool);
@@ -156,9 +158,7 @@ fn an_instance_views_an_error_set_as_the_member_its_item_does() {
          }";
     let program = checked(&db, text);
     let items = moddil_sema::item_tree(&db, program);
-    let denied = (items.adts.iter())
-        .position(|a| a.name == "Denied")
-        .expect("it") as u32;
+    let denied = (items.adts).id_of(|a| a.name == "Denied").expect("it");
     let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
     let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
     // For each instance of `pick`: how many members its set has, and how many steps lead from
@@ -215,13 +215,11 @@ fn a_member_with_a_part_moved_out_is_dropped_by_its_parts() {
     let program = checked(&db, text);
     let items = moddil_sema::item_tree(&db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .position(|f| f.name == "f" && f.src == Src::File(FileId::new(0)))
         .expect("it");
-    let denied = (items.adts.iter())
-        .position(|a| a.name == "Denied")
-        .expect("it") as u32;
+    let denied = (items.adts).id_of(|a| a.name == "Denied").expect("it");
     let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
-    let code = Code::Item(Instance::new(Item::Fn(f as u32), Vec::new()));
+    let code = Code::Item(Instance::new(Item::Fn(FnId::new(f)), Vec::new()));
     let body = mono.code(&code).expect("no errors");
     let e = Place::local(Local(1));
     let drops: Vec<&Place> = (body.blocks.iter())
@@ -355,11 +353,11 @@ fn an_instance_drops_what_its_types_need() {
     let items = moddil_sema::item_tree(&db, program);
     let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
     let any = (items.fns.iter())
-        .position(|f| f.name == "any" && f.src == Src::File(0))
+        .position(|f| f.name == "any" && f.src == Src::File(FileId::new(0)))
         .expect("it");
-    let g = items.adts.iter().position(|a| a.name == "G").expect("it") as u32;
+    let g = items.adts.id_of(|a| a.name == "G").expect("it");
     let drops = |targ: Ty| {
-        let code = Code::Item(Instance::new(Item::Fn(any as u32), vec![targ.clone()]));
+        let code = Code::Item(Instance::new(Item::Fn(FnId::new(any)), vec![targ.clone()]));
         let body = mono.code(&code).expect("no errors");
         assert_eq!(body.locals[1].ty, targ);
         // Kept: asked for again, it is the same body.
@@ -373,12 +371,9 @@ fn an_instance_drops_what_its_types_need() {
         (drops > 0, body.flags.len())
     };
     assert_eq!(drops(Ty::Int), (false, 0));
-    assert_eq!(
-        drops(items.adts[g as usize].ty_with(g, Vec::new())),
-        (true, 1)
-    );
+    assert_eq!(drops(items.adts[g].ty_with(g, Vec::new())), (true, 1));
     // The body every instance shares drops for whatever `T` is.
-    let shared = mono.body(Item::Fn(any as u32)).expect("no errors");
+    let shared = mono.body(Item::Fn(FnId::new(any))).expect("no errors");
     assert_eq!(shared.flags.len(), 1);
 }
 
@@ -444,12 +439,12 @@ fn drop_glue_is_a_body() {
             }
             Code::Item(i) => match i.item {
                 Item::Fn(f)
-                    if items.fns[f as usize].name == "drop"
-                        && items.fns[f as usize].src == Src::File(0)
+                    if items.fns[f].name == "drop"
+                        && items.fns[f].src == Src::File(FileId::new(0))
                         && i.targs.is_empty()
-                        && matches!(items.fns[f as usize].container,
+                        && matches!(items.fns[f].container,
                             moddil_sema::Container::Impl(k)
-                                if items.impls[k as usize].self_ty.to_string() == "Pair") =>
+                                if items.impls[k].self_ty.to_string() == "Pair") =>
                 {
                     mono.code(code).expect("no errors")
                 }
@@ -748,9 +743,9 @@ fn a_body_says_which_locals_are_only_used_whole() {
     let program = Program::checked(&db, text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .position(|f| f.name == "f" && f.src == Src::File(FileId::new(0)))
         .expect("it");
-    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let owner = Owner::new(&db, program, Item::Fn(FnId::new(f)));
     let body = mir(&db, owner).as_ref().expect("no errors");
     let whole = body.used_whole();
     let of = |name: &str| {
@@ -787,11 +782,11 @@ fn a_body_says_how_wide_a_masks_lanes_are() {
     let program = checked(&db, text);
     let items = moddil_sema::item_tree(&db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .position(|f| f.name == "f" && f.src == Src::File(FileId::new(0)))
         .expect("it");
     let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
     let code = Code::Item(Instance {
-        item: Item::Fn(f as u32),
+        item: Item::Fn(FnId::new(f)),
         targs: Vec::new(),
     });
     let body = mono.code(&code).expect("no errors");
@@ -821,7 +816,7 @@ fn no_mir_for_files_with_errors() {
         "t.moddil".to_string(),
         "fn f() -> int { true }".to_string(),
     );
-    assert!(mir(&db, Owner::new(&db, file, Item::Fn(0))).is_none());
+    assert!(mir(&db, Owner::new(&db, file, Item::Fn(FnId::new(0)))).is_none());
 }
 
 #[test]
@@ -1098,9 +1093,9 @@ fn borrowed_types(text: &str, name: &str) -> Vec<String> {
     let f = items
         .fns
         .iter()
-        .position(|f| f.src == Src::File(0) && f.name == name)
+        .position(|f| f.src == Src::File(FileId::new(0)) && f.name == name)
         .expect("the function");
-    let body = mir(&db, Owner::new(&db, file, Item::Fn(f as u32)));
+    let body = mir(&db, Owner::new(&db, file, Item::Fn(FnId::new(f))));
     let body = body.as_ref().expect("no errors");
     body.blocks
         .iter()
@@ -1237,9 +1232,9 @@ fn a_body_has_its_scopes_and_where_each_local_is_declared() {
     let program = Program::checked(&db, text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .position(|f| f.name == "f" && f.src == Src::File(FileId::new(0)))
         .expect("it");
-    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let owner = Owner::new(&db, program, Item::Fn(FnId::new(f)));
     let body = mir(&db, owner).as_ref().expect("no errors");
     let named: String = (body.scope_tree().lines())
         .filter(|l| l.contains("scope") || l.contains(": ") || l.trim() == "}")
@@ -1247,7 +1242,7 @@ fn a_body_has_its_scopes_and_where_each_local_is_declared() {
         .collect();
     insta::assert_snapshot!(named);
     let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
-    let code = Code::Item(Instance::new(Item::Fn(f as u32), Vec::new()));
+    let code = Code::Item(Instance::new(Item::Fn(FnId::new(f)), Vec::new()));
     let instance = mono.code(&code).expect("no errors");
     assert_eq!(instance.scopes, body.scopes);
     assert!(instance.locals.len() >= body.locals.len());
@@ -1267,9 +1262,9 @@ fn a_body_says_which_locals_have_their_address_taken() {
     let program = Program::checked(&db, text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, program);
     let f = (items.fns.iter())
-        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .position(|f| f.name == "f" && f.src == Src::File(FileId::new(0)))
         .expect("it");
-    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let owner = Owner::new(&db, program, Item::Fn(FnId::new(f)));
     let body = mir(&db, owner).as_ref().expect("no errors");
     let taken = body.address_taken();
     assert_eq!(taken.len(), body.locals.len());
@@ -1404,11 +1399,11 @@ fn each_built_in_function_is_an_intrinsic() {
     let mut seen = std::collections::HashMap::new();
     for (f, sig) in items.fns.iter().enumerate() {
         if !sig.is_intrinsic() {
-            assert_eq!(intrinsic(items, f as u32), None, "`{}`", sig.name);
+            assert_eq!(intrinsic(items, FnId::new(f)), None, "`{}`", sig.name);
             continue;
         }
-        let found =
-            intrinsic(items, f as u32).unwrap_or_else(|| panic!("`{}` is no intrinsic", sig.name));
+        let found = intrinsic(items, FnId::new(f))
+            .unwrap_or_else(|| panic!("`{}` is no intrinsic", sig.name));
         assert_eq!(found.name(), sig.name);
         let per_type = matches!(found, Intrinsic::Convert(_));
         if let Some(other) = seen.insert(found, f)
@@ -1458,10 +1453,10 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
             .map(|(i, symbol)| {
                 let name = match i.item {
                     Item::Fn(f) => {
-                        let sig = &items.fns[f as usize];
+                        let sig = &items.fns[f];
                         match sig.container {
                             moddil_sema::Container::Impl(imp) => {
-                                format!("{}::{}", items.impls[imp as usize].self_ty, sig.name)
+                                format!("{}::{}", items.impls[imp].self_ty, sig.name)
                             }
                             _ => sig.name.clone(),
                         }
@@ -1542,7 +1537,7 @@ fn each_instance(
         if let Code::Item(i) = code
             && let Item::Fn(f) = i.item
         {
-            show(&mono, &mono.items().fns[f as usize], code, i, &mut out);
+            show(&mono, &mono.items().fns[f], code, i, &mut out);
         }
     }
     out
@@ -1553,7 +1548,9 @@ fn each_instance(
 /// names.
 fn instances(text: &str, also: &[&str]) -> String {
     each_instance(text, |mono, sig, code, _, out| {
-        if sig.name == "main" || !(sig.src == Src::File(0) || also.contains(&sig.name.as_str())) {
+        if sig.name == "main"
+            || !(sig.src == Src::File(FileId::new(0)) || also.contains(&sig.name.as_str()))
+        {
             return;
         }
         out.push_str(&format!("{:?}\n", mono.code(code).expect("no errors")));
@@ -1565,7 +1562,7 @@ fn instances(text: &str, also: &[&str]) -> String {
 /// function's name, each `Assert` with its class and what it checks in the source.
 fn checks_left(text: &str) -> String {
     each_instance(text, |mono, sig, code, _, out| {
-        if sig.name == "main" || sig.src != Src::File(0) {
+        if sig.name == "main" || sig.src != Src::File(FileId::new(0)) {
             return;
         }
         let body = mono.code(code).expect("no errors");
@@ -2334,7 +2331,7 @@ fn a_callee_s_ensures_proves_checks_where_it_is_called() {
 /// clauses.
 fn checks_ensured(text: &str) -> String {
     each_instance(text, |mono, sig, _, i, out| {
-        if sig.src != Src::File(0) {
+        if sig.src != Src::File(FileId::new(0)) {
             return;
         }
         for check in mono.checks_ensured(i).expect("no errors") {
@@ -2572,7 +2569,7 @@ fn a_mark_follows_the_check_and_takes_no_address() {
         let Item::Fn(f) = owner.item(&db) else {
             continue;
         };
-        if items.fns[f as usize].src != Src::File(0) {
+        if items.fns[f].src != Src::File(FileId::new(0)) {
             continue;
         }
         let body = mir_for(&db, owner, moddil_syntax::target::Target::host())
@@ -2625,7 +2622,7 @@ fn a_mark_makes_no_code() {
     for (code, _) in reached.instances.iter() {
         let Code::Item(i) = code else { continue };
         let Item::Fn(f) = i.item else { continue };
-        if items.fns[f as usize].src != Src::File(0) {
+        if items.fns[f].src != Src::File(FileId::new(0)) {
             continue;
         }
         let body = mono.code(code).expect("no errors");

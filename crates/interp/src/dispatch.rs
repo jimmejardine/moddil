@@ -1,6 +1,7 @@
 //! Types as a frame runs them and what a call runs, which [`Mono`] answers, and the
 //! destructors dropping a value runs, in order.
 
+use moddil_sema::FnId;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -11,7 +12,7 @@ use crate::stack::DropCall;
 use crate::value::Value;
 
 /// A function to run, with its type arguments.
-pub(crate) type Target = (u32, Vec<Ty>);
+pub(crate) type Target = (FnId, Vec<Ty>);
 
 /// The program's instances, and the destructors found so far.
 pub(crate) struct Dispatch<'a> {

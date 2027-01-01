@@ -16,6 +16,7 @@ mod test;
 mod topology;
 mod wheel;
 
+use moddil_sema::TestId;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -234,7 +235,7 @@ enum Command {
     NativeTests {
         file: PathBuf,
         /// The tests, by index.
-        indices: Vec<u32>,
+        indices: Vec<TestId>,
         /// The seeds each runs under, until it fails with one.
         #[arg(long, value_delimiter = ',')]
         seeds: Vec<u64>,

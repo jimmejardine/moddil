@@ -10,7 +10,7 @@
 
 use moddil_project::Project;
 
-use crate::{Db, Diagnostic, Program};
+use crate::{Db, Diagnostic, FileId, ModId, Program};
 use moddil_syntax::SyntaxKind as K;
 use moddil_syntax::ast;
 use moddil_syntax::target::{Arch, Os, Pred, Target};
@@ -40,7 +40,7 @@ const TARGETS: [(Os, Arch); 7] = [
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// Each condition: the mod it is in, and the predicate.
-    conditions: Vec<(u32, Pred)>,
+    conditions: Vec<(ModId, Pred)>,
     /// The settings that differ, the one the project is read for first, each with how its
     /// conditions go.
     distinct: Vec<(Setting, Vec<bool>)>,
@@ -68,14 +68,15 @@ impl Settings {
                 {
                     continue;
                 }
+                let mod_ = ModId::new(f.mod_ as usize);
                 // One in a template is decided by its type, and is no predicate.
                 if let Some(Ok(p)) = node
                     .children()
                     .find_map(ast::Expr::cast)
                     .map(|c| Pred::from_expr(&c))
-                    && !conditions.contains(&(f.mod_, p.clone()))
+                    && !conditions.contains(&(mod_, p.clone()))
                 {
-                    conditions.push((f.mod_, p));
+                    conditions.push((mod_, p));
                 }
             }
         }
@@ -135,8 +136,8 @@ impl Settings {
         self.conditions
             .iter()
             .map(|(m, p)| {
-                let config = &project.mods[*m as usize].config;
-                let values = if *m == 0 {
+                let config = &project.mods[m.index()].config;
+                let values = if *m == ModId::ROOT {
                     config.values_of(setting.configuration.as_deref())
                 } else {
                     Some(config.values())
@@ -304,7 +305,7 @@ fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
                     "no target and no configuration the manifest declares takes this branch, so \
                      nothing checks it",
                 );
-                d.file = f as u32;
+                d.file = FileId::new(f);
                 out.push(d);
             }
         }

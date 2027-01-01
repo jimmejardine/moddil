@@ -1,5 +1,6 @@
 //! `moddil contracts`: the components' contracts recorded (`dist.contract.1`).
 
+use moddil_sema::ModId;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -19,7 +20,7 @@ pub(crate) fn record(checked: &Checked) -> Result<ExitCode, String> {
         .join("contracts");
     let contracts: Vec<_> = moddil_sema::contracts(db, program)
         .into_iter()
-        .filter(|c| c.mod_ == 0)
+        .filter(|c| c.mod_ == ModId::ROOT)
         .collect();
     if contracts.is_empty() {
         println!("no components with operations: nothing to record");

@@ -33,7 +33,7 @@
 
 use std::sync::Arc;
 
-use moddil_sema::{Callee, ItemTree, Src, Ty};
+use moddil_sema::{Callee, FnId, ItemTree, Src, Ty};
 use moddil_syntax::TextRange;
 
 use crate::instance::Mono;
@@ -49,7 +49,7 @@ pub(crate) fn drop_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
     match mono.destructor(ty) {
         // Its destructor, given the value: it drops the fields.
         Some((f, targs)) => {
-            let name = mono.items().fns[f as usize].name.clone();
+            let name = mono.items().fns[f].name.clone();
             g.call(f, targs, name, Operand::Move(me));
         }
         None => g.parts(&me, ty),
@@ -104,7 +104,7 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
         t => vec![t.clone()],
     };
     let ret = closure.locals[0].ty.clone();
-    let sig = &mono.items().fns[*method as usize];
+    let sig = &mono.items().fns[*method];
     let mutable = sig.self_kind == Some(moddil_sema::SelfKind::RefMut);
     let name = format!("`{}` of `{anon}` through its vtable", sig.name);
     let mut body = Body::new(name, Src::Prelude, false, ret, 1 + elems.len());
@@ -141,7 +141,7 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
         block.nodes.push(0);
     }
     let olds = fns.as_ref().and_then(|f| f.olds).map(|func| {
-        let ret = mono.items().fns[func as usize].ret.subst(&targs);
+        let ret = mono.items().fns[func].ret.subst(&targs);
         let olds = g.temp(mono.revealed(&ret));
         g.contract_call(func, &targs, &everything, Vec::new(), olds, range);
         olds
@@ -184,9 +184,7 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
     if let Some(f) = &fns
         && let Some(func) = f.ensures
     {
-        let wanted = mono.items().fns[func as usize]
-            .params
-            .get(f.ensures_params.len());
+        let wanted = mono.items().fns[func].params.get(f.ensures_params.len());
         let ret = g.body.locals[0].ty.clone();
         let result = match wanted.map(|p| &p.ty) {
             Some(Ty::Ref(..)) if !matches!(ret, Ty::Ref(..)) => {
@@ -216,9 +214,9 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
 /// calls the base's method with them, asks the refinement's predicate of what `self` points
 /// to (the prelude's `__inherited`), traps if it does not hold, and gives the method's
 /// result or fails with its error. `None` if the program has errors.
-pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: u32, args: &[Ty]) -> Option<Body> {
+pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: FnId, args: &[Ty]) -> Option<Body> {
     let items = mono.items();
-    let sig = &items.fns[method as usize];
+    let sig = &items.fns[method];
     let mut targs = vec![ty.clone()];
     targs.extend(args.iter().cloned());
     // Its arguments and result are the base's method's.
@@ -318,9 +316,11 @@ pub(crate) fn once_thunk(mono: &Mono<'_>, ty: &Ty) -> Option<Body> {
     let given = closure.locals.get(2)?.ty.clone();
     let ret = closure.locals[0].ty.clone();
     // `FnMut::call_mut`, which any closure called through a borrow has.
-    let tr = items.lang(moddil_sema::Lang::FnMut)?;
-    let method = (0..items.fns.len() as u32)
-        .find(|&f| items.trait_of(f) == Some(tr) && items.fns[f as usize].self_kind.is_some())?;
+    let tr = items.lang(moddil_sema::LangTrait::FnMut)?;
+    let method = items
+        .fns
+        .ids()
+        .find(|&f| items.trait_of(f) == Some(tr) && items.fns[f].self_kind.is_some())?;
     let name = format!("{} called by value", closure.name);
     let mut body = Body::new(name, Src::Prelude, false, ret, 2);
     body.locals.push(LocalDecl::temp(ty.clone()));
@@ -394,7 +394,7 @@ struct Glue<'a, 'db> {
     body: Body,
     cur: usize,
     /// The prelude's `__rebias`, in rebias glue: what is done to a part in place of a drop.
-    rebias: Option<u32>,
+    rebias: Option<FnId>,
     /// Whether it is the glue for a value an `Rc` shares, whose leaf is `__shared`.
     shared: bool,
     /// Where unwinding out of what is written next goes on: an index into the body's
@@ -493,14 +493,14 @@ impl<'a, 'db> Glue<'a, 'db> {
     /// the function takes one of a value, and then `more`.
     fn contract_call(
         &mut self,
-        func: u32,
+        func: FnId,
         targs: &[Ty],
         params: &[usize],
         more: Vec<Operand>,
         dest: Local,
         range: TextRange,
     ) {
-        let sig = &self.mono.items().fns[func as usize];
+        let sig = &self.mono.items().fns[func];
         let mut args = Vec::new();
         for (&i, want) in params.iter().zip(&sig.params) {
             let l = Local(i as u32 + 1);
@@ -573,7 +573,7 @@ impl<'a, 'db> Glue<'a, 'db> {
     }
 
     /// A call of function `f` with type arguments `targs`, which gives `()`, on `arg`.
-    fn call(&mut self, f: u32, targs: Vec<Ty>, name: String, arg: Operand) {
+    fn call(&mut self, f: FnId, targs: Vec<Ty>, name: String, arg: Operand) {
         self.goes_on(|target| Terminator::Call {
             callee: Callee::Fn {
                 func: f,
@@ -619,7 +619,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             // A packed struct is an integer.
             t @ Ty::Adt(..) if items.is_packed(t) => {}
             t @ Ty::Adt(a, ..) => {
-                let def = &items.adts[*a as usize];
+                let def = &items.adts[*a];
                 if def.is_enum {
                     self.variants(me, t, def.variants.len() as u32);
                 } else {

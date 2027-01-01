@@ -7,6 +7,7 @@
 //! `Debug` (and `DebugArgs`), `Clone` and `PartialEq` exactly when the parameters do, and the const
 //! item `__INFO_f: FnInfo`. The call itself is built in HIR when the body is lowered.
 
+use crate::{AdtId, FnId, TraitId, TypeId};
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode};
 
@@ -41,27 +42,25 @@ pub(crate) fn key(items: &crate::ItemTree, sig: &crate::items::FnSig) -> Option<
     match sig.container {
         crate::Container::Free => Some(sig.name.clone()),
         crate::Container::Impl(k) => {
-            let imp = &items.impls[k as usize];
+            let imp = &items.impls[k];
             match (&imp.trait_ref, &imp.self_ty) {
                 (None, crate::Ty::Adt(_, n, _)) => Some(format!("{n}_{}", sig.name)),
                 (Some(tr), crate::Ty::Adt(_, n, _)) => {
-                    let t = &items.traits[tr.trait_ as usize].name;
+                    let t = &items.traits[tr.trait_].name;
                     Some(format!("{n}_{t}_{}", sig.name))
                 }
                 _ => None,
             }
         }
-        crate::Container::Trait(t) => {
-            Some(format!("{}_{}", items.traits[t as usize].name, sig.name))
-        }
+        crate::Container::Trait(t) => Some(format!("{}_{}", items.traits[t].name, sig.name)),
     }
 }
 
 /// The hidden items of wrapped function `f`'s `Args` (`attr.around.args.1`): its struct, and the
 /// alias naming it at the parameters' types, if there is one. `None` if `f` is not wrapped.
-pub(crate) fn args_items(items: &crate::ItemTree, f: u32) -> Option<(u32, Option<u32>)> {
+pub(crate) fn args_items(items: &crate::ItemTree, f: FnId) -> Option<(AdtId, Option<TypeId>)> {
     use crate::items::Def;
-    let sig = &items.fns[f as usize];
+    let sig = &items.fns[f];
     let key = key(items, sig)?;
     let Some(Def::Adt(adt)) = items.lookup(sig.module, &args_name(&key)) else {
         return None;
@@ -75,7 +74,7 @@ pub(crate) fn args_items(items: &crate::ItemTree, f: u32) -> Option<(u32, Option
 
 /// The methods `name` of the impls of struct or enum `adt`, inherent or of a trait, for
 /// `Type::method::Args`: it names one only when there is one (`attr.around.method.2`).
-pub(crate) fn methods_named(items: &crate::ItemTree, adt: u32, name: &str) -> Vec<u32> {
+pub(crate) fn methods_named(items: &crate::ItemTree, adt: AdtId, name: &str) -> Vec<FnId> {
     items
         .fns
         .iter()
@@ -84,9 +83,9 @@ pub(crate) fn methods_named(items: &crate::ItemTree, adt: u32, name: &str) -> Ve
             let crate::Container::Impl(k) = sig.container else {
                 return None;
             };
-            let imp = &items.impls[k as usize];
+            let imp = &items.impls[k];
             (sig.name == name && matches!(imp.self_ty, crate::Ty::Adt(a, ..) if a == adt))
-                .then_some(i as u32)
+                .then_some(FnId::new(i))
         })
         .collect()
 }
@@ -95,18 +94,18 @@ pub(crate) fn methods_named(items: &crate::ItemTree, adt: u32, name: &str) -> Ve
 /// impl has one, as it says which to write (`<Type as Trait>::name::Args`).
 pub(crate) fn args_method(
     items: &crate::ItemTree,
-    adt: u32,
+    adt: AdtId,
     name: &str,
     range: moddil_syntax::TextRange,
-) -> Result<u32, crate::Diagnostic> {
+) -> Result<FnId, crate::Diagnostic> {
     match methods_named(items, adt, name).as_slice() {
         [f] => Ok(*f),
         fs => {
-            let ty = &items.adts[adt as usize].name;
+            let ty = &items.adts[adt].name;
             let traits: Vec<String> = fs
                 .iter()
-                .filter_map(|f| match items.fns[*f as usize].container {
-                    crate::Container::Impl(k) => items.impls[k as usize]
+                .filter_map(|f| match items.fns[*f].container {
+                    crate::Container::Impl(k) => items.impls[k]
                         .trait_ref
                         .as_ref()
                         .map(|t| format!("`<{ty} as {}>::{name}::Args`", t.name)),
@@ -127,16 +126,21 @@ pub(crate) fn args_method(
 
 /// The method `name` of the impl of trait `tr` for struct or enum `adt`
 /// (`<Type as Trait>::method::Args`).
-pub(crate) fn trait_method(items: &crate::ItemTree, adt: u32, tr: u32, name: &str) -> Option<u32> {
+pub(crate) fn trait_method(
+    items: &crate::ItemTree,
+    adt: AdtId,
+    tr: TraitId,
+    name: &str,
+) -> Option<FnId> {
     items.fns.iter().enumerate().find_map(|(i, sig)| {
         let crate::Container::Impl(k) = sig.container else {
             return None;
         };
-        let imp = &items.impls[k as usize];
+        let imp = &items.impls[k];
         (sig.name == name
             && imp.trait_ref.as_ref().is_some_and(|t| t.trait_ == tr)
             && matches!(imp.self_ty, crate::Ty::Adt(a, ..) if a == adt))
-        .then_some(i as u32)
+        .then_some(FnId::new(i))
     })
 }
 

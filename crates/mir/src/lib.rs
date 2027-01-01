@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use moddil_sema::{Callee, Src, Ty};
+use moddil_sema::{AdtId, Callee, FnId, Src, Ty};
 use moddil_syntax::TextRange;
 
 mod build;
@@ -667,7 +667,7 @@ impl Body {
             (Projection::Field(i), Ty::Tuple(ts)) => ts.get(*i as usize).cloned(),
             (Projection::Field(i), Ty::Adt(a, ..)) => {
                 let v = std::mem::take(variant);
-                items.adts.get(*a as usize)?.variants.get(v as usize)?;
+                items.adts.get(*a)?.variants.get(v as usize)?;
                 items.field_types(ty, v).get(*i as usize).cloned()
             }
             _ => None,
@@ -973,7 +973,7 @@ pub enum Rvalue {
     /// Which variant an enum holds, as an `int` (the variant's index).
     Discriminant(Place),
     /// Whether the error at a place (of an error set) is a value of struct or enum `n`.
-    ErrorIs(Place, u32),
+    ErrorIs(Place, AdtId),
     /// A borrow of a place: `&mut` if the flag is set.
     Ref(bool, Place),
     /// A borrow of a value of the given type (in terms of the body's type parameters) as a
@@ -1012,7 +1012,7 @@ pub enum Rvalue {
     StaticBlock(moddil_sema::Item),
     /// The address of function `n` (by its index) as a C function pointer (`type.fnptr.1`):
     /// a C function's own, or that of the C-ABI wrapper of a Moddil one.
-    FnPtr(u32),
+    FnPtr(FnId),
 }
 
 /// What an [`Rvalue::Aggregate`] builds.
@@ -1025,7 +1025,7 @@ pub enum AggregateKind {
     /// A struct (variant 0) or an enum's variant.
     Adt {
         /// The struct or enum, by its index in the file's item tree.
-        adt: u32,
+        adt: AdtId,
         /// The variant.
         variant: u32,
         /// How it is written (`Point`, `Shape::Circle`), for printing.

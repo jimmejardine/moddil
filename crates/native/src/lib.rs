@@ -10,7 +10,7 @@ mod tsan;
 
 use moddil_backend::{Build, BuiltParts, CodePart, Native, Observed, Options, Threads};
 use moddil_layout::TargetSpec;
-use moddil_sema::{Db, Item, Program};
+use moddil_sema::{Db, FnId, Item, Program, TestId};
 
 /// Runs test `index` of `program` natively, with `options`: its observed values, and how it
 /// ended. The values observed before a trap are given with it.
@@ -22,7 +22,7 @@ use moddil_sema::{Db, Item, Program};
 pub fn run_test(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: TestId,
     options: Options,
 ) -> (Vec<Observed>, Result<(), Native>) {
     match Tests::compile(db, program, &[index], options.threads) {
@@ -36,7 +36,7 @@ pub fn run_test(
 pub fn run_test_runs(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: TestId,
     runs: &[Options],
 ) -> Vec<(Vec<Observed>, Result<(), Native>)> {
     let threads = runs.first().copied().unwrap_or_default().threads;
@@ -68,17 +68,14 @@ impl<'db> Tests<'db> {
     pub fn compile(
         db: &'db dyn Db,
         program: Program,
-        indices: &[u32],
+        indices: &[TestId],
         threads: Threads,
     ) -> Result<Tests<'db>, Native> {
         let entries: Vec<Item> = indices.iter().map(|&i| Item::Test(i)).collect();
         let compiled =
             lower::compile(db, program, &entries, threads).map_err(Native::Unsupported)?;
         let tests = &moddil_sema::item_tree(db, program).tests;
-        let os = indices
-            .iter()
-            .map(|&i| !tests[i as usize].caps.is_empty())
-            .collect();
+        let os = indices.iter().map(|&i| !tests[i].caps.is_empty()).collect();
         Ok(Tests { compiled, os })
     }
 
@@ -92,17 +89,14 @@ impl<'db> Tests<'db> {
     pub fn compile_kept(
         db: &'db moddil_sema::Database,
         program: Program,
-        indices: &[u32],
+        indices: &[TestId],
         threads: Threads,
     ) -> Result<Tests<'db>, Native> {
         let entries: Vec<Item> = indices.iter().map(|&i| Item::Test(i)).collect();
         let compiled =
             lower::compile_kept(db, program, &entries, threads).map_err(Native::Unsupported)?;
         let tests = &moddil_sema::item_tree(db, program).tests;
-        let os = indices
-            .iter()
-            .map(|&i| !tests[i as usize].caps.is_empty())
-            .collect();
+        let os = indices.iter().map(|&i| !tests[i].caps.is_empty()).collect();
         Ok(Tests { compiled, os })
     }
 
@@ -137,7 +131,7 @@ impl<'db> Tests<'db> {
 pub fn run_main(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     args: Vec<String>,
     options: Options,
 ) -> Result<(String, Option<u8>), Native> {
@@ -157,7 +151,7 @@ pub fn run_main(
 pub fn run_main_kept(
     db: &moddil_sema::Database,
     program: Program,
-    index: u32,
+    index: FnId,
     args: Vec<String>,
     options: Options,
     ready: &dyn Fn(bool, &[CodePart]),
@@ -182,7 +176,7 @@ pub fn run_main_kept(
 pub fn build_parts(
     db: &moddil_sema::Database,
     program: Program,
-    index: u32,
+    index: FnId,
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, Native> {
@@ -199,7 +193,7 @@ pub fn build_parts(
 pub fn build_object(
     db: &dyn Db,
     program: Program,
-    index: u32,
+    index: FnId,
     how: Build,
 ) -> Result<Vec<u8>, Native> {
     lower::compile_object(db, program, Item::Fn(index), how).map_err(Native::Unsupported)
@@ -215,7 +209,7 @@ pub fn build_object(
 pub fn build_library(
     db: &dyn Db,
     program: Program,
-    exports: &[u32],
+    exports: &[FnId],
     target: TargetSpec,
 ) -> Result<Vec<u8>, Native> {
     lower::compile_library(db, program, exports, target).map_err(Native::Unsupported)
@@ -224,7 +218,7 @@ pub fn build_library(
 /// The C header for the `#[export]` functions `exports` of `program` (`ffi.export.1`): their
 /// prototypes, and the structs their signatures name (each `#[repr(C)]` one in full, the others
 /// as incomplete types), as `name.h` gives them.
-pub fn header(db: &dyn Db, program: Program, exports: &[u32], name: &str) -> String {
+pub fn header(db: &dyn Db, program: Program, exports: &[FnId], name: &str) -> String {
     lower::header(db, program, exports, name)
 }
 

@@ -4,6 +4,7 @@
 //! comment, examples and all. A module's own `//!` comment comes first. A function whose
 //! contracts a property tests (`test.property.4`, `test.property.8`) says so.
 
+use moddil_sema::FileId;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -35,14 +36,14 @@ pub(crate) fn run(
 
 /// The functions whose contracts a property tests, each by its file's index and where its item
 /// is.
-fn contracts_tested(checked: &Checked) -> Vec<(u32, TextRange)> {
+fn contracts_tested(checked: &Checked) -> Vec<(FileId, TextRange)> {
     let items = checked.items();
     checked
         .tests()
         .into_iter()
-        .map(|i| &items.tests[i as usize])
+        .map(|i| &items.tests[i])
         .filter(|t| t.bare)
-        .filter_map(|t| items.fns.get(t.subject? as usize))
+        .filter_map(|t| items.fns.get(t.subject?))
         .filter_map(|f| Some((f.src.file()?, f.node)))
         .collect()
 }
@@ -67,7 +68,7 @@ fn write(checked: &Checked, out: &Path) -> std::io::Result<Vec<PathBuf>> {
         .filter(|(_, f)| f.mod_ == 0)
     {
         let tested: Vec<TextRange> = (tested.iter())
-            .filter(|(file, _)| *file as usize == i)
+            .filter(|(file, _)| file.index() == i)
             .map(|(_, at)| *at)
             .collect();
         let root = moddil_syntax::parse(&f.text).syntax();

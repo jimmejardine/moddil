@@ -5,6 +5,7 @@ use moddil_backend::{Backend, Options};
 
 use crate::expect::type_of_shown;
 use crate::*;
+use moddil_sema::{FileId, TestId};
 
 /// Every implementation, in the order the suite runs them. `skips.toml` has a section for each
 /// that skips tests.
@@ -60,7 +61,7 @@ impl Implementation for MirInterpreter {
             return outcome;
         }
         let items = moddil_sema::item_tree(&db, program);
-        for i in 0..items.tests.len() as u32 {
+        for i in items.tests.ids() {
             let mut observed = Vec::new();
             let options = moddil_interp::TestOptions::default();
             let result =
@@ -147,7 +148,7 @@ fn run_compiled(
     }
     let Checked { db, program, .. } = checked;
     let items = moddil_sema::item_tree(&db, program);
-    let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
+    let indices: Vec<TestId> = items.tests.ids().collect();
     // The mods' C code the tests reach, loaded for the compiled code to call, as `moddil test`
     // loads it (`ffi.native.1`): `net`'s TLS, through `http`.
     let built = match moddil_backend::c_code::built(&db, program, project) {
@@ -202,14 +203,14 @@ fn run_compiled(
             // A leak is a disagreement: no interpreter observes one.
             Err(moddil_backend::Native::Leak(n)) => {
                 outcome.observed.push((
-                    line_of(project, 0, 0),
+                    line_of(project, FileId::new(0), 0),
                     format!("native code leaked {n} allocations"),
                 ));
             }
             // Not a file it cannot compile: a run that ended as none should.
             Err(moddil_backend::Native::Unsupported(why)) => {
                 outcome.observed.push((
-                    line_of(project, 0, 0),
+                    line_of(project, FileId::new(0), 0),
                     format!("the native run stopped: {why}"),
                 ));
             }
@@ -248,7 +249,7 @@ impl Implementation for Wasm {
             db, wasm: program, ..
         } = checked;
         let items = moddil_sema::item_tree(&db, program);
-        let tests: Vec<u32> = (0..items.tests.len() as u32).collect();
+        let tests: Vec<TestId> = items.tests.ids().collect();
         let mut outcome = Outcome::default();
         let runs = match self.hosts.run_tests(&db, program, &tests, 0) {
             Ok(r) => r,
@@ -258,7 +259,7 @@ impl Implementation for Wasm {
             // a test is.
             Err(e) => {
                 outcome.observed.push((
-                    line_of(project, 0, 0),
+                    line_of(project, FileId::new(0), 0),
                     format!("the WASM run stopped: {e:?}"),
                 ));
                 Vec::new()
@@ -287,7 +288,7 @@ impl Implementation for Wasm {
                 }
                 // A crash is a disagreement: no interpreter has one.
                 Err(e) => outcome.observed.push((
-                    line_of(project, 0, 0),
+                    line_of(project, FileId::new(0), 0),
                     format!("the WASM run stopped: {e:?}"),
                 )),
             }

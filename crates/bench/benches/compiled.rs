@@ -135,7 +135,7 @@ fn llvm<'a>(suite: &'a Suite, b: &Benchmark) -> Result<Box<dyn Kernel + 'a>, Str
     }
 }
 
-struct Interpreted<'a>(&'a Suite, u32);
+struct Interpreted<'a>(&'a Suite, moddil_sema::TestId);
 
 impl Kernel for Interpreted<'_> {
     fn run(&self) -> Result<Vec<Observed>, String> {

@@ -10,25 +10,26 @@
 //! as it is, and what the compiler names of the prelude is named from the prelude's module
 //! ([`of_prelude`]), which nothing the module declares shadows.
 
+use crate::FileId;
 use std::sync::{Arc, LazyLock};
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::items::{Lang, Src};
+use crate::items::{LangTrait, Src};
 use crate::ty::{Num, Ty};
 
 /// The traits that can be derived.
-pub(crate) const DERIVABLE: &[Lang] = &[
-    Lang::Copy,
-    Lang::Clone,
-    Lang::PartialEq,
-    Lang::Eq,
-    Lang::PartialOrd,
-    Lang::Ord,
-    Lang::Hash,
-    Lang::Debug,
-    Lang::Default,
+pub(crate) const DERIVABLE: &[LangTrait] = &[
+    LangTrait::Copy,
+    LangTrait::Clone,
+    LangTrait::PartialEq,
+    LangTrait::Eq,
+    LangTrait::PartialOrd,
+    LangTrait::Ord,
+    LangTrait::Hash,
+    LangTrait::Debug,
+    LangTrait::Default,
 ];
 
 /// Whether `name` is a trait the compiler derives itself (`attr.derive.1`).
@@ -171,8 +172,8 @@ fn for_types(entry: &str, tr: Option<&str>) -> Vec<(String, String)> {
 /// The `#[repr(packed)]` structs of the program's files (`num.packed.1`): each one's file,
 /// attribute, name, and the integer type as wide as its fields, found by their names (an
 /// integer's width, a `bool`'s 1, another packed struct's, by its name).
-fn packed_structs(items: &[(u32, SyntaxNode)]) -> Vec<(u32, TextRange, String, String)> {
-    let mut structs: Vec<(u32, TextRange, String, Vec<String>)> = Vec::new();
+fn packed_structs(items: &[(FileId, SyntaxNode)]) -> Vec<(FileId, TextRange, String, String)> {
+    let mut structs: Vec<(FileId, TextRange, String, Vec<String>)> = Vec::new();
     for (file, node) in items {
         // A generic one is refused where it is collected (E0231).
         if node.kind() != K::STRUCT_ITEM || node.child(K::GENERIC_PARAMS).is_some() {
@@ -194,7 +195,7 @@ fn packed_structs(items: &[(u32, SyntaxNode)]) -> Vec<(u32, TextRange, String, S
             .collect();
         structs.push((*file, attr.syntax().text_range(), name_of(node), fields));
     }
-    fn width(t: &str, structs: &[(u32, TextRange, String, Vec<String>)], depth: u32) -> u32 {
+    fn width(t: &str, structs: &[(FileId, TextRange, String, Vec<String>)], depth: u32) -> u32 {
         let last = t.rsplit("::").next().unwrap_or(t);
         match Ty::primitive(last) {
             Some(Ty::Int) => 64,
@@ -222,7 +223,7 @@ fn packed_structs(items: &[(u32, SyntaxNode)]) -> Vec<(u32, TextRange, String, S
 
 /// The integers of odd widths (`num.types.3`) the program's files name, each once, in order:
 /// the prelude makes their impls (`#[derive_for(odd_ints)]`) only for them.
-fn odd_widths(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
+fn odd_widths(items: &[(FileId, SyntaxNode)]) -> Vec<Num> {
     let mut found = std::collections::BTreeSet::new();
     for (_, node) in items {
         for t in node.tokens() {
@@ -446,7 +447,7 @@ impl OddTemplate {
 /// structs and enums derive, and the items each wrapped function's expansion names
 /// (`crate::wrap`). `items` are the files' top-level nodes, each with its file; `paths` is each
 /// file's module path.
-pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expansion {
+pub(crate) fn expand(items: &[(FileId, SyntaxNode)], paths: &[Vec<String>]) -> Expansion {
     let mut out = PRELUDE.expansion.clone();
     expand_onto(&mut out, items, paths, &[]);
     out
@@ -454,7 +455,7 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
 
 /// The integers of odd widths that `items` name, or that their packed structs are as wide
 /// as: those the prelude's impls are made for.
-pub(crate) fn odd_of(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
+pub(crate) fn odd_of(items: &[(FileId, SyntaxNode)]) -> Vec<Num> {
     let mut odd = odd_widths(items);
     for (.., bits) in &packed_structs(items) {
         if let Some(n) = Num::from_name(bits)
@@ -469,14 +470,14 @@ pub(crate) fn odd_of(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
 
 /// Whether `node` is a `#[repr(packed)]` struct: one whose width may be of another's.
 pub(crate) fn is_packed(node: &SyntaxNode) -> bool {
-    !packed_structs(&[(0, node.clone())]).is_empty()
+    !packed_structs(&[(FileId::new(0), node.clone())]).is_empty()
 }
 
 /// [`expand`], onto `out`: the derived source of `items`, after that of the items `out` is
 /// of, which name the integers of odd widths `has`.
 pub(crate) fn expand_onto(
     out: &mut Expansion,
-    items: &[(u32, SyntaxNode)],
+    items: &[(FileId, SyntaxNode)],
     paths: &[Vec<String>],
     has: &[Num],
 ) {
@@ -515,7 +516,7 @@ pub(crate) fn expand_onto(
             );
             out.push(&line, src, r.text_range());
         }
-        let module = || paths.get(*file as usize).cloned().unwrap_or_default();
+        let module = || paths.get(file.index()).cloned().unwrap_or_default();
         match node.kind() {
             // A wrapped function's items (`attr.around.1`).
             K::FN_ITEM => {

@@ -5,7 +5,7 @@
 //! program of the tag's mod and its dependencies, collected without any literal's fields: so a
 //! tag of the literal's own mod runs in that mod as it is before its literals have fields.
 
-use crate::items::Lang;
+use crate::items::LangTrait;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{CORE_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -13,13 +13,13 @@ use super::{item_tree_base, parse};
 use crate::db::{Program, TagAnswer, TagRequest};
 use crate::items::{Def, Src};
 use crate::traits::{Answer, Solver};
-use crate::{Code, Db, Diagnostic, Ty};
+use crate::{Code, Db, Diagnostic, FileId, ModId, ModuleId, Ty};
 
 /// The hidden items of a program's tagged literals with fields: each line, and the file and
 /// range of the literal it is for; and the errors in finding their fields.
 #[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TagItems {
-    pub(crate) lines: Vec<(String, u32, TextRange)>,
+    pub(crate) lines: Vec<(String, FileId, TextRange)>,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
     for (f, file) in files.iter().enumerate() {
         for tok in parse(db, file.source).syntax().tokens() {
             if tok.kind() == K::TAGGED_STRING && !tok.text().starts_with("fmt\"") {
-                literals.push((f as u32, tok.text().to_string(), tok.text_range()));
+                literals.push((FileId::new(f), tok.text().to_string(), tok.text_range()));
             }
         }
     }
@@ -67,7 +67,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         return out;
     };
     let tree = item_tree_base(db, program);
-    let Some(fields_trait) = tree.lang_ref(Lang::TagFields) else {
+    let Some(fields_trait) = tree.lang_ref(LangTrait::TagFields) else {
         return out;
     };
     let mods = program.mods(db);
@@ -77,10 +77,10 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         };
         let tagged = moddil_syntax::Tagged::of(&text);
         let (tag, lit) = (tagged.tag, tagged.lit);
-        let Some(Def::Fn(t)) = tree.lookup(module as u32, tag) else {
+        let Some(Def::Fn(t)) = tree.lookup(ModuleId::new(module), tag) else {
             continue;
         };
-        let sig = &tree.fns[t as usize];
+        let sig = &tree.fns[t];
         let str_ref = |t: &Ty| matches!(t, Ty::Ref(false, s) if **s == Ty::Str);
         let takes_text = matches!(sig.params.as_slice(), [p] if str_ref(&p.ty));
         let takes_parts = matches!(sig.params.as_slice(),
@@ -111,10 +111,10 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
             continue;
         }
         let Src::File(tf) = sig.src else { continue };
-        let home = files[tf as usize].mod_;
+        let home = files[tf.index()].mod_;
         // A tag of the literal's own mod is evaluated in that mod, collected without the fields
         // of its literals (`comptime.tag.fields.2`).
-        let own = home == files[f as usize].mod_;
+        let own = home == files[f.index()].mod_;
         let value = if parts.is_some() {
             String::new()
         } else {
@@ -127,14 +127,15 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         let mut order = vec![home];
         let mut i = 0;
         while i < order.len() {
-            for &(_, d) in &mods[order[i] as usize].deps {
+            for &(_, d) in &mods[order[i].index()].deps {
                 if !order.contains(&d) {
                     order.push(d);
                 }
             }
             i += 1;
         }
-        let new = |m: u32| order.iter().position(|&o| o == m).unwrap_or(0) as u32;
+        let new = |m: ModId| order.iter().position(|&o| o == m).unwrap_or(0);
+        let new = |m: ModId| ModId::new(new(m));
         let request = TagRequest {
             files: files
                 .iter()
@@ -151,7 +152,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
             mods: order
                 .iter()
                 .map(|&m| {
-                    let mut info = mods[m as usize].clone();
+                    let mut info = mods[m.index()].clone();
                     info.deps = info
                         .deps
                         .iter()
@@ -160,7 +161,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
                     info
                 })
                 .collect(),
-            module: tree.modules[sig.module as usize].path.clone(),
+            module: tree.modules[sig.module].path.clone(),
             tag: tag.to_string(),
             text: value,
             parts,
@@ -197,7 +198,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         let tag_mod_path = if own {
             Some("mod".to_string())
         } else {
-            mods[files[f as usize].mod_ as usize]
+            mods[files[f.index()].mod_.index()]
                 .deps
                 .iter()
                 .find(|(_, d)| *d == home)
@@ -209,15 +210,15 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
             }
             // Declared in the tag's module, not imported.
             let declared = match tree.lookup(sig.module, ty) {
-                Some(Def::Adt(a)) => tree.adts[a as usize].module,
-                Some(Def::Type(t)) => tree.types[t as usize].module,
+                Some(Def::Adt(a)) => tree.adts[a].module,
+                Some(Def::Type(t)) => tree.types[t].module,
                 _ => return None,
             };
             if declared != sig.module {
                 return None;
             }
             let mut path = vec![tag_mod_path.clone()?];
-            path.extend(tree.modules[sig.module as usize].path.iter().cloned());
+            path.extend(tree.modules[sig.module].path.iter().cloned());
             path.push(ty.to_string());
             Some(path.join("::"))
         };

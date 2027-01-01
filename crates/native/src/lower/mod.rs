@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
 use moddil_mir::Mono;
-use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
+use moddil_sema::{Db, FileId, FnId, Item, ItemTree, Program, TraitRef, Ty};
 
 use crate::backend::Target;
 use moddil_layout::Layouts;
@@ -132,7 +132,7 @@ pub(crate) struct Compiler<'db, M: Target> {
     pub(crate) dyn_types: Vec<Ty>,
     /// Each `const` item's slot: a flag (whether it is computed yet), then its value; or, for
     /// one computed when compiling, its value.
-    statics: HashMap<(u32, Vec<Ty>), DataId>,
+    statics: HashMap<(FnId, Vec<Ty>), DataId>,
     /// Each `const { }` block's value computed when compiling, by its item.
     blocks: HashMap<(Item, Vec<Ty>), DataId>,
     /// Each task closure's trampoline, by its type.
@@ -140,16 +140,16 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Each type's drop glue in the platform's C convention, for the runtime.
     c_drops: HashMap<Ty, FuncId>,
     /// Each C function called (`ffi.extern.1`), imported by its symbol.
-    foreigns: HashMap<u32, FuncId>,
+    foreigns: HashMap<FnId, FuncId>,
     /// The thunks variadic C functions are called through where a call must set `al`.
-    va_thunks: HashMap<u32, FuncId>,
+    va_thunks: HashMap<FnId, FuncId>,
     /// Each Moddil function given C as a function pointer (`type.fnptr.1`): its C-ABI wrapper.
-    callbacks: HashMap<u32, FuncId>,
+    callbacks: HashMap<FnId, FuncId>,
     /// The places code comes from: a file and an offset in it, numbered by the source location
     /// (less one) the lowering gives that code.
-    places: Vec<(u32, u32)>,
+    places: Vec<(FileId, u32)>,
     /// Each place's number.
-    place_ids: HashMap<(u32, u32), u32>,
+    place_ids: HashMap<(FileId, u32), u32>,
     /// For a release build, each compiled function's lines (`None` when not kept).
     pub(crate) lines: Option<Vec<crate::dwarf::FnLines>>,
     /// Whether the code may run on several threads at once, and so lowers atomics as atomic

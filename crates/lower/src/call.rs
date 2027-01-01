@@ -8,7 +8,7 @@ use std::rc::Rc;
 use moddil_layout::{ERROR_VALUE, Pass, Scalar, Shape, vtable, wide};
 use moddil_mir::{BlockId, Builtin, Call, ConvertOp, Helper, Operand, Place, TrapClass};
 use moddil_rt::unwind::ABORT;
-use moddil_sema::{Callee, Ty};
+use moddil_sema::{Callee, FnId, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{
@@ -280,7 +280,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         &mut self,
         slot: usize,
         closure: bool,
-        method: u32,
+        method: FnId,
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<Resolved<Self>, CompileError> {
@@ -463,7 +463,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 }
             };
             let (yes, no) = (self.new_block(), self.new_block());
-            let is = self.cmp_int(Cmp::Eq, id, i64::from(adt));
+            let is = self.cmp_int(Cmp::Eq, id, i64::from(adt.raw()));
             self.branch(is, yes, no);
             self.begin(yes);
             let f = self.declare(instance)?;

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use moddil_layout::{Scalar, scalar_of};
-use moddil_sema::{Callee, Lang, Ty};
+use moddil_sema::{Callee, LangType, Ty};
 
 use crate::instance::{FnKind, Mono};
 use crate::intrinsic::{Intrinsic, SimdOp};
@@ -19,7 +19,7 @@ impl Mono<'_> {
     /// among them; a float's lanes are as wide as an integer's of its size.
     pub fn mask_lanes(&self, body: &Body, word: Scalar) -> HashMap<usize, u32> {
         let items = self.items();
-        let mask = items.lang(Lang::Mask);
+        let mask = items.lang(LangType::Mask);
         let is_mask = |i: usize| matches!(&body.locals[i].ty, Ty::Adt(a, ..) if mask == Some(*a));
         let mut width: HashMap<usize, Option<u32>> = HashMap::new();
         let see = |width: &mut HashMap<usize, Option<u32>>, local: usize, lane: Option<u32>| {

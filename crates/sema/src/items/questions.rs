@@ -3,34 +3,91 @@
 //! tree's data ([`super`]), and changes none of it.
 
 use super::*;
+use crate::{FnId, ModId, ModuleId, ParamId, TraitId};
+
+/// A well-known item of the prelude, one the language itself refers to: what is asked for with
+/// [`ItemTree::lang`], which gives the id its kind has.
+pub trait Lang: Copy + Sized + 'static {
+    /// The id of what it names.
+    type Id: Copy;
+
+    /// Every key.
+    const ALL: &'static [Self];
+
+    /// The item's name in the prelude.
+    fn name(self) -> &'static str;
+
+    /// What `def`, the item of that name, is.
+    fn of(def: Def) -> Option<Self::Id>;
+
+    /// The items found, by key.
+    fn found(ids: &LangIds) -> &[Self::Id];
+
+    /// Its place among the keys.
+    fn place(self) -> usize;
+}
+
+/// The id of each well-known item, by its key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct LangIds {
+    traits: Vec<TraitId>,
+    types: Vec<AdtId>,
+}
 
 macro_rules! lang {
-    ($($key:ident = $name:literal,)*) => {
-        /// A well-known item of the prelude: a trait, type, dimension or unit the language
-        /// itself refers to ([`ItemTree::lang`]).
+    ($(#[$doc:meta])* $keys:ident, $kind:ident, $id:ident, $found:ident:
+     $($key:ident = $name:literal,)*) => {
+        $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Lang {
+        pub enum $keys {
             $(
                 #[doc = concat!("The prelude's `", $name, "`.")]
                 $key,
             )*
         }
 
-        impl Lang {
+        impl $keys {
             /// Every key.
-            pub const ALL: &[Lang] = &[$(Lang::$key,)*];
+            pub const ALL: &'static [$keys] = &[$($keys::$key,)*];
 
             /// The item's name in the prelude.
             pub fn name(self) -> &'static str {
                 match self {
-                    $(Lang::$key => $name,)*
+                    $($keys::$key => $name,)*
                 }
+            }
+        }
+
+        impl Lang for $keys {
+            type Id = $id;
+
+            const ALL: &'static [$keys] = $keys::ALL;
+
+            fn name(self) -> &'static str {
+                $keys::name(self)
+            }
+
+            fn of(def: Def) -> Option<$id> {
+                match def {
+                    Def::$kind(id) => Some(id),
+                    _ => None,
+                }
+            }
+
+            fn found(ids: &LangIds) -> &[$id] {
+                &ids.$found
+            }
+
+            fn place(self) -> usize {
+                self as usize
             }
         }
     };
 }
 
 lang! {
+    /// A trait of the prelude the language itself refers to ([`ItemTree::lang`]).
+    LangTrait, Trait, TraitId, traits:
     Invariant = "__Invariant",
     KeepsNothing = "KeepsNothing",
     Owned = "Owned",
@@ -42,14 +99,7 @@ lang! {
     Meter = "Meter",
     Into = "Into",
     Error = "Error",
-    Angle = "Angle",
-    Rad = "rad",
     RadixText = "RadixText",
-    Runtime = "Runtime",
-    Option = "Option",
-    Receiver = "Receiver",
-    Result = "Result",
-    Ordering = "Ordering",
     Clone = "Clone",
     Copy = "Copy",
     PartialEq = "PartialEq",
@@ -73,26 +123,36 @@ lang! {
     Iterator = "Iterator",
     IntoIterator = "IntoIterator",
     Lender = "Lender",
-    Range = "Range",
-    RangeInclusive = "RangeInclusive",
-    RangeFrom = "RangeFrom",
     Index = "Index",
     IndexMut = "IndexMut",
     Deref = "Deref",
     TagFields = "TagFields",
     DerefMut = "DerefMut",
-    Box = "Box",
-    Rc = "Rc",
-    Weak = "Weak",
-    StrPos = "StrPos",
     FromArrayLiteral = "FromArrayLiteral",
     FromDecimalLiteral = "FromDecimalLiteral",
     Debug = "Debug",
     Default = "Default",
-    RefinementError = "RefinementError",
     Refined = "Refined",
     Number = "Number",
     ToRc = "ToRc",
+}
+
+lang! {
+    /// A struct or an enum of the prelude the language itself refers to ([`ItemTree::lang`]).
+    LangType, Adt, AdtId, types:
+    Runtime = "Runtime",
+    Option = "Option",
+    Receiver = "Receiver",
+    Result = "Result",
+    Ordering = "Ordering",
+    Range = "Range",
+    RangeInclusive = "RangeInclusive",
+    RangeFrom = "RangeFrom",
+    Box = "Box",
+    Rc = "Rc",
+    Weak = "Weak",
+    StrPos = "StrPos",
+    RefinementError = "RefinementError",
     Trapped = "Trapped",
     String = "String",
     StringRepr = "StringRepr",
@@ -120,20 +180,20 @@ impl ItemTree {
         match ty {
             Ty::Error => None,
             Ty::Dyn(tr, _) => {
-                let name = &self.traits[tr.trait_ as usize].name;
+                let name = &self.traits[tr.trait_].name;
                 if let Some(why) = self.not_dyn(tr.trait_, true) {
                     return Some(format!("`{name}` cannot be an effect: {why}"));
                 }
                 let any = self
                     .supertraits_of(tr.trait_)
                     .iter()
-                    .any(|&t| !self.traits[t as usize].methods.is_empty());
+                    .any(|&t| !self.traits[t].methods.is_empty());
                 (!any).then(|| format!("`{name}` has no methods, so it cannot be an effect"))
             }
             Ty::Adt(a, _, args) => {
-                let def = &self.adts[*a as usize];
+                let def = &self.adts[*a];
                 // The prelude's `Runtime` is installed, as context data is (`task.runtime.1`).
-                if def.src == Src::Prelude && Some(*a) != self.lang(Lang::Runtime) {
+                if def.src == Src::Prelude && Some(*a) != self.lang(LangType::Runtime) {
                     Some(format!(
                         "`{}` is the prelude's: context data is a type of this program, so wrap \
                          it in one",
@@ -157,16 +217,16 @@ impl ItemTree {
     /// Why trait `t` cannot be used as `dyn Trait`, if it cannot: an associated type, or a
     /// method (its own or a supertrait's) that does not take `self` by borrow (by `&self` only,
     /// if `shared`), has type parameters of its own, or names `Self` other than as `self`.
-    pub fn not_dyn(&self, t: u32, shared: bool) -> Option<String> {
+    pub fn not_dyn(&self, t: TraitId, shared: bool) -> Option<String> {
         // A stored closure's type fixes `FnOnce`'s associated types (`type.box.dyn.1`).
-        if [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+        if [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
             .iter()
             .any(|&n| self.lang(n) == Some(t))
         {
             return None;
         }
         for s in self.supertraits_of(t) {
-            let def = &self.traits[s as usize];
+            let def = &self.traits[s];
             // A `#[selectable]` method's hidden members do not keep a trait from `dyn`
             // (`task.select.5`): their names are not ones a program writes, and a `select`
             // calls the receiver's through `dyn` only for the channel, whatever it carries.
@@ -174,7 +234,7 @@ impl ItemTree {
                 return Some(format!("`{}` has an associated type, `{a}`", def.name));
             }
             for &m in &def.methods {
-                let f = &self.fns[m as usize];
+                let f = &self.fns[m];
                 if f.select_part().is_some() {
                     continue;
                 }
@@ -191,7 +251,7 @@ impl ItemTree {
                 // Each impl's result is a type of its own (`type.impl.ret.3`).
                 let why = why
                     .or_else(|| matches!(f.ret, Ty::Opaque(_)).then_some("returns `impl Trait`"));
-                let names_self = |t: &Ty| t.any(&|x| matches!(x, Ty::Param(0, _)));
+                let names_self = |t: &Ty| t.any(&|x| matches!(x, Ty::Param(ParamId::SELF, _)));
                 let why = why.or_else(|| {
                     (f.params.iter().skip(1).any(|p| names_self(&p.ty)) || names_self(&f.ret))
                         .then_some("names `Self`")
@@ -205,11 +265,11 @@ impl ItemTree {
     }
 
     /// Trait `t` and its supertraits, transitively, each once.
-    pub fn supertraits_of(&self, t: u32) -> Vec<u32> {
+    pub fn supertraits_of(&self, t: TraitId) -> Vec<TraitId> {
         let mut out = vec![t];
         let mut i = 0;
         while i < out.len() {
-            for s in &self.traits[out[i] as usize].supertraits {
+            for s in &self.traits[out[i]].supertraits {
                 if !out.contains(&s.trait_) {
                     out.push(s.trait_);
                 }
@@ -220,25 +280,29 @@ impl ItemTree {
     }
 
     /// The variant of struct or enum `adt`.
-    pub fn variant(&self, adt: u32, variant: u32) -> &VariantDef {
-        &self.adts[adt as usize].variants[variant as usize]
+    pub fn variant(&self, adt: AdtId, variant: u32) -> &VariantDef {
+        &self.adts[adt].variants[variant as usize]
     }
 
     /// The value of the call at `range` of the file of module `module`, if it was evaluated
     /// before the program was collected (`generic.const.4`).
     pub(crate) fn call_value(
         &self,
-        module: u32,
+        module: ModuleId,
         range: TextRange,
     ) -> Option<Result<crate::Evaluated, String>> {
-        let file = self.modules[module as usize].file?;
+        let file = self.modules[module].file?;
         self.length_calls
             .get(&(file, range.start, range.end))
             .cloned()
     }
 
     /// As [`ItemTree::call_value`], for a call in a length: its value is an `int`.
-    pub(crate) fn call_length(&self, module: u32, range: TextRange) -> Option<Result<i64, String>> {
+    pub(crate) fn call_length(
+        &self,
+        module: ModuleId,
+        range: TextRange,
+    ) -> Option<Result<i64, String>> {
         Some(self.call_value(module, range)?.and_then(|v| match v {
             crate::Evaluated::Int(n) => Ok(n),
             _ => Err("it is not an `int`".to_string()),
@@ -270,9 +334,9 @@ impl ItemTree {
                     return false;
                 }
                 seen.push(ty.clone());
-                let variants = self.adts[*a as usize].variants.len() as u32;
+                let variants = self.adts[*a].variants.len() as u32;
                 (0..variants).any(|v| {
-                    self.adts[*a as usize].variants[v as usize]
+                    self.adts[*a].variants[v as usize]
                         .fields
                         .iter()
                         .zip(self.field_types(ty, v))
@@ -314,7 +378,7 @@ impl ItemTree {
     /// The base of a refined type, or the type itself (`refine.base.1`).
     pub fn base(&self, ty: &Ty) -> Ty {
         match ty {
-            Ty::Refined(t, _, args) => self.types[*t as usize].ty.subst(args),
+            Ty::Refined(t, _, args) => self.types[*t].ty.subst(args),
             t => t.clone(),
         }
     }
@@ -331,34 +395,34 @@ impl ItemTree {
 
     /// The default of function `f`'s parameter `k`, if it has one: its own, or, for a method of
     /// an impl of a trait, the trait's method's (`expr.call.default.1`).
-    pub fn default_of(&self, f: u32, k: usize) -> Option<u32> {
-        let sig = &self.fns[f as usize];
+    pub fn default_of(&self, f: FnId, k: usize) -> Option<FnId> {
+        let sig = &self.fns[f];
         if let Some(d) = sig.defaults.get(k).copied().flatten() {
             return Some(d);
         }
         let Container::Impl(i) = sig.container else {
             return None;
         };
-        let t = self.impls[i as usize].trait_ref.as_ref()?.trait_;
-        let m = self.traits[t as usize]
+        let t = self.impls[i].trait_ref.as_ref()?.trait_;
+        let m = self.traits[t]
             .methods
             .iter()
             .copied()
-            .find(|&m| self.fns[m as usize].name == sig.name)?;
-        self.fns[m as usize].defaults.get(k).copied().flatten()
+            .find(|&m| self.fns[m].name == sig.name)?;
+        self.fns[m].defaults.get(k).copied().flatten()
     }
 
     /// The type arguments of default `d` of a parameter of function `f`, called with type
     /// arguments `args` (`expr.call.default.1`): none where its type names no type parameter,
     /// those of `f`, or, where `d` is a trait's method's and `f` an impl's, the trait's: the
     /// impl's type, its trait's arguments and the method's own.
-    pub fn default_args(&self, d: u32, f: u32, args: &[Ty]) -> Vec<Ty> {
-        if self.fns[d as usize].generics.params.is_empty() {
+    pub fn default_args(&self, d: FnId, f: FnId, args: &[Ty]) -> Vec<Ty> {
+        if self.fns[d].generics.params.is_empty() {
             return Vec::new();
         }
-        let sig = &self.fns[f as usize];
+        let sig = &self.fns[f];
         if let Container::Impl(i) = sig.container
-            && let imp = &self.impls[i as usize]
+            && let imp = &self.impls[i]
             && let Some(t) = &imp.trait_ref
         {
             let own = args[sig.generics.parent as usize..].iter().cloned();
@@ -370,27 +434,39 @@ impl ItemTree {
         args.to_vec()
     }
 
-    /// The prelude item the language refers to by `key`: a trait's or a struct's or enum's
-    /// index (a dimension's, a unit's). It is the prelude's own, so no item of a program is one,
-    /// whatever its name: a type is the prelude's `Option` if it is `lang(Lang::Option)`.
-    pub fn lang(&self, key: Lang) -> Option<u32> {
+    /// The prelude's item `key`. `None` only while the prelude itself is collected, when an item
+    /// may not be there yet.
+    pub fn lang<K: Lang>(&self, key: K) -> Option<K::Id> {
         match &self.lang {
-            Some(ids) => Some(ids[key as usize]),
+            Some(ids) => Some(K::found(ids)[key.place()]),
             None => self.lang_named(key),
         }
     }
 
     /// [`ItemTree::lang`] from the prelude's module's names: while the prelude itself is
     /// collected, when an item may not be there yet.
-    fn lang_named(&self, key: Lang) -> Option<u32> {
-        match self
-            .modules
-            .get(PRELUDE_MODULE as usize)?
-            .items
-            .get(key.name())?
-            .def
-        {
-            Def::Trait(t) | Def::Adt(t) | Def::Dimension(t) | Def::Unit(t) => Some(t),
+    fn lang_named<K: Lang>(&self, key: K) -> Option<K::Id> {
+        K::of(self.prelude_def(key.name())?)
+    }
+
+    /// What `name` stands for in the prelude's module.
+    fn prelude_def(&self, name: &str) -> Option<Def> {
+        let module = self.modules.get(ModuleId::PRELUDE)?;
+        module.items.get(name).map(|e| e.def)
+    }
+
+    /// The prelude's dimension `Angle`.
+    pub(crate) fn angle(&self) -> Option<DimensionId> {
+        match self.prelude_def("Angle")? {
+            Def::Dimension(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The prelude's unit `rad`.
+    pub(crate) fn radian(&self) -> Option<UnitId> {
+        match self.prelude_def("rad")? {
+            Def::Unit(u) => Some(u),
             _ => None,
         }
     }
@@ -398,23 +474,30 @@ impl ItemTree {
     /// Finds each well-known item once, for [`ItemTree::lang`] to read: for the prelude's own
     /// tree, collected, which every program's starts as.
     pub(crate) fn index_lang(&mut self) {
-        let ids = Lang::ALL.iter().map(|&key| {
-            self.lang_named(key)
-                .unwrap_or_else(|| panic!("the prelude has no `{}`", key.name()))
-        });
-        self.lang = Some(ids.collect());
+        fn ids<K: Lang>(tree: &ItemTree) -> Vec<K::Id> {
+            (K::ALL.iter())
+                .map(|&key| {
+                    tree.lang_named(key)
+                        .unwrap_or_else(|| panic!("the prelude has no `{}`", key.name()))
+                })
+                .collect()
+        }
+        self.lang = Some(std::sync::Arc::new(LangIds {
+            traits: ids::<LangTrait>(self),
+            types: ids::<LangType>(self),
+        }));
     }
 
     /// Whether function `f` is a const item computed once, when compiling, and frozen into
     /// static data (`comptime.static.1`): one with no type parameters, its own or its impl's,
     /// and not a trait's, whose `Self` is not known.
-    pub fn is_frozen_const(&self, f: u32) -> bool {
-        let sig = &self.fns[f as usize];
+    pub fn is_frozen_const(&self, f: FnId) -> bool {
+        let sig = &self.fns[f];
         sig.is_const_item()
             && sig.generics.params.is_empty()
             && match sig.container {
                 Container::Trait(_) => false,
-                Container::Impl(k) => self.impls[k as usize].generics.params.is_empty(),
+                Container::Impl(k) => self.impls[k].generics.params.is_empty(),
                 _ => true,
             }
     }
@@ -427,12 +510,12 @@ impl ItemTree {
         match item.owner() {
             crate::Item::Test(_) => true,
             crate::Item::Fn(f) => {
-                let sig = &self.fns[f as usize];
+                let sig = &self.fns[f];
                 !sig.is_const_item()
                     && sig.generics.params.is_empty()
                     && match sig.container {
                         Container::Trait(_) => false,
-                        Container::Impl(k) => self.impls[k as usize].generics.params.is_empty(),
+                        Container::Impl(k) => self.impls[k].generics.params.is_empty(),
                         _ => true,
                     }
             }
@@ -452,8 +535,8 @@ impl ItemTree {
         e: crate::hir::ExprId,
         ty: &Ty,
     ) -> bool {
-        let plain = |f: u32| {
-            let sig = &self.fns[f as usize];
+        let plain = |f: FnId| {
+            let sig = &self.fns[f];
             !sig.is_const_item() && !matches!(sig.container, Container::Trait(_))
         };
         // In a generic function, one value for each instance (`comptime.block.2`).
@@ -461,23 +544,23 @@ impl ItemTree {
             || matches!(item, crate::Item::Fn(f) if plain(f))
             || (body.wrapper_args.contains(&e)
                 && !ty.has_param()
-                && matches!(item, crate::Item::Fn(f) if !self.fns[f as usize].is_const_item()))
+                && matches!(item, crate::Item::Fn(f) if !self.fns[f].is_const_item()))
     }
 
     /// Whether struct or enum `adt` is the prelude's `ExitCode` (`main.exit.1`).
-    pub fn is_exit_code(&self, adt: u32) -> bool {
-        self.lang(Lang::ExitCode) == Some(adt)
+    pub fn is_exit_code(&self, adt: AdtId) -> bool {
+        self.lang(LangType::ExitCode) == Some(adt)
     }
 
     /// The built-in `core` mod: the last of the mods, whatever a program names its own.
-    pub fn core_mod(&self) -> Option<u32> {
-        (self.mods.len() as u32).checked_sub(1)
+    pub fn core_mod(&self) -> Option<ModId> {
+        self.mods.ids().next_back()
     }
 
     /// The name of module `m` if it is a module of the built-in `core` mod (`"os"` for
     /// `core::os`), whatever a program names its own mods and modules.
-    pub fn core_module(&self, m: u32) -> Option<&str> {
-        let module = &self.modules[m as usize];
+    pub fn core_module(&self, m: ModuleId) -> Option<&str> {
+        let module = &self.modules[m];
         match module.path.as_slice() {
             [name] if Some(module.mod_) == self.core_mod() => Some(name),
             _ => None,
@@ -487,28 +570,22 @@ impl ItemTree {
     /// What `name` is in module `module` of the built-in `core` mod
     /// (`core::cell::UnsafeCell`): the compiler's way to one of its items.
     pub fn core_item(&self, module: &str, name: &str) -> Option<Def> {
-        let root = self.mods[self.core_mod()? as usize].root;
-        let m = *self.modules[root as usize].children.get(module)?;
-        Some(self.modules[m as usize].items.get(name)?.def)
+        let root = self.mods[self.core_mod()?].root;
+        let m = *self.modules[root].children.get(module)?;
+        Some(self.modules[m].items.get(name)?.def)
     }
 
     /// The prelude's free function `name`, which the compiler calls for some forms
     /// (`debug_pretty` for `{x:#?}`).
-    pub fn prelude_fn(&self, name: &str) -> Option<u32> {
-        match self
-            .modules
-            .get(PRELUDE_MODULE as usize)?
-            .items
-            .get(name)?
-            .def
-        {
+    pub fn prelude_fn(&self, name: &str) -> Option<FnId> {
+        match self.modules.get(ModuleId::PRELUDE)?.items.get(name)?.def {
             Def::Fn(f) => Some(f),
             _ => None,
         }
     }
 
     /// The prelude trait `name`, as a trait with no arguments.
-    pub fn lang_ref(&self, key: Lang) -> Option<TraitRef> {
+    pub fn lang_ref(&self, key: LangTrait) -> Option<TraitRef> {
         let t = self.lang(key)?;
         Some(TraitRef {
             trait_: t,
@@ -520,14 +597,14 @@ impl ItemTree {
     /// Why a refinement does not have trait `t` from its base (`refine.base.1`), if it does
     /// not: the first function of the trait, or of one of its supertraits, whose values of
     /// the refinement could not all be asked its predicate (`refine.base.2`).
-    pub fn not_inherited(&self, t: u32) -> Option<NotInherited> {
-        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(0, _)));
+    pub fn not_inherited(&self, t: TraitId) -> Option<NotInherited> {
+        let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _)));
         let inside = |t: &Ty| t.any(&|t| matches!(t, Ty::Ref(true, to) if holds(to)));
         // What may borrow from a `&mut` argument, or hold what does: a `&mut` borrow, a
         // closure, or a type not known in the trait (an associated type, a type parameter
         // other than `Self`, a `dyn` value, an `impl Trait`).
         let view = |t: &Ty| match t {
-            Ty::Param(i, _) => *i != 0,
+            Ty::Param(i, _) => *i != ParamId::SELF,
             other => matches!(
                 other,
                 Ty::Ref(true, _)
@@ -541,11 +618,11 @@ impl ItemTree {
         for tr in self.supertraits_of(t) {
             // The prelude's `ToRc` every type has by the prelude's one impl, whose `Rc` holds
             // the value it was given: an `Rc<X>` of an `X`.
-            if self.lang(Lang::ToRc) == Some(tr) {
+            if self.lang(LangTrait::ToRc) == Some(tr) {
                 continue;
             }
-            for &m in &self.traits[tr as usize].methods {
-                let sig = &self.fns[m as usize];
+            for &m in &self.traits[tr].methods {
+                let sig = &self.fns[m];
                 let found = |why| {
                     Some(NotInherited {
                         trait_: tr,
@@ -568,10 +645,11 @@ impl ItemTree {
                 }
                 // Its own bounds, after the trait's: one that names `Self` is checked for the
                 // refinement, and the base's function runs with the base's.
-                let of_trait = &self.traits[tr as usize].generics.preds;
+                let of_trait = &self.traits[tr].generics.preds;
                 let named = sig.generics.preds.iter().any(|p| {
                     let own = !of_trait.contains(p)
-                        && !(p.trait_ref.trait_ == tr && matches!(p.ty, Ty::Param(0, _)));
+                        && !(p.trait_ref.trait_ == tr
+                            && matches!(p.ty, Ty::Param(ParamId::SELF, _)));
                     own && (names_self(&p.ty)
                         || p.trait_ref.args.iter().any(names_self)
                         || p.assoc.iter().any(|(_, t)| names_self(t)))
@@ -609,11 +687,11 @@ impl ItemTree {
     /// changed through a shared borrow (a `Mutex<Self>`). (An associated type is its base's
     /// for a refinement, and holds none.)
     fn selfs_reached(&self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
-        if !ty.any(&|t| matches!(t, Ty::Param(0, _))) {
+        if !ty.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
             return true;
         }
         match ty {
-            Ty::Param(0, _) | Ty::Assoc(_) => true,
+            Ty::Param(ParamId::SELF, _) | Ty::Assoc(_) => true,
             Ty::Tuple(ts) => ts.iter().all(|t| self.selfs_reached(t, within)),
             Ty::Ref(_, t) | Ty::Array(t, _) | Ty::Slice(t) | Ty::Buf(t) => {
                 self.selfs_reached(t, within)
@@ -627,9 +705,9 @@ impl ItemTree {
                     return false;
                 }
                 // Each argument that holds `Self` is one a field holds.
-                let n = self.adts[*a as usize].variants.len() as u32;
+                let n = self.adts[*a].variants.len() as u32;
                 let held = (0..targs.len()).all(|i| {
-                    if !targs[i].any(&|t| matches!(t, Ty::Param(0, _))) {
+                    if !targs[i].any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
                         return true;
                     }
                     let probe: Vec<Ty> = (0..targs.len())
@@ -638,14 +716,14 @@ impl ItemTree {
                     let probe = Ty::Adt(*a, name.clone(), probe.into());
                     (0..n).any(|v| {
                         (self.field_types(&probe, v).iter())
-                            .any(|t| t.any(&|t| matches!(t, Ty::Param(0, _))))
+                            .any(|t| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))))
                     })
                 });
                 if !held {
                     return false;
                 }
                 within.push(ty.clone());
-                let variants = self.adts[*a as usize].variants.len() as u32;
+                let variants = self.adts[*a].variants.len() as u32;
                 let all = (0..variants).all(|v| {
                     (self.field_types(ty, v).iter()).all(|t| self.selfs_reached(t, within))
                 });
@@ -675,10 +753,10 @@ impl ItemTree {
         let Ty::Refined(t, _, args) = ty else {
             return false;
         };
-        let def = &self.types[*t as usize];
+        let def = &self.types[*t];
         let read: Vec<Ty> = (args.iter().enumerate())
             .map(|(i, a)| {
-                let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j as usize == i));
+                let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if j.index() == i));
                 let asked = def.preds.iter().any(|p| {
                     it(&p.ty)
                         || p.trait_ref.args.iter().any(it)
@@ -687,7 +765,7 @@ impl ItemTree {
                 if asked {
                     a.clone()
                 } else {
-                    Ty::Param(i as u32, "_".into())
+                    Ty::Param(ParamId::new(i), "_".into())
                 }
             })
             .collect();
@@ -704,20 +782,25 @@ impl ItemTree {
             Ty::Refined(..) => self.shares_state_in(&self.base(ty), seen),
             Ty::Adt(a, _, targs) => {
                 let shared = self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
-                    || [Lang::Sender, Lang::Receiver, Lang::Scope, Lang::Weak]
-                        .into_iter()
-                        .any(|key| self.lang(key) == Some(*a));
+                    || [
+                        LangType::Sender,
+                        LangType::Receiver,
+                        LangType::Scope,
+                        LangType::Weak,
+                    ]
+                    .into_iter()
+                    .any(|key| self.lang(key) == Some(*a));
                 if shared {
                     return true;
                 }
-                if self.lang(Lang::Rc) == Some(*a) {
+                if self.lang(LangType::Rc) == Some(*a) {
                     return targs.iter().any(|t| self.shares_state_in(t, seen));
                 }
                 if seen.contains(ty) {
                     return false;
                 }
                 seen.push(ty.clone());
-                let n = self.adts[*a as usize].variants.len() as u32;
+                let n = self.adts[*a].variants.len() as u32;
                 (0..n).any(|v| {
                     (self.field_types(ty, v).iter()).any(|t| self.shares_state_in(t, seen))
                 })
@@ -730,24 +813,21 @@ impl ItemTree {
     /// each type with a closure bound in scope, and what its bounds let a closure keep of each
     /// argument. Its callers give an impl's method what its trait's declaration asks, so there
     /// it is the trait's bounds that say it (`view.borrow.5`).
-    pub fn closure_bounds(&self, func: u32) -> Vec<(Ty, Vec<Seen>)> {
+    pub fn closure_bounds(&self, func: FnId) -> Vec<(Ty, Vec<Seen>)> {
         let mut out = self.closure_bounds_written(func);
-        let sig = &self.fns[func as usize];
+        let sig = &self.fns[func];
         let Some(theirs) = self.declared_by(func) else {
             return out;
         };
         let declared = self.closure_bounds_written(theirs);
-        let (ours, parent) = (
-            sig.generics.parent,
-            self.fns[theirs as usize].generics.parent,
-        );
+        let (ours, parent) = (sig.generics.parent, self.fns[theirs].generics.parent);
         for (ty, seen) in &mut out {
             let Ty::Param(i, _) = ty else { continue };
-            let Some(own) = i.checked_sub(ours) else {
+            let Some(own) = i.index().checked_sub(ours as usize) else {
                 continue;
             };
-            let found =
-                (declared.iter()).find(|(t, _)| matches!(t, Ty::Param(j, _) if *j == parent + own));
+            let found = (declared.iter())
+                .find(|(t, _)| matches!(t, Ty::Param(j, _) if j.index() == parent as usize + own));
             if let Some((_, theirs)) = found
                 && theirs.len() == seen.len()
             {
@@ -760,9 +840,9 @@ impl ItemTree {
     }
 
     /// [`ItemTree::closure_bounds`], by the bounds written on `func` alone.
-    fn closure_bounds_written(&self, func: u32) -> Vec<(Ty, Vec<Seen>)> {
+    fn closure_bounds_written(&self, func: FnId) -> Vec<(Ty, Vec<Seen>)> {
         let mut out: Vec<(Ty, Vec<Seen>)> = Vec::new();
-        for p in crate::traits::elaborate(self, &self.fns[func as usize].generics.preds) {
+        for p in crate::traits::elaborate(self, &self.fns[func].generics.preds) {
             let Some(ts) = p.called_with(self) else {
                 continue;
             };
@@ -779,20 +859,19 @@ impl ItemTree {
     }
 
     /// For a method of an impl of a trait, the trait's declaration of it.
-    fn declared_by(&self, func: u32) -> Option<u32> {
-        let sig = &self.fns[func as usize];
+    fn declared_by(&self, func: FnId) -> Option<FnId> {
+        let sig = &self.fns[func];
         let Container::Impl(k) = sig.container else {
             return None;
         };
-        let t = self.impls[k as usize].trait_ref.as_ref()?.trait_;
-        (self.traits[t as usize].methods.iter().copied())
-            .find(|&m| self.fns[m as usize].name == sig.name)
+        let t = self.impls[k].trait_ref.as_ref()?.trait_;
+        (self.traits[t].methods.iter().copied()).find(|&m| self.fns[m].name == sig.name)
     }
 
     /// The types the bounds `preds` say hold no borrow: those bounded by `Owned`, or by a
     /// trait that has it as a supertrait.
     pub fn owned_by(&self, preds: &[Pred]) -> Vec<Ty> {
-        let Some(owned) = self.lang(Lang::Owned) else {
+        let Some(owned) = self.lang(LangTrait::Owned) else {
             return Vec::new();
         };
         crate::traits::elaborate(self, preds)
@@ -806,13 +885,13 @@ impl ItemTree {
     /// value that borrows the lender, lent to whatever is given it.
     fn lent_item(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::Assoc(a)
-            if self.lang(Lang::Lender) == Some(a.trait_ref.trait_) && &*a.name == "Item")
+            if self.lang(LangTrait::Lender) == Some(a.trait_ref.trait_) && &*a.name == "Item")
     }
 
     /// Whether `ty` is a borrow of a scope's handle (`task.scope.2`).
     pub fn scope_handle(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::Ref(_, to)
-            if to.adt().is_some_and(|a| self.lang(Lang::Scope) == Some(a)))
+            if to.adt().is_some_and(|a| self.lang(LangType::Scope) == Some(a)))
     }
 
     /// What the callers of a function see of a parameter it declares as `declared`
@@ -854,32 +933,32 @@ impl ItemTree {
 
     /// Whether something with visibility `vis`, declared in module `at`, can be named in module
     /// `from` (`mod.vis.1`).
-    pub fn can_see(&self, vis: Vis, at: u32, from: u32) -> bool {
+    pub fn can_see(&self, vis: Vis, at: ModuleId, from: ModuleId) -> bool {
         self.visible(at, vis, from)
     }
 
     /// Whether module `m` is the prelude's or one of `core`'s: the two are one for what is
     /// private to them (`mod.vis.3`), since each is written with the other's parts.
-    pub fn built_in(&self, m: u32) -> bool {
+    pub fn built_in(&self, m: ModuleId) -> bool {
         let of = self.mod_of(m);
-        of == PRELUDE_MOD || of as usize + 1 == self.mods.len()
+        of == ModId::PRELUDE || Some(of) == self.core_mod()
     }
 
     /// The prelude's `String` (`text.string.1`), written in Moddil.
     pub fn string_ty(&self) -> Ty {
-        match self.lang(Lang::String) {
+        match self.lang(LangType::String) {
             Some(a) => Ty::Adt(a, "String".into(), std::sync::Arc::from([])),
             None => Ty::Error,
         }
     }
 
     /// The method `name` of the prelude's inherent impl for a built-in type (`String::new`).
-    pub fn builtin_method(&self, ty: &Ty, name: &str) -> Option<u32> {
+    pub fn builtin_method(&self, ty: &Ty, name: &str) -> Option<FnId> {
         self.impls
             .iter()
             .filter(|i| i.trait_ref.is_none() && i.written_in() == Src::Prelude && i.self_ty == *ty)
             .flat_map(|i| i.methods.iter().copied())
-            .find(|&m| self.fns[m as usize].name == name)
+            .find(|&m| self.fns[m].name == name)
     }
 
     /// The lane count of `ty`, if it is the prelude's `Mask<N>` (`simd.mask.1`).
@@ -887,7 +966,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        (self.lang(Lang::Mask) == Some(*a))
+        (self.lang(LangType::Mask) == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }
@@ -897,14 +976,14 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        (self.lang(Lang::Simd) == Some(*a))
+        (self.lang(LangType::Simd) == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }
 
     /// The prelude's inherent method `name` of the struct or enum `ty` is an instance of, with
     /// the type arguments it is called with: `Vec::as_slice` for a `Vec<int>`.
-    pub fn inherent_method(&self, ty: &Ty, name: &str) -> Option<(u32, Vec<Ty>)> {
+    pub fn inherent_method(&self, ty: &Ty, name: &str) -> Option<(FnId, Vec<Ty>)> {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
@@ -916,7 +995,7 @@ impl ItemTree {
                     && i.self_ty.adt() == Some(*a)
             })
             .flat_map(|i| i.methods.iter().copied())
-            .find(|&m| self.fns[m as usize].name == name)
+            .find(|&m| self.fns[m].name == name)
             .map(|m| (m, args.to_vec()))
     }
 
@@ -955,7 +1034,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return false;
         };
-        let def = &self.adts[*a as usize];
+        let def = &self.adts[*a];
         depth < 16
             && def.repr_c
             && args.is_empty()
@@ -987,7 +1066,7 @@ impl ItemTree {
             Ty::Int => Some(64),
             Ty::Bool => Some(1),
             Ty::Num(n) if !n.is_float() && !n.is_pointer_sized() => Some(n.bits()),
-            Ty::Adt(a, _, args) if args.is_empty() && self.adts[*a as usize].packed => {
+            Ty::Adt(a, _, args) if args.is_empty() && self.adts[*a].packed => {
                 let mut w = 0;
                 for f in self.field_types(ty, 0) {
                     w += self.packed_width_depth(&f, depth + 1)?;
@@ -1014,7 +1093,7 @@ impl ItemTree {
 
     /// Whether `ty` is a `#[repr(packed)]` struct.
     pub fn is_packed(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Adt(a, ..) if self.adts[*a as usize].packed)
+        matches!(ty, Ty::Adt(a, ..) if self.adts[*a].packed)
     }
 
     /// The type a packed struct's bits are (`Packed::Bits`): the unsigned integer of their
@@ -1067,7 +1146,7 @@ impl ItemTree {
             return self.size_of_depth(&self.packed_bits(ty), depth + 1);
         }
         match ty {
-            Ty::Refined(t, ..) => match self.types.get(*t as usize) {
+            Ty::Refined(t, ..) => match self.types.get(*t) {
                 Some(_) => self.size_of_depth(&self.base(ty), depth + 1),
                 None => (0, 1),
             },
@@ -1112,7 +1191,7 @@ impl ItemTree {
             Ty::Anon(a) => layout(&a.captures()),
             Ty::Tuple(ts) => layout(ts),
             Ty::Adt(a, _, _) => {
-                let def = &self.adts[*a as usize];
+                let def = &self.adts[*a];
                 let shapes: Vec<(u64, u64)> = (0..def.variants.len() as u32)
                     .map(|v| layout(&self.field_types(ty, v)))
                     .collect();
@@ -1134,8 +1213,8 @@ pub(crate) const COPY_CAP: u64 = 64;
 /// is of (`Self::Item`, which is the base's for a refinement).
 fn names_self(ty: &Ty) -> bool {
     match ty {
-        Ty::Param(0, _) => true,
-        Ty::Assoc(a) if matches!(a.self_ty, Ty::Param(0, _)) => {
+        Ty::Param(ParamId::SELF, _) => true,
+        Ty::Assoc(a) if matches!(a.self_ty, Ty::Param(ParamId::SELF, _)) => {
             a.trait_ref.args.iter().any(names_self)
         }
         Ty::Param(..) => false,

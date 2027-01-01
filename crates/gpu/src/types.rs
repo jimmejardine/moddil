@@ -8,11 +8,10 @@
 //! nothing) is no member of its struct: [`Types::member`] says which member each field is.
 
 use moddil_mir::CompileError;
-use moddil_sema::Lang;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use moddil_sema::{Def, ItemTree, Num, Ty};
+use moddil_sema::{AdtId, Def, ItemTree, LangType, Num, Ty};
 use naga::{ArraySize, Handle, Scalar, StructMember, Type, TypeInner, UniqueArena};
 
 use crate::U;
@@ -174,8 +173,8 @@ impl<'a> Types<'a> {
     pub(crate) fn fields(&self, t: &Ty) -> Option<Vec<Ty>> {
         match self.plain(t) {
             Ty::Tuple(ts) => Some(ts.to_vec()),
-            Ty::Adt(a, _, args) if self.items.adts[a as usize].variants.len() == 1 => Some(
-                self.items.adts[a as usize].variants[0]
+            Ty::Adt(a, _, args) if self.items.adts[a].variants.len() == 1 => Some(
+                self.items.adts[a].variants[0]
                     .fields
                     .iter()
                     .map(|f| f.ty.subst(&args))
@@ -188,8 +187,8 @@ impl<'a> Types<'a> {
     /// Enum `t`'s variants' fields, by type.
     pub(crate) fn variants(&self, t: &Ty) -> Option<Vec<Vec<Ty>>> {
         match self.plain(t) {
-            Ty::Adt(a, _, args) if self.items.adts[a as usize].is_enum => Some(
-                self.items.adts[a as usize]
+            Ty::Adt(a, _, args) if self.items.adts[a].is_enum => Some(
+                self.items.adts[a]
                     .variants
                     .iter()
                     .map(|v| v.fields.iter().map(|f| f.ty.subst(&args)).collect())
@@ -266,7 +265,7 @@ impl<'a> Types<'a> {
                 Some(self.structure("Tile", vec![("x".into(), i), ("y".into(), i)]))
             }
             // A `String` is made and changed where there is memory to give it.
-            Ty::Adt(a, ..) if self.items.lang(Lang::String) == Some(*a) => {
+            Ty::Adt(a, ..) if self.items.lang(LangType::String) == Some(*a) => {
                 return Err(CompileError::unsupported(
                     "a `String` in a kernel: a kernel only reads text, a `&str` of its \
                      parameters or a literal",
@@ -274,14 +273,17 @@ impl<'a> Types<'a> {
             }
             // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
             Ty::Adt(a, ..)
-                if [self.items.lang(Lang::Simd), self.items.lang(Lang::Mask)]
-                    .contains(&Some(*a)) =>
+                if [
+                    self.items.lang(LangType::Simd),
+                    self.items.lang(LangType::Mask),
+                ]
+                .contains(&Some(*a)) =>
             {
                 return Err(CompileError::unsupported(format!(
                     "a `{t}` in a kernel: `Simd` is for the CPU"
                 )));
             }
-            Ty::Adt(a, ..) if self.items.adts[*a as usize].is_enum => Some(self.enum_ty(*a, &t)?),
+            Ty::Adt(a, ..) if self.items.adts[*a].is_enum => Some(self.enum_ty(*a, &t)?),
             Ty::Adt(..) | Ty::Tuple(_) => self.struct_ty(&t)?,
             Ty::Array(elem, n) => Some(self.array_ty(&t, elem, n)?),
             // A `Vec`'s memory, the CPU's: a kernel has it from its parameters. A slice kept in
@@ -331,7 +333,7 @@ impl<'a> Types<'a> {
     }
 
     /// Enum `t` (ADT `a`): a struct of its tag and every variant's fields.
-    fn enum_ty(&mut self, a: u32, t: &Ty) -> Result<Handle<Type>, CompileError> {
+    fn enum_ty(&mut self, a: AdtId, t: &Ty) -> Result<Handle<Type>, CompileError> {
         let variants = self.variants(t).expect("an enum");
         let tag = self.scalar(Scalar::I32);
         let mut members = vec![("tag".to_string(), tag)];
@@ -344,7 +346,7 @@ impl<'a> Types<'a> {
             }
         }
         self.members.insert(t.clone(), which);
-        let name = self.items.adts[a as usize].name.clone();
+        let name = self.items.adts[a].name.clone();
         Ok(self.structure(&name, members))
     }
 
@@ -362,7 +364,7 @@ impl<'a> Types<'a> {
         }
         self.members.insert(t.clone(), which);
         let name = match t {
-            Ty::Adt(a, ..) => self.items.adts[*a as usize].name.clone(),
+            Ty::Adt(a, ..) => self.items.adts[*a].name.clone(),
             _ => "Tuple".to_string(),
         };
         Ok((!members.is_empty()).then(|| self.structure(&name, members)))

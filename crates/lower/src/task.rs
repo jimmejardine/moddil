@@ -9,7 +9,7 @@ use moddil_mir::{
     TaskOp, TrapClass,
 };
 use moddil_rt::{NO_TASK, RtFn};
-use moddil_sema::{Lang, Ty};
+use moddil_sema::{LangType, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{
@@ -208,7 +208,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     }
 
     /// The prelude's struct or enum `key`, as a type without arguments.
-    fn prelude_ty(&self, key: Lang) -> Result<Ty, CompileError> {
+    fn prelude_ty(&self, key: LangType) -> Result<Ty, CompileError> {
         let name = key.name();
         let a = (self.items().lang(key))
             .ok_or_else(|| CompileError::unsupported(format!("the prelude's `{name}`")))?;
@@ -217,14 +217,14 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// Writes the prelude's `Closed`, tagged, at `buf`.
     fn write_closed(&mut self, buf: Self::V) -> Result<(), CompileError> {
-        let closed = self.prelude_ty(Lang::Closed)?;
+        let closed = self.prelude_ty(LangType::Closed)?;
         self.write_error(buf, Val::Unit, &closed)
     }
 
     /// Writes, tagged at `buf`, the prelude's `Trapped` for the trap an isolated scope failed
     /// with: its class and where it was, as `file:line:column`.
     fn write_trapped(&mut self, buf: Self::V) -> Result<(), CompileError> {
-        let trapped = self.prelude_ty(Lang::Trapped)?;
+        let trapped = self.prelude_ty(LangType::Trapped)?;
         let l = self.layout(&trapped)?;
         let Shape::Fields(fs) = &l.shape else {
             return Err(CompileError::unsupported("the prelude's `Trapped`"));
@@ -232,7 +232,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         let from_str =
             (Helper::StringFromStr.func(self.items())).ok_or("the prelude's `String::from_str`")?;
         let f = self.declare_fn(from_str, &[])?;
-        let tag = self.int(i64::from(trapped.adt().unwrap_or(0)));
+        let tag = self.int(trapped.adt().map_or(0, |a| i64::from(a.raw())));
         self.store(tag, buf, 0);
         let span = self.cx().span;
         for (which, (off, ty)) in fs.iter().enumerate() {
@@ -577,11 +577,11 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
                 let st = self
                     .rt_call(RtFn::SendNow, &[id, at, size, drop, site, tracked])
                     .expect("a status");
-                let option = self.items().lang(Lang::Option).ok_or("no `Option`")?;
+                let option = self.items().lang(LangType::Option).ok_or("no `Option`")?;
                 let none = AggregateKind::Adt {
                     adt: option,
                     variant: 0,
-                    path: self.items().adts[option as usize].path(0),
+                    path: self.items().adts[option].path(0),
                 };
                 self.aggregate(&held, &none, &[])?;
                 // 2: closed; 1 or 3: a trap, or unwinding, while it waited for its rendezvous.

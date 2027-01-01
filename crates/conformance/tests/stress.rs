@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use moddil_project::Capability;
 use moddil_project::{File, Mod, Project};
-use moddil_sema::{Database, Program};
+use moddil_sema::{Database, Program, TestId};
 
 /// SplitMix64, to make the trees: the same trees every run.
 struct Rng(u64);
@@ -210,7 +210,7 @@ fn count(var: &str, default: u64) -> u64 {
 fn interpreted(
     db: &Database,
     program: Program,
-    index: u32,
+    index: TestId,
     seeds: u64,
     want: i64,
 ) -> Vec<(u64, String)> {
@@ -267,7 +267,7 @@ fn interpreted(
 fn native(
     db: &Database,
     program: Program,
-    index: u32,
+    index: TestId,
     runs: &[moddil_backend::Options],
     want: i64,
 ) -> Vec<(usize, String)> {
@@ -315,7 +315,7 @@ fn every_order_of_a_task_tree_gives_its_value() {
     }
     let (db, program) = checked(&file);
     for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
-        let index = u32::try_from(i).expect("a few trees");
+        let index = TestId::new(i);
         let bad = interpreted(&db, program, index, seeds, want);
         assert!(
             bad.is_empty(),
@@ -341,7 +341,7 @@ fn a_task_tree_gives_its_value_in_parallel() {
         ..Default::default()
     };
     for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
-        let index = u32::try_from(i).expect("a few trees");
+        let index = TestId::new(i);
         let bad = native(&db, program, index, &vec![options; runs as usize], want);
         assert!(
             bad.is_empty(),
@@ -404,7 +404,7 @@ fn gives_way(text: &str) {
         ..Default::default()
     };
     let start = std::time::Instant::now();
-    let runs = moddil_native::run_test_runs(&db, program, 0, &[options; 5]);
+    let runs = moddil_native::run_test_runs(&db, program, TestId::new(0), &[options; 5]);
     let took = start.elapsed();
     for (k, (observed, r)) in runs.into_iter().enumerate() {
         assert!(r.is_ok(), "run {k}: {r:?}");
@@ -436,7 +436,7 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
         ..Default::default()
     };
     let start = std::time::Instant::now();
-    for (k, (_, r)) in moddil_native::run_test_runs(&db, program, 0, &[options; 3])
+    for (k, (_, r)) in moddil_native::run_test_runs(&db, program, TestId::new(0), &[options; 3])
         .into_iter()
         .enumerate()
     {
@@ -528,7 +528,7 @@ test "naps at once" {
         workers: Some(2),
         ..Default::default()
     };
-    let runs = moddil_native::run_test_runs(&db, program, 0, &[options]);
+    let runs = moddil_native::run_test_runs(&db, program, TestId::new(0), &[options]);
     let (observed, r) = &runs[0];
     assert!(r.is_ok(), "{r:?}");
     let values: Vec<&str> = observed.iter().map(|(_, _, v)| v.as_str()).collect();

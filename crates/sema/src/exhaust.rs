@@ -7,6 +7,7 @@
 //! are split at every boundary that appears in the column, so each piece is either inside or
 //! outside every range.
 
+use crate::AdtId;
 use moddil_syntax::TextRange;
 
 use crate::check::{Inference, tuple_positions};
@@ -262,7 +263,7 @@ impl Cx<'_> {
                 variant,
                 fields: given,
             } => {
-                let ctor = if self.items.adts[*adt as usize].is_enum {
+                let ctor = if self.items.adts[*adt].is_enum {
                     Ctor::Variant(*variant)
                 } else {
                     Ctor::Single
@@ -349,7 +350,7 @@ impl Cx<'_> {
             // An error set: each member (`err.set.2`).
             Ty::Errors(ms) => (0..ms.len() as u32).map(Ctor::Variant).collect(),
             Ty::Adt(a, ..) => {
-                let def = &self.items.adts[*a as usize];
+                let def = &self.items.adts[*a];
                 if def.is_enum {
                     (0..def.variants.len() as u32).map(Ctor::Variant).collect()
                 } else {
@@ -572,7 +573,7 @@ impl Witness {
             (Ctor::Variant(v), Ty::Adt(a, ..)) => adt_witness(items, *a, *v, &fields),
             // A member of an error set: as a type pattern, `T(_)`.
             (Ctor::Variant(v), Ty::Errors(ms)) => match ms.get(*v as usize).and_then(Ty::adt) {
-                Some(a) => format!("{}({})", items.adts[a as usize].name, fields.join(", ")),
+                Some(a) => format!("{}({})", items.adts[a].name, fields.join(", ")),
                 None => "_".to_string(),
             },
             (Ctor::Len(_, false), _) => format!("[{}]", fields.join(", ")),
@@ -582,8 +583,8 @@ impl Witness {
     }
 }
 
-fn adt_witness(items: &ItemTree, adt: u32, variant: u32, fields: &[String]) -> String {
-    let path = items.adts[adt as usize].path(variant);
+fn adt_witness(items: &ItemTree, adt: AdtId, variant: u32, fields: &[String]) -> String {
+    let path = items.adts[adt].path(variant);
     let def = items.variant(adt, variant);
     match def.shape {
         Shape::Unit => path,

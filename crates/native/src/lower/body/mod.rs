@@ -14,7 +14,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::FuncId;
 use moddil_lower::{Ctx, Emit, Ir, Steps};
 use moddil_mir::{BlockId, Code, Instance, Terminator};
-use moddil_sema::{Item, Ty};
+use moddil_sema::{FileId, Item, Ty};
 use moddil_syntax::TextRange;
 
 use super::Compiler;
@@ -101,7 +101,7 @@ impl<M: Target> Compiler<'_, M> {
             Code::Item(Instance {
                 item: Item::Fn(f), ..
             }) => {
-                let sig = &self.items.fns[*f as usize];
+                let sig = &self.items.fns[*f];
                 let at = sig.name_range.start;
                 sig.src.file().map(|file| self.srcloc(file, at))
             }
@@ -166,7 +166,7 @@ impl<M: Target> Compiler<'_, M> {
 
     /// A source location for the counted call at site `site`, from offset `offset` of file
     /// `file`: the call's alone, so that its return address names the site.
-    fn call_srcloc(&mut self, file: u32, offset: u32, site: u32) -> ir::SourceLoc {
+    fn call_srcloc(&mut self, file: FileId, offset: u32, site: u32) -> ir::SourceLoc {
         self.places.push((file, offset));
         let loc = ir::SourceLoc::new(self.places.len() as u32);
         self.counted.insert(loc.bits(), site);
@@ -174,7 +174,7 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// The source location of the code from offset `offset` of file `file`.
-    fn srcloc(&mut self, file: u32, offset: u32) -> ir::SourceLoc {
+    fn srcloc(&mut self, file: FileId, offset: u32) -> ir::SourceLoc {
         let n = self.places.len() as u32;
         let id = *self.place_ids.entry((file, offset)).or_insert(n);
         if id == n {

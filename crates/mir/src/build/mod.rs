@@ -9,7 +9,7 @@
 //! The lowering itself is split by topic: [`places`] (places and operands), [`exprs`]
 //! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons).
 
-use moddil_sema::Lang;
+use moddil_sema::{FnId, Home, LangTrait, LangType, ParamId};
 use std::collections::{HashMap, HashSet};
 
 use moddil_sema::hir::{self, ExprId};
@@ -51,7 +51,7 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     // A body of the prelude a program reaches is not among those the program's check looked
     // at: one with an error is the compiler's own, which says so before building from it.
     if let Item::Fn(f) = owner.item(db)
-        && !items.fns[f as usize].src.is_file()
+        && !items.fns[f].src.is_file()
     {
         let found: Vec<String> = moddil_sema::body(db, owner)
             .diagnostics
@@ -63,7 +63,7 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         assert!(
             found.is_empty(),
             "the compiler's prelude has an error of its own, in `{}`: {}",
-            items.fns[f as usize].name,
+            items.fns[f].name,
             found.join("; ")
         );
     }
@@ -216,7 +216,7 @@ pub fn mir_of_sound_body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body
 
 fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     let file = owner.program(db);
-    if let Item::Closure(_, _, expr) = owner.item(db) {
+    if let Item::Closure(_, expr) = owner.item(db) {
         return Some(closure_mir(db, owner, expr));
     }
     let items = moddil_sema::item_tree(db, file);
@@ -225,12 +225,12 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     let fx = moddil_sema::effects(db, file);
     // The function's effects, which its callers pass as hidden parameters after the others.
     let needs: Vec<Ty> = match owner.item(db) {
-        Item::Fn(i) => fx.fns[i as usize].needs.clone(),
+        Item::Fn(i) => fx.fns[i].needs.clone(),
         _ => Vec::new(),
     };
     let (name, ret, src, preds) = match owner.item(db) {
         Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             (
                 fn_name(items, i),
                 moddil_sema::reveal(db, file, &sig.ret),
@@ -238,28 +238,27 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
                 sig.generics.preds.as_slice(),
             )
         }
-        Item::Test(i) | Item::Closure(i, true, _) => (
-            format!("{:?}", items.tests[i as usize].name),
+        Item::Test(i) | Item::Closure(Home::Test(i), _) => (
+            format!("{:?}", items.tests[i].name),
             Ty::Unit,
-            Src::File(items.tests[i as usize].file),
+            Src::File(items.tests[i].file),
             &[][..],
         ),
         Item::Closure(..) => unreachable!("built by `closure_mir`"),
     };
     // In a destructor, `self` is not dropped again at the end: only its fields are.
     let glue_only = match owner.item(db) {
-        Item::Fn(i) => match items.fns[i as usize].container {
+        Item::Fn(i) => match items.fns[i].container {
             Container::Impl(k) => {
-                let drop = items.lang(Lang::Drop);
-                drop.is_some()
-                    && items.impls[k as usize].trait_ref.as_ref().map(|t| t.trait_) == drop
+                let drop = items.lang(LangTrait::Drop);
+                drop.is_some() && items.impls[k].trait_ref.as_ref().map(|t| t.trait_) == drop
             }
             _ => false,
         },
         _ => false,
     };
     let track_caller = match owner.item(db) {
-        Item::Fn(i) => items.fns[i as usize].track_caller,
+        Item::Fn(i) => items.fns[i].track_caller,
         _ => false,
     };
     let mir = Body::new(name, src, track_caller, ret, hir.params.len() + needs.len());
@@ -275,7 +274,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
             Item::Fn(i) => hir
                 .effect_locals
                 .iter()
-                .find(|&&(_, k)| items.fns[i as usize].effects.get(k).map(|e| &e.ty) == Some(t)),
+                .find(|&&(_, k)| items.fns[i].effects.get(k).map(|e| &e.ty) == Some(t)),
             _ => None,
         };
         let name = named.map(|&(l, _)| hir.locals[l].name.clone());
@@ -305,7 +304,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     // with the scopes: unwinding reads it last.
     if let Some(slot) = hir.escape {
         let l = b.local(slot);
-        b.wrap(l, Lang::Option, 0, Vec::new());
+        b.wrap(l, LangType::Option, 0, Vec::new());
         b.cfg.set_escape(l);
     }
     // What is checked where the function returns, past everything its body holds.
@@ -384,10 +383,10 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
     // parameters giving its value.
     if let hir::ExprKind::ConstBlock(inner) = hir.exprs[e].kind {
         let (src, name) = match base.item(db) {
-            Item::Fn(i) => (items.fns[i as usize].src, fn_name(items, i)),
+            Item::Fn(i) => (items.fns[i].src, fn_name(items, i)),
             Item::Test(i) => (
-                Src::File(items.tests[i as usize].file),
-                format!("{:?}", items.tests[i as usize].name),
+                Src::File(items.tests[i].file),
+                format!("{:?}", items.tests[i].name),
             ),
             Item::Closure(..) => unreachable!("an owner is a function or test"),
         };
@@ -395,7 +394,7 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
         let mir = Body::new(format!("{name}::{{const}}"), src, false, ret, 0);
         // In a generic function, the block may rely on its bounds (`T: Default`).
         let preds = match base.item(db) {
-            Item::Fn(i) => items.fns[i as usize].generics.preds.as_slice(),
+            Item::Fn(i) => items.fns[i].generics.preds.as_slice(),
             _ => &[],
         };
         let mut b = Builder::new(db, owner, hir, types, preds, mir);
@@ -413,13 +412,13 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
     };
     let (src, preds, name) = match base.item(db) {
         Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             (sig.src, sig.generics.preds.as_slice(), fn_name(items, i))
         }
         Item::Test(i) => (
-            Src::File(items.tests[i as usize].file),
+            Src::File(items.tests[i].file),
             &[][..],
-            format!("{:?}", items.tests[i as usize].name),
+            format!("{:?}", items.tests[i].name),
         ),
         Item::Closure(..) => unreachable!("an owner is a function or test"),
     };
@@ -526,7 +525,7 @@ struct Builder<'a> {
     unconverted: Option<ExprId>,
     /// For each `#[selectable]` function a `select` here waits on: the types of its two parts,
     /// the closures that give its receiver and do the rest (`task.select.4`).
-    selectables: HashMap<u32, (Ty, Ty)>,
+    selectables: HashMap<FnId, (Ty, Ty)>,
     /// The locals of an `impl Trait` result type (`type.impl.ret.1`) whose hidden type is `Copy`
     /// where no bound says so: they are moved, as the bounds allow, not copied.
     opaque_moves: HashSet<hir::LocalId>,
@@ -616,7 +615,7 @@ fn selectables(
     program: moddil_sema::Program,
     hir: &hir::Body,
     types: &Inference,
-) -> HashMap<u32, (Ty, Ty)> {
+) -> HashMap<FnId, (Ty, Ty)> {
     let items = moddil_sema::item_tree(db, program);
     let mut out = HashMap::new();
     for (_, x) in hir.exprs.iter() {
@@ -631,7 +630,7 @@ fn selectables(
             let Some(f) = types.callee(call).map(Callee::func) else {
                 continue;
             };
-            if !items.fns[f as usize].selectable || out.contains_key(&f) {
+            if !items.fns[f].selectable || out.contains_key(&f) {
                 continue;
             }
             let o = Owner::new(db, program, Item::Fn(f));
@@ -804,17 +803,13 @@ impl Builder<'_> {
     /// If `ty` is a struct with invariants, traps unless they hold of the value at `place`
     /// (`contract.invariant.1`): its derived `__Invariant::__holds`.
     pub(super) fn invariant(&mut self, place: Place, ty: &Ty, range: TextRange) {
-        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
+        let Some(tr) = self.items.lang_ref(LangTrait::Invariant) else {
             return;
         };
         if !self.has_invariant(ty) {
             return;
         }
-        let Some(func) = self.items.traits[tr.trait_ as usize]
-            .methods
-            .first()
-            .copied()
-        else {
+        let Some(func) = self.items.traits[tr.trait_].methods.first().copied() else {
             return;
         };
         let r = self.temp(Ty::reference(false, ty.clone()));
@@ -840,31 +835,31 @@ impl Builder<'_> {
     }
 
     /// `Clone::clone`, if `ty` implements `Clone` (and is not `Copy`, which needs none).
-    fn clone_fn(&mut self, ty: &Ty) -> Option<u32> {
+    fn clone_fn(&mut self, ty: &Ty) -> Option<FnId> {
         if self.is_copy(ty) {
             return None;
         }
-        let tr = self.items.lang_ref(Lang::Clone)?;
+        let tr = self.items.lang_ref(LangTrait::Clone)?;
         if self.solver.implements(ty, &tr) == moddil_sema::Answer::No {
             return None;
         }
-        self.items.traits[tr.trait_ as usize]
+        self.items.traits[tr.trait_]
             .methods
             .iter()
             .copied()
-            .find(|&m| self.items.fns[m as usize].name == "clone")
+            .find(|&m| self.items.fns[m].name == "clone")
     }
 
     /// `old(e)`'s value on entry (`contract.old.1`) into `dest`: a copy of `e`, or, for a value
     /// that is `Clone` but not `Copy`, its clone, so `e` itself is left as it is.
     fn keep_old(&mut self, dest: Local, e: ExprId) {
         let t = self.ty(e);
-        let clone = self.items.lang(Lang::Clone).and_then(|tr| {
-            self.items.traits[tr as usize]
+        let clone = self.items.lang(LangTrait::Clone).and_then(|tr| {
+            self.items.traits[tr]
                 .methods
                 .iter()
                 .copied()
-                .find(|&m| self.items.fns[m as usize].name == "clone")
+                .find(|&m| self.items.fns[m].name == "clone")
         });
         let Some(func) = clone.filter(|_| !self.is_copy(&t)) else {
             self.eval_into(dest, e);
@@ -889,13 +884,13 @@ impl Builder<'_> {
 }
 
 /// How function `func` is named in printed MIR: `add`, `PartialEq::eq`, `Point::new`.
-fn fn_name(items: &ItemTree, func: u32) -> String {
-    let sig = &items.fns[func as usize];
+fn fn_name(items: &ItemTree, func: FnId) -> String {
+    let sig = &items.fns[func];
     match sig.container {
         Container::Free => sig.name.clone(),
-        Container::Trait(t) => format!("{}::{}", items.traits[t as usize].name, sig.name),
+        Container::Trait(t) => format!("{}::{}", items.traits[t].name, sig.name),
         Container::Impl(i) => {
-            let imp = &items.impls[i as usize];
+            let imp = &items.impls[i];
             match &imp.trait_ref {
                 Some(t) => format!("<{:?} as {}>::{}", imp.self_ty, t.name, sig.name),
                 None => format!("{:?}::{}", imp.self_ty, sig.name),
@@ -921,7 +916,7 @@ impl Builder<'_> {
 
     /// Whether `ty` is a struct with invariants (`contract.invariant.1`).
     fn has_invariant(&mut self, ty: &Ty) -> bool {
-        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
+        let Some(tr) = self.items.lang_ref(LangTrait::Invariant) else {
             return false;
         };
         matches!(ty, Ty::Adt(..))
@@ -930,11 +925,9 @@ impl Builder<'_> {
 
     /// The function built, if it is one of a struct's own impls that may leave the struct's
     /// invariants broken while it runs: not a closure's body, nor the invariants' own check.
-    fn own_fn(&self) -> Option<u32> {
+    fn own_fn(&self) -> Option<FnId> {
         match self.base {
-            Item::Fn(f) if !self.in_closure && self.items.fns[f as usize].name != "__holds" => {
-                Some(f)
-            }
+            Item::Fn(f) if !self.in_closure && self.items.fns[f].name != "__holds" => Some(f),
             _ => None,
         }
     }
@@ -963,7 +956,7 @@ impl Builder<'_> {
     /// name.
     fn own_invariants(&mut self) {
         let Some(f) = self.own_fn() else { return };
-        let range = self.items.fns[f as usize].name_range;
+        let range = self.items.fns[f].name_range;
         for (place, ty) in self.own_lent() {
             self.invariant(place, &ty, range);
         }
@@ -1034,8 +1027,8 @@ impl Builder<'_> {
         }
         let own = match callee {
             Callee::Trait { args, .. } => args.first() == Some(to),
-            other => match self.items.fns[other.func() as usize].container {
-                Container::Impl(k) => self.items.impls[k as usize].self_ty.adt() == to.adt(),
+            other => match self.items.fns[other.func()].container {
+                Container::Impl(k) => self.items.impls[k].self_ty.adt() == to.adt(),
                 _ => false,
             },
         };
@@ -1088,23 +1081,23 @@ impl Builder<'_> {
     /// trait's arguments, the method's own).
     fn trait_contracts(&self) -> Option<(moddil_sema::ContractFns, Vec<Ty>)> {
         let Item::Fn(f) = self.base else { return None };
-        let sig = &self.items.fns[f as usize];
+        let sig = &self.items.fns[f];
         let Container::Impl(k) = sig.container else {
             return None;
         };
-        let imp = &self.items.impls[k as usize];
+        let imp = &self.items.impls[k];
         let tr = imp.trait_ref.as_ref()?;
-        let decl = self.items.traits[tr.trait_ as usize]
+        let decl = self.items.traits[tr.trait_]
             .methods
             .iter()
             .copied()
-            .find(|&m| self.items.fns[m as usize].name == sig.name)?;
-        let fns = self.items.fns[decl as usize].contract_fns.clone()?;
+            .find(|&m| self.items.fns[m].name == sig.name)?;
+        let fns = self.items.fns[decl].contract_fns.clone()?;
         let mut args = vec![imp.self_ty.clone()];
         args.extend(tr.args.iter().cloned());
         let parent = sig.generics.parent as usize;
         for (i, p) in sig.generics.params.iter().enumerate().skip(parent) {
-            args.push(Ty::Param(i as u32, p.name.as_str().into()));
+            args.push(Ty::Param(ParamId::new(i), p.name.as_str().into()));
         }
         Some((fns, args))
     }
@@ -1112,9 +1105,9 @@ impl Builder<'_> {
     /// The method's parameters as hidden contract function `func` takes them: a borrow of each
     /// it takes as a borrow, and the others (borrows and scalars) as they are
     /// (`contract.trait.1`).
-    fn contract_args(&mut self, func: u32, only: Option<&[usize]>) -> Vec<Operand> {
+    fn contract_args(&mut self, func: FnId, only: Option<&[usize]>) -> Vec<Operand> {
         let mut out = Vec::new();
-        let wanted: Vec<Ty> = self.items.fns[func as usize]
+        let wanted: Vec<Ty> = self.items.fns[func]
             .params
             .iter()
             .map(|p| p.ty.clone())
@@ -1143,7 +1136,7 @@ impl Builder<'_> {
             return;
         };
         let Item::Fn(f) = self.base else { return };
-        let range = self.items.fns[f as usize].name_range;
+        let range = self.items.fns[f].name_range;
         let span = self.cfg.set_span(range);
         if let Some(func) = fns.requires {
             let args = self.contract_args(func, None);
@@ -1171,14 +1164,14 @@ impl Builder<'_> {
             return;
         };
         let Item::Fn(f) = self.base else { return };
-        let range = self.items.fns[f as usize].name_range;
+        let range = self.items.fns[f].name_range;
         let span = self.cfg.set_span(range);
         if let Some(func) = fns.olds {
             let args = self.contract_args(func, None);
             let ty = moddil_sema::reveal(
                 self.db,
                 self.program,
-                &self.items.fns[func as usize].ret.subst(&targs),
+                &self.items.fns[func].ret.subst(&targs),
             );
             let olds = self.cfg.new_local(ty, None);
             let callee = Callee::Fn { func, args: targs };
@@ -1196,13 +1189,13 @@ impl Builder<'_> {
         };
         let Some(func) = fns.ensures else { return };
         let Item::Fn(f) = self.base else { return };
-        let range = self.items.fns[f as usize].name_range;
+        let range = self.items.fns[f].name_range;
         let span = self.cfg.set_span(range);
         let mut args = self.contract_args(func, Some(&fns.ensures_params));
         let n = fns.ensures_params.len();
         match (
             self.cfg.local_ty(Local::RETURN),
-            self.items.fns[func as usize].params[n].ty.clone(),
+            self.items.fns[func].params[n].ty.clone(),
         ) {
             (t, Ty::Ref(..)) if !matches!(t, Ty::Ref(..)) => {
                 let r = self.temp(Ty::reference(false, t));

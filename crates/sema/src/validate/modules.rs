@@ -6,18 +6,18 @@ use moddil_syntax::TextRange;
 use super::Found;
 use crate::items::{Container, Counts, Def, ItemTree, Src, Vis};
 use crate::modules::PathError;
-use crate::{Code, Diagnostic, Ty};
+use crate::{Code, Diagnostic, ModuleId, Ty};
 
 /// The `use`s that name nothing (E0702) or something the module cannot see (E0701).
 pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
     let mut found = Vec::new();
-    for (m, module) in tree.modules.iter().enumerate() {
+    for (m, module) in tree.modules.entries() {
         let Some(file) = module.file else { continue };
         let src = Src::File(file);
         for i in &module.imports {
             let segs: Vec<&str> = i.path.iter().map(|(s, _)| s.as_str()).collect();
             let at = |k: usize| i.path.get(k).map_or(i.range, |(_, r)| *r);
-            let d = match tree.path(m as u32, &segs) {
+            let d = match tree.path(m, &segs) {
                 // A glob imports a module's names (`mod.use.glob.1`).
                 Ok((Def::Module(_), n)) if n == segs.len() => continue,
                 Ok((def, n)) if n == segs.len() && i.glob => Diagnostic::error(
@@ -30,7 +30,7 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
                 ),
                 Ok((_, n)) if n == segs.len() => continue,
                 Ok((Def::Adt(a), n))
-                    if n + 1 == segs.len() && tree.adts[a as usize].variant(segs[n]).is_some() =>
+                    if n + 1 == segs.len() && tree.adts[a].variant(segs[n]).is_some() =>
                 {
                     continue;
                 }
@@ -69,7 +69,7 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
 /// function's parameter, result, error or effect types, a `pub` struct's or enum's field types.
 pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for f in &tree.fns[from.fns..] {
+    for f in tree.fns.since(from.fns) {
         // A default's hidden const is no item a program names.
         if !f.src.is_file()
             || f.is_default()
@@ -100,7 +100,7 @@ pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             found.push((f.src, f.origin, d));
         }
     }
-    for a in &tree.adts[from.adts..] {
+    for a in tree.adts.since(from.adts) {
         if !a.src.is_file() || a.vis == Vis::Private {
             continue;
         }
@@ -131,7 +131,7 @@ pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 fn less_visible(
     tree: &ItemTree,
     vis: Vis,
-    module: u32,
+    module: ModuleId,
     types: &[&Ty],
     traits: &[Def],
     name: &str,
@@ -143,8 +143,8 @@ fn less_visible(
     }
     for def in named {
         let (their, owner) = match def {
-            Def::Adt(a) => (tree.adts[a as usize].vis, tree.adts[a as usize].module),
-            Def::Trait(t) => (tree.traits[t as usize].vis, tree.traits[t as usize].module),
+            Def::Adt(a) => (tree.adts[a].vis, tree.adts[a].module),
+            Def::Trait(t) => (tree.traits[t].vis, tree.traits[t].module),
             _ => continue,
         };
         // Private < `pub(mod)` < `pub`.
@@ -187,18 +187,13 @@ impl ItemTree {
     /// E0701 at `range`: `def` is not visible from where it is named.
     pub(crate) fn hidden(&self, def: Def, range: TextRange) -> Diagnostic {
         let (vis, module) = match def {
-            Def::Fn(f) => (self.fns[f as usize].vis, self.fns[f as usize].module),
-            Def::Adt(a) | Def::Variant(a, _) => {
-                (self.adts[a as usize].vis, self.adts[a as usize].module)
-            }
-            Def::Trait(t) => (self.traits[t as usize].vis, self.traits[t as usize].module),
-            Def::Type(t) => (self.types[t as usize].vis, self.types[t as usize].module),
+            Def::Fn(f) => (self.fns[f].vis, self.fns[f].module),
+            Def::Adt(a) | Def::Variant(a, _) => (self.adts[a].vis, self.adts[a].module),
+            Def::Trait(t) => (self.traits[t].vis, self.traits[t].module),
+            Def::Type(t) => (self.types[t].vis, self.types[t].module),
             Def::Module(m) => (Vis::Pub, m),
-            Def::Dimension(d) => (
-                self.dimensions[d as usize].vis,
-                self.dimensions[d as usize].module,
-            ),
-            Def::Unit(u) => (self.units[u as usize].vis, self.units[u as usize].module),
+            Def::Dimension(d) => (self.dimensions[d].vis, self.dimensions[d].module),
+            Def::Unit(u) => (self.units[u].vis, self.units[u].module),
         };
         let name = self.def_name(def);
         let why = match vis {

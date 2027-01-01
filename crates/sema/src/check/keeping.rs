@@ -14,12 +14,11 @@ use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
 
-use crate::Item;
 use crate::hir::ExprId;
-use crate::items::{ItemTree, Keep, Lang, Pred, Seen};
+use crate::items::{ItemTree, Keep, LangTrait, Pred, Seen};
 use crate::traits::{Answer, Source, elaborate};
 use crate::ty::TraitRef;
-use crate::{Code, Ty};
+use crate::{Code, ImplId, Item, Ty};
 
 use super::{Checker, index};
 
@@ -128,7 +127,7 @@ impl Checker<'_> {
                     || bounded.iter().any(|(t, _)| t == x)
             })
         };
-        let mut asked: Vec<(u32, Vec<Ty>)> = Vec::new();
+        let mut asked: Vec<(ImplId, Vec<Ty>)> = Vec::new();
         let mut refused: Vec<(TextRange, Ty)> = Vec::new();
         let mut todo = met;
         while let Some(m) = todo.pop() {
@@ -154,7 +153,7 @@ impl Checker<'_> {
                         let with: Vec<Ty> = with.iter().map(|t| self.solver.deep(t)).collect();
                         let key = (i, with);
                         if !asked.contains(&key) {
-                            let preds = &items.impls[i as usize].generics.preds;
+                            let preds = &items.impls[i].generics.preds;
                             todo.extend(preds.iter().map(|q| Met {
                                 pred: q.clone(),
                                 args: key.1.clone(),
@@ -174,7 +173,7 @@ impl Checker<'_> {
                         None => continue,
                     },
                 };
-                let once = items.lang(Lang::FnOnce) == Some(tr.trait_);
+                let once = items.lang(LangTrait::FnOnce) == Some(tr.trait_);
                 if let Ty::Closure(c) = &ty {
                     if c.owner == self.owner
                         && let Some(of) = at.get(&c.expr)

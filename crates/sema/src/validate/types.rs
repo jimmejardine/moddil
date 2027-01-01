@@ -1,10 +1,10 @@
 //! Checks on the structs and enums: recursive types, `Copy` types and derived impls.
 
 use super::Found;
-use crate::items::Lang;
+use crate::items::LangTrait;
 use crate::items::{COPY_CAP, Counts, ItemTree, Src};
 use crate::traits::{Answer, Solver};
-use crate::{Code, Diagnostic, Ty};
+use crate::{AdtId, Code, Diagnostic, FileId, ParamId, Ty};
 
 /// Reports every struct or enum that contains itself without indirection (E0211), and makes
 /// the fields of each an error so that later passes need not care.
@@ -15,7 +15,7 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
     fn reaches(
         tree: &ItemTree,
         t: &Ty,
-        target: u32,
+        target: AdtId,
         seen: &mut std::collections::HashSet<Ty>,
     ) -> bool {
         match t {
@@ -24,7 +24,7 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
                 if !seen.insert(t.clone()) {
                     return false;
                 }
-                let n = tree.adts[*i as usize].variants.len() as u32;
+                let n = tree.adts[*i].variants.len() as u32;
                 (0..n).any(|v| {
                     tree.field_types(t, v)
                         .iter()
@@ -39,20 +39,20 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
         }
     }
     let mut cyclic = Vec::new();
-    for start in from.adts..tree.adts.len() {
+    for start in tree.adts.ids_from(from.adts) {
         let mut seen = std::collections::HashSet::new();
         let found = tree.adts[start]
             .variants
             .iter()
             .flat_map(|v| &v.fields)
-            .any(|f| reaches(tree, &f.ty, start as u32, &mut seen));
+            .any(|f| reaches(tree, &f.ty, start, &mut seen));
         if found {
             cyclic.push(start);
         }
     }
     let growing = growing_types(tree, from);
     let mut found = Vec::new();
-    for start in from.adts..tree.adts.len() {
+    for start in tree.adts.ids_from(from.adts) {
         let (inside, grows) = (cyclic.contains(&start), growing.get(&start));
         if !inside && grows.is_none() {
             continue;
@@ -86,12 +86,12 @@ pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> 
 /// wherever a field names that other; it is given grown where the argument is more than the
 /// parameter alone. A type is one of these if a parameter of it comes back to itself
 /// through a step that grows.
-fn growing_types(tree: &ItemTree, from: &Counts) -> std::collections::HashMap<usize, String> {
+fn growing_types(tree: &ItemTree, from: &Counts) -> std::collections::HashMap<AdtId, String> {
     // Each step: from a type's parameter to another's, whether it grows, and the type named.
-    type Node = (u32, u32);
+    type Node = (AdtId, ParamId);
     use std::cell::RefCell;
     let steps: RefCell<Vec<(Node, Node, bool, String)>> = RefCell::new(Vec::new());
-    fn named(tree: &ItemTree, at: u32, t: &Ty, out: &RefCell<Vec<(Node, Node, bool, String)>>) {
+    fn named(tree: &ItemTree, at: AdtId, t: &Ty, out: &RefCell<Vec<(Node, Node, bool, String)>>) {
         t.any(&|t: &Ty| {
             if let Ty::Refined(..) = t {
                 named(tree, at, &tree.base(t), out);
@@ -107,27 +107,27 @@ fn growing_types(tree: &ItemTree, from: &Counts) -> std::collections::HashMap<us
                 });
                 for i in params.into_inner() {
                     let grows = !matches!(arg, Ty::Param(k, _) if *k == i);
-                    let step = ((at, i), (*b, j as u32), grows, t.to_string());
+                    let step = ((at, i), (*b, ParamId::new(j)), grows, t.to_string());
                     out.borrow_mut().push(step);
                 }
             }
             false
         });
     }
-    for (a, def) in tree.adts.iter().enumerate() {
+    for (a, def) in tree.adts.entries() {
         if def.generics.params.is_empty() {
             continue;
         }
         for f in def.variants.iter().flat_map(|v| &v.fields) {
-            named(tree, a as u32, &f.ty, &steps);
+            named(tree, a, &f.ty, &steps);
         }
     }
     let steps = steps.into_inner();
     // What each parameter reaches, and whether by a way that grows.
     let mut out = std::collections::HashMap::new();
     for (start, def) in tree.adts.iter().enumerate().skip(from.adts) {
-        for p in 0..def.generics.params.len() as u32 {
-            let root = (start as u32, p);
+        for p in 0..def.generics.params.len() {
+            let root = (AdtId::new(start), ParamId::new(p));
             // Reached with no growing step yet, and with one.
             let mut seen: std::collections::HashSet<(Node, bool)> = Default::default();
             let mut work: Vec<(Node, bool, Option<String>)> = vec![(root, false, None)];
@@ -139,7 +139,8 @@ fn growing_types(tree: &ItemTree, from: &Counts) -> std::collections::HashMap<us
                     let grown = grown || *grows;
                     let first = first.clone().or_else(|| Some(shown.clone()));
                     if *to == root && grown {
-                        out.entry(start).or_insert(first.unwrap_or_default());
+                        out.entry(AdtId::new(start))
+                            .or_insert(first.unwrap_or_default());
                         work.clear();
                         break;
                     }
@@ -176,19 +177,19 @@ pub(crate) fn bounded_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             ));
         }
     };
-    for a in &tree.adts[from.adts..] {
+    for a in tree.adts.since(from.adts) {
         for f in a.variants.iter().flat_map(|v| &v.fields) {
             check(a.src, None, &a.generics.preds, &f.ty, f.range);
         }
     }
-    for f in &tree.fns[from.fns..] {
+    for f in tree.fns.since(from.fns) {
         for p in &f.params {
             check(f.src, f.origin, &f.generics.preds, &p.ty, p.range);
         }
         let at = f.ret_range.unwrap_or(f.name_range);
         check(f.src, f.origin, &f.generics.preds, &f.ret, at);
     }
-    for imp in &tree.impls[from.impls..] {
+    for imp in tree.impls.since(from.impls) {
         check(
             imp.src,
             imp.origin,
@@ -209,7 +210,7 @@ pub(crate) fn bounded_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 /// stored in the next standard width there, so more likely a typo for it (W0202).
 pub(crate) fn odd_width_fields(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for a in &tree.adts[from.adts..] {
+    for a in tree.adts.since(from.adts) {
         if !a.src.is_file() || a.packed {
             continue;
         }
@@ -268,7 +269,7 @@ pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 );
             }
         }
-        let ty = a.ty_with(k as u32, Vec::new());
+        let ty = a.ty_with(AdtId::new(k), Vec::new());
         if let Some(w) = tree.packed_width(&ty)
             && ok
             && w > 128
@@ -283,18 +284,18 @@ pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 }
 
 pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
-    let Some(copy) = tree.lang(Lang::Copy) else {
+    let Some(copy) = tree.lang(LangTrait::Copy) else {
         return Vec::new();
     };
     let mut found: Vec<Found> = Vec::new();
-    for imp in &tree.impls[from.impls..] {
+    for imp in tree.impls.since(from.impls) {
         if imp.trait_ref.as_ref().map(|t| t.trait_) != Some(copy) {
             continue;
         }
         let Some(a) = imp.self_ty.adt() else {
             continue;
         };
-        let def = &tree.adts[a as usize];
+        let def = &tree.adts[a];
         // A derived impl is reported at the type's name, a hand-written one at the impl.
         let (src, at) = if imp.origin.is_some() {
             (def.src, def.name_range)
@@ -371,32 +372,37 @@ pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 /// left to the `Copy` check.
 pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> {
     let mut found = Vec::new();
-    for imp in &tree.impls[from.impls..] {
+    for imp in tree.impls.since(from.impls) {
         let (Some(origin), Some(tr), Some(a)) = (imp.origin, &imp.trait_ref, imp.self_ty.adt())
         else {
             continue;
         };
-        let def = &tree.adts[a as usize];
-        let is = |key: Lang| tree.lang(key) == Some(tr.trait_);
+        let def = &tree.adts[a];
+        let is = |key: LangTrait| tree.lang(key) == Some(tr.trait_);
         // A struct's invariants are its own code, checked where they are written.
-        if [Lang::Copy, Lang::Eq, Lang::Invariant, Lang::Packed]
-            .into_iter()
-            .any(is)
-            || (is(Lang::Clone) && def.copy)
+        if [
+            LangTrait::Copy,
+            LangTrait::Eq,
+            LangTrait::Invariant,
+            LangTrait::Packed,
+        ]
+        .into_iter()
+        .any(is)
+            || (is(LangTrait::Clone) && def.copy)
         {
             continue;
         }
         // A derive with a template asks of the fields only what the template's code does,
         // and that is checked where it is (`comptime.template.1`). The prelude's derives
         // (`attr.derive.1`) ask each field for the trait, and are checked here, at the derive.
-        if tree.traits[tr.trait_ as usize].derive_by.is_some()
+        if tree.traits[tr.trait_].derive_by.is_some()
             && !crate::derive::DERIVABLE.iter().any(|&key| is(key))
         {
             continue;
         }
         // Nor does one a mod's `#[derive_for]` makes, whatever the trait
         // (`comptime.derive.for.1`): its methods are written in a file.
-        if (imp.methods.first()).is_some_and(|&m| tree.fns[m as usize].src.is_file()) {
+        if (imp.methods.first()).is_some_and(|&m| tree.fns[m].src.is_file()) {
             continue;
         }
         let mut solver = Solver::new(tree, &imp.generics.preds);
@@ -413,7 +419,7 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
                         def.name
                     ),
                 )
-                .in_file(def.src.file().unwrap_or(0)),
+                .in_file(def.src.file().unwrap_or(FileId::new(0))),
             );
         }
     }

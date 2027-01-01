@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use moddil_project::Project;
-use moddil_sema::{Checks, Database, Severity};
+use moddil_sema::{Checks, Database, FileId, Severity};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -489,7 +489,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
             let program = w.checks.program();
             for (f, text) in texts.iter().enumerate() {
                 if w.texts[f] != *text {
-                    program.retext(&mut w.db, f as u32, text.clone());
+                    program.retext(&mut w.db, FileId::new(f), text.clone());
                 }
             }
             w.texts = texts;
@@ -536,7 +536,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
     }
     let colour = request["colour"] == true;
     for d in &all {
-        let (name, text) = &files[d.file as usize];
+        let (name, text) = &files[d.file.index()];
         report::diagnostic_to(&mut shown, colour, name, text, d);
     }
     let error = all

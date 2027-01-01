@@ -12,6 +12,7 @@ mod exhaust;
 mod explain;
 mod held;
 pub mod hir;
+mod ids;
 mod items;
 mod lower;
 mod modules;
@@ -34,17 +35,21 @@ pub use check::{
 pub use collect::implied::runs;
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{
-    Database, Db, Evaluated, Evaluator, FileId, Item, Kept, KeptLater, LengthRequest, Lengths,
+    Database, Db, Evaluated, Evaluator, Home, Item, Kept, KeptLater, LengthRequest, Lengths,
     ModInfo, Owner, Program, ProgramFile, SourceFile, TagAnswer, TagRequest,
 };
 pub use diag::{CODES, Code, Diagnostic, Severity, settle};
 pub use explain::{Explained, explain};
 pub use held::{Held, Part, Via};
+pub use ids::{
+    AdtId, DimensionId, FileId, FnId, Id, IdVec, ImplId, ModId, ModuleId, ParamId, TestId, TraitId,
+    TypeId, UnitId,
+};
 pub use items::{
     AdtDef, CTrap, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig,
     Entry, FieldDef, FnKind, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Keep,
-    Lang, ModDef, ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND,
-    Seen, SelfKind, Shape, Src, TestSig, TraitDef, VariantDef, Vis,
+    Lang, LangTrait, LangType, ModDef, ModuleDef, Origin, ParamSig, Pred, SPAWN, SUSPEND, Seen,
+    SelfKind, Shape, Src, TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};
 use moddil_project::Capability;
@@ -68,14 +73,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     // The files of a mod the program trusts were read by the check that found it sound.
     let files = || {
         let files = program.files(db).iter().enumerate();
-        files.filter(|(f, _)| checks_file(db, program, *f as u32))
+        files.filter(|(f, _)| checks_file(db, program, FileId::new(*f)))
     };
     for (f, file) in files() {
-        out.extend(
-            parse(db, file.source).errors().iter().map(|e| {
-                Diagnostic::error(Code::E0001, e.range, e.message.clone()).in_file(f as u32)
-            }),
-        );
+        out.extend(parse(db, file.source).errors().iter().map(|e| {
+            Diagnostic::error(Code::E0001, e.range, e.message.clone()).in_file(FileId::new(f))
+        }));
     }
     if out.is_empty() {
         for (f, file) in files() {
@@ -83,12 +86,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             let found = reserved::reserved_names(db, file.source);
             let runtime = program
                 .mods(db)
-                .get(file.mod_ as usize)
+                .get(file.mod_.index())
                 .is_some_and(|m| m.capabilities.has(Capability::Runtime));
             let named = found.named.iter().filter(|_| !runtime);
             let found = found.always.iter().chain(named);
             let found = found.filter(|d| d.range.start < own);
-            out.extend(found.map(|d| d.clone().in_file(f as u32)));
+            out.extend(found.map(|d| d.clone().in_file(FileId::new(f))));
         }
         let items = item_tree(db, program);
         out.extend(items.diagnostics.iter().cloned());
@@ -115,10 +118,10 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             out.extend(in_file(items, owner.item(db), ds));
             // A hidden type that is itself (`type.impl.ret.4`).
             if let Item::Fn(f) = owner.item(db)
-                && matches!(&items.fns[f as usize].ret, Ty::Opaque(o) if o.func == f)
+                && matches!(&items.fns[f].ret, Ty::Opaque(o) if o.func == f)
                 && opaque_cycle(db, program, f)
             {
-                let sig = &items.fns[f as usize];
+                let sig = &items.fns[f];
                 let d = Diagnostic::error(
                     Code::E0211,
                     sig.ret_range.unwrap_or(sig.name_range),
@@ -148,20 +151,20 @@ pub fn in_file<'a>(
     let (src, origin, adt, made_for) = match item.owner() {
         Item::Closure(..) => unreachable!("an owner is a function or test"),
         Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
+            let sig = &items.fns[i];
             let adt = match sig.container {
-                Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
+                Container::Impl(k) => items.impls[k].self_ty.adt(),
                 _ => None,
             };
             let made_for = sig.template.as_ref().map(|t| t.ty.to_string());
             (sig.src, sig.origin, adt, made_for)
         }
-        Item::Test(t) => (Src::File(items.tests[t as usize].file), None, None, None),
+        Item::Test(t) => (Src::File(items.tests[t].file), None, None, None),
     };
     // A derive already reported as wrong, or for a type that is, would only report noise.
     let reported = |at: Origin| {
         let name = adt
-            .map(|a| &items.adts[a as usize])
+            .map(|a| &items.adts[a])
             .filter(|a| a.src == Src::File(at.file))
             .map(|a| a.name_range);
         items.diagnostics.iter().any(|d| {
@@ -211,14 +214,14 @@ pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
 
 /// As [`reveal`], inside the opaque types of `within` being revealed: one of them again is a
 /// hidden type that is itself (`type.impl.ret.4`), an error, which [`opaque_cycle`] reports.
-fn reveal_in(db: &dyn Db, program: Program, t: &Ty, within: &mut Vec<u32>) -> Ty {
+fn reveal_in(db: &dyn Db, program: Program, t: &Ty, within: &mut Vec<FnId>) -> Ty {
     match t {
         Ty::Opaque(o) if within.contains(&o.func) => Ty::Error,
         // A trait's method's: the result of the method the impl for its `Self` runs
         // (`type.impl.ret.3`), once `Self` is known.
         Ty::Opaque(o)
             if matches!(
-                item_tree(db, program).fns[o.func as usize].container,
+                item_tree(db, program).fns[o.func].container,
                 Container::Trait(_)
             ) =>
         {
@@ -259,12 +262,12 @@ fn reveal_in(db: &dyn Db, program: Program, t: &Ty, within: &mut Vec<u32>) -> Ty
 
 /// Whether function `f`'s `impl Trait` result is, through the hidden types of the functions its
 /// body's gives, itself (`type.impl.ret.4`): `f` gives `g()`, and `g` gives `f()`.
-fn opaque_cycle(db: &dyn Db, program: Program, f: u32) -> bool {
+fn opaque_cycle(db: &dyn Db, program: Program, f: FnId) -> bool {
     let owner = Owner::new(db, program, Item::Fn(f));
     let Some(hidden) = infer(db, owner).hidden() else {
         return false;
     };
-    fn reaches(db: &dyn Db, program: Program, t: &Ty, f: u32, seen: &mut Vec<u32>) -> bool {
+    fn reaches(db: &dyn Db, program: Program, t: &Ty, f: FnId, seen: &mut Vec<FnId>) -> bool {
         let mut found = false;
         let _ = t.map(&mut |x| {
             found = found || reaches(db, program, x, f, seen);
@@ -291,19 +294,19 @@ fn opaque_cycle(db: &dyn Db, program: Program, f: u32) -> bool {
 /// The result of trait method `func` called with type arguments `args` (`Self`, the trait's,
 /// then the method's own), as the impl for `Self` declares it; `None` while `Self` is not known,
 /// or for the trait's own body, which gives its hidden type.
-fn impl_result(db: &dyn Db, program: Program, func: u32, args: &[Ty]) -> Option<Ty> {
+fn impl_result(db: &dyn Db, program: Program, func: FnId, args: &[Ty]) -> Option<Ty> {
     let items = item_tree(db, program);
     let self_ty = args.first()?;
     if self_ty.has_param() || self_ty.has_infer() {
         return None;
     }
-    let Container::Trait(_) = items.fns[func as usize].container else {
+    let Container::Trait(_) = items.fns[func].container else {
         return None;
     };
     let Some((f, full)) = items.impl_call(func, self_ty, args) else {
         // An anonymous impl has no impl among the items: a method with a default body (a
         // hidden function of the trait's contracts, `contract.trait.1`) is the trait's own.
-        if matches!(self_ty, Ty::Anon(_)) && items.fns[func as usize].has_body {
+        if matches!(self_ty, Ty::Anon(_)) && items.fns[func].has_body {
             let owner = Owner::new(db, program, Item::Fn(func));
             let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
             return Some(hidden.subst(args));
@@ -316,7 +319,7 @@ fn impl_result(db: &dyn Db, program: Program, func: u32, args: &[Ty]) -> Option<
         let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
         return Some(hidden.subst(&full));
     }
-    Some(items.fns[f as usize].ret.subst(&full))
+    Some(items.fns[f].ret.subst(&full))
 }
 
 /// Whether `program` has any errors.
@@ -330,10 +333,12 @@ pub fn has_errors(db: &dyn Db, program: Program) -> bool {
 /// derived ones), functions first.
 pub fn owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
     let items = item_tree(db, program);
-    let fns = (0..items.fns.len() as u32)
-        .filter(|&i| items.fns[i as usize].has_body)
+    let fns = items
+        .fns
+        .ids()
+        .filter(|&i| items.fns[i].has_body)
         .map(Item::Fn);
-    let tests = (0..items.tests.len() as u32).map(Item::Test);
+    let tests = items.tests.ids().map(Item::Test);
     fns.chain(tests)
         .map(|item| Owner::new(db, program, item))
         .collect()
@@ -352,22 +357,22 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
     all.retain(|o| {
         let file = match o.item(db) {
             Item::Fn(i) => {
-                let sig = &items.fns[i as usize];
+                let sig = &items.fns[i];
                 // A method made from a derive function's template is checked for the type
                 // it was made for: if that is another mod's, what it finds (a refusal of
                 // that type) is not the template's mod's alone, and it is checked.
                 if sig.template.is_some() {
                     let made_for = match sig.container {
-                        Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
+                        Container::Impl(k) => items.impls[k].self_ty.adt(),
                         _ => None,
                     };
                     let mod_of = |src: Src| {
-                        let file = program.files(db).get(src.file()? as usize)?;
+                        let file = program.files(db).get(src.file()?.index())?;
                         Some(file.mod_)
                     };
                     // The prelude's templates are the compiler's: only the type's mod
                     // counts for those.
-                    let of = made_for.and_then(|a| mod_of(items.adts[a as usize].src));
+                    let of = made_for.and_then(|a| mod_of(items.adts[a].src));
                     if mod_of(sig.src).is_some_and(|m| Some(m) != of) {
                         return true;
                     }
@@ -378,7 +383,7 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
                     _ => return false,
                 }
             }
-            Item::Test(t) => items.tests[t as usize].file,
+            Item::Test(t) => items.tests[t].file,
             Item::Closure(..) => return true,
         };
         checks_file(db, program, file)
@@ -388,12 +393,12 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
 
 /// Whether the bodies and consts of `file` are checked in `program`: not those of a mod it
 /// trusts ([`Program::trusted`]).
-pub fn checks_file(db: &dyn Db, program: Program, file: u32) -> bool {
+pub fn checks_file(db: &dyn Db, program: Program, file: FileId) -> bool {
     let trusted = program.trusted(db);
     trusted.is_empty()
         || program
             .files(db)
-            .get(file as usize)
+            .get(file.index())
             .is_none_or(|f| !trusted.contains(&f.mod_))
 }
 
@@ -424,8 +429,8 @@ pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
     owners(db, program)
         .into_iter()
         .filter(|o| match o.item(db) {
-            Item::Fn(f) => f as usize >= fns,
-            Item::Test(t) => t as usize >= tests,
+            Item::Fn(f) => f.index() >= fns,
+            Item::Test(t) => t.index() >= tests,
             Item::Closure(..) => true,
         })
         .any(|o| installs_alloc_in(db, o))
@@ -433,7 +438,7 @@ pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
 
 /// Whether the body of `owner` installs an allocator.
 fn installs_alloc_in(db: &dyn Db, owner: Owner<'_>) -> bool {
-    let Some(alloc) = item_tree(db, owner.program(db)).lang(Lang::Alloc) else {
+    let Some(alloc) = item_tree(db, owner.program(db)).lang(LangTrait::Alloc) else {
         return false;
     };
     body(db, owner).body.exprs.iter().any(|(_, x)| {

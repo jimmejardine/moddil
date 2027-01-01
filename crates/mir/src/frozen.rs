@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use moddil_layout::{Data, Layouts, Shape, Tag};
-use moddil_sema::{Num, Ty};
+use moddil_sema::{AdtId, FnId, Num, Ty};
 
 /// A part of a frozen value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -35,7 +35,7 @@ pub enum Frozen {
     /// fields.
     Adt {
         /// The struct or enum.
-        adt: u32,
+        adt: AdtId,
         /// The variant.
         variant: u32,
         /// The fields.
@@ -45,7 +45,7 @@ pub enum Frozen {
     Ptr(usize),
     /// A function pointer to a Moddil function, by its index (`type.fnptr.1`): its C-ABI
     /// wrapper's address, written in as the program is linked (`comptime.static.2`).
-    Fn(u32),
+    Fn(FnId),
 }
 
 /// A const item's value as compiling froze it: the value, and what its pointers point to, each
@@ -67,7 +67,7 @@ pub enum FrozenRef {
     Text(Arc<str>),
     /// A function, by its index, as a function pointer names it (`type.fnptr.1`): a Moddil
     /// function's C-ABI wrapper, or the C function itself.
-    Fn(u32),
+    Fn(FnId),
 }
 
 /// The data being written for one value.

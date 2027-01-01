@@ -178,7 +178,7 @@ impl FnLowering<'_, '_, '_> {
             Call::Closure(moddil_mir::Code::Item(body)) => self.call_instance(body, args, vals)?,
             // A kernel calls no C, and a function without a body is not there to lower.
             Call::Foreign(f) | Call::Stub(f) => {
-                let name = &self.l.items.fns[*f as usize].name;
+                let name = &self.l.items.fns[*f].name;
                 return Err(CompileError::unsupported(format!(
                     "the built-in function `{name}` in a kernel"
                 )));

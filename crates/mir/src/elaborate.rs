@@ -38,7 +38,7 @@
 
 use std::collections::HashMap;
 
-use moddil_sema::{ItemTree, Ty};
+use moddil_sema::{AdtId, ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{
@@ -93,7 +93,7 @@ enum Shape {
     /// An enum, of so many variants.
     Variants(u32),
     /// An error set: for each member, the struct or enum it is, if it is one.
-    Errors(Vec<Option<u32>>),
+    Errors(Vec<Option<AdtId>>),
     /// As a whole.
     Whole,
 }
@@ -115,7 +115,7 @@ enum Plan {
     Variants(Place, Vec<(u32, Plan)>, Box<Plan>),
     /// By the member the error set at the place holds: the plan of a member (a struct or
     /// enum, by its number), or the last for the others.
-    Members(Place, Vec<(u32, Plan)>, Box<Plan>),
+    Members(Place, Vec<(AdtId, Plan)>, Box<Plan>),
 }
 
 impl Plan {
@@ -146,7 +146,11 @@ impl Plan {
                 f(*id);
                 inner.tested(f);
             }
-            Plan::Variants(_, arms, rest) | Plan::Members(_, arms, rest) => {
+            Plan::Variants(_, arms, rest) => {
+                arms.iter().for_each(|(_, p)| p.tested(f));
+                rest.tested(f);
+            }
+            Plan::Members(_, arms, rest) => {
                 arms.iter().for_each(|(_, p)| p.tested(f));
                 rest.tested(f);
             }
@@ -774,7 +778,7 @@ impl Pass<'_> {
             Ty::Closure(c) => Shape::Fields(c.captures.len() as u32),
             Ty::Anon(a) => Shape::Fields(a.captures().len() as u32),
             t @ Ty::Adt(a, ..) => {
-                let def = &self.items.adts[*a as usize];
+                let def = &self.items.adts[*a];
                 if def.is_enum {
                     Shape::Variants(def.variants.len() as u32)
                 } else if self.items.is_packed(t) {

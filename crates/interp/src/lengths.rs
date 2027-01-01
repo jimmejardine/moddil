@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 
-use moddil_sema::{Evaluated, Item, LengthRequest, Lengths, Src};
+use moddil_sema::{Evaluated, FileId, FnId, Item, LengthRequest, Lengths, Src};
 use salsa::Setter;
 
 use crate::value::Value;
@@ -48,9 +48,9 @@ const UNKNOWN: &str = "it could not be evaluated";
 /// that needs them (a `const fn` naming a const item that was run, `File<MADE>`).
 struct Known {
     /// The calls' values, by where each is in the copy.
-    calls: HashMap<(u32, u32, u32), Evaluated>,
+    calls: HashMap<(FileId, u32, u32), Evaluated>,
     /// The items' values.
-    items: HashMap<(u32, String), Evaluated>,
+    items: HashMap<(FileId, String), Evaluated>,
 }
 
 impl moddil_sema::Evaluator for Known {
@@ -148,7 +148,7 @@ fn parts(v: &Value) -> Result<Evaluated, String> {
 fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
     let mut files = request.files.clone();
     // The known `int`s, from the end of each file, so the earlier ranges stay where they are.
-    let mut known: Vec<(i64, &(u32, u32, u32))> = request
+    let mut known: Vec<(i64, &(FileId, u32, u32))> = request
         .calls
         .iter()
         .zip(&found.calls)
@@ -159,8 +159,8 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         .collect();
     known.sort_by_key(|(_, c)| (c.0, std::cmp::Reverse(c.1)));
     // What was written: each one's file, where it was, and how much longer the text is for it.
-    let mut written: Vec<(u32, u32, u32, i64)> = Vec::new();
-    let mut last_start: Option<(u32, u32)> = None;
+    let mut written: Vec<(FileId, u32, u32, i64)> = Vec::new();
+    let mut last_start: Option<(FileId, u32)> = None;
     for (v, &(f, s, e)) in known {
         // A call inside one already written is gone with it.
         if last_start.is_some_and(|(lf, ls)| lf == f && e > ls) {
@@ -168,13 +168,13 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         }
         let text = format!("({v})");
         written.push((f, s, e, text.len() as i64 - i64::from(e - s)));
-        files[f as usize]
+        files[f.index()]
             .1
             .replace_range(s as usize..e as usize, &text);
         last_start = Some((f, s));
     }
     // The other known values, by where their calls now are.
-    let moved = |f: u32, at: u32| -> u32 {
+    let moved = |f: FileId, at: u32| -> u32 {
         let by: i64 = written
             .iter()
             .filter(|w| w.0 == f && w.2 <= at)
@@ -209,8 +209,8 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         if found.calls[k].is_ok() {
             continue;
         }
-        let call = request.files[f as usize].1[s as usize..e as usize].to_string();
-        let text = &mut files[f as usize].1;
+        let call = request.files[f.index()].1[s as usize..e as usize].to_string();
+        let text = &mut files[f.index()].1;
         text.push('\n');
         let start = text.len() as u32;
         if request.whole[k] {
@@ -257,7 +257,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
             found.calls[k] = Err(UNKNOWN.to_string());
             continue;
         };
-        let item = Item::Fn(i as u32);
+        let item = Item::Fn(FnId::new(i));
         let value = if request.whole[k] {
             let mut seen = None;
             run(
@@ -286,7 +286,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         if found.items[k].is_ok() {
             continue;
         }
-        let item = tree.fns.iter().position(|g| {
+        let item = tree.fns.id_of(|g| {
             g.name == *name && g.src == Src::File(*f) && g.container == moddil_sema::Container::Free
         });
         let value = match item {
@@ -299,9 +299,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
                         && d.range.start <= tree.fns[i].node.end
                 }) =>
             {
-                run(db, program, Item::Fn(i as u32), &mut |_, _, _| {}, |v| {
-                    parts(&v)
-                })
+                run(db, program, Item::Fn(i), &mut |_, _, _| {}, |v| parts(&v))
             }
             _ => Err(UNKNOWN.to_string()),
         };

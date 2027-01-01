@@ -1,7 +1,7 @@
 //! How a run that ended otherwise than by returning is reported, from the sites of its code.
 
 use moddil_mir::{CompileError, Site, TrapClass};
-use moddil_sema::{ItemTree, Ty};
+use moddil_sema::{AdtId, FileId, ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use crate::show::{Memory, Show};
@@ -13,10 +13,10 @@ pub fn show_error(
     items: &ItemTree,
     show: &mut Show<'_>,
     mem: &dyn Memory,
-    adt: u32,
+    adt: AdtId,
     at: usize,
 ) -> String {
-    let Some(def) = items.adts.get(adt as usize) else {
+    let Some(def) = items.adts.get(adt) else {
         return "an error".to_string();
     };
     let n = def.generics.params.len();
@@ -47,7 +47,13 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
                 moddil_rt::Trapped::NO_ROOM => TrapClass::StackOverflow,
                 _ => TrapClass::Deadlock,
             };
-            return Native::Trap(class, 0, TextRange::default(), Vec::new(), None);
+            return Native::Trap(
+                class,
+                FileId::new(0),
+                TextRange::default(),
+                Vec::new(),
+                None,
+            );
         };
         let (class, file, range) = match site {
             Site::Trap(class, file, range) => (*class, *file, *range),
