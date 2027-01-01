@@ -145,6 +145,13 @@ pub struct Layout {
     pub niche: Option<Niche>,
 }
 
+impl Layout {
+    /// How far apart two such values beside each other are: the size, up to the alignment.
+    pub fn stride(&self) -> u32 {
+        self.size.next_multiple_of(self.align.max(1))
+    }
+}
+
 /// Whether `ty` is a struct whose last field is a `dyn` (or such a struct), so it has no size
 /// of its own and a pointer to it is wide (`rc.dyn.1`).
 pub fn unsized_adt(items: &ItemTree, ty: &Ty) -> bool {

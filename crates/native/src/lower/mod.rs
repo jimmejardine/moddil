@@ -36,7 +36,6 @@ mod frozen;
 mod header;
 mod kept;
 mod rt;
-pub mod shared;
 mod units;
 mod unwind;
 mod vtable;
@@ -105,6 +104,7 @@ pub(crate) struct Ready {
 }
 
 pub use moddil_layout::ERROR_VALUE;
+pub use moddil_lower::Threads;
 pub use moddil_mir::Site;
 
 pub(crate) struct Compiler<'db, M: Target> {
@@ -192,18 +192,6 @@ pub(crate) struct Compiler<'db, M: Target> {
     quiet: std::collections::HashSet<FuncId>,
     /// Where the module is one part of the program's code, which part ([`units`]).
     part: Option<units::Part>,
-}
-
-/// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a
-/// one-thread build, as WASM is, reads and writes atomics plainly (`core.atomic.1`), checks for
-/// preemption nowhere, and asks for the running task's number with a call.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Threads {
-    /// One thread: under the deterministic runtime only.
-    One,
-    /// Several, as the parallel runtime runs tasks on.
-    #[default]
-    Many,
 }
 
 /// An entry point compiled: its trampoline, `fn(out: *mut u8, err: *mut u8) -> i8` in the

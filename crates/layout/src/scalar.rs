@@ -47,13 +47,14 @@ impl Scalar {
         matches!(self, Scalar::F32 | Scalar::F64)
     }
 
-    /// The integer of `bytes` bytes: 1, 2 or 4, and 8 for anything else.
+    /// The integer of `bytes` bytes: 1, 2, 4 or 16, and 8 for anything else.
     #[must_use]
     pub const fn int(bytes: u32) -> Scalar {
         match bytes {
             1 => Scalar::I8,
             2 => Scalar::I16,
             4 => Scalar::I32,
+            16 => Scalar::I128,
             _ => Scalar::I64,
         }
     }

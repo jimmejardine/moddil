@@ -1306,6 +1306,7 @@ dependencies = [
  "moddil-gpu",
  "moddil-interp",
  "moddil-layout",
+ "moddil-lower",
  "moddil-mir",
  "moddil-native",
  "moddil-rt",
@@ -1315,6 +1316,18 @@ dependencies = [
  "postcard",
  "serde",
  "sha2",
+]
+
+[[package]]
+name = "moddil-lower"
+version = "0.0.0"
+dependencies = [
+ "moddil-gpu",
+ "moddil-layout",
+ "moddil-mir",
+ "moddil-rt",
+ "moddil-sema",
+ "moddil-syntax",
 ]
 
 [[package]]
@@ -1366,6 +1379,7 @@ dependencies = [
  "moddil-interp",
  "moddil-layout",
  "moddil-llvm",
+ "moddil-lower",
  "moddil-mir",
  "moddil-os",
  "moddil-project",

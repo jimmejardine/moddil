@@ -40,6 +40,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`layout/`](layout/README.md) | `moddil-layout` | How values sit in memory and cross calls: layouts, the Moddil and C ABIs' classification and a vtable's order, in no backend's types |
 | [`interp/`](interp/README.md) | `moddil-interp` | The MIR interpreter |
 | [`conformance/`](conformance/README.md) | `moddil-conformance` | The conformance runner |
+| [`lower/`](lower/README.md) | `moddil-lower` | MIR's lowering, written once over what a backend emits: what the Cranelift and LLVM backends share |
 | [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT (M1) |
 | [`llvm/`](llvm/README.md) | `moddil-llvm` | The LLVM backend, for release builds: MIR to LLVM IR, through bindings of our own to its C API |
 | [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node (M1) |
@@ -89,9 +90,10 @@ moddil-ffi           layout
 moddil-mir           layout, rt, sema, syntax
 moddil-gpu           layout, mir, sema, syntax
 moddil-interp        ffi, gpu, layout, mir, os, project, sched, sema, syntax
+moddil-lower         gpu, layout, mir, rt, sema, syntax
 moddil-lsp           fmt, interp, project, sema, sources, syntax
-moddil-native        ffi, gpu, interp, layout, mir, os, project, rt, sema, show, syntax
-moddil-llvm          gpu, interp, layout, mir, native, rt, sema, syntax
+moddil-native        ffi, gpu, interp, layout, lower, mir, os, project, rt, sema, show, syntax
+moddil-llvm          gpu, interp, layout, lower, mir, native, rt, sema, syntax
 moddil-wasm          interp, layout, mir, native, os, rt, sema, syntax
 moddil               ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
 moddil-conformance   ffi, interp, llvm, mir, native, project, sema, syntax, wasm

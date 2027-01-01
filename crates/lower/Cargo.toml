@@ -1,0 +1,21 @@
+[package]
+name = "moddil-lower"
+description = "MIR's lowering, written once over what a native backend emits: what Cranelift's and LLVM's share"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+moddil-gpu.workspace = true
+moddil-layout.workspace = true
+moddil-mir.workspace = true
+moddil-rt.workspace = true
+moddil-sema.workspace = true
+moddil-syntax.workspace = true
+
+[lints]
+workspace = true

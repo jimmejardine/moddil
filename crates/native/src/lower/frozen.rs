@@ -12,7 +12,6 @@ use moddil_interp::{Frozen, FrozenRef, FrozenValue};
 use moddil_mir::Builtin;
 use moddil_sema::{Db, Item, Program, Ty};
 
-use super::body::atomic_type;
 use super::data::{self, Addr};
 use super::{Compiler, Threads};
 use crate::backend::Target;
@@ -89,7 +88,7 @@ impl moddil_mir::Lowering for Does<'_> {
     fn inlines(&self, does: Builtin, targs: &[Ty]) -> bool {
         matches!(does, Builtin::Atomic(_))
             && self.threads == Threads::Many
-            && atomic_type(targs, self.word).is_some()
+            && moddil_lower::atomic_scalar(targs, super::abi::word_of(self.word)).is_some()
     }
 
     fn frozen_const(&self, f: u32, targs: &[Ty]) -> Option<Vec<u32>> {

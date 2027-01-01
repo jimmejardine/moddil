@@ -19,12 +19,6 @@ impl<M: Target> Compiler<'_, M> {
         moddil_layout::vtable::methods(self.items, self_ty, tr)
     }
 
-    /// The supertraits of `tr`, every level, in the order their vtables follow a vtable's
-    /// methods ([`moddil_layout::vtable::supertraits`]).
-    pub(super) fn dyn_supertraits(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<TraitRef> {
-        moddil_layout::vtable::supertraits(self.items, self_ty, tr)
-    }
-
     /// The `Error` vtables of the members of error set (or error type) `errors`, as the runtime
     /// finds a suppressed error's by its id (`err.suppressed.1`; `moddil-mir`'s
     /// [`moddil_mir::Mono::error_vtables`]).

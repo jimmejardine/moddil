@@ -1,21 +1,19 @@
 //! The C side of `ffi`: C's types and signatures, calls of C functions and of C function
-//! pointers, the `core` mod's `ffi` module, and the C-ABI wrappers C calls a Moddil function
-//! through (a callback, an `#[export]`).
+//! pointers, and the C-ABI wrappers C calls a Moddil function through (a callback, an
+//! `#[export]`).
 //!
 //! LLVM passes scalars as the platform's C does; a struct by value it does not, so each
 //! crosses as `moddil-layout`'s `c_abi` says: its parts in registers, a pointer to a copy,
 //! or a copy on the stack (`byval`), and a result through a hidden pointer (`sret`).
 
 use moddil_layout::c_abi::{self, CLayout, Part};
-use moddil_layout::{Pass, Scalar, Shape, vtable, wide};
-use moddil_mir::{Does, FfiOp, FnKind, OnTrap, Operand, Shim};
-use moddil_native::Threads;
+use moddil_layout::{Pass, Scalar, Shape};
+use moddil_lower::{Emit, Ir, Operands, PlaceRef, Places, Threads, Val, signed};
+use moddil_mir::{Does, FnKind, OnTrap, Operand, Shim};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 
-use super::body::{Lower, PlaceRef, Val};
-use super::intrinsic::Heap;
-use super::place::signed;
+use super::body::Lower;
 use super::{Compiler, Func, scalar_type};
 use crate::ffi::{Type, Value};
 
@@ -423,7 +421,12 @@ impl Lower<'_, '_> {
     /// A call of C function `f` (`ffi.extern.1`) with `args`, its result into `d`. A
     /// `#[blocking]` one's is between the runtime's `CallBegin` and `CallEnd` in a build for
     /// many threads, where the parallel runtime may run it (`ffi.blocking.1`).
-    pub(super) fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+    pub(super) fn call_c(
+        &mut self,
+        f: u32,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<(), String> {
         let (callee, cs) = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
         let blocking = sig.blocking && self.c.threads == Threads::Many;
@@ -463,7 +466,7 @@ impl Lower<'_, '_> {
         &mut self,
         callee: Value,
         cs: &CSig,
-        given: Vec<(Ty, Val)>,
+        given: Vec<(Ty, Val<Self>)>,
     ) -> Result<(Value, Option<Value>), String> {
         let on = self.c.c_target()?;
         let mut vals = Vec::new();
@@ -539,7 +542,7 @@ impl Lower<'_, '_> {
         (call, rslot): (Value, Option<Value>),
         ret: &Ty,
         cs: &CSig,
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
     ) -> Result<(), String> {
         match (&cs.ret, rslot) {
             (C::Struct(l), Some(r)) => {
@@ -577,17 +580,17 @@ impl Lower<'_, '_> {
 
     /// A call of a C function pointer (`type.fnptr.1`), `args` its value and its
     /// arguments' tuple, into `d`: C's signature for `params` and `ret`.
-    pub(super) fn fn_ptr_call(
+    pub(super) fn call_c_pointer(
         &mut self,
         params: &[Ty],
         ret: &Ty,
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
     ) -> Result<(), String> {
         let f = self.value(&args[0])?;
         let f = self.as_ptr(f);
         // The arguments: the tuple's fields, or the one there is.
-        let mut given: Vec<(Ty, Val)> = Vec::new();
+        let mut given: Vec<(Ty, Val<Self>)> = Vec::new();
         if let [only] = params {
             given.push((only.clone(), self.operand(&args[1])?));
         } else if !params.is_empty() {
@@ -604,99 +607,5 @@ impl Lower<'_, '_> {
         let cs = self.c.c_sig(params, ret, false)?;
         let call = self.c_call(f, &cs, given)?;
         self.c_result(call, ret, &cs, d)
-    }
-
-    /// A call of the `core` mod's `ffi` module, `op`, into `d` (`ffi.core.1`): a borrow made
-    /// of a pointer and a length, a borrow's pointer, and a box to its raw pointer and
-    /// back. A box is its `Buf`: its memory's address, its length and its capacity (both
-    /// 1).
-    pub(super) fn ffi(
-        &mut self,
-        op: FfiOp,
-        targs: &[Ty],
-        args: &[Operand],
-        d: &PlaceRef,
-    ) -> Result<(), String> {
-        match op {
-            // The memory `into_raw` gave, freed as the box's would be, its value already
-            // gone: for a struct whose last field is a `dyn`, its size and alignment from
-            // the vtable (`rc.dyn.1`).
-            FfiOp::FreeRaw => {
-                let t = targs
-                    .first()
-                    .cloned()
-                    .ok_or("`free_raw` without its type")?;
-                let l = self.layout(&t)?;
-                if self.c.layouts.unsized_adt(&t) {
-                    let Val::Mem(w) = self.operand(&args[0])? else {
-                        return Err("a wide pointer not in memory".to_string());
-                    };
-                    let p = self.load_word(w, 8 * wide::DATA);
-                    let vt = self.load_word(w, 8 * wide::META);
-                    let va = self.load_len(vt, self.vtable_at(vtable::ALIGN));
-                    let vs = self.load_len(vt, self.vtable_at(vtable::SIZE));
-                    let ir = &self.c.ir;
-                    // align_up(x, a) = (x + a - 1) & -a
-                    let up =
-                        |x: Value, a: Value| ir.and(ir.sub(ir.add(x, a), ir.i64(1)), ir.neg(a));
-                    let (hs, ha) = (ir.i64(i64::from(l.size)), ir.i64(i64::from(l.align)));
-                    let end = ir.add(up(hs, va), vs);
-                    let bigger = ir.icmp(crate::ffi::int::UGT, va, ha);
-                    let align = ir.select(bigger, va, ha);
-                    let size = up(end, align);
-                    self.heap(Heap::Free, &[p, size, align])?;
-                    return Ok(());
-                }
-                let p = self.value(&args[0])?;
-                let size = self.c.ir.i64(i64::from(l.size));
-                let align = self.c.ir.i64(i64::from(l.align.max(1)));
-                self.heap(Heap::Free, &[p, size, align])?;
-                Ok(())
-            }
-            FfiOp::Slice | FfiOp::SliceMut | FfiOp::Text => {
-                let p = self.value(&args[0])?;
-                let n = self.value(&args[1])?;
-                let w = self.wide(p, n);
-                self.write(d, Val::Mem(w))
-            }
-            FfiOp::PtrOf | FfiOp::TextPtr => {
-                let (p, _) = self.text(&args[0])?;
-                self.write(d, Val::Scalar(p))
-            }
-            FfiOp::IntoRaw => {
-                let Val::Mem(b) = self.operand(&args[0])? else {
-                    return Err("a box not in memory".to_string());
-                };
-                let p = self.load_word(b, 0);
-                self.write(d, Val::Scalar(p))
-            }
-            FfiOp::FromRaw => {
-                let p = self.value(&args[0])?;
-                let a = self.addr_of(d)?;
-                let one = self.c.ir.i64(1);
-                self.store_word(self.as_ptr(p), a, 0);
-                self.store_word(one, a, 8);
-                self.store_word(one, a, 16);
-                Ok(())
-            }
-            // The bytes before the first NUL.
-            FfiOp::CLen => {
-                let p = self.value(&args[0])?;
-                let p = self.as_ptr(p);
-                let (head, more, done) = (self.new_block(), self.new_block(), self.new_block());
-                let ir = &self.c.ir;
-                let from = ir.current();
-                ir.br(head);
-                ir.at(head);
-                let i = ir.phi(ir.i64, &[(ir.i64(0), from)]);
-                let byte = ir.load(ir.i8, ir.index(p, i), 1);
-                ir.cond_br(ir.icmp(crate::ffi::int::NE, byte, ir.i8(0)), more, done);
-                ir.at(more);
-                ir.add_incoming(i, ir.add(i, ir.i64(1)), more);
-                ir.br(head);
-                ir.at(done);
-                self.write(d, Val::Scalar(i))
-            }
-        }
     }
 }

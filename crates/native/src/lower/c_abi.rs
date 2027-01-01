@@ -7,14 +7,13 @@ use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage};
 use moddil_ffi::CType;
 use moddil_layout::c_abi::{self, CLayout, Part};
+use moddil_lower::signed;
 use moddil_mir::{Does, OnTrap, Shim};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
 use super::Compiler;
-use super::abi::{
-    Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, signed, store_pass, zero,
-};
+use super::abi::{Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, store_pass, zero};
 use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;

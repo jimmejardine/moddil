@@ -27,21 +27,16 @@
 
 mod body;
 mod c;
-mod call;
-mod intrinsic;
-mod num;
-mod place;
-mod runtime;
-mod rvalue;
+mod emit;
+mod frozen;
 pub(crate) mod shim;
-mod simd;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
+use moddil_lower::Threads;
 use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Site, Slot};
-use moddil_native::Threads;
 use moddil_rt::{Abi, RtData, RtFn};
 use moddil_sema::{ClosureTy, Db, Item, ItemTree, Lang, Program, TraitRef, Ty};
 
@@ -516,10 +511,6 @@ impl<'db> Compiler<'db> {
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
     }
 
-    pub(crate) fn declare_closure(&mut self, c: &ClosureTy) -> Result<Func, String> {
-        self.declare(&Instance::closure(c))
-    }
-
     /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]).
     pub(crate) fn declare_once(&mut self, c: &ClosureTy) -> Result<Func, String> {
         let code = self.mono.once(c);
@@ -803,10 +794,6 @@ impl<'db> Compiler<'db> {
     /// The methods of `tr` and its supertraits, in vtable order.
     pub(crate) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(u32, TraitRef)> {
         moddil_layout::vtable::methods(self.items, self_ty, tr)
-    }
-
-    pub(crate) fn dyn_supertraits(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<TraitRef> {
-        moddil_layout::vtable::supertraits(self.items, self_ty, tr)
     }
 
     /// The `Error` vtables of the members of error set (or error type) `errors`.

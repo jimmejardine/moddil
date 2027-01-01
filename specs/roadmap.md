@@ -810,27 +810,6 @@ L, the others M; `alloc.view.1`)
     not say which value still holds the memory;
   - a message names a field by its number (`p.0` for `p.a`).
 
-**P163. LLVM's and Cranelift's lowering say the same things twice** (`crates/llvm` `lower/`,
-`crates/native` `lower/body/`, `crates/mir`; XL as a whole, each part M or L). Found by the
-codebase review of January 2027: 70 pairs of functions of the same name are half or more the
-same, about 1,850 lines, so a change to how MIR is lowered is written twice and can differ.
-- Seven methods are the same line for line but for the type of a value (`ir::Value`, LLVM's
-  `Value`): `char_option`, `heap`, `take_at`, `element`, `operand_ty`, `drop_dyn` and
-  `arguments`. Each is written once, over a trait of what a backend emits, or as a function
-  of MIR alone where it emits nothing (`element`, `operand_ty`). What reads no backend's
-  types is in `moddil_native::shared` already (S each).
-- What each pair decides apart from the instructions it emits goes to `crates/mir`, as a plan
-  the backend follows: which runtime function an operation calls and with what arguments
-  (`buf`, 270 and 300 lines; `task`, 190 and 250; `str_intrinsic`, `mem_intrinsic`,
-  `slice_intrinsic`, `char_intrinsic`, `display_text`), how a place is walked (`place`, 160
-  and 200 lines), and how a call is resolved (`resolved`, 134 and 155).
-- `simd` is written four times, 240 to 320 lines each (`crates/interp` `natives/simd.rs`,
-  `crates/native` `lower/body/simd.rs`, `crates/llvm` `lower/simd.rs`, `crates/wasm`
-  `clif_simd.rs`): one table of the operations, their lane types and their checks, which each
-  runner reads.
-- `statement`, `terminator`, `aggregate`, `const_value` and `scalar_rvalue` are 64% to 89% the
-  same: the order of the steps is MIR's, and only the emitted instruction differs.
-
 **P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
 `crates/wasm`, `crates/os`, `crates/sched`; each L). Found by the codebase review of January
 2027. Eleven source files are over 2,000 lines, and each is long because one type does
@@ -857,8 +836,9 @@ interface, not into files of the same `impl`.
   function it is (`kernel`, `foreign`, `export`, `py_export`, `intrinsic`, `selectable`,
   `const_item`, …). Flags that exclude each other become one enum, and those read together a
   struct of their own (the exports, the FFI's).
-- The two compilers' `Compiler` (38 and 34 fields) and `Lower` (23 and 21) are the same
-  shapes twice (P163).
+- The two backends' `Compiler` (38 and 34 fields, `crates/native` and `crates/llvm`
+  `lower/mod.rs`) are the same shape twice: what is declared, the queue of bodies, the vtables,
+  the consts' slots and the parts of a program's code.
 
 **P166. Conventions kept by hand in many places** (`crates/native`, `crates/llvm`,
 `crates/wasm`, `crates/gpu`, `crates/rt`, `crates/moddil`; each M, the first L). Found by the
@@ -872,7 +852,7 @@ codebase review of January 2027.
   ten are in no document (`MODDIL_LLVM_IR`, `MODDIL_LLVM_OBJECTS`, `MODDIL_STDOUT_LINES`,
   `MODDIL_TEST_TRUST`, …). One module that names each with its doc comment and reads it, and
   a page of the reference generated from it.
-- Numbers the compiler and the runtime agree on by hand. `file_what` (`moddil_native::shared`)
+- Numbers the compiler and the runtime agree on by hand. `os_call` (`crates/lower` `host.rs`)
   gives 0 to 6, which `os_file_ctl`, `os_file_at`, `os_file_path` and `os_file_paths`
   (`crates/rt` `run.rs`) match as literals, the last arm taking any other number. The exit
   code of a trap, 70, is a literal in `crates/interp` `machine/ffi.rs`, `crates/rt` `run.rs`
@@ -902,7 +882,7 @@ is written in several mods.
 
 **P168. Small things written twice in the front end and the runtime** (`crates/sema`,
 `crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
-January 2027. Outside the two compilers (P163) little is repeated: 380 runs of six lines or
+January 2027. Little is repeated: 380 runs of six lines or
 more in 110,000. The largest:
 - A mod's permissions are seven `bool`s of `moddil_project::Mod` (`stub`, `unsafe_ok`, `os_ok`,
   `ffi_ok`, `runtime_ok`, `alloc_checked`, …), each read by name where it is asked: one set
@@ -1027,7 +1007,7 @@ something that belongs to neither end.
   move to a small crate both use, and the compiler's middle no longer builds the scheduler.
 - `crates/llvm` and `crates/wasm` depend on `crates/native`, the Cranelift backend, for what
   is not Cranelift's: a loaded image (`Image`), `Threads`, `Options`, `Build`, the host's
-  functions and `shared`. With what P163 moves, that is a crate of what the backends share,
+  functions. That is a crate of what the backends share, beside `crates/lower`,
   and LLVM's builds without Cranelift.
 - The values a `const` leaves for compiled code (`Frozen`, `FrozenRef`, `FrozenValue`) are the
   interpreter's types, which `crates/native` and `crates/llvm` lower: the data moves to

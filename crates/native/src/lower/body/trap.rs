@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{Terminator, TrapClass};
+use moddil_lower::{Emit, Ir};
 use moddil_rt::RtFn;
 use moddil_rt::unwind::{ABORT, UNWIND};
 use moddil_syntax::TextRange;
@@ -10,8 +10,6 @@ use moddil_syntax::TextRange;
 use super::Lower;
 use crate::backend::Target;
 use crate::lower::Site;
-use crate::lower::abi::{Pass, zero};
-use crate::lower::clif;
 
 /// A path out of a function that its code shares: each is a few instructions and a call of
 /// the runtime's, and a function has a check that fails or a call at most of its statements,
@@ -40,7 +38,6 @@ pub(super) enum ColdPath {
 /// shared only by the code of one place, a statement's: each statement that can trap has its
 /// own call of the runtime, and its own throw after it, so the frame that trapped is at the
 /// line that failed in both.
-#[derive(Default)]
 pub(super) struct ColdPaths {
     blocks: Vec<Shared>,
     /// The function's own source location (its name's), or the default one.
@@ -48,7 +45,7 @@ pub(super) struct ColdPaths {
     /// Whether a path is shared only by code of one source location: so
     /// where a line table is written, which a debugger reads the trap's line from. Other code
     /// (run in process, or an object without line tables) has one block a path.
-    pub(super) by_line: bool,
+    by_line: bool,
     /// Whether any path was asked for: whether the function can leave by one.
     pub(super) used: bool,
 }
@@ -63,9 +60,20 @@ struct Shared {
 }
 
 impl ColdPaths {
+    /// None yet, of a function whose own source location is `own`; a path is shared only by
+    /// code of one source location if `by_line`.
+    pub(super) fn new(own: ir::SourceLoc, by_line: bool) -> Self {
+        ColdPaths {
+            blocks: Vec::new(),
+            own,
+            by_line,
+            used: false,
+        }
+    }
+
     /// The block of `path`, to jump to (with the site, for a path that takes one) from code
     /// whose source location is `loc`.
-    fn block(
+    pub(super) fn block(
         &mut self,
         b: &mut cranelift_frontend::FunctionBuilder<'_>,
         path: ColdPath,
@@ -138,7 +146,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
                 ColdPath::TooDeep(cleanup) => {
                     let site = self.b.block_params(block)[0];
-                    let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
+                    let tracked = self.b.ins().iconst(types::I8, i64::from(self.cx.tracked));
                     let status = self
                         .rt_call(RtFn::TooDeep, &[site, tracked])
                         .expect("a status");
@@ -151,7 +159,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// Ends the block after a status other than 0 or 2: 3 unwinds, at `cleanup` or else on in
     /// the caller; anything else (a trap) ends the run.
-    fn left(&mut self, status: ir::Value, cleanup: Option<ir::Block>) {
+    pub(super) fn left(&mut self, status: ir::Value, cleanup: Option<ir::Block>) {
         let unwind = match cleanup {
             Some(block) => block,
             None => self
@@ -176,171 +184,44 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
     }
 
-    /// A new site, and its number as a constant.
-    pub(super) fn site(&mut self, s: Site) -> ir::Value {
-        self.c.sites.push(s);
-        let n = (self.c.sites.len() - 1) as u32;
-        self.c.site_value(&mut self.b, n)
-    }
-
-    /// Records a trap at `site` and returns the trapped status.
-    pub(super) fn trap(&mut self, class: TrapClass, range: TextRange) -> Result<(), String> {
-        self.trap_in(class, self.file, range)
-    }
-
-    /// As [`Lower::trap`], at `range` of file `file`.
-    pub(super) fn trap_in(
-        &mut self,
-        class: TrapClass,
-        file: u32,
-        range: TextRange,
-    ) -> Result<(), String> {
-        let (file, range) = match self.in_call {
-            Some(call) => (self.file, call),
-            None => (file, range),
-        };
-        // A broken precondition is the caller's, wherever it is checked: but the code of a
-        // call put in place has its caller's place already, the call's.
-        let tracked = self.tracked || (class == TrapClass::Precondition && self.in_call.is_none());
-        self.trap_site(class, file, range, tracked)
-    }
-
-    /// A trap of kind `class` reported at `range` of file `file` and nowhere else, whatever
-    /// code this is: a kernel's check that failed on the GPU, which is reported where the
-    /// kernel's source makes it (`gpu.trap.1`), not where the code that learnt of it is.
-    pub(super) fn trap_there(
-        &mut self,
-        class: TrapClass,
-        file: u32,
-        range: TextRange,
-    ) -> Result<(), String> {
-        self.trap_site(class, file, range, false)
-    }
-
-    /// Records a trap of kind `class` at `range` of file `file`, in tracked code or not, and
-    /// returns the trapped status.
-    fn trap_site(
-        &mut self,
-        class: TrapClass,
-        file: u32,
-        range: TextRange,
-        tracked: bool,
-    ) -> Result<(), String> {
-        self.c.sites.push(Site::Trap(class, file, range));
-        // A trap no isolated scope takes says so in its site's top bit, which the runtime
-        // takes off (`moddil_rt::UNCONTAINED`).
-        let mut n = (self.c.sites.len() - 1) as u32;
-        if class.ends_the_program() {
-            n |= moddil_rt::UNCONTAINED;
-        }
-        let site = self.c.site_value(&mut self.b, n);
-        let rt = if tracked {
-            RtFn::TrapTracked
-        } else {
-            RtFn::Trap
-        };
-        let cleanup = self.cleanup();
-        let block = self
-            .cold
-            .block(&mut self.b, ColdPath::Trap(rt, cleanup), self.loc);
-        self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
-        Ok(())
-    }
-
-    /// Goes on after `status` if it is 0; otherwise passes it on, as [`Lower::not_returned`].
-    pub(super) fn passed_on(&mut self, status: ir::Value) -> Result<(), String> {
-        let ok = self.b.create_block();
-        let not = self.b.create_block();
-        self.b.ins().brif(status, not, &[], ok, &[]);
-        self.b.switch_to_block(not);
-        self.not_returned(status)?;
-        self.b.switch_to_block(ok);
-        Ok(())
-    }
-
-    /// After a status other than 0 or 2: 3 unwinds from here, anything else (a trap) ends the
-    /// frame, as [`Lower::give_up`] says.
-    pub(super) fn not_returned(&mut self, status: ir::Value) -> Result<(), String> {
-        let cleanup = self.cleanup();
-        self.left(status, cleanup);
-        Ok(())
-    }
-
-    /// Unwinds from the point being lowered: its cleanup code, which ends by unwinding on in
-    /// the caller; or, with none, on in the caller from here.
-    pub(super) fn unwind(&mut self) -> Result<(), String> {
-        match self.cleanup() {
-            Some(block) => {
-                self.cold.used = true;
-                self.b.ins().jump(block, &[]);
-                Ok(())
-            }
-            None => self.give_up(UNWIND),
-        }
-    }
-
     /// The cleanup code that unwinding from the point being lowered runs, if it does anything
     /// but unwind on in the caller.
     pub(super) fn cleanup(&self) -> Option<ir::Block> {
-        if self.body.cleanups.is_empty() {
-            return None;
-        }
-        let (b, k) = self.point;
-        let mut target = self.body.cleanup_at(b, k).index();
-        // A block that only resumes in the caller does nothing.
-        loop {
-            let bb = &self.body.blocks[target];
-            match bb.terminator {
-                Terminator::Goto(next) if bb.statements.is_empty() => target = next.index(),
-                Terminator::Resume if bb.statements.is_empty() => return None,
-                _ => break,
-            }
-        }
-        self.blocks.get(target).copied().flatten()
+        self.cx.cleanup().and_then(|b| self.blocks[b])
     }
 
-    /// Ends this frame by throwing an exception of `status`: [`ABORT`], a trap that ends the
-    /// run, which runs no cleanup; or [`UNWIND`], unwinding on in the caller. (The runtime's
-    /// `throw`: natively it walks the frames; WASM's translation throws WASM's exception.)
-    pub(super) fn give_up(&mut self, status: u8) -> Result<(), String> {
-        let block = self
-            .cold
-            .block(&mut self.b, ColdPath::Throw(status), self.loc);
-        self.b.ins().jump(block, &[]);
-        Ok(())
-    }
-
-    /// Returns status 2, failed, with a zero result (the caller does not read it).
-    pub(super) fn return_failed(&mut self) -> Result<(), String> {
-        let s = self.b.ins().iconst(types::I8, 2);
-        let mut rets = vec![s];
-        let ret = self.body.locals[0].ty.clone();
-        match self.c.pass(&ret)? {
-            Pass::Scalar(t) => rets.push(zero(&mut self.b, clif(t))),
-            Pass::Words(ts) => {
-                for t in ts {
-                    rets.push(zero(&mut self.b, clif(t)));
-                }
-            }
-            Pass::Nothing | Pass::Indirect => {}
+    /// Counts a call of a Moddil function at `range`, so that recursion without end traps:
+    /// inline, in a word of the task's, the runtime called only for the call too deep. Gives
+    /// the call's site and the count to take it off, where the call is made.
+    pub(super) fn count_call(&mut self, range: TextRange) -> (u32, crate::lower::frames::Count) {
+        let range = self.cx.in_call.unwrap_or(range);
+        let site = self.number_site(Site::Call(self.cx.file, range, self.cx.tracked));
+        let frames = self.c.frames;
+        let tracked = self.cx.tracked;
+        // A call is a safe point too: where the body has them, its depth is compared with
+        // the limit word, which is 0 when the task is to give way, and the runtime says which.
+        let limit = match self.limit() {
+            Some(at) => Some((at, self.import(self.c.rt.func(RtFn::AtLimit)))),
+            None => None,
+        };
+        let base = self
+            .c
+            .part
+            .as_ref()
+            .map(crate::lower::units::Part::site_base);
+        let (counting, refused) = frames.call(
+            &mut self.c.module,
+            &mut self.b,
+            &|module, b| crate::lower::units::site_value(module, b, base, site),
+            tracked,
+            limit,
+        );
+        match refused {
+            // The runtime was called for it already (by the module's function that counts,
+            // or at the limit word), and recorded a trap.
+            Some(status) => self.not_returned(status),
+            None => self.too_deep(site),
         }
-        self.b.ins().return_(&rets);
-        Ok(())
-    }
-
-    /// Branches to `fail` (a trap of `class` at the call) unless `ok`.
-    pub(super) fn check(
-        &mut self,
-        ok: ir::Value,
-        class: TrapClass,
-        range: TextRange,
-    ) -> Result<(), String> {
-        let good = self.b.create_block();
-        let bad = self.b.create_block();
-        self.b.ins().brif(ok, good, &[], bad, &[]);
-        self.b.switch_to_block(bad);
-        self.trap(class, range)?;
-        self.b.switch_to_block(good);
-        Ok(())
+        (site, counting.made(&mut self.c.module, &mut self.b))
     }
 }

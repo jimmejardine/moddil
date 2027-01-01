@@ -228,8 +228,8 @@ def step_verify():
 
 # The crates every program goes through: a change to the sources of one reaches every
 # conformance area, unless `REACH` says which.
-COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-interp",
-            "moddil-native", "moddil-wasm", "moddil-llvm", "moddil-rt"}
+COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-lower",
+            "moddil-interp", "moddil-native", "moddil-wasm", "moddil-llvm", "moddil-rt"}
 EVERY_AREA = "*"
 # What a change reaches, for `quick`: the conformance areas that hold what is under a path
 # (a file, or a directory with all beneath it) to the reference. A changed file runs the

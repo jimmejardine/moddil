@@ -17,10 +17,8 @@ loaded image, the host's functions, and the choices of lowering that are no back
 ## Where to start reading
 
 - `run_test`, `run_main`, `Tests` and `build_object` in `src/lib.rs`.
-- `src/lower/`: MIR to Cranelift IR; `src/lower/body/` is a function's body, a file a kind of
-  operation.
-- `src/lower/shared.rs`: what every backend decides the same way. Put there what LLVM's lowering
-  would repeat.
+- `src/lower/`: MIR to Cranelift IR. `src/lower/body/` is a function's body: `src/lower/body/emit.rs`
+  has the instructions, for the lowering `moddil-lower` writes once for every backend.
 - `src/jit.rs` and `src/image.rs`: code made in process, and an object loaded.
 - `src/backend.rs`: the `Target` trait that the JIT, an object and the WASM module each are.
 
@@ -35,8 +33,7 @@ loaded image, the host's functions, and the choices of lowering that are no back
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-native`
   runs this crate's own tests.
-- A change to lowering that LLVM repeats must be made in `crates/llvm/src/lower/` too, until the
-  roadmap's P163 is done.
+- What LLVM's lowering would repeat goes in `crates/lower`.
 
 ## In more detail
 
@@ -72,8 +69,8 @@ so both are the same code.
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no
   flags of its own, and a destructor's body drops `self`'s fields one by one. Drop glue is
   `moddil-mir`'s too (`Code::Drop`): a body compiled like any other, a function per
-  type, without preemption checks. What is left here
-  ([`src/lower/body/drop.rs`](src/lower/body/drop.rs)) is the `Drop` itself: a call of the
+  type, without preemption checks. What is left to the lowering
+  ([`moddil-lower`'s `drop.rs`](../lower/src/drop.rs)) is the `Drop` itself: a call of the
   type's glue, or of the glue in a `dyn` value's vtable; and the leaves glue calls, a
   `Buf`'s storage freed (`Buf::__free`, by its vtable's size and alignment for a
   `Buf<dyn Trait>`) and a handle's destructor, a call of the runtime.

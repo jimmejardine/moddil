@@ -26,10 +26,6 @@ pub struct Show<'a> {
     index: HashMap<Ty, u32>,
 }
 
-fn stride(l: &moddil_layout::Layout) -> u32 {
-    l.size.div_ceil(l.align) * l.align
-}
-
 /// A layout's tag, as `moddil-show` reads it.
 fn tag(t: &Tag) -> moddil_show::Tag {
     match t {
@@ -140,7 +136,7 @@ impl<'a> Show<'a> {
                     Ty::Str => Pointee::Str,
                     Ty::Slice(elem) => Pointee::Slice {
                         elem: self.describe(elem),
-                        stride: self.layouts.of(elem).map_or(0, |l| stride(&l)),
+                        stride: self.layouts.of(elem).map_or(0, |l| l.stride()),
                     },
                     Ty::Dyn(..) => {
                         self.describe_dyns();
@@ -174,7 +170,7 @@ impl<'a> Show<'a> {
             },
             Ty::Buf(elem) => Node::Buf {
                 elem: self.describe(elem),
-                stride: self.layouts.of(elem).map_or(0, |l| stride(&l)),
+                stride: self.layouts.of(elem).map_or(0, |l| l.stride()),
             },
             // A `String` is shown as its text, in quotes; a `Vec` as the literal that makes one.
             Ty::Adt(a, ..)

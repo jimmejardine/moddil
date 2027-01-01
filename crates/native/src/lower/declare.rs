@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use cranelift_module::{DataId, FuncId, Linkage};
 use moddil_layout::Data;
-use moddil_mir::{Code, FnKind, Instance};
+use moddil_mir::{Code, FnKind, Instance, Rebias};
 use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
@@ -37,14 +37,6 @@ impl<'db, M: Target> Compiler<'db, M> {
             ));
         }
         self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
-    }
-
-    /// The body of closure type `c`, declared (and queued) the first time it is called.
-    pub(super) fn declare_closure(
-        &mut self,
-        c: &ClosureTy,
-    ) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        self.declare(&Instance::closure(c))
     }
 
     /// What a call by value of a closure of type `c` runs ([`moddil_mir::Mono::once`]): a
@@ -175,6 +167,16 @@ impl<'db, M: Target> Compiler<'db, M> {
             false,
             false,
         )
+    }
+
+    /// The rebias glue of `ty`, whose values can own an `Rc`, `fn(*mut T) -> i8`: declared (and
+    /// queued to be compiled) the first time it is needed. `None` for a type that owns none, or
+    /// is an `Rc`.
+    pub(super) fn rebias_glue(&mut self, ty: &Ty) -> Result<Option<FuncId>, String> {
+        match self.mono.rebias(ty) {
+            Some(Rebias::Glue(code)) => self.glue_fn(&code).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// Declares `code`, a function of `params` giving a `ret`, and queues it to be compiled.

@@ -13,13 +13,15 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::Variable;
+use moddil_lower::{
+    Emit, Home, Lanes as _, Numbers, Operands, PlaceRef, Places, Val, is_float, signed,
+};
 use moddil_mir::{BinOp, Operand, SimdOp, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
-use super::super::{Loc, Lower, PlaceRef};
+use super::super::{Kept, Loc, Lower};
 use crate::backend::Target;
-use crate::lower::abi::{is_float, signed};
 
 /// The 128-bit vector of lanes of type `lt`.
 pub(in super::super) fn vector_of(lt: ir::Type) -> Option<ir::Type> {
@@ -64,8 +66,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// Where the lanes written to `d` go.
-    fn lanes_out(&self, d: &PlaceRef) -> Result<Lanes, String> {
-        if let Some(i) = d.vecs
+    fn lanes_out(&mut self, d: &PlaceRef<Self>) -> Result<Lanes, String> {
+        if let Home::Kept(Kept::Vecs(i)) = d.home
             && let Loc::Vecs { vars, .. } = &self.locs[i]
         {
             return Ok(Lanes::Vars(vars.clone()));
@@ -132,6 +134,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let vars = vars.clone();
         (self.var_type(vars[0]) == vt.as_int()).then_some(vars)
+    }
+
+    /// The vector variables `d` is, if it is a whole `Mask` kept in vectors of `vt`'s shape.
+    fn mask_kept(&mut self, d: &PlaceRef<Self>, vt: ir::Type) -> Option<Vec<Variable>> {
+        match d.home {
+            Home::Kept(Kept::Vecs(i)) => self.mask_local(i, vt),
+            _ => None,
+        }
     }
 
     /// The type of variable `v`'s values.
@@ -208,7 +218,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.b.ins().vany_true(below)
         };
         let ok = self.b.ins().icmp_imm_s(IntCC::Equal, any, 0);
-        self.check(ok, TrapClass::Overflow, range)?;
+        self.check(ok, TrapClass::Overflow, range);
         Ok(r)
     }
 
@@ -286,7 +296,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             let over = self.b.ins().vany_true(any.expect("two halves"));
             let ok = self.b.ins().icmp_imm_s(IntCC::Equal, over, 0);
-            self.check(ok, TrapClass::Overflow, range)?;
+            self.check(ok, TrapClass::Overflow, range);
         }
         Ok(r)
     }
@@ -477,7 +487,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         vt: ir::Type,
         chunks: usize,
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
     ) -> Result<(), String> {
         let per = vt.lane_count() as usize;
         let a = self.lanes_in(&args[0])?;
@@ -576,7 +586,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         &mut self,
         op: SimdOp,
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
     ) -> Result<bool, String> {
         let Some(Operand::Copy(p) | Operand::Move(p)) = args.first() else {
             return Ok(false);
@@ -634,14 +644,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match op {
             SimdOp::MaskAny => {
                 let v = self.b.ins().vany_true(acc.expect("a chunk"));
-                self.write(d, super::super::Val::Scalar(v))?;
+                self.write(d, Val::Scalar(v))?;
             }
             SimdOp::MaskAll => {
                 let v = self.b.ins().vall_true(acc.expect("a chunk"));
-                self.write(d, super::super::Val::Scalar(v))?;
+                self.write(d, Val::Scalar(v))?;
             }
-            SimdOp::MaskCount => self.write(d, super::super::Val::Scalar(acc.expect("a chunk")))?,
-            _ => match d.vecs.and_then(|i| self.mask_local(i, vt)) {
+            SimdOp::MaskCount => self.write(d, Val::Scalar(acc.expect("a chunk")))?,
+            _ => match self.mask_kept(d, vt) {
                 Some(to) => {
                     for (v, x) in to.into_iter().zip(out) {
                         self.b.def_var(v, x);
@@ -667,7 +677,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         lt: ir::Type,
         n: usize,
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
         range: TextRange,
     ) -> Result<bool, String> {
         let Some(vt) = vector_of(lt) else {
@@ -779,9 +789,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 (None, self.lanes_in(&args[0])?, self.lanes_in(&args[1])?)
             };
             // A comparison into a mask kept in vector variables of `vt`'s shape gives them.
-            let into = match d.vecs {
-                Some(i) if compare.is_some() => self.mask_local(i, vt),
-                _ => None,
+            let into = match compare {
+                Some(_) => self.mask_kept(d, vt),
+                None => None,
             };
             let mut out = Vec::new();
             for j in 0..chunks {
@@ -892,7 +902,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
                 xs = next;
             }
-            self.write(d, super::super::Val::Scalar(xs[0]))?;
+            self.write(d, Val::Scalar(xs[0]))?;
             return Ok(true);
         }
         let a = self.lanes_in(&args[0])?;

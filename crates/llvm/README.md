@@ -14,7 +14,8 @@ LLVM through this crate's own bindings to its C API. LLVM is loaded when a build
 ## Where to start reading
 
 - `build_object`, `run_test` and `run_main` in `src/lib.rs`; `available` says whether LLVM is there.
-- `src/lower/`: MIR to LLVM IR, file for file beside `crates/native/src/lower/body/`.
+- `src/lower/`: MIR to LLVM IR. `src/lower/emit.rs` has the instructions, for the lowering
+  `moddil-lower` writes once for every backend.
 - `src/emit.rs`: optimisation and the object.
 - `src/ffi.rs`: the bindings. `src/eh.rs`: the table the runtime unwinds LLVM's frames by.
 

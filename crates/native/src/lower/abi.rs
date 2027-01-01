@@ -6,7 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, Signature, types};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
-use moddil_sema::{Num, Ty};
+use moddil_sema::Ty;
 
 use super::Compiler;
 use crate::backend::Target;
@@ -27,11 +27,6 @@ pub(crate) fn word_of(ptr: ir::Type) -> Scalar {
     } else {
         NATIVE_WORD
     }
-}
-
-/// Number type `n` on a target whose pointers are `ptr`s ([`moddil_layout::word_num`]).
-pub(crate) fn word_num(n: Num, ptr: ir::Type) -> Num {
-    moddil_layout::word_num(n, word_of(ptr))
 }
 
 /// A stack slot of `size` bytes (at least one), aligned to `align` (at least 8): its address, a
@@ -187,37 +182,6 @@ pub(super) fn call_into(
     let results = super::unwind::call_caught(b, f, &vals, word, status);
     store_pass(b, pass, &results[1..], out);
     results[0]
-}
-
-/// For an integer of an odd width (`num.types.3`): its width.
-pub(super) fn odd_width(ty: &Ty) -> Option<u32> {
-    match ty {
-        Ty::Num(n) if n.is_odd() => Some(n.bits()),
-        _ => None,
-    }
-}
-
-/// Whether `ty` is a signed integer type.
-pub(super) fn signed(ty: &Ty) -> bool {
-    match ty {
-        Ty::Int => true,
-        Ty::Num(n) => n.is_signed() && !n.is_float(),
-        _ => false,
-    }
-}
-
-pub(super) fn is_float(ty: &Ty) -> bool {
-    matches!(ty, Ty::Num(Num::F32 | Num::F64))
-}
-
-/// For `f16` or `bf16`: the runtime's code for it, 0 or 1. Such a float is its bits, an `I16`,
-/// and its arithmetic is done on the `f64` it is, rounded back once (`moddil_rt::half`).
-pub(super) fn half_code(ty: &Ty) -> Option<i64> {
-    match ty {
-        Ty::Num(Num::F16) => Some(0),
-        Ty::Num(Num::Bf16) => Some(1),
-        _ => None,
-    }
 }
 
 /// A zero of type `t`.

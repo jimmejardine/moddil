@@ -49,7 +49,6 @@ pub type TraceStep = (u32, TextRange, Option<String>);
 pub use image::Image;
 pub use jit::Loaded;
 pub use lower::Threads;
-pub use lower::shared;
 pub use moddil_layout::{TargetSpec, target};
 
 /// How a run or a build goes: the order its tasks run in, and how many threads its code may

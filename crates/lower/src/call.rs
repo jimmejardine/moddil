@@ -1,40 +1,34 @@
 //! Calls: a `Call` terminator by what it calls (a function, a trait's or a `dyn`'s method, a
-//! closure, a built-in), how arguments are passed, the call itself with its frame count and
-//! error edge, and calls of the prelude's functions.
+//! closure, a built-in), how arguments are passed, the call itself with its error edge, and
+//! calls of the prelude's functions.
 
 use std::rc::Rc;
 
-use moddil_layout::{ERROR_VALUE, Pass, Shape, vtable, wide};
-use moddil_mir::{BlockId, Builtin, Call, Helper, Operand, Place, TrapClass};
-use moddil_native::Threads;
+use moddil_layout::{ERROR_VALUE, Pass, Scalar, Shape, vtable, wide};
+use moddil_mir::{BlockId, Builtin, Call, ConvertOp, Helper, Operand, Place, TrapClass};
+use moddil_rt::unwind::ABORT;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
 
-use super::body::{Lower, PlaceRef, Val};
-use super::{Func, scalar_type};
-use crate::ffi::{self, Block, Value};
-
-/// What a call runs: a function, or one through a pointer (a vtable's), with its parameters,
-/// its result's type and whether it returns a status.
-pub(super) enum Run {
-    Direct(Func),
-    Indirect(Value, Vec<Ty>, Ty, bool),
-}
+use crate::{
+    Builtins, Cmp, Drops, Emit, Errors, Ir, Numbers, Operands, PlaceRef, Places, Run, Threads, Val,
+};
 
 /// How a resolved call was lowered.
-enum Resolved {
+pub enum Resolved<I: Ir> {
     /// Inline: its result is written.
     Done,
     /// Inline, and it never returns.
     Dead,
     /// A call still to make: what runs, its arguments' values, and a `Box<dyn FnOnce…>`'s
     /// memory (its address and vtable) to free once it has returned.
-    Run(Run, Vec<Value>, Option<(Value, Value)>),
+    Run(Run<I>, Vec<I::V>, Option<(I::V, I::V)>),
 }
 
-impl Lower<'_, '_> {
+/// Making calls.
+pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
     /// The arguments' values, as a function with these parameter types takes them.
-    fn arguments(&mut self, args: &[Operand], params: &[Ty]) -> Result<Vec<Value>, String> {
+    fn arguments(&mut self, args: &[Operand], params: &[Ty]) -> Result<Vec<Self::V>, String> {
         let mut vals = Vec::new();
         for (a, pty) in args.iter().zip(params) {
             let from = self.operand_ty(a)?;
@@ -46,37 +40,38 @@ impl Lower<'_, '_> {
     }
 
     /// The values that pass `v` as a parameter of type `pty`.
-    pub(super) fn pass_value(&mut self, v: Val, pty: &Ty) -> Result<Vec<Value>, String> {
-        let mut vals = Vec::new();
-        match (self.c.pass(pty)?, v) {
-            (Pass::Nothing, _) => {}
-            (Pass::Scalar(s), Val::Scalar(x)) => {
-                vals.push(self.as_type(x, self.c.scalar(pty, s)));
-            }
-            (Pass::Words(ts), Val::Mem(addr)) => {
-                let mut at = 0;
-                for t in ts {
-                    let ir = &self.c.ir;
-                    vals.push(ir.load(scalar_type(ir, t), ir.offset(addr, at), 1));
-                    at += u64::from(t.bytes());
-                }
-            }
+    fn pass_value(&mut self, v: Val<Self>, pty: &Ty) -> Result<Vec<Self::V>, String> {
+        Ok(match (self.pass(pty)?, v) {
+            (Pass::Nothing, _) => Vec::new(),
+            (Pass::Scalar(s), Val::Scalar(x)) => vec![self.as_scalar(x, pty, s)],
+            (Pass::Words(ts), Val::Mem(addr)) => self.load_words(&ts, addr),
             (Pass::Indirect, Val::Mem(addr)) => {
                 // The callee's own copy.
                 let l = self.layout(pty)?;
                 let copy = self.slot(&l);
                 self.copy(copy, addr, l.size);
-                vals.push(copy);
+                vec![copy]
             }
             _ => return Err(format!("an argument of an unexpected kind, a `{pty}`")),
-        }
-        Ok(vals)
+        })
+    }
+
+    /// The words `ts`, one after the other at `at`.
+    fn load_words(&mut self, ts: &[Scalar], at: Self::V) -> Vec<Self::V> {
+        let mut off = 0;
+        ts.iter()
+            .map(|t| {
+                let v = self.load(*t, at, off);
+                off += t.bytes();
+                v
+            })
+            .collect()
     }
 
     /// A `Call` terminator: what the callee is, resolved for this instance
     /// ([`moddil_mir::Mono::call`]), run with `args`, its result into `dest`, then on to
     /// `target`.
-    pub(super) fn call(
+    fn call(
         &mut self,
         callee: &Callee,
         args: &[Operand],
@@ -85,10 +80,10 @@ impl Lower<'_, '_> {
         catch: Option<(Place, BlockId)>,
         range: TextRange,
     ) -> Result<(), String> {
-        let what = self.c.mono.call(callee, &[]);
+        let what = self.mono().call(callee, &[]);
         let d = self.place(dest)?;
-        // A number's `to` between integer types: the value, where the type holds it, with
-        // no call; the prelude's function, which fails, only where it does not.
+        // A number's `to` between integer types: the value, where the type holds it, with no
+        // call; the prelude's function, which fails, only where it does not.
         let join = match &*what {
             Call::Direct(_, Some(Builtin::NumberTo)) => self.number_to(args, &d)?,
             _ => None,
@@ -106,18 +101,23 @@ impl Lower<'_, '_> {
             }
         }
         if let Some(join) = join {
-            self.c.ir.br(join);
-            self.c.ir.at(join);
+            self.jump(join);
+            self.begin(join);
         }
-        let b = self.block(target.index())?;
-        self.c.ir.br(b);
+        self.written(dest);
+        let b = self.block(target)?;
+        self.jump(b);
         Ok(())
     }
 
     /// The fast path of a number's `to` (`num.convert.1`) into `d`, for integer types: the
     /// value written and a jump to the block given, where the type converted to holds it;
     /// what follows is built where it does not. `None`, and nothing built, for other types.
-    fn number_to(&mut self, args: &[Operand], d: &PlaceRef) -> Result<Option<Block>, String> {
+    fn number_to(
+        &mut self,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<Option<Self::Block>, String> {
         let from = self.operand_ty(&args[0])?;
         let integer = |t: &Ty| match t {
             Ty::Int => true,
@@ -128,13 +128,14 @@ impl Lower<'_, '_> {
             return Ok(None);
         }
         let x = self.value(&args[0])?;
-        let (fits, v) = self.convert_int(moddil_mir::ConvertOp::CheckedTo, x, &from, &d.ty)?;
+        let (fits, v) = self.convert_int(ConvertOp::CheckedTo, x, &from, &d.ty)?;
         let (fast, slow, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.c.ir.cond_br(fits, fast, slow);
-        self.c.ir.at(fast);
+        self.cold(slow);
+        self.branch(fits, fast, slow);
+        self.begin(fast);
         self.write(d, Val::Scalar(v))?;
-        self.c.ir.br(join);
-        self.c.ir.at(slow);
+        self.jump(join);
+        self.begin(slow);
         Ok(Some(join))
     }
 
@@ -144,10 +145,10 @@ impl Lower<'_, '_> {
         &mut self,
         what: &Call,
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Option<(Place, BlockId)>,
-    ) -> Result<Resolved, String> {
+    ) -> Result<Resolved<Self>, String> {
         Ok(match what {
             Call::Foreign(f) => {
                 self.foreign(*f, args, d)?;
@@ -155,10 +156,7 @@ impl Lower<'_, '_> {
             }
             // A stub mod's function without a body (`mod.stub.1`).
             Call::Stub(_) => {
-                self.trap(TrapClass::Unimplemented, range)?;
-                let dead = self.new_block();
-                self.c.ir.at(dead);
-                self.c.ir.unreachable();
+                self.trap(TrapClass::Unimplemented, range);
                 Resolved::Dead
             }
             Call::Intrinsic(which, targs) => {
@@ -166,15 +164,16 @@ impl Lower<'_, '_> {
                 Resolved::Done
             }
             Call::Direct(instance, does) => {
-                // An atomic, as one instruction where code runs on several threads.
+                // An atomic, as one instruction where code runs on several threads. (`Tile`'s
+                // and a number's `to` are a kernel's to do.)
                 if let Some(Builtin::Atomic(op)) = does
-                    && self.c.threads == Threads::Many
+                    && self.threads() == Threads::Many
                     && self.atomic(*op, &instance.targs, args, d)?
                 {
                     return Ok(Resolved::Done);
                 }
-                let f = self.c.declare(instance)?;
-                let vals = self.arguments(args, &f.params)?;
+                let f = self.declare(instance)?;
+                let vals = self.arguments(args, Self::params(&f))?;
                 Resolved::Run(Run::Direct(f), vals, None)
             }
             Call::FnPtr(params, ret) => {
@@ -188,53 +187,17 @@ impl Lower<'_, '_> {
                 ..
             } => {
                 let k = slot.ok_or("a method missing from its vtable")?;
-                let self_ty = self.operand_ty(&args[0])?;
-                let Val::Mem(w) = self.operand(&args[0])? else {
-                    return Err("a `dyn` call without a `dyn` borrow".to_string());
-                };
-                let mut free_after = None;
-                let (thin, vt) = if matches!(self_ty, Ty::Adt(..)) {
-                    // A `Box<dyn FnOnce…>`, given up: the value its `Buf` holds, and its
-                    // memory freed after.
-                    let p = self.load_word(w, 0);
-                    let vt = self.load_word(w, 24);
-                    free_after = Some((p, vt));
-                    (p, vt)
-                } else {
-                    let thin = self.load_word(w, 8 * wide::DATA);
-                    (thin, self.load_word(w, 8 * wide::META))
-                };
-                let fp = self.load_word(vt, self.vtable_at(vtable::method(k)));
-                // A closure's body takes its needs in its arguments' tuple, so a call
-                // through a `dyn Fn…` gives it the tuple, not the needs the trait's method
-                // is given after it (`expr.closure.stored.1`).
-                let rest = if *closure {
-                    &args[1..args.len().min(2)]
-                } else {
-                    &args[1..]
-                };
-                let mut params = vec![Ty::reference(false, Ty::Unit)];
-                for a in rest {
-                    params.push(self.operand_ty(a)?);
-                }
-                let mut vals = vec![thin];
-                vals.extend(self.arguments(rest, &params[1..])?);
-                let fails = self.c.mono.slot_fails(*method);
-                Resolved::Run(
-                    Run::Indirect(fp, params, d.ty.clone(), fails),
-                    vals,
-                    free_after,
-                )
+                self.dyn_call(k, *closure, *method, args, d)?
             }
             // A closure called: its body, with its captures (by pointer) and its arguments.
             Call::Closure(code) => {
-                let f = self.c.declare_body(code)?;
+                let f = self.declare_body(code)?;
                 let captures = match self.operand(&args[0])? {
                     // Through a borrow (`call`, `call_mut`): the closure itself.
                     Val::Scalar(p) => self.as_ptr(p),
                     // By value (`call_once`): its own copy, which it gives up.
                     Val::Mem(a) => {
-                        let l = self.layout(&f.params[0])?;
+                        let l = self.layout(&Self::params(&f)[0])?;
                         let copy = self.slot(&l);
                         self.copy(copy, a, l.size);
                         copy
@@ -242,31 +205,32 @@ impl Lower<'_, '_> {
                     Val::Unit => self.dangling(8),
                 };
                 let mut vals = vec![captures];
-                vals.extend(self.arguments(&args[1..], &f.params[1..])?);
+                vals.extend(self.arguments(&args[1..], &Self::params(&f)[1..])?);
                 Resolved::Run(Run::Direct(f), vals, None)
             }
-            // An anonymous impl's method is a closure whose captures are the impl's value,
-            // its arguments but `self` a tuple (`expr.anon-impl.2`).
+            // An anonymous impl's method is a closure whose captures are the impl's value, its
+            // arguments but `self` a tuple (`expr.anon-impl.2`).
             Call::AnonMethod(instance) => {
                 let captures = match self.operand(&args[0])? {
                     Val::Scalar(p) => self.as_ptr(p),
                     Val::Mem(p) => p,
                     Val::Unit => self.dangling(8),
                 };
-                let f = self.c.declare(instance)?;
-                let tuple = self.tuple_of(&args[1..], &f.params[1])?;
+                let f = self.declare(instance)?;
+                let ty = &Self::params(&f)[1];
+                let tuple = self.tuple_of(&args[1..], ty)?;
                 let mut vals = vec![captures];
-                vals.extend(self.pass_value(tuple, &f.params[1])?);
+                vals.extend(self.pass_value(tuple, ty)?);
                 Resolved::Run(Run::Direct(f), vals, None)
             }
-            // A method called on an error is the one of the error's own type: each
-            // member's, by its id (`expr.closure.fails.2`).
+            // A method called on an error is the one of the error's own type: each member's,
+            // by its id (`expr.closure.fails.2`).
             Call::ErrorSet(members) => {
                 self.error_set_call(members, args, d, range, catch)?;
                 Resolved::Done
             }
-            // A borrow compares as what it points to (`trait.borrow.eq.1`): the method of
-            // the type it borrows, each argument (a borrow of a borrow) read once: a `&T`.
+            // A borrow compares as what it points to (`trait.borrow.eq.1`): the method of the
+            // type it borrows, each argument (a borrow of a borrow) read once: a `&T`.
             Call::Borrowed(inner) => {
                 let args: Vec<Operand> = args
                     .iter()
@@ -281,8 +245,8 @@ impl Lower<'_, '_> {
                         Resolved::Done
                     }
                     Call::Direct(instance, _) => {
-                        let f = self.c.declare(instance)?;
-                        let vals = self.arguments(&args, &f.params)?;
+                        let f = self.declare(instance)?;
+                        let vals = self.arguments(&args, Self::params(&f))?;
                         Resolved::Run(Run::Direct(f), vals, None)
                     }
                     _ => return Err("a comparison of what a borrow points to".to_string()),
@@ -301,39 +265,81 @@ impl Lower<'_, '_> {
         })
     }
 
-    /// Calls `run` with `vals`, which cannot fail, counting the frame, unwinding from it as
-    /// a trap or unwinding says; its result goes to `dest` (or nowhere). The code goes on
-    /// after a call that returned.
-    pub(super) fn emit_call(
+    /// A call of `method`, the vtable's method `slot`, on the `dyn` value `args[0]` borrows or
+    /// boxes: a closure's trait's if `closure`.
+    fn dyn_call(
         &mut self,
-        run: Run,
-        vals: Vec<Value>,
-        dest: Option<&PlaceRef>,
+        slot: usize,
+        closure: bool,
+        method: u32,
+        args: &[Operand],
+        d: &PlaceRef<Self>,
+    ) -> Result<Resolved<Self>, String> {
+        let self_ty = self.operand_ty(&args[0])?;
+        let Val::Mem(w) = self.operand(&args[0])? else {
+            return Err("a `dyn` call without a `dyn` borrow".to_string());
+        };
+        let wb = self.wb();
+        let (thin, vt, free_after) = if matches!(self_ty, Ty::Adt(..)) {
+            // A `Box<dyn FnOnce…>`, given up: the value its `Buf` holds, and its memory freed
+            // after.
+            let p = self.load_word(w, 0);
+            let vt = self.load_word(w, 3 * wb);
+            (p, vt, Some((p, vt)))
+        } else {
+            let thin = self.load_word(w, wb * wide::DATA);
+            (thin, self.load_word(w, wb * wide::META), None)
+        };
+        let fp = self.load_word(vt, wb * vtable::method(slot) as u32);
+        // A closure's body takes its needs in its arguments' tuple, so a call through a
+        // `dyn Fn…` gives it the tuple, not the needs the trait's method is given after it
+        // (`expr.closure.stored.1`).
+        let rest = if closure {
+            &args[1..args.len().min(2)]
+        } else {
+            &args[1..]
+        };
+        let mut params = vec![Ty::reference(false, Ty::Unit)];
+        for a in rest {
+            params.push(self.operand_ty(a)?);
+        }
+        let mut vals = vec![thin];
+        vals.extend(self.arguments(rest, &params[1..])?);
+        let fails = self.mono().slot_fails(method);
+        let run = Run::Indirect(fp, params, d.ty.clone(), fails);
+        Ok(Resolved::Run(run, vals, free_after))
+    }
+
+    /// Calls `run` with `vals`, which cannot fail, counting the frame, unwinding from it as a
+    /// trap or unwinding says; its result goes to `dest` (or nowhere). The code goes on after a
+    /// call that returned.
+    fn emit_call(
+        &mut self,
+        run: Run<Self>,
+        vals: Vec<Self::V>,
+        dest: Option<&PlaceRef<Self>>,
         range: TextRange,
     ) -> Result<(), String> {
         self.emit_call_catching(run, vals, dest, range, None)
     }
 
-    /// As [`Lower::emit_call`], for a call whose error (if `catch` says where) goes to an
-    /// error place and on to a block.
+    /// As [`Calls::emit_call`], for a call whose error (if `catch` says where) goes to an error
+    /// place and on to a block.
     fn emit_call_catching(
         &mut self,
-        run: Run,
-        vals: Vec<Value>,
-        dest: Option<&PlaceRef>,
+        run: Run<Self>,
+        mut vals: Vec<Self::V>,
+        dest: Option<&PlaceRef<Self>>,
         range: TextRange,
         catch: Option<(Place, BlockId)>,
     ) -> Result<(), String> {
         let (ret, fails) = match &run {
-            Run::Direct(f) => (f.ret.clone(), f.status),
+            Run::Direct(f) => (Self::result(f).clone(), self.fails(f)),
             Run::Indirect(_, _, r, fails) => (r.clone(), *fails),
         };
-        let pass = self.c.pass(&ret)?;
-        // Its task's block first.
-        let mut all = vec![self.task];
-        all.extend(vals);
+        let pass = self.pass(&ret)?;
         if pass == Pass::Indirect {
-            all.push(match dest {
+            vals.push(match dest {
                 Some(d) => self.addr_of(d)?,
                 None => {
                     let l = self.layout(&ret)?;
@@ -341,86 +347,45 @@ impl Lower<'_, '_> {
                 }
             });
         }
-        // Where its error goes: a buffer with room for any it can fail with, or nowhere.
-        let buffer = match &catch {
-            // An edge that is never taken: the function cannot fail.
-            Some(_) if !fails => None,
-            Some((p, _)) => {
-                let ty = self.place(p)?.ty;
-                let size = self.error_room(&ty)?;
-                Some(self.scratch(size))
+        // Where its error goes: a buffer with room for any it can fail with, or nowhere. (An
+        // edge of a function that cannot fail is never taken.)
+        let catch = match catch.filter(|_| fails) {
+            Some((p, edge)) => {
+                let ty = self.place(&p)?.ty;
+                let room = self.error_room(&ty)?;
+                Some((self.scratch(room), p, edge))
             }
             None => None,
         };
         if fails {
-            all.push(buffer.unwrap_or(self.c.ir.null()));
+            vals.push(match &catch {
+                Some((buf, ..)) => *buf,
+                None => self.null(),
+            });
         }
-        self.count_call(range)?;
-        let (f, ty, quiet) = match run {
-            Run::Direct(f) => (f.f, f.ty, f.quiet),
-            Run::Indirect(fp, params, ret, fails) => {
-                (fp, self.c.signature(&params, &ret, false, fails)?, false)
-            }
-        };
-        // An exception from the call runs this point's cleanup, if it has any, or passes
-        // through; the status says only whether it failed.
-        // (Nothing unwinds out of a function that cannot: `moddil_mir::Mono::effects`.)
-        let landing = if quiet { None } else { self.landing() };
-        let ir = &self.c.ir;
-        let call = match landing {
-            Some(pad) => {
-                let then = ir.block(self.f);
-                let call = ir.invoke(ty, f, &all, then, pad);
-                ir.at(then);
-                call
-            }
-            None => ir.call(ty, f, &all),
-        };
-        ir.attribute_call(call, 1, ir.attribute("swiftself", 0));
-        self.uncount();
-        // The status first, of a function that returns one: 0, or 2.
-        let parts = usize::from(fails)
-            + match &pass {
-                Pass::Scalar(_) => 1,
-                Pass::Words(ts) => ts.len(),
-                Pass::Nothing | Pass::Indirect => 0,
-            };
-        let part = |me: &Self, k: usize| {
-            if parts == 1 {
-                call
-            } else {
-                me.c.ir.extract(call, k as u32)
-            }
-        };
-        let first = usize::from(fails);
-        if let (Some((p, edge)), Some(buf), true) = (catch, buffer, fails) {
+        let given = self.call_counted(run, vals, range)?;
+        if let (Some((buf, p, edge)), Some(status)) = (catch, given.status) {
             // Status 2: the error, into its place, then the error edge.
-            let ir = &self.c.ir;
-            let (ok, failed) = (ir.block(self.f), ir.block(self.f));
-            let status = part(self, 0);
-            let zero = ir.icmp(ffi::int::EQ, status, ir.i8(0));
-            ir.cond_br(zero, ok, failed);
-            ir.at(failed);
+            let (ok, failed) = (self.new_block(), self.new_block());
+            let zero = self.cmp_int(Cmp::Eq, status, 0);
+            self.branch(zero, ok, failed);
+            self.begin(failed);
             self.read_error(buf, &p)?;
-            let e = self.block(edge.index())?;
-            self.c.ir.br(e);
-            self.c.ir.at(ok);
+            let e = self.block(edge)?;
+            self.jump(e);
+            self.begin(ok);
         }
         let Some(d) = dest else {
             return Ok(());
         };
         match pass {
-            Pass::Scalar(_) => {
-                let v = part(self, first);
-                self.write(d, Val::Scalar(v))?;
-            }
+            Pass::Scalar(_) => self.write(d, Val::Scalar(given.parts[0]))?,
             Pass::Words(ts) => {
                 let a = self.addr_of(d)?;
-                let ir = &self.c.ir;
                 let mut off = 0;
-                for (k, t) in ts.into_iter().enumerate() {
-                    ir.store(part(self, first + k), ir.offset(a, off), 1);
-                    off += u64::from(t.bytes());
+                for (t, v) in ts.iter().zip(given.parts) {
+                    self.store(v, a, off);
+                    off += t.bytes();
                 }
             }
             Pass::Nothing | Pass::Indirect => {}
@@ -429,7 +394,7 @@ impl Lower<'_, '_> {
     }
 
     /// The arguments `args` as a tuple of type `ty`, in a new slot.
-    fn tuple_of(&mut self, args: &[Operand], ty: &Ty) -> Result<Val, String> {
+    fn tuple_of(&mut self, args: &[Operand], ty: &Ty) -> Result<Val<Self>, String> {
         let l = self.layout(ty)?;
         if l.size == 0 {
             for a in args {
@@ -437,13 +402,13 @@ impl Lower<'_, '_> {
             }
             return Ok(Val::Unit);
         }
-        let Shape::Fields(fs) = l.shape.clone() else {
+        let Shape::Fields(fs) = &l.shape else {
             return Err(format!("arguments as a `{ty}`"));
         };
         let slot = self.slot(&l);
         for ((off, t), a) in fs.iter().zip(args) {
             let v = self.operand(a)?;
-            let at = self.c.ir.offset(slot, u64::from(*off));
+            let at = self.offset(slot, *off);
             self.write(&PlaceRef::at(at, t.clone()), v)?;
         }
         Ok(Val::Mem(slot))
@@ -455,7 +420,7 @@ impl Lower<'_, '_> {
         &mut self,
         members: &[(Ty, Rc<Call>)],
         args: &[Operand],
-        d: &PlaceRef,
+        d: &PlaceRef<Self>,
         range: TextRange,
         catch: &Option<(Place, BlockId)>,
     ) -> Result<(), String> {
@@ -465,8 +430,8 @@ impl Lower<'_, '_> {
             Val::Mem(p) => p,
             Val::Unit => return Err("an error without bytes".to_string()),
         };
-        let id = self.c.ir.load(self.c.ir.i64, base, 1);
-        let payload = self.c.ir.offset(base, u64::from(ERROR_VALUE));
+        let id = self.load(Scalar::I64, base, 0);
+        let payload = self.offset(base, ERROR_VALUE);
         let join = self.new_block();
         for (m, what) in members {
             let Some(adt) = m.adt() else { continue };
@@ -484,57 +449,59 @@ impl Lower<'_, '_> {
                 }
             };
             let (yes, no) = (self.new_block(), self.new_block());
-            let ir = &self.c.ir;
-            let is = ir.icmp(ffi::int::EQ, id, ir.i64(i64::from(adt)));
-            ir.cond_br(is, yes, no);
-            ir.at(yes);
-            let f = self.c.declare(instance)?;
+            let is = self.cmp_int(Cmp::Eq, id, i64::from(adt));
+            self.branch(is, yes, no);
+            self.begin(yes);
+            let f = self.declare(instance)?;
             let me = if matches!(recv_ty, Ty::Ref(..)) {
                 Val::Scalar(payload)
             } else {
                 self.read(&PlaceRef::at(payload, m.clone()))?
             };
-            let mut vals = self.pass_value(me, &f.params[0])?;
-            vals.extend(self.arguments(&args[1..], &f.params[1..])?);
+            let params = Self::params(&f);
+            let mut vals = self.pass_value(me, &params[0])?;
+            vals.extend(self.arguments(&args[1..], &params[1..])?);
             self.emit_call_catching(Run::Direct(f), vals, Some(d), range, catch.clone())?;
-            self.c.ir.br(join);
-            self.c.ir.at(no);
+            self.jump(join);
+            self.begin(no);
         }
         // Its id names one of its members.
-        self.raise(moddil_rt::unwind::ABORT);
-        self.c.ir.at(join);
+        self.raise(ABORT);
+        self.begin(join);
         Ok(())
     }
 
-    /// Calls the prelude's function `helper` with scalar arguments `args`: its scalar
-    /// result, if it has one.
-    pub(super) fn prelude_call(
+    /// Calls the prelude's function `helper` with scalar arguments `args`: its scalar result,
+    /// if it has one.
+    fn prelude_call(
         &mut self,
         helper: Helper,
-        args: &[Value],
-    ) -> Result<Option<Value>, String> {
+        args: &[Self::V],
+    ) -> Result<Option<Self::V>, String> {
         let f = helper
-            .func(self.c.items)
+            .func(self.items())
             .ok_or_else(|| format!("the prelude's `{}`", helper.name()))?;
-        let f = self.c.declare_fn(f, &[])?;
+        let f = self.declare_fn(f, &[])?;
         let mut vals = Vec::new();
-        for (a, p) in args.iter().zip(&f.params) {
+        for (a, p) in args.iter().zip(Self::params(&f)) {
             vals.extend(self.pass_value(Val::Scalar(*a), p)?);
         }
-        let ret = f.ret.clone();
+        let ret = Self::result(&f).clone();
         if ret == Ty::Unit {
             self.emit_call(Run::Direct(f), vals, None, TextRange::default())?;
             return Ok(None);
         }
         let l = self.layout(&ret)?;
-        let w = self.slot(&l);
-        let at = PlaceRef::at(w, ret.clone());
+        let at = PlaceRef::at(self.slot(&l), ret);
         self.emit_call(Run::Direct(f), vals, Some(&at), TextRange::default())?;
-        // A pointer is a word; anything else, an `int`.
-        let t = match l.shape {
-            Shape::Scalar(t) => self.c.scalar(&ret, t),
-            _ => self.c.ir.i64,
-        };
-        Ok(Some(self.c.ir.load(t, w, 1)))
+        match self.read(&at)? {
+            Val::Scalar(v) => Ok(Some(v)),
+            _ => Err(format!(
+                "the result of the prelude's `{}`, not a scalar",
+                helper.name()
+            )),
+        }
     }
 }
+
+impl<'a, 'db: 'a, E: Emit<'a, 'db>> Calls<'a, 'db> for E {}
