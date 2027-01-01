@@ -56,6 +56,66 @@ pass its first `checkpoint()` before the scope is cancelled (`reached` is then t
   `checkpoint()`, so that it gives the same on every runtime.
 - 200 runs on the `parallel` runtime with no failure.
 
+**P180. A named argument before a `#[rest]` parameter's own name is dropped unseen** (`crates/sema`
+`check/calls.rs`; S). Found by reading the checker line by line, January 2027. With `#[rest(more)]
+fn sum(base: int, more: Vec<(&str, int)>) -> int`, the call `sum(1, k: 1 + true, more: v)` is
+accepted with no diagnostic: `k: 1 + true` is never checked, never evaluated and never reported. The
+other order (`more: v, k: …`) is refused with `E0215`. The cause: an argument whose name is no
+parameter's is kept for the rest parameter while that parameter's slot is empty (`rest_named`), and
+the kept arguments are used only if the slot is still empty at the end; a later `more: v` fills it.
+A call that names the rest parameter and also gives an argument for it to collect is an error, in
+either order, and every argument is checked.
+
+**P181. A `bf16` converts to an `f16` without being asked** (`crates/sema` `check/mod.rs`, `widens`;
+S). Found by reading the checker line by line, January 2027. `fn half(x: f16)` takes a `bf16` with
+no conversion written. The function compares the significands' widths (8 bits for `bf16`, 11 for
+`f16`), and its own comment says neither widens to the other: a `bf16` has `f32`'s range of
+exponents, and `f16`'s largest value is 65504, so the conversion can give infinity. Float to float
+widens only where the exponent's range is no narrower too, and a conformance test in `numbers`
+refuses `bf16` to `f16` and `f16` to `bf16`.
+
+**P183. A comparison in a closure moves what it compares** (`crates/sema` `check/closures.rs`; S).
+Found by reading the checker line by line, January 2027. With `name` and `other` two `String`s, `let
+same = || name == other;` captures both by move: calling `same` twice is `E0303` ("`same` was moved
+out of earlier"), and so is any later use of `name`. Outside a closure a comparison borrows its
+operands (`check/operators.rs`). The cause: the walk that decides how a closure uses each capture
+(`children`, from `Walk::expr`) gives a comparison's operands as values, where a `fmt` string's
+holes are given as reads. A comparison's operands are reads, and a conformance test in `closures`
+calls such a closure twice.
+
+**P184. A negated quantity is not a quantity to `+` and `*`** (`crates/sema` `check/operators.rs`,
+`check/units.rs`; S). Found by reading the checker line by line, January 2027. With `a` and `b` both
+`f64[m]`, `a + -b` is refused (`E0224`: "`+` needs one dimension, and these are `m` and a plain
+number"), and so is `2.0 * -x`. The cause: `literal_operand` and `check_operand` take any unary
+expression for a literal, so `-b` is checked as a plain number; `check/exprs.rs` already asks for a
+negated integer literal. The two functions are one list of ten kinds written twice: one function,
+which takes a negation only of a literal.
+
+**P185. A large exponent of a unit hangs the checker, and an overflow gives the wrong unit**
+(`crates/sema` `check/units.rs`, `units.rs`; S). Found by reading the checker line by line, January
+2027. With `a: f64[m]` and `b: f64[cm]`, `a.powi(4000000000) + b.powi(4000000000)` does not end
+(`moddil check` was stopped after 40 s): nothing bounds the exponent written, and `Ratio::pow`
+multiplies once for each unit of it. Where an exponent does overflow, `UnitTy::mul`, `div` and `pow`
+keep the left operand's unit (`unwrap_or_else(|| self.clone())`) and report nothing, as `per_radian`
+does. An exponent beyond a small bound is an error of its own, `Ratio::pow` squares, and an overflow
+is reported.
+
+**P186. The advice for a sized integer's quantity leads to another error** (`crates/sema`
+`check/units.rs`; S). Found by reading the checker line by line, January 2027. `fn metres(x:
+i32[cm]) -> i32[m] { x }` gives `E0225`, which says to convert with `.to_unit::<[…]>(Round::…)`;
+doing so gives `E0226`, "a rounding mode converts an `int` quantity; a float converts without one".
+`E0225` is given for every integer type and `E0226` accepts only `int`: a rounding mode converts a
+quantity of any integer type.
+
+**P188. A vector's `%` traps in native code where the interpreter gives 0** (`crates/native`
+`lower/body/simd.rs`, and `crates/llvm`'s copy of it; S). Found by reading the native lowering line
+by line, January 2027. With `a: Simd<i64, 4>` holding the least `i64` and `b = Simd::splat(-1)`, `a
+% b` traps with an overflow under `moddil test` and is `[0, 0, 0, 0]` under `moddil test --interp`;
+a scalar `%` of the same values is 0 on both. The cause: the lowering checks a vector's `Rem` for
+overflow as if it were `Div`, where MIR asks for that check of `Add`, `Sub`, `Mul`, `Div` and the
+shifts only. `Rem` has no overflow check, and a conformance test in `simd` has this case on every
+runner.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -94,11 +154,6 @@ it says)
 - The generated sections `docs.md` lists (effects, error set, contracts, tests), and groups and
   required overviews.
 - Snapshot-style expected output ([`testing.md`](testing.md)).
-
-**P26. A line-by-line review of the checkers and the native lowering** (`crates/sema` `check/`,
-`crates/native` `lower/`; L). The codebase review of November 2026 scanned these, about 20,000
-lines, but did not read their bodies. Read them crate by crate for duplication, dead paths and
-limits missing from this list; fix what is small, and add the rest here as items.
 
 **P29. Running out of memory** (the prelude, `mods/collections`, `mods/alloc`; each M;
 `alloc.try.1`, `alloc.checked.1`)
@@ -1081,30 +1136,154 @@ directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
   keep their names with that said first in their documentation.
 
 **P179. Practices the repository does not have yet** (`tools/ci.py`, `.github/workflows`,
-`crates/moddil`, `crates/lsp`, `crates/syntax`; each M). Found by the codebase review of
+`crates/rt`, `crates/sema`, `crates/syntax`; each M). Found by the codebase review of
 January 2027.
 - Little throws arbitrary input at the compiler. The parser is held to the grammar's recogniser on
   random edits of the corpus (`ci.py grammars`), and that is all: a fuzzer (`cargo fuzz`, or
   `proptest` in the tests) for the lexer on arbitrary bytes, for `moddil fmt` on the same edits
   (it formats or refuses, and formatting twice gives the same), and for the checker on mutated
   conformance tests (a diagnostic, never a panic).
-- A panic in the compiler is shown as Rust's: no message that it is the compiler's fault,
-  with the version, the command and the file being compiled, and no exit code of its own.
-  `crates/lsp` catches none, so one panic in `crates/sema` ends the language server and the
-  editor's session; only the cache process catches them. A panic hook in the CLI, and a
-  `catch_unwind` around each request of the server.
-- `cargo doc` is run by no step: it gives 60 warnings today (17 links that resolve to
-  nothing, 27 from public documentation to private items, 15 ambiguous). A `doc` step with
-  `-D warnings`, in `checks.yml`. Nor is `miri` run on `crates/rt`'s 248 `unsafe` blocks
-  (`loom`, `shuttle` and TSan cover their ordering, not their memory), nor the tests'
-  coverage measured, which P172's table needs anyway.
-- The repository has no `.gitattributes`: the index is LF, a checkout's endings are each
-  machine's setting, and 15 files in a Windows checkout have both endings (nine conformance
-  tests among them). `* text=auto eol=lf`, and `.moddil` named as text.
-- The workflows name their actions by tag, not by commit (14 `uses:`), and no job has a
-  `timeout-minutes`, so a hung test holds a runner for six hours. Unused dependencies
-  (`cargo machete`) and spelling (`typos`) are checked by nothing; `deny` is the only step
-  about dependencies.
+- `miri` is not run on `crates/rt`'s 248 `unsafe` blocks (`loom`, `shuttle` and TSan cover
+  their ordering, not their memory): a step that runs the runtime's own tests under it, on the
+  nightly toolchain it needs, for what it can run (no JIT, no threads of the OS's).
+- The tests' coverage is not measured, which P172's table needs anyway.
+- A panic of `moddil`'s own says it is a bug, with the version and the command, and exits with
+  101; it does not yet say which file or function was being compiled. The analysis keeps what
+  it is at (a query's name and item), and the message gives it.
+- `cargo doc` is held to no warning without private items (`ci.py doc`); with
+  `--document-private-items` it still gives about fifteen ("is both a function and a
+  module"), which the step takes on once they are fixed.
+
+**P182. What a line-by-line reading of the type checker found** (`crates/sema` `check/mod.rs`,
+`exprs.rs`, `calls.rs`, `finish.rs`; each S or M). Read line by line, January 2027; the two faults
+it found that accept a wrong program are P180 and P181.
+- Nothing bounds how deep source nests. The checker's walks (`infer` and `check`,
+  `known_bool`, `result_closure`, `result_literals`, `check_mutable`, `check_unique`) recurse
+  with the expression, and the parser counts depth only to place comments: an expression
+  nested some tens of thousands deep (`!!!…!true`, parentheses, blocks) ends the compiler
+  with a stack overflow, not a diagnostic. One limit, where the tree is made, with an error
+  of its own (M).
+- A `match` loses its check of exhaustiveness (`E0209`) when an arm before the last has any
+  error: `errors_before` is counted once before the arms, so an error in an earlier arm's
+  body counts as a broken pattern of every later arm (`exprs.rs`, in the match's check). And
+  a callee that is no function is inferred twice (`call` in `calls.rs`, then `closure_call`),
+  and is shown as `_` in `E0203` ("this is a `_`, not a function") where its type had an
+  error.
+- Costs that grow faster than the source. A path `Type::name` clones the whole table of
+  inference for each impl and each trait with a method of that name (`assoc_fn`; `lends` and
+  `for_init` do so up to six times a `for`); `check_lengths` and `check_type_bounds` compare
+  each expression's type with a `Vec` of every type seen, where a set would do; and
+  `component_of` scans every module four times a call.
+- The fields of `Inference` that hold types are listed by hand twice (`resolve_all` in
+  `finish.rs`, `map_types` in `mod.rs`), and neither list has `rest_args` nor `set_patterns`:
+  a rest parameter's element type still being inferred would reach MIR unresolved. One walk
+  over the fields, which both use.
+- Repeats and misplaced comments: the tail of `check_mutable` three times (11 lines) with
+  `E0302`'s text a fourth; the wrong-number-of-arguments diagnostic (`E0202`) twice in
+  `calls.rs` and once in `closures.rs`; "look through one borrow, then the refinements" four
+  times in `exprs.rs`. Four doc comments sit on the function before the one they describe
+  (`known_bool`, `check_lengths`, `set_hint` and `wrapped_literal` carry the docs of
+  `check_type_bounds`, `adt_expr` and `refined_literal`, which have none).
+
+**P187. What a line-by-line reading of the rest of the checker found** (`crates/sema`
+`check/patterns.rs`, `closures.rs`, `errors.rs`, `contracts.rs`, `needs.rs`, `lent.rs`; each S or
+M). Read line by line, January 2027; the faults it found that refuse a right program or do not end
+are P183 to P186. Those marked "to confirm" were read, not run.
+- A pattern's parts are walked by three functions, each with its own list of kinds:
+  `value_bindings` and `has_missing` (`patterns.rs`) leave out slices, a slice's rest, refined
+  and typed patterns, which `mut_binds` (`lent.rs`) has. So `let &[a, b] = v;` on non-`Copy`
+  elements is not `E0304` with its advice but the ownership checker's `E0315`. One iterator
+  over a pattern's children, which the three use.
+- `moddil`'s check of a contract (`contracts.rs`) records an enum as its variants' names: a
+  variant whose payload changes type is no break (to confirm). And `E0709`'s text has thirty
+  spaces in it, a string continued without its `\`.
+- An error type that is itself an error is delivered to a closure's `Fails` and to a `try`'s
+  set (`deliver` in `errors.rs`, whose `Closure` and `Try` arms are the same thirteen lines),
+  where a function's set filters it, so one mistake gives `E0502` or `E0501` after it; and
+  `fmt_in_unit` (`check/units.rs`) drops the result of unifying two units, where its siblings
+  report `E0224`.
+- To confirm, each with a test: a closure borrowed as `&dyn Fn(&str) -> int` is not held to
+  the result and the errors the `dyn` fixes (`unsize` in `needs.rs` drops them on the path of
+  a borrow, and keeps them for a `Box` and an `Rc`); a `&mut` element passed to a closure
+  is `E0322`, whose advice is what the code already does (`lent.rs`); and a contract's check
+  of a `&mut` handed on pairs arguments with parameters by position, not by name
+  (`comptime.rs`).
+- Dead and slow: the `Escape` arm of `children` and the `!closure` test in `unsize` can never
+  decide anything; `captured_evidence` builds a map of every expression for each closure,
+  `called_as`, `ask_copies_again` and `ask_type_bounds_again` search lists for each item
+  (quadratic); and `settle_keeping`'s list of impls to ask grows with no bound on its rounds.
+
+**P189. What a line-by-line reading of a function body's native lowering found** (`crates/native`
+`lower/body/`: `call.rs`, `rvalue.rs`, `simd.rs`, `simd/vector.rs`, `task.rs`, `place.rs`, `num.rs`,
+`mod.rs`; each S or M). Read line by line, January 2027; the fault it found that a program shows is
+P188. Each is to be looked for in `crates/llvm`'s lowering too (P163).
+- To confirm with a test that counts allocations: the memory of a `Box<dyn FnOnce>` given up
+  to its call is freed only where the call returns (`call.rs`, `free_after`). Where the
+  closure fails, or its task is cancelled inside it, the code goes to the error edge or the
+  landing pad first, and nothing frees the box, which MIR has moved.
+- An offset is cut to 32 bits signed where an enum's tag or niche is read and written
+  (`rvalue.rs`, `niche.offset as i32`, four places), and `moddil-layout` allows a type of up
+  to 4 GiB: for a niche more than 2 GiB into a value behind a pointer the offset is negative.
+  `place.rs`'s `offset` does it rightly, with a 64-bit add. Either every offset goes through
+  it, or a type over 2 GiB is an error where its layout is made.
+- A helper's result that is not a scalar has its first eight bytes loaded as an `int`, and
+  says nothing (`call.rs`, under "A pointer is a word; anything else, an int", which is not
+  what the code does either): it is an error. `CONVERSIONS.iter().position(…).unwrap_or(0)`
+  (`num.rs`) takes an unknown conversion for the first in the list.
+- Code that cannot run or does nothing: the closure's test in two arms of the locals' `match`
+  (`mod.rs`), which an earlier arm has taken; the mask operations' arm in `simd.rs`, returned
+  from a hundred lines before; `number_words`' parameter `ty` and the `I128` fallback of a
+  number's storage (`num.rs`); and `band(below, below)` in the check of a vector's negation.
+- Written more than once: the amount a rotation turns by (12 lines, `simd.rs` and
+  `simd/vector.rs`); the buffer an error is written into (four times, `task.rs` and
+  `call.rs`); the `Rc` and the `Box` arms of `Unsize` (12 lines, with a vtable's offset
+  `3 * w` as a bare number here and in `call.rs`); a float's unary operations, for the chunks
+  and for the tail; a value staged for the runtime (`DropIn` and `Send`, 8 lines); and a
+  `PlaceRef` written out field by field six times where `PlaceRef::at` and one more
+  constructor would do.
+
+**P190. What a mod exports to C, as a line-by-line reading found it** (`crates/native`
+`lower/header.rs`, `lower/c_abi.rs`, `crates/sema` `collect/sigs.rs`; each S). Read line by line,
+January 2027, not run: each gets a test in `conformance/2027/ffi` or the CLI's `tests/ffi.rs` that
+compiles the header with a C compiler.
+- The header declares only the structs the exported signatures name, not the structs those
+  hold: a `#[repr(C)]` struct with a field of another, or a pointer to another, gives a
+  header that uses a type it never defines (`structs_in` does not look at fields). Every
+  struct reached is declared, those a struct holds by value before it.
+- A refined type in an exported signature, which the checker allows by its base, is written
+  `/* Small */ void` (`c_type_name` has no arm for it): it is its base's C type. And `u128`
+  is written `__int128`, signed, where a `*const u128` reaches it: `unsigned __int128`.
+- `#[export(status)]` is accepted on a function of any result (`-> int` checks and runs),
+  where the reference says it gives an `i32` (`ffi.export.2`), and the wrapper's path for a
+  trap returns an `i32` whatever the signature says, which Cranelift's verifier would refuse.
+  The checker refuses the attribute on another result.
+- Two mods that each declare the same variadic C function (`extern fn printf(…, ...)`) make
+  the thunk `moddil_va_printf` twice: the thunks are kept by the item and named by the C
+  name, so the second definition is refused. They are kept by the name.
+- A result struct is set to zero a byte a store (`c_abi.rs` on a trap, and `entry.rs`), so
+  the code grows with the struct, where `copy_bytes` loops above 256 bytes: one `zero_bytes`
+  beside it. And the wrapper's room for an error, a fixed 64 bytes behind a test that is
+  never true (an export cannot fail), is removed.
+
+**P191. What a line-by-line reading of the rest of the native lowering found** (`crates/native`
+`lower/`: `units.rs`, `kept.rs`, `compile.rs`, `mod.rs`, `body/buf.rs`, `body/rebias.rs`,
+`body/ffi.rs`, `body/operand.rs`; each S). Read line by line, January 2027.
+- Doc comments on the wrong function or of an earlier crate: `moddil_exit_code`'s sits on
+  `shows` (`compile.rs`) and `static_ref`'s on `const_of` (`body/operand.rs`), each leaving
+  its own function with none; the rebias glue is said to give an `i8` and gives nothing
+  (`body/rebias.rs`); and `lower/mod.rs` opens with "slices C0 and C1" and a link to
+  `crate::layout`, which is `moddil_layout`.
+- Written twice: `SetCapacity` and `TrySetCapacity` (15 lines, `body/buf.rs`, with the clamp
+  to `i64::MAX / stride` a third time); the `Claim` and the `Glue` arms in `shared` and in
+  `rebias` (9 lines); a cached entry made `Ready`, its linkage name and the entries' tuple
+  type in `units.rs` and in `kept.rs`; the widening of a small C integer in `foreign` and
+  `fn_ptr_call` (`body/ffi.rs`); and the check of "more sites than a number holds", run
+  twice on one path (`units.rs`).
+- To confirm: a mod's part takes its symbols' tag from the mod's name alone (`tag` in
+  `units.rs`), so two mods of one name in a program would give one `moddil_site_base$…`
+  twice at the link; and a part's code holds numbers of items counted over the whole program
+  (`moddil_callback_{f}`, an error's tag), so a change to the program's own mod may change
+  the key of every dependency's part and compile them again, against what the parts are for.
 
 ## Showcases
 
