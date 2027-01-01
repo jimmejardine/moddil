@@ -501,16 +501,16 @@ impl Serialize for f32 {
     }
 }
 
-/// A number, as the `f32` nearest the `f64` it is read as: what `Display` writes that `f64`
-/// as, read as an `f32`, for no conversion rounds one to the other (`num.convert.1`). One
-/// past the greatest `f32` is refused.
+/// A number, as the `f32` nearest the `f64` it is read as (`num.convert.2`). One past the
+/// greatest `f32`, which is nearest an infinity, is refused.
 impl Deserialize for f32 {
     fn deserialize(d: Decoder) -> f32 with fail(DecodeError) {
         let x = d.float()?;
-        match f32::from_str(x.text()) {
-            Some(y) => y,
-            None    => fail(DecodeError::new(fmt"{x} is a number no `f32` holds")),
+        let y = x.nearest_f32();
+        if !y.is_finite() && x.is_finite() {
+            fail(DecodeError::new(fmt"{x} is a number no `f32` holds"));
         }
+        y
     }
 }
 

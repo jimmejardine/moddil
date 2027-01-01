@@ -304,10 +304,6 @@ that is not the host's. A cross build needs:
   the text leaves out (`#[default]`, `#[serde(skip)]`) a default that keeps the refinement, or
   a `DecodeError`, where it traps today; and `cli` takes a refinement marked `#[default]`
   (P129).
-- `serde` reads an `f32` as the `f64` the text is, then as the nearest `f32` to what `Display`
-  writes of that: a second rounding. Decided: the prelude gets an `f64` to `f32` conversion
-  that rounds to nearest, written into the number rules beside `to` (`num.convert.1`), which
-  fails on a value that is not exact.
 - Tuples of more than four elements have no `Serialize`: a derive function outside the prelude
   has no `#[derive_for]`.
 

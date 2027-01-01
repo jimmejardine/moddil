@@ -380,6 +380,10 @@ test "an `f32` is written as itself and read as the nearest" {
     let y: f32 = json::decode("0.30000000000000004")?;
     let near: f32 = 0.3;
     assert(y == near);
+    // Halfway between two `f32`s: the one whose last bit is 0.
+    let tie: f32 = json::decode("16777217")?;
+    let even: f32 = 16777216.0;
+    assert(tie == even);
     let z: f32 = json::decode("-7")?;
     let seven: f32 = -7.0;
     assert(z == seven);
