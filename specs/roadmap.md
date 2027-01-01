@@ -841,6 +841,35 @@ block (E0218), and a function can be marked `#[unsafe]`, but not a method. To de
 trait's methods are called only in an `unsafe` block (`#[unsafe]` on a trait's method, which
 its impls' are then too), or only the prelude and an allocator's own mod call them.
 
+**P157. What the checks' time is spent on, what is left** (`tools/ci.py`, `crates/conformance`,
+`crates/moddil` `tests/`, `crates/wasm`; each M but where it says to decide). The `test` step
+is some 3,400 test-seconds on 32 cores: the projects on each runner 1,030
+(`moddil::projects`), the conformance suite 800, the CLI's commands 500 (`moddil::cli`),
+standard input and output 380 (`moddil::stdio`), the browser's 300 (`moddil::web`). Left:
+- A conformance test that depends on `mods/moddil` (eight in `main`, two in `items`) checks
+  all 28 standard mods in its own process, ten seconds each alone: they are the longest
+  tests of the suite. The CLI reads them from the cache of checked mods
+  (`moddil_interp::checked::diagnostics`); the suite checks everything itself. To decide:
+  whether the suite may trust that cache for the mods a test depends on, or collects them
+  once a process for its tests to share (`Program::under`).
+- `moddil test --interp` runs a project's tests one after another on one thread:
+  `compress` takes 21 s alone (43 tests), near 60 s beside the others, and is the longest
+  test but one. The tests of a project share nothing: a thread each.
+- A process that runs a program on the standard mods lowers what `main` reaches before its
+  first step: 1.1 s of `moddil run --interp` of a program that greets (`mir`'s `body` of
+  `main`), and `--wasm` generates the whole module again each run (2 s; native code is
+  kept as an object, a module is not). A module kept as the object is
+  (`moddil_interp::checked::made`).
+- `kernels_run_on_a_hardware_gpu_as_on_the_simulator` (`tests/web.rs`) takes 82 s, one test
+  for every kernel: the step is no shorter than it. A test a kernel, or a few.
+- `cargo build -p moddil` and the workspace's tests build two `moddil` programs (their
+  crates' features differ), each with a cache of its own: the `tour` and `examples` steps
+  check the standard mods again (14 s) after the `test` step did. One build for both.
+- Measured and not done: an allocator of its own (`mimalloc` in `moddil`: a check of the
+  standard mods 9.9 s to 8.3 s, an interpreted run of `compress`'s tests 24 s to 21 s; to
+  decide, as a dependency of the compiler), and `opt-level = 3` for the tests' build,
+  which gains nothing (8.9 s and 21 s; the first build 3 min).
+
 ## Potential roadmap
 
 Work that is well enough understood to list, with nothing yet showing it is needed: none is
