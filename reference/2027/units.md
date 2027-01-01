@@ -49,7 +49,8 @@ struct or enum (`Fixed<4>`), or a type parameter (E0229 otherwise). Its values a
 **unit.type.2** A unit is a product of units and unit parameters to rational powers, written with
 `*`, `/` and `^` (`m/s^2`, `kg*m^2/s^2`, `Hz^(1/2)`), and `1`, no unit, so `1/s` is `s^-1`; no
 other number is a unit (E0223). Products are normalised: `m^(1/2) * m^(1/2)` is `m`, and `m/m` is
-no unit, so `f64[m/m]` is `f64`.
+no unit, so `f64[m/m]` is `f64`. A power is written with at most 65536 either way, over a root of
+at most 65536 (E0223).
 
 **unit.type.3** Two quantity types are the same type when their units are the same product of
 the same units. Two units of one dimension (`m`, `cm`) are different units, which convert
@@ -134,7 +135,7 @@ convert it to another number type in its unit (`round::<T>`, `to::<T>`), and `is
 `is_finite` and `signum`. Others are not defined on it (E0227).
 
 **unit.method.2** `sqrt` gives the unit to the power one half, and `powi(n)` with a literal `n`
-the unit to the power `n`.
+the unit to the power `n`; a power of more than 65536 either way is not a unit's (E0227).
 
 **unit.simd.1** A quantity of `Simd<T, N>` ([SIMD](simd.md)), `Simd<f32, 8>[m]`, has its unit on
 every lane: it converts lane by lane as `T` does (an integer lane by a whole factor), and its

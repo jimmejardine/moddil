@@ -175,6 +175,7 @@ pub(crate) fn resolve_unit(
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<UnitTy> {
+    crate::collect::units::bad_exponents(node, diags);
     crate::collect::units::eval::<UnitTy>(node, &mut |a| {
         if a.kind() == K::LITERAL {
             diags.push(Diagnostic::error(

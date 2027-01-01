@@ -26,7 +26,8 @@ pub(super) fn names_in_units(item: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-/// A unit expression's exponent: `2`, `-1`, `(1/2)`, `(-3/2)`.
+/// A unit expression's exponent: `2`, `-1`, `(1/2)`, `(-3/2)`. `None` for what is not one, a
+/// power beyond [`Ratio::MAX_POWER`] among them.
 pub(crate) fn exponent(node: &SyntaxNode) -> Option<Ratio> {
     let mut neg = false;
     let mut nums = Vec::new();
@@ -42,7 +43,25 @@ pub(crate) fn exponent(node: &SyntaxNode) -> Option<Ratio> {
         [n, d] => (*n, *d),
         _ => return None,
     };
-    Ratio::new(if neg { -n } else { n }, d)
+    Ratio::new(if neg { -n } else { n }, d).filter(|e| e.is_power())
+}
+
+/// An error (E0223) for each exponent in the unit expression `node` that is not one a unit may
+/// have: [`eval`] gives `None` for the expression, and says nothing itself.
+pub(crate) fn bad_exponents(node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    if node.kind() == K::EXPONENT && exponent(node).is_none() {
+        out.push(Diagnostic::error(
+            Code::E0223,
+            node.text_range(),
+            format!(
+                "a unit's power is at most {} either way, over a root that is not zero",
+                Ratio::MAX_POWER
+            ),
+        ));
+    }
+    for c in node.children() {
+        bad_exponents(&c, out);
+    }
 }
 
 /// What a unit expression is made of, for [`eval`]: a value that multiplies and takes powers.
@@ -258,6 +277,13 @@ impl Collector<'_> {
         items.dim_state[k] = State::Busy;
         let (src, module, node) = items.dims[k].clone();
         let expr = node.children().find(|c| is_unit_expr(c.kind()));
+        if let Some(e) = &expr {
+            let mut bad = Vec::new();
+            bad_exponents(e, &mut bad);
+            if !bad.is_empty() {
+                self.reporter.report(src, None, bad);
+            }
+        }
         let dim = match expr {
             // A base dimension: itself.
             None => Some(Dim::from([(index as u32, Ratio::ONE)])),
@@ -325,6 +351,11 @@ impl Collector<'_> {
         } else {
             node.child(K::UNIT_DEF).and_then(|def| {
                 let expr = def.children().find(|c| is_unit_expr(c.kind()))?;
+                let mut bad = Vec::new();
+                bad_exponents(&expr, &mut bad);
+                if !bad.is_empty() {
+                    self.reporter.report(src, None, bad);
+                }
                 let mut affine_in = false;
                 let value = eval::<(Dim, Scale)>(&expr, &mut |a| match a.kind() {
                     K::LITERAL => {

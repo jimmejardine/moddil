@@ -1,4 +1,4 @@
-// covers: unit.decl.4, unit.conv.3, unit.param.2, unit.fmt.2
+// covers: unit.decl.4, unit.conv.3, unit.param.2, unit.fmt.2, unit.type.2, unit.method.2
 
 dimension Length;
 dimension Time;
@@ -84,4 +84,21 @@ fn own_unit<U>(x: f64[U]) -> String {
 fn unit_as_value() -> int {
     let x = s;  //~ E0101
     1
+}
+
+// A unit's power has a bound, written or reached by `powi`: the checker ends, and no power
+// overflows into another unit.
+unit vast = m^70000;  //~ E0223
+
+fn written(a: f64[m^4000000000]) -> f64 {  //~ E0223
+    1.0
+}
+
+fn raised(a: f64[m], b: f64[cm]) -> f64 {
+    let x = a.powi(4000000000) + b.powi(4000000000);  //~ E0227 E0227
+    let y = a
+        .powi(65536)
+        .powi(2);  //~ E0227
+    let fine = a.powi(65536) + b.powi(65536);
+    1.0
 }

@@ -29,15 +29,6 @@ on two workers and fails above a fixed bound. It failed once (744 ms) while anot
 ran beside it, and passed 9 of 9 runs alone. The naps being made at once is what it is to show:
 count how many calls are inside C at one time, rather than the time they take.
 
-**P185. A large exponent of a unit hangs the checker, and an overflow gives the wrong unit**
-(`crates/sema` `check/units.rs`, `units.rs`; S). Found by reading the checker line by line, January
-2027. With `a: f64[m]` and `b: f64[cm]`, `a.powi(4000000000) + b.powi(4000000000)` does not end
-(`moddil check` was stopped after 40 s): nothing bounds the exponent written, and `Ratio::pow`
-multiplies once for each unit of it. Where an exponent does overflow, `UnitTy::mul`, `div` and `pow`
-keep the left operand's unit (`unwrap_or_else(|| self.clone())`) and report nothing, as `per_radian`
-does. An exponent beyond a small bound is an error of its own, `Ratio::pow` squares, and an overflow
-is reported.
-
 **P186. The advice for a sized integer's quantity leads to another error** (`crates/sema`
 `check/units.rs`; S). Found by reading the checker line by line, January 2027. `fn metres(x:
 i32[cm]) -> i32[m] { x }` gives `E0225`, which says to convert with `.to_unit::<[…]>(Round::…)`;

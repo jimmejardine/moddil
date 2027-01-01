@@ -917,7 +917,15 @@ impl Checker<'_> {
                     self.refused(call, Code::E0227, why.to_string());
                     return None;
                 };
-                (plain, Ty::quantity(ret, u.pow(k)))
+                let Some(powered) = u.pow_checked(k) else {
+                    let why = format!(
+                        "a unit's power is at most {} either way, and this gives more",
+                        crate::units::Ratio::MAX_POWER
+                    );
+                    self.refused(call, Code::E0227, why);
+                    return None;
+                };
+                (plain, Ty::quantity(ret, powered))
             }
         })
     }

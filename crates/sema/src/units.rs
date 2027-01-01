@@ -33,6 +33,16 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
 }
 
 impl Ratio {
+    /// The largest power a unit is written with or raised to, either way, and the largest
+    /// root: beyond any unit there is, and so far from overflowing that the products and
+    /// quotients of such units cannot overflow either.
+    pub const MAX_POWER: i128 = 1 << 16;
+
+    /// Whether it is a power a unit may have: see [`Ratio::MAX_POWER`].
+    pub fn is_power(self) -> bool {
+        self.num.unsigned_abs() <= Ratio::MAX_POWER as u128 && self.den <= Ratio::MAX_POWER
+    }
+
     /// One.
     pub const ONE: Ratio = Ratio { num: 1, den: 1 };
     /// Zero.
@@ -116,10 +126,18 @@ impl Ratio {
         } else {
             self
         };
-        let n = u32::try_from(e.num.unsigned_abs()).ok()?;
+        // By squaring: the work is the exponent's bits, not its value.
+        let mut n = u32::try_from(e.num.unsigned_abs()).ok()?;
         let mut r = Ratio::ONE;
-        for _ in 0..n {
-            r = r.mul(base)?;
+        let mut square = base;
+        while n > 0 {
+            if n & 1 == 1 {
+                r = r.mul(square)?;
+            }
+            n >>= 1;
+            if n > 0 {
+                square = square.mul(square)?;
+            }
         }
         if e.den == 1 {
             return Some(r);
@@ -376,6 +394,13 @@ impl UnitTy {
     pub fn div(&self, other: &UnitTy) -> UnitTy {
         self.mul_pow(other, Ratio::int(-1))
             .unwrap_or_else(|| self.clone())
+    }
+
+    /// It to the power `k`, as `powi` gives it: `None` if a part's power is then more than
+    /// a unit may have ([`Ratio::MAX_POWER`]).
+    pub fn pow_checked(&self, k: Ratio) -> Option<UnitTy> {
+        let r = UnitTy::one().mul_pow(self, k)?;
+        r.0.iter().all(|(_, e)| e.is_power()).then_some(r)
     }
 
     /// It to the power `k`.
