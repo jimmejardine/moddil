@@ -1,4 +1,5 @@
-// covers: comptime.derive.1, comptime.template.1, comptime.template.inline.1, comptime.template.field.1, comptime.template.if.1, attr.derive-by.1
+// covers: comptime.derive.1, comptime.template.1, comptime.template.inline.1
+// covers: comptime.template.field.1, comptime.template.if.1, attr.derive-by.1
 
 /// Lists a value's fields, by name.
 #[derive_by(listing)]

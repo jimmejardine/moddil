@@ -17,7 +17,8 @@
 ## Scope: why C and Rust only
 
 C++ interop is the most expensive interop feature a language can take on: templates, overloading,
-exceptions and compiler-specific ABIs. Swift and Carbon have each spent years on it. Moddil does not.
+exceptions and compiler-specific ABIs. Swift and Carbon have each spent years on it. Moddil does
+not.
 
 | Need | Typical form | Covered by |
 |---|---|---|
@@ -30,8 +31,8 @@ exceptions and compiler-specific ABIs. Swift and Carbon have each spent years on
 
 ## The C ABI, both directions
 
-- **Zero-overhead calls** in both directions: a call to C is a direct call with the platform C calling
-  convention.
+- **Zero-overhead calls** in both directions: a call to C is a direct call with the platform C
+  calling convention.
 - **Layout-compatible types**: structs, unions, enums and fixed arrays can be declared with C layout
   (`#[repr(C)]`); variadic C functions can be called.
 - **Direct header import** through libclang (as Zig's `@cImport`): types, functions, constants and
@@ -41,8 +42,10 @@ exceptions and compiler-specific ABIs. Swift and Carbon have each spent years on
   - fetched on first use: clang is a separate, pinned and hash-verified component of about
     50–80 MB, downloaded by the first build that needs C, so pure-Moddil users never pay for it;
     offline installers may include it;
-  - hermetic and reproducible: declared inputs only, the same compiler on every machine ([Package management and supply-chain security](packages-and-supply-chain.md));
-  - cross-compiled to every Moddil target, including WASM ([Cross-compilation and deployment](targets.md), R1);
+  - hermetic and reproducible: declared inputs only, the same compiler on every machine ([Package
+    management and supply-chain security](packages-and-supply-chain.md));
+  - cross-compiled to every Moddil target, including WASM ([Cross-compilation and
+    deployment](targets.md), R1);
   - run in the build sandbox like any other build step.
 
 ```rust
@@ -52,8 +55,8 @@ mod sqlite3;
 
 ## Annotation overlays
 
-C headers say nothing about ownership, nullability, errors, blocking or threads. **Overlays** add it,
-and turn raw bindings into Moddil types:
+C headers say nothing about ownership, nullability, errors, blocking or threads. **Overlays** add
+it, and turn raw bindings into Moddil types:
 
 | C fact | Overlay says | Moddil result |
 |---|---|---|
@@ -76,31 +79,37 @@ and turn raw bindings into Moddil types:
 ## The safety boundary
 
 - **Raw bindings are `unsafe`.** Safe wrappers are ordinary mods built on them.
-- Any mod that uses foreign code declares the **`ffi` capability**. It appears in signatures, package
-  audits and semantic diffs ([Package management and supply-chain security](packages-and-supply-chain.md), [Diffs, code review and version control](semantic-vcs.md)): "`foo` 1.5 now uses `ffi`" is flagged on
-  upgrade.
+- Any mod that uses foreign code declares the **`ffi` capability**. It appears in signatures,
+  package audits and semantic diffs ([Package management and supply-chain
+  security](packages-and-supply-chain.md), [Diffs, code review and version
+  control](semantic-vcs.md)): "`foo` 1.5 now uses `ffi`" is flagged on upgrade.
 - Faults in foreign code are traps (class 3; [`error-handling.md`](error-handling.md) D8).
-- Foreign code is **outside record and replay** unless it is wrapped by effects; the recorder flags it
-  ([`determinism.md`: Record and replay](determinism.md#record-and-replay), [`observability.md`: Flight recorder and replay](observability.md#flight-recorder-and-replay)).
+- Foreign code is **outside record and replay** unless it is wrapped by effects; the recorder flags
+  it ([`determinism.md`: Record and replay](determinism.md#record-and-replay), [`observability.md`:
+  Flight recorder and replay](observability.md#flight-recorder-and-replay)).
 
 ## Callbacks into Moddil
 
 - A Moddil function passed to C as a callback is an **entry point**
-  ([`error-handling.md`: Entry points must handle everything (R3)](error-handling.md#entry-points-must-handle-everything-r3)): its failure set must be empty, so no Moddil error can
-  escape into C.
+  ([`error-handling.md`: Entry points must handle everything
+  (R3)](error-handling.md#entry-points-must-handle-everything-r3)): its failure set must be empty,
+  so no Moddil error can escape into C.
 - Nothing unwinds across the boundary in either direction.
 - Borrowed data passed to a callback follows the ordinary borrow and view rules
-  ([`memory.md`: Borrowing](memory.md#borrowing)–[`memory.md`: View types](memory.md#view-types)); a callback cannot keep it.
+  ([`memory.md`: Borrowing](memory.md#borrowing)–[`memory.md`: View types](memory.md#view-types)); a
+  callback cannot keep it.
 
 ## Export
 
-- Moddil functions and `#[repr(C)]` types can be **exported with the C ABI**, with a **generated header**.
+- Moddil functions and `#[repr(C)]` types can be **exported with the C ABI**, with a **generated
+  header**.
 - **A trap in an exported function does not end the host.** The call returns the result type's
   zero value (0, `false`, null, an all-zero struct), or the sentinel the function names with
   `#[export(on_trap = -1)]`, and C reads `moddil_trapped()` after the call for the exact answer,
   since a sentinel can also be a valid result. `#[export(status)]` keeps its `i32` status. *Why:* a
   library must not kill the program that loaded it.
-- Moddil mods can also be exposed to Rust as a **generated crate** ([Rust: the generated bridge](#rust-the-generated-bridge), reverse direction).
+- Moddil mods can also be exposed to Rust as a **generated crate** ([Rust: the generated
+  bridge](#rust-the-generated-bridge), reverse direction).
 - This is the adoption path: Moddil can be introduced inside existing C, C++ or Rust projects one
   module at a time ([Open Questions and Next Steps for Moddil](roadmap.md)).
 
@@ -113,8 +122,8 @@ ABI (crABI) is tracked but not depended on.
 
 - **Input:** the crate's public API, read from rustdoc's JSON output, plus light annotations where
   intent is ambiguous.
-- **Output:** a small Rust **shim crate** of `extern "C"` functions, and **Moddil bindings** that look
-  like a native mod.
+- **Output:** a small Rust **shim crate** of `extern "C"` functions, and **Moddil bindings** that
+  look like a native mod.
 
 | Rust | Moddil |
 |---|---|
@@ -147,9 +156,9 @@ let post = hashiverse::Post::decode(bytes)?;   // Result<Post, DecodeError> → 
 
 ## WASM components: the sandboxed path
 
-- C and Rust code compiled to WASM can be linked as **components**, with interfaces in **WIT**, which
-  Moddil maps to and from automatically ([R1](requirements.md#firm-requirements)). Rust has strong tooling for this
-  (`wit-bindgen`).
+- C and Rust code compiled to WASM can be linked as **components**, with interfaces in **WIT**,
+  which Moddil maps to and from automatically ([R1](requirements.md#firm-requirements)). Rust has
+  strong tooling for this (`wit-bindgen`).
 - It costs copying at the boundary (the canonical ABI), so it isn't zero-copy.
 - In return, the foreign code is **isolated**: it can reach only the capabilities it is given, as
   RLBox does for C libraries in Firefox.
@@ -215,8 +224,8 @@ codebases, and a growing Rust ecosystem must be reachable with low friction and 
 
 **State of the art.**
 - **C ABI**: the de facto lingua franca. Every language speaks it.
-- **Zig**: `@cImport` reads C headers directly; `zig cc` is a drop-in C/C++ cross-compiler. This is the
-  best-in-class C story.
+- **Zig**: `@cImport` reads C headers directly; `zig cc` is a drop-in C/C++ cross-compiler. This is
+  the best-in-class C story.
 - **Swift**: direct C++ interop (importing classes, templates in some cases) without wrappers.
 - **Carbon**: designed explicitly as a C++ successor with bidirectional interop.
 - **Rust**: `bindgen`, `cbindgen`, `cxx` (safe C++ bridge), `crubit` (Google's C++/Rust interop).
@@ -227,7 +236,8 @@ codebases, and a growing Rust ecosystem must be reachable with low friction and 
 - C headers carry no ownership, lifetime, nullability or thread-safety information; bindings must
   guess or annotate by hand.
 - C++ interop is hard: templates, overloading, exceptions, ABI differences between compilers.
-- **Rust has no stable ABI**; interop goes through `extern "C"`, losing generics, traits, and ownership.
+- **Rust has no stable ABI**; interop goes through `extern "C"`, losing generics, traits, and
+  ownership.
 - Each FFI boundary is a hole in safety guarantees.
 
 ## Alternatives considered

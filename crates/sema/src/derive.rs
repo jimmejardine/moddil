@@ -414,7 +414,8 @@ static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
 /// The prelude's expansion, and what of it waits for a program.
 struct Prelude {
     expansion: Expansion,
-    /// Each `odd_ints`, `odd_signed` or `odd_unsigned` a derive function's `#[derive_for(…)]` lists, in order.
+    /// Each `odd_ints`, `odd_signed` or `odd_unsigned` a derive function's `#[derive_for(…)]`
+    /// lists, in order.
     odd: Vec<OddTemplate>,
 }
 

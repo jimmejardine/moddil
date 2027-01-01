@@ -1,7 +1,7 @@
 // covers: view.borrow.5, view.borrow.6
 //
-// An impl's method is given the closures its trait's declaration asks for: one that may keep a `Self::Item`
-// does, whatever the impl's own bound writes for it.
+// An impl's method is given the closures its trait's declaration asks for: one that may keep a
+// `Self::Item` does, whatever the impl's own bound writes for it.
 
 trait Each<T> {
     fn each<F: FnMut(T) with fail(!)>(&self, f: F);

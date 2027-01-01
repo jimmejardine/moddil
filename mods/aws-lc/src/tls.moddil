@@ -1,6 +1,7 @@
-//! TLS from aws-lc's libssl (1.3, and 1.2 where a context allows it), with no IO of its own: each connection's records go through two
-//! memory `BIO`s, so its owner moves the bytes (`put` what the peer sent, `take` what to send it)
-//! and the waiting is Moddil's. `moddil.com/net`'s `TlsConn` runs one over a connection.
+//! TLS from aws-lc's libssl (1.3, and 1.2 where a context allows it), with no IO of its own: each
+//! connection's records go through two memory `BIO`s, so its owner moves the bytes (`put` what the
+//! peer sent, `take` what to send it) and the waiting is Moddil's. `moddil.com/net`'s `TlsConn`
+//! runs one over a connection.
 //!
 //! A `TlsConfig` is a context (`SSL_CTX`): a client's trusted roots, or a server's certificate
 //! chain and key; and, for either, the protocols it speaks over TLS (ALPN), a certificate asked

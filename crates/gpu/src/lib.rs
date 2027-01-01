@@ -133,8 +133,8 @@ pub fn wgsl_sites(
 
 /// Where a value of type `params`, a kernel's parameters, keeps the memory a kernel reads
 /// beside them (`gpu.memory.2`): a [`Slot`] each `Vec`, borrowed slice and `Box` in it, in the
-/// order the kernel's buffer of them holds them in (`@binding(4)`). Of any type: one a kernel's parameters
-/// cannot be has the slots that are found the same way.
+/// order the kernel's buffer of them holds them in (`@binding(4)`). Of any type: one a kernel's
+/// parameters cannot be has the slots that are found the same way.
 ///
 /// # Errors
 ///

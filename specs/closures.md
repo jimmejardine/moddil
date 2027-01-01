@@ -63,9 +63,11 @@ needed.
   second-class, like a borrow, and cannot be stored, returned or sent to detached work. In exchange
   it may capture shared and mutable borrows and views
   ([`memory.md`: Rules](memory.md#rules), [`memory.md`: View types](memory.md#view-types)).
-- To keep a closure, a function takes `Box<dyn Fn…>` instead ([Stored (escaping) closures](#stored-escaping-closures)). Its captures must then be owned.
+- To keep a closure, a function takes `Box<dyn Fn…>` instead ([Stored (escaping)
+  closures](#stored-escaping-closures)). Its captures must then be owned.
 - **Zero cost:** no allocation. In release builds the closure is inlined or specialised; in debug
-  builds it is passed with a witness table ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)).
+  builds it is passed with a witness table ([`build-times.md`: Language rules that decide build
+  speed](build-times.md#language-rules-that-decide-build-speed)).
 
 ## Effects flow through
 
@@ -92,7 +94,8 @@ One implementation serves all cases; there is no `try_visit` or `visit_async`.
 
 ### Concurrency inside a visit
 
-A full worked example, `parallel_map`, is in [`concurrency.md`: Data parallelism: `parallel_map`](concurrency.md#data-parallelism-parallel_map).
+A full worked example, `parallel_map`, is in [`concurrency.md`: Data parallelism:
+`parallel_map`](concurrency.md#data-parallelism-parallel_map).
 
 ```rust
 index.visit_concurrent(|path, meta| upload(path)?, limit: 8);
@@ -170,9 +173,10 @@ fn on_message(&mut self, h: Handler) { self.handlers.push(h) }
     `suspend`, `spawn` and `fail`.
   - To keep such a closure longer, move the `with` further out, or pass the dependency as an
     argument.
-  - Why: see [`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers).
-    There is one model for closures, anonymous impls and handlers that depend on other handlers,
-    and library code that stores or calls a value never provides effects it was not written for.
+  - Why: see [`effects-and-capabilities.md`: Effects inside
+    handlers](effects-and-capabilities.md#effects-inside-handlers). There is one model for closures,
+    anonymous impls and handlers that depend on other handlers, and library code that stores or
+    calls a value never provides effects it was not written for.
 - **A function that keeps a closure names its errors.** `Iterator::map`
   keeps `f` in the `Map` it returns and calls it in `next`, so `f`'s errors are `Map`'s, not
   `map`'s: its bound names them with an effect variable it does not list,
@@ -180,9 +184,10 @@ fn on_message(&mut self, h: Handler) { self.handlers.push(h) }
 
 ## Seeing suspension points
 
-There is no `await` keyword; suspension is implicit ([`resources.md`: Construction may suspend; drop may not](resources.md#construction-may-suspend-drop-may-not)).
-Reviewers may still want to see where a lambda can suspend, because state in sync cells can change
-across a suspension and a lock might be held across it.
+There is no `await` keyword; suspension is implicit ([`resources.md`: Construction may suspend; drop
+may not](resources.md#construction-may-suspend-drop-may-not)). Reviewers may still want to see where
+a lambda can suspend, because state in sync cells can change across a suspension and a lock might be
+held across it.
 
 **There is no marker in the source.** The language server shows suspension points as inlay hints,
 semantic diffs report new ones ([Diffs, code review and version control](semantic-vcs.md)), and a

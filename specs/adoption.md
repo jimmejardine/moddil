@@ -14,8 +14,8 @@
 ## Problem
 
 A language succeeds only if programmers choose it. Moddil's guarantees matter only if people write
-code in it, and a new language starts with no users, no libraries, no answers on the web, and almost no
-training data for the models that now write much of the code. Adoption has to be designed, not
+code in it, and a new language starts with no users, no libraries, no answers on the web, and almost
+no training data for the models that now write much of the code. Adoption has to be designed, not
 hoped for: a sharp reason to try the language, a way in that does not require rewriting everything,
 and an experience that makes people stay.
 
@@ -57,8 +57,9 @@ Three secondary reasons, each a pitch to a particular reader:
   and verified refactors ([`agent-interface.md`](agent-interface.md)).
 - **One language for the whole system:** browser, server, workers and GPU in one typed program with
   generated contracts ([`distribution.md`](distribution.md)).
-- **Testable by construction:** time, network and randomness are effects, so deterministic simulation
-  testing comes free ([`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing)).
+- **Testable by construction:** time, network and randomness are effects, so deterministic
+  simulation testing comes free ([`determinism.md`: Deterministic simulation
+  testing](determinism.md#deterministic-simulation-testing)).
 
 **The name and the armadillo** are registered as trademarks once there is adoption; until then
 the name is used consistently ([`governance.md`](governance.md)).
@@ -122,15 +123,18 @@ prices = np.load("ticks.npy")
 smooth = rolling_mean(prices, window=50)  # numpy array in, no copy; list or array out
 ```
 
-- `moddil build --wheel` produces wheels for each target platform using the CPython **stable ABI**, so
-  one wheel serves several Python versions; `.pyi` stubs give editors and type checkers full types.
-- **Zero-copy numpy**: slices of numbers map to the buffer protocol, so arrays cross without copying.
+- `moddil build --wheel` produces wheels for each target platform using the CPython **stable ABI**,
+  so one wheel serves several Python versions; `.pyi` stubs give editors and type checkers full
+  types.
+- **Zero-copy numpy**: slices of numbers map to the buffer protocol, so arrays cross without
+  copying.
 - **Errors become exceptions**: each `fail` type becomes a Python exception class carrying the typed
-  error ([`error-handling.md`](error-handling.md)). Traps become a distinct exception and never kill the
-  interpreter silently.
-- **Async:** functions that `suspend` become awaitables usable from `asyncio`; cancellation crosses both
-  ways, as with the other bindings ([`ui.md`: Generated bindings](ui.md#generated-bindings)).
-- **The GIL:** Moddil code releases the GIL while it runs, and runs its own tasks on its own executor.
+  error ([`error-handling.md`](error-handling.md)). Traps become a distinct exception and never kill
+  the interpreter silently.
+- **Async:** functions that `suspend` become awaitables usable from `asyncio`; cancellation crosses
+  both ways, as with the other bindings ([`ui.md`: Generated bindings](ui.md#generated-bindings)).
+- **The GIL:** Moddil code releases the GIL while it runs, and runs its own tasks on its own
+  executor.
 - **Free-threaded CPython:** separate pools, with a handoff. A Python thread that calls
   into Moddil blocks while the call runs on Moddil's executor; Moddil calls back into Python through
   typed callbacks that run on a Python thread. Neither runtime schedules the other's threads, so
@@ -168,7 +172,8 @@ Rust and Moddil share most syntax, so translation of the common subset is mechan
 | Suffixed literals (`0u8`, `1.5f32`) | Plain literals typed by an annotation or their context |
 
 - **Unsupported constructs** (complex procedural macros, self-referential structs, some trait-object
-  patterns) produce TODO diagnostics with a pointer to the original code; nothing is silently dropped.
+  patterns) produce TODO diagnostics with a pointer to the original code; nothing is silently
+  dropped.
 - **Verification:** the crate's tests are translated too and must pass. The report lists what was
   translated mechanically, what was flagged, and the test results.
 - The **generated Rust bridge** lets translated and untranslated crates work together during a
@@ -187,7 +192,8 @@ workflow:
    into enums, exceptions into `fail` types.
 2. An **agent proposes ownership**: which values are owned, borrowed or shared, using the compiler's
    diagnostics as feedback ([`agent-interface.md`](agent-interface.md)).
-3. The **original tests verify**: they are translated, or run against both versions through bindings.
+3. The **original tests verify**: they are translated, or run against both versions through
+   bindings.
 4. **Staged:** one module at a time, with bindings connecting translated and original code (for
    TypeScript, the WASM and TS bindings in [`ui.md`](ui.md)).
 
@@ -207,13 +213,15 @@ No one should have to rewrite a system to try Moddil:
 ## The LLM cold start
 
 Models write well only in languages they have seen. Moddil's plan is in
-[`agent-interface.md`: Solving the cold start](agent-interface.md#solving-the-cold-start); adoption adds:
+[`agent-interface.md`: Solving the cold start](agent-interface.md#solving-the-cold-start); adoption
+adds:
 
-- **The translators produce training data.** `moddil migrate rust` turns real, tested Rust into real,
-  tested Moddil, and agent-assisted migrations add more.
+- **The translators produce training data.** `moddil migrate rust` turns real, tested Rust into
+  real, tested Moddil, and agent-assisted migrations add more.
 - **A context-sized reference** written for agents, small enough to include in a prompt.
 - **The playground** gives people and agents instant feedback without installing anything
-  ([`toolchain.md`: Playground: learning without a REPL](toolchain.md#playground-learning-without-a-repl)).
+  ([`toolchain.md`: Playground: learning without a
+  REPL](toolchain.md#playground-learning-without-a-repl)).
 
 ## Learning materials
 
@@ -234,10 +242,10 @@ Models write well only in languages they have seen. Moddil's plan is in
     the GPU by a kernel written in Moddil, small enough to embed on moddil.com;
   - [**Talk**](examples/talk.md), for Python teams: `pip install`, and Python speaks on any
     GPU, with no torch and no CUDA;
-  - [**fumoca**](examples/fumoca.md), for web teams: a Monte Carlo spreadsheet with a Svelte 5 UI over
-    one Moddil core, running a billion iterations in the browser without blocking the page.
-- **A widely used Python package** accelerated with Moddil would do more for adoption than any feature;
-  finding one is a goal for the first year.
+  - [**fumoca**](examples/fumoca.md), for web teams: a Monte Carlo spreadsheet with a Svelte 5 UI
+    over one Moddil core, running a billion iterations in the browser without blocking the page.
+- **A widely used Python package** accelerated with Moddil would do more for adoption than any
+  feature; finding one is a goal for the first year.
 
 ## Games through Godot
 
@@ -251,11 +259,11 @@ Precedent: **godot-rust (gdext)** brought many game developers to Rust; **SwiftG
 
 Why it fits:
 
-- **A pure C ABI.** Godot 4's GDExtension interface is a C header, `gdextension_interface.h`, so it is
-  imported directly, with no C++ shim
-  ([`interop.md`: The C ABI, both directions](interop.md#the-c-abi-both-directions)).
-- **The whole API is generated.** `extension_api.json` describes every class, method, signal and enum;
-  bindings are generated from it at comptime ([`comptime.md`](comptime.md)).
+- **A pure C ABI.** Godot 4's GDExtension interface is a C header, `gdextension_interface.h`, so it
+  is imported directly, with no C++ shim ([`interop.md`: The C ABI, both
+  directions](interop.md#the-c-abi-both-directions)).
+- **The whole API is generated.** `extension_api.json` describes every class, method, signal and
+  enum; bindings are generated from it at comptime ([`comptime.md`](comptime.md)).
 - **Overlays add what the JSON lacks**: nullable object returns, reference-counted vs manually freed
   objects, and main-thread affinity
   ([`interop.md`: Annotation overlays](interop.md#annotation-overlays)).
@@ -266,8 +274,8 @@ Why it fits:
 
 **The pitch:** game logic written in Moddil is deterministic, with the engine (rendering, input,
 audio) behind an effect boundary, so simulation testing and replay work for gameplay and netcode
-([`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing)).
-GDScript and C# offer neither.
+([`determinism.md`: Deterministic simulation
+testing](determinism.md#deterministic-simulation-testing)). GDScript and C# offer neither.
 
 | Hard part | Direction |
 |---|---|
@@ -283,7 +291,8 @@ GDScript and C# offer neither.
 
 - Weekly active projects building with `moddil`, and wheels built with `moddil build --wheel`.
 - Published mods, and how many are depended on by others.
-- Newcomer compile-error rates and time to a first service ([Simpler than Rust](#simpler-than-rust)).
+- Newcomer compile-error rates and time to a first service ([Simpler than
+  Rust](#simpler-than-rust)).
 - Agent success rate on a standard task suite, compared with Rust and Go.
 
 ## Alternatives considered

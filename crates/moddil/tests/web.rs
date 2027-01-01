@@ -1001,8 +1001,9 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu_page(dom: &str) {
 /// per conversion, of each type to each (`int`, the sized integers and `f32`) by `to`,
 /// `checked_to`, `truncate`, `wrap`, `saturate` and `round`, for values at, inside and one past
 /// each type's ends, negative ones, and of an `f32` a NaN, the infinities and fractions, and a
-/// `char` of each code; the program counts the pixels that differ. And a `to` that fails where the kernel's `?!` said it
-/// would not is an unexpected error on both, at the `?!`, naming the tile (`gpu.trap.1`).
+/// `char` of each code; the program counts the pixels that differ. And a `to` that fails where the
+/// kernel's `?!` said it would not is an unexpected error on both, at the `?!`, naming the tile
+/// (`gpu.trap.1`).
 #[test]
 fn every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu() {
     let Some(chrome) = chrome() else {

@@ -58,11 +58,12 @@ struct Order {
   the type's `rename_all = "camelCase"`; `tag = "type"` for an enum whose variants have fields,
   an object whose tag names the variant, with `content = "value"` for the fields in a member
   of their own (positional ones as a list), or `untagged` for the fields alone, read as the
-  first variant that fits; a variant's `rename_all` for its fields; `omit_none`, `omit_empty` and `skip` for a member left
-  out; `default = f` for one a value lacks; `serialize_with = f` and `deserialize_with = g` for
-  a field written and read by functions. The derives declare these keys, their types and their
-  functions' signatures, and what each is written on, so a misspelt or misplaced key or a
-  function of the wrong signature is an error where it is written ([`comptime.md`](comptime.md#static-reflection)).
+  first variant that fits; a variant's `rename_all` for its fields; `omit_none`, `omit_empty` and
+  `skip` for a member left out; `default = f` for one a value lacks; `serialize_with = f` and
+  `deserialize_with = g` for a field written and read by functions. The derives declare these keys,
+  their types and their functions' signatures, and what each is written on, so a misspelt or
+  misplaced key or a function of the wrong signature is an error where it is written
+  ([`comptime.md`](comptime.md#static-reflection)).
 - **Formats are mods.** `moddil/serde` ships JSON, TOML (for configuration, matching the
   manifests), CSV, CBOR and the Moddil binary format; YAML, MessagePack and others are
   community mods on the same data model.
@@ -75,7 +76,8 @@ struct Order {
   removed field's tag stays reserved.
 - **At the edges**, for non-Moddil peers, the compiler generates protobuf/gRPC and OpenAPI
   descriptions, and can consume them to produce typed clients
-  ([`distribution.md`: Wire contracts and version skew](distribution.md#wire-contracts-and-version-skew)).
+  ([`distribution.md`: Wire contracts and version
+  skew](distribution.md#wire-contracts-and-version-skew)).
 
 ### One contract system, in space and time
 
@@ -109,8 +111,8 @@ struct Order {
   ([`types.md`](types.md), [`correctness.md`](correctness.md)). An `Order` with a
   negative quantity never exists.
 - Failures are typed: `fail(DecodeError)`, with the path to the bad field (`orders[3].qty`).
-- This is the untrusted-data rule of [`distribution.md`: Trust, secrets and capabilities](distribution.md#trust-secrets-and-capabilities)
-  applied to every input.
+- This is the untrusted-data rule of [`distribution.md`: Trust, secrets and
+  capabilities](distribution.md#trust-secrets-and-capabilities) applied to every input.
 
 ### Zero-copy
 
@@ -131,9 +133,11 @@ schema.sql                    -- derived: replaying the migrations; CI checks it
 - **Versioned SQL migration files are the source of truth**, and are reviewed like any other code.
 - **`schema.sql` is derived** by replaying them. CI fails if it is out of date.
 - **`sql"…"` literals are checked against `schema.sql`** at compile time, never against a live
-  database ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
+  database ([`comptime.md`: Tagged string literals (embedded
+  DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
 - **At startup**, the bound database's migration version is checked against the one the code was
-  built for ([`distribution.md`: Infrastructure: bind, never provision](distribution.md#infrastructure-bind-never-provision)).
+  built for ([`distribution.md`: Infrastructure: bind, never
+  provision](distribution.md#infrastructure-bind-never-provision)).
 - **Migrations run explicitly** (`moddil db migrate`, or a deploy step), never implicitly when a
   service starts.
 - **No ORM.** Queries are SQL, typed by the compiler; rows come back as generated types or anonymous
@@ -164,8 +168,8 @@ fn place(order: Order) -> OrderId with db: Db, suspend, fail(DbError) {
 
 ### Local storage
 
-`moddil/storage` provides key-value storage over SQLite, IndexedDB (in the browser) and files. Stored
-values are contracts, so a newer app version can always read what an older one stored.
+`moddil/storage` provides key-value storage over SQLite, IndexedDB (in the browser) and files.
+Stored values are contracts, so a newer app version can always read what an older one stored.
 
 ## Fit check against the reference examples
 

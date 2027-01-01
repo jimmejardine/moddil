@@ -19,13 +19,17 @@
 The source is a printed view of a canonical AST, so how much is shown is a choice of view, not a
 property of the source.
 - **Explicit in the source** only where readers need it: at **mod boundaries**, public signatures
-  state effects, error sets, contracts and capabilities ([Effects and capabilities as a unifying idea](effects-and-capabilities.md), [Error handling](error-handling.md), [Correctness tooling: contracts and verification](correctness.md)).
-- **Inferred inside** a mod: local effects, error sets and types ([`modules.md`](modules.md#the-mod-boundary-is-where-things-become-explicit)).
+  state effects, error sets, contracts and capabilities ([Effects and capabilities as a unifying
+  idea](effects-and-capabilities.md), [Error handling](error-handling.md), [Correctness tooling:
+  contracts and verification](correctness.md)).
+- **Inferred inside** a mod: local effects, error sets and types
+  ([`modules.md`](modules.md#the-mod-boundary-is-where-things-become-explicit)).
 - **Two views of the same code**:
   - a **compact view** for writing;
   - a **reviewer view**, used by editors and review tools, that shows inferred effects, types and
     error sets inline without putting them in the file, along with the groups each private item
-    inherits ([`docs.md`: Overviews: mod, module and group docs](docs.md#overviews-mod-module-and-group-docs)).
+    inherits ([`docs.md`: Overviews: mod, module and group
+    docs](docs.md#overviews-mod-module-and-group-docs)).
 - Humans mostly *read* the reviewer view and *type* the compact one.
 
 ```rust
@@ -36,9 +40,9 @@ pub fn load(path: Path) -> Config with fs: Fs, suspend, fail(LoadError)   // exp
 
 ### The agent server
 
-The compiler is a library and a service ([Tooling uniformity](toolchain.md); the whole toolchain is in
-[`toolchain.md`](toolchain.md)). It is exposed over **LSP** for editors and
-over **MCP** for agents, from the same front end.
+The compiler is a library and a service ([Tooling uniformity](toolchain.md); the whole toolchain is
+in [`toolchain.md`](toolchain.md)). It is exposed over **LSP** for editors and over **MCP** for
+agents, from the same front end.
 
 | Kind | Examples |
 |---|---|
@@ -52,7 +56,8 @@ over **MCP** for agents, from the same front end.
 - **Machine-applicable fixes**, each with a **confidence** level.
 - **Relevant context inline**: the signatures, effects or contracts involved are included, so the
   agent doesn't need another lookup.
-- **Streamed early**, as soon as each check finishes ([`build-times.md`: Agents](build-times.md#agents)).
+- **Streamed early**, as soon as each check finishes ([`build-times.md`:
+  Agents](build-times.md#agents)).
 
 ### "Did you mean?"
 
@@ -89,23 +94,28 @@ may be Moddil's largest adoption risk. Measures:
   the whole core language plus the signatures of the standard mods, small enough to load into a
   model's context.
 - **A checked example corpus**: every doc example compiles and runs
-  ([`testing.md`: Examples are tests](testing.md#examples-are-tests)), and the corpus is published for retrieval and
-  training.
-- The tight feedback loop ([Diagnostics built for agents](#diagnostics-built-for-agents), ["Did you mean?"](#did-you-mean)) is the safety net when a model guesses wrong.
+  ([`testing.md`: Examples are tests](testing.md#examples-are-tests)), and the corpus is published
+  for retrieval and training.
+- The tight feedback loop ([Diagnostics built for agents](#diagnostics-built-for-agents), ["Did you
+  mean?"](#did-you-mean)) is the safety net when a model guesses wrong.
 
 ### Agent-written code runs safely
 
 - Comptime is pure and sandboxed ([`comptime.md`](comptime.md)).
 - Tests run under the simulation runtime by default ([`determinism.md`](determinism.md)).
-- A program can use only the capabilities it declares ([Effects and capabilities as a unifying idea](effects-and-capabilities.md), [Package management and supply-chain security](packages-and-supply-chain.md)).
+- A program can use only the capabilities it declares ([Effects and capabilities as a unifying
+  idea](effects-and-capabilities.md), [Package management and supply-chain
+  security](packages-and-supply-chain.md)).
 
 So an agent can build and test code without being able to reach the network or the disk.
 
 ### A review surface for humans
 
 Every change can be reviewed through:
-- a **semantic diff**: API, effect, capability and contract changes ([`semantic-vcs.md`](semantic-vcs.md));
-- "**this changed, but its tests didn't**" ([`testing.md`: Attached tests](testing.md#attached-tests));
+- a **semantic diff**: API, effect, capability and contract changes
+  ([`semantic-vcs.md`](semantic-vcs.md));
+- "**this changed, but its tests didn't**" ([`testing.md`: Attached
+  tests](testing.md#attached-tests));
 - **mutation scores** per changed declaration ([`correctness.md`](correctness.md));
 - an LLM-written summary that is **checked against the semantic diff**;
 - `note` blocks recording *why* ([`docs.md`: Maintainer notes](docs.md#maintainer-notes)).
@@ -150,7 +160,8 @@ languages optimise for the writer and against the reviewer.
 - **Opaque macros**: generated code that neither model nor reviewer can see.
 - **Weak feedback loops**: compiler diagnostics written for humans, not structured for agents; slow
   builds limiting iterations.
-- **Hallucinated APIs**: names that look plausible but don't exist. Fast and precise feedback is the cure.
+- **Hallucinated APIs**: names that look plausible but don't exist. Fast and precise feedback is the
+  cure.
 - **Version drift**: the model learned an old API; nothing tells it the API changed.
 - **A new language starts cold**: models write well in languages they have seen millions of examples
   of. Moddil starts with none ([Solving the cold start](#solving-the-cold-start)).
@@ -171,8 +182,8 @@ languages optimise for the writer and against the reviewer.
 - **Dafny / Lean / Verus**: specifications that a model can try to satisfy and a checker can verify.
 - **Language servers / tree-sitter / rust-analyzer**: queryable structure for tooling.
 - **MCP** (Model Context Protocol): a common protocol for giving agents tools and context.
-- **Constrained decoding**: grammar-constrained generation (Outlines, llama.cpp grammars) and research
-  on type-constrained decoding.
+- **Constrained decoding**: grammar-constrained generation (Outlines, llama.cpp grammars) and
+  research on type-constrained decoding.
 
 ## Alternatives considered
 

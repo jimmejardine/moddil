@@ -267,10 +267,10 @@ impl<T: Tty> Terminal<T> {
         }
     }
 
-    /// Makes the screen show `buffer`, which the session keeps, and flushes: only the cells that differ from the frame
-    /// drawn before are written (`Buffer::write_changes`), or all of it, the screen cleared
-    /// first, if none was, the buffer's size is another, or `clear`, `redraw` or a change of
-    /// screen came between. The cursor is then shown at `cursor`, a column and a row, or
+    /// Makes the screen show `buffer`, which the session keeps, and flushes: only the cells that
+    /// differ from the frame drawn before are written (`Buffer::write_changes`), or all of it, the
+    /// screen cleared first, if none was, the buffer's size is another, or `clear`, `redraw` or a
+    /// change of screen came between. The cursor is then shown at `cursor`, a column and a row, or
     /// hidden if there is none. A frame that changes nothing writes nothing.
     pub fn draw(&mut self, buffer: Buffer, cursor: Option<(int, int)>) {
         let mut changes: Vec<u8> = Vec::new();

@@ -23,10 +23,10 @@
 //! Rebias glue ([`rebias_glue`], `rc.task.2`) is the same walk for a value a task was moved,
 //! with another leaf: on each part that can own an `Rc` it calls the prelude's `__rebias`
 //! with a borrow of the part, which is `__rc_claim` for an `Rc` and the part's own rebias
-//! glue otherwise ([`Mono::rebias`]), and for a `dyn` value the glue in its vtable. A channel's end is such a part too: on a `Sender` or a
-//! `Receiver` it calls what tells the scheduler whose the end is now, which a deadlock's
-//! report follows (`task.sched.1`). It calls no destructor, frees no storage, and does not
-//! look into what an `Rc` shares or a `dyn` value holds.
+//! glue otherwise ([`Mono::rebias`]), and for a `dyn` value the glue in its vtable. A channel's end
+//! is such a part too: on a `Sender` or a `Receiver` it calls what tells the scheduler whose the
+//! end is now, which a deadlock's report follows (`task.sched.1`). It calls no destructor, frees no
+//! storage, and does not look into what an `Rc` shares or a `dyn` value holds.
 //!
 //! An anonymous impl's method as a vtable calls it ([`anon_thunk`], `expr.anon-impl.2`) is a
 //! body here too: the method's call, with the arguments it was given.

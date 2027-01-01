@@ -79,9 +79,9 @@ pub struct Outcome {
 pub type Loaded = Result<Project, Vec<moddil_project::Problem>>;
 
 /// A program checked once, by the compiler's front end, for every implementation built on it to
-/// run: each gets a clone, a handle to the same database, which shares what was worked out. Checking is most
-/// of the cost of a conformance test (the prelude's), so it is done once a file, not once an
-/// implementation.
+/// run: each gets a clone, a handle to the same database, which shares what was worked out.
+/// Checking is most of the cost of a conformance test (the prelude's), so it is done once a file,
+/// not once an implementation.
 ///
 /// What the check found is kept here too. The database keeps the front end's part of it, but
 /// not the last part (`moddil_check::diagnostics`: the consts evaluated, the literals held

@@ -16,10 +16,10 @@ up to.
 ## Problem
 
 Moddil's security mechanisms were each designed in their own area: capabilities and root authority,
-capability ceilings on dependencies, the randomised cooldown, the `unsafe` boundary, trust boundaries
-between distributed components, and secrets kept out of logs. Each is useful on its own, but without a
-threat model nobody can say which attackers Moddil defends against, what it promises as a single
-claim, or where the gaps between the pieces are.
+capability ceilings on dependencies, the randomised cooldown, the `unsafe` boundary, trust
+boundaries between distributed components, and secrets kept out of logs. Each is useful on its own,
+but without a threat model nobody can say which attackers Moddil defends against, what it promises
+as a single claim, or where the gaps between the pieces are.
 
 ## Threat model
 
@@ -34,8 +34,8 @@ claim, or where the gaps between the pieces are.
 | **Timing side channels** | `#[constant_time]` code for secrets | [Constant-time code](#constant-time-code) | Cache and power channels outside constant-time code |
 
 **Out of scope, stated explicitly:** physical access and hardware attacks; Spectre-class speculative
-leaks beyond what constant-time code and opt-in mitigations provide; and malicious code that has been
-granted `unsafe` or `ffi`, which can do anything its process can.
+leaks beyond what constant-time code and opt-in mitigations provide; and malicious code that has
+been granted `unsafe` or `ffi`, which can do anything its process can.
 
 ## The guarantee: capabilities as a boundary
 
@@ -48,22 +48,25 @@ Moddil's capabilities are a security boundary for safe code, not just an audit a
 The claim holds given two conditions:
 
 1. **`unsafe` and `ffi` code elsewhere in the program is correct.** Such code is contained and may
-   sit behind safe interfaces ([`unsafe.md`](unsafe.md)), but it is trusted: it is visible in manifests,
-   requires human review by default, and is checked before publishing.
-2. **The compiler is sound.** A soundness bug that lets safe code exceed its authority is a **security
-   vulnerability**, handled with an advisory like any other ([Security response](#security-response)).
+   sit behind safe interfaces ([`unsafe.md`](unsafe.md)), but it is trusted: it is visible in
+   manifests, requires human review by default, and is checked before publishing.
+2. **The compiler is sound.** A soundness bug that lets safe code exceed its authority is a
+   **security vulnerability**, handled with an advisory like any other ([Security
+   response](#security-response)).
 
 What makes the claim possible:
 
 - **No ambient authority.** `main` receives the root capabilities; nothing else can create them
-  ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
+  ([`effects-and-capabilities.md`: Authority comes only from root
+  capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
 - **No global mutable state** that could smuggle authority between unrelated code.
 - **No reflection that bypasses visibility.** Reflection is static and respects privacy
   ([`comptime.md`](comptime.md)).
 - **Comptime is pure and sandboxed**: no build scripts, no I/O at compile time.
 - **Effects are checked**, including across mod boundaries, where they are written out.
 - **A closed list of undefined behaviour**, reachable only inside `unsafe`
-  ([`unsafe.md`: The closed list of undefined behaviour](unsafe.md#the-closed-list-of-undefined-behaviour)).
+  ([`unsafe.md`: The closed list of undefined
+  behaviour](unsafe.md#the-closed-list-of-undefined-behaviour)).
 
 *Why it holds:* authority is a value, its absence is a compile error, and reflection cannot reach
 private state, so there is no ambient authority, unrestricted reflection or run-time permission
@@ -81,9 +84,11 @@ with Fs = fs.read_only(theme_dir) {
 
 - **Capability diffs in review:** an upgrade that adds `Net` to a logging library shows up in the
   semantic diff and needs explicit acceptance ([`semantic-vcs.md`](semantic-vcs.md),
-  [`packages-and-supply-chain.md`: Capability-scoped dependencies](packages-and-supply-chain.md#capability-scoped-dependencies)).
-- **Narrow before delegating:** handlers are narrowed (`fs.read_only`, `net.only("api.example.com")`)
-  before untrusted code runs ([`effects-and-capabilities.md`](effects-and-capabilities.md)).
+  [`packages-and-supply-chain.md`: Capability-scoped
+  dependencies](packages-and-supply-chain.md#capability-scoped-dependencies)).
+- **Narrow before delegating:** handlers are narrowed (`fs.read_only`,
+  `net.only("api.example.com")`) before untrusted code runs
+  ([`effects-and-capabilities.md`](effects-and-capabilities.md)).
 
 ## Isolation beyond capabilities
 
@@ -92,7 +97,8 @@ Capabilities control authority, not resources or crashes. Use a **WASM component
 - **untrusted native or `unsafe` code** (a C library you have not audited, a plugin from a user);
 - **resource limits**: fuel (instruction budgets) and memory caps for tenant code;
 - **crash containment**: a trap inside the component does not take down the host;
-- **a stable plugin interface** described in WIT ([`interop.md`: WASM components: the sandboxed path](interop.md#wasm-components-the-sandboxed-path)).
+- **a stable plugin interface** described in WIT ([`interop.md`: WASM components: the sandboxed
+  path](interop.md#wasm-components-the-sandboxed-path)).
 
 The cost is a copy at the boundary for non-scalar data and a calling-convention overhead; inside the
 component, code runs at full speed.
@@ -136,8 +142,8 @@ log.info(fmt"checkout for {customer:?}");           // ✓ prints email and card
 - **No accidental copies.** `Secret<T>` is never `Copy`; cloning is explicit
   ([`values.md`](values.md)).
 - **Constant-time equality.** `==` on secrets compares in constant time.
-- **Where secrets come from:** secret-provider handlers (Vault, Kubernetes secrets, cloud KMS), never
-  manifests or source ([`distribution.md`](distribution.md)).
+- **Where secrets come from:** secret-provider handlers (Vault, Kubernetes secrets, cloud KMS),
+  never manifests or source ([`distribution.md`](distribution.md)).
 - **Secrets in recordings:** secret- and personal-typed effect results are stored encrypted, and
   replaying them needs the `ReplayKey` capability
   ([`observability.md`: Flight recorder and replay](observability.md#flight-recorder-and-replay)).
@@ -175,8 +181,8 @@ fn verify_mac(expected: &Secret<[u8; 32]>, actual: &[u8; 32]) -> bool {
 
 Test code counts against its mod's capability ceiling, like any other code:
 
-- A test gets **no root capabilities** unless it declares them (`test "reads real config" with files: FsRoot`),
-  so the default test runs against simulation handlers only.
+- A test gets **no root capabilities** unless it declares them (`test "reads real config" with
+  files: FsRoot`), so the default test runs against simulation handlers only.
 - **Test-only dependencies** have their own ceilings, which never leak to users of the mod.
 - `moddil test` reports which tests used real capabilities
   ([`testing.md`](testing.md)).
@@ -210,25 +216,27 @@ Specified in [`packages-and-supply-chain.md`](packages-and-supply-chain.md) and 
   OSV) and flags affected versions in every build and in CI.
 - Taking a fixed version before its cooldown ends is a **manual override**, per mod and version,
   recorded in the manifest so that it shows up in review
-  ([`packages-and-supply-chain.md`: Randomised cooldown](packages-and-supply-chain.md#randomised-cooldown)).
-  Advisories never bypass the cooldown automatically. *Why:* an attacker who can publish a fake
-  advisory must not be able to push a release straight into every project.
+  ([`packages-and-supply-chain.md`: Randomised
+  cooldown](packages-and-supply-chain.md#randomised-cooldown)). Advisories never bypass the cooldown
+  automatically. *Why:* an attacker who can publish a fake advisory must not be able to push a
+  release straight into every project.
 
 ## Memory safety and `unsafe`
 
 - Safe Moddil is memory-safe and free of data races ([`memory.md`](memory.md),
   [`concurrency.md`](concurrency.md)).
-- `unsafe` is contained, carries safety contracts, is checked before publishing and needs human review
-  by default ([`unsafe.md`](unsafe.md)).
+- `unsafe` is contained, carries safety contracts, is checked before publishing and needs human
+  review by default ([`unsafe.md`](unsafe.md)).
 - Errors cannot be left unhandled ([R3](requirements.md#firm-requirements)); traps end a task
-  or process with a full trace, never with undefined behaviour ([`error-handling.md`](error-handling.md)).
+  or process with a full trace, never with undefined behaviour
+  ([`error-handling.md`](error-handling.md)).
 
 ## Security response
 
 - **Reporting:** a private channel for vulnerabilities in the compiler, the standard mods and the
   toolchain, with a published disclosure policy and embargo period.
-- **Scope:** compiler soundness bugs that let safe code exceed its authority, bugs in the label checks
-  or constant-time checking, and vulnerabilities in standard mods.
+- **Scope:** compiler soundness bugs that let safe code exceed its authority, bugs in the label
+  checks or constant-time checking, and vulnerabilities in standard mods.
 - **Advisories:** published in OSV format, so `moddil audit` and existing tools can read them.
 - **Ownership** of the process sits with governance ([`governance.md`](governance.md)).
 

@@ -32,9 +32,9 @@
 //!   for (6.0), a connection's is asked for once and brings each lot in a buffer of the
 //!   ring's, so a connection that waits holds none of its own. It ends at the connection's
 //!   bound of bytes held where the kernel counts them (6.17); elsewhere, near the bound, a
-//!   connection asks for one lot at a time. A worker wakes another's ring from its own. The workers'
-//!   reactors wait so, where they can;
-//!   `MODDIL_NET_IO=epoll` in the environment makes them wait for readiness.
+//!   connection asks for one lot at a time. A worker wakes another's ring from its own. The
+//!   workers' reactors wait so, where they can; `MODDIL_NET_IO=epoll` in the environment makes them
+//!   wait for readiness.
 
 use moddil_sched::Held as _;
 use std::collections::VecDeque;

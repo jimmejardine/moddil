@@ -1,9 +1,9 @@
 //! The parser's machinery: lookahead over grammar tokens, events, markers and building the tree.
 //!
 //! The grammar functions (`grammar/`) see the token stream without trivia, as the grammar's tokens:
-//! joint single characters are glued into compounds (`>`, `>`, `=` reads as `>>=`) by maximal munch,
-//! as the grammar's lexer would read them. Where the grammar splits a compound (`>>` closing two
-//! generic lists, `&&` as two borrows) the parser takes just its first character with
+//! joint single characters are glued into compounds (`>`, `>`, `=` reads as `>>=`) by maximal
+//! munch, as the grammar's lexer would read them. Where the grammar splits a compound (`>>` closing
+//! two generic lists, `&&` as two borrows) the parser takes just its first character with
 //! `bump_split`. Parsing emits events (start a node, a token, finish a node, an error) and the
 //! builder turns them into a lossless tree, putting the trivia back.
 

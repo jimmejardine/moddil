@@ -117,9 +117,9 @@ fn c_calls_the_library(static_lib: bool) {
     }
 }
 
-/// A C library CMake builds (`ffi.c.1`, a `[[c]]` part with `build = "cmake"`) is linked into what `moddil build` makes: the
-/// program's result is the library's. So it is in a build for this machine's own processor
-/// (`--target native`), whose shim is compiled for it too.
+/// A C library CMake builds (`ffi.c.1`, a `[[c]]` part with `build = "cmake"`) is linked into what
+/// `moddil build` makes: the program's result is the library's. So it is in a build for this
+/// machine's own processor (`--target native`), whose shim is compiled for it too.
 #[test]
 fn a_cmake_library_is_linked_in() {
     ensure_runtime();

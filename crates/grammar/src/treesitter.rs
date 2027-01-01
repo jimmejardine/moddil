@@ -2,9 +2,9 @@
 //!
 //! Generated from the rules as written, without expanding flags, so it accepts a little more than
 //! Moddil (as an editor wants) and its node names are the grammar's rule names. tree-sitter allows
-//! only the start rule to match the empty string: a rule `R ::= X?` (or `X*`) becomes `R ::= X` with
-//! every use made optional, and any other rule that can match nothing is inlined where it is used.
-//! The four scanner tokens are external, implemented in `src/scanner.c`.
+//! only the start rule to match the empty string: a rule `R ::= X?` (or `X*`) becomes `R ::= X`
+//! with every use made optional, and any other rule that can match nothing is inlined where it is
+//! used. The four scanner tokens are external, implemented in `src/scanner.c`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;

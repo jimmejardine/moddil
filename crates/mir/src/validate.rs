@@ -89,11 +89,11 @@ pub enum Rule {
     /// pointer, and an anonymous impl's value is its method's closure's captures.
     OperandType,
     /// A call names a function that exists, with as many arguments as its parameters and
-    /// effects (or more, of a variadic C function), and has an error edge exactly when the function can fail, where its errors are
-    /// known without the instance: none for one that cannot, one of the errors' type for one
-    /// that can. (A `scope` given `const false` for `isolate` is not isolated, and cannot
-    /// fail with `Trapped`: `task.isolate.1`.) On an instance, the call's result goes to a
-    /// place of the type the callee gives.
+    /// effects (or more, of a variadic C function), and has an error edge exactly when the function
+    /// can fail, where its errors are known without the instance: none for one that cannot, one of
+    /// the errors' type for one that can. (A `scope` given `const false` for `isolate` is not
+    /// isolated, and cannot fail with `Trapped`: `task.isolate.1`.) On an instance, the call's
+    /// result goes to a place of the type the callee gives.
     Call,
     /// A `Fail` raises an error of the body's error set ([`Body::fails`]), where the types
     /// are known.

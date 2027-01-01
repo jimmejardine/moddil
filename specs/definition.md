@@ -45,13 +45,14 @@ fuzzers, and Alive2 (translation validation for LLVM optimisations).
 | **The reference** | **Normative.** Prose, with formal rules for the core (types, effects, borrows and evaluation). |
 | **The core model** | A mechanised model of the core **in Lean** that proves the core rules sound and validates the conformance suite's core tests ([`correctness.md`: A formal semantics of the core](correctness.md#a-formal-semantics-of-the-core)). |
 
-- **Any disagreement between them is a bug.** The reference decides the intended meaning (changing it
-  if it was wrong), and the fix lands in both, and in the tests.
+- **Any disagreement between them is a bug.** The reference decides the intended meaning (changing
+  it if it was wrong), and the fix lands in both, and in the tests.
 - **No reference interpreter yet.** WebAssembly also has an executable reference, which shows that
   the prose is enough to build an engine from. Moddil has one implementation for now: the
   conformance suite's expectations, written from the reference, are its independent check
-  ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
-  A second implementation written from the reference alone is for when Moddil is standardised.
+  ([`compiler.md`: The interpreter and differential
+  testing](compiler.md#the-interpreter-and-differential-testing)). A second implementation written
+  from the reference alone is for when Moddil is standardised.
 - **Lean is the source of truth for the core.** The reference shows the core rules as
   inference rules generated from the Lean definitions, so the two cannot drift.
 - **The formal core covers everything from the start:** dynamic semantics, type and
@@ -168,7 +169,8 @@ fn leak() -> int { counter.tick() }   //~ E0601
 ### Testing the compiler
 
 - **Differential testing**: generated programs run through the MIR interpreter and every backend
-  ([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)).
+  ([`correctness.md`: Differential testing of the
+  compiler](correctness.md#differential-testing-of-the-compiler)).
 - **Grammar-based fuzzing** of the parser and the type checker.
 - **Debug and release builds** must have the same observable behaviour; the test runner compares
   them.

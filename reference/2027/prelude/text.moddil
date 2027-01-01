@@ -1,5 +1,5 @@
-// Part of the prelude (`../prelude.md`): `TextWrite`, `Display`, `char`, `str` and `String`, `Pattern`,
-// `Chars`, text positions and UTF-8.
+// Part of the prelude (`../prelude.md`): `TextWrite`, `Display`, `char`, `str` and `String`,
+// `Pattern`, `Chars`, text positions and UTF-8.
 
 // Text: `char`, `str` and `String`. Their methods marked `#[intrinsic]` are built in.
 

@@ -1,4 +1,5 @@
-// covers: item.trait.1, item.trait.super.1, item.impl.1, item.impl.trait.1, item.impl.coherence.1, generic.assoc.1
+// covers: item.trait.1, item.trait.super.1, item.impl.1, item.impl.trait.1, item.impl.coherence.1
+// covers: generic.assoc.1
 
 trait Shape {
     fn area(&self) -> int;

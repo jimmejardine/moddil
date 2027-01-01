@@ -1,4 +1,5 @@
-// covers: iter.lend.1, iter.lend.2, item.fn.ret-borrow.2, view.borrow.1, iter.lend.3, expr.for.lend.2
+// covers: iter.lend.1, iter.lend.2, item.fn.ret-borrow.2, view.borrow.1, iter.lend.3
+// covers: expr.for.lend.2
 struct Lines {
     left: int,
     line: String,

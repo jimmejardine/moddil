@@ -202,8 +202,8 @@ const fn float_text(t: type) -> Impl {
         #[intrinsic]
         fn fixed_text(&self, digits: int) -> &str;
 
-        // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it needs
-        // for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
+        // The value in exponent form, `1.2345e3`, with `digits` digits after the point (all it
+        // needs for -1), the `e` upper-case for `upper` (`{x:e}`, `expr.fmt.spec.5`).
         #[intrinsic]
         fn exp_text(&self, digits: int, upper: bool) -> &str;
     }

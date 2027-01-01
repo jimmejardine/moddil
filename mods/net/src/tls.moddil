@@ -15,8 +15,8 @@
 //!   (`TlsConn::resumed`). Settings made for each connection never resume. A client keeps
 //!   its sessions in memory, 64 hosts' unless it says (`with_sessions`), the oldest let go
 //!   past that, and gives them as bytes for a later run's client to hold (`sessions`,
-//!   `with_saved_sessions`); one host's servers each resume their own if the client says which port it
-//!   connects to (`connect_at`);
+//!   `with_saved_sessions`); one host's servers each resume their own if the client says which port
+//!   it connects to (`connect_at`);
 //! - **a server's names**: it presents another identity to a client that asks for another
 //!   name (SNI, `with_identity_for`; `TlsConn::server_name` is the name asked for), and any
 //!   of them is replaced while it serves, as a certificate is renewed (`renew`,

@@ -841,9 +841,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Task `t` holds an end of channel `c`, a sender (`sends`) or its receiver: it made the
     /// channel, cloned the sender, or was moved a value that owns the end (its captures as
     /// it started, a message it received, the result of a task it joined), in which case
-    /// task `from` ([`Scheduler::mover`]), if known, holds it no more. What a deadlock's report follows, with
-    /// [`Scheduler::used`], from a task waiting on the channel to those at its other end. An
-    /// end a task borrows, or one in a `dyn` value or shared by an `Rc`, is not known to be
+    /// task `from` ([`Scheduler::mover`]), if known, holds it no more. What a deadlock's report
+    /// follows, with [`Scheduler::used`], from a task waiting on the channel to those at its other
+    /// end. An end a task borrows, or one in a `dyn` value or shared by an `Rc`, is not known to be
     /// its.
     pub fn holds(&mut self, c: usize, t: usize, sends: bool, from: Option<usize>) {
         let ch = &mut self.channels[c];
@@ -1036,9 +1036,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
     }
 
-    /// The tasks that have not ended, in the order they were spawned (`observability.md`: Task-aware
-    /// stacks and the task tree): each with its scope and that scope's owner, its executor, and
-    /// what it does.
+    /// The tasks that have not ended, in the order they were spawned (`observability.md`:
+    /// Task-aware stacks and the task tree): each with its scope and that scope's owner, its
+    /// executor, and what it does.
     pub fn tasks(&self) -> Vec<TaskInfo> {
         let now = self.clock();
         let mut out = Vec::new();

@@ -1,7 +1,7 @@
 // covers: view.borrow.3, view.borrow.6
 //
-// Where a `from` may be written, and what it may name; and a closure that may keep what it is given is not
-// used where nothing is.
+// Where a `from` may be written, and what it may name; and a closure that may keep what it is given
+// is not used where nothing is.
 
 struct Holder {
     f: Box<dyn FnMut(&str from x)>,  //~ E0310

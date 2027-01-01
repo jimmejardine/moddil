@@ -19,7 +19,8 @@ fn not_copy() {
     w;  //~ E0303
 }
 
-// A generic type declared `Copy` is not `Copy` for type arguments that make it larger than 64 bytes.
+// A generic type declared `Copy` is not `Copy` for type arguments that make it larger than 64
+// bytes.
 fn too_big(w: Wrap<(int, int, int, int, int, int, int, int, int)>) {
     let a = w;
     let b = w;  //~ E0303

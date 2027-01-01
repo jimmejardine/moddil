@@ -74,8 +74,8 @@ impl Entry {
 }
 
 /// The entries of the archive `bytes`, to its end mark (a header of zeros) or its last byte.
-/// Fails if it ends inside an entry or the filling after it, a header's checksum is not its bytes', or a header is
-/// not one.
+/// Fails if it ends inside an entry or the filling after it, a header's checksum is not its bytes',
+/// or a header is not one.
 pub fn read(bytes: &[u8]) -> Vec<Entry> with fail(CompressError) {
     read_within(bytes, bytes.len())?
 }

@@ -85,13 +85,14 @@ let y = add(1.5, 2.25);   // f64
   and error sets.
 - **Public functions at mod boundaries must write their signatures.** This keeps the fast-build and
   local-reasoning rules
-  ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed))
-  and makes interfaces reviewable.
+  ([`build-times.md`: Language rules that decide build
+  speed](build-times.md#language-rules-that-decide-build-speed)) and makes interfaces reviewable.
 - `moddil fix` writes an inferred signature into the source; the language server shows inferred
   signatures as inlay hints ([`toolchain.md`](toolchain.md)).
 - Recursive and mutually recursive functions are solved by fixpoint; an ambiguous case asks for an
   annotation.
-- Inferred bounds are still bounds, checked once ([`comptime.md`: Generics are bounded](comptime.md#generics-are-bounded)).
+- Inferred bounds are still bounds, checked once ([`comptime.md`: Generics are
+  bounded](comptime.md#generics-are-bounded)).
 - **Structural typing** (TypeScript's object shapes) is not the default: Moddil types are nominal,
   with traits.
 - **Anonymous records:** `{ min: f64, max: f64 }` is a type that needs no declaration.
@@ -124,7 +125,8 @@ As in Rust, unless a delta says otherwise:
 ## Named and default arguments
 
 - Any parameter may be passed by name: `connect(host, port: 8443)`.
-- Parameters may declare defaults: `fn connect(host: &str, port: u16 = 443, timeout: Duration = 10[s])`.
+- Parameters may declare defaults: `fn connect(host: &str, port: u16 = 443, timeout: Duration =
+  10[s])`.
 - Positional arguments come first, named arguments after, in any order.
 - Defaults are part of the public interface, under semver and in semantic diffs
   ([`semantic-vcs.md`](semantic-vcs.md)).
@@ -177,10 +179,11 @@ These rules fix what the grammar inventory
 | **Tagged-literal holes** | Inside a tagged literal, `{` opens a hole that runs to its matching `}`, so holes may contain strings (`fmt"Hi {name.or("guest")}"`); `{{` and `}}` are literal braces |
 | **Keywords** | All reserved, none contextual. A keyword may still name a **member**: a field or method, where it is declared (`pub fn view(&self)`, `default: Port`) and where it is used after `.` or `::` (`Type::from(x)`, `cart.view()`), and a named-argument label (`default: 8080`) |
 
-**Reserved keywords:** Rust's strict keywords except `async`, `await`, `move` and `macro_rules`, plus
-`with`, `fail`, `suspend`, `spawn`, `nondet`, `try`, `catch`, `escape`, `gen`, `yield`, `resume`,
-`defer`, `errdefer`, `select`, `linear`, `view`, `requires`, `ensures`, `always`, `invariant`, `from`,
-`default`, `test`, `bench`, `property`, `note`, `group`, `unit` and `dimension`.
+**Reserved keywords:** Rust's strict keywords except `async`, `await`, `move` and `macro_rules`,
+plus `with`, `fail`, `suspend`, `spawn`, `nondet`, `try`, `catch`, `escape`, `gen`, `yield`,
+`resume`, `defer`, `errdefer`, `select`, `linear`, `view`, `requires`, `ensures`, `always`,
+`invariant`, `from`, `default`, `test`, `bench`, `property`, `note`, `group`, `unit` and
+`dimension`.
 
 ## What Swift has that we lack
 
@@ -213,6 +216,6 @@ These rules fix what the grammar inventory
 
 ## Prior art
 
-Rust (the baseline); Swift (argument labels, default arguments, optional chaining); Kotlin and Python
-(named and default arguments); OCaml, F# and Haskell (inferred generalisation); TypeScript (inferred
-generic use); Koka and Effekt (effect rows and handlers).
+Rust (the baseline); Swift (argument labels, default arguments, optional chaining); Kotlin and
+Python (named and default arguments); OCaml, F# and Haskell (inferred generalisation); TypeScript
+(inferred generic use); Koka and Effekt (effect rows and handlers).

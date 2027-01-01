@@ -795,9 +795,9 @@ fn a_mod_checked_before_is_not_checked_again() {
     }
 }
 
-/// `moddil check` asks a cache process that runs, and shows what it would have shown by itself: of a
-/// program the cache process knows, of one whose file changed since, and of one with an error. The
-/// cache process runs from `cache start` until `cache stop`, or until it was idle too long.
+/// `moddil check` asks a cache process that runs, and shows what it would have shown by itself: of
+/// a program the cache process knows, of one whose file changed since, and of one with an error.
+/// The cache process runs from `cache start` until `cache stop`, or until it was idle too long.
 #[test]
 fn a_daemon_checks_as_the_command_does() {
     let root = fresh("cli-cache-process");

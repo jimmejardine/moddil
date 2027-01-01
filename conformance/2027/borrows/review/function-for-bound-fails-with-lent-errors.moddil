@@ -1,6 +1,7 @@
 // covers: view.borrow.6
 //
-// A function given for a closure bound is held to the bound: what it fails with holds no borrow it was lent.
+// A function given for a closure bound is held to the bound: what it fails with holds no borrow it
+// was lent.
 
 view Slot {
     r: &Vec<int>,

@@ -459,7 +459,8 @@ fn multiplicative(p: &mut Parser, r: R) -> Option<CompletedMarker> {
     )
 }
 
-/// `unary ::= ( '-' | '!' | '*' | '&' 'mut'? ) unary@ns | '\' type_path ( '.' member_name )+ | postfix@`
+/// `unary ::= ( '-' | '!' | '*' | '&' 'mut'? ) unary@ns | '\' type_path ( '.' member_name )+ |
+/// postfix@`
 fn unary(p: &mut Parser, r: R) -> Option<CompletedMarker> {
     match p.current() {
         T!["-"] | T!["!"] | T!["*"] => {

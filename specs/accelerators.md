@@ -45,9 +45,9 @@ cores and pipelining. Triton showed this reaches near hand-written performance f
 - no `Rc`;
 - no suspension, I/O or `fail` (faults are traps, [Errors](#errors));
 - **always specialised** to concrete types. This is the one exception to dictionary-passing generics
-  in debug builds ([Build times](build-times.md)), because GPUs cannot call through dictionaries efficiently.
-  So kernel code has no `dyn`: not one it makes, nor a `&dyn Trait` or `Box<dyn Trait>` in its
-  parameters. Values of several kinds in a kernel are an enum's.
+  in debug builds ([Build times](build-times.md)), because GPUs cannot call through dictionaries
+  efficiently. So kernel code has no `dyn`: not one it makes, nor a `&dyn Trait` or `Box<dyn Trait>`
+  in its parameters. Values of several kinds in a kernel are an enum's.
 
 Ordinary pure helper functions that stay within this set can be called from kernels and from CPU
 code alike.
@@ -73,22 +73,22 @@ code.
 - **Discovery is a capability.** `main` receives `Devices`. A library cannot enumerate GPUs; it only
   uses the device handles its caller passes in. Tests pass CPU-pool or simulated devices.
 - **Handles are typed values** with a kind (GPU, CPU pool, NPU), vendor, memory size, feature set
-  (f16, subgroups, tensor cores) and a **stable ID** (NVIDIA UUID or PCI bus ID). Raw indices such as
-  `cuda:0` are just one selector, and their order is not guaranteed (cf. `CUDA_VISIBLE_DEVICES`).
-- **A CPU pool is a device.** A "pseudo-GPU" runs kernels over a chosen set of cores, with host memory,
-  so moving data between it and ordinary CPU code is free. The pool owns pinned, NUMA-aware worker
-  threads, and the normal work-stealing runtime does not schedule onto those cores, so the two pools
-  don't fight.
+  (f16, subgroups, tensor cores) and a **stable ID** (NVIDIA UUID or PCI bus ID). Raw indices such
+  as `cuda:0` are just one selector, and their order is not guaranteed (cf. `CUDA_VISIBLE_DEVICES`).
+- **A CPU pool is a device.** A "pseudo-GPU" runs kernels over a chosen set of cores, with host
+  memory, so moving data between it and ordinary CPU code is free. The pool owns pinned, NUMA-aware
+  worker threads, and the normal work-stealing runtime does not schedule onto those cores, so the
+  two pools don't fight.
 - **Roles and requirements.** Code asks for what it needs rather than which card:
   `devs.role("physics")`, or `devs.pick(min_mem: 16.GiB, features: [f16])`. A **deployment
-  manifest** binds roles to hardware (the same split as [Distributed and multi-tier programs](distribution.md)). `main` and tests may also
-  select directly.
+  manifest** binds roles to hardware (the same split as [Distributed and multi-tier
+  programs](distribution.md)). `main` and tests may also select directly.
 - **Device-to-device copies** are always an explicit `.to(device)`. The runtime chooses the path:
   NVLink, PCIe peer-to-peer, or staging through host memory (consumer cards often have no NVLink and
   may not support peer-to-peer).
 - **Remote devices** (a GPU on another machine) are reached only through the `Remote` effect
-  ([Distributed and multi-tier programs](distribution.md)). Device placement is the bottom rung of the placement ladder: thread, core,
-  device, machine, tier.
+  ([Distributed and multi-tier programs](distribution.md)). Device placement is the bottom rung of
+  the placement ladder: thread, core, device, machine, tier.
 
 Example: a workstation with two GPUs and a 128-core CPU.
 
@@ -123,10 +123,10 @@ The same binary runs on this workstation, on a laptop with one GPU (both roles b
 CI with only a CPU pool.
 
 **Brands.** `Buffer<T, g0>` is tied to the *value* `g0` (like Scala's path-dependent types, or the
-"brand" trick in Rust's GhostCell). Mixing buffers from different devices is a compile error, with no
-device indices in the types. When devices are only known dynamically (a `Vec` of devices),
-`.erase()` turns a buffer into `Buffer<T, dyn Gpu>`, and the device is checked at launch. A mismatch is a
-bug and traps. The brand mechanism is a general type-system feature.
+"brand" trick in Rust's GhostCell). Mixing buffers from different devices is a compile error, with
+no device indices in the types. When devices are only known dynamically (a `Vec` of devices),
+`.erase()` turns a buffer into `Buffer<T, dyn Gpu>`, and the device is checked at launch. A mismatch
+is a bug and traps. The brand mechanism is a general type-system feature.
 
 - **Brands are scoped and second-class**, as in GhostCell. Generic code takes the brand
   as a parameter (`fn f<dev>(b: &Buffer<T, dev>)`), and a branded value is a view that cannot
@@ -152,7 +152,8 @@ bug and traps. The brand mechanism is a general type-system feature.
 
 ## Launches are structured tasks
 
-A kernel launch is a child task in a structured scope ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)):
+A kernel launch is a child task in a structured scope ([`concurrency.md`: Tasks and
+borrowing](concurrency.md#tasks-and-borrowing)):
 - inputs are lent as shared (`let`) borrows, outputs as exclusive (`mut`) borrows;
 - while the launch runs, the CPU can read the inputs but cannot write them, and cannot touch the
   outputs at all;
@@ -166,9 +167,9 @@ scope(|s| {
 });                                               // c is readable again here
 ```
 
-Streams, queues and events are runtime-handler details ([Runtimes and backends](#runtimes-and-backends)). The programmer sees only scopes, which
-removes the classic bugs: using a buffer before its kernel finished, freeing it while it is in use,
-and forgetting a fence.
+Streams, queues and events are runtime-handler details ([Runtimes and
+backends](#runtimes-and-backends)). The programmer sees only scopes, which removes the classic bugs:
+using a buffer before its kernel finished, freeing it while it is in use, and forgetting a fence.
 
 **Sharing a device.** Within a program, launches on a device queue in scope order, with
 optional priorities per scope. Sharing a device between processes is left to the driver and
@@ -189,18 +190,22 @@ fallback otherwise.
   - scoped shared memory with barriers, where the compiler checks the barrier structure (e.g. not
     inside divergent control flow).
 - **Arbitrary scatter writes** (`out[idx[i]] = …`) cannot be proven race-free. They require an
-  `unsafe` block, which is visible in capabilities and review ([Package management and supply-chain security](packages-and-supply-chain.md), [Diffs, code review and version control](semantic-vcs.md)).
+  `unsafe` block, which is visible in capabilities and review ([Package management and supply-chain
+  security](packages-and-supply-chain.md), [Diffs, code review and version
+  control](semantic-vcs.md)).
 - **The CPU-simulator handler includes a race detector**, so unsafe kernels can be checked in tests
   and CI.
 - **Deterministic by default:** reductions run in a fixed order and integer atomics are
   order-independent. Float atomics and unordered reductions perform `nondet`, which keeps them out
-  of lockstep and replayable code ([`determinism.md`: The `nondet` effect](determinism.md#the-nondet-effect)).
+  of lockstep and replayable code ([`determinism.md`: The `nondet`
+  effect](determinism.md#the-nondet-effect)).
 
 ## Level 1: tensor expressions
 
 - `moddil/tensor` provides n-dimensional arrays and operations.
 - A tensor function is a pure function over tensors. **Comptime builds its dataflow graph**
-  ([`comptime.md`](comptime.md)), so there is none of the runtime tracing that Python frameworks need.
+  ([`comptime.md`](comptime.md)), so there is none of the runtime tracing that Python frameworks
+  need.
 - The graph is optimised (fusion, layout) and then:
   - handed to a graph compiler for TPUs and NPUs (StableHLO/XLA, ONNX Runtime, Core ML, OpenVINO);
     this is the **only** way to reach NPUs, since nobody writes NPU kernels; or
@@ -240,12 +245,14 @@ it at run time.
 - LLMs and humans can propose schedules without touching the algorithm, and review them separately.
 - **Autotuning** must run on real hardware, so it cannot be pure comptime. It is an **offline tool**
   that writes a schedule file; the build `embed`s that file, which is declared and hashed
-  ([`comptime.md`: Evaluation model](comptime.md#evaluation-model)). Builds stay pure and reproducible.
+  ([`comptime.md`: Evaluation model](comptime.md#evaluation-model)). Builds stay pure and
+  reproducible.
 
 ## Runtimes and backends
 
 - `Gpu` is an effect. **Handler mods** implement it: WebGPU (via wgpu), Vulkan, Metal, CUDA, ROCm
-  and a **CPU simulator**. Libraries work with every handler ([R2](requirements.md#firm-requirements)).
+  and a **CPU simulator**. Libraries work with every handler
+  ([R2](requirements.md#firm-requirements)).
 - **Lowering** reuses existing tools, as in [`compiler.md`](compiler.md): naga for
   WGSL/SPIR-V/MSL/HLSL; LLVM NVPTX and AMDGPU for CUDA- and ROCm-class targets; MLIR later if
   tensor-level optimisation needs it.
@@ -260,15 +267,16 @@ it at run time.
     `devs.pick` as a logged warning;
   - an author-written `#[fallback]` variant, or a schedule, replaces the emulation where wanted;
   - only a feature with no emulation is a typed error at pick time.
-- **Linking:** GPU drivers (CUDA's `libcuda`, the Vulkan loader) are installed per machine and loaded
-  dynamically, so GPU programs on Linux use a dynamic glibc target with a pinned minimum version;
-  everything else in them stays static ([`targets.md`: Dynamic glibc targets](targets.md#dynamic-glibc-targets)).
+- **Linking:** GPU drivers (CUDA's `libcuda`, the Vulkan loader) are installed per machine and
+  loaded dynamically, so GPU programs on Linux use a dynamic glibc target with a pinned minimum
+  version; everything else in them stays static ([`targets.md`: Dynamic glibc
+  targets](targets.md#dynamic-glibc-targets)).
 - The **CPU simulator** runs kernels deterministically on the CPU. It gives GPU-free tests and CI,
-  race detection ([Race freedom inside kernels](#race-freedom-inside-kernels)), and lets the same kernels run on servers without GPUs.
-  It is **bit-exact where rounding is specified**: strict IEEE add, multiply and FMA,
-  and correctly rounded `moddil/math`. Where vendor approximations are allowed (`math::fast`,
-  tensor-core accumulation order), it documents a tolerance; those paths perform `nondet`
-  ([`determinism.md`: The `nondet` effect](determinism.md#the-nondet-effect)).
+  race detection ([Race freedom inside kernels](#race-freedom-inside-kernels)), and lets the same
+  kernels run on servers without GPUs. It is **bit-exact where rounding is specified**: strict IEEE
+  add, multiply and FMA, and correctly rounded `moddil/math`. Where vendor approximations are
+  allowed (`math::fast`, tensor-core accumulation order), it documents a tolerance; those paths
+  perform `nondet` ([`determinism.md`: The `nondet` effect](determinism.md#the-nondet-effect)).
 
 ## As built (M2e)
 
@@ -291,18 +299,19 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   alone: a launch is started, with buffers of its own on the GPU, and its completion is an event
   the scheduler brings to the launching task, as a connection's arrivals are, so the program's
   other tasks run meanwhile.
-- **`launch_in(s, kernel, &params, &mut image)`** (P21) starts a launch as a child task of scope `s`:
-  the call does not wait, the scope holds the parameters and the image until it ends, and its
-  end is the fence. It takes no device yet (the `Gpu` installed is the device) and gives no
-  handle to join.
+- **`launch_in(s, kernel, &params, &mut image)`** (P21) starts a launch as a child task of scope
+  `s`: the call does not wait, the scope holds the parameters and the image until it ends, and its
+  end is the fence. It takes no device yet (the `Gpu` installed is the device) and gives no handle
+  to join.
   - It is a function of `core::gpu` that takes the scope, over `Image`, the `Gpu` effect and
     `launch`; the `gpu` mod names them and has `GpuRoot`.
   - *Why a function and not a method of `Scope`:* a GPU is no more the prelude's than any
     other device a mod drives, and a mod cannot give `Scope` a method that needs its effect:
     only the prelude gives `Scope` methods, and a trait's method lists no handler effect
-    ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)).
-    A function that takes the scope lists whatever it needs, so every mod that starts work
-    in a scope does it the same way (`npu::infer_in(s, …)`).
+    ([`effects-and-capabilities.md`: Effects inside
+    handlers](effects-and-capabilities.md#effects-inside-handlers)). A function that takes the scope
+    lists whatever it needs, so every mod that starts work in a scope does it the same way
+    (`npu::infer_in(s, …)`).
 - **Parameters cross as bytes in Moddil's own layout**, decoded by the generated entry point, so the
   host and the kernel cannot disagree about a layout.
 - **Since M2g:**
@@ -362,9 +371,9 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
       `core::gpu` written in
       Moddil, as an `int`'s operations are, so the GPU gives what the CPU gives.
     - *Why read-only:* a kernel has no memory to make text in. So a `String`, `fmt` and
-      what else allocates stay E0221, as does what needs Unicode's tables. A `String` of the parameters is refused
-      too: it is an enum (bytes inline, or on the heap), and a memory in a variant of an
-      enum is not given to the GPU yet;
+      what else allocates stay E0221, as does what needs Unicode's tables. A `String` of the
+      parameters is refused too: it is an enum (bytes inline, or on the heap), and a memory in a
+      variant of an enum is not given to the GPU yet;
   - `dyn` in a kernel is refused, and stays so (E0221, with why): it is the kernel effect
     set's "always specialised to concrete types". A GPU has no function pointers, so a
     `dyn` call would be a switch over every impl the program links, and a kernel's code
@@ -419,11 +428,12 @@ Following [`error-handling.md`](error-handling.md):
 
 ## Other accelerators
 
-- **NPUs and TPUs:** only through level 1 ([Level 1: tensor expressions](#level-1-tensor-expressions)).
-- **FPGAs and fixed-function engines:** through FFI, the `ffi` capability and owned DMA buffers. Their
-  drivers are mods.
-- **CPU vector units:** `moddil/simd` for direct use; tile kernels can also lower to them via the CPU
-  pool.
+- **NPUs and TPUs:** only through level 1 ([Level 1: tensor
+  expressions](#level-1-tensor-expressions)).
+- **FPGAs and fixed-function engines:** through FFI, the `ffi` capability and owned DMA buffers.
+  Their drivers are mods.
+- **CPU vector units:** `moddil/simd` for direct use; tile kernels can also lower to them via the
+  CPU pool.
 
 ## Fit check against the reference examples
 
@@ -441,27 +451,30 @@ Following [`error-handling.md`](error-handling.md):
 
 The problem and the state of the art that led to this design.
 
-**Problem.** GPU programming is fragmented by vendor, uses a different language (or dialect) from host
-code, and makes data movement between memory spaces manual and error-prone. Most programmers never
-touch it; those who do are often tied to one vendor.
+**Problem.** GPU programming is fragmented by vendor, uses a different language (or dialect) from
+host code, and makes data movement between memory spaces manual and error-prone. Most programmers
+never touch it; those who do are often tied to one vendor.
 
 **State of the art.**
-- **CUDA**: mature, fast, huge ecosystem, but NVIDIA-only, C++-dialect, with a separate compilation model.
+- **CUDA**: mature, fast, huge ecosystem, but NVIDIA-only, C++-dialect, with a separate compilation
+  model.
 - **SYCL / oneAPI, OpenCL, HIP**: portability attempts with varying success.
 - **Metal / Vulkan compute / WebGPU (WGSL)**: platform-bound compute shaders.
 - **Triton**: a Python DSL for tiled GPU kernels. It shows that block-level abstractions can match
   hand-written CUDA for many kernels.
-- **Halide**: separates the *algorithm* (what to compute) from the *schedule* (tiling, vectorisation,
-  parallelism, placement). This is a key idea.
+- **Halide**: separates the *algorithm* (what to compute) from the *schedule* (tiling,
+  vectorisation, parallelism, placement). This is a key idea.
 - **Futhark**: a functional data-parallel language that compiles to GPU and proves that high-level
   array programs can compete.
-- **JAX / XLA, MLIR**: compiler infrastructure that lowers high-level array programs to many back ends.
+- **JAX / XLA, MLIR**: compiler infrastructure that lowers high-level array programs to many back
+  ends.
 - **Mojo**: aims at Python ergonomics plus systems performance plus accelerator targeting via MLIR.
 
 **What still hurts.**
-- Host and device code live in different worlds: different types, different debuggers, different build steps.
-- Memory spaces (host, device, shared, unified) are invisible in most type systems, so you only discover
-  an accidental copy or an invalid pointer at runtime.
+- Host and device code live in different worlds: different types, different debuggers, different
+  build steps.
+- Memory spaces (host, device, shared, unified) are invisible in most type systems, so you only
+  discover an accidental copy or an invalid pointer at runtime.
 - Portable performance is still mostly a myth. Schedules are tuned per device by hand.
 - Synchronisation between CPU and GPU (streams, fences, events) is manual and unchecked.
 

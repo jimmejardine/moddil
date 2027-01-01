@@ -143,7 +143,8 @@ fn c_calls_back_into_the_handler() {
         out[0] = a.cmp(&b) as i32 as u32 as u64;
     };
     let args = [xs.as_mut_ptr() as u64, 5, 4, cmp as u64];
-    // SAFETY: `void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *))`.
+    // SAFETY: `void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void
+    // *))`.
     let r = with_callbacks(&mut handler, || unsafe {
         call(
             &hold,

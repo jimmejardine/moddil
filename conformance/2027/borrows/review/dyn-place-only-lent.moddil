@@ -1,8 +1,8 @@
 // covers: view.borrow.4, view.borrow.6
 //
-// A place that owns `dyn` values keeps no borrow it is only lent, of a type that holds none: the callers of
-// `fire` end the text's borrow with the call. Nor does a stored closure keep what its type says it is called
-// with, so a function that gives one back holds no borrow of its text.
+// A place that owns `dyn` values keeps no borrow it is only lent, of a type that holds none: the
+// callers of `fire` end the text's borrow with the call. Nor does a stored closure keep what its
+// type says it is called with, so a function that gives one back holds no borrow of its text.
 
 trait Watch {
     fn saw(&mut self, text: &str);

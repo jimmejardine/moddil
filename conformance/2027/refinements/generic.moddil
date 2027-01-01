@@ -1,4 +1,5 @@
-// covers: refine.generic.1, refine.own.1, type.alias.bound.1, refine.new.1, refine.pat.1, refine.trait.1
+// covers: refine.generic.1, refine.own.1, type.alias.bound.1, refine.new.1, refine.pat.1
+// covers: refine.trait.1
 
 type NonEmpty<T> = Vec<T> where self.len() > 0;
 

@@ -43,9 +43,9 @@
 //!   is the place (not a place reached through a raw pointer, or one that may move);
 //! - the code put in has no check, no call, no borrow and no write but to its own locals:
 //!   comparisons, `&&`, `||` and the bitwise operators. Not arithmetic: what is left of it
-//!   without a check wraps (`+%`), and the pass's facts are of sums that do not. It reads the place as the
-//!   check that came just before it did, and the predicate is pure (`refine.1`), so it
-//!   gives what that check gave: true.
+//!   without a check wraps (`+%`), and the pass's facts are of sums that do not. It reads the place
+//!   as the check that came just before it did, and the predicate is pure (`refine.1`), so it gives
+//!   what that check gave: true.
 //!
 //! Any other mark is taken out before the pass, with its call. So a predicate the pass cannot
 //! read is no fact, and one that could trap or not return is never run again. After the pass

@@ -7,8 +7,8 @@
 //! request was answered on for its next request there (`Connection: keep-alive`), and its TLS
 //! settings, so a connection it must make anew resumes the session of an earlier one
 //! (`net::tls`), and holds the sessions an earlier run's client saved (`sessions`,
-//! `with_saved_sessions`); it offers `http/1.1` (ALPN). `post` is one request of a client made for it:
-//! nothing is kept. A server (`serve_connection`) answers the requests of a connection one
+//! `with_saved_sessions`); it offers `http/1.1` (ALPN). `post` is one request of a client made for
+//! it: nothing is kept. A server (`serve_connection`) answers the requests of a connection one
 //! after another while each asks for it to be kept.
 //!
 //! As WASM, where TLS does not run, an `https://` request is the host's (`Net::fetch`), and so

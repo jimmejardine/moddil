@@ -1,4 +1,5 @@
-// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.6, os.file.7, os.file.root.1, os.file.web.1
+// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.6, os.file.7
+// covers: os.file.root.1, os.file.web.1
 
 use core::os;
 use moddil::fs;

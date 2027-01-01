@@ -1,10 +1,10 @@
 //! Collections beyond the prelude's (`stdlib.md`: Collections): `Map` and `Set` over the `core`
 //! mod's hash maps, `Deque`, `RingBuffer`, `BinaryHeap`, `EnumSet` of an enum's variants (with
-//! `#[derive(Variant)]`, in the smallest `BitWord` that has a bit for each), the sorted `TreeMap` and `TreeSet`, the
-//! insertion-ordered `OrderedMap` and `OrderedSet`, `Interner` with its `Symbol`s, and the
-//! persistent `PersistentList`, `PersistentVec`, `PersistentMap` and `PersistentSet`, and the
-//! sorted `PersistentTreeMap` and `PersistentTreeSet`, whose
-//! updates give a new collection and leave the old one as it was, sharing what did not change.
+//! `#[derive(Variant)]`, in the smallest `BitWord` that has a bit for each), the sorted `TreeMap`
+//! and `TreeSet`, the insertion-ordered `OrderedMap` and `OrderedSet`, `Interner` with its
+//! `Symbol`s, and the persistent `PersistentList`, `PersistentVec`, `PersistentMap` and
+//! `PersistentSet`, and the sorted `PersistentTreeMap` and `PersistentTreeSet`, whose updates give
+//! a new collection and leave the old one as it was, sharing what did not change.
 
 use core::collections::{HashMap, HashSet, SetIter};
 

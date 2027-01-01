@@ -17,15 +17,15 @@
 //!
 //! `T` is a type read from text (`FromStr`: `String`, the integers, `f64`, `bool`, `char`, or
 //! a program's own), or a refinement of one: its value is made with the refinement's `new`,
-//! and one that breaks it is an error that names the argument. `#[arg(…)]` on a field says more: `positional` (it is the next bare argument, not a
-//! flag), `short = 'v'` (`-v` too), `name = "…"` (the flag's name; a field's is its own with
-//! `-` for `_`), `value = "…"` (what its value is called in help), `default = …` (a
-//! literal, read as the argument's text is), `count` (on an `int`: a switch, and the field
-//! is how many times it is written, `-vvv`) and `global` (the command's subcommands take the
-//! flag too, however deep: `tool build -v` as `tool -v build`) and `env = "NAME"` (where it
-//! is not given, it is the environment's variable `NAME`, if that is set: over a default,
-//! under the command line; `Cli::parse_env` is given the variables). On a type or a variant, `name = "…"` is the
-//! command's name.
+//! and one that breaks it is an error that names the argument. `#[arg(…)]` on a field says more:
+//! `positional` (it is the next bare argument, not a flag), `short = 'v'` (`-v` too), `name = "…"`
+//! (the flag's name; a field's is its own with `-` for `_`), `value = "…"` (what its value is
+//! called in help), `default = …` (a literal, read as the argument's text is), `count` (on an
+//! `int`: a switch, and the field is how many times it is written, `-vvv`) and `global` (the
+//! command's subcommands take the flag too, however deep: `tool build -v` as `tool -v build`) and
+//! `env = "NAME"` (where it is not given, it is the environment's variable `NAME`, if that is set:
+//! over a default, under the command line; `Cli::parse_env` is given the variables). On a type or a
+//! variant, `name = "…"` is the command's name.
 //!
 //! A command line is read as others are. A flag's value is the argument after it, whatever it
 //! is, or what follows `=`; short flags are written together (`-vq`), the last with its value

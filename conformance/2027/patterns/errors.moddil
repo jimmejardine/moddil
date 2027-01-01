@@ -1,4 +1,5 @@
-// covers: pat.bind.unique.1, pat.or.1, pat.tuple.1, pat.struct.1, pat.struct.tuple.1, pat.range.1, pat.type.1
+// covers: pat.bind.unique.1, pat.or.1, pat.tuple.1, pat.struct.1, pat.struct.tuple.1, pat.range.1
+// covers: pat.type.1
 
 struct Point {
     x: int,

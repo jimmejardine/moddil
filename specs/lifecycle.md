@@ -58,19 +58,20 @@ fn main(args: Args, env: Env, stdio: Stdio, files: FsRoot, net: NetRoot, clock: 
   `with Stdout = stdio.out, Stderr = stdio.err, Stdin = stdio.input() { … }`. Standard output is
   held, and written a block at a time, at each line to a terminal, at `flush()`, before
   anything goes to standard error, before a task waits for standard input that has nothing for
-  it, and when the program ends, by a trap too; standard error is written at once. A program whose standard output takes
-  no more (`program | head`) ends with 74, quietly. **Ruled:** it ends as a trap outside an
-  isolated scope does, with no task unwound, so no `defer` and no destructor runs. A write is
-  no suspension point, so a task could be cancelled only where it next suspends, and a program
-  that only writes (`loop { println(…) }`) nowhere: the process would have to be ended anyway,
-  and cleanup that runs in some programs and not others is none to rely on. It is also what a
-  signal nobody asked for does.
+  it, and when the program ends, by a trap too; standard error is written at once. A program whose
+  standard output takes no more (`program | head`) ends with 74, quietly. **Ruled:** it ends as a
+  trap outside an isolated scope does, with no task unwound, so no `defer` and no destructor runs. A
+  write is no suspension point, so a task could be cancelled only where it next suspends, and a
+  program that only writes (`loop { println(…) }`) nowhere: the process would have to be ended
+  anyway, and cleanup that runs in some programs and not others is none to rely on. It is also what
+  a signal nobody asked for does.
 - Root capabilities are handlers, or build them
-  ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
+  ([`effects-and-capabilities.md`: Authority comes only from root
+  capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
 - **Startup sandboxing.** The executable's root set is known at compile time, so the runtime
   **drops every OS privilege that wasn't requested** before `main` runs: Landlock and seccomp on
-  Linux, `pledge`/`unveil` on OpenBSD, pre-opens on WASI, and the best available mechanism elsewhere.
-  What could and couldn't be enforced is reported.
+  Linux, `pledge`/`unveil` on OpenBSD, pre-opens on WASI, and the best available mechanism
+  elsewhere. What could and couldn't be enforced is reported.
 - **The sandbox follows narrowing.** Narrowing a root capability after start
   (`files.read_only(cfg.data_dir)`) also tightens the OS sandbox (adding Landlock rules, calling
   `unveil`) once the wider root is no longer held anywhere. This happens wherever the OS allows
@@ -123,13 +124,15 @@ struct ServerConfig {
 - **Layers**, later ones winning: field defaults → a configuration file → environment variables →
   command-line arguments.
 - Values are **validated into refined types** at startup (parse, don't validate:
-  [`data.md`](data.md)). **Unknown keys are rejected**, since a configuration file is an untyped edge
-  ([`data.md`: Unknown fields depend on the boundary](data.md#unknown-fields-depend-on-the-boundary)).
-- `--help`, environment variable names (`SERVER_PORT`) and the documentation come from the struct and
-  its doc comments.
+  [`data.md`](data.md)). **Unknown keys are rejected**, since a configuration file is an untyped
+  edge ([`data.md`: Unknown fields depend on the
+  boundary](data.md#unknown-fields-depend-on-the-boundary)).
+- `--help`, environment variable names (`SERVER_PORT`) and the documentation come from the struct
+  and its doc comments.
 - **`Secret<T>` fields** are read only from the environment or files, never from arguments (which
   other processes can see), and never print
-  ([`observability.md`: Secrets never reach observability](observability.md#secrets-never-reach-observability)).
+  ([`observability.md`: Secrets never reach
+  observability](observability.md#secrets-never-reach-observability)).
 - Bad arguments exit with `Usage`; bad configuration with `Config`.
 - **Arguments:** the main path is a derive, `#[derive(Args)] struct Cli { port: Port = 8080,
   verbose: bool }`, parsed with `Cli::parse(&args)?`. It shares its machinery with
@@ -139,13 +142,15 @@ struct ServerConfig {
   **As built:** [`mods/cli`](../mods/cli/src/lib.moddil) has the derive, a template, as
   `#[derive(Cli)]` (the root capability has the name `Args`): `Opts::parse(&args)?` gives the
   value or the help asked for, and `args.parsed()?` in `main` writes what there is to say (help
-  to standard output, an error to standard error) and gives the `ExitCode`. A default is the field's own, or `#[arg(default = 8080)]`.
+  to standard output, an error to standard error) and gives the `ExitCode`. A default is the field's
+  own, or `#[arg(default = 8080)]`.
 - **A snapshot by default; live on request.** The configuration is an immutable value. A
   program that wants reloading holds `Live<Config>`, refreshed by a task that `select`s on SIGHUP
   from `Signals` and re-validates; readers take a consistent snapshot per request, and a failed
   reload keeps the old value and logs.
 - The configuration is passed down as a value, or provided as context data
-  (`with ServerConfig = cfg { … }`, [`effects-and-capabilities.md`: Context data](effects-and-capabilities.md#context-data)).
+  (`with ServerConfig = cfg { … }`, [`effects-and-capabilities.md`: Context
+  data](effects-and-capabilities.md#context-data)).
 
 ### Traps: the process by default, isolated scopes on request
 
@@ -211,20 +216,24 @@ Cancellation is neither an explicit token nor asynchronous killing
   its next suspension point returns a **`Cancelled` outcome** instead of a value. Code between
   suspension points is never interrupted, so invariants are never torn.
 - **The cancellation path is an ordinary, checked exit path:**
-  - drops, `defer` and `errdefer` run ([`resources.md`: When drops run](resources.md#when-drops-run)–[`resources.md`: `defer` and `errdefer`](resources.md#defer-and-errdefer));
+  - drops, `defer` and `errdefer` run ([`resources.md`: When drops
+    run](resources.md#when-drops-run)–[`resources.md`: `defer` and
+    `errdefer`](resources.md#defer-and-errdefer));
   - **linear values must be consumed on it**, exactly as on error paths, typically with
     `errdefer txn.rollback()`;
   - cleanup on this path **may suspend** (a rollback needs the network) inside a **shielded,
     deadline-bounded scope**: it is not itself cancelled midway, and it cannot hang for ever.
-- `Cancelled` is a distinct outcome, not an error ([`error-handling.md`: Tasks and concurrency](error-handling.md#tasks-and-concurrency));
-  it is accounted for at the join.
+- `Cancelled` is a distinct outcome, not an error ([`error-handling.md`: Tasks and
+  concurrency](error-handling.md#tasks-and-concurrency)); it is accounted for at the join.
 - **Long pure-compute loops** have no suspension points. They call a cheap `checkpoint()` (a
   suspension point that observes cancellation); a lint flags long loops in cancellable tasks without
-  one. Preemption safe points ([Tasks, threads and executors](runtime.md#tasks-threads-and-executors)) only yield the thread; they never deliver cancellation, because
-  that would interrupt code between effect operations.
-- **Blocking FFI calls** cannot be interrupted. They run on the `blocking` executor ([Tasks, threads and executors](runtime.md#tasks-threads-and-executors)); the scope
-  waits for them, or detaches the OS thread if the function's overlay allows it
-  ([`interop.md`: Annotation overlays](interop.md#annotation-overlays)).
+  one. Preemption safe points ([Tasks, threads and
+  executors](runtime.md#tasks-threads-and-executors)) only yield the thread; they never deliver
+  cancellation, because that would interrupt code between effect operations.
+- **Blocking FFI calls** cannot be interrupted. They run on the `blocking` executor ([Tasks, threads
+  and executors](runtime.md#tasks-threads-and-executors)); the scope waits for them, or detaches the
+  OS thread if the function's overlay allows it ([`interop.md`: Annotation
+  overlays](interop.md#annotation-overlays)).
 
 ### Two levels: stop, then cancel
 
@@ -306,12 +315,13 @@ press Enter after Ctrl-C, and programs connect to their own listening socket jus
 
 **Moddil's rules:**
 1. **Every I/O operation is a suspension point and a cancellation point.** `accept`, `read`,
-   `read_line`, `recv` and timers are effect operations handled by the runtime's reactor ([Tasks, threads and executors](runtime.md#tasks-threads-and-executors)),
-   never blocking system calls on a thread. A stop that wins a `select`, or a hard cancel, removes
-   the pending operation and the task continues **immediately**.
-2. **The runtime cancels at the OS level** ([Runtime contract](runtime.md#runtime-contract)): io_uring cancel requests, removing interest from
-   epoll or kqueue, `CancelIoEx` on Windows. An operation that completes in a race with its
-   cancellation keeps its result (rule 4).
+   `read_line`, `recv` and timers are effect operations handled by the runtime's reactor ([Tasks,
+   threads and executors](runtime.md#tasks-threads-and-executors)), never blocking system calls on a
+   thread. A stop that wins a `select`, or a hard cancel, removes the pending operation and the task
+   continues **immediately**.
+2. **The runtime cancels at the OS level** ([Runtime contract](runtime.md#runtime-contract)):
+   io_uring cancel requests, removing interest from epoll or kqueue, `CancelIoEx` on Windows. An
+   operation that completes in a race with its cancellation keeps its result (rule 4).
 3. **Hard sources are handled once, in the runtime, per platform:**
 
    | Source | Strategy |
@@ -323,11 +333,12 @@ press Enter after Ctrl-C, and programs connect to their own listening socket jus
    | Devices and FFI calls the OS cannot interrupt | The `blocking` executor; the scope waits, or detaches the thread if the function's overlay allows it ([`interop.md`: Annotation overlays](interop.md#annotation-overlays)). This is the **only** documented exception. |
 
 4. **Standard I/O is always cancel-safe.** Buffers belong to the reader or stream object, not to the
-   in-flight operation, so a cancelled `read_line` loses nothing: partial data stays in the reader for
-   the next call. A `select` cancels its losing branches, and with cancel-safe operations that is
-   always correct. There is no per-method "is this cancel-safe?" to look up.
-5. **Ctrl-C itself.** In normal (cooked) terminal mode, SIGINT becomes a stop event on the root scope
-   ([Two levels: stop, then cancel](#two-levels-stop-then-cancel)). In raw mode (full-screen terminal apps) it arrives as a key event from the terminal API.
+   in-flight operation, so a cancelled `read_line` loses nothing: partial data stays in the reader
+   for the next call. A `select` cancels its losing branches, and with cancel-safe operations that
+   is always correct. There is no per-method "is this cancel-safe?" to look up.
+5. **Ctrl-C itself.** In normal (cooked) terminal mode, SIGINT becomes a stop event on the root
+   scope ([Two levels: stop, then cancel](#two-levels-stop-then-cancel)). In raw mode (full-screen
+   terminal apps) it arrives as a key event from the terminal API.
 6. **Testable.** Stdin, sockets and timers are effects, so the simulation runtime can feed input,
    stop and cancel deterministically ([`determinism.md`](determinism.md)).
 

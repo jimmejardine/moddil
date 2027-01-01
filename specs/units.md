@@ -14,8 +14,8 @@ let timeout        = 500[ms];
 let budget         = 64[MiB];
 ```
 
-- Units are part of the **type**: `f64[m]`, `i64[ns]`, `Fixed<4>[USD]`. Literals use the same syntax:
-  `100[cm]`.
+- Units are part of the **type**: `f64[m]`, `i64[ns]`, `Fixed<4>[USD]`. Literals use the same
+  syntax: `100[cm]`.
 - **Units are written in square brackets**, after the number or the type: `100[cm]`,
   `f64[m]`, `Fixed<4>[USD]`, `Simd<f32, 8>[m]`, `BigDecimal[USD]`. Angle brackets stay for generic
   arguments only ([Why square brackets](#why-square-brackets)).
@@ -30,18 +30,20 @@ Moddil keeps F#'s model of units and changes only its brackets.
 
 **What comes from F#** (Andrew Kennedy's design), which treats units as types:
 
-- **Units are types, not values or functions.** `[<Measure>] type cm` declares a measure. `float<cm>`
-  is a type and `100.0<cm>` is a literal of that type, so a literal reads exactly like its type.
+- **Units are types, not values or functions.** `[<Measure>] type cm` declares a measure.
+  `float<cm>` is a type and `100.0<cm>` is a literal of that type, so a literal reads exactly like
+  its type.
 - **Any unit expression inline:** `9.81<m/s^2>`, `1.0<kg m/s^2>`, `<m^-1>`. There is no need to name
   every combination or import a function for each.
 - **Unit polymorphism:** `let sqr (x: float<'u>) : float<'u^2> = x * x`. Unit variables are inferred
   like generic types.
-- **Open set:** any code can declare a new measure. Units form a free abelian group over whatever base
-  measures exist (multiplying adds exponents, dividing subtracts them).
+- **Open set:** any code can declare a new measure. Units form a free abelian group over whatever
+  base measures exist (multiplying adds exponents, dividing subtracts them).
 - **Erased at runtime.**
 
 F#'s weaknesses, which Moddil addresses ([Declaring units](#declaring-units)):
-- `cm` and `m` are unrelated measures; you convert by multiplying by constants such as `100.0<cm/m>`.
+- `cm` and `m` are unrelated measures; you convert by multiplying by constants such as
+  `100.0<cm/m>`.
 - No affine units (°C vs K).
 
 Units are written in **square brackets**, the one syntax for types and literals:
@@ -131,8 +133,8 @@ weakness.
   - floating-point representations convert implicitly;
   - integer representations convert implicitly only when exact (`cm` to `mm`); otherwise the
     conversion is explicit, with a rounding mode: `.to_unit::<[cm]>(Round::NearestEven)`;
-  - fractional integer quantities use fixed point, `Fixed<1>[cm]`; units never carry a scale of their
-    own ([`numerics.md`: Decimals for money](numerics.md#decimals-for-money));
+  - fractional integer quantities use fixed point, `Fixed<1>[cm]`; units never carry a scale of
+    their own ([`numerics.md`: Decimals for money](numerics.md#decimals-for-money));
   - different dimensions never convert.
 - **Rational exponents:** exponents are fractions, as in F#, so `sqrt(f64[m^2])` is `f64[m]`
   and `sqrt(f64[Hz])` is `f64[Hz^(1/2)]` (noise densities such as `V/Hz^(1/2)` can be written).
@@ -184,9 +186,9 @@ A whole unit pack is importable through its prelude module
 
 ## Across tiers
 
-Wire contracts ([Distributed and multi-tier programs](distribution.md)) carry units, so a unit mismatch between services is a compile
-error. The 1999 Mars Climate Orbiter was lost to exactly this: one system produced pound-force
-seconds, the other expected newton-seconds.
+Wire contracts ([Distributed and multi-tier programs](distribution.md)) carry units, so a unit
+mismatch between services is a compile error. The 1999 Mars Climate Orbiter was lost to exactly
+this: one system produced pound-force seconds, the other expected newton-seconds.
 
 ## Fit with the reference examples
 

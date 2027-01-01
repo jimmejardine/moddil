@@ -16,7 +16,8 @@
 ## Background
 
 **Problem.** Macros are powerful but break tooling, readability, caching and LLM understanding
-(C preprocessor, C++ templates, Rust proc macros). Proc macros also run arbitrary code at build time.
+(C preprocessor, C++ templates, Rust proc macros). Proc macros also run arbitrary code at build
+time.
 
 ### How Zig does it
 
@@ -49,8 +50,9 @@ Zig has no macro language. It has one idea: ordinary Zig code can be evaluated b
 **Gaps that matter for Moddil:**
 - **Duck-typed generics.** `anytype` and comptime `type` parameters have no declared bounds. As with
   C++ templates, errors appear at instantiation, deep inside library code, and a signature does not
-  say what it requires. That conflicts with local reasoning ([LLMs as first-class programmers](agent-interface.md)) and with debug-mode
-  dictionary passing ([Build times](build-times.md)).
+  say what it requires. That conflicts with local reasoning ([LLMs as first-class
+  programmers](agent-interface.md)) and with debug-mode dictionary passing ([Build
+  times](build-times.md)).
 - **Lazy analysis.** Code that is never instantiated is never checked.
 - **No generated declarations.** `@Type` cannot create methods or attach an implementation to an
   existing type, so there is no `derive`. Consumers reflect at the call site instead.
@@ -73,7 +75,8 @@ macros.
 ## Evaluation model
 
 - Comptime code is **ordinary Moddil**: the same syntax, types, ownership rules and standard mods.
-- It must have an **empty effect set**, which the effect system checks ([Effects and capabilities as a unifying idea](effects-and-capabilities.md)).
+- It must have an **empty effect set**, which the effect system checks ([Effects and capabilities as
+  a unifying idea](effects-and-capabilities.md)).
   - Allocation within the evaluator is allowed: each evaluation has its own arena, freed
     afterwards. A value that ends up in a `const` is deep-copied into read-only static data (a
     `Vec` becomes a static slice, an `Rc` is frozen); a type that cannot be made static (raw
@@ -86,18 +89,21 @@ macros.
   comptime time appears in `moddil build --timings`, with a warning above 2 s; a hard limit applies
   only if a project sets one in CI.
 - **Errors**: `compile_error(msg, span)` reports a diagnostic at a source location chosen by the
-  comptime code, such as a position inside a literal. Diagnostics are structured, for agents ([LLMs as first-class programmers](agent-interface.md)).
+  comptime code, such as a position inside a literal. Diagnostics are structured, for agents ([LLMs
+  as first-class programmers](agent-interface.md)).
 - **Sandboxed**: the evaluator has no ambient authority. It is the compiler's MIR interpreter
-  ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
-- **Cached** by a hash of the function, its arguments and the reflected inputs it read. This makes it
-  fit the query-based, content-addressed compiler of [Build times](build-times.md): editing a body
-  does not rerun derives on unrelated types.
+  ([`compiler.md`: The interpreter and differential
+  testing](compiler.md#the-interpreter-and-differential-testing)).
+- **Cached** by a hash of the function, its arguments and the reflected inputs it read. This makes
+  it fit the query-based, content-addressed compiler of [Build times](build-times.md): editing a
+  body does not rerun derives on unrelated types.
 - **Never blocks the editor:** an evaluation that takes longer than 50 ms runs in the background and
   its diagnostics stream in; the keystroke path never waits for it.
 - **External inputs** (schemas, IDL files, protocol definitions) come only through `embed("path")`.
   - Embedded files are declared in the mod manifest.
   - They are hashed into the cache key.
-  - They are visible to audits ([Package management and supply-chain security](packages-and-supply-chain.md)).
+  - They are visible to audits ([Package management and supply-chain
+    security](packages-and-supply-chain.md)).
 
 ## Comptime parameters and values
 
@@ -238,17 +244,19 @@ struct Order {
   conformance suite's expected values check what they derive.
   Every field must implement the trait, checked at the `#[derive]`.
 - **Derives can depend on each other.** Derives are compiler queries: a derive may ask whether
-  `T: Eq` holds, which runs that derive first, and a cycle is a compile error that shows it. A derive
-  sees which traits are implemented, never another derive's generated body.
+  `T: Eq` holds, which runs that derive first, and a cycle is a compile error that shows it. A
+  derive sees which traits are implemented, never another derive's generated body.
 - **Generation happens only where the annotation is.** A derive can add the impl it promises and
   nothing else: no new names in the caller's scope, no edits elsewhere. A wrapper likewise changes
   only the function it annotates ([Function wrappers](#function-wrappers)).
 - Comptime functions can also return **types** (Zig-style, e.g. a struct-of-arrays layout computed
   from a struct), constants and specialised functions.
 - **Visible expansion:**
-  - `moddil explain Order` prints the generated impls as canonical source ([LLMs as first-class programmers](agent-interface.md)).
-  - Expansions are part of the semantic diff ([Diffs, code review and version control](semantic-vcs.md)), so a derive version bump that changes generated
-    code shows up in review.
+  - `moddil explain Order` prints the generated impls as canonical source ([LLMs as first-class
+    programmers](agent-interface.md)).
+  - Expansions are part of the semantic diff ([Diffs, code review and version
+    control](semantic-vcs.md)), so a derive version bump that changes generated code shows up in
+    review.
 
 ## Function wrappers
 
@@ -310,7 +318,8 @@ fn transfer(from: AccountId, to: AccountId, amount: Money) -> Receipt with Db, f
   add effects and errors the function does not have. A wrapper that fails with `Forbidden` needs
   `fail(Forbidden)` in the function's error set: inferred inside a mod, written on a `pub`
   signature, where the compiler suggests it
-  ([`effects-and-capabilities.md`: Signatures and inference](effects-and-capabilities.md#signatures-and-inference)).
+  ([`effects-and-capabilities.md`: Signatures and
+  inference](effects-and-capabilities.md#signatures-and-inference)).
 - **Visible:** `moddil explain transfer` prints the expansion; the wrapper appears in the function's
   docs; and a wrapper's version bump that changes behaviour shows in semantic diffs
   ([`semantic-vcs.md`](semantic-vcs.md)).
@@ -338,12 +347,14 @@ fn login(user: &str, password: Secret<&str>) -> Session with fail(AuthError) { â
 ```
 
 - **No `skip` list to forget:** `Secret<T>` prints as redacted, so a secret never reaches a log
-  ([`observability.md`: Secrets never reach observability](observability.md#secrets-never-reach-observability)).
+  ([`observability.md`: Secrets never reach
+  observability](observability.md#secrets-never-reach-observability)).
 - **Errors are already traced:** an error that leaves the function carries an error return trace
   ([`error-handling.md`: Traces](error-handling.md#traces)), so the wrapper need not log it.
 - **Every task and scope is already a span**
-  ([`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)),
-  so `#[around(trace::instrument)]` is for logical operations worth naming, not for every function.
+  ([`observability.md`: Spans and context
+  propagation](observability.md#spans-and-context-propagation)), so `#[around(trace::instrument)]`
+  is for logical operations worth naming, not for every function.
 
 ### Security preambles
 
@@ -428,7 +439,8 @@ let open_orders = sql"""
 
 - Errors point *into* the literal: the column of a bad regex token, an unknown SQL column.
 - `sql` checks against a **declared, embedded schema file**, never a live database. The file is
-  derived from the migrations ([`data.md`: Databases: migrations-first](data.md#databases-migrations-first)).
+  derived from the migrations ([`data.md`: Databases:
+  migrations-first](data.md#databases-migrations-first)).
 - Interpolations are typed holes, never string concatenation, so `sql` and `html` are
   injection-safe by construction.
 - This replaces most function-like macros (`format!`, `regex!`, `sqlx::query!`, `html!`) without
@@ -445,7 +457,8 @@ Generated code is ordinary code once expanded:
 ## Security and supply chain
 
 - No code runs at build time with ambient authority. Comptime is pure and sandboxed, unlike
-  `build.rs`, proc macros or `postinstall` ([Package management and supply-chain security](packages-and-supply-chain.md)).
+  `build.rs`, proc macros or `postinstall` ([Package management and supply-chain
+  security](packages-and-supply-chain.md)).
 - External inputs are declared (`embed`), hashed and auditable.
 - A malicious derive can still generate bad *code*. That code is visible in `explain` and in diffs,
   and is limited to the capabilities the consuming mod declares.

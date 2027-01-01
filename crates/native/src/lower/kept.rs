@@ -1,7 +1,7 @@
 //! A run's code, kept: what the entries of a program reach compiled into an object file,
-//! which is loaded ([`moddil_backend::Image`]) in place of code made in memory and kept in the cache
-//! of what a compiler made (`moddil_check::cache::made`), under the key of the program
-//! whole, so the next run of the program as it is generates nothing.
+//! which is loaded ([`moddil_backend::Image`]) in place of code made in memory and kept in the
+//! cache of what a compiler made (`moddil_check::cache::made`), under the key of the program whole,
+//! so the next run of the program as it is generates nothing.
 //!
 //! The object is for this machine's own processor, as the code made in memory is, and its
 //! key says which. With it are kept what a run reads beside the code: each entry's symbols

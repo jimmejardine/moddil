@@ -2128,8 +2128,8 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
     }) as u64
 }
 
-/// What [`FilePaths`] numbers, at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
-/// bytes at `q`, the second path's text (the link's, for `symlink`, whose target is the first)
+/// What [`FilePaths`] numbers, at root `at`: of the path in the `n` bytes of text at `p`, and the
+/// `m` bytes at `q`, the second path's text (the link's, for `symlink`, whose target is the first)
 /// or where the result goes.
 ///
 /// # Safety

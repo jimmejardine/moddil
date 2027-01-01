@@ -1,8 +1,8 @@
 //! X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032): private keys as `Secret`s,
 //! public keys as types of their own, so one is not taken for the other. aws-lc's natively; Web
-//! Crypto's as WASM (`os.web.1`). Keys are raw, or DER and PEM as RFC 8410 has them (SPKI for public
-//! keys, PKCS #8 for private ones), which the mod reads and writes itself (`asn1`), the same on
-//! every target.
+//! Crypto's as WASM (`os.web.1`). Keys are raw, or DER and PEM as RFC 8410 has them (SPKI for
+//! public keys, PKCS #8 for private ones), which the mod reads and writes itself (`asn1`), the same
+//! on every target.
 
 use aws_lc::pem;
 use mod::asn1::{Rfc8410, from_pkcs8, from_spki, to_pkcs8, to_spki};

@@ -97,11 +97,12 @@ pub struct Loaded<'a> {
 }
 
 impl Loaded<'_> {
-    /// Runs the entry point, on a thread of its own with a large stack: the values it observed, and its
-    /// result as Moddil source, or the trap. With it, if the result is an `ExitCode`, the process's
-    /// exit code for it (`main.exit.1`). For a run of `main`, `os` holds the program's arguments:
-    /// the run has the OS (`os.1`). `options` say how its tasks run (`task.runtime.1`). Each run
-    /// begins afresh (`moddil_rt::begin_run`), so an entry runs any number of times, under many seeds.
+    /// Runs the entry point, on a thread of its own with a large stack: the values it observed, and
+    /// its result as Moddil source, or the trap. With it, if the result is an `ExitCode`, the
+    /// process's exit code for it (`main.exit.1`). For a run of `main`, `os` holds the program's
+    /// arguments: the run has the OS (`os.1`). `options` say how its tasks run (`task.runtime.1`).
+    /// Each run begins afresh (`moddil_rt::begin_run`), so an entry runs any number of times, under
+    /// many seeds.
     ///
     /// # Panics
     ///
@@ -204,8 +205,8 @@ impl Loaded<'_> {
                                 leaked = moddil_rt::live() - live;
                             }
                         }
-                        // The errors suppressed with an error that left the run, shown while they are
-                        // still there, then let go (`err.suppressed.1`).
+                        // The errors suppressed with an error that left the run, shown while they
+                        // are still there, then let go (`err.suppressed.1`).
                         let record = moddil_rt::take();
                         let suppressed: Vec<String> = record
                             .suppressed

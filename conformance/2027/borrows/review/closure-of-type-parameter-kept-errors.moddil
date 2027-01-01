@@ -1,7 +1,8 @@
 // covers: view.borrow.6
 //
-// A value of a type parameter is some caller's closure, and the parameter's bound says what it may keep: it is
-// not used as a closure that keeps less, whose callers would lend it what ends with the call.
+// A value of a type parameter is some caller's closure, and the parameter's bound says what it may
+// keep: it is not used as a closure that keeps less, whose callers would lend it what ends with the
+// call.
 
 fn as_dyn<T, F: FnMut(T)>(mut f: F, g: impl FnOnce(&mut dyn FnMut(T))) {
     g(&mut f)  //~ E0308

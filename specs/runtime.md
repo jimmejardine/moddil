@@ -17,10 +17,10 @@ runs it: runtimes, executors, the I/O reactor, and how they differ by target.
 ## Problem
 
 Rust put `async` in the language but left the executor out, with no standard interface for spawning,
-timers or I/O. Libraries tied themselves to tokio, async-std or smol, and the ecosystem split. At the
-same time, real systems need very different runtimes: a work-stealing pool for services, a
-thread-per-core design for trading, a single thread in the browser, a deterministic simulator in tests,
-and a static scheduler on a microcontroller.
+timers or I/O. Libraries tied themselves to tokio, async-std or smol, and the ecosystem split. At
+the same time, real systems need very different runtimes: a work-stealing pool for services, a
+thread-per-core design for trading, a single thread in the browser, a deterministic simulator in
+tests, and a static scheduler on a microcontroller.
 
 ## Pluggable runtimes without ecosystem splits
 
@@ -30,12 +30,14 @@ The *interfaces* are core effects: `suspend`, `spawn` (scoped), `Time`, `Net`,
 - `moddil/runtime`: the standard multi-threaded work-stealing runtime.
 - `moddil/runtime-wasm`: browser and WASI runtime; JSPI in browsers and Node first, WASM stack
   switching on WASI hosts later (R1).
-- `moddil/runtime-sim`: deterministic simulation runtime ([Determinism and reproducibility](determinism.md)).
-- A community `fastrt` (the tokio-equivalent): a different scheduler, io_uring, thread-per-core, etc.
+- `moddil/runtime-sim`: deterministic simulation runtime ([Determinism and
+  reproducibility](determinism.md)).
+- A community `fastrt` (the tokio-equivalent): a different scheduler, io_uring, thread-per-core,
+  etc.
 
 Because libraries only use the *effects*, **every library works on every runtime**. Swapping the
-runtime is a choice in `main` (or in the deployment manifest, [Distributed and multi-tier programs](distribution.md)), not a choice made by the whole
-dependency tree.
+runtime is a choice in `main` (or in the deployment manifest, [Distributed and multi-tier
+programs](distribution.md)), not a choice made by the whole dependency tree.
 
 **How a runtime is chosen:**
 - **The effect is how a runtime is chosen, not how one is written.** A runtime's scheduler (stack
@@ -48,8 +50,8 @@ dependency tree.
   all of them. The parallel runtime is `main`'s default, and is stress-tested on its own.
 
 The same mechanism generalises the pluggable traits that real projects build by hand. Hashiverse,
-for example, has `TransportFactory`, `TimeProvider`, `ClientStorage` and `KeyLockerManager` traits plus
-an in-memory transport for tests (see [`examples/hashiverse.md`](examples/hashiverse.md)). In
+for example, has `TransportFactory`, `TimeProvider`, `ClientStorage` and `KeyLockerManager` traits
+plus an in-memory transport for tests (see [`examples/hashiverse.md`](examples/hashiverse.md)). In
 Moddil these are effects, and the test versions are handlers.
 
 ### Starting a program
@@ -101,11 +103,11 @@ fn main(args: Args, stdio: Stdio, net: NetRoot, cpus: Cpus) -> ExitCode {
 }
 ```
 
-The same `matcher`, `analytics` and `api` run unchanged under `Runtime::seeded` in tests: only `main`
-differs. Under `runtime-sim`, executor placement is recorded and simulated; under
-`runtime::parallel` it is real. So one program can keep 128 cores busy with varied work at
-varied priorities: priority is per executor, and tasks within one are scheduled fairly
-([Tasks, threads and executors](#tasks-threads-and-executors)).
+The same `matcher`, `analytics` and `api` run unchanged under `Runtime::seeded` in tests: only
+`main` differs. Under `runtime-sim`, executor placement is recorded and simulated; under
+`runtime::parallel` it is real. So one program can keep 128 cores busy with varied work at varied
+priorities: priority is per executor, and tasks within one are scheduled fairly ([Tasks, threads and
+executors](#tasks-threads-and-executors)).
 
 **A program means the same under every runtime, and is compiled the same way.** Rc counts,
 locks and safe points always use the threaded lowering, so the tests under `runtime-sim` run the
@@ -117,8 +119,10 @@ at most ([`memory.md`: Biased reference counting](memory.md#biased-reference-cou
 
 ## Runtime contract
 
-Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](requirements.md#firm-requirements),
-[`stdlib.md`: The core / mod boundary](stdlib.md#the-core--mod-boundary)). The memory model adds obligations for runtime handlers:
+Scheduling is a core **effect**; runtimes are mods that provide handlers
+([R2](requirements.md#firm-requirements), [`stdlib.md`: The core / mod
+boundary](stdlib.md#the-core--mod-boundary)). The memory model adds obligations for runtime
+handlers:
 
 - **Biased-RC merge queue:** an object whose shared count another task takes below zero, while
   references are left, is queued to its owner. The owner is a **task** ([`memory.md`: Biased
@@ -127,43 +131,48 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
   the queuing task merges the counts in place.
 - **Task migration:** because the bias is per task, a task moved by work stealing keeps its fast
   path; migration costs nothing.
-- **Single-threaded targets** (browser WASM without cross-origin isolation, [R1](requirements.md#firm-requirements)): every rc
-  operation is an owner operation; scopes still work, with children interleaved on one thread.
-- **Deterministic simulation** (`moddil/runtime-sim`, [Determinism and reproducibility](determinism.md)): the scheduler is a handler, so
-  interleavings are seed-controlled and replayable.
-  See [`determinism.md`](determinism.md) for the simulation runtime, virtual time and record/replay.
+- **Single-threaded targets** (browser WASM without cross-origin isolation,
+  [R1](requirements.md#firm-requirements)): every rc operation is an owner operation; scopes still
+  work, with children interleaved on one thread.
+- **Deterministic simulation** (`moddil/runtime-sim`, [Determinism and
+  reproducibility](determinism.md)): the scheduler is a handler, so interleavings are
+  seed-controlled and replayable. See [`determinism.md`](determinism.md) for the simulation runtime,
+  virtual time and record/replay.
 - **Observability:** runtimes expose the task tree and each task's blocked-on effect operation to
-  spans and to the `Introspect` capability ([`observability.md`: Task-aware stacks and the task tree](observability.md#task-aware-stacks-and-the-task-tree), [`observability.md`: Live introspection](observability.md#live-introspection)).
+  spans and to the `Introspect` capability ([`observability.md`: Task-aware stacks and the task
+  tree](observability.md#task-aware-stacks-and-the-task-tree), [`observability.md`: Live
+  introspection](observability.md#live-introspection)).
 - **Cancellable I/O:** every pending I/O operation must be cancellable promptly at the OS level
   (io_uring cancel, epoll/kqueue deregistration, `CancelIoEx`), using per-platform strategies for
   terminals and pipes; results that complete in a race with cancellation are retained, so standard
-  I/O stays cancel-safe ([Cancelling I/O: no "press Enter", no self-connect](lifecycle.md#cancelling-io-no-press-enter-no-self-connect)).
-  For files (`os.file.cancel.1` to `os.file.cancel.3`): a task cancelled while it waits for a
-  file operation has it ended by io_uring's cancel or `CancelIoEx`, and is woken by the
-  operation's own completion, which alone says whether the OS did it (the result is the
-  function's, as if nothing had cancelled it) or ended it undone (`CANCELLED`, at which the
-  task unwinds); the operation's buffer and its file belong to the runtime until that
-  completion, whatever the task or the run does meanwhile. A file operation the blocking
-  executor does (every one on macOS and FreeBSD, whose kqueue has none for files), or a task
-  does where it is, is a call its thread waits in: the OS is asked to end that thread's call
-  (a signal that interrupts it, `SIGURG`, on Unix; `CancelSynchronousIo` and `CancelIoEx` on
-  Windows), again until it has ended, and the call's own result says whether it did: so a
-  read of a pipe or the opening of a FIFO ends, and a call on a disk, which the OS seldom
-  ends, returns first. Its result is not detached to let the task go sooner, since a read
-  that completed unseen would lose its bytes. A program whose C code handles `SIGURG` itself
-  has its handler replaced when the first file function runs on such a thread.
+  I/O stays cancel-safe ([Cancelling I/O: no "press Enter", no
+  self-connect](lifecycle.md#cancelling-io-no-press-enter-no-self-connect)). For files
+  (`os.file.cancel.1` to `os.file.cancel.3`): a task cancelled while it waits for a file operation
+  has it ended by io_uring's cancel or `CancelIoEx`, and is woken by the operation's own completion,
+  which alone says whether the OS did it (the result is the function's, as if nothing had cancelled
+  it) or ended it undone (`CANCELLED`, at which the task unwinds); the operation's buffer and its
+  file belong to the runtime until that completion, whatever the task or the run does meanwhile. A
+  file operation the blocking executor does (every one on macOS and FreeBSD, whose kqueue has none
+  for files), or a task does where it is, is a call its thread waits in: the OS is asked to end that
+  thread's call (a signal that interrupts it, `SIGURG`, on Unix; `CancelSynchronousIo` and
+  `CancelIoEx` on Windows), again until it has ended, and the call's own result says whether it did:
+  so a read of a pipe or the opening of a FIFO ends, and a call on a disk, which the OS seldom ends,
+  returns first. Its result is not detached to let the task go sooner, since a read that completed
+  unseen would lose its bytes. A program whose C code handles `SIGURG` itself has its handler
+  replaced when the first file function runs on such a thread.
 
 ### Tasks, threads and executors
 
 **Tasks are the only programming model; threads are an execution resource.**
 
-- Everything concurrent is a **task**: a stackful coroutine, implemented with native stack switching,
-  JSPI in browsers and Node, and WASM stack switching on WASI hosts later
-  ([`compiler.md`: WASM concurrency lowering](compiler.md#wasm-concurrency-lowering)). There is **no thread API in user code**, as with Go
-  goroutines, Java virtual threads and Erlang processes.
+- Everything concurrent is a **task**: a stackful coroutine, implemented with native stack
+  switching, JSPI in browsers and Node, and WASM stack switching on WASI hosts later
+  ([`compiler.md`: WASM concurrency lowering](compiler.md#wasm-concurrency-lowering)). There is **no
+  thread API in user code**, as with Go goroutines, Java virtual threads and Erlang processes.
 - Scheduling is M:N: any task may run on any worker thread of its executor.
 - The same code runs single-threaded (browser WASM), on a work-stealing pool, or pinned to a core.
-  Nothing is marked async or sync (suspension is an effect, [Construction may suspend; drop may not](resources.md#construction-may-suspend-drop-may-not)).
+  Nothing is marked async or sync (suspension is an effect, [Construction may suspend; drop may
+  not](resources.md#construction-may-suspend-drop-may-not)).
 
 **One runtime per process, many executors.** The runtime is the scheduler handler installed in
 `main` (or `runtime-sim` in tests). Inside it, **executors** are pools of OS threads with a policy:
@@ -220,7 +229,8 @@ task runs at a time, in the interpreter's order. Under the parallel runtime
 (`with Runtime = runtime::cpus::parallel(&cpus)`) each executor has its workers, with a queue a
 worker and stealing, an idle one's workers take the others' tasks, and each worker but one
 for blocking calls has a reactor (an `io_uring` on Linux), which a connection follows its task
-to. Not built: memory from an executor's NUMA node (P41 in [`roadmap.md`: Roadmap](roadmap.md#roadmap)).
+to. Not built: memory from an executor's NUMA node (P41 in [`roadmap.md`:
+Roadmap](roadmap.md#roadmap)).
 
 **Targets:** on browser WASM without cross-origin isolation, all executors collapse onto one thread;
 with it, Web Workers add threads. GPU devices act as executors for kernel tasks

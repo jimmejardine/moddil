@@ -1,7 +1,7 @@
 // covers: view.borrow.3, view.borrow.5, view.borrow.6
 //
-// `from` says what is kept: a closure its argument, where the bound says whose borrow it is; and a parameter's
-// place the borrow passed for another.
+// `from` says what is kept: a closure its argument, where the bound says whose borrow it is; and a
+// parameter's place the borrow passed for another.
 
 view Token {
     text: &str,

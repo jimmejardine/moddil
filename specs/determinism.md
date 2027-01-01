@@ -20,11 +20,12 @@ Firm requirement R4
 deterministic, and every source of nondeterminism enters through an effect or a root capability.*
 
 Pure code run under deterministic handlers then produces **bit-identical** results on every target.
-The exceptions are a closed, visible list: the `ffi` capability, `unsafe` code that breaks the rules,
-and the [`nondet` effect](#the-nondet-effect).
+The exceptions are a closed, visible list: the `ffi` capability, `unsafe` code that breaks the
+rules, and the [`nondet` effect](#the-nondet-effect).
 
 What it enables:
-- deterministic simulation testing of whole systems ([Deterministic simulation testing](#deterministic-simulation-testing));
+- deterministic simulation testing of whole systems ([Deterministic simulation
+  testing](#deterministic-simulation-testing));
 - exact record and replay of production runs ([Record and replay](#record-and-replay));
 - statically checked durable workflows ([Record and replay](#record-and-replay));
 - cross-platform lockstep, such as a game simulation running identically in the browser and on the
@@ -49,7 +50,8 @@ What it enables:
 
 **All opt-in nondeterminism performs one built-in effect, `nondet`.** Like `ffi` and `unsafe`, it
 has no handler to swap
-([`effects-and-capabilities.md`: The effect catalogue](effects-and-capabilities.md#the-effect-catalogue)).
+([`effects-and-capabilities.md`: The effect
+catalogue](effects-and-capabilities.md#the-effect-catalogue)).
 
 | Performs `nondet` | Deterministic default |
 |---|---|
@@ -70,7 +72,8 @@ fn splat(points: &[Point], grid: &mut [f32]) with nondet {   // float atomics: o
   effect, it is inferred inside a mod and written on `pub` signatures.
 - **Forbidden where replay or lockstep matters:** durable workflows, lockstep game simulation and
   any scope that requires replay reject it, through the same effect-set check as other restricted
-  code ([`effects-and-capabilities.md`: Restricted code is one mechanism](effects-and-capabilities.md#restricted-code-is-one-mechanism)).
+  code ([`effects-and-capabilities.md`: Restricted code is one
+  mechanism](effects-and-capabilities.md#restricted-code-is-one-mechanism)).
 - **Requiring replay:** durable workflows and lockstep code require it automatically. Any
   other scope opts in, with `scope(…, replayable: true)` or `#[replayable]` on a function, and the
   compiler then rejects `nondet` inside it. Typical users are consensus code, ledgers and trading
@@ -94,7 +97,8 @@ CORE-MATH has shown that correct rounding runs at speeds close to existing `libm
 **There is one `Rand` trait, and every `Rand` handler is cryptographically secure.**
 
 - In production, the handler is built from the **`Entropy`** root capability (the OS CSPRNG,
-  [`lifecycle.md`: `main` declares its root capabilities](lifecycle.md#main-declares-its-root-capabilities)).
+  [`lifecycle.md`: `main` declares its root
+  capabilities](lifecycle.md#main-declares-its-root-capabilities)).
 - In simulation, it is a **seeded ChaCha20**, so keys and nonces are reproducible. Simulated keys
   never leave a simulation.
 - **Fast non-cryptographic generators** (games, Monte Carlo) are plain values seeded from `Rand`, so
@@ -105,14 +109,16 @@ CORE-MATH has shown that correct rounding runs at speeds close to existing `libm
 `moddil/runtime-sim` ([`runtime.md`: Runtime contract](runtime.md#runtime-contract)) is a
 first-class standard mod, and CI runs the standard library under it. It provides:
 - a **seeded, single-threaded scheduler**;
-- **virtual time**, advanced **only when every task is blocked** (quiescence), jumping straight to the
-  next timer, so hours of simulated time run in milliseconds;
+- **virtual time**, advanced **only when every task is blocked** (quiescence), jumping straight to
+  the next timer, so hours of simulated time run in milliseconds;
 - a **simulated network**: latency, loss, reordering, duplication, partitions;
 - a **simulated disk** with faults: torn writes, an `fsync` that lies, full disks;
-- **fault-injection points** (FoundationDB's `BUGGIFY`) as an effect that does nothing in production.
+- **fault-injection points** (FoundationDB's `BUGGIFY`) as an effect that does nothing in
+  production.
 
-**Whole systems in one process:** every placement or tier ([Distributed and multi-tier programs](distribution.md)) becomes a simulated node.
-This covers all four [reference examples](examples/README.md).
+**Whole systems in one process:** every placement or tier ([Distributed and multi-tier
+programs](distribution.md)) becomes a simulated node. This covers all four [reference
+examples](examples/README.md).
 
 **Searching for bugs:**
 - run many seeds, with swarm testing (randomly varying which faults are enabled);
@@ -138,7 +144,8 @@ The API, in the shape the [tour](tour.md) uses:
 ### Peers not written in Moddil
 
 **Three ways in, in order of preference:**
-1. **WASM components** run under the deterministic host ([`interop.md`: WASM components: the sandboxed path](interop.md#wasm-components-the-sandboxed-path));
+1. **WASM components** run under the deterministic host ([`interop.md`: WASM components: the
+   sandboxed path](interop.md#wasm-components-the-sandboxed-path));
 2. a **Moddil model** of the peer's protocol, written as a handler;
 3. **replay of recorded traffic** at the `Net` boundary.
 
@@ -148,7 +155,8 @@ Whole unmodified systems need a deterministic hypervisor such as Antithesis, out
 
 - A single-threaded simulation cannot explore weak-memory behaviour. Moddil code is data-race free,
   but the internals of sync cells and the runtime need Loom-style model checking in the standard
-  library ([`correctness.md`: Systematic concurrency testing](correctness.md#systematic-concurrency-testing)).
+  library ([`correctness.md`: Systematic concurrency
+  testing](correctness.md#systematic-concurrency-testing)).
 
 ## Handlers are scoped, not global
 
@@ -185,15 +193,16 @@ What this allows:
   ```
   with Net = drop_messages(rate: 0.3) { replicate(batch)? }   // captures the outer Net
   ```
-- **Interposition:** a handler can forward to the enclosing one while recording, delaying, failing or
-  asserting. Typed mocks, spies, fault injection and recording all compose by nesting.
+- **Interposition:** a handler can forward to the enclosing one while recording, delaying, failing
+  or asserting. Typed mocks, spies, fault injection and recording all compose by nesting.
 - **Mixed real and simulated:** for example a real filesystem with a simulated network.
 - **Test-driven state:** advance node 3's clock only; partition nodes 1–2 from 3–5; heal later.
 - **Inheritance:** spawned tasks inherit their parent scope's handlers unless they override them.
   Structured concurrency guarantees the handlers outlive the tasks.
 - **Two instances side by side** (a bridge between networks, a test asserting on two nodes) use
   second-class capability values, `fn bridge(a: &dyn Net, b: &dyn Net)`
-  ([`effects-and-capabilities.md`: Two handlers of one trait](effects-and-capabilities.md#two-handlers-of-one-trait)).
+  ([`effects-and-capabilities.md`: Two handlers of one
+  trait](effects-and-capabilities.md#two-handlers-of-one-trait)).
 
 **Performance:** handlers known at compile time (as in production `main`) become direct calls.
 Production pays nothing for testability.
@@ -245,9 +254,11 @@ toolchain and of every mod release:
 - pure, sandboxed comptime ([`comptime.md`](comptime.md));
 - hash-pinned dependencies.
 
-Anyone can rebuild a tagged version of a mod and compare the bytes ([Package management and supply-chain security](packages-and-supply-chain.md)). The bootstrap fixed point, once the
-compiler is self-hosted ([`compiler.md`: Staged bootstrap](compiler.md#staged-bootstrap)), will use the same machinery. Prior art: Go toolchains are fully
-reproducible from Go 1.21; Debian Reproducible Builds; Nix and Guix; Bazel's hermetic builds.
+Anyone can rebuild a tagged version of a mod and compare the bytes ([Package management and
+supply-chain security](packages-and-supply-chain.md)). The bootstrap fixed point, once the compiler
+is self-hosted ([`compiler.md`: Staged bootstrap](compiler.md#staged-bootstrap)), will use the same
+machinery. Prior art: Go toolchains are fully reproducible from Go 1.21; Debian Reproducible Builds;
+Nix and Guix; Bazel's hermetic builds.
 
 Tests run in a shuffled order and print the seed (Go's `-shuffle`), so order dependence is found and
 reproducible.
@@ -271,8 +282,8 @@ real-world evidence for it.
 
 **What it does** (`hashiverse-lib/src/tools/`):
 - `RuntimeServices` bundles `Arc<dyn TimeProvider>`, `Arc<dyn TransportFactory>` and
-  `Arc<dyn PowGenerator>`, threaded through every constructor. Tests swap in an in-memory transport, a
-  virtual clock and a single-threaded PoW generator, so a whole network runs in one test binary.
+  `Arc<dyn PowGenerator>`, threaded through every constructor. Tests swap in an in-memory transport,
+  a virtual clock and a single-threaded PoW generator, so a whole network runs in one test binary.
 - `TimeProvider` has real, scaled and manual implementations. `ManualTimeProvider` keeps a min-heap
   of wakers, and a driver task jumps the clock to the next wake time, so simulated days run in
   milliseconds.
@@ -286,9 +297,9 @@ real-world evidence for it.
    compile.
 3. **Plumbing cost:** `Arc<dyn …>` through constructors, a boxed future per `sleep`, and a services
    bundle that grows with each new service. Effects remove it.
-4. **Heuristic time driving:** the driver calls `yield_now()` hoping other tasks register their sleeps
-   first, which is racy on a multi-threaded runtime. In Moddil the scheduler and the clock are one
-   handler, advancing time only at quiescence.
+4. **Heuristic time driving:** the driver calls `yield_now()` hoping other tasks register their
+   sleeps first, which is racy on a multi-threaded runtime. In Moddil the scheduler and the clock
+   are one handler, advancing time only at quiescence.
 5. **Cryptographic randomness:** keys need real entropy in production and reproducible entropy in
    simulation, which [Randomness](#randomness) provides.
 6. **Next steps Hashiverse doesn't have yet,** and a Moddil port gets for free: seeded scheduling,
@@ -296,8 +307,8 @@ real-world evidence for it.
 
 ## Costs
 
-- Strict floating point forbids implicit FMA and fast-math, so some numeric code is slower. Fast-math
-  is available, but performs `nondet`.
+- Strict floating point forbids implicit FMA and fast-math, so some numeric code is slower.
+  Fast-math is available, but performs `nondet`.
 - Correctly rounded maths is slightly slower than the fastest `libm`s; `math::fast` closes most of
   the gap.
 - Recording adds overhead (hence the ring buffer and per-scope opt-in).
@@ -317,11 +328,11 @@ real-world evidence for it.
 The problem and the state of the art that led to this design.
 
 - **Problem.** Concurrent and distributed bugs are hard to reproduce.
-- **State of the art.** FoundationDB and TigerBeetle deterministic simulation testing; `rr` record and
-  replay; Loom (Rust) model checking for concurrency.
-- **Directions.** Since time, randomness, I/O and scheduling are effects/capabilities, a test harness
-  can replace them with deterministic versions, giving **deterministic simulation testing as a built-in
-  mode** with seed-based replay.
+- **State of the art.** FoundationDB and TigerBeetle deterministic simulation testing; `rr` record
+  and replay; Loom (Rust) model checking for concurrency.
+- **Directions.** Since time, randomness, I/O and scheduling are effects/capabilities, a test
+  harness can replace them with deterministic versions, giving **deterministic simulation testing as
+  a built-in mode** with seed-based replay.
 
 ## Prior art
 

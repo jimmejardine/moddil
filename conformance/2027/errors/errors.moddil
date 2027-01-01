@@ -1,4 +1,5 @@
-// covers: err.fail.1, err.set.1, err.question.1, err.try.1, err.catch.1, err.bang.1, err.entry.1, err.unused.1, stmt.defer.1
+// covers: err.fail.1, err.set.1, err.question.1, err.try.1, err.catch.1, err.bang.1, err.entry.1
+// covers: err.unused.1, stmt.defer.1
 
 pub struct A {
     n: int,

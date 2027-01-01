@@ -244,7 +244,8 @@ pub fn parse(text: &str) -> Toml with fail(TomlError) {
 
 /// `value`, a table, as a TOML document: its plain values first, then each table in it under
 /// its header, and each table of an array of tables under that array's, in double brackets;
-/// an array or a table inside an array is written inline. Read back, it is a value equal to `value`.
+/// an array or a table inside an array is written inline. Read back, it is a value equal to
+/// `value`.
 pub fn write(value: &Toml) -> String
     requires value.is_table()
 {

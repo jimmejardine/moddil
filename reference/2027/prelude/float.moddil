@@ -215,7 +215,8 @@ const fn half(t: type) -> Impl {
             self - self.trunc()
         }
 
-        // The whole number `mode` rounds `self` to, as a `T` (`num.round.1`): as an `f64` rounds it.
+        // The whole number `mode` rounds `self` to, as a `T` (`num.round.1`): as an `f64` rounds
+        // it.
         fn round<T: Number>(self, mode: Round) -> T with fail(RangeError) {
             let x: f64 = self;
             x.round::<T>(mode)?

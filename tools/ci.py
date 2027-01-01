@@ -147,7 +147,10 @@ def moddil_layout(paths):
 
 
 def step_fmt():
-    return run("cargo", "fmt", "--all", "--check") and moddil_layout(LAID_OUT)
+    # The code's layout, and then what neither formatter touches: how wide a comment and the
+    # specs' prose are.
+    return (run("cargo", "fmt", "--all", "--check") and moddil_layout(LAID_OUT)
+            and run(sys.executable, "-X", "utf8", "tools/check_width.py"))
 
 
 def step_clippy():

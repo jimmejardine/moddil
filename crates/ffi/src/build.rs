@@ -498,8 +498,9 @@ fn tree(dir: &Path, key: &mut Key) {
 /// own `CMakeLists.txt`; the static libraries it makes that are linked in. One in a fetched
 /// source is keyed by the archive and where it is inside, not its files, which its own build
 /// may write to; one in a directory by where that is and its files' sizes and times, since it
-/// may be large, and may read what is beside it: each worktree builds its own. moddil passes only what must agree with how it links the rest: a release build,
-/// position-independent code, and on Windows the DLL C runtime (`/MD`).
+/// may be large, and may read what is beside it: each worktree builds its own. moddil passes only
+/// what must agree with how it links the rest: a release build, position-independent code, and on
+/// Windows the DLL C runtime (`/MD`).
 ///
 /// # Errors
 ///

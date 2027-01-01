@@ -43,11 +43,13 @@ packages, version mismatches and `LD_LIBRARY_PATH`.
 ## Every toolchain is a cross-compiler
 
 One toolchain download contains everything needed for every tier-1 target:
-- LLVM for optimised builds, and Cranelift for fast development builds ([`build-times.md`](build-times.md));
+- LLVM for optimised builds, and Cranelift for fast development builds
+  ([`build-times.md`](build-times.md));
 - `lld`, which writes all four binary formats (ELF, Mach-O, COFF, WASM);
 - musl and mingw-w64 sources, glibc stubs per supported version, and minimal macOS headers and link
   stubs;
-- the clang component that compiles C dependencies, fetched on first use ([`interop.md`: The C ABI, both directions](interop.md#the-c-abi-both-directions)).
+- the clang component that compiles C dependencies, fetched on first use ([`interop.md`: The C ABI,
+  both directions](interop.md#the-c-abi-both-directions)).
 
 This matches the backend plan in [`compiler.md`: Backends](compiler.md#backends).
 
@@ -93,13 +95,14 @@ Targets are named `os-arch[-abi][.version]`:
   ([`freestanding.md`](freestanding.md)).
 - **A published target-tier policy** sets the bar, and the tier-2 list grows from
   contributions: tier 1 needs CI hardware, two maintainers and the full test suite passing on every
-  change. Promotion is a Moddil Evolution proposal ([`governance.md`: Moddil Evolution](governance.md#moddil-evolution)).
+  change. Promotion is a Moddil Evolution proposal ([`governance.md`: Moddil
+  Evolution](governance.md#moddil-evolution)).
 
 ## The libc strategy
 
 - Moddil's standard library has its **own system layer per OS**: raw system calls on Linux, Win32 on
-  Windows, `libSystem` on macOS, WASI imports on WASM. Pure Moddil programs therefore have no libc on
-  Linux or Windows.
+  Windows, `libSystem` on macOS, WASI imports on WASM. Pure Moddil programs therefore have no libc
+  on Linux or Windows.
 - **DNS** is resolved by Moddil's own resolver (reading `resolv.conf` and `hosts`), as Go does, so
   static Linux binaries do not need glibc's NSS. An opt-in handler can use the system resolver
   instead ([Dynamic glibc targets](#dynamic-glibc-targets)).
@@ -114,8 +117,8 @@ Some programs must load libraries that only exist on the machine they run on:
 - NSS and PAM modules (enterprise logins, LDAP host lookup).
 
 Loading these from a fully static binary is unreliable, so such programs choose a **dynamic glibc
-target with a pinned minimum version**, e.g. `linux-x86_64-gnu.2.28`, built against bundled stubs for
-that version (Zig's approach). The binary runs on any distribution with glibc 2.28 or newer.
+target with a pinned minimum version**, e.g. `linux-x86_64-gnu.2.28`, built against bundled stubs
+for that version (Zig's approach). The binary runs on any distribution with glibc 2.28 or newer.
 Everything else in it is still linked statically; only glibc and the drivers are dynamic.
 
 **Versions:** stubs are generated from one ABI list for every glibc from 2.17, so any version can be
@@ -133,7 +136,8 @@ This requires:
 Two payoffs:
 - build caches are shared across developers on different operating systems
   ([`build-times.md`](build-times.md));
-- anyone can rebuild a release and check that it matches ([Package management and supply-chain security](packages-and-supply-chain.md)).
+- anyone can rebuild a release and check that it matches ([Package management and supply-chain
+  security](packages-and-supply-chain.md)).
 
 ## Signing and packaging from any host
 
@@ -144,8 +148,8 @@ Two payoffs:
 | **Linux** | Archives, OCI images built directly ([`distribution.md`: Layer B: artefacts](distribution.md#layer-b-artefacts)); distribution packages through adapters |
 | **All** | Release archives with SBOM and provenance ([Package management and supply-chain security](packages-and-supply-chain.md)) |
 
-Signing keys and Apple credentials are **capabilities supplied at release time**, never stored in the
-build or the repository.
+Signing keys and Apple credentials are **capabilities supplied at release time**, never stored in
+the build or the repository.
 
 - **macOS headers:** the toolchain bundles only headers derived from Apple's open-source
   releases (APSL) and generated `.tbd` link stubs, as Zig does, with a legal review before v1.
@@ -166,8 +170,8 @@ build or the repository.
 
 - The test runner treats these as **executors**: `moddil test --target linux-aarch64` builds, then
   runs the tests under QEMU or on a remote runner.
-- Most tests are target-independent under the simulation runtime ([`determinism.md`](determinism.md)),
-  so only OS-facing code needs real target runs.
+- Most tests are target-independent under the simulation runtime
+  ([`determinism.md`](determinism.md)), so only OS-facing code needs real target runs.
 
 ## Mobile
 

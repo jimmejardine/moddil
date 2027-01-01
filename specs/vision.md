@@ -10,9 +10,12 @@ Every serious language exists because it solved something better than what came 
 
 - **C** made a portable abstraction over the machine that became the world's ABI.
 - **C++** showed that zero-cost abstractions and RAII can scale to huge systems.
-- **Rust** proved that memory safety and data-race freedom can be checked at compile time without a GC.
-- **Go** showed that simplicity, fast builds, and one blessed toolchain are features in their own right.
-- **Erlang/Elixir** made failure a normal, designed-for event, using isolated processes and supervisors.
+- **Rust** proved that memory safety and data-race freedom can be checked at compile time without a
+  GC.
+- **Go** showed that simplicity, fast builds, and one blessed toolchain are features in their own
+  right.
+- **Erlang/Elixir** made failure a normal, designed-for event, using isolated processes and
+  supervisors.
 - **Haskell/OCaml/Koka** demonstrated what types and effects can say about a program.
 - **Zig** treated cross-compilation, explicit allocation, and C interop as first-class concerns.
 - **Swift** shipped real-world automatic reference counting and serious C++ interop.
@@ -26,54 +29,56 @@ cannot be solved well by evolving an existing language, either because the solut
 that existing languages cannot add without breaking their ecosystems, or because the target user has
 changed.
 
-**What this document is not:** a grammar, a feature list, or a promise. Where a snippet appears it only
-illustrates a point.
+**What this document is not:** a grammar, a feature list, or a promise. Where a snippet appears it
+only illustrates a point.
 
 ## Thesis
 
 Three shifts are happening together, and no existing language was designed for all of them:
 
-1. **The author is changing.** More and more code is written by LLM agents. Humans type less, but they
-   must *understand, review and approve* more. The bottleneck moves from writing code to verifying it.
-   Languages built to save keystrokes (implicit conversions, clever macros, overloads, magic)
-   now cost the human who has to review the result.
+1. **The author is changing.** More and more code is written by LLM agents. Humans type less, but
+   they must *understand, review and approve* more. The bottleneck moves from writing code to
+   verifying it. Languages built to save keystrokes (implicit conversions, clever macros, overloads,
+   magic) now cost the human who has to review the result.
 
-2. **The machine is changing.** "A computer" now means many CPU cores, one or more GPUs, and often other
-   accelerators (NPUs, TPUs, DSPs), with non-uniform memory between them. Most languages still treat
-   anything beyond a single CPU thread as a library concern.
+2. **The machine is changing.** "A computer" now means many CPU cores, one or more GPUs, and often
+   other accelerators (NPUs, TPUs, DSPs), with non-uniform memory between them. Most languages still
+   treat anything beyond a single CPU thread as a library concern.
 
 3. **The program is a fleet.** A deployed system is a group of cooperating processes: browser
    client, API servers, message brokers, background workers, databases. Languages describe one
    process at a time; the system as a whole is held together by hand-maintained contracts,
    YAML and hope.
 
-All three shifts point the same way: **semantics that are explicit and checked by machines.** That is
-Moddil's reason to exist. A language where effects, resources, capabilities, concurrency and memory placement are visible in the types and
-checked by the compiler is easier for an LLM to write correctly, easier for a human to review, easier to
-schedule onto heterogeneous hardware, easier to split safely across machines, and safer to pull dependencies into.
+All three shifts point the same way: **semantics that are explicit and checked by machines.** That
+is Moddil's reason to exist. A language where effects, resources, capabilities, concurrency and
+memory placement are visible in the types and checked by the compiler is easier for an LLM to write
+correctly, easier for a human to review, easier to schedule onto heterogeneous hardware, easier to
+split safely across machines, and safer to pull dependencies into.
 
 ## Cross-cutting themes
 
 When the problem areas are laid side by side, four ideas keep recurring:
 
-1. **Explicitness that machines enforce.** Effects, capabilities, resources, memory spaces and errors
-   are *in the types*, checked by the compiler, and mostly inferred inside a mod. Explicit for the
-   reader; cheap for the writer (especially when the writer is a model).
+1. **Explicitness that machines enforce.** Effects, capabilities, resources, memory spaces and
+   errors are *in the types*, checked by the compiler, and mostly inferred inside a mod. Explicit
+   for the reader; cheap for the writer (especially when the writer is a model).
 
 2. **One canonical representation.** A single formatting and a canonical AST give smaller diffs,
    cleaner training data, semantic review, faster caching and simpler tools.
 
 3. **Safe by default, with explicit escape hatches.** Unsafe, FFI, manual memory and wrapping
-   arithmetic are always possible, but always *visible*: in signatures, in package metadata and in PR
-   summaries. The same goes for **cost**: the default is zero-cost (owned values and borrows), and
-   anything more expensive is spelled out where it happens (`.to_rc()`, a sync cell, a `Remote`
+   arithmetic are always possible, but always *visible*: in signatures, in package metadata and in
+   PR summaries. The same goes for **cost**: the default is zero-cost (owned values and borrows),
+   and anything more expensive is spelled out where it happens (`.to_rc()`, a sync cell, a `Remote`
    call).
 
 4. **Placement is one concept at every scale.** Thread → core → GPU → machine → tier: work is placed
    and coordinated by the same structured-concurrency model, and *where data lives* is part of its
-   type, whether that is GPU memory ([Concurrency across GPUs and accelerators](accelerators.md)) or a client browser ([Distributed and multi-tier programs](distribution.md)). Algorithms are separate from
-   schedules, and logical programs are separate from physical topologies. Crossing a boundary is
-   always explicit.
+   type, whether that is GPU memory ([Concurrency across GPUs and accelerators](accelerators.md)) or
+   a client browser ([Distributed and multi-tier programs](distribution.md)). Algorithms are
+   separate from schedules, and logical programs are separate from physical topologies. Crossing a
+   boundary is always explicit.
 
 An optional fifth: **the compiler is a service for agents and humans.** Its structured output is as
 important as the binaries it produces.

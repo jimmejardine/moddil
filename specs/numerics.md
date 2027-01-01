@@ -48,10 +48,12 @@ Units of measure are in [`units.md`](units.md).
   `unsafe`; C's `size_t` and `ptrdiff_t`). They are as wide as a pointer: 32 bits on wasm32, 64 on
   the native targets. Their implicit widenings are only those that hold at any width (`u32` to
   `usize`, `usize` to `u64`), and a literal of one must fit 32 bits, so code that compiles for one
-  target compiles for the others. A lint flags them in cross-target code ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)).
-- **Arbitrary widths** such as `u3` and `i24`, as in Zig ([`freestanding.md`: Hardware access](freestanding.md#hardware-access)).
-  They give exact ranges as types (a `u3` holds 0 to 7 and traps beyond it) and bit-packed
-  registers, packets and compact state without hand-written masks:
+  target compiles for the others. A lint flags them in cross-target code ([`determinism.md`: Sources
+  of nondeterminism](determinism.md#sources-of-nondeterminism)).
+- **Arbitrary widths** such as `u3` and `i24`, as in Zig ([`freestanding.md`: Hardware
+  access](freestanding.md#hardware-access)). They give exact ranges as types (a `u3` holds 0 to 7
+  and traps beyond it) and bit-packed registers, packets and compact state without hand-written
+  masks:
   - an odd width is **stored in the next standard size** (`u3` in a byte, `i24` in four), and
     packed to its bits only in a `#[repr(packed)]` struct, so a typo never changes a layout
     silently;
@@ -62,8 +64,9 @@ Units of measure are in [`units.md`](units.md).
 ### Overflow traps
 
 - `+`, `-`, `*`, negation and shifts **trap on overflow in every build**: debug, release and
-  every target behave the same. A trap is class 3 in [`error-handling.md`: Three outcome classes](error-handling.md#three-outcome-classes)
-  (it terminates the task or process with a trace).
+  every target behave the same. A trap is class 3 in [`error-handling.md`: Three outcome
+  classes](error-handling.md#three-outcome-classes) (it terminates the task or process with a
+  trace).
 - Negating `MIN` traps; a shift amount equal to or larger than the width traps.
 - **Wrapping is explicit**, for hashes, checksums, crypto and sequence numbers:
 
@@ -84,10 +87,10 @@ Units of measure are in [`units.md`](units.md).
     or a `requires` or `assert` stating the range before a loop.
 
   So `+` means the same thing in every file. Overflow is not undefined behaviour even inside
-  `unsafe` ([`unsafe.md`: The closed list of undefined behaviour](unsafe.md#the-closed-list-of-undefined-behaviour)).
-  `moddil perf checks` reports the checks that remain
-  ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision));
-  `moddil explain` does not repeat them.
+  `unsafe` ([`unsafe.md`: The closed list of undefined
+  behaviour](unsafe.md#the-closed-list-of-undefined-behaviour)). `moddil perf checks` reports the
+  checks that remain ([`performance.md`: Checks and their
+  elision](performance.md#checks-and-their-elision)); `moddil explain` does not repeat them.
 
 ### Indices and lengths are signed
 
@@ -136,15 +139,16 @@ for i in (0..xs.len()).rev() { … }
 ### Floats
 
 - `f16`, `bf16`, `f32`, `f64`.
-- **Strict IEEE 754** ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)): no implicit FMA, no fast-math
-  reordering except under the `nondet` effect
-  ([`determinism.md`: The `nondet` effect](determinism.md#the-nondet-effect)), and a correctly rounded
-  `moddil/math` ([`determinism.md`: Deterministic maths](determinism.md#deterministic-maths)).
+- **Strict IEEE 754** ([`determinism.md`: Sources of
+  nondeterminism](determinism.md#sources-of-nondeterminism)): no implicit FMA, no fast-math
+  reordering except under the `nondet` effect ([`determinism.md`: The `nondet`
+  effect](determinism.md#the-nondet-effect)), and a correctly rounded `moddil/math`
+  ([`determinism.md`: Deterministic maths](determinism.md#deterministic-maths)).
 - `==` and `<` follow IEEE (NaN is unequal to everything), so floats are `PartialOrd`, not `Ord`.
 - **Sorting** uses `total_cmp` (IEEE `totalOrder`).
-- **A finite float** is a refinement: `type Finite = f64 where self.is_finite()`. It implements `Ord`
-  and `Hash`, so it can be sorted and used as a map key. Constructing one from an `f64` is checked
-  ([`correctness.md`](correctness.md)).
+- **A finite float** is a refinement: `type Finite = f64 where self.is_finite()`. It implements
+  `Ord` and `Hash`, so it can be sorted and used as a map key. Constructing one from an `f64` is
+  checked ([`correctness.md`](correctness.md)).
 - Float division by zero gives ±∞ or NaN, as IEEE says; only integer division traps.
 - **Float functions are methods:** `x.sqrt()`, `y.atan2(x)`, `r.powf(n)`, `t.sin()`,
   `a.max(b)`, `v.clamp(lo, hi)` and the rest are inherent methods on `f32` and `f64` in the
@@ -155,8 +159,8 @@ for i in (0..xs.len()).rev() { … }
 ### Decimals for money
 
 In `moddil/decimal`:
-- **`Fixed<S>`**: an i64 holding the value × 10^S. It is exact, fast and allocation-free, which suits
-  trading systems.
+- **`Fixed<S>`**: an i64 holding the value × 10^S. It is exact, fast and allocation-free, which
+  suits trading systems.
   - The **scale is part of the type**: adding `Fixed<2>` to `Fixed<4>` is a compile error until one
     is converted.
   - Multiplication widens the scale (`Fixed<2> * Fixed<4> → Fixed<6>`); rescaling takes an explicit
@@ -167,8 +171,9 @@ In `moddil/decimal`:
 - **Rounding is always stated.** `+`, `-` and widening `*` are exact and take no mode.
   Anything that can lose digits takes an explicit `Round` mode: rescaling to a smaller scale,
   division (`a.div::<4>(b, Round::HalfEven)`), conversion from a float, and `BigDecimal` operations
-  bounded by a precision. There is no default and no ambient context (unlike Python's `decimal`), and
-  a type alias cannot carry a mode: as with [conversions](#conversions), nothing is lost silently.
+  bounded by a precision. There is no default and no ambient context (unlike Python's `decimal`),
+  and a type alias cannot carry a mode: as with [conversions](#conversions), nothing is lost
+  silently.
 - **One `Round` enum**, in core, shared by `Fixed`, `BigDecimal` and float-to-integer
   conversion: `HalfEven`, `HalfUp`, `HalfDown`, `HalfAwayFromZero`, `TowardZero`, `AwayFromZero`,
   `Floor`, `Ceiling`. The documentation names the IEEE 754 equivalents (`HalfEven` is
@@ -188,10 +193,12 @@ let notional = (price * qty).rescale::<2>(Round::HalfEven);  // Fixed<2>[USD]
 
 ### SIMD and tensors
 
-- **`Simd<T, N>` and mask types are core primitives** ([`stdlib.md`: The core / mod boundary](stdlib.md#the-core--mod-boundary)), with portable
-  lane-wise arithmetic, comparisons and shuffles that lower to the target's vector instructions.
+- **`Simd<T, N>` and mask types are core primitives** ([`stdlib.md`: The core / mod
+  boundary](stdlib.md#the-core--mod-boundary)), with portable lane-wise arithmetic, comparisons and
+  shuffles that lower to the target's vector instructions.
 - Higher-level operations live in `moddil/simd`; n-dimensional arrays and tensor expressions in
-  `moddil/tensor` ([`accelerators.md`: Level 1: tensor expressions](accelerators.md#level-1-tensor-expressions)).
+  `moddil/tensor` ([`accelerators.md`: Level 1: tensor
+  expressions](accelerators.md#level-1-tensor-expressions)).
 
 ### Data layout
 
@@ -212,9 +219,9 @@ let notional = (price * qty).rescale::<2>(Round::HalfEven);  // Fixed<2>[USD]
 - **Endian types** `u16be`, `u32le` and so on, for wire formats and zero-copy views over network
   buffers ([`memory.md`: Zero-copy I/O](memory.md#zero-copy-io)). Arithmetic converts to the
   native type; the stored bytes are always in the declared order.
-- **Struct of arrays**: `Soa<T>` in `moddil/collections` is derived at compile time from `T`'s fields
-  (as Zig's `MultiArrayList`), so `orders.price` is one contiguous column. No language feature is
-  needed.
+- **Struct of arrays**: `Soa<T>` in `moddil/collections` is derived at compile time from `T`'s
+  fields (as Zig's `MultiArrayList`), so `orders.price` is one contiguous column. No language
+  feature is needed.
 
 ## Units of measure
 

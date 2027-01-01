@@ -4,8 +4,8 @@
 //!
 //! The two items the expansion names are generated as Moddil source, with the derived impls
 //! (`derive`): `struct __Args_f<P₁, …> { p₁: P₁, … }`, generic so that it holds borrows and has
-//! `Debug` (and `DebugArgs`), `Clone` and `PartialEq` exactly when the parameters do, and the const item
-//! `__INFO_f: FnInfo`. The call itself is built in HIR when the body is lowered.
+//! `Debug` (and `DebugArgs`), `Clone` and `PartialEq` exactly when the parameters do, and the const
+//! item `__INFO_f: FnInfo`. The call itself is built in HIR when the body is lowered.
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode};

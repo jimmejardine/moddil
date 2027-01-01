@@ -19,9 +19,9 @@ and run under one command, `moddil test`. Documentation is in [`docs.md`](docs.m
 
 Rust gets a lot right (`cargo test`, unit tests next to the code, doc tests), but tests are a bag of
 functions with no link to what they test, doc tests are slow and cannot use private items, tests
-perform real I/O and so flake, and every run re-runs everything unless outside tools are added. Mocks
-are bolted on through traits written by hand. For agents that iterate dozens of times per task, slow
-and flaky tests are the main brake.
+perform real I/O and so flake, and every run re-runs everything unless outside tools are added.
+Mocks are bolted on through traits written by hand. For agents that iterate dozens of times per
+task, slow and flaky tests are the main brake.
 
 ## The testing toolbox
 
@@ -45,40 +45,45 @@ and flaky tests are the main brake.
   internet.
 - When a signature changes, broken examples are compile errors immediately, not stale text.
 - Every example has a **Run** button that opens it in the in-browser playground
-  ([`toolchain.md`: Playground: learning without a REPL](toolchain.md#playground-learning-without-a-repl)).
+  ([`toolchain.md`: Playground: learning without a
+  REPL](toolchain.md#playground-learning-without-a-repl)).
 
 ## Attached tests
 
 - `test "name" for subject { … }` sits next to its subject (like Zig's `test` blocks and Pyret's
   `where:` clauses) and can see private items in its module.
-- Tests without a single subject are module-level `test "name" { … }` blocks; larger scenarios live in
-  separate integration-test modules.
+- Tests without a single subject are module-level `test "name" { … }` blocks; larger scenarios live
+  in separate integration-test modules.
 - **Subjects are qualified paths:** `test "…" for OrderBook::add` (a method),
   `for <Money as Display>` (a trait implementation) and `for sort::<int>` (one instantiation). A
   generic test is written once and run for listed types:
   `test "sorts" for sort::<T> with T in [int, f64, String] { … }`.
 - **Fixtures and helpers:** `#[test_only]` items and modules compile only in test builds,
-  and the compiler checks that only tests and other test-only items use them. Helpers meant for other
-  mods (fake handlers, builders) go in a separate `-testing` mod, so release builds never contain test
-  code.
+  and the compiler checks that only tests and other test-only items use them. Helpers meant for
+  other mods (fake handlers, builders) go in a separate `-testing` mod, so release builds never
+  contain test code.
 - **Capabilities in tests:** a test gets no root capabilities unless it declares them, and test code
-  counts against the mod's ceiling ([`security.md`: Tests are held to the same rules](security.md#tests-are-held-to-the-same-rules)).
+  counts against the mod's ceiling ([`security.md`: Tests are held to the same
+  rules](security.md#tests-are-held-to-the-same-rules)).
 - **Tooling knows each test's subject**:
   - "which tests cover `withdraw`?" is a query;
-  - the semantic diff ([Diffs, code review and version control](semantic-vcs.md)) reports "**`withdraw` changed, but none of its tests did**",
-    a sharp signal when reviewing agent-written changes.
+  - the semantic diff ([Diffs, code review and version control](semantic-vcs.md)) reports
+    "**`withdraw` changed, but none of its tests did**", a sharp signal when reviewing agent-written
+    changes.
 - **Tests use effect handlers, not mocks.** The simulation runtime is the default: virtual time,
   seeded randomness, simulated network and filesystem. Fakes are scoped handlers
-  ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global)), not global monkey-patching.
-- Tests, examples, notes and benchmarks are **excluded from the mod's interface hash and from release
-  artefacts**, so editing a test never rebuilds dependents ([`build-times.md`](build-times.md)).
+  ([`determinism.md`: Handlers are scoped, not
+  global](determinism.md#handlers-are-scoped-not-global)), not global monkey-patching.
+- Tests, examples, notes and benchmarks are **excluded from the mod's interface hash and from
+  release artefacts**, so editing a test never rebuilds dependents
+  ([`build-times.md`](build-times.md)).
 
 ### Errors inside tests
 
 **An error that escapes a test fails the test.** A test is an entry point with an explicit
 exemption from R3 ([`requirements.md`: R3](requirements.md#r3-no-crash-from-an-unhandled-error)):
-its body may use `?`, and any error that escapes, like any trap, fails that test and is reported with
-its error return trace ([`error-handling.md`: Traces](error-handling.md#traces)). `main`, task
+its body may use `?`, and any error that escapes, like any trap, fails that test and is reported
+with its error return trace ([`error-handling.md`: Traces](error-handling.md#traces)). `main`, task
 bodies and callbacks keep the full R3 rule.
 
 ## Assertions
@@ -112,7 +117,8 @@ trap: assertion failed: fee(amount) + amount == 260
   [`error-handling.md`](error-handling.md#the-rules-in-brief)), and is never compiled out as C's
   `NDEBUG` does. Optimisation may remove one only when it is proven redundant
   ([`mir.md`: Explicit checks](mir.md#explicit-checks)). Contracts differ: the `Contracts` policy
-  can strip them per scope ([`correctness.md`](correctness.md#checking-policy-the-contracts-handler)).
+  can strip them per scope
+  ([`correctness.md`](correctness.md#checking-policy-the-contracts-handler)).
 - **A failed `assert` traps** (class 3, trap class *assertion*): a broken assertion is a bug, not an
   error, like a failed contract. In a test, the trap fails the test.
 - **What it shows:** the value of each part of `cond` that is not a literal (locals, calls and
@@ -124,8 +130,8 @@ trap: assertion failed: fee(amount) + amount == 260
 
 ## Correctness tools in the same place
 
-The tools of [`correctness.md`](correctness.md) attach to subjects in the same way, so a reader sees a
-function's whole specification and evidence in one place:
+The tools of [`correctness.md`](correctness.md) attach to subjects in the same way, so a reader sees
+a function's whole specification and evidence in one place:
 
 | Block / mechanism | What it is | See |
 |---|---|---|
@@ -141,9 +147,10 @@ function's whole specification and evidence in one place:
 ## Test impact and caching
 
 - Builds are content-addressed, and the compiler knows the call graph and every test's subject. So
-  `moddil test` runs **only the tests whose inputs changed** ([`compiler.md`: Compiler architecture](compiler.md#compiler-architecture)).
-- Results are **cached by hash**, locally or in a shared remote cache, and reused across machines and
-  CI runs.
+  `moddil test` runs **only the tests whose inputs changed** ([`compiler.md`: Compiler
+  architecture](compiler.md#compiler-architecture)).
+- Results are **cached by hash**, locally or in a shared remote cache, and reused across machines
+  and CI runs.
 - Under the simulation runtime tests are deterministic, so a cached pass is trustworthy. Tests that
   use real effects are marked and re-run according to policy.
 - For agents iterating dozens of times per task, this turns "run the tests" from minutes into
@@ -154,13 +161,14 @@ function's whole specification and evidence in one place:
 - `bench "…" for f { … }` attaches a benchmark to its subject (Criterion-style statistics), the
   same way `test "…" for f` attaches a test.
 - `#[budget(allocations: 0, instructions: 2_000)]` on a `bench` block sets limits on deterministic
-  counters, which fail CI ([`performance.md`: Benchmarks and budgets](performance.md#benchmarks-and-budgets)).
+  counters, which fail CI ([`performance.md`: Benchmarks and
+  budgets](performance.md#benchmarks-and-budgets)).
 - Results are recorded per build hash, so the semantic diff can report **performance deltas** for
   changed functions ([Diffs, code review and version control](semantic-vcs.md)).
-- **Noise handling ([`performance.md`: Benchmarks and budgets](performance.md#benchmarks-and-budgets)):**
-  budgets on deterministic counters gate CI; wall-clock results come with confidence intervals and
-  only warn. Wall-clock benchmarks that gate merges run on dedicated or pinned machines, configured
-  per project.
+- **Noise handling ([`performance.md`: Benchmarks and
+  budgets](performance.md#benchmarks-and-budgets)):** budgets on deterministic counters gate CI;
+  wall-clock results come with confidence intervals and only warn. Wall-clock benchmarks that gate
+  merges run on dedicated or pinned machines, configured per project.
 
 ## Alternatives considered
 
@@ -175,6 +183,7 @@ function's whole specification and evidence in one place:
 
 ## Prior art
 
-Rust (`cargo test`, doc tests, nextest); power asserts in Groovy, Spock and pytest; Zig `test` blocks; Pyret `where:` clauses; Python and Elixir
-doctests; Go `// Output:` examples; QuickCheck and Hypothesis; Criterion; iai; FoundationDB and
-TigerBeetle deterministic simulation; Bazel test caching.
+Rust (`cargo test`, doc tests, nextest); power asserts in Groovy, Spock and pytest; Zig `test`
+blocks; Pyret `where:` clauses; Python and Elixir doctests; Go `// Output:` examples; QuickCheck and
+Hypothesis; Criterion; iai; FoundationDB and TigerBeetle deterministic simulation; Bazel test
+caching.

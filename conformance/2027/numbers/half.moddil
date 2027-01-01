@@ -1,4 +1,5 @@
-// covers: num.types.1, num.lit.1, num.widen.1, num.convert.1, num.float.1, num.float.fn.1, num.float.bits.1, num.float.half.1
+// covers: num.types.1, num.lit.1, num.widen.1, num.convert.1, num.float.1, num.float.fn.1
+// covers: num.float.bits.1, num.float.half.1
 
 fn third(x: f16) -> f16 {
     x / 3.0

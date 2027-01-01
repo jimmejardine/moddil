@@ -20,12 +20,12 @@
 
 ## Problem
 
-Moddil takes Rust's traits, generics and sum types, but several other areas depend on rules that Rust
-either gets painfully wrong for an ecosystem or leaves unstable:
+Moddil takes Rust's traits, generics and sum types, but several other areas depend on rules that
+Rust either gets painfully wrong for an ecosystem or leaves unstable:
 
 - **Coherence decides how an ecosystem grows.** If two mods may both implement `Serialize` for
-  `DateTime`, programs can contain two meanings for the same call. If neither may, every pair of mods
-  must coordinate through feature flags or newtypes.
+  `DateTime`, programs can contain two meanings for the same call. If neither may, every pair of
+  mods must coordinate through feature flags or newtypes.
 - **The generics strategy decides build times.** Monomorphising everything makes debug builds slow;
   dictionary passing everywhere makes release builds slow ([`build-times.md`](build-times.md)).
 - **Readers and agents need local reasoning.** Which impl runs, which conversion happens and what a
@@ -58,8 +58,8 @@ This document defines the rules; the types themselves are mostly defined elsewhe
 for lifetimes, Java's and Scala's for inheritance, and TypeScript's for width subtyping. Moddil has
 none of these.
 
-The cases where a value of one type is accepted as another are a **fixed list of coercions**, applied
-only where the expected type is known (an argument, an annotated `let`, a return):
+The cases where a value of one type is accepted as another are a **fixed list of coercions**,
+applied only where the expected type is known (an argument, an annotated `let`, a return):
 
 | Coercion | Example |
 |---|---|
@@ -68,9 +68,9 @@ only where the expected type is known (an argument, an annotated `let`, a return
 | `&mut T` to `&T` | Lending an exclusive borrow as a shared one |
 | Unsizing | `&[T; N]` to `&[T]`; `Box<T>` to `Box<dyn Trait>` when `T: Trait` |
 
-Everything else is explicit: numeric conversions (`x.to::<u8>()?`, `x.truncate::<u8>()`; there is no `as` for numbers,
-[`numerics.md`](numerics.md)), refinement checks in the other direction (`Port::try_from(n)?`), and
-unit conversions ([`units.md`](units.md)).
+Everything else is explicit: numeric conversions (`x.to::<u8>()?`, `x.truncate::<u8>()`; there is no
+`as` for numbers, [`numerics.md`](numerics.md)), refinement checks in the other direction
+(`Port::try_from(n)?`), and unit conversions ([`units.md`](units.md)).
 
 **Consequences:**
 
@@ -99,16 +99,19 @@ As in Rust, with the omissions that follow from the rest of the design:
   through a supertrait, so an empty subtrait such as `trait DbInput: Db {}` gives a second `Db` its
   own role, see [Role traits](effects-and-capabilities.md#role-traits)); coherence is
   unaffected, because each handler is an ordinary impl on its own type
-  ([`effects-and-capabilities.md`: Effects are traits passed implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly)).
+  ([`effects-and-capabilities.md`: Effects are traits passed
+  implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly)).
 - **Trait aliases**: `trait Num = Add + Sub + Mul + Copy;` is a transparent name for a
   set of bounds. Every type that meets the bounds satisfies it, and nothing implements it
   directly. This is the opposite of a [role trait](effects-and-capabilities.md#role-traits), which
   is a distinct trait.
 - **Anonymous impls**: `impl Trait { … }` is an expression that implements a trait for an unnamed
-  type and captures its environment like a closure ([`effects-and-capabilities.md`: Defining handlers](effects-and-capabilities.md#defining-handlers)).
+  type and captures its environment like a closure ([`effects-and-capabilities.md`: Defining
+  handlers](effects-and-capabilities.md#defining-handlers)).
 - Trait methods may carry the **control effects** `suspend` and `fail(E)`; implementations may
   perform fewer than the trait declares, never more. Other dependencies of an implementation are
-  captured when the value is built ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)).
+  captured when the value is built ([`effects-and-capabilities.md`: Effects inside
+  handlers](effects-and-capabilities.md#effects-inside-handlers)).
 - **A type's function and a method may share a name.** An inherent
   impl may define one function without `self` and one method of the same name, told apart by
   `self`: `Type::f(…)` (and `Type::f` as a value) names the function, `x.f()` the method. So
@@ -159,8 +162,9 @@ An `impl Trait for Type` is allowed in a mod when **any** of these holds:
 3. **The mods share an owner**: mods published from the **same repository** count as one owner for
    this rule. This removes Rust's "split crate" problem, where a project that owns both crates still
    cannot write the impl in a third. The repository is the unit, not a declared family:
-   a mod's identity is already its repository path ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)),
-   so the boundary cannot be claimed by a stranger and needs no extra declaration.
+   a mod's identity is already its repository path
+   ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)), so the boundary cannot be
+   claimed by a stranger and needs no extra declaration.
 4. **The mod is a declared bridge** between the trait's mod and the type's mod (below).
 
 ### Bridge mods
@@ -180,8 +184,8 @@ types  = "github.com/chrono/chrono"    # the mod whose types they are implemente
 ```
 
 - A bridge joins **exactly two mods**, named by key rather than position. It may
-  implement **traits of the `traits` mod for types of the `types` mod**, and nothing else outside the
-  orphan rule.
+  implement **traits of the `traits` mod for types of the `types` mod**, and nothing else outside
+  the orphan rule.
 - **Duplicate bridges are a build error until the application picks one.** When a program
   is built, the toolchain checks that no two mods in the dependency graph implement the same trait
   for the same type. If two bridges for the same pair of mods are present (pulled in by two
@@ -197,11 +201,12 @@ types  = "github.com/chrono/chrono"    # the mod whose types they are implemente
   The other bridge is left out of the whole program, so there is still one impl per trait and type.
   Only the application can choose, because only it sees the whole graph. If a library needs an impl
   that only the dropped bridge provides, the build reports it. Each mod's **interface
-  artefact** ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)) lists
-  the impls it provides, so the check is a set union over artefacts, not a re-analysis.
+  artefact** ([`build-times.md`: Language rules that decide build
+  speed](build-times.md#language-rules-that-decide-build-speed)) lists the impls it provides, so the
+  check is a set union over artefacts, not a re-analysis.
 - Because mods form a DAG and versions are selected once per program
-  ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)), one program contains one version of a bridge; two
-  libraries that both use `chrono-serde` share it.
+  ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)), one program contains one version
+  of a bridge; two libraries that both use `chrono-serde` share it.
 - The owning mods can later absorb the impl. Moving an impl from a bridge into the owning mod is a
   migration `moddil` can verify ([`evolution.md`](evolution.md)).
 
@@ -239,8 +244,8 @@ Rules:
 1. **Strictly more specific.** Two impls may overlap only if one applies to a strict subset of the
    other's types. Overlaps that neither contains are an error, as in Rust. Rust's "always
    applicable" lattice rule exists to keep lifetimes out of impl selection, and Moddil has none.
-2. **`default` marks what may be overridden.** Only items marked `default` in the general impl can be
-   replaced: methods, and associated types marked `default type`.
+2. **`default` marks what may be overridden.** Only items marked `default` in the general impl can
+   be replaced: methods, and associated types marked `default type`.
 3. **A `default type` is opaque to generic code.** A specialisation may change it, so generic code
    sees only its bounds, never the general impl's choice; code that names a concrete type sees the
    real one. Method signatures cannot change. This allows changes of representation:
@@ -258,9 +263,9 @@ Rules:
 
    It costs nothing at run time: release builds monomorphise, and debug builds carry the associated
    type in the witness table, as they already do.
-4. **No action at a distance.** A specialising impl must be in the same mod as the general impl, or in
-   the mod that owns the type. A third mod cannot change how a library behaves for a library's own
-   types.
+4. **No action at a distance.** A specialising impl must be in the same mod as the general impl, or
+   in the mod that owns the type. A third mod cannot change how a library behaves for a library's
+   own types.
 5. **Same choice in debug and release.** The impl is selected when the witness table for a concrete
    type is built ([Generics](#generics)), the same point at which a release build monomorphises, so
    both builds run the same code.
@@ -271,16 +276,18 @@ Rules:
 
 ## Generics
 
-- **Checked once, at the definition** ([`comptime.md`: Generics are bounded](comptime.md#generics-are-bounded)).
-  A generic function's bounds are the whole contract; errors point at the call site, not into the
-  library.
+- **Checked once, at the definition** ([`comptime.md`: Generics are
+  bounded](comptime.md#generics-are-bounded)). A generic function's bounds are the whole contract;
+  errors point at the call site, not into the library.
 - **Two compilation strategies, one semantics:**
   - debug builds compile one copy of a generic function, which receives a hidden **witness table**
     (size, alignment, copy, drop and the trait methods it uses);
   - release builds produce a specialised copy per type (monomorphisation);
   - anything layout-dependent lives in the witness table, which is what makes the two identical
-    ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed), rule 5);
-  - generics from optimised dependencies are specialised even in debug builds, and cached (same rule).
+    ([`build-times.md`: Language rules that decide build
+    speed](build-times.md#language-rules-that-decide-build-speed), rule 5);
+  - generics from optimised dependencies are specialised even in debug builds, and cached (same
+    rule).
 - **Const generics** use Rust's spelling, with `int` for sizes (`<const N: int>`,
   [`numerics.md`: Integer types](numerics.md#integer-types)). A const parameter may have any
   type that is comptime-evaluable and has structural equality (integers, `bool`, `char`,
@@ -292,8 +299,10 @@ Rules:
 - **`impl Trait`** in argument position (an anonymous generic) and in return position (an opaque
   type), including in trait methods.
 - **Inferred generalisation for private items:** `fn add(a, b) { a + b }` is generalised to
-  `fn add<T: Add<Output = T>>(a: T, b: T) -> T` ([`syntax.md`: Inference: "generic on the fly"](syntax.md#inference-generic-on-the-fly)).
-- **Effect polymorphism** is implicit for closure parameters ([`effects-and-capabilities.md`: Effect polymorphism](effects-and-capabilities.md#effect-polymorphism)).
+  `fn add<T: Add<Output = T>>(a: T, b: T) -> T` ([`syntax.md`: Inference: "generic on the
+  fly"](syntax.md#inference-generic-on-the-fly)).
+- **Effect polymorphism** is implicit for closure parameters ([`effects-and-capabilities.md`: Effect
+  polymorphism](effects-and-capabilities.md#effect-polymorphism)).
 
 ## `dyn`: existentials
 
@@ -321,7 +330,8 @@ Rules:
   take or return `Self` by value, because the concrete type is unknown. These methods are simply not
   callable on a `dyn` value; the rest of the trait remains usable. There is no
   `where Self: Sized` ritual.
-- `dyn Trait` is unsized and always lives behind a pointer: `&dyn`, `&mut dyn`, `Box<dyn>`, or an rc.
+- `dyn Trait` is unsized and always lives behind a pointer: `&dyn`, `&mut dyn`, `Box<dyn>`, or an
+  rc.
 - Associated types must be fixed to be used: `dyn Iterator<Item = u8>`.
 
 ## Operators
@@ -332,8 +342,9 @@ Operators are traits, as in Rust: `a + b` calls `Add::add`, `a[i]` calls `Index:
 - Moddil's extra operators are traits too: the wrapping operators (`+%`, `-%`, `*%`;
   [`numerics.md`](numerics.md)) and matrix multiply (`@`; [`accelerators.md`](accelerators.md)).
 - **Output types follow the operands.** `f64[m] / f64[s]` is `f64[m/s]`: the `Output` associated
-  type is computed at compile time from the unit dimensions ([`units.md`: Arithmetic, conversion and polymorphism](units.md#arithmetic-conversion-and-polymorphism)).
-  The same holds for `Fixed<S>` scales ([`numerics.md`: Decimals for money](numerics.md#decimals-for-money)).
+  type is computed at compile time from the unit dimensions ([`units.md`: Arithmetic, conversion and
+  polymorphism](units.md#arithmetic-conversion-and-polymorphism)). The same holds for `Fixed<S>`
+  scales ([`numerics.md`: Decimals for money](numerics.md#decimals-for-money)).
 - `==` and `<` come from `PartialEq` and `PartialOrd`; `Eq` and `Ord` are markers that add
   guarantees ([`values.md`: Equality and ordering traits](values.md#equality-and-ordering-traits)).
   There is no separate overloadable `==`.
@@ -361,10 +372,12 @@ Operators are traits, as in Rust: `a + b` calls `Add::add`, `a[i]` calls `Index:
   expressions.
 - **`#[non_exhaustive]`** on a public enum means other mods must include a wildcard arm. Adding a
   variant to an exhaustive public enum is a breaking change, and the compiler's semver check reports
-  it ([`packages-and-supply-chain.md`: Semver is checked by the compiler](packages-and-supply-chain.md#semver-is-checked-by-the-compiler)).
+  it ([`packages-and-supply-chain.md`: Semver is checked by the
+  compiler](packages-and-supply-chain.md#semver-is-checked-by-the-compiler)).
 - **Refinements in patterns:** matching on a refinement's base value narrows it (`n if n >= 1024`
   binds a `u16`; converting to `Port` remains explicit, or proven automatically where
-  [`correctness.md`: Refinement types with automatic proofs](correctness.md#refinement-types-with-automatic-proofs) applies).
+  [`correctness.md`: Refinement types with automatic
+  proofs](correctness.md#refinement-types-with-automatic-proofs) applies).
 
 ### No general union types
 
@@ -421,8 +434,8 @@ plus compiler-checked narrowing*, in one of two styles:
 
 ### No null, and no invalid states
 
-- **No null in safe code.** Absence is `Option<T>` = `None | Some(T)`. It is an ordinary sum type in a
-  core-adjacent mod (R2); the compiler adds only sugar and layout guarantees.
+- **No null in safe code.** Absence is `Option<T>` = `None | Some(T)`. It is an ordinary sum type in
+  a core-adjacent mod (R2); the compiler adds only sugar and layout guarantees.
 - **`Option<T>` only, as in Rust** ([`syntax.md`](syntax.md)). There is no `T?` sugar.
   Nesting is explicit: `Option<Option<T>>`. It comes with:
   - exhaustive `match`, `if let` and `let … else`;
@@ -433,8 +446,8 @@ plus compiler-checked narrowing*, in one of two styles:
   - defaulting with `x.unwrap_or(d)` and `x.unwrap_or_else(|| …)`.
 
   There is no implicit unwrap. `unwrap()` is an explicit, visible panic point.
-- **Absence is data; failure is an effect.** `fail(E)` ([Error handling](error-handling.md)) plays the role of Rust's `Result`,
-  so `Option` is the only "maybe" type in everyday code.
+- **Absence is data; failure is an effect.** `fail(E)` ([Error handling](error-handling.md)) plays
+  the role of Rust's `Result`, so `Option` is the only "maybe" type in everyday code.
   - `opt.or_fail(e)` turns absence into failure.
   - Catching a failure can produce an `Option`.
 - **Guaranteed niches:** `Option<&T>`, `Option<Rc<T>>`, owned pointers, non-zero and range-typed
@@ -442,8 +455,8 @@ plus compiler-checked narrowing*, in one of two styles:
   `Option<…>` ([Interoperability with C and Rust](interop.md)). Beyond this list, the
   layout of nested options such as `Option<Option<T>>` and of other enums is the compiler's choice:
   it packs into spare values where it can, but programs cannot rely on it, and a size change from
-  better packing is not a breaking change. `#[repr(C)]` and the guaranteed niches are the only stable
-  layouts.
+  better packing is not a breaking change. `#[repr(C)]` and the guaranteed niches are the only
+  stable layouts.
 - **Fits the ownership model:**
   - `Option<&T>`, or an `Option` holding a view, is itself a view
     ([`memory.md`: View types](memory.md#view-types)).
@@ -456,15 +469,15 @@ plus compiler-checked narrowing*, in one of two styles:
   - **Range refinements** (`u32 where self in 1..`): values that are excluded become free niches for
     `Option`. This is the same `where` form as other refinements.
   - **Refinement types** (`Int where 0 <= self < 100`): checked statically where provable,
-    dynamically otherwise. They share machinery with contracts ([Correctness tooling: contracts and verification](correctness.md)).
-    **How much is static:** literals and constants are checked at compile time; a cheap
-    analysis within one function (linear integer facts from dominating `if`s, `match` guards and loop
-    bounds, no solver) removes runtime checks it can prove; everything else is checked at
-    construction. SMT-backed proofs across functions are opt-in per mod, at the verification levels
-    of [`correctness.md`](correctness.md), so default builds pay no solver time
+    dynamically otherwise. They share machinery with contracts ([Correctness tooling: contracts and
+    verification](correctness.md)). **How much is static:** literals and constants are checked at
+    compile time; a cheap analysis within one function (linear integer facts from dominating `if`s,
+    `match` guards and loop bounds, no solver) removes runtime checks it can prove; everything else
+    is checked at construction. SMT-backed proofs across functions are opt-in per mod, at the
+    verification levels of [`correctness.md`](correctness.md), so default builds pay no solver time
     ([`build-times.md`](build-times.md)).
-  - **Typestate through linear types** ([Memory: ownership, borrowing and sharing](memory.md)): states are types, and transitions consume the old
-    state, e.g. `Conn<Unauthed>` → `Conn<Authed>`.
+  - **Typestate through linear types** ([Memory: ownership, borrowing and sharing](memory.md)):
+    states are types, and transitions consume the old state, e.g. `Conn<Unauthed>` → `Conn<Authed>`.
 
 Illustration only:
 ```rust
@@ -493,8 +506,9 @@ fn connect(host: &str, port: Option<Port>) with Net, suspend, fail(NetError) {
   as in Rust.
 - **Private items may omit their signatures** and are generalised within their mod
   ([Generics](#generics)).
-- **Nothing is inferred across a mod boundary.** Public signatures, effects and error sets are written
-  out and recorded in the interface artefact (rule 2), so editing a body never re-checks dependents.
+- **Nothing is inferred across a mod boundary.** Public signatures, effects and error sets are
+  written out and recorded in the interface artefact (rule 2), so editing a body never re-checks
+  dependents.
 
 ## Paradigms: functional and object-oriented
 
@@ -514,15 +528,18 @@ fn connect(host: &str, port: Option<Port>) with Net, suspend, fail(NetError) {
   ([`memory.md`: Sharing: `.to_rc()`](memory.md#sharing-to_rc)).
 - **Algebraic data types** (`enum` with payloads) and exhaustive `match`.
 - **Iterators and combinators**, with one `map`/`filter`/`fold` for pure, fallible and suspending
-  functions (effect polymorphism, [`error-handling.md`: Why `Result`-only languages duplicate higher-order APIs](error-handling.md#why-result-only-languages-duplicate-higher-order-apis)).
+  functions (effect polymorphism, [`error-handling.md`: Why `Result`-only languages duplicate
+  higher-order APIs](error-handling.md#why-result-only-languages-duplicate-higher-order-apis)).
 - **Purity is tracked by effects:** a function with an empty effect set is pure, and the compiler
   knows it. Few languages outside Haskell and Koka can say this.
-- **Algebraic effect handlers** ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global)).
+- **Algebraic effect handlers** ([`determinism.md`: Handlers are scoped, not
+  global](determinism.md#handlers-are-scoped-not-global)).
 - **Persistent collections** in `moddil/collections`.
 - **Functional updates in place:** reuse of an `Rc`'s allocation (Perceus style) turns "build a
   new value" into an update of the old one's memory when no one else holds it
   ([`mir.md`: Reference counting](mir.md#reference-counting)).
-- **Guaranteed tail calls** with `become f(x)` (Rust's accepted design; WASM tail calls are standard).
+- **Guaranteed tail calls** with `become f(x)` (Rust's accepted design; WASM tail calls are
+  standard).
 - **Laziness:** evaluation is eager. Iterators are lazy, as in Rust, and a `Lazy<T>`
   library type computes a value once, on first use.
 - **No higher-kinded types.** Generic associated types cover the concrete need, a family of

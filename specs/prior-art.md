@@ -26,11 +26,12 @@ point for debate.
 | Pony | ✓ ref capabilities | ✗ | ✓ ORCA GC | ◐ | ◐ | ✗ niche | ✗ | ◐ C | ✗ |
 | Ballerina / Winglang | ◐ | ✗ | ◐ GC | ◐ | ◐ | ◐ | ✗ | ✗ | ✓ network/cloud-aware by design |
 
-**Observation:** no row is strong across the board, and **no language at all** is strong in "semantic
-diffs" or treats "LLM-friendliness" as a stated design goal. Distributed programming is well served
-only in niches (Erlang, Unison, Ballerina/Wing, research multitier and choreographic languages), and
-none of those combine it with systems-level performance or GPU support. Those three columns, together
-with effects and capabilities as a unifying mechanism, are where the opportunity is largest.
+**Observation:** no row is strong across the board, and **no language at all** is strong in
+"semantic diffs" or treats "LLM-friendliness" as a stated design goal. Distributed programming is
+well served only in niches (Erlang, Unison, Ballerina/Wing, research multitier and choreographic
+languages), and none of those combine it with systems-level performance or GPU support. Those three
+columns, together with effects and capabilities as a unifying mechanism, are where the opportunity
+is largest.
 
 ## References
 
@@ -72,8 +73,8 @@ with effects and capabilities as a unifying mechanism, are where the opportunity
 - **Observability:** OpenTelemetry; W3C Trace Context; Rust `tracing`; Java Flight Recorder; BEAM
   observer and recon; defmt; Yang et al., *NanoLog* (USENIX ATC 2018); Pernosco; WinDbg TTD;
   tokio-console.
-- **WebAssembly:** Haas et al., *Bringing the Web up to Speed with WebAssembly* (PLDI 2017); WASI and
-  the Component Model / WIT (Bytecode Alliance); stack-switching and JSPI proposals; WASM GC
+- **WebAssembly:** Haas et al., *Bringing the Web up to Speed with WebAssembly* (PLDI 2017); WASI
+  and the Component Model / WIT (Bytecode Alliance); stack-switching and JSPI proposals; WASM GC
   proposal; RLBox (sandboxing C libraries via WASM in Firefox).
 - **Distribution:** Waldo, Wyant, Wollrath, Kendall, *A Note on Distributed Computing* (1994);
   Deutsch, "Fallacies of distributed computing"; Weisenburger, Wirth, Salvaneschi, *A Survey of

@@ -28,7 +28,9 @@
 - **Ambient authority**: any function anywhere can open a socket or read `~/.ssh`
   ([`packages-and-supply-chain.md`: Problem](packages-and-supply-chain.md#problem)).
 - **Coloured functions**: `async`, `Result` and `const` each split APIs into copies
-  ([`error-handling.md`: Why `Result`-only languages duplicate higher-order APIs](error-handling.md#why-result-only-languages-duplicate-higher-order-apis), [`closures.md`: Rust pain points and Moddil's answers](closures.md#rust-pain-points-and-moddils-answers)).
+  ([`error-handling.md`: Why `Result`-only languages duplicate higher-order
+  APIs](error-handling.md#why-result-only-languages-duplicate-higher-order-apis), [`closures.md`:
+  Rust pain points and Moddil's answers](closures.md#rust-pain-points-and-moddils-answers)).
 - **Testability by hand**: mocking frameworks, `Context` objects threaded through every call, and
   hand-written "provider" traits (Hashiverse's `TimeProvider`, `TransportFactory`, `ClientStorage`).
 
@@ -76,16 +78,18 @@ with Time = sim.clock(node) {          // installs a handler for this block
   for the block, and the innermost one wins. Lookup is by the **exact trait**: a `DbInput` handler
   does not satisfy `with Db`, even though `DbInput: Db`
   ([Two handlers of one trait](#two-handlers-of-one-trait)). Handlers are scoped, not global
-  ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global)).
-  This is Scala's `using`/`given`, resolved by dynamic scope rather than by imports.
+  ([`determinism.md`: Handlers are scoped, not
+  global](determinism.md#handlers-are-scoped-not-global)). This is Scala's `using`/`given`, resolved
+  by dynamic scope rather than by imports.
 - **Named when used, bare when passed through.** `with time: Time` binds `time` (a second-class
   `&dyn Time`, [Capability values](#capability-values)) for code that calls it. `with Time` only
   states the need. Inside a mod, pass-through functions need neither: the need is inferred
   ([Signatures and inference](#signatures-and-inference)).
 - **Coherence is unaffected.** A handler is an ordinary impl on its own type (or an anonymous impl),
   so the one-impl-per-trait-and-type rule still holds
-  ([`types.md`: Coherence: one impl per trait and type](types.md#coherence-one-impl-per-trait-and-type)). What varies by scope
-  is the *value* installed, not the impl.
+  ([`types.md`: Coherence: one impl per trait and
+  type](types.md#coherence-one-impl-per-trait-and-type)). What varies by scope is the *value*
+  installed, not the impl.
 - Spawned tasks **inherit** their scope's handlers; structured concurrency guarantees the handlers
   outlive them.
 - A handler can **interpose**: forward to the enclosing handler while recording, delaying, failing
@@ -117,8 +121,9 @@ hand-written provider traits, at the cost of one name per effect in public signa
 **Any dyn-compatible trait is an effect, with no opt-in.**
 
 - A trait may follow `with` if it can be used as `&dyn Trait` and its methods take `&self`, because
-  the name a signature binds is a second-class `&dyn Trait` ([Capability values](#capability-values)).
-  There is no `#[effect]` marker, so there is still only one kind of trait.
+  the name a signature binds is a second-class `&dyn Trait` ([Capability
+  values](#capability-values)). There is no `#[effect]` marker, so there is still only one kind of
+  trait.
 - **Marker and derive-only traits** (`Copy`, `Eq`, `Hash`, traits with no methods, even inherited)
   are rejected. Empty role subtraits such as `trait DbInput: Db {}` are allowed: they inherit `Db`'s
   methods ([Role traits](#role-traits)).
@@ -179,9 +184,9 @@ assert(calls == 3);
 - **One instance is shared.** A handler's methods take `&self`, and every task spawned inside the
   `with` block uses the same handler, so a handler's mutable state lives in sync cells
   ([`concurrency.md`: Shared mutable state](concurrency.md#shared-mutable-state)). An anonymous impl
-  that captures a local by `&mut` (like `calls` above) is rejected if the block spawns tasks, the same
-  rule as for closures ([`closures.md`](closures.md)). Views and closures that hold a handler share
-  it the same way: each holds a shared borrow of the one instance.
+  that captures a local by `&mut` (like `calls` above) is rejected if the block spawns tasks, the
+  same rule as for closures ([`closures.md`](closures.md)). Views and closures that hold a handler
+  share it the same way: each holds a shared borrow of the one instance.
 - **Methods declare their control effects.** A trait method may carry `with suspend` and `fail(E)`;
   those are what callers see ([Effects inside handlers](#effects-inside-handlers)).
 - **A single-method trait can be installed from a closure.** When a trait has exactly one required
@@ -190,7 +195,8 @@ assert(calls == 3);
 - **A handler can be installed from a borrow.** `with Net = &net { … }`
   installs a borrow of `net` for the block, which lasts as long as the block does, so the block
   can use `net` too (`net.listen(port)`), as the borrow rules allow; `with Net = net` gives the
-  value up to the block, which drops it at the end ([`tour.md`: Gaps](tour.md#gaps-the-tour-exposed), 3).
+  value up to the block, which drops it at the end ([`tour.md`:
+  Gaps](tour.md#gaps-the-tour-exposed), 3).
 
 ### Effects inside handlers
 
@@ -229,8 +235,8 @@ fn main(…) -> ExitCode {
   declares it, and every caller sees it. A handler cannot raise an error its method doesn't declare;
   it maps it into a declared one (`LinkError::Storage`) or handles it.
 - **Other dependencies are captured at construction**, as a closure captures its environment
-  (Effekt's model). `SqlLinks::new()` runs where `Db` is installed and keeps it. A value that holds a
-  capability is second-class, a [view type](memory.md#view-types), so it cannot outlive the scope
+  (Effekt's model). `SqlLinks::new()` runs where `Db` is installed and keeps it. A value that holds
+  a capability is second-class, a [view type](memory.md#view-types), so it cannot outlive the scope
   that provided `Db`. Callers of `Links` never see `Db`, and **swapping a handler never changes a
   caller's signature**.
 - **A value built with handlers is a view.**
@@ -249,13 +255,15 @@ fn main(…) -> ExitCode {
     value never carry the effects of code they were not written for.
 - **Interposition falls out.** A recorder built inside a scope with a `Net` handler captures that
   outer `Net` and forwards to it, so a recorder, a fault injector or a rate limiter is an ordinary
-  handler ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global)).
+  handler ([`determinism.md`: Handlers are scoped, not
+  global](determinism.md#handlers-are-scoped-not-global)).
 - **No authority is created.** The code that builds the handler must itself be allowed to use `Db`,
   by its signature, its mod's ceiling and its own callers' handlers
   ([Authority comes only from root capabilities](#authority-comes-only-from-root-capabilities)).
   A handler only moves where an effect is paid for, never whether it is allowed.
 - **Restricted contexts still apply.** A `drop` has an empty effect set (D9), so it cannot use
-  `Links` at all, whatever the handler would do ([Restricted code is one mechanism](#restricted-code-is-one-mechanism)).
+  `Links` at all, whatever the handler would do ([Restricted code is one
+  mechanism](#restricted-code-is-one-mechanism)).
 
 ### The effect catalogue
 
@@ -275,12 +283,14 @@ allowing `suspend` (or forbid both). A function that opens a `scope` and spawns 
 
 **Not effects:**
 - **allocation**: a capability chosen per profile ([`freestanding.md`](freestanding.md));
-- **bugs and traps**: contract violations abandon the task ([`error-handling.md`](error-handling.md));
+- **bugs and traps**: contract violations abandon the task
+  ([`error-handling.md`](error-handling.md));
 - **non-termination**.
 
 **Effects are coarse.** There is one `Fs` trait, not separate traits for reading and writing. Finer
 limits come from **narrowing a handler** (`fs.read_only("/data")` returns a narrower `Fs` handler),
-not from more traits. This keeps signatures short ([Signatures and inference](#signatures-and-inference)).
+not from more traits. This keeps signatures short ([Signatures and
+inference](#signatures-and-inference)).
 
 **No umbrella effects.** Each effect is listed on its own, and none implies another: there is no
 `Io` trait. A function that uses the network and may suspend writes `with Net, suspend`.
@@ -349,20 +359,23 @@ pub fn load_plugin(p: &Plugin) with fs: Fs, fail(PluginError) {
 ```
 
 - **Only `main` receives root capabilities**, and it declares exactly which ones it uses
-  ([`lifecycle.md`: `main` declares its root capabilities](lifecycle.md#main-declares-its-root-capabilities)). Real OS handlers are built
-  only from them, so a library can never create a network or file-system handler of its own.
+  ([`lifecycle.md`: `main` declares its root
+  capabilities](lifecycle.md#main-declares-its-root-capabilities)). Real OS handlers are built only
+  from them, so a library can never create a network or file-system handler of its own.
 - A library may:
   - **use** the effects its signature declares (and its mod's ceiling allows,
-    [`packages-and-supply-chain.md`: Capability-scoped dependencies](packages-and-supply-chain.md#capability-scoped-dependencies));
+    [`packages-and-supply-chain.md`: Capability-scoped
+    dependencies](packages-and-supply-chain.md#capability-scoped-dependencies));
   - **interpose** on a handler already in scope;
   - **narrow** a handler before passing control on.
 - So there is **no ambient authority**: what code can do is bounded by its signature, its mod's
   ceiling and the handlers its callers chose.
-- Tests and simulations build handlers from simulation values rather than root capabilities, so the same
-  code runs against fakes ([`determinism.md`](determinism.md)).
+- Tests and simulations build handlers from simulation values rather than root capabilities, so the
+  same code runs against fakes ([`determinism.md`](determinism.md)).
 
 Capabilities are a **security boundary**, not only an audit aid: code in a mod without `unsafe` or
-`ffi` can use only the authority it is passed ([`security.md`: The guarantee: capabilities as a boundary](security.md#the-guarantee-capabilities-as-a-boundary)).
+`ffi` can use only the authority it is passed ([`security.md`: The guarantee: capabilities as a
+boundary](security.md#the-guarantee-capabilities-as-a-boundary)).
 
 ### Two handlers of one trait
 
@@ -419,8 +432,9 @@ installed, a lookup through supertraits would be ambiguous, or would silently pi
 
 ### Signatures and inference
 
-- **Inferred inside a mod**, **explicit on `pub` signatures** ([LLMs as first-class programmers](agent-interface.md)). The reviewer view
-  shows inferred effects inline ([`agent-interface.md`: Verbosity is a view](agent-interface.md#verbosity-is-a-view)).
+- **Inferred inside a mod**, **explicit on `pub` signatures** ([LLMs as first-class
+  programmers](agent-interface.md)). The reviewer view shows inferred effects inline
+  ([`agent-interface.md`: Verbosity is a view](agent-interface.md#verbosity-is-a-view)).
 - A function that **calls** a trait's methods binds a name (`with net: Net`), even when private;
   one that only reaches it through callees needs nothing inside a mod and `with Net` at `pub`.
 - An effect set is a **set**: order doesn't matter, and a function with fewer effects can be used
@@ -465,8 +479,9 @@ visit(&orders, |o| total += o.qty);             // this one is pure
 - `with E` is written only to **name or constrain** the effects, e.g. to say that two closures share
   effects, or that `f` must not suspend:
   `fn map<T, U, E>(xs: &[T], f: impl FnMut(&T) -> U with E) -> Vec<U> with E`.
-- **Stored closures state their effects** ([`closures.md`: Stored (escaping) closures](closures.md#stored-escaping-closures)):
-  `Box<dyn Fn(Event) with (suspend, fail(HandlerError))>`.
+- **Stored closures state their effects** ([`closures.md`: Stored (escaping)
+  closures](closures.md#stored-escaping-closures)): `Box<dyn Fn(Event) with (suspend,
+  fail(HandlerError))>`.
 - This generalises Swift's `rethrows` to every effect, and avoids Java's checked-exception trap.
 
 ### Restricted code is one mechanism
@@ -489,7 +504,8 @@ diagnostics.
 - **Handlers that capture other handlers** carry them like a closure's environment
   ([Effects inside handlers](#effects-inside-handlers)); when everything is known statically this is
   still direct calls.
-- **Abortive handlers** compile to ordinary returns ([`error-handling.md`: Results and effects](error-handling.md#results-and-effects)).
+- **Abortive handlers** compile to ordinary returns ([`error-handling.md`: Results and
+  effects](error-handling.md#results-and-effects)).
 - **One-shot continuations** use stack switching natively and WASM stack switching or JSPI in the
   browser ([`compiler.md`: WASM concurrency lowering](compiler.md#wasm-concurrency-lowering)).
 - **Dynamic handlers** (tests, simulations) pass a hidden `&dyn Trait` argument, which is cheap
@@ -501,7 +517,8 @@ No mainstream language has made a typed effect system popular. The measures:
 - **One concept:** effects are traits, so there is nothing new to learn about declaring or
   implementing them; only `with` is new.
 - **Inference** inside modules; effects are written only at `pub` boundaries.
-- **Implicit polymorphism** for closures ([Effect polymorphism](#effect-polymorphism)), so higher-order code reads like Rust.
+- **Implicit polymorphism** for closures ([Effect polymorphism](#effect-polymorphism)), so
+  higher-order code reads like Rust.
 - **Ambient observability**: logging never pollutes signatures.
 - **Coarse effects**, with narrowing done by handlers.
 - **The reviewer view** shows inferred effects without putting them in the file.
@@ -530,7 +547,8 @@ No mainstream language has made a typed effect system popular. The measures:
   ```
 
   - **Read-only:** the name is always a shared borrow (`config: &AppConfig`), so one value is safe
-    to share across the block's tasks. Anything that must change lives in sync cells inside the type.
+    to share across the block's tasks. Anything that must change lives in sync cells inside the
+    type.
   - **Nominal types only:** built-in and generic types (`String`, `int`, `Vec<T>`, `Option<T>`) are
     not allowed, so two libraries can never collide on `String`; wrap the value in a newtype.
   - It **propagates and is inferred like an effect**: inferred inside a mod, written on `pub`

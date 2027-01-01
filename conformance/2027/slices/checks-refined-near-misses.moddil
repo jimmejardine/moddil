@@ -1,4 +1,5 @@
-// covers: refine.new.1, refine.base.3, refine.pat.1, contract.certain.1, refine.generic.1, refine.inline.1, refine.lit.1, expr.index.1, trap.1
+// covers: refine.new.1, refine.base.3, refine.pat.1, contract.certain.1, refine.generic.1
+// covers: refine.inline.1, refine.lit.1, expr.index.1, trap.1
 
 // What a refinement's predicate seems to prove, and does not: each function here holds a
 // check that a compiler which takes the predicate for a fact must keep. Only a value just

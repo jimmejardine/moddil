@@ -518,8 +518,8 @@ fn rebias_glue_is_a_body() {
 }
 
 /// What a runner does for a form no call names is reached: the text of an isolated scope's
-/// `Trapped`, the claim of an `Rc` a task is moved (a joined task's result), and the drop of an error
-/// set that the runtime is handed for a task's error, whatever its type.
+/// `Trapped`, the claim of an `Rc` a task is moved (a joined task's result), and the drop of an
+/// error set that the runtime is handed for a task's error, whatever its type.
 #[test]
 fn what_a_runner_calls_itself_is_reached() {
     let db = Database::default();

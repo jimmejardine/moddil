@@ -1,20 +1,23 @@
 # Correctness: Contracts, Testing and Verification
 
 This document specifies Moddil's correctness tooling: the v1 tools, the reserved proof syntax, the
-[rules fixed early](#rules-fixed-from-the-start), the runtime checking policy (an ambient `Contracts`
-handler), the verifier and the assurance levels.
+[rules fixed early](#rules-fixed-from-the-start), the runtime checking policy (an ambient
+`Contracts` handler), the verifier and the assurance levels.
 
 ## Summary
 
 Moddil's correctness tooling is **cheap by default and deep on demand**:
-- **v1 (easy wins):** contracts as syntax, validated newtypes, built-in property testing and fuzzing,
-  mutation testing, a Miri-style checker, systematic concurrency testing, and differential testing of
-  the compiler's backends ([Easy wins (v1)](#easy-wins-v1)).
+- **v1 (easy wins):** contracts as syntax, validated newtypes, built-in property testing and
+  fuzzing, mutation testing, a Miri-style checker, systematic concurrency testing, and differential
+  testing of the compiler's backends ([Easy wins (v1)](#easy-wins-v1)).
 - **Designed in now, built later:** proofs written in Moddil itself (SMT-backed), refinement types,
-  bounded model checking, protocol verification, and assurance levels per mod ([State of the art not to miss (design now, build later)](#state-of-the-art-not-to-miss-design-now-build-later)).
-- A handful of **rules are fixed from the start**, because they are expensive to retrofit ([Rules fixed from the start](#rules-fixed-from-the-start)).
+  bounded model checking, protocol verification, and assurance levels per mod ([State of the art not
+  to miss (design now, build later)](#state-of-the-art-not-to-miss-design-now-build-later)).
+- A handful of **rules are fixed from the start**, because they are expensive to retrofit ([Rules
+  fixed from the start](#rules-fixed-from-the-start)).
 - **Which contracts are checked at run time** is chosen by an ambient `Contracts` handler, installed
-  per scope like any other handler ([Checking policy: the `Contracts` handler](#checking-policy-the-contracts-handler)).
+  per scope like any other handler ([Checking policy: the `Contracts`
+  handler](#checking-policy-the-contracts-handler)).
 
 ## Why Moddil is unusually well placed
 
@@ -57,21 +60,24 @@ struct OrderBook {
   (`FnOnce`, linear values, typestate, [`resources.md`](resources.md)), and temporal properties are
   checked by simulation and property tests ([`determinism.md`](determinism.md)).
 - Contracts are part of the **mod interface**: shown by the language server, included in generated
-  docs, subject to semver, and visible in semantic diffs ([Diffs, code review and version control](semantic-vcs.md)). A trait impl may weaken
-  preconditions and strengthen postconditions, never the reverse (Liskov).
+  docs, subject to semver, and visible in semantic diffs ([Diffs, code review and version
+  control](semantic-vcs.md)). A trait impl may weaken preconditions and strengthen postconditions,
+  never the reverse (Liskov).
 - **A contract known to be broken is a compile-time error.** *As built:* a call whose arguments
   are known to break a `requires` of its callee (`withdraw(account, -5)` against
   `requires amount > 0`) and a struct literal or method known to break an invariant that
   compares its fields are error E1104, with what is known of the values
   ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)); an
   `ensures` and a trait's method's contracts are checked when the program runs only.
-- Runtime checking policy: see [Checking policy: the `Contracts` handler](#checking-policy-the-contracts-handler).
+- Runtime checking policy: see [Checking policy: the `Contracts`
+  handler](#checking-policy-the-contracts-handler).
 
 ### Checking policy: the `Contracts` handler
 
 **Which contracts are checked at run time is set by an ambient `Contracts` handler.** Like
-`log`, it is always present and never written in signatures ([`effects-and-capabilities.md`: The effect catalogue](effects-and-capabilities.md#the-effect-catalogue)).
-Installing a handler changes the policy for a scope, including the tasks spawned in it:
+`log`, it is always present and never written in signatures ([`effects-and-capabilities.md`: The
+effect catalogue](effects-and-capabilities.md#the-effect-catalogue)). Installing a handler changes
+the policy for a scope, including the tasks spawned in it:
 
 ```rust
 fn main(…) {
@@ -124,7 +130,8 @@ let q: Port = 8080;           // literal checked at compile time
   and so is what a function of its base's trait made, directly or through `dyn`; a `&mut` borrow
   of it as its base that outlives a call is a compile error (`reference/2027/refinements.md`,
   **refine.base.2**, **refine.base.3**, which also lists what is not checked yet).
-- Construction from untrusted input fails with a typed error, so R3 forces callers to handle bad input.
+- Construction from untrusted input fails with a typed error, so R3 forces callers to handle bad
+  input.
 - These are the natural boundary between *errors* (bad input) and *bugs* (a broken contract inside
   trusted code).
 
@@ -138,12 +145,12 @@ property "never overdraws" for withdraw (account: Account, amount: Money) {
 ```
 
 - Built into the test runner (`moddil/prop`), with generators derived from types
-  (`#[derive(Arbitrary)]`) and automatic **shrinking**, which reduces a failing input to the smallest
-  case that still fails (QuickCheck, Hypothesis, proptest).
-- **Contracts are oracles.** Any function with contracts can be tested automatically: generate inputs
-  that satisfy `requires`, run, check `ensures` and invariants (Eiffel AutoTest). Tests come for free
-  from specifications. A mod asks for them in its manifest (`contracts = "tested"`), since a made
-  value may run a function for very long.
+  (`#[derive(Arbitrary)]`) and automatic **shrinking**, which reduces a failing input to the
+  smallest case that still fails (QuickCheck, Hypothesis, proptest).
+- **Contracts are oracles.** Any function with contracts can be tested automatically: generate
+  inputs that satisfy `requires`, run, check `ensures` and invariants (Eiffel AutoTest). Tests come
+  for free from specifications. A mod asks for them in its manifest (`contracts = "tested"`), since
+  a made value may run a function for very long.
 - **A failure is kept**: what the value was drawn with goes into a file of the project
   (`moddil.failures`), and later runs try it first. A draw is kept, not the value, so that no type
   has to be read back from text.
@@ -164,23 +171,25 @@ checks that some test fails (cargo-mutants, PIT, Stryker). A surviving mutant po
 behaviour.
 
 This matters more than usual for Moddil: **LLM-written tests are often weak or tautological**
-([LLMs as first-class programmers](agent-interface.md)). Mutation scores give reviewers an objective measure of whether a PR's tests
-actually test anything, and can be shown in the PR summary.
+([LLMs as first-class programmers](agent-interface.md)). Mutation scores give reviewers an objective
+measure of whether a PR's tests actually test anything, and can be shown in the PR summary.
 
 ### A Miri-style checker
 
-Run tests on the MIR interpreter with extra checks: `unsafe` code obeying aliasing and validity rules,
-FFI boundaries, use of uninitialised memory (Rust's Miri). This is nearly free, since the interpreter
-exists for comptime. It must pass before a mod with the `unsafe` capability is published
+Run tests on the MIR interpreter with extra checks: `unsafe` code obeying aliasing and validity
+rules, FFI boundaries, use of uninitialised memory (Rust's Miri). This is nearly free, since the
+interpreter exists for comptime. It must pass before a mod with the `unsafe` capability is published
 ([`unsafe.md`: Checking](unsafe.md#checking)).
 
 ### Systematic concurrency testing
 
-See also [`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing).
+See also [`determinism.md`: Deterministic simulation
+testing](determinism.md#deterministic-simulation-testing).
 
 Because scheduling is an effect, `runtime-sim` can explore task interleavings: random, PCT (a
 probabilistic strategy with good bug-finding guarantees), or exhaustive for small tests (Loom,
-shuttle, Coyote, FoundationDB). Every failure replays from a seed ([Determinism and reproducibility](determinism.md)).
+shuttle, Coyote, FoundationDB). Every failure replays from a seed ([Determinism and
+reproducibility](determinism.md)).
 
 ### Differential testing of the compiler
 
@@ -216,12 +225,13 @@ the proof obligations; the verifier sends them to a solver.
   fast machine and fail on a slow one.
 - **Results are cached** by a hash of the obligation and the solver version, so unchanged code is
   not re-proven ([`build-times.md`](build-times.md)).
-- **Output is structured** for people and agents ([LLMs plus verification](#llms-plus-verification)).
+- **Output is structured** for people and agents ([LLMs plus
+  verification](#llms-plus-verification)).
 
 ### Assurance levels per mod
 
-Following SPARK's graded levels (Stone, Bronze, Silver, Gold, Platinum), a mod declares how far it is
-verified:
+Following SPARK's graded levels (Stone, Bronze, Silver, Gold, Platinum), a mod declares how far it
+is verified:
 
 | Level | Meaning |
 |---|---|
@@ -236,35 +246,40 @@ arithmetic core of a risk check in an L0 mod.
 verifier inferring loop invariants where it can. This is measured on the reference examples as
 annotation lines per 100 lines of code (at most 5 for L1) and published with each release.
 
-The level is part of mod metadata and the audit trail ([Package management and supply-chain security](packages-and-supply-chain.md)), so a dependency's assurance
-is visible before you depend on it. The HFT risk module would target L2.
+The level is part of mod metadata and the audit trail ([Package management and supply-chain
+security](packages-and-supply-chain.md)), so a dependency's assurance is visible before you depend
+on it. The HFT risk module would target L2.
 
 ### Refinement types with automatic proofs
 
 Liquid Haskell, Flux (for Rust) and F\* attach logical predicates to types and prove them
 automatically, without proof scripts. In Moddil this drives **bounds-check elision** (error-handling
-D7) and index safety, and generalises [Validated newtypes (lightweight refinements)](#validated-newtypes-lightweight-refinements)'s `where` clauses from runtime checks to static proofs.
+D7) and index safety, and generalises [Validated newtypes (lightweight
+refinements)](#validated-newtypes-lightweight-refinements)'s `where` clauses from runtime checks to
+static proofs.
 
 ### Bounded model checking
 
-Kani (Rust, via CBMC) proves a property for *all* inputs up to a bound. Its proof harnesses look like
-tests, so engineers adopt it easily. Moddil's bounded model checking takes the same form: harnesses
-attached to their subject like tests ([`testing.md`](testing.md#correctness-tools-in-the-same-place)).
-It works on instance MIR, as Kani works on Rust's MIR through CBMC, so what it checks is what
-every backend compiles ([`mir.md`](mir.md)).
+Kani (Rust, via CBMC) proves a property for *all* inputs up to a bound. Its proof harnesses look
+like tests, so engineers adopt it easily. Moddil's bounded model checking takes the same form:
+harnesses attached to their subject like tests
+([`testing.md`](testing.md#correctness-tools-in-the-same-place)). It works on instance MIR, as Kani
+works on Rust's MIR through CBMC, so what it checks is what every backend compiles
+([`mir.md`](mir.md)).
 
 ### Protocol and distributed verification
 
-- **Choreographies and session types** ([Distributed and multi-tier programs](distribution.md)) are deadlock-free by construction.
+- **Choreographies and session types** ([Distributed and multi-tier programs](distribution.md)) are
+  deadlock-free by construction.
 - **TLA+** and **P** (used at AWS and Microsoft) model-check distributed protocols. Deterministic
   simulation ([Determinism and reproducibility](determinism.md)) is a cheaper complement to such
   checkers.
 
 ### Information flow
 
-Type-level taint tracking and non-interference: secrets never reach the `client` placement, and untrusted
-input reaches sensitive sinks only after validation ([Distributed and multi-tier programs](distribution.md)). This is both a security and a
-correctness property.
+Type-level taint tracking and non-interference: secrets never reach the `client` placement, and
+untrusted input reaches sensitive sinks only after validation ([Distributed and multi-tier
+programs](distribution.md)). This is both a security and a correctness property.
 
 ### A formal semantics of the core
 
@@ -293,16 +308,18 @@ These rules are fixed from the start, because they are expensive to change once 
 
 1. **Contract syntax**: `requires`, `ensures`, `invariant`, `old`; contract expressions pure,
    enforced by effects.
-2. **Ghost code and erasure**: what can appear only in specs and proofs, and the guarantee that it is
-   erased.
+2. **Ghost code and erasure**: what can appear only in specs and proofs, and the guarantee that it
+   is erased.
 3. **Contracts in interfaces**: part of the mod's public surface, under semver, in semantic diffs,
    with Liskov rules for trait impls.
 4. **A runtime contract failure traps (class 3)** ([`error-handling.md`](error-handling.md) D13).
-   A broken contract is a bug, not an error. Untrusted input goes through validated newtypes or explicit checks that return errors
-   (class 1).
+   A broken contract is a bug, not an error. Untrusted input goes through validated newtypes or
+   explicit checks that return errors (class 1).
 5. **Runtime checking policy**: an ambient `Contracts` handler, `all` in debug builds and
-   `pub_preconditions` in release, replaceable per scope ([Checking policy: the `Contracts` handler](#checking-policy-the-contracts-handler)).
-6. **Assurance levels** as mod metadata, L1 including overflow ([Assurance levels per mod](#assurance-levels-per-mod)).
+   `pub_preconditions` in release, replaceable per scope ([Checking policy: the `Contracts`
+   handler](#checking-policy-the-contracts-handler)).
+6. **Assurance levels** as mod metadata, L1 including overflow ([Assurance levels per
+   mod](#assurance-levels-per-mod)).
 
 ## Fit with the reference examples
 
@@ -317,8 +334,8 @@ These rules are fixed from the start, because they are expensive to change once 
 
 The problem and the state of the art behind this design.
 
-- **Problem.** Tests show the presence of bugs, not their absence; specifications live in comments or
-  nowhere.
+- **Problem.** Tests show the presence of bugs, not their absence; specifications live in comments
+  or nowhere.
 - **State of the art.** Ada/SPARK, Eiffel (design by contract), Dafny, Verus (Rust), Liquid Haskell,
   Lean 4, Prusti/Kani for Rust, property-based testing (QuickCheck, Hypothesis).
 - **Directions.** Contracts are syntax, not library calls; checked at runtime in debug, optionally
@@ -343,7 +360,8 @@ The problem and the state of the art behind this design.
 
 ## Prior art
 
-- Bertrand Meyer, *Object-Oriented Software Construction* (Eiffel, design by contract); Eiffel AutoTest.
+- Bertrand Meyer, *Object-Oriented Software Construction* (Eiffel, design by contract); Eiffel
+  AutoTest.
 - Ada 2012 contracts; SPARK and its assurance levels (AdaCore, *Implementation Guidance for the
   Adoption of SPARK*).
 - Dafny (Leino); Verus; Prusti; Creusot; Kani.

@@ -280,11 +280,11 @@ impl Body {
 ///
 /// A body that can fail says with what after its result (`-> int fails Missing {`). Cleanup
 /// blocks, which only unwinding reaches, are marked, and so are the locals only they
-/// use, and the drop flags. Where unwinding from a statement begins is said by a `// unwind -> bb7` line before the
-/// first statement it holds for, down to the next such line or the end of the block; a block
-/// with none before a statement unwinds from there to the body's last cleanup block (node 0's,
-/// which resumes in the caller). The target named is the first block of the chain that does
-/// something: a cleanup block that only goes on to the next is shown on one line.
+/// use, and the drop flags. Where unwinding from a statement begins is said by a `// unwind -> bb7`
+/// line before the first statement it holds for, down to the next such line or the end of the
+/// block; a block with none before a statement unwinds from there to the body's last cleanup block
+/// (node 0's, which resumes in the caller). The target named is the first block of the chain that
+/// does something: a cleanup block that only goes on to the next is shown on one line.
 impl Body {
     /// The body's lexical scopes as text, for tests and for reading: each scope with the
     /// source it covers, the locals declared in it (with the name and the source of each that

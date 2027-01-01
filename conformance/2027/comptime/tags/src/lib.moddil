@@ -1,4 +1,5 @@
-// covers: comptime.tag.1, comptime.tag.fields.1, comptime.tag.fields.2, comptime.tag.fields.3, text.fromstr.1
+// covers: comptime.tag.1, comptime.tag.fields.1, comptime.tag.fields.2, comptime.tag.fields.3
+// covers: text.fromstr.1
 
 use regex::{Regex, re};
 

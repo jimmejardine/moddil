@@ -279,8 +279,9 @@ fn split_word<'a>(text: &'a str, word: &str) -> Option<(&'a str, &'a str)> {
 /// A key as a `#[reads]` declares it: `name`, or `name: ty` with `ty` one of `str`, `int`,
 /// `bool`, `char`, `fn`, `const` and `()` (`comptime.derive.reads.3`), or a function's
 /// signature or a const's type (`const int`), which `shape` reads as the signature of a
-/// function that gives it (`comptime.derive.reads.4`); and after it `on` and what the key is written
-/// on, `type`, `field` or `variant`, or several with `|` between (`comptime.derive.reads.5`).
+/// function that gives it (`comptime.derive.reads.4`); and after it `on` and what the key is
+/// written on, `type`, `field` or `variant`, or several with `|` between
+/// (`comptime.derive.reads.5`).
 fn read_key(text: &str, shape: &mut dyn FnMut(&str) -> Option<FnShape>) -> Option<ReadKey> {
     let (text, places) = match split_word(text, "on") {
         Some((text, places)) => {

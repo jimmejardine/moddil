@@ -18,14 +18,14 @@
 Two histories argue for caution:
 - **Multitier languages** (Links, Ur/Web, Hop.js, Eliom, ScalaLoci) were technically impressive and
   stayed niche.
-- **Google's Service Weaver**, the closest match to "one program, deployed as many services", was put
-  into maintenance mode about two years after launch.
+- **Google's Service Weaver**, the closest match to "one program, deployed as many services", was
+  put into maintenance mode about two years after launch.
 
 They struggled for the same four reasons:
 1. **All-or-nothing adoption.** The whole system had to move in, but real organisations are polyglot
    and have existing services.
-2. **They fought the ops team.** Deployment, scaling, networking and secrets belong to platform teams
-   and their tools.
+2. **They fought the ops team.** Deployment, scaling, networking and secrets belong to platform
+   teams and their tools.
 3. **Hidden networks.** Several made remote calls look local: the trap described by Waldo et al.
    (*A Note on Distributed Computing*, 1994).
 4. **Proprietary edges.** Custom protocols meant other systems couldn't talk to them.
@@ -58,27 +58,31 @@ pub fn send_receipt(order: OrderId) with Email { … }
 … mod::api::client().checkout(cart) …   // with Remote, suspend, fail(RemoteError | CheckoutError)
 ```
 
-- The three modules above are separate files, shown together ([`modules.md`: Mods and modules](modules.md#mods-and-modules)).
-  A file is a module, so the attribute is an inner one, at the top of the file.
+- The three modules above are separate files, shown together ([`modules.md`: Mods and
+  modules](modules.md#mods-and-modules)). A file is a module, so the attribute is an inner one, at
+  the top of the file.
 - A **component** is a unit of code with a **placement**: `client`, `server`, `worker`, `edge`,
   or `peer`.
 - `peer` covers **symmetric** topologies, where every node is both client and server (Hashiverse).
-- The compiler checks what may live where: `client` code cannot use `Db`; server-only types cannot be
-  sent to the client; secrets cannot cross to `client` ([Trust, secrets and capabilities](#trust-secrets-and-capabilities)).
-- Placement is one ladder at every scale: thread, core, device ([`accelerators.md`: Devices and addressing](accelerators.md#devices-and-addressing)), machine, tier ([cross-cutting theme 4](vision.md#cross-cutting-themes)).
+- The compiler checks what may live where: `client` code cannot use `Db`; server-only types cannot
+  be sent to the client; secrets cannot cross to `client` ([Trust, secrets and
+  capabilities](#trust-secrets-and-capabilities)).
+- Placement is one ladder at every scale: thread, core, device ([`accelerators.md`: Devices and
+  addressing](accelerators.md#devices-and-addressing)), machine, tier ([cross-cutting theme
+  4](vision.md#cross-cutting-themes)).
 
 ## The `Remote` effect
 
 - Calling another component is a **`Remote` effect**. It never looks like a local call.
-- It has **typed failures** under R3: `Timeout`, `Unavailable`, `Incompatible` (version), `Cancelled`,
-  plus the callee's own errors.
+- It has **typed failures** under R3: `Timeout`, `Unavailable`, `Incompatible` (version),
+  `Cancelled`, plus the callee's own errors.
 - **Errors that cross a tier must be `Serialize`**, checked by the compiler, so the callee's own
   errors arrive as typed values ([`error-handling.md`](error-handling.md)).
-- **Deadlines and cancellation propagate** across calls, because a remote call is part of the caller's
-  structured-concurrency scope ([`concurrency.md`](concurrency.md)). A request that fans out to
-  workers is one scope spanning machines.
-- **Retry and idempotency are declared**, not improvised: an operation is marked idempotent (or given
-  an idempotency key), and the retry policy is part of the call site or the topology.
+- **Deadlines and cancellation propagate** across calls, because a remote call is part of the
+  caller's structured-concurrency scope ([`concurrency.md`](concurrency.md)). A request that fans
+  out to workers is one scope spanning machines.
+- **Retry and idempotency are declared**, not improvised: an operation is marked idempotent (or
+  given an idempotency key), and the retry policy is part of the call site or the topology.
 - There is **no fire-and-forget** (error-handling D4): a message either belongs to a scope, or is a
   durable workflow step ([Durable workflows](#durable-workflows)).
 - **Unreliable channels are type parameters**: `Channel<T, Reliable>` or
@@ -92,17 +96,20 @@ pub fn send_receipt(order: OrderId) with Email { … }
 - Contracts are **generated from the types** at each boundary. There is no hand-written OpenAPI or
   protobuf between Moddil components.
 - **Schema evolution rules** are explicit: added fields need defaults or `Option`; removed fields go
-  through deprecation; renames are refactor intents ([Diffs, code review and version control](semantic-vcs.md)), not breaking changes.
+  through deprecation; renames are refactor intents ([Diffs, code review and version
+  control](semantic-vcs.md)), not breaking changes.
 - **Skew checking against what is deployed.** The contract of each deployed version is recorded in
-  `contracts.lock` in the repository ([`data.md`: One contract system, in space and time](data.md#one-contract-system-in-space-and-time)). The compiler compares a change with every version still in service
-  (including months-old mobile clients) and rejects changes that would break a rolling deploy. The
-  semantic diff shows contract changes.
+  `contracts.lock` in the repository ([`data.md`: One contract system, in space and
+  time](data.md#one-contract-system-in-space-and-time)). The compiler compares a change with every
+  version still in service (including months-old mobile clients) and rejects changes that would
+  break a rolling deploy. The semantic diff shows contract changes.
 - **Components deploy independently.** A component is built and deployed on its own,
   checked against the recorded contracts rather than other components' source; a whole-system
   build is needed only for whole-system simulation.
 - **Rollout safety stops at compatibility**: Moddil proves that a new version can coexist
   with every recorded version and emits that proof as rollout metadata. Canary analysis, traffic
-  shifting and rollback stay with the platform ([Layer C: what Moddil never does](#layer-c-what-moddil-never-does)).
+  shifting and rollback stay with the platform ([Layer C: what Moddil never
+  does](#layer-c-what-moddil-never-does)).
 - **At the edges**, for non-Moddil peers, the compiler generates standard descriptions
   (OpenAPI, protobuf/gRPC, AsyncAPI), and can consume them to produce typed clients. Other teams see
   an ordinary service.
@@ -110,9 +117,11 @@ pub fn send_receipt(order: OrderId) with Email { … }
 ## Trust, secrets and capabilities
 
 - Data arriving from `client` or `peer` is **`Untrusted<T>`** until validated, typically into a
-  validated newtype ([`correctness.md`: Validated newtypes (lightweight refinements)](correctness.md#validated-newtypes-lightweight-refinements)).
+  validated newtype ([`correctness.md`: Validated newtypes (lightweight
+  refinements)](correctness.md#validated-newtypes-lightweight-refinements)).
 - **`Secret<T>`** can never flow to `client`, nor into logs or traces
-  ([`observability.md`: Secrets never reach observability](observability.md#secrets-never-reach-observability)).
+  ([`observability.md`: Secrets never reach
+  observability](observability.md#secrets-never-reach-observability)).
 - **`Personal<T>`** (personal data) never reaches logs or traces, and may be stored or sent only to
   placements declared for it. The labels and the threat model are in
   [`security.md`: Information-flow labels](security.md#information-flow-labels).
@@ -124,8 +133,8 @@ pub fn send_receipt(order: OrderId) with Email { … }
 
 - `moddil run --topology dev` runs **every component in one process**, with real or simulated
   networking. No containers are needed to try the whole system.
-- The **simulation runtime** ([`determinism.md`](determinism.md)) runs every tier in one process with
-  simulated latency, partitions, crashes and clock skew, replayable from a seed.
+- The **simulation runtime** ([`determinism.md`](determinism.md)) runs every tier in one process
+  with simulated latency, partitions, crashes and clock skew, replayable from a seed.
 - `--topology compose` runs the same components as real containers when that matters.
 
 ## Choreographies (after v1)
@@ -137,7 +146,8 @@ and response stays a `Remote` call.
 
 ## Durable workflows
 
-- Long-running, crash-surviving processes (order fulfilment, sign-up flows) use a **workflow effect**.
+- Long-running, crash-surviving processes (order fulfilment, sign-up flows) use a **workflow
+  effect**.
 - Workflow code may use only replayable effects, which the compiler checks
   ([`determinism.md`: Record and replay](determinism.md#record-and-replay)).
 - Handlers can target **Temporal** or **Restate**, or a built-in handler based on record and replay.
@@ -150,9 +160,10 @@ and response stays a `Remote` call.
 - `client` components compile to WASM for the browser; edge and serverless components can compile to
   **WASI components** (R1).
 - **OCI images are built directly** from the binaries, as Go's `ko`, Java's Jib and Nix do: no
-  Dockerfile, reproducible, minimal (distroless) images that Docker, Podman or containerd run and any
-  registry stores.
-- Each artefact comes with an SBOM and build provenance ([Package management and supply-chain security](packages-and-supply-chain.md)).
+  Dockerfile, reproducible, minimal (distroless) images that Docker, Podman or containerd run and
+  any registry stores.
+- Each artefact comes with an SBOM and build provenance ([Package management and supply-chain
+  security](packages-and-supply-chain.md)).
 
 ## The topology file
 
@@ -179,8 +190,11 @@ kind = "postgres"
 bind = "terraform:output.db_url"           # bind to existing infrastructure (see below)
 ```
 
-- Replica counts and resources are **hints passed through** to the platform; Moddil doesn't schedule.
-- The same file selects runtime and observability handlers ([`observability.md`: Observability effects](observability.md#observability-effects)) and binds device roles ([`accelerators.md`: Devices and addressing](accelerators.md#devices-and-addressing)).
+- Replica counts and resources are **hints passed through** to the platform; Moddil doesn't
+  schedule.
+- The same file selects runtime and observability handlers ([`observability.md`: Observability
+  effects](observability.md#observability-effects)) and binds device roles ([`accelerators.md`:
+  Devices and addressing](accelerators.md#devices-and-addressing)).
 
 ## Adapter mods
 
@@ -201,8 +215,8 @@ least privilege follows from the code instead of being written by hand.
 
 ## Infrastructure: bind, never provision
 
-- Components declare **typed requirements**: a Postgres database with schema S, a queue of messages of
-  type M, an object bucket.
+- Components declare **typed requirements**: a Postgres database with schema S, a queue of messages
+  of type M, an object bucket.
 - The topology **binds** each requirement to infrastructure that already exists: Terraform/OpenTofu
   outputs, Kubernetes secrets, Consul KV, environment variables.
 - Where possible, bindings are checked when the program starts or deploys (for example, the
@@ -212,8 +226,8 @@ least privilege follows from the code instead of being written by hand.
 
 ## Layer C: what Moddil never does
 
-Orchestration, scheduling, autoscaling, service mesh, load balancing, provisioning, secret storage and
-rollout strategy (canaries, blue-green). Moddil supplies what these tools lack (compatibility
+Orchestration, scheduling, autoscaling, service mesh, load balancing, provisioning, secret storage
+and rollout strategy (canaries, blue-green). Moddil supplies what these tools lack (compatibility
 guarantees, generated policies and typed requirements) and leaves the rest to them.
 
 ## v0: the decisions
@@ -232,8 +246,8 @@ its concrete choices.
 | Driver | A **small example** of its own: a client, an API and a worker | v0 is not held up by the web store's `sql` and HTTP work (P46) |
 
 **Components.** `#![component(placement)]` at the top of a module's file makes it a component;
-its `pub` functions are its operations. Each placement forbids some effects, and a component whose code uses one is
-a compile error:
+its `pub` functions are its operations. Each placement forbids some effects, and a component whose
+code uses one is a compile error:
 - `client`: no database, no `Secret`, no OS file system;
 - `server` and `worker`: no browser-only effects;
 - `peer`: both sets of rules, as it is both.
@@ -324,26 +338,28 @@ Today that means:
 - **N codebases in M languages** (TypeScript client, Go/Java/Python server, consumers, SQL, plus
   Terraform/Helm/YAML), each with its own build and deploy.
 - **Hand-maintained contracts** between them (OpenAPI, protobuf, JSON shapes) that drift silently.
-- **Mixed versions in production**: during a rolling deploy, old and new code talk to each other, and
-  nothing checks that they are compatible.
+- **Mixed versions in production**: during a rolling deploy, old and new code talk to each other,
+  and nothing checks that they are compatible.
 - **Partial failure** (timeouts, retries, duplicates, ordering) handled ad hoc in every service.
-- **Implicit trust boundaries**: client code runs on hostile machines, but nothing in the code says so.
+- **Implicit trust boundaries**: client code runs on hostile machines, but nothing in the code says
+  so.
 
 **State of the art.**
 - **Multitier ("tierless") languages**: Links, Hop.js, Ur/Web, Eliom/Ocsigen, ScalaLoci. One program
   with client and server parts; the compiler splits it and generates the communication.
-- **Choreographic programming**: Choral, HasChor, Pirouette. A multi-party protocol is written *once*
-  from a global viewpoint and projected into the code for each participant. Deadlock freedom and
-  protocol conformance hold by construction.
+- **Choreographic programming**: Choral, HasChor, Pirouette. A multi-party protocol is written
+  *once* from a global viewpoint and projected into the code for each participant. Deadlock freedom
+  and protocol conformance hold by construction.
 - **Erlang/OTP and Akka**: distribution as a native concept, with location-aware process identifiers
   and supervision across nodes.
 - **Microsoft Orleans**: virtual actors that the runtime places and moves for you.
-- **Service Weaver** (Google): write a *modular monolith*, then decide at deploy time which components
-  run in which processes. The same code runs as one binary locally or as many services in production.
+- **Service Weaver** (Google): write a *modular monolith*, then decide at deploy time which
+  components run in which processes. The same code runs as one binary locally or as many services in
+  production.
 - **Unison Cloud**: code is shipped to remote nodes by hash; there is no deployment step in the
   usual sense.
-- **Winglang**: separates *preflight* code (defines infrastructure) from *inflight* code (runs on it),
-  in one language.
+- **Winglang**: separates *preflight* code (defines infrastructure) from *inflight* code (runs on
+  it), in one language.
 - **Ballerina**: a language whose types and syntax are built around network services and data.
 - **Durable execution**: Temporal, Restate, Azure Durable Functions. Workflows survive crashes and
   restarts.

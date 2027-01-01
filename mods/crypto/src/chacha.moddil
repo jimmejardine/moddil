@@ -1,5 +1,6 @@
-//! ChaCha20, whose block function is `rand`'s, Poly1305 and the AEAD of the two (RFC 8439). Poly1305 keeps its numbers in five
-//! limbs of 26 bits, whose products fit in 64, as poly1305-donna's 32-bit version does.
+//! ChaCha20, whose block function is `rand`'s, Poly1305 and the AEAD of the two (RFC 8439).
+//! Poly1305 keeps its numbers in five limbs of 26 bits, whose products fit in 64, as
+//! poly1305-donna's 32-bit version does.
 
 use mod::CryptoError;
 

@@ -86,8 +86,8 @@ mod objects {
     }
 
     /// Windows on x86-64: the caller's frame pointer is at the top of the frame, and the
-    /// frame pointer of a function with locals points below it, into them; and a `double` kept across a call is in a vector
-    /// register (8 and up) the prologue saved.
+    /// frame pointer of a function with locals points below it, into them; and a `double` kept
+    /// across a call is in a vector register (8 and up) the prologue saved.
     #[test]
     fn a_coff_object_for_x86_64() {
         let fs = checked("x86_64-pc-windows-msvc");

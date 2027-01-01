@@ -4,8 +4,9 @@
 //! `prop::within` takes into the refinement or leaves out. Where one has `#[prop(range = a..b)]`
 //! or `#[prop(by = f)]` (`test.property.7`), the call is `prop::holds_from`, given a tuple of
 //! where each one's values come from: `prop::range`, `prop::by`, or `prop::any` for one that
-//! does not say. With no body, the closure calls `f` with the parameters, and the call is `prop::holds_contracts`, told by a closure that calls `prop::site` at `f`'s name
-//! where a broken `requires` of that call is reported.
+//! does not say. With no body, the closure calls `f` with the parameters, and the call is
+//! `prop::holds_contracts`, told by a closure that calls `prop::site` at `f`'s name where a broken
+//! `requires` of that call is reported.
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};

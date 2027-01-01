@@ -19,8 +19,9 @@ What the project serves from moddil.com, and what it deliberately does not.
 - Most ecosystems grow a **central service that builds depend on**: crates.io, npm, PyPI and the Go
   module proxy and checksum database. Each is a single point of failure, an attack target and a
   naming authority. Moddil's packages have none
-  ([`packages-and-supply-chain.md`: Hosting: plain git](packages-and-supply-chain.md#hosting-plain-git)),
-  so the website must not bring one back through the side door.
+  ([`packages-and-supply-chain.md`: Hosting: plain
+  git](packages-and-supply-chain.md#hosting-plain-git)), so the website must not bring one back
+  through the side door.
 - The services the specs need are scattered: vanity names, advisories, the playground, learning
   materials, toolchain downloads, ecosystem runs and dashboards. This document gathers them.
 
@@ -30,7 +31,8 @@ What the project serves from moddil.com, and what it deliberately does not.
   CI from a public git repository, which stays the source of truth. Anyone can mirror the files,
   and an outage of the site never breaks a build: at worst it delays the first fetch of a standard
   mod, which a lockfile, a vendored copy or a local mirror already avoids
-  ([`packages-and-supply-chain.md`: Local repositories and working copies](packages-and-supply-chain.md#local-repositories-and-working-copies)).
+  ([`packages-and-supply-chain.md`: Local repositories and working
+  copies](packages-and-supply-chain.md#local-repositories-and-working-copies)).
 - **No accounts and no login.** The site holds no user data. There are no cookies; if traffic is
   counted at all, it is counted in aggregate, without cookies or fingerprinting.
 - **The toolchain sends nothing.** It fetches from moddil.com only what the user asked for (a
@@ -83,8 +85,9 @@ What the project serves from moddil.com, and what it deliberately does not.
 Standard mod names are URLs on moddil.com, so whoever controls the domain controls where a *new*
 fetch of `moddil.com/net` goes. Existing users are protected: their lockfiles pin the commit, the
 tree hash and the signing key, and a changed key is flagged
-([`packages-and-supply-chain.md`: Lockfile and vendoring](packages-and-supply-chain.md#lockfile-and-vendoring)).
-New users are not, so the domain is guarded like a signing key:
+([`packages-and-supply-chain.md`: Lockfile and
+vendoring](packages-and-supply-chain.md#lockfile-and-vendoring)). New users are not, so the domain
+is guarded like a signing key:
 
 - registrar lock, with renewal several years ahead;
 - two-factor authentication on the registrar, DNS and mail accounts, held by more than one person;
@@ -119,8 +122,8 @@ New users are not, so the domain is guarded like a signing key:
 - **Netlify:** it reads per-path headers and redirects the same way, so it would also work.
   Cloudflare Pages is the host.
 - **GitHub Pages:** it does not set custom headers, so `/play` cannot have COOP and COEP.
-- **A site generator of Moddil's own:** Astro (Starlight) already does layout, navigation and search;
-  `moddil doc` emits only what Moddil's own tool can.
+- **A site generator of Moddil's own:** Astro (Starlight) already does layout, navigation and
+  search; `moddil doc` emits only what Moddil's own tool can.
 
 ## Prior art
 

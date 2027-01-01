@@ -257,9 +257,9 @@ impl Machine<'_> {
         }
     }
 
-    /// After built-in function `which`, if it is `Buf`'s, gave `result` for `values`: the allocator calls it
-    /// needs (`alloc.make.1`, `alloc.keep.1`), with `result` stored at `dest`, and the caller
-    /// continuing at `target` once they are made. `false` if it needs none.
+    /// After built-in function `which`, if it is `Buf`'s, gave `result` for `values`: the allocator
+    /// calls it needs (`alloc.make.1`, `alloc.keep.1`), with `result` stored at `dest`, and the
+    /// caller continuing at `target` once they are made. `false` if it needs none.
     pub(super) fn buf_allocs(
         &mut self,
         which: Intrinsic,

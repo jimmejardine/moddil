@@ -15,11 +15,11 @@
 
 ## Problem
 
-- The language has no defined way to change, no named decision makers, and no plan for the community,
-  security response or funding that a long-lived language needs.
+- The language has no defined way to change, no named decision makers, and no plan for the
+  community, security response or funding that a long-lived language needs.
 - **Transitions made in a crisis go badly.** Python's founder stepped down abruptly in 2018, and the
-  project had to invent its governance afterwards; Rust's moderation and leadership crises in 2021 and
-  2023 showed how hard it is to fix governance under pressure.
+  project had to invent its governance afterwards; Rust's moderation and leadership crises in 2021
+  and 2023 showed how hard it is to fix governance under pressure.
 - **Funding is fragile**: many languages depend on one company or a few sponsors.
 - **The name** can be used for incompatible forks unless it is protected.
 
@@ -74,7 +74,8 @@ The proposal process sketched in [`evolution.md`](evolution.md), formalised:
 - Agents may author **proposals, implementations and reviews**.
 - **Agent reviews and approvals count as humans' do.**
 - Every contribution and review is recorded as **agent- or human-authored**, as in the audit trail
-  ([`packages-and-supply-chain.md`: Audit trail in git](packages-and-supply-chain.md#audit-trail-in-git)).
+  ([`packages-and-supply-chain.md`: Audit trail in
+  git](packages-and-supply-chain.md#audit-trail-in-git)).
 - **Humans break ties**: when reviews split, or agents and humans disagree, the human reviewers
   decide.
 - An agent cannot certify that it has the right to contribute, so **its operator signs the DCO**.
@@ -119,7 +120,8 @@ The `moddil/*` mods ([`stdlib.md`](stdlib.md)) follow these rules on top of the 
 - **The policy is permissive**: community mods, books, talks, courses and "for Moddil" products may
   use the name freely.
 - **Implementations** may call themselves "Moddil <edition>" only if they pass that edition's
-  conformance suite ([`definition.md`: Open implementations, protected name](definition.md#open-implementations-protected-name)).
+  conformance suite ([`definition.md`: Open implementations, protected
+  name](definition.md#open-implementations-protected-name)).
 - **Forks** that change the language must use a different name.
 
 ### Funding
@@ -143,7 +145,8 @@ The `moddil/*` mods ([`stdlib.md`](stdlib.md)) follow these rules on top of the 
 - **Community mods** publish OSV advisories in their own repositories.
 - `moddil audit` and `moddil outdated` read every advisory repository the user lists; the project's
   is listed by default. An advisory never bypasses the cooldown automatically; taking a fix early
-  is an explicit override ([`packages-and-supply-chain.md`: Randomised cooldown](packages-and-supply-chain.md#randomised-cooldown)).
+  is an explicit override ([`packages-and-supply-chain.md`: Randomised
+  cooldown](packages-and-supply-chain.md#randomised-cooldown)).
 
 ## Fit check against the reference examples
 

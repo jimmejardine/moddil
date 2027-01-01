@@ -1,4 +1,5 @@
-// covers: simd.type.1, simd.make.1, simd.ops.1, simd.ops.2, simd.ops.3, simd.mask.1, simd.reduce.1, simd.shuffle.1
+// covers: simd.type.1, simd.make.1, simd.ops.1, simd.ops.2, simd.ops.3, simd.mask.1, simd.reduce.1
+// covers: simd.shuffle.1
 
 test "lanes are built, read and written" {
     let a: Simd<f32, 4> = Simd::from_array([1.0, 2.0, 3.0, 4.0]);

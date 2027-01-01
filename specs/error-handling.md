@@ -42,31 +42,36 @@ was not handled.**
 
 Notes:
 - **Integer division (D6).** Like Rust, the compiler inserts the check rather than relying on the
-  hardware. The hardware differs: x86 `idiv` and WASM `i32.div_s` trap, while AArch64 `sdiv` returns 0.
-  The check makes behaviour, messages and traces identical on every target. It costs a compare and
-  branch next to a 20–90-cycle divide, and is elided for known non-zero divisors (constants, a
-  `NonZero` type). `checked_div` returns `Option`.
+  hardware. The hardware differs: x86 `idiv` and WASM `i32.div_s` trap, while AArch64 `sdiv`
+  returns 0. The check makes behaviour, messages and traces identical on every target. It costs a
+  compare and branch next to a 20–90-cycle divide, and is elided for known non-zero divisors
+  (constants, a `NonZero` type). `checked_div` returns `Option`.
 - **Overflow (D5)** traps in every build, so debug and release behave the same and wrong values are
   never silent. Checks cost typically 1–5% and are elided where range analysis or refinements prove
   safety. Wrapping (`+%`, `Wrapping<T>`), `checked_*` and `saturating_*` are explicit
   ([`numerics.md`: Overflow traps](numerics.md#overflow-traps)).
-- **Contracts (D13)**: a failed contract assertion ([Contracts and verification](correctness.md)) traps
-  (class 3); untrusted input is handled by validated newtypes that return errors.
+- **Contracts (D13)**: a failed contract assertion ([Contracts and verification](correctness.md))
+  traps (class 3); untrusted input is handled by validated newtypes that return errors.
 
 ## Results and effects
 
 ### The difference
 
-**`Result` (value).** The error is part of the return type: `fn parse(s) -> Result<Config, ParseError>`.
+**`Result` (value).** The error is part of the return type: `fn parse(s) -> Result<Config,
+ParseError>`.
 - Good: it is data. You can store it, collect it, or send it between tasks.
 - Bad: making a function fallible changes its return type, and that spreads to every caller.
-- Bad: `?` inside a closure returns from the closure, not from the function around it ([Why `Result`-only languages duplicate higher-order APIs](#why-result-only-languages-duplicate-higher-order-apis)).
+- Bad: `?` inside a closure returns from the closure, not from the function around it ([Why
+  `Result`-only languages duplicate higher-order
+  APIs](#why-result-only-languages-duplicate-higher-order-apis)).
 
 **Effect.** The return type stays `Config`, and failure is in the effect row:
-`fn parse(s) -> Config with fail(ParseError)`. Raising performs the `fail` effect; a handler further up
-the stack decides what happens. Because functions can be **generic over effects**, one higher-order
-function works for fallible and infallible callers alike ([Why `Result`-only languages duplicate higher-order APIs](#why-result-only-languages-duplicate-higher-order-apis)). It is the same mechanism as Moddil's
-other effects ([Effects and capabilities as a unifying idea](effects-and-capabilities.md)).
+`fn parse(s) -> Config with fail(ParseError)`. Raising performs the `fail` effect; a handler further
+up the stack decides what happens. Because functions can be **generic over effects**, one
+higher-order function works for fallible and infallible callers alike ([Why `Result`-only languages
+duplicate higher-order APIs](#why-result-only-languages-duplicate-higher-order-apis)). It is the
+same mechanism as Moddil's other effects ([Effects and capabilities as a unifying
+idea](effects-and-capabilities.md)).
 
 **Moddil has both, linked:**
 ```
@@ -90,7 +95,8 @@ fn lookup(key: &Key) -> Value with on_missing: OnMissing {
 ```
 
 There is no built-in recovery effect, so ordinary errors never pay for one
-([`effects-and-capabilities.md`: Effects are traits passed implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly)).
+([`effects-and-capabilities.md`: Effects are traits passed
+implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly)).
 
 ### Why `Result`-only languages duplicate higher-order APIs
 
@@ -129,8 +135,8 @@ fn load_all(paths: List<Path>) -> List<Config> {
 }
 ```
 
-The cost: `map` is compiled per combination of effects (monomorphised, as Rust does with generics) or
-receives a hidden handler argument (Koka). The happy path stays at Rust speed.
+The cost: `map` is compiled per combination of effects (monomorphised, as Rust does with generics)
+or receives a hidden handler argument (Koka). The happy path stays at Rust speed.
 
 ## Propagation, matching and try blocks
 
@@ -157,10 +163,9 @@ let config = try { load(p)? } catch {
 ```
 
 - A `catch` handles only the variants it lists. **The remaining variants propagate automatically.**
-- **How arms are named (D18).** A named error type is matched by its name: `DecodeError(e)` binds the
-  whole value, and `LinkError::Taken(c)` matches one variant through its enum path. Nothing is
-  flattened, so two error enums that
-  share a variant name never clash:
+- **How arms are named (D18).** A named error type is matched by its name: `DecodeError(e)` binds
+  the whole value, and `LinkError::Taken(c)` matches one variant through its enum path. Nothing is
+  flattened, so two error enums that share a variant name never clash:
 
   ```rust
   try { create(req)? } catch {
@@ -175,7 +180,8 @@ let config = try { load(p)? } catch {
 ### Try blocks
 
 - `try { … }` evaluates to `Result<T, E>`, where `E` is inferred from the `?`s inside it, or to
-  `Option<T>` when its `?`s are on `Option` ([`types.md`: Optional values and invalid states](types.md#optional-values-and-invalid-states)).
+  `Option<T>` when its `?`s are on `Option` ([`types.md`: Optional values and invalid
+  states](types.md#optional-values-and-invalid-states)).
 - `try { … } catch { … }` is shorthand for matching that result.
 - `return` and `break` inside a try block leave the function or loop as usual; only `?` is scoped.
   The block's error type is always inferred, because unions are open (Rust's unstable
@@ -220,7 +226,8 @@ Every **entry point** must have an *empty* failure set:
 - `main` (it returns an explicit exit status, never an escaped error);
 - task bodies at spawn;
 - exported and FFI functions and callbacks;
-- tier endpoints (handlers of `server` components etc., [Distributed and multi-tier programs](distribution.md));
+- tier endpoints (handlers of `server` components etc., [Distributed and multi-tier
+  programs](distribution.md));
 - effect handlers.
 
 If anything remains, compilation fails, and the error lists each unhandled variant with the chain of
@@ -229,14 +236,15 @@ If anything remains, compilation fails, and the error lists each unhandled varia
 **Tests are the one exemption:** an error that escapes a test body fails that test, with its
 error return trace ([`testing.md`: Errors inside tests](testing.md#errors-inside-tests)).
 
-**Ignored results:** dropping a `Result` silently is a compile error (not a warning, as `must_use` is
-in Rust). An explicit discard is allowed and requires a reason string (D14), such as
-`discard(r, "best-effort cache warm")`, so it is visible in reviews and semantic diffs ([Diffs, code review and version control](semantic-vcs.md)).
+**Ignored results:** dropping a `Result` silently is a compile error (not a warning, as `must_use`
+is in Rust). An explicit discard is allowed and requires a reason string (D14), such as `discard(r,
+"best-effort cache warm")`, so it is visible in reviews and semantic diffs ([Diffs, code review and
+version control](semantic-vcs.md)).
 
 ### Tasks and concurrency
 
-- No fire-and-forget (D4). Long-running background work (servers, pollers) is a child of a long-lived
-  scope, typically the service's root scope, whose handler supervises and restarts it.
+- No fire-and-forget (D4). Long-running background work (servers, pollers) is a child of a
+  long-lived scope, typically the service's root scope, whose handler supervises and restarts it.
 - A task's errors are delivered at its **join point** and must be handled there.
 - **Several tasks can fail at once. The first error wins (D15).** It cancels the sibling tasks and
   propagates from the scope. The scope's error type is the union of its children's errors, so `?`
@@ -246,7 +254,8 @@ in Rust). An explicit discard is allowed and requires a reason string (D14), suc
   `e.suppressed()`, an iterator of `&dyn Error`, and `e.notes()` for its context notes (D16); both
   appear in `Display` and in traces.
 - **"First" is by completion time**, so on a real runtime it can vary between runs; under
-  `runtime-sim` it is seed-controlled and replayable ([Determinism and reproducibility](determinism.md)).
+  `runtime-sim` it is seed-controlled and replayable ([Determinism and
+  reproducibility](determinism.md)).
 - **`escape` is not an error.** A task that performs `escape v` wins the scope the same way, and
   the siblings are cancelled, but nothing is reported or suppressed
   ([`closures.md`: Control flow out of a lambda](closures.md#control-flow-out-of-a-lambda)).
@@ -254,9 +263,10 @@ in Rust). An explicit discard is allowed and requires a reason string (D14), suc
   `parallel_map_all` returns `Vec<Result<U, E>>`: each child reifies its own outcome
   (`try { f(x)? }`), so a failed item is data rather than a scope failure, no sibling is
   cancelled, and every item runs to the end. Only cancellation of the enclosing scope, or a trap
-  ([`lifecycle.md`: Traps: the process by default, isolated scopes on request](lifecycle.md#traps-the-process-by-default-isolated-scopes-on-request)),
-  stops it early.
-- **Cancellation** is a distinct outcome, not an error, but it must still be accounted for at the join.
+  ([`lifecycle.md`: Traps: the process by default, isolated scopes on
+  request](lifecycle.md#traps-the-process-by-default-isolated-scopes-on-request)), stops it early.
+- **Cancellation** is a distinct outcome, not an error, but it must still be accounted for at the
+  join.
 
 ## Error types
 
@@ -271,8 +281,10 @@ in Rust). An explicit discard is allowed and requires a reason string (D14), suc
 - Unlike Rust, no `From` conversions are needed to combine errors from different sources; the sets
   simply union.
 - **Explicit at mod boundaries.** Public functions of a mod declare their error set (consistent with
-  [Effects and capabilities as a unifying idea](effects-and-capabilities.md) and [LLMs as first-class programmers](agent-interface.md)). Inference stays local, which helps incremental builds ([Build times](build-times.md)) and makes
-  semantic diffs meaningful ("`parse()` can now fail with `Io`", [Diffs, code review and version control](semantic-vcs.md)).
+  [Effects and capabilities as a unifying idea](effects-and-capabilities.md) and [LLMs as
+  first-class programmers](agent-interface.md)). Inference stays local, which helps incremental
+  builds ([Build times](build-times.md)) and makes semantic diffs meaningful ("`parse()` can now
+  fail with `Io`", [Diffs, code review and version control](semantic-vcs.md)).
 
 **Context is a note after `?` (D16).** A string after `?` attaches a note to the error as it
 propagates:
@@ -301,13 +313,16 @@ fn start(p: Path) -> App {
   errors.
   - Debug builds: on by default (cheap per-task buffer).
   - Release builds: configurable (off, bounded, or sampled).
-- **Origin capture** (Rust's `Backtrace`): opt-in per error type or in debug builds, since a full stack
-  walk is expensive.
-- **Async-aware:** traces include the chain of task spawn sites; across tiers they link through trace
-  IDs ([Distributed and multi-tier programs](distribution.md), [Observability and debuggability](observability.md)).
+- **Origin capture** (Rust's `Backtrace`): opt-in per error type or in debug builds, since a full
+  stack walk is expensive.
+- **Async-aware:** traces include the chain of task spawn sites; across tiers they link through
+  trace IDs ([Distributed and multi-tier programs](distribution.md), [Observability and
+  debuggability](observability.md)).
 - **Traps (class 3)** always capture a full trace.
 - Traces join the task-aware stacks and flight-recorder dumps described in
-  [`observability.md`: Task-aware stacks and the task tree](observability.md#task-aware-stacks-and-the-task-tree)–[`observability.md`: Flight recorder and replay](observability.md#flight-recorder-and-replay).
+  [`observability.md`: Task-aware stacks and the task
+  tree](observability.md#task-aware-stacks-and-the-task-tree)–[`observability.md`: Flight recorder
+  and replay](observability.md#flight-recorder-and-replay).
 
 ### Caller locations
 
@@ -375,7 +390,8 @@ and P0709):
 **Traps (class 3)** are where cleanup is hard. A trap terminates the process by default; a scope
 that opts into isolation is unwound on this rare path instead, running drops, poisoning held
 sync cells and abandoning linear values
-([`lifecycle.md`: Traps: the process by default, isolated scopes on request](lifecycle.md#traps-the-process-by-default-isolated-scopes-on-request)).
+([`lifecycle.md`: Traps: the process by default, isolated scopes on
+request](lifecycle.md#traps-the-process-by-default-isolated-scopes-on-request)).
 
 ## State of the art: what to take, what to avoid
 
@@ -408,24 +424,28 @@ sync cells and abandoning linear values
 - Non-resumable `fail`, compiled to the return channel; no unwinding for errors.
 - Error return traces (debug on, release configurable).
 - `errdefer`.
-- First error wins in task scopes, with sibling errors suppressed onto it; cancellation as a separate outcome.
+- First error wins in task scopes, with sibling errors suppressed onto it; cancellation as a
+  separate outcome.
 - Traps (class 3) terminate the process by default.
 
 ## Background
 
 The problem and the state of the art that led to this design.
 
-- **Problem.** Exceptions hide control flow; error codes get ignored; `Result` types are explicit but
-  noisy; panics/abort are coarse. Composing error types across libraries is painful (Rust's
+- **Problem.** Exceptions hide control flow; error codes get ignored; `Result` types are explicit
+  but noisy; panics/abort are coarse. Composing error types across libraries is painful (Rust's
   `thiserror`/`anyhow` split shows this).
-- **State of the art.** Rust `Result` + `?`; Swift typed `throws`; Zig error unions with inferred error
-  sets and error return traces; Go explicit `error` values; Erlang "let it crash" plus supervisors.
+- **State of the art.** Rust `Result` + `?`; Swift typed `throws`; Zig error unions with inferred
+  error sets and error return traces; Go explicit `error` values; Erlang "let it crash" plus
+  supervisors.
 - **Directions.** Errors as an *effect* (`fail(E)`) so they are visible in signatures but cheap to
-  propagate; inferred error sets (Zig) to reduce boilerplate; mandatory handling; error return traces
-  for free; a clear split between *recoverable errors* and *bugs* (a bug traps,
-  [Three outcome classes](#three-outcome-classes)). Error propagation must also respect linear
-  values ([Memory: ownership, borrowing and sharing](memory.md)): a path that propagates an error while holding an open transaction has to consume it.
-  Absence is *not* an error: "not found" is an `Option` ([`types.md`: Optional values and invalid states](types.md#optional-values-and-invalid-states)), and `or_fail` converts explicitly.
+  propagate; inferred error sets (Zig) to reduce boilerplate; mandatory handling; error return
+  traces for free; a clear split between *recoverable errors* and *bugs* (a bug traps, [Three
+  outcome classes](#three-outcome-classes)). Error propagation must also respect linear values
+  ([Memory: ownership, borrowing and sharing](memory.md)): a path that propagates an error while
+  holding an open transaction has to consume it. Absence is *not* an error: "not found" is an
+  `Option` ([`types.md`: Optional values and invalid
+  states](types.md#optional-values-and-invalid-states)), and `or_fail` converts explicitly.
 
 ## Alternatives considered
 

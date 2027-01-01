@@ -10,16 +10,16 @@ Docs and tests are detailed in [`docs.md`](docs.md); the agent-facing API in
 
 Every tool (build, test, formatter, linter, docs, language server, debugger, profiler, agent API) is
 a client of the same query engine running in the compiler cache process
-([`build-times.md`: Cached builds](build-times.md#cached-builds)). Tools therefore never disagree about what the code means,
-and all of them are fast because the cache process is warm.
+([`build-times.md`: Cached builds](build-times.md#cached-builds)). Tools therefore never disagree
+about what the code means, and all of them are fast because the cache process is warm.
 
 **Lessons:**
 - *Fragmentation:* JavaScript (webpack, vite, esbuild; eslint, prettier; jest, vitest) and Python
   (pip, poetry, conda; black, flake8) spend enormous effort choosing and configuring tools that
   disagree with each other.
 - *Success:* Go (`go build`, `gofmt`, `go vet`), Rust (Cargo, rustfmt, Clippy, rust-analyzer), Zig,
-  Deno (format, lint, test, doc, bench, compile and LSP in one binary), and uv and ruff (one fast tool
-  replacing many).
+  Deno (format, lint, test, doc, bench, compile and LSP in one binary), and uv and ruff (one fast
+  tool replacing many).
 
 ## Commands
 
@@ -41,8 +41,8 @@ and all of them are fast because the cache process is warm.
 | `graph` | Export the build graph ([Extensibility without fragmentation](#extensibility-without-fragmentation)) |
 | `toolchain` | Install and select toolchain versions ([Toolchain installation and versions](#toolchain-installation-and-versions)) |
 
-Every command supports `--format json`, with stable diagnostic codes, so tools and agents never parse
-human-oriented text.
+Every command supports `--format json`, with stable diagnostic codes, so tools and agents never
+parse human-oriented text.
 
 **As built:** `moddil explain <file> [item]` prints, as source in the formatter's layout, what
 the compiler writes for the program's own items, or for one (`Point`, `Counter::bump`): the impls
@@ -64,7 +64,8 @@ or `no checks left`.
 ## Formatter
 
 - **Canonical.** Like `gofmt` and Black, the formatter has no style options. Source text is a print
-  of the canonical AST ([LLMs as first-class programmers](agent-interface.md), [Diffs, code review and version control](semantic-vcs.md)), so formatting never appears in a diff.
+  of the canonical AST ([LLMs as first-class programmers](agent-interface.md), [Diffs, code review
+  and version control](semantic-vcs.md)), so formatting never appears in a diff.
 - Comments and blank-line grouping are part of the AST and are preserved.
 - `moddil fmt --check` runs in CI; editors format on save.
 - **No line width, and no setting.**
@@ -90,8 +91,8 @@ or `no checks left`.
 - **The lint set stays small.** Many classic lints are type errors in Moddil: unhandled errors (R3),
   undeclared effects and capabilities, unit mismatches, data races.
 - **Custom lints are mods:** pure, sandboxed comptime functions over the semantic model
-  ([`comptime.md`](comptime.md)). They give Clippy-style power without plugin trust problems, and run
-  in the same cache process.
+  ([`comptime.md`](comptime.md)). They give Clippy-style power without plugin trust problems, and
+  run in the same cache process.
 - **Limits:** lint mods follow comptime's fuel, memory and caching rules, and
   `moddil build --timings` attributes their cost per lint. A lint runs only if the consuming project
   enables it, never just because a dependency ships it. Being pure, they need no security review.
@@ -106,8 +107,10 @@ or `no checks left`.
 - The cache process speaks **LSP**, so any LSP editor works.
 - Moddil-specific features:
   - hovers showing effects, error sets, units, capabilities and contracts;
-  - inlay hints at suspension points ([`closures.md`: Seeing suspension points](closures.md#seeing-suspension-points));
-  - the active handler stack in tests and simulations ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global));
+  - inlay hints at suspension points ([`closures.md`: Seeing suspension
+    points](closures.md#seeing-suspension-points));
+  - the active handler stack in tests and simulations ([`determinism.md`: Handlers are scoped, not
+    global](determinism.md#handlers-are-scoped-not-global));
   - `explain` expansions inline;
   - a semantic diff view ([Diffs, code review and version control](semantic-vcs.md)).
 - **As built (M2f):** `moddil lsp` gives diagnostics, hover (types, signatures with effects,
@@ -126,8 +129,10 @@ or `no checks left`.
 - **Task-aware:** the task tree, each task's stack, and what each task is blocked on
   ([`observability.md`](observability.md)).
 - Pretty-printers generated from static reflection, so user types display well without extra code.
-- **Time travel** through record and replay ([`determinism.md`: Record and replay](determinism.md#record-and-replay)).
-- Works across live update ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)).
+- **Time travel** through record and replay ([`determinism.md`: Record and
+  replay](determinism.md#record-and-replay)).
+- Works across live update ([`build-times.md`: Live update (debug
+  builds)](build-times.md#live-update-debug-builds)).
 - Bare metal: through the GDB stubs of QEMU and Renode ([`freestanding.md`](freestanding.md)).
 - **As built:** a release build's line tables, which `gdb` reads as they are (Linux; macOS
   through `dsymutil`, Windows none yet). A breakpoint where a trap is recorded shows the
@@ -140,7 +145,8 @@ or `no checks left`.
 - Counters for slow-path reference-count operations
   ([`memory.md`: Biased reference counting](memory.md#biased-reference-counting)).
 - Effect-level tracing ([`observability.md`](observability.md)).
-- Build profiling with `moddil build --timings` ([`build-times.md`: Budgets](build-times.md#budgets)).
+- Build profiling with `moddil build --timings` ([`build-times.md`:
+  Budgets](build-times.md#budgets)).
 
 ## Toolchain installation and versions
 
@@ -173,15 +179,15 @@ or `no checks left`.
 
 ## Budgets
 
-Tool latencies follow [`build-times.md`: Budgets](build-times.md#budgets): keystroke to diagnostics under 100 ms;
-`fmt` and `lint` effectively instant on a warm cache process.
+Tool latencies follow [`build-times.md`: Budgets](build-times.md#budgets): keystroke to diagnostics
+under 100 ms; `fmt` and `lint` effectively instant on a warm cache process.
 
 ### Playground: learning without a REPL
 
-A REPL, script mode and notebook mode are non-goals ([`requirements.md`: Non-goals](requirements.md#non-goals)): a
-REPL session would need exceptions to R3, borrow scopes, linear values, task scopes and
-redefinition. Quick, REPL-style learning comes from **compilation fast enough to re-run the whole
-program on every edit**, in an **in-browser playground**:
+A REPL, script mode and notebook mode are non-goals ([`requirements.md`:
+Non-goals](requirements.md#non-goals)): a REPL session would need exceptions to R3, borrow scopes,
+linear values, task scopes and redefinition. Quick, REPL-style learning comes from **compilation
+fast enough to re-run the whole program on every edit**, in an **in-browser playground**:
 
 - **No server.** The playground is static files at `moddil.com/play` ([`web.md`](web.md)).
   The compiler itself runs as WASM in the page (the Rust compiler built for
@@ -201,9 +207,11 @@ program on every edit**, in an **in-browser playground**:
   everyone who opens the link sees exactly the same output.
 - **Learning material:** a guided tour (in the style of the Go tour and the Rust Book); a "Run"
   button on every documentation example (examples are tests,
-  [`testing.md`: Examples are tests](testing.md#examples-are-tests)); runnable error-explanation pages.
+  [`testing.md`: Examples are tests](testing.md#examples-are-tests)); runnable error-explanation
+  pages.
 - **On the desktop**, `moddil run --watch` gives the same loop: re-check and re-run on save, with
-  live update for long-running programs ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)).
+  live update for long-running programs ([`build-times.md`: Live update (debug
+  builds)](build-times.md#live-update-debug-builds)).
 - **Costs and risks:** the compiler's download size (loaded lazily, estimated in the tens of MB)
   and compile speed in the browser against the budget above, measured with the playground
   ([`roadmap.md`: P52](roadmap.md#showcases)). The playground is a tier-1

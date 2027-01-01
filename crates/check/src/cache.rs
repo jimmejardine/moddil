@@ -9,8 +9,9 @@
 //! program trusts (`moddil_sema::Program::trusted`): its bodies are not checked, and the
 //! entry's diagnostics are shown. A method made from a derive function's template for another
 //! mod's type is checked in every program, and a mod with a diagnostic in such a method (or
-//! in any made from a template) gets no entry: it is checked each time. What a check of the whole program finds (the items, the
-//! effects, what is reached from the mods that are checked) is found either way.
+//! in any made from a template) gets no entry: it is checked each time. What a check of the whole
+//! program finds (the items, the effects, what is reached from the mods that are checked) is found
+//! either way.
 //!
 //! A program checked whole with no errors is kept whole as well ([`moddil_sema::Kept`]: its
 //! items, its effects, its diagnostics), under a key of all its mods: a later command on

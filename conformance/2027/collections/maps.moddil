@@ -1,4 +1,5 @@
-// covers: coll.map.1, coll.map.2, coll.set.1, coll.hash.1, coll.hash.2, coll.hash.derive.1, coll.core.1
+// covers: coll.map.1, coll.map.2, coll.set.1, coll.hash.1, coll.hash.2, coll.hash.derive.1
+// covers: coll.core.1
 
 use core::collections::{HashMap, HashSet, Map, Set, hash_of};
 

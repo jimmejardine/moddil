@@ -33,8 +33,8 @@ of the tour with its explanations and spec links in its `//!` overview:
 
 The tour is real Moddil source, a dogfood program that checks itself (built in slice S9d).
 
-- It lives in **`tour/shorty/`** at the repository root: a real mod with a manifest and `src/*.moddil`
-  files ([`modules.md`: Mods and modules](modules.md#mods-and-modules)).
+- It lives in **`tour/shorty/`** at the repository root: a real mod with a manifest and
+  `src/*.moddil` files ([`modules.md`: Mods and modules](modules.md#mods-and-modules)).
 - **Each section is a module** (`types`, `links`, `routes`, `serve`, `main`). Its `//!`
   overview carries this page's explanations and spec links, and the mod overview gives the reading
   order ([`docs.md`: Overviews](docs.md#overviews-mod-module-and-group-docs)).
@@ -47,8 +47,8 @@ The tour is real Moddil source, a dogfood program that checks itself (built in s
 - **Its libraries are the standard mods, written in Moddil** (since M2 slices M2c and M2d), under
   [`mods/`](../mods/README.md): `collections`, `sync`, `rand`, `serde`, `net` (with `http`),
   `sim` and `runtime` (the root capabilities). It names them through
-  the umbrella mod [`mods/moddil/`](../mods/moddil/README.md), which re-exports them. `moddil run tour/shorty`
-  serves real HTTP/1.1, natively, on the MIR interpreter and as WebAssembly under Node.
+  the umbrella mod [`mods/moddil/`](../mods/moddil/README.md), which re-exports them. `moddil run
+  tour/shorty` serves real HTTP/1.1, natively, on the MIR interpreter and as WebAssembly under Node.
 - **Gates, run in CI** ([`roadmap.md`: How work is built](roadmap.md#how-work-is-built)):
   - **M0:** the tour parses and passes the type, effect and ownership checks;
   - **M2:** its tests pass, including the simulated-network test under `moddil/runtime-sim`.
@@ -61,8 +61,8 @@ Where the source differs from the page it replaced, the gaps below say why.
 ## What the tour leaves out
 
 Contracts (`requires`, `ensures`), ownership beyond the basics (views, `.to_rc()`), linear types,
-`defer`, generics and traits, units, GPUs, multi-tier placement and freestanding builds. Each has its
-own document in the [index](README.md).
+`defer`, generics and traits, units, GPUs, multi-tier placement and freestanding builds. Each has
+its own document in the [index](README.md).
 
 ## Gaps the tour exposed
 
@@ -72,17 +72,23 @@ tour's code uses each answer.
 From the first draft of the tour:
 
 - effects are traits used after `with`, how handlers are defined, how a handler gets its own
-  dependencies, and `spawn` being an effect ([Effects are traits passed implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly),
-  [Defining handlers](effects-and-capabilities.md#defining-handlers), [Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers),
-  [The effect catalogue](effects-and-capabilities.md#the-effect-catalogue));
+  dependencies, and `spawn` being an effect ([Effects are traits passed
+  implicitly](effects-and-capabilities.md#effects-are-traits-passed-implicitly), [Defining
+  handlers](effects-and-capabilities.md#defining-handlers), [Effects inside
+  handlers](effects-and-capabilities.md#effects-inside-handlers), [The effect
+  catalogue](effects-and-capabilities.md#the-effect-catalogue));
 - the HTTP router, server and client ([HTTP](stdlib.md#http));
-- the `RefinementError` a validated newtype raises ([Validated newtypes](correctness.md#validated-newtypes-lightweight-refinements));
+- the `RefinementError` a validated newtype raises ([Validated
+  newtypes](correctness.md#validated-newtypes-lightweight-refinements));
 - `?!` for a call that cannot fail, and how `catch` arms name an error union's members
-  ([This cannot fail here](error-handling.md#this-cannot-fail-here), [Matching removes what it handles](error-handling.md#matching-removes-what-it-handles));
+  ([This cannot fail here](error-handling.md#this-cannot-fail-here), [Matching removes what it
+  handles](error-handling.md#matching-removes-what-it-handles));
 - the `Sim` API and its standard faults ([The `Sim` API](determinism.md#the-sim-api));
 - an unhandled `?` inside a test fails that test with its error return trace
   ([Errors inside tests](testing.md#errors-inside-tests));
-- typed argument access and the named `sysexits.h` exit codes ([`lifecycle.md`: Typed, layered configuration](lifecycle.md#typed-layered-configuration), [Conventional exits](lifecycle.md#conventional-exits)).
+- typed argument access and the named `sysexits.h` exit codes ([`lifecycle.md`: Typed, layered
+  configuration](lifecycle.md#typed-layered-configuration), [Conventional
+  exits](lifecycle.md#conventional-exits)).
 
 Found when the tour became source (slice S9d):
 
@@ -91,7 +97,8 @@ Found when the tour became source (slice S9d):
 2. A type's function and its method may share a name, told apart by `self`:
    `Response::status(s)` and `r.status()` ([`types.md`: Traits](types.md#traits)).
 3. A handler can be installed from a borrow, `with Net = &net { net.listen(port)? … }`
-   ([`effects-and-capabilities.md`: Defining handlers](effects-and-capabilities.md#defining-handlers)).
+   ([`effects-and-capabilities.md`: Defining
+   handlers](effects-and-capabilities.md#defining-handlers)).
 4. A task that uses a handler a `with` installs is spawned into a scope opened inside that `with`
    (E0610 otherwise), as the simulated-network test does
    ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)).

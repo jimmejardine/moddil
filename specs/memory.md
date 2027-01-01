@@ -18,7 +18,8 @@ linear types are in [`resources.md`](resources.md).
 | **Destructors are rare and infallible** | Drop glue is generated; a hand-written `fn drop(self)` lives with its type and cannot fail or suspend. `defer` follows the same rules; `errdefer` may fail, and its error is suppressed ([`resources.md`](resources.md)). |
 
 Together these give memory safety and data-race freedom without a GC, without `Send`/`Sync`
-traits and without lifetime annotations ([`concurrency.md`: No `Send` / `Sync`](concurrency.md#no-send--sync)).
+traits and without lifetime annotations ([`concurrency.md`: No `Send` /
+`Sync`](concurrency.md#no-send--sync)).
 
 ## Ownership and RAII
 
@@ -30,7 +31,8 @@ traits and without lifetime annotations ([`concurrency.md`: No `Send` / `Sync`](
 - Moving transfers ownership; the source can no longer be used (checked at compile time).
 - **There are no special constructors.**
   - A value comes into existence only through a literal that supplies every field, e.g.
-    `Conn { socket, session }`. This follows from definite initialisation ([`types.md`: Optional values and invalid states](types.md#optional-values-and-invalid-states)).
+    `Conn { socket, session }`. This follows from definite initialisation ([`types.md`: Optional
+    values and invalid states](types.md#optional-values-and-invalid-states)).
   - The literal is pure: it cannot suspend or fail.
   - With private fields, only the type's own module can write the literal, so its creator
     functions enforce the invariants.
@@ -38,11 +40,16 @@ traits and without lifetime annotations ([`concurrency.md`: No `Send` / `Sync`](
     acquire resources.
   - There is no `this` before the literal, so a partially constructed object can never be observed.
   - If creation fails or is cancelled midway, the resources acquired so far are owned locals and
-    are dropped. Linear ones must be consumed on that path ([Resources: affine and linear](resources.md#resources-affine-and-linear)).
+    are dropped. Linear ones must be consumed on that path ([Resources: affine and
+    linear](resources.md#resources-affine-and-linear)).
   - Creation may suspend; drop may not. Async teardown is a linear type's explicit `close` or
-    `commit` ([Resources: affine and linear](resources.md#resources-affine-and-linear), [`resources.md`: Construction may suspend; drop may not](resources.md#construction-may-suspend-drop-may-not)).
+    `commit` ([Resources: affine and linear](resources.md#resources-affine-and-linear),
+    [`resources.md`: Construction may suspend; drop may
+    not](resources.md#construction-may-suspend-drop-may-not)).
 - **Drop must not suspend and must not fail.** The compiler checks this: a drop implementation has
-  an empty effect set. Finalisation that can fail or needs a decision is a linear type ([Resources: affine and linear](resources.md#resources-affine-and-linear), [`resources.md`: Cleanup that can fail](resources.md#cleanup-that-can-fail)).
+  an empty effect set. Finalisation that can fail or needs a decision is a linear type ([Resources:
+  affine and linear](resources.md#resources-affine-and-linear), [`resources.md`: Cleanup that can
+  fail](resources.md#cleanup-that-can-fail)).
 - Unique ownership covers more than people expect: singly linked lists, trees, ASTs with owned
   children and builder patterns need no rc at all.
 
@@ -59,8 +66,8 @@ lifetimes appear.
 | `x: &mut T` | Exclusive borrow | Inaccessible |
 | `x: T` | Move (ownership transferred) | Gone |
 
-Because a shared borrow's address cannot be observed or stored, the compiler may pass it **by value or
-by pointer**, whichever is cheaper (as Swift and Hylo do). Small types travel in registers.
+Because a shared borrow's address cannot be observed or stored, the compiler may pass it **by value
+or by pointer**, whichever is cheaper (as Swift and Hylo do). Small types travel in registers.
 
 ### Rules
 
@@ -87,7 +94,8 @@ by pointer**, whichever is cheaper (as Swift and Hylo do). Small types travel in
 
 ### Returning borrows
 
-A function may return a borrow or a view ([View types](#view-types)) derived from its borrowed parameters:
+A function may return a borrow or a view ([View types](#view-types)) derived from its borrowed
+parameters:
 
 - **Methods**: the result derives from `self`.
 - **Free functions**: the result derives from *all* borrowed parameters (conservative default).
@@ -134,7 +142,8 @@ the program, so there is nothing to protect.
   `const` makes anything else static explicitly.
 - **Still second-class.** There is no `'static` and no new type, so a `&str` is still not stored in
   owned data: a struct with a `&str` field is a [view type](#view-types). Text a struct owns is a
-  `String`, inline when short ([`text.md`: Short strings are stored inline](text.md#short-strings-are-stored-inline)).
+  `String`, inline when short ([`text.md`: Short strings are stored
+  inline](text.md#short-strings-are-stored-inline)).
 
 ## View types
 
@@ -143,7 +152,8 @@ A **view type** is a struct or container whose fields hold borrows, declared wit
 second-class, like a borrow:
 
 - It can be created, kept in locals, passed *down* the call stack, nested in other views, returned
-  under the [Returning borrows](#returning-borrows) rules, and lent to structured child tasks ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)).
+  under the [Returning borrows](#returning-borrows) rules, and lent to structured child tasks
+  ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)).
 - It can never be stored in owned data, captured by an escaping closure, or sent to detached work.
 - **Viewness is infectious**: a generic container instantiated with a borrow (`Vec<&Node>`,
   `Map<Name, &Node>`) is itself a view type.
@@ -195,14 +205,18 @@ let back = shared.weak()       // Weak<Node>: does not keep it alive; upgrade() 
   allocator in scope; an `Rc` records its allocator only when it is not the default one, so default
   rcs pay nothing. Arenas stay borrow-based: arena allocations are views tied to the arena's scope
   and cannot become `Rc`s
-  ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
+  ([`freestanding.md`: Memory without an operating
+  system](freestanding.md#memory-without-an-operating-system)).
 - RC cannot collect cycles. Back-edges (parent pointers, doubly-linked `prev`) use `Weak`, which is
   **core**, beside `Rc`, because the header layout and biased counting must know about weak counts.
 - **There is no garbage collector.** Cycles are avoided by design: `Weak` for back-edges, arenas
   and indices for graphs. Debug builds and the simulator run a cycle detector that reports leaked
   rc cycles with their allocation sites.
-- Passing an `Rc` as a shared borrow (`&Rc<T>`) does **not** touch the count. Only `.share()` does ([`values.md`: `.share()` for reference counts](values.md#share-for-reference-counts)).
-- The compiler keeps the allocation of an `Rc` taken apart for the next one a function makes (Perceus-style reuse, [`mir.md`: Reference counting](mir.md#reference-counting)). It removes no inc/dec pairs: borrowing leaves none to remove.
+- Passing an `Rc` as a shared borrow (`&Rc<T>`) does **not** touch the count. Only `.share()` does
+  ([`values.md`: `.share()` for reference counts](values.md#share-for-reference-counts)).
+- The compiler keeps the allocation of an `Rc` taken apart for the next one a function makes
+  (Perceus-style reuse, [`mir.md`: Reference counting](mir.md#reference-counting)). It removes no
+  inc/dec pairs: borrowing leaves none to remove.
 
 ### rc contents are immutable
 
@@ -277,10 +291,11 @@ Notes:
 - The paper reports roughly a 20% speed-up over always-atomic RC on Swift benchmarks.
 - Biased RC does **not** help many threads cloning the same rc concurrently (cache-line contention
   is unchanged). Moddil mitigates this differently: child tasks *borrow* an rc without touching its
-  count ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)), removing most of the clones Rust needs for
-  `'static` spawns.
-- The merge-queue drain is part of the runtime-handler contract ([R2](requirements.md#firm-requirements),
-  [`runtime.md`: Runtime contract](runtime.md#runtime-contract)). On single-threaded WASM every count is the owner count.
+  count ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)), removing most
+  of the clones Rust needs for `'static` spawns.
+- The merge-queue drain is part of the runtime-handler contract
+  ([R2](requirements.md#firm-requirements), [`runtime.md`: Runtime
+  contract](runtime.md#runtime-contract)). On single-threaded WASM every count is the owner count.
 
 **One lowering, and a one-thread build.** The threaded lowering is always used, so tests run the
 code that ships. On one thread, the owner's path costs a task-id compare and a plain increment or
@@ -291,7 +306,8 @@ A one-thread build, and WASM, make every count the owner count
 depends on the runtime.
 
 - An rc's destructor runs on **whichever thread drops the last reference**. Destructors must not
-  rely on thread identity. This is one reason linear values cannot be rc'd ([Resources: affine and linear](resources.md#resources-affine-and-linear)).
+  rely on thread identity. This is one reason linear values cannot be rc'd ([Resources: affine and
+  linear](resources.md#resources-affine-and-linear)).
 
 ## Zero-copy I/O
 
@@ -299,8 +315,9 @@ Goal: data arrives from a NIC (or disk, or GPU) and is consumed without ever bei
 
 1. **The buffer is an owned resource.** The NIC DMA-writes into pool memory (io_uring provided
    buffers, AF_XDP UMEM, DPDK mbufs). The runtime/net mod hands out a `Packet`: a unique value whose
-   type carries its memory space (e.g. `Buffer<@dma(nic0)>`, [Concurrency across GPUs and accelerators](accelerators.md)). Dropping it returns
-   the slot to the ring. Moving it moves a pointer and a length.
+   type carries its memory space (e.g. `Buffer<@dma(nic0)>`, [Concurrency across GPUs and
+   accelerators](accelerators.md)). Dropping it returns the slot to the ring. Moving it moves a
+   pointer and a length.
 2. **Validate once, access in place.** `moddil/serde` uses compile-time reflection to generate
    accessor views over the bytes (FlatBuffers / Cap'n Proto / SBE style). Validation happens once at
    the boundary and produces a validated type, which also implements the untrusted-data rule of
@@ -369,12 +386,13 @@ with Alloc = &frame {
 
 - **Ambient, not an effect in signatures.** `Alloc` is never written after `with` in a signature,
   and never inferred into one, like the ambient write-only effects
-  ([`effects-and-capabilities.md`: The effect catalogue](effects-and-capabilities.md#the-effect-catalogue)).
-  So allocation does not spread into every signature: a library that grows a `Vec` uses whatever
-  allocator its caller installed. Where a rule needs to know whether code allocates (a
-  `#[no_alloc]` function, a program whose manifest has `alloc = "checked"`, a profile with no
-  heap), the compiler works it out from what the code calls
-  ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
+  ([`effects-and-capabilities.md`: The effect
+  catalogue](effects-and-capabilities.md#the-effect-catalogue)). So allocation does not spread into
+  every signature: a library that grows a `Vec` uses whatever allocator its caller installed. Where
+  a rule needs to know whether code allocates (a `#[no_alloc]` function, a program whose manifest
+  has `alloc = "checked"`, a profile with no heap), the compiler works it out from what the code
+  calls ([`freestanding.md`: Memory without an operating
+  system](freestanding.md#memory-without-an-operating-system)).
 - **Installed like any handler.** `with Alloc = … { … }` takes a value or a borrow of an allocator,
   and the innermost one wins. **There are no `_in(alloc)` constructors**: a value that must use a
   particular allocator is built inside its own `with Alloc = … { … }` block, so there is one way to
@@ -396,9 +414,9 @@ with Alloc = &frame {
   on the arena. Change it outside the block, or build the value inside and return it.
 - **Handlers and tasks.** A trait's handler installed outside the block cannot be used in it,
   since it could keep what the block allocates, unless its trait promises it keeps nothing
-  (`trait Log: KeepsNothing`, unsafe to implement as the promise is unchecked); a task started in the block allocates from the
-  arena too, so its scope is opened inside the block. Implementing `Alloc` is unsafe code: an
-  allocator gives memory the program writes to.
+  (`trait Log: KeepsNothing`, unsafe to implement as the promise is unchecked); a task started in
+  the block allocates from the arena too, so its scope is opened inside the block. Implementing
+  `Alloc` is unsafe code: an allocator gives memory the program writes to.
 - **`#[no_alloc]` is unchanged.** It forbids any call into an allocator, whichever one is in scope
   ([`performance.md`: Hot-path guarantees](performance.md#hot-path-guarantees)); installing an
   arena does not make allocation allowed there.
@@ -423,12 +441,13 @@ The problem and the state of the art that led to this design.
 **State of the art.**
 - **Rust**: the reference point for safe, GC-free memory management.
 - **Modern GCs** (ZGC, Shenandoah, Go's concurrent GC) have made pauses sub-millisecond for many
-  workloads. "GC = random delays" is less true than it was, but throughput and memory overhead remain.
-- **Perceus** (Koka, Lean 4): compile-time reference counting with reuse analysis. Most RC operations
-  are removed, and functional code can update in place.
+  workloads. "GC = random delays" is less true than it was, but throughput and memory overhead
+  remain.
+- **Perceus** (Koka, Lean 4): compile-time reference counting with reuse analysis. Most RC
+  operations are removed, and functional code can update in place.
 - **Lobster**: compile-time RC elision with ownership inference.
-- **Vale**: generational references, so memory-safety checks happen at runtime but cheaply, without a
-  borrow checker.
+- **Vale**: generational references, so memory-safety checks happen at runtime but cheaply, without
+  a borrow checker.
 - **Zig/Odin**: explicit allocators passed around, arenas everywhere, with very simple semantics.
 - **Pony ORCA**: per-actor GC with no global pauses.
 

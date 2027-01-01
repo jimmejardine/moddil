@@ -820,7 +820,8 @@ fn from_f32(x: f32, form: int, to: int) -> u32 {
 
 /// Every conversion of an `int`: row `gy` is a value, each that is an `int`, and column `gx`
 /// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
-/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`). Then the `char` with the value for its code.
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`). Then the `char` with the
+/// value for its code.
 #[kernel]
 fn converts_int(p: &Table, out: &mut Tile) {
     let (x, y) = (out.x, out.y);

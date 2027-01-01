@@ -141,7 +141,8 @@ impl Checker<'_> {
                 let (value, n) = (*value, n.clone());
                 let t = self.infer(value);
                 let t = self.norm(&t);
-                // Each element is a copy of the one value, or a clone of it (`expr.array.repeat.1`).
+                // Each element is a copy of the one value, or a clone of it
+                // (`expr.array.repeat.1`).
                 if let Some(clone) = self.items.lang_ref(Lang::Clone) {
                     self.require(t.clone(), clone, self.range(value));
                 }

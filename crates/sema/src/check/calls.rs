@@ -1182,8 +1182,8 @@ impl Checker<'_> {
     }
 }
 
-/// Whether `t` carries a `Secret` (the prelude's, `secret.1`): it is one, or names one through its type
-/// arguments or its fields. `seen` holds the ADTs already looked into.
+/// Whether `t` carries a `Secret` (the prelude's, `secret.1`): it is one, or names one through its
+/// type arguments or its fields. `seen` holds the ADTs already looked into.
 fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> bool {
     match t {
         Ty::Adt(a, _, args) => {

@@ -1,4 +1,5 @@
-// covers: contract.ensures.1, contract.old.1, contract.trait.1, expr.index.1, expr.arith.overflow.1, trap.1
+// covers: contract.ensures.1, contract.old.1, contract.trait.1, expr.index.1, expr.arith.overflow.1
+// covers: trap.1
 
 // What a function's `ensures` seems to prove where it is called, and does not: each function
 // here holds a check that a compiler which takes a callee's `ensures` for a fact must keep.

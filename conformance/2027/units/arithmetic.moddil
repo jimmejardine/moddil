@@ -1,4 +1,6 @@
-// covers: unit.dim.1, unit.dim.2, unit.decl.1, unit.decl.2, unit.type.1, unit.type.2, unit.lit.1, unit.conv.1, unit.conv.2, unit.op.add.1, unit.op.mul.1, unit.op.mul.2, unit.op.3, unit.erase.1
+// covers: unit.dim.1, unit.dim.2, unit.decl.1, unit.decl.2, unit.type.1, unit.type.2, unit.lit.1
+// covers: unit.conv.1, unit.conv.2, unit.op.add.1, unit.op.mul.1, unit.op.mul.2, unit.op.3
+// covers: unit.erase.1
 
 dimension Length;
 dimension Time;

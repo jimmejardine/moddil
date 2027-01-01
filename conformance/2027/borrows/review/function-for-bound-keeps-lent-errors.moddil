@@ -1,7 +1,7 @@
 // covers: view.borrow.6
 //
-// A bound whose first argument is a place that keeps borrows lets what is given for it keep the second:
-// the function with the bound lends it no borrow of a local.
+// A bound whose first argument is a place that keeps borrows lets what is given for it keep the
+// second: the function with the bound lends it no borrow of a local.
 
 fn churn() -> int {
     let z: Vec<int> = [99];

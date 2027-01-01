@@ -12,12 +12,13 @@ Moddil gets **data-race freedom by construction** from three ingredients:
    cells.
 2. **Structured concurrency as the only way to start a task**: every task has a parent scope and
    finishes before that scope ends.
-3. **Suspension is an effect**, not a function colour ([Effects and capabilities as a unifying idea](effects-and-capabilities.md)).
+3. **Suspension is an effect**, not a function colour ([Effects and capabilities as a unifying
+   idea](effects-and-capabilities.md)).
 
 ## No `Send` / `Sync`
 
-Rust needs `Send` and `Sync` because it has non-thread-safe sharing (`Rc`, `Cell`, `RefCell`). Moddil
-has none:
+Rust needs `Send` and `Sync` because it has non-thread-safe sharing (`Rc`, `Cell`, `RefCell`).
+Moddil has none:
 
 | Way to reach data | Why it is race-free across tasks |
 |---|---|
@@ -29,7 +30,8 @@ has none:
 
 So **every type is sendable**, and there are no auto traits to learn, infer, or get wrong in
 generic bounds. The one exception is `unsafe` code, which must uphold these rules itself (and is
-visible in capabilities, [Package management and supply-chain security](packages-and-supply-chain.md)).
+visible in capabilities, [Package management and supply-chain
+security](packages-and-supply-chain.md)).
 
 ## Tasks and borrowing
 
@@ -80,14 +82,16 @@ Rules:
   and the task, ends before the handler does; spawning it into a scope opened outside the `with`
   is a compile error (E0610). Handlers installed around the scope reach its tasks as they reach
   any code ([`tour.md`: Gaps](tour.md#gaps-the-tour-exposed), 4).
-- **Spawning a closure that can fail is marked twice.** `c.spawn(|| serve(conn)?)?`: the closure raises its own errors with `?`, and the
-  `spawn` call, which passes a closure that can fail, is marked, as `xs.visit(|x| f(x)?)?` is
-  ([`closures.md`: Effects flow through](closures.md#effects-flow-through)). Every way an error
-  leaves stays visible ([`tour.md`: Gaps](tour.md#gaps-the-tour-exposed), 5).
+- **Spawning a closure that can fail is marked twice.** `c.spawn(|| serve(conn)?)?`: the closure
+  raises its own errors with `?`, and the `spawn` call, which passes a closure that can fail, is
+  marked, as `xs.visit(|x| f(x)?)?` is ([`closures.md`: Effects flow
+  through](closures.md#effects-flow-through)). Every way an error leaves stays visible ([`tour.md`:
+  Gaps](tour.md#gaps-the-tour-exposed), 5).
 
 ## Shared mutable state
 
-All shared mutation goes through sync cells ([`memory.md`: rc contents are immutable](memory.md#rc-contents-are-immutable)):
+All shared mutation goes through sync cells ([`memory.md`: rc contents are
+immutable](memory.md#rc-contents-are-immutable)):
 
 - **Core intrinsics:** atomic loads/stores/RMW with explicit memory orderings, fences.
 - **`moddil/sync`:** `Atomic<T>`, `AtomicRc<T>`, `Mutex<T>`, `RwLock<T>`, channels, lock-free
@@ -117,11 +121,12 @@ can flag it.
 
 **Software transactional memory is a library pattern, not a language feature.** Nothing in the
 core is needed: `atomically(|tx| …)` can take a closure whose effects are restricted to an `Stm`
-trait ([`effects-and-capabilities.md`: Restricted code is one mechanism](effects-and-capabilities.md#restricted-code-is-one-mechanism)),
-so a retried body can do no I/O, `spawn` or `suspend`, and immutable `Rc` contents make snapshots
-cheap. It is not in the standard mods; community mods may provide it. *Why:* logging every read
-and write allocates (so it is unusable under `#[no_alloc]`), contention causes retry storms, and it
-is unavailable in freestanding builds and on GPUs.
+trait ([`effects-and-capabilities.md`: Restricted code is one
+mechanism](effects-and-capabilities.md#restricted-code-is-one-mechanism)), so a retried body can do
+no I/O, `spawn` or `suspend`, and immutable `Rc` contents make snapshots cheap. It is not in the
+standard mods; community mods may provide it. *Why:* logging every read and write allocates (so it
+is unusable under `#[no_alloc]`), contention causes retry storms, and it is unavailable in
+freestanding builds and on GPUs.
 
 ## Patterns the model makes easy
 
@@ -166,9 +171,10 @@ A worked example, in the prelude with `parallel_map_all`, `parallel_for_each_mut
 `parallel_reduce` (the items halved into tasks the runtime's workers take, each result written
 to its place, or `limit` tasks sharing the items out; the output's places are `Option`s until
 uninitialised slots are a type, and there is no grain size or `Split` yet). It
-needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)), shared borrows
-([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
-([`closures.md`: Closure parameters: `Fn`, `FnMut`, `FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism
+needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)),
+shared borrows ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
+([`closures.md`: Closure parameters: `Fn`, `FnMut`,
+`FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism
 ([`error-handling.md`: Results and effects](error-handling.md#results-and-effects)) are enough.
 `parallel_map` runs on the CPU's workers only: a lambda that would be safe as a GPU kernel does not
 make the call dispatch to a GPU, which a program asks for through `gpu` itself
@@ -189,8 +195,8 @@ impl<T> [T] {
 }
 ```
 
-- `&self`, the items, is a read-only borrow, so the collection is **frozen for the whole call**. That
-  the collection is read-only is enforced by the compiler, not presumed.
+- `&self`, the items, is a read-only borrow, so the collection is **frozen for the whole call**.
+  That the collection is read-only is enforced by the compiler, not presumed.
 - `f: impl Fn…` means the closure may be called concurrently, so its captures are read-only.
 - Elements arrive as `&T` borrows; to own part of an element, the lambda copies it or takes an rc.
 
@@ -200,18 +206,19 @@ impl<T> [T] {
   children in a scope until a minimum grain size, which balances uneven per-element cost better than
   fixed chunks.
 - **Output:** pre-allocated as uninitialised slots that must each be written exactly once (a linear
-  type, [`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)). It is split in step with the input,
-  so each child writes its own disjoint range: no locks, no copying, and the type system checks that
-  every slot is filled. The one piece of `unsafe` lives in an audited place in the standard library,
-  never in user code.
+  type, [`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)).
+  It is split in step with the input, so each child writes its own disjoint range: no locks, no
+  copying, and the type system checks that every slot is filled. The one piece of `unsafe` lives in
+  an audited place in the standard library, never in user code.
 - When the scope ends, every child has finished, so the borrows end and the output is complete.
 
 **Errors, cancellation and limits**
 
 - If `f` fails, the first error cancels the sibling tasks and propagates; errors from siblings that
-  fail before stopping are attached to it as suppressed ([`error-handling.md`: Tasks and concurrency](error-handling.md#tasks-and-concurrency), D15).
-- `parallel_map_all` returns `Vec<Result<U, E>>` instead: each item's failure is captured as a value,
-  so nothing is cancelled and every item runs to completion, even when some fail.
+  fail before stopping are attached to it as suppressed ([`error-handling.md`: Tasks and
+  concurrency](error-handling.md#tasks-and-concurrency), D15).
+- `parallel_map_all` returns `Vec<Result<U, E>>` instead: each item's failure is captured as a
+  value, so nothing is cancelled and every item runs to completion, even when some fail.
 - `limit:` caps concurrency for I/O-bound work. Without it every item has a task, and the tasks
   run on the executor's workers, so CPU-bound work is bounded by the runtime's worker count.
 
@@ -228,7 +235,8 @@ on the result.
 **Related operations**
 
 - `parallel_for_each_mut(items: &mut [T], f: impl Fn(&mut T) with E)`: in-place updates; each
-  child receives its own disjoint `&mut` sub-slice (as in [Tasks and borrowing](#tasks-and-borrowing)).
+  child receives its own disjoint `&mut` sub-slice (as in [Tasks and
+  borrowing](#tasks-and-borrowing)).
 - `parallel_reduce(items, identity, f, combine)`: `combine` must be associative. For floating point,
   a **fixed split tree** gives the same result regardless of thread count
   ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)).
@@ -257,26 +265,27 @@ ecosystems into "sync" and "async" halves.
 **State of the art.**
 - **Rust**: `Send`/`Sync` traits plus ownership give compile-time freedom from data races. This is a
   real breakthrough.
-- **Erlang/BEAM**: share-nothing processes, message passing, supervisors, and preemptive scheduling of
-  millions of lightweight processes. It has the best story for fault tolerance.
+- **Erlang/BEAM**: share-nothing processes, message passing, supervisors, and preemptive scheduling
+  of millions of lightweight processes. It has the best story for fault tolerance.
 - **Go**: goroutines and channels make concurrency cheap and ergonomic, and there are no coloured
   functions.
 - **Pony**: reference capabilities (`iso`, `val`, `ref`, `tag`, …) give actors data-race freedom by
   construction, plus a per-actor GC (ORCA) with no stop-the-world pauses.
-- **Structured concurrency**: Trio (Python), Swift's `TaskGroup`, Kotlin coroutine scopes, and Java's
-  virtual threads plus `StructuredTaskScope`. A task's lifetime is bounded by its lexical scope, so
-  cancellation and errors propagate properly.
+- **Structured concurrency**: Trio (Python), Swift's `TaskGroup`, Kotlin coroutine scopes, and
+  Java's virtual threads plus `StructuredTaskScope`. A task's lifetime is bounded by its lexical
+  scope, so cancellation and errors propagate properly.
 
 **What still hurts.**
 - **Function colouring** (Bob Nystrom's "What color is your function?"). In Rust, C#, JS and Python,
-  `async` spreads through the codebase, and libraries split into sync and async variants. Rust async adds
-  `Pin`, `Send` bounds across `.await`, and executor lock-in (Tokio vs others).
+  `async` spreads through the codebase, and libraries split into sync and async variants. Rust async
+  adds `Pin`, `Send` bounds across `.await`, and executor lock-in (Tokio vs others).
 - Go has no compile-time protection against races. The race detector is dynamic and optional.
 - Erlang's isolation costs copying, and its raw compute performance is weak.
 - Rust's guarantees come with a learning curve that is still the most common complaint about the
   language.
 - Cancellation is an afterthought almost everywhere. Blocking reads (stdin, `accept`) ignore
-  shutdown, forcing workarounds such as pressing Enter after Ctrl-C or connecting to your own socket.
+  shutdown, forcing workarounds such as pressing Enter after Ctrl-C or connecting to your own
+  socket.
 - **No async constructors** in C#, JavaScript, Python, Java or C++. The workarounds (`CreateAsync`
   factories, two-phase `InitAsync`, `Lazy<Task<T>>`) give awkward APIs or leave invalid objects
   reachable.

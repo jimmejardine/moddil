@@ -29,8 +29,9 @@ Declared in the binary's or mod's manifest and checked across all dependencies.
 
 - The standard library is layered: `moddil/core-*` → `moddil/alloc` → the OS-backed standard
   library (the same split as Rust's `core`, `alloc` and `std`).
-- Mod manifests already declare supported targets ([`packages-and-supply-chain.md`: What a mod is](packages-and-supply-chain.md#what-a-mod-is)). A dependency that needs
-  an unavailable effect is a build error naming the effect and the dependency path that requires it.
+- Mod manifests already declare supported targets ([`packages-and-supply-chain.md`: What a mod
+  is](packages-and-supply-chain.md#what-a-mod-is)). A dependency that needs an unavailable effect is
+  a build error naming the effect and the dependency path that requires it.
 
 ## Entry points and boot
 
@@ -43,12 +44,13 @@ fn on_trap(info: &TrapInfo) -> ! { log_to_flash(info); system_reset() }
 ```
 
 - `#[entry]` replaces `main`.
-- A **trap handler is required**: what a trap (class 3, [`error-handling.md`: Three outcome classes](error-handling.md#three-outcome-classes))
-  does on bare metal (halt, reset, record to flash). Omitting it is a compile error.
+- A **trap handler is required**: what a trap (class 3, [`error-handling.md`: Three outcome
+  classes](error-handling.md#three-outcome-classes)) does on bare metal (halt, reset, record to
+  flash). Omitting it is a compile error.
 - R3 applies to entry points and interrupt handlers: every error is handled.
-- Low-level control: `#[link_section]`, `#[repr(align(…))]`, `#[naked]` functions, the interrupt calling convention,
-  position-independent code, red zone off, and target features (for example, no floating point in
-  kernel code).
+- Low-level control: `#[link_section]`, `#[repr(align(…))]`, `#[naked]` functions, the interrupt
+  calling convention, position-independent code, red zone off, and target features (for example, no
+  floating point in kernel code).
 - The toolchain **generates the linker script** from a declarative memory map in the manifest.
 
 ## Memory without an operating system
@@ -89,46 +91,48 @@ Three levels, from nothing to a full scheduler:
   fn tick(state: &Shared) { state.ticks.with(|t| *t += 1) }
   ```
 - Data shared between interrupts and the main loop goes through sync cells guarded by critical
-  sections. A compile-time **priority-ceiling analysis** (as in Rust's RTIC) makes this deadlock-free
-  and lock-free where priorities allow.
+  sections. A compile-time **priority-ceiling analysis** (as in Rust's RTIC) makes this
+  deadlock-free and lock-free where priorities allow.
 - **Floats in interrupt handlers** are allowed when the handler declares them,
   `#[interrupt(TIMER0, fpu)]`. Using floats without `fpu` is a compile error; the runtime
   enables lazy FPU state saving, and the stack analysis counts the extra frame.
 
 **L1: static tasks.**
-- A small runtime mod, `moddil/rt-embedded`, provides the scheduler handler with a fixed number of task
-  slots: **preemptive by priority by default** (driven by a timer interrupt), or cooperative as a
-  configuration option.
+- A small runtime mod, `moddil/rt-embedded`, provides the scheduler handler with a fixed number of
+  task slots: **preemptive by priority by default** (driven by a timer interrupt), or cooperative as
+  a configuration option.
 - Stackful tasks on bare metal need only a register-saving context switch, as in an RTOS.
 - **Each task's stack size is computed at compile time** by stack-depth analysis: no unbounded
-  recursion, and no indirect calls without a declared bound (see [`correctness.md`: Assurance levels per mod](correctness.md#assurance-levels-per-mod), level L1).
-  **The analysis covers all freestanding code:** interrupt handlers, tasks and the main loop, so a
-  stack overflow is impossible rather than a crash. Recursion and indirect calls declare a bound
-  (`#[max_depth(8)]`); L2 tasks with an allocator may opt out per task and use a guard region
-  instead.
+  recursion, and no indirect calls without a declared bound (see [`correctness.md`: Assurance levels
+  per mod](correctness.md#assurance-levels-per-mod), level L1). **The analysis covers all
+  freestanding code:** interrupt handlers, tasks and the main loop, so a stack overflow is
+  impossible rather than a crash. Recursion and indirect calls declare a bound (`#[max_depth(8)]`);
+  L2 tasks with an allocator may opt out per task and use a guard region instead.
 - Structured concurrency still holds: the root scope lasts as long as the program.
 
 **L2: freestanding with an allocator and a full scheduler.** Executors behave as in hosted mode
-([`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors)), minus the OS I/O reactor.
+([`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors)), minus the OS
+I/O reactor.
 
 ## Hardware access
 
-- **Typed register views.** Memory-mapped registers are typed, volatile-only views generated from the
-  vendor's SVD description by comptime code reading an embedded file (as svd2rust does, but without a
-  build script).
+- **Typed register views.** Memory-mapped registers are typed, volatile-only views generated from
+  the vendor's SVD description by comptime code reading an embedded file (as svd2rust does, but
+  without a build script).
 - **Hardware access is a capability**, scoped to a peripheral or address range (`mmio(UART0)`). A
-  driver mod can only touch its own registers (the Tock and Hubris idea), and the capability shows in
-  signatures, audits and semantic diffs.
+  driver mod can only touch its own registers (the Tock and Hubris idea), and the capability shows
+  in signatures, audits and semantic diffs.
 - **Inline assembly** is an intrinsic behind `unsafe` and an `asm` capability.
-- **Bit-exact layouts:** `#[repr(C)]`, `#[repr(packed)]`, bitfields in packed structs, and **arbitrary-width
-  integers** (`u3`, `i24`, as in Zig).
+- **Bit-exact layouts:** `#[repr(C)]`, `#[repr(packed)]`, bitfields in packed structs, and
+  **arbitrary-width integers** (`u3`, `i24`, as in Zig).
 
 ## Observability and debugging
 
 - Logging uses the compile-time interned events of [`observability.md`](observability.md): only an
   event ID plus arguments go over the wire (defmt-style), via a debug probe, UART or RTT.
 - Traps write their trace into a fixed buffer.
-- Live update ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)) and record/replay are not available on bare
+- Live update ([`build-times.md`: Live update (debug
+  builds)](build-times.md#live-update-debug-builds)) and record/replay are not available on bare
   metal by default.
 
 ## Testing on the host
@@ -145,8 +149,8 @@ The project does no hardware-in-the-loop testing. Bare-metal support is verified
 
 ### Test pyramid
 
-1. **Host simulation of hardware effects** ([Testing on the host](#testing-on-the-host)): logic and drivers against simulated handlers, on
-   every commit.
+1. **Host simulation of hardware effects** ([Testing on the host](#testing-on-the-host)): logic and
+   drivers against simulated handlers, on every commit.
 2. **QEMU** (system mode): real cross-compiled binaries boot, take interrupts, switch tasks and trap
    correctly. Built into the test runner, e.g. `moddil test --target thumbv7m-none --runner qemu`.
    Results and exit codes come back over **semihosting**; `-icount` gives deterministic instruction
@@ -177,8 +181,8 @@ below must be checked against current QEMU and Renode documentation when targets
 
 **Covered well** (most of what a language toolchain has to prove): code generation per architecture,
 ABI and calling conventions, boot and linker scripts, interrupt entry and exit, context switching,
-traps, volatile MMIO, the MMU and privilege levels, stack-depth limits (guard regions), and multi-core
-behaviour via QEMU's multi-threaded emulation.
+traps, volatile MMIO, the MMU and privilege levels, stack-depth limits (guard regions), and
+multi-core behaviour via QEMU's multi-threaded emulation.
 
 **Residual risks and mitigations:**
 
@@ -193,11 +197,12 @@ A bare-metal target is **tier 1 only if a free emulator runs its full test suite
 
 ### Architectures and boards
 
-- **Architecture support** (code generation, ABI, boot, interrupts, tasks) is the toolchain's job and
-  is tested in emulators ([Architecture coverage](#architecture-coverage)).
-- **Board support** (pins, peripherals, clocks, radios, special units such as the RP2040's PIO) lives
-  in HAL and board mods. They are tested in Renode where a model exists, always under host
-  simulation ([Testing on the host](#testing-on-the-host)), and on real hardware by their authors and users.
+- **Architecture support** (code generation, ABI, boot, interrupts, tasks) is the toolchain's job
+  and is tested in emulators ([Architecture coverage](#architecture-coverage)).
+- **Board support** (pins, peripherals, clocks, radios, special units such as the RP2040's PIO)
+  lives in HAL and board mods. They are tested in Renode where a model exists, always under host
+  simulation ([Testing on the host](#testing-on-the-host)), and on real hardware by their authors
+  and users.
 
 | Device | What it is | Moddil support | Testable by the project |
 |---|---|---|---|
@@ -213,9 +218,9 @@ A bare-metal target is **tier 1 only if a free emulator runs its full test suite
 and M33, x86_64 bare metal and AArch64 `virt`; others are tier 3
 ([`targets.md`: Target names and tiers](targets.md#target-names-and-tiers)).
 
-In short: Raspberry Pi computers are ordinary hosted targets and fully testable. Pico-class and modern
-Arduino boards are covered at the architecture level, with peripherals depending on HAL mods and
-emulator models. Classic 8-bit Arduinos are a stretch. Xtensa-based ESP32s are out of scope.
+In short: Raspberry Pi computers are ordinary hosted targets and fully testable. Pico-class and
+modern Arduino boards are covered at the architecture level, with peripherals depending on HAL mods
+and emulator models. Classic 8-bit Arduinos are a stretch. Xtensa-based ESP32s are out of scope.
 
 ### Proving the profile end to end
 

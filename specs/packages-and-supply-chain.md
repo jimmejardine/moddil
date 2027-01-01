@@ -22,14 +22,15 @@ Package managers made code reuse trivially easy, and in doing so made the depend
 largest attack surface in modern software:
 
 - **Code execution at install or build time**: npm `postinstall`, Python `setup.py`, Rust `build.rs`
-  and proc macros all run arbitrary code on the developer's machine. The 2025 npm worms spread this way.
+  and proc macros all run arbitrary code on the developer's machine. The 2025 npm worms spread this
+  way.
 - **Ambient authority**: any dependency, however deep, can open sockets, read `~/.ssh` or spawn
   processes. A left-pad library has the same power as your web server.
 - **Fast-moving attacks**: a hijacked maintainer account publishes a malicious version (`chalk` and
   `debug` in 2025, `ua-parser-js` in 2021), and every project with a `^1.2` range picks it up within
   hours.
-- **Long-con attacks**: the `xz-utils` backdoor (CVE-2024-3094) lived in release tarballs that did not
-  match the repository.
+- **Long-con attacks**: the `xz-utils` backdoor (CVE-2024-3094) lived in release tarballs that did
+  not match the repository.
 - **Typosquatting**, account takeover and maintainer burnout.
 - **Transitive dependency counts** in the hundreds or thousands that nobody reviews.
 
@@ -53,12 +54,16 @@ largest attack surface in modern software:
 
 A mod is the unit of:
 - **Versioning**: semver, with editions for the language ([Language evolution](evolution.md)).
-- **Compilation and caching** ([Build times](build-times.md)): interface hash vs implementation hash (see
-  [`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)).
-- **Capabilities** ([Package management and supply-chain security](packages-and-supply-chain.md)): the manifest declares which capabilities the mod may require (`Net`, `Fs`,
-  `ffi`, `Gpu`, `unsafe`, …). The compiler rejects any use beyond them.
-- **Targets**: native, WASM (R1), GPU-kernel-safe, and so on. A mod declares which targets it supports.
-- **Audit** ([Package management and supply-chain security](packages-and-supply-chain.md)): reviews and attestations attach to a mod version.
+- **Compilation and caching** ([Build times](build-times.md)): interface hash vs implementation hash
+  (see [`build-times.md`: Language rules that decide build
+  speed](build-times.md#language-rules-that-decide-build-speed)).
+- **Capabilities** ([Package management and supply-chain security](packages-and-supply-chain.md)):
+  the manifest declares which capabilities the mod may require (`Net`, `Fs`, `ffi`, `Gpu`, `unsafe`,
+  …). The compiler rejects any use beyond them.
+- **Targets**: native, WASM (R1), GPU-kernel-safe, and so on. A mod declares which targets it
+  supports.
+- **Audit** ([Package management and supply-chain security](packages-and-supply-chain.md)): reviews
+  and attestations attach to a mod version.
 
 **The word "mod"** is part of the name Moddil. A mod is a package; a module is a
 file inside it ([`modules.md`: Mods and modules](modules.md#mods-and-modules)). Moddil has no `mod`
@@ -66,8 +71,8 @@ keyword, but readers coming from Rust expect one, so documentation and diagnosti
 (package)" on first use, and the [glossary](glossary.md) keeps the distinction.
 
 **What one mod produces:** at most **one library** and any number of **executables**
-([`modules.md`: Library and executables](modules.md#library-and-executables)). Several libraries means
-several mods, usually in one repository. *Why:* each library needs its own version, capability
+([`modules.md`: Library and executables](modules.md#library-and-executables)). Several libraries
+means several mods, usually in one repository. *Why:* each library needs its own version, capability
 ceiling and audit record anyway.
 
 Illustrative manifest (the file, `moddil.toml`, is specified in
@@ -94,16 +99,16 @@ supported = ["native", "wasm-wasi", "wasm-browser"]
 - Fetching a version is a shallow fetch of the tagged tree, not a clone of the history.
 - **Private mods** use ordinary git credentials; there's nothing extra to configure.
 - **Repositories that disappear** (deleted, renamed, force-pushed) are handled by vendoring
-  ([Lockfile and vendoring](#lockfile-and-vendoring)). Teams that want a cache run an ordinary git mirror of their own.
+  ([Lockfile and vendoring](#lockfile-and-vendoring)). Teams that want a cache run an ordinary git
+  mirror of their own.
 
 ### Names are URLs
 
-- A mod's name is where it lives: `github.com/jimme/hashiverse-protocol`, `git.example.com/team/ledger`.
-  Names are unambiguous, and no naming authority is needed.
+- A mod's name is where it lives: `github.com/jimme/hashiverse-protocol`,
+  `git.example.com/team/ledger`. Names are unambiguous, and no naming authority is needed.
 - **Vanity domains** separate the name from the host: `moddil.com/net` serves an HTTPS `<meta>`
-  redirect to the real repository (as Go's `go-import`), so the owner can move hosts without renaming
-  the mod. The project's own domain, and what else it serves, is in
-  [`web.md`](web.md).
+  redirect to the real repository (as Go's `go-import`), so the owner can move hosts without
+  renaming the mod. The project's own domain, and what else it serves, is in [`web.md`](web.md).
 - In these specs, `moddil/…` is shorthand for the standard mods under the project's own domain
   (illustration only).
 - **Look-alike names.** With no naming authority, typosquatting is caught locally:
@@ -116,39 +121,40 @@ supported = ["native", "wasm-wasi", "wasm-browser"]
 
 - **A version is a git tag**: `v1.4.2`, or `protocol/v1.4.2` for one of several mods in the same
   repository.
-- **The major is part of the path**: `github.com/x/y` is v0/v1, and `github.com/x/y/v2` is a different
-  mod. A build contains **at most one version per major** of each mod.
+- **The major is part of the path**: `github.com/x/y` is v0/v1, and `github.com/x/y/v2` is a
+  different mod. A build contains **at most one version per major** of each mod.
 - **Before 1.0, the minor is the major**, as in Cargo: `0.3` → `0.4` is breaking and
   `0.3.1` → `0.3.2` is compatible. The compiler's semver check enforces this, so pre-1.0 mods can
   move fast and upgrades stay safe.
-- **Minimal version selection** within a major: each mod states the minimum version it needs, and the
-  build uses the highest of those minimums. It is deterministic, needs no solver, and never picks a
-  version nobody asked for.
+- **Minimal version selection** within a major: each mod states the minimum version it needs, and
+  the build uses the highest of those minimums. It is deterministic, needs no solver, and never
+  picks a version nobody asked for.
 
 **Why this doesn't make upgrading harder:**
-- **Within a major, upgrades are free.** Any mod can raise the minimum, and semver (checked, [Semver is checked by the compiler](#semver-is-checked-by-the-compiler))
-  guarantees nothing breaks.
-- **Across majors, migration is gradual.** `x` and `x/v2` are different mods, so library A can stay on
-  v1 while library B moves to v2, and both build together. The ecosystem never has to upgrade in
+- **Within a major, upgrades are free.** Any mod can raise the minimum, and semver (checked, [Semver
+  is checked by the compiler](#semver-is-checked-by-the-compiler)) guarantees nothing breaks.
+- **Across majors, migration is gradual.** `x` and `x/v2` are different mods, so library A can stay
+  on v1 while library B moves to v2, and both build together. The ecosystem never has to upgrade in
   lockstep.
-- **The real cost**: if A exposes v1's `Foo` and B takes v2's `Foo`, they are different types and need
-  a conversion. Cargo has the same problem. The fix is the "semver trick": v1 re-exports v2's
+- **The real cost**: if A exposes v1's `Foo` and B takes v2's `Foo`, they are different types and
+  need a conversion. Cargo has the same problem. The fix is the "semver trick": v1 re-exports v2's
   unchanged types, so they *are* the same type.
 - **Migration is mechanical.** Renames and moves are inferred from the two versions
   ([`semantic-vcs.md`](semantic-vcs.md)), and libraries can ship replacement rules
-  ([`evolution.md`: Design](evolution.md#design)), so `moddil migrate` and `moddil fix` can upgrade consumers from
-  v1 to v2.
+  ([`evolution.md`: Design](evolution.md#design)), so `moddil migrate` and `moddil fix` can upgrade
+  consumers from v1 to v2.
 
 ### Semver is checked by the compiler
 
 - `moddil publish` compares the new version's public API, effects, error sets and capabilities with
-  the previous tag. It **refuses a breaking change without a major bump**, then creates a signed tag.
+  the previous tag. It **refuses a breaking change without a major bump**, then creates a signed
+  tag.
 - For a mod with the `unsafe` capability, `publish` also requires its tests to pass under the unsafe
   checker ([`unsafe.md`: Checking](unsafe.md#checking)).
 - Anyone can create a tag by hand, so **`moddil update` re-runs the check** on the consumer's side:
   "`1.5.0` removes `Parser.reset`, which breaks `1.4`; treat as a major?".
-- Within a major, the semver promise is therefore a guarantee rather than a hope, which is what makes
-  one-version-per-major painless.
+- Within a major, the semver promise is therefore a guarantee rather than a hope, which is what
+  makes one-version-per-major painless.
 
 ### Lockfile and vendoring
 
@@ -158,8 +164,8 @@ supported = ["native", "wasm-wasi", "wasm-browser"]
 - **Trust on first use.** The hash, not the tag or git's SHA-1, is what is trusted:
   - a re-fetch with a different hash is a hard error (a re-tagged release is detected);
   - a change of signing key is flagged, as with an SSH host-key change.
-- **Vendoring is built in**: `moddil vendor` copies the locked sources into the repository, so builds
-  survive deleted repositories and work offline.
+- **Vendoring is built in**: `moddil vendor` copies the locked sources into the repository, so
+  builds survive deleted repositories and work offline.
 
 ```
 # moddil.lock (illustration only)
@@ -195,13 +201,14 @@ github.com/acme/json                  v2 → v3 available (major)
 - **Transitive interaction**: if a new release of A requires B ≥ 1.5 and B 1.5 is still in its
   cooldown, `update` holds A back and says why.
 - **A release's age** is measured from the later of its tag date and the date this
-  project first saw the tag, which `update` and `outdated` record in the lockfile. Tag dates are set by
-  the author and can be backdated; first sight cannot. A first `add` has to trust the tag date, so it
-  shows the date and warns when the release is recent.
+  project first saw the tag, which `update` and `outdated` record in the lockfile. Tag dates are set
+  by the author and can be backdated; first sight cannot. A first `add` has to trust the tag date,
+  so it shows the date and warns when the release is recent.
 
 ### Capability-scoped dependencies
 
-Two layers, both enforced by the compiler ([Effects and capabilities as a unifying idea](effects-and-capabilities.md)):
+Two layers, both enforced by the compiler ([Effects and capabilities as a unifying
+idea](effects-and-capabilities.md)):
 - **A ceiling per mod**: the manifest declares the capabilities the mod may use (`Net`, `Fs`, `Env`,
   `spawn`, `Time`, `ffi`, `unsafe`, …). A JSON parser that uses `Net` fails to build.
 - **Authority flows as values** (object capabilities): a library only gets the capabilities its
@@ -210,7 +217,8 @@ Two layers, both enforced by the compiler ([Effects and capabilities as a unifyi
 - **Capability diffs on upgrade**: "`acme/json` 2.1 → 2.2 now requests `Net`" is shown by `outdated`
   and `update`, and needs an explicit acceptance.
 - **FFI is a capability.** C code can do anything, so `ffi` and `unsafe` are declared, visible to
-  every consumer, and treated as high risk by audits ([`interop.md`: The safety boundary](interop.md#the-safety-boundary)).
+  every consumer, and treated as high risk by audits ([`interop.md`: The safety
+  boundary](interop.md#the-safety-boundary)).
 
 ```toml
 # manifest (illustration only)
@@ -229,17 +237,21 @@ requires = []                     # pure: no net, fs, ffi
 
 - Fetching only downloads and checks hashes. Nothing runs.
 - Build logic is the declarative manifest plus **pure, sandboxed comptime**
-  ([`comptime.md`: Security and supply chain](comptime.md#security-and-supply-chain)), which replaces proc macros and code generators.
+  ([`comptime.md`: Security and supply chain](comptime.md#security-and-supply-chain)), which
+  replaces proc macros and code generators.
 - C dependencies are compiled by the bundled clang from declared inputs
-  ([`interop.md`: The C ABI, both directions](interop.md#the-c-abi-both-directions)), so there is no need for `build.rs`.
+  ([`interop.md`: The C ABI, both directions](interop.md#the-c-abi-both-directions)), so there is no
+  need for `build.rs`.
 
 ### The source is the release
 
-- A version **is** its tagged tree. There are no tarballs or uploaded artefacts, so nothing can differ
-  from the repository, which is exactly what `xz-utils` exploited.
+- A version **is** its tagged tree. There are no tarballs or uploaded artefacts, so nothing can
+  differ from the repository, which is exactly what `xz-utils` exploited.
 - Prebuilt artefacts come only from caches the user chooses to trust
-  ([`build-times.md`: Cached builds](build-times.md#cached-builds)). Builds are byte-identical on any host
-  ([`targets.md`: Byte-identical output on any host](targets.md#byte-identical-output-on-any-host)), so anyone can rebuild a tagged version and compare.
+  ([`build-times.md`: Cached builds](build-times.md#cached-builds)). Builds are byte-identical on
+  any host ([`targets.md`: Byte-identical output on any
+  host](targets.md#byte-identical-output-on-any-host)), so anyone can rebuild a tagged version and
+  compare.
 - **Rebuild attestations** ("I rebuilt v1.4.2 and got these bytes") are signed records anyone can
   publish in their own git repository, as reviews are.
 
@@ -248,14 +260,16 @@ requires = []                     # pure: no net, fs, ffi
 - **Reviews live in the consumer's repository** (cargo-vet style): "`acme/json` v2.2.0 reviewed for
   `safe-to-run`, by whom, and whether by a human or an agent".
 - **Delta reviews**: reviewing 2.1 → 2.2 is enough when 2.1 is already trusted. The semantic diff
-  focuses the review on API, effect and capability changes ([`agent-interface.md`: A review surface for humans](agent-interface.md#a-review-surface-for-humans)).
+  focuses the review on API, effect and capability changes ([`agent-interface.md`: A review surface
+  for humans](agent-interface.md#a-review-surface-for-humans)).
 - **Shared audits**: an organisation can import another's audit records from that organisation's git
   repository.
 - `moddil vet` fails CI when a locked version has no review that satisfies the project's policy.
 - **Security advisories** come from OSV repositories: the project's, on by default, and any others
   the user lists ([`governance.md`: Security response](governance.md#security-response)).
 - **The default policy requires a human review** for new or changed `unsafe` or `ffi` code in a
-  delta; agent reviews are recorded but don't satisfy it ([`unsafe.md`: Review and audit](unsafe.md#review-and-audit)).
+  delta; agent reviews are recorded but don't satisfy it ([`unsafe.md`: Review and
+  audit](unsafe.md#review-and-audit)).
 
 ### A broad standard library
 
@@ -311,10 +325,12 @@ use = ["../hashiverse/protocol", "."]
 - **Visible and contained:** builds report "workspace overrides active"; the lockfile is not
   rewritten from them; `moddil publish` and `moddil vet` refuse while they are active; `moddil diff`
   lists them ([`semantic-vcs.md`](semantic-vcs.md)).
-- Capability ceilings ([Capability-scoped dependencies](#capability-scoped-dependencies)) still apply to overridden mods.
+- Capability ceilings ([Capability-scoped dependencies](#capability-scoped-dependencies)) still
+  apply to overridden mods.
 
 **Monorepos:** several mods in one repository refer to each other by relative path inside that
-repository and act as one workspace; releases use path-prefixed tags (`protocol/v1.4.2`, [Versions and majors](#versions-and-majors)).
+repository and act as one workspace; releases use path-prefixed tags (`protocol/v1.4.2`, [Versions
+and majors](#versions-and-majors)).
 
 **Security:** local paths and source overrides never bypass hash checking for tagged versions.
 Working-copy overrides are unpinned by nature, so they are for development only and always reported.
@@ -352,7 +368,7 @@ Working-copy overrides are unpinned by nature, so they are for development only 
 
 ## Prior art
 
-Go modules and Cox's "Our Software Dependency Problem" (2019) and "Minimal Version Selection" (2018);
-Cargo; `cargo-vet`, `cargo-crev`, `cargo-semver-checks`; pnpm `minimumReleaseAge`; uv
+Go modules and Cox's "Our Software Dependency Problem" (2019) and "Minimal Version Selection"
+(2018); Cargo; `cargo-vet`, `cargo-crev`, `cargo-semver-checks`; pnpm `minimumReleaseAge`; uv
 `exclude-newer`; Nix and Guix; Deno permissions; Unison; Sigstore; SLSA; analysis of the `xz-utils`
 backdoor (CVE-2024-3094); Miller, *Robust Composition* (object capabilities, 2006); Austral.

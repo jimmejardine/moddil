@@ -1,7 +1,8 @@
 # Standard library and mods
 
-The catalogue of standard mods is in [Initial standard-mod catalogue](#initial-standard-mod-catalogue);
-this document defines the shape of the core interfaces they share.
+The catalogue of standard mods is in [Initial standard-mod
+catalogue](#initial-standard-mod-catalogue); this document defines the shape of the core interfaces
+they share.
 
 ## Summary
 
@@ -39,14 +40,15 @@ networking, crypto, runtimes, GPU support and UI, comes from **mods**:
 - **Mod**: Moddil's unit of distribution, like a Rust crate or a Go module. A mod has a name, a
   version, a manifest, and one or more modules.
 - **Module**: a namespace/file unit *inside* a mod.
-- **Standard mods**: mods published under the `moddil/` namespace by the project itself. They play the
-  role of the C++ STL and Boost combined, or Rust's `std` plus the handful of crates everyone uses
-  (`serde`, `tokio`, `regex`, …).
+- **Standard mods**: mods published under the `moddil/` namespace by the project itself. They play
+  the role of the C++ STL and Boost combined, or Rust's `std` plus the handful of crates everyone
+  uses (`serde`, `tokio`, `regex`, …).
 - **Community mods**: anyone can write and publish mods, including alternatives to standard ones
   (a different runtime, a different collections library).
 
 Why a small core:
-- **The language stays learnable**, for humans and LLMs ([LLMs as first-class programmers](agent-interface.md)). The stable surface is small.
+- **The language stays learnable**, for humans and LLMs ([LLMs as first-class
+  programmers](agent-interface.md)). The stable surface is small.
 - **Evolution happens in libraries**, which can be versioned, forked and replaced. The core changes
   rarely ([Language evolution](evolution.md)).
 - **Build times** ([Build times](build-times.md)): the core does not drag in code you don't use.
@@ -56,8 +58,8 @@ Why a small core:
 
 Something belongs in the **core** only if at least one of these is true:
 
-1. **The compiler must check it.** Guarantees that a library cannot enforce: ownership and linearity,
-   effects, capabilities, placement, contracts.
+1. **The compiler must check it.** Guarantees that a library cannot enforce: ownership and
+   linearity, effects, capabilities, placement, contracts.
 2. **Other mods need it to be defined at all.** Primitive types, modules, generics, compile-time
    evaluation and reflection.
 3. **It cannot be expressed efficiently in a mod.** Intrinsics, the C ABI, SIMD primitives, atomics.
@@ -153,12 +155,13 @@ Legend: G = multiplayer game, H = HFT platform, W = web store, X = Hashiverse.
 The core ships with the compiler; the rest is pinned like any dependency.
 
 - **`core-*` ships in the toolchain** and changes only with editions
-  ([`evolution.md`](evolution.md)). It is what the compiler itself knows about: `Option`, `Iterator`,
-  the `for` loop protocol, formatting.
+  ([`evolution.md`](evolution.md)). It is what the compiler itself knows about: `Option`,
+  `Iterator`, the `for` loop protocol, formatting.
 - **Every other `moddil/*` mod is an ordinary dependency.** It is named by URL, pinned by hash,
   selected by minimal version selection, and subject to the randomised cooldown and capability
-  ceilings ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)). A fix to `moddil/crypto` ships the day it is
-  ready, without a compiler release, and a project upgrades it deliberately.
+  ceilings ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)). A fix to
+  `moddil/crypto` ships the day it is ready, without a compiler release, and a project upgrades it
+  deliberately.
 - **Offline first use:** the toolchain carries a cache of current standard mod versions, so
   `moddil new` and a first build work without a network. The cache is a convenience; the lockfile
   remains authoritative.
@@ -175,8 +178,9 @@ The prelude is small, and contains no effects:
   ([Collections](#collections)) and `FromDecimalLiteral` (a decimal literal made exactly, as
   `Fixed<S>` is).
 
-Everything else is imported with `use`. Effects such as `Fs` and `Net` are never ambient: they arrive
-from root capabilities ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
+Everything else is imported with `use`. Effects such as `Fs` and `Net` are never ambient: they
+arrive from root capabilities ([`effects-and-capabilities.md`: Authority comes only from root
+capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).
 
 ## Iteration
 
@@ -199,9 +203,10 @@ trait Iterator {
   iterator's suspension is met where its code is written.
 
 - **Effects make streams unnecessary.** An iterator over a socket has
-  `next() with suspend, fail(NetError)`. It is used with the same `for` loop and the same adaptors as
-  an iterator over a `Vec`, because adaptors are effect-polymorphic
-  ([`effects-and-capabilities.md`: Effect polymorphism](effects-and-capabilities.md#effect-polymorphism)):
+  `next() with suspend, fail(NetError)`. It is used with the same `for` loop and the same adaptors
+  as an iterator over a `Vec`, because adaptors are effect-polymorphic
+  ([`effects-and-capabilities.md`: Effect
+  polymorphism](effects-and-capabilities.md#effect-polymorphism)):
 
   ```rust
   for line in conn.lines().filter(|l| !l.is_empty()) {   // each next() may suspend and fail
@@ -237,15 +242,17 @@ trait Iterator {
   method listing no capability.
 - **Internal iteration stays.** Collections also offer `visit`, which takes a closure
   ([`closures.md`](closures.md)). It is simpler to implement for trees and concurrent maps, and lets
-  the collection keep its own locks or traversal stack. `for` and adaptors use `Iterator`; `visit` is
-  an alternative, not a replacement.
+  the collection keep its own locks or traversal stack. `for` and adaptors use `Iterator`; `visit`
+  is an alternative, not a replacement.
 - **Vectorisation is asserted, not promised.** Release builds vectorise adaptor chains
   over slices when they can, but the language does not guarantee it. Where it matters,
   `#[vectorise]` on a loop or function fails the release build if the backend did not vectorise it,
   and says why (possible aliasing, a call it could not inline, a trap edge). It is a performance
-  contract you ask for, like a benchmark's `#[budget]` ([`performance.md`: Benchmarks and budgets](performance.md#benchmarks-and-budgets)).
+  contract you ask for, like a benchmark's `#[budget]` ([`performance.md`: Benchmarks and
+  budgets](performance.md#benchmarks-and-budgets)).
 - **Parallel iteration** is `parallel_map` and friends over structured tasks
-  ([`concurrency.md`: Data parallelism: `parallel_map`](concurrency.md#data-parallelism-parallel_map)).
+  ([`concurrency.md`: Data parallelism:
+  `parallel_map`](concurrency.md#data-parallelism-parallel_map)).
 
 ### Generators
 
@@ -267,8 +274,8 @@ gen fn read_records(file: &mut File) -> Record {          // an iterator of Reco
 }
 ```
 
-- A generator **compiles to a state machine** that implements `Iterator`. It needs no stack of its own
-  and does not use stack switching, so it costs the same on every target, including WASM and
+- A generator **compiles to a state machine** that implements `Iterator`. It needs no stack of its
+  own and does not use stack switching, so it costs the same on every target, including WASM and
   freestanding ones.
 - A generator is a **view** when it borrows (as `evens` borrows `xs`), with the same freezing rules
   as a hand-written iterator.
@@ -276,8 +283,8 @@ gen fn read_records(file: &mut File) -> Record {          // an iterator of Reco
   fails the `next()` call that reached it.
 - A **linear** value held across a `yield` must be consumed on every path, including the one where
   the consumer stops early and drops the generator
-  ([`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)); the compiler rejects a generator that could
-  abandon one.
+  ([`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)); the
+  compiler rejects a generator that could abandon one.
 
 ### Coroutines
 
@@ -342,7 +349,8 @@ Rust's names and shapes, in `core-*` (with an allocator) and `moddil/collections
   returns `Option`.
 - **Capacity is explicit**: `with_capacity`, `reserve`. Where allocation fails a plain form
   traps and a `try_` form fails with `OutOfMemory`, in every profile; a program can forbid the
-  plain forms ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
+  plain forms ([`freestanding.md`: Memory without an operating
+  system](freestanding.md#memory-without-an-operating-system)).
 - Shared, mutable collections are sync cells or lock-free structures in `moddil/sync`
   ([`concurrency.md`: Shared mutable state](concurrency.md#shared-mutable-state)).
 - **Spare capacity is written, never read.** `vec.spare()` gives a view of the
@@ -369,16 +377,17 @@ loop {
 }
 ```
 
-- Allocations are **views tied to the scope** ([`memory.md`: Sharing: `.to_rc()`](memory.md#sharing-to_rc)), so the
-  borrow checker rejects anything that would outlive the frame. There is no use-after-reset, and
-  nothing in it can become an `Rc`.
+- Allocations are **views tied to the scope** ([`memory.md`: Sharing:
+  `.to_rc()`](memory.md#sharing-to_rc)), so the borrow checker rejects anything that would outlive
+  the frame. There is no use-after-reset, and nothing in it can become an `Rc`.
 - **Running out of room** grows the arena by chaining another block in hosted profiles. A
   bounded arena has no room then: a plain form traps and a `try_` form fails with `OutOfMemory`
-  ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
-  *Status:* `Arena::bounded` is one block that then has no room, and the prelude's `try_` forms
-  (`Vec::try_push`, `Box::try_new`, …) fail with `OutOfMemory` where a plain one traps
-  ([`reference/2027/alloc.md`](../reference/2027/alloc.md), `alloc.try.1`); no freestanding
-  profile is built.
+  ([`freestanding.md`: Memory without an operating
+  system](freestanding.md#memory-without-an-operating-system)). *Status:* `Arena::bounded` is one
+  block that then has no room, and the prelude's `try_` forms (`Vec::try_push`, `Box::try_new`, …)
+  fail with `OutOfMemory` where a plain one traps
+  ([`reference/2027/alloc.md`](../reference/2027/alloc.md), `alloc.try.1`); no freestanding profile
+  is built.
 - `scope` takes `&mut self`, so scopes cannot overlap on one `Scratch`. Each task that needs one
   has its own.
 - Debug builds (`if const target.debug`) poison reset memory with `0xCD` and record what each
@@ -413,15 +422,18 @@ follow Rust's `std::io`.
   freeing the buffer under the kernel, which is why Rust's io_uring libraries take owned buffers.
   In Moddil:
   - a task cannot be dropped while suspended; cancellation is cooperative and runs the task to its
-    suspension point ([`lifecycle.md`: Cancellation and shutdown](lifecycle.md#cancellation-and-shutdown));
+    suspension point ([`lifecycle.md`: Cancellation and
+    shutdown](lifecycle.md#cancellation-and-shutdown));
   - the runtime cancels the operation at the OS level and **waits for the kernel to release the
-    buffer** before the `read` call returns ([`lifecycle.md`: Cancelling I/O: no "press Enter", no self-connect](lifecycle.md#cancelling-io-no-press-enter-no-self-connect));
+    buffer** before the `read` call returns ([`lifecycle.md`: Cancelling I/O: no "press Enter", no
+    self-connect](lifecycle.md#cancelling-io-no-press-enter-no-self-connect));
   - the borrow on `buf` therefore ends only after the kernel is done with it.
 - **Closing can fail, so it is explicit.** Files open for writing and buffered writers are linear:
   they must be `close`d or `abort`ed, and a flush error cannot be lost in a destructor
   ([`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)).
 - **Graceful or abrupt close, chosen per type.** Drop never suspends, and there is no
-  async drop ([`resources.md`: Construction may suspend; drop may not](resources.md#construction-may-suspend-drop-may-not)):
+  async drop ([`resources.md`: Construction may suspend; drop may
+  not](resources.md#construction-may-suspend-drop-may-not)):
   - if skipping the graceful close would **lose data** (a buffered file writer, a transaction), the
     type is **linear** and must be `close`d, `commit`ted or `abort`ed;
   - if it would only **lose politeness** (TLS's `close_notify`, a WebSocket close frame), the type
@@ -441,9 +453,9 @@ follow Rust's `std::io`.
   Each type's documentation says which it is.
 - **Zero-copy reads** hand out `Bytes` and `RcStr` slices of the runtime's buffers
   ([`memory.md`: Zero-copy I/O](memory.md#zero-copy-io), [`text.md`](text.md)).
-- **Where I/O comes from:** `Fs` and `Net` are effects. Handlers live in the runtime mods (`moddil/runtime`
-  for epoll, kqueue, io_uring and IOCP; `-wasm` for WASI and the browser; `-sim` for simulation), so
-  the same code runs in production, in the browser and in deterministic tests
+- **Where I/O comes from:** `Fs` and `Net` are effects. Handlers live in the runtime mods
+  (`moddil/runtime` for epoll, kqueue, io_uring and IOCP; `-wasm` for WASI and the browser; `-sim`
+  for simulation), so the same code runs in production, in the browser and in deterministic tests
   ([`determinism.md`](determinism.md)).
 
 ## HTTP
@@ -465,9 +477,9 @@ http::serve(listener, app)?;
 ```
 
 - **Paths are checked at compile time.** Route strings are tagged literals
-  ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)):
-  a malformed path, a duplicate route, or a `{param}` with no matching handler parameter is a build
-  error.
+  ([`comptime.md`: Tagged string literals (embedded
+  DSLs)](comptime.md#tagged-string-literals-embedded-dsls)): a malformed path, a duplicate route, or
+  a `{param}` with no matching handler parameter is a build error.
 - **Path parameters are typed.** `{code}` is converted with `TryFrom<&str>` to the handler's
   parameter type, so `follow` receives a validated `Code`; a value that does not convert answers
   `404` without reaching the handler.
@@ -475,18 +487,21 @@ http::serve(listener, app)?;
   `Response`. Their effects are inferred and become the router's effects; tests call them directly.
 - **Every error has a response (R3).** A handler may `fail(E)` only if every variant of `E`
   implements `IntoResponse`. The bound is checked when the route is added, so nothing escapes the
-  router unhandled ([`error-handling.md`: Entry points must handle everything (R3)](error-handling.md#entry-points-must-handle-everything-r3)).
-- **Serving.** `http::serve(listener, app)` is the accept loop: one isolated scope per connection, and
-  it returns when `stop_requested()` fires ([`lifecycle.md`: Two levels: stop, then cancel](lifecycle.md#two-levels-stop-then-cancel)).
-  `http::serve_connection(conn, &app)` serves one connection for a hand-written loop.
+  router unhandled ([`error-handling.md`: Entry points must handle everything
+  (R3)](error-handling.md#entry-points-must-handle-everything-r3)).
+- **Serving.** `http::serve(listener, app)` is the accept loop: one isolated scope per connection,
+  and it returns when `stop_requested()` fires ([`lifecycle.md`: Two levels: stop, then
+  cancel](lifecycle.md#two-levels-stop-then-cancel)). `http::serve_connection(conn, &app)` serves
+  one connection for a hand-written loop.
 - **Typed extractors.** Besides path parameters, a handler's parameters can be
   extractors: `Query<T>`, `Header<"name", T>` and `Json<T>`. The router decodes and validates each
   one, answering `400` (or `404` for a path parameter) before the handler runs.
 - **Middleware is a plain function:** `fn(req: &Request, next: Next<T>) -> Response`, attached
   with `router.wrap(…)`. Middleware **passes what it learns as a value**, not as a handler:
   handlers are captured where routes are named
-  ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)),
-  so one cannot be installed per request beneath them.
+  ([`effects-and-capabilities.md`: Effects inside
+  handlers](effects-and-capabilities.md#effects-inside-handlers)), so one cannot be installed per
+  request beneath them.
   - A route behind the middleware takes the value as an extractor parameter, `user: Ctx<User>`.
   - A route asking for a `Ctx<T>` that no middleware around it provides is a build error.
   - So the value is typed and checked when the router is built, not looked up in request
@@ -542,11 +557,12 @@ what is played, so a test can check the samples without a sound card.
 ## Runtime type information
 
 Opt-in runtime type information is a standard mod, **`moddil/reflect`**.
-`reflect(T)` exists only at compile time ([`comptime.md`: Static reflection](comptime.md#static-reflection)),
-but in-game editors, inspectors and generic debug UIs need a description of a value's fields at
-run time, as Jai's `Type_Info` gives. `#[derive(Reflect)]` emits a static `TypeInfo` and typed
-field accessors, paid for only by the types that opt in. It is generated at compile time, so it is
-not the dynamic metaprogramming the [non-goals](requirements.md#non-goals) exclude.
+`reflect(T)` exists only at compile time ([`comptime.md`: Static
+reflection](comptime.md#static-reflection)), but in-game editors, inspectors and generic debug UIs
+need a description of a value's fields at run time, as Jai's `Type_Info` gives. `#[derive(Reflect)]`
+emits a static `TypeInfo` and typed field accessors, paid for only by the types that opt in. It is
+generated at compile time, so it is not the dynamic metaprogramming the
+[non-goals](requirements.md#non-goals) exclude.
 
 - **Visibility is respected:** a field is reflected only where it would be visible, so another mod
   sees only `pub` fields.

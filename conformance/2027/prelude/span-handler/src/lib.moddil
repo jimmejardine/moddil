@@ -1,4 +1,5 @@
-// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.span.6, obs.field.1, obs.metric.1, obs.metric.2, obs.trace.1, expr.call.rest.1
+// covers: obs.span.1, obs.span.2, obs.span.3, obs.span.4, obs.span.5, obs.span.6, obs.field.1
+// covers: obs.metric.1, obs.metric.2, obs.trace.1, expr.call.rest.1
 
 use core::cell::UnsafeCell;
 

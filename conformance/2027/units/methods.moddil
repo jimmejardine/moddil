@@ -1,4 +1,5 @@
-// covers: unit.method.1, unit.method.2, unit.to.1, unit.with.1, unit.angle.1, unit.angle.2, unit.trait.1
+// covers: unit.method.1, unit.method.2, unit.to.1, unit.with.1, unit.angle.1, unit.angle.2
+// covers: unit.trait.1
 
 dimension Length;
 dimension Time;

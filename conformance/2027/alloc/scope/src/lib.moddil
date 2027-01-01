@@ -1,4 +1,5 @@
-// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1, alloc.handler.2, alloc.claim.1
+// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1
+// covers: alloc.system.1, alloc.oom.1, alloc.resize.1, alloc.handler.2, alloc.claim.1
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;

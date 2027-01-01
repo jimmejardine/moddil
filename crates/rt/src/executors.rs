@@ -5,10 +5,10 @@
 //! idle pool's threads run another pool's tasks. A pinned executor's workers are each pinned to
 //! one of its cores (`core_affinity`), never lend, and may poll for work rather than sleep; each
 //! executor's workers have the OS's priority for its own (`thread-priority`), or, running a task
-//! that holds a sync cell a more urgent one is parked at, that task's ([`run_at`], `task.park.2`). An executor that
-//! names a NUMA node and no cores has that node's ([`crate::numa`]). An executor for blocking
-//! calls, the run's own or one the program makes ([`start_growing`]), starts its workers as its
-//! tasks need them.
+//! that holds a sync cell a more urgent one is parked at, that task's ([`run_at`], `task.park.2`).
+//! An executor that names a NUMA node and no cores has that node's ([`crate::numa`]). An executor
+//! for blocking calls, the run's own or one the program makes ([`start_growing`]), starts its
+//! workers as its tasks need them.
 //!
 //! What its workers share (the queues, the run's end, the lenders and the workers asleep) is
 //! [`crate::sync`]'s, so the `model` tests below check how tasks are queued, taken, stolen and
@@ -84,7 +84,8 @@ crate::sync::thread_local! {
 
 crate::sync::thread_local! {
     /// On a worker: how many of the next tasks its running tasks wake have a worker woken at
-    /// once, and how many the last wake that was put off for nothing cost ([`put_off_for_nothing`]).
+    /// once, and how many the last wake that was put off for nothing cost
+    /// ([`put_off_for_nothing`]).
     static AT_ONCE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }
 
@@ -564,9 +565,10 @@ pub(crate) fn start(
     Group { queues, workers }
 }
 
-/// Starts executor `id`, for blocking calls (the run's, or one the program made): no worker yet, one started as a task is queued and
-/// none is asleep, up to `max`, each running `work` with the queues. They take only from its
-/// shared queue: a task in a blocking call holds its worker until the call returns.
+/// Starts executor `id`, for blocking calls (the run's, or one the program made): no worker yet,
+/// one started as a task is queued and none is asleep, up to `max`, each running `work` with the
+/// queues. They take only from its shared queue: a task in a blocking call holds its worker until
+/// the call returns.
 pub(crate) fn start_growing(
     id: i64,
     max: usize,

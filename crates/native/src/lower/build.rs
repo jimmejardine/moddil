@@ -127,8 +127,8 @@ impl<'db, M: Target> Compiler<'db, M> {
                 Item::Test(_) => c.declare(&moddil_mir::Instance::new(item, Vec::new()))?,
                 Item::Fn(f) => {
                     let (id, params, ret) = c.declare_fn(f, &[])?;
-                    // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made with
-                    // its handle zero, as the interpreter makes it.
+                    // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made
+                    // with its handle zero, as the interpreter makes it.
                     let roots = params
                         .iter()
                         .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));

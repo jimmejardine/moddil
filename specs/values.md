@@ -19,9 +19,10 @@ Builds on [`memory.md`](memory.md).
 
 - **Hidden copies.** C++ runs copy constructors implicitly; Swift copies every struct implicitly
   (arrays use copy-on-write); Rust lets a `[u8; 4096]` be `Copy`, so `let b = a` can hide a 4 KB
-  memcpy. Each contradicts "cost is visible" ([Cross-cutting themes](vision.md#cross-cutting-themes)).
-- **One name for two costs.** In Rust, `arc.clone()` is a count increment and `vec.clone()` is a deep
-  copy. The reader cannot tell which from the call site.
+  memcpy. Each contradicts "cost is visible" ([Cross-cutting
+  themes](vision.md#cross-cutting-themes)).
+- **One name for two costs.** In Rust, `arc.clone()` is a count increment and `vec.clone()` is a
+  deep copy. The reader cannot tell which from the call site.
 - **Derive boilerplate vs accidental semantics.** Rust needs a derive list on almost every type;
   automatic structural equality (records, data classes) gives types equality they may not want, for
   example one that ignores a cache field.
@@ -107,8 +108,8 @@ fn render(n: &Rc<Node>) { … }    // borrowing an Rc touches no count
   ([`numerics.md`: Floats](numerics.md#floats)).
 - Hash-map keys need `Eq + Hash`; tree-map keys need `Ord`.
 - Comparing integers of different types works through lossless widening
-  ([`numerics.md`: Conversions](numerics.md#conversions)): `a_i32 == b_i64` compiles; `a_i64 == b_u64`
-  does not.
+  ([`numerics.md`: Conversions](numerics.md#conversions)): `a_i32 == b_i64` compiles; `a_i64 ==
+  b_u64` does not.
 
 ### Explicit derives
 
@@ -131,7 +132,8 @@ struct Quote { price: Fixed<4>, qty: Fixed<0>, venue: VenueId }
   `Personal` fields ([`testing.md`](testing.md)). Production code still needs `#[derive(Debug)]` to
   format a type.
 - A derived `Debug` prints `Secret<T>` fields as redacted
-  ([`observability.md`: Secrets never reach observability](observability.md#secrets-never-reach-observability)).
+  ([`observability.md`: Secrets never reach
+  observability](observability.md#secrets-never-reach-observability)).
 
 ### Equality is never identity
 
@@ -152,8 +154,8 @@ struct Quote { price: Fixed<4>, qty: Fixed<0>, venue: VenueId }
 - The standard `HashMap` iterates in **hash order under its seed**. For a given seed the order is
   deterministic, so simulations and recorded replays reproduce exactly.
 - The order is **not stable across seeds**. Test runs pick a fresh seed and print it, as with
-  shuffled test order ([`determinism.md`](determinism.md)), so a test that depends on map order fails
-  visibly and can be reproduced from the printed seed.
+  shuffled test order ([`determinism.md`](determinism.md)), so a test that depends on map order
+  fails visibly and can be reproduced from the printed seed.
 - When order matters, say so: `OrderedMap` (insertion order) and `TreeMap` (sorted) in
   `moddil/collections`.
 

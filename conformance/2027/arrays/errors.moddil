@@ -1,4 +1,5 @@
-// covers: type.slice.1, expr.index.1, expr.index.2, generic.const.2, expr.array.1, expr.array.repeat.1, expr.array.from.1
+// covers: type.slice.1, expr.index.1, expr.index.2, generic.const.2, expr.array.1
+// covers: expr.array.repeat.1, expr.array.from.1
 
 fn by_value(s: [int]) {}  //~ E0901
 

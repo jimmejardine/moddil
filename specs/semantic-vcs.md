@@ -3,8 +3,8 @@
 ## Problem
 
 Version control operates on lines of text, but programs are trees with meaning. Reviewers
-see noise (formatting, renames, moved code) and miss signal (a new side effect, a changed error path, a
-performance regression). As agents produce more code, review becomes the bottleneck.
+see noise (formatting, renames, moved code) and miss signal (a new side effect, a changed error
+path, a performance regression). As agents produce more code, review becomes the bottleneck.
 
 ## Design
 
@@ -26,7 +26,8 @@ performance regression). As agents produce more code, review becomes the bottlen
   - **rename and move detection** by matching canonical ASTs (GumTree and RefactoringMiner style),
     since formatting is canonical ([`toolchain.md`: Formatter](toolchain.md#formatter));
   - a **content hash per definition** (the same hash as the build-cache key,
-    [`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)) for instant "unchanged" checks.
+    [`build-times.md`: Language rules that decide build
+    speed](build-times.md#language-rules-that-decide-build-speed)) for instant "unchanged" checks.
 
   **Confidence:**
 
@@ -42,13 +43,14 @@ performance regression). As agents produce more code, review becomes the bottlen
 
 Concise by default, most important first:
 
-1. **Headline:** the **required semver bump**, computed (cargo-semver-checks style), and the number of
-   behavioural changes versus refactors. New error variants or new effects in a public signature
+1. **Headline:** the **required semver bump**, computed (cargo-semver-checks style), and the number
+   of behavioural changes versus refactors. New error variants or new effects in a public signature
    count as breaking.
 2. **Behavioural changes**, per definition: signatures; effects, capabilities and error sets;
    contracts; new `unsafe` or FFI; changes to derive and compile-time expansions
-   ([`comptime.md`: Generation: typed impls at the annotation site](comptime.md#generation-typed-impls-at-the-annotation-site)); wire-contract compatibility across tiers
-   ([`distribution.md`](distribution.md)).
+   ([`comptime.md`: Generation: typed impls at the annotation
+   site](comptime.md#generation-typed-impls-at-the-annotation-site)); wire-contract compatibility
+   across tiers ([`distribution.md`](distribution.md)).
 3. **Dependencies:** added, removed or upgraded, with their capability changes
    ([`packages-and-supply-chain.md`](packages-and-supply-chain.md)).
 4. **Refactors, collapsed:** renames, moves, extractions and formatting. When the canonical ASTs are
@@ -108,12 +110,13 @@ Output formats: terminal, **Markdown** (for pasting into a PR), and **JSON** (fo
     never merged.
 - **Definition-level history:** `moddil log store::payments::charge` and `moddil blame …` walk Git
   history and follow inferred renames and moves, so history survives refactors and reformatting.
-- **Split suggestions:** `moddil diff --suggest-split` proposes separating refactor-only changes from
-  behavioural ones into stacked commits, which suits large agent-written changes. Advisory only.
+- **Split suggestions:** `moddil diff --suggest-split` proposes separating refactor-only changes
+  from behavioural ones into stacked commits, which suits large agent-written changes. Advisory
+  only.
 - **CI and review policy:** CI posts the Markdown report on each pull request. Optional rules in the
-  manifest act on the report, for example "a new `Net` or `ffi` capability in this mod needs security
-  review" or "a semver-major change needs an API owner": CODEOWNERS keyed on *semantic* change rather
-  than file paths.
+  manifest act on the report, for example "a new `Net` or `ffi` capability in this mod needs
+  security review" or "a semver-major change needs an API owner": CODEOWNERS keyed on *semantic*
+  change rather than file paths.
 
 ## Background
 
@@ -125,7 +128,8 @@ Output formats: terminal, **Markdown** (for pasting into a PR), and **JSON** (fo
 - **Pijul / Darcs**: patch theory, so patches commute and merges are more predictable.
 - **Jujutsu (jj)**: first-class conflicts, working copy as a commit, easy history rewriting.
 - **Stacked diffs** (Phabricator, Gerrit, Graphite, Sapling): small, reviewable, dependent changes.
-- **Refactoring-aware review tools** (RefactoringMiner, IDE "show refactors") detect renames and moves.
+- **Refactoring-aware review tools** (RefactoringMiner, IDE "show refactors") detect renames and
+  moves.
 - **cargo-semver-checks**: computes whether a Rust API change is breaking.
 
 ### What still hurts
@@ -147,6 +151,6 @@ Output formats: terminal, **Markdown** (for pasting into a PR), and **JSON** (fo
 
 ## Prior art
 
-Git diff and merge drivers; Difftastic; SemanticDiff; GumTree (Falleri et al., 2014); RefactoringMiner;
-mergiraf (syntax-aware merge driver); cargo-semver-checks; Jujutsu; Graphite and Sapling stacks;
-CODEOWNERS; Pijul's theory of patches; the Unison codebase model.
+Git diff and merge drivers; Difftastic; SemanticDiff; GumTree (Falleri et al., 2014);
+RefactoringMiner; mergiraf (syntax-aware merge driver); cargo-semver-checks; Jujutsu; Graphite and
+Sapling stacks; CODEOWNERS; Pijul's theory of patches; the Unison codebase model.

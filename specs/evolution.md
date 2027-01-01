@@ -34,7 +34,8 @@ Languages either freeze (C) or break their ecosystems (Python 2→3). The failur
 
 1. **Editions per mod**, declared in the manifest (`edition = "2027"`).
    - Mods of different editions **work together in one program**. This is guaranteed because a mod's
-     **interface artefact is edition-neutral** ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)).
+     **interface artefact is edition-neutral** ([`build-times.md`: Language rules that decide build
+     speed](build-times.md#language-rules-that-decide-build-speed)).
    - An edition may change syntax, defaults, lints and name resolution. It may change semantics only
      **inside a mod, and only when that mod moves to the new edition** (Go 1.22's loop variable is
      the model), and **only if `moddil migrate` can rewrite old code to keep its old meaning**,
@@ -67,11 +68,11 @@ Languages either freeze (C) or break their ecosystems (Python 2→3). The failur
    least one released minor version **and** six months before a major release may remove them;
    standard mods must ship `replace_with` rules, so `moddil fix` migrates users.
 6. **No unstable features in published code.** Feature gates exist in development builds of the
-   toolchain, but **`moddil publish` refuses to tag a mod that uses unstable features**, and consumers'
-   builds refuse such dependencies (there is no registry,
-   [`packages-and-supply-chain.md`](packages-and-supply-chain.md)). This avoids Rust's split
-   between stable crates and crates that build only on nightly. Experiments live in development
-   toolchains and forks, not in the ecosystem.
+   toolchain, but **`moddil publish` refuses to tag a mod that uses unstable features**, and
+   consumers' builds refuse such dependencies (there is no registry,
+   [`packages-and-supply-chain.md`](packages-and-supply-chain.md)). This avoids Rust's split between
+   stable crates and crates that build only on nightly. Experiments live in development toolchains
+   and forks, not in the ecosystem.
 7. **Process.** Changes go through a proposal process
    ([Moddil Evolution](governance.md#moddil-evolution), in the spirit of Rust RFCs and Swift
    Evolution). Every proposal must:

@@ -207,10 +207,10 @@ impl Frames {
     }
 
     /// Begins counting a call of a Moddil function at the site whose number `site` makes
-    /// (in tracked code, if `tracked`). The code goes on where the call is one frame too deep, so not to be made
-    /// and not counted: with the status of the trap recorded for it, where the module's own
-    /// function counts and has called the runtime's; with none, where the counting is inline
-    /// and the runtime's function for it is still to call. Once that path is ended,
+    /// (in tracked code, if `tracked`). The code goes on where the call is one frame too deep, so
+    /// not to be made and not counted: with the status of the trap recorded for it, where the
+    /// module's own function counts and has called the runtime's; with none, where the counting is
+    /// inline and the runtime's function for it is still to call. Once that path is ended,
     /// [`Counting::made`] goes on where the call is made.
     ///
     /// `limit`, in code whose calls are safe points: the address of the runtime's word the

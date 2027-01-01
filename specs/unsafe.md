@@ -35,7 +35,8 @@ behaviour it can reach, and how it is checked and reviewed.
   `Vec::push`, is safe to call. That is what makes safe abstractions possible.
 - Visibility comes instead from:
   - the mod's **`unsafe` capability ceiling**
-    ([`packages-and-supply-chain.md`: Capability-scoped dependencies](packages-and-supply-chain.md#capability-scoped-dependencies));
+    ([`packages-and-supply-chain.md`: Capability-scoped
+    dependencies](packages-and-supply-chain.md#capability-scoped-dependencies));
   - audits and the semantic diff (see [Review and audit](#review-and-audit)).
 - Inside an `unsafe fn`, each unsafe operation still needs its own `unsafe` block (the Rust 2024
   rule), so the dangerous lines stay marked.
@@ -63,8 +64,9 @@ fn append(buf: &mut Vec<u8>, data: &[u8]) {
 
 - The preconditions are **checked at runtime** in debug builds and checker runs. In release builds
   they follow the contract-checking policy; preconditions written **`requires always`** are checked
-  in every build ([`correctness.md`: Checking policy: the `Contracts` handler](correctness.md#checking-policy-the-contracts-handler)).
-  Null and alignment checks are debug-only.
+  in every build ([`correctness.md`: Checking policy: the `Contracts`
+  handler](correctness.md#checking-policy-the-contracts-handler)). Null and alignment checks are
+  debug-only.
 - **Citations:** a `requires` clause may be named (`valid:` above), and a justification
   may cite names (`unsafe("valid: …")`). Tools link each claim to the obligation it discharges, a
   lint flags named preconditions that no block cites, and the verifier knows what each block claims.
@@ -105,9 +107,9 @@ rules much simpler than Rust's:
 - Views and owning views follow the borrow they were made from
   ([`memory.md`: View types](memory.md#view-types)). **A view that outlives its `unsafe` block**
   keeps the borrow alive until the view's own scope ends: no conflicting access to that
-  memory may happen meanwhile, through any pointer. Views are second-class, so that scope is lexical,
-  and the checker verifies it. This is what makes zero-copy `FromBytes` views over raw buffers safe to
-  hand to safe code.
+  memory may happen meanwhile, through any pointer. Views are second-class, so that scope is
+  lexical, and the checker verifies it. This is what makes zero-copy `FromBytes` views over raw
+  buffers safe to hand to safe code.
 
 ```rust
 unsafe("p is valid and uniquely owned here") {
@@ -120,8 +122,8 @@ unsafe("p is valid and uniquely owned here") {
 ## Strict provenance
 
 - Every pointer carries **provenance**: which allocation it may access.
-- **`ptr.addr()`** (pointer to integer) and **`ptr.with_addr(a)`** (integer back to a pointer, keeping
-  `ptr`'s provenance) are the only conversions, and both need `unsafe`.
+- **`ptr.addr()`** (pointer to integer) and **`ptr.with_addr(a)`** (integer back to a pointer,
+  keeping `ptr`'s provenance) are the only conversions, and both need `unsafe`.
 - Safe code never observes an address
   ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)).
 
@@ -145,10 +147,11 @@ Derives can implement it safely when they can check the invariant from the type'
   capability. Audits show the release as checked.
 - Locally it is `moddil test --check-unsafe`; CI runs it on changed unsafe code.
 - **Incremental and cached.** Only tests that reach `unsafe` code run under the checker
-  (test-impact analysis, [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching)),
-  and results are cached per function hash, so a publish re-checks only unsafe paths changed since
-  the last checked release. The published budget: a typical mod's checker run takes under ten minutes
-  in CI; a mod that is slower splits its unsafe core into a mod of its own.
+  (test-impact analysis, [`testing.md`: Test impact and
+  caching](testing.md#test-impact-and-caching)), and results are cached per function hash, so a
+  publish re-checks only unsafe paths changed since the last checked release. The published budget:
+  a typical mod's checker run takes under ten minutes in CI; a mod that is slower splits its unsafe
+  core into a mod of its own.
 
 ## Review and audit
 
@@ -157,8 +160,9 @@ Derives can implement it safely when they can check the invariant from the type'
 - The **semantic diff** flags new or changed unsafe code ([`semantic-vcs.md`](semantic-vcs.md)).
 - **The default `vet` policy requires a human review** for new or changed `unsafe` or `ffi` code,
   both in your own mods and in dependency deltas
-  ([`packages-and-supply-chain.md`: Audit trail in git](packages-and-supply-chain.md#audit-trail-in-git)).
-  Agent reviews are recorded but don't satisfy it. A project can relax the policy explicitly.
+  ([`packages-and-supply-chain.md`: Audit trail in
+  git](packages-and-supply-chain.md#audit-trail-in-git)). Agent reviews are recorded but don't
+  satisfy it. A project can relax the policy explicitly.
 
 ## Where `unsafe` lives
 
@@ -222,5 +226,5 @@ required, the `unsafe` capability in the manifest, and the `core` mod's `ptr`, `
 ## Prior art
 
 Rust's `unsafe`, the 2024 `unsafe_op_in_unsafe_fn` rule, Stacked and Tree Borrows, strict provenance
-and Miri; Zig's illegal behaviour and `noalias`; C `restrict`; Verus, Kani and Prusti; ASan, TSan and
-UBSan; CHERI; cargo-geiger and cargo-vet.
+and Miri; Zig's illegal behaviour and `noalias`; C `restrict`; Verus, Kani and Prusti; ASan, TSan
+and UBSan; CHERI; cargo-geiger and cargo-vet.

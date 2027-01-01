@@ -1,7 +1,8 @@
 // covers: expr.closure.call.1, expr.closure.capture.1
 //
-// A borrow of a closure is called as the closure it points to; and a closure that calls one it captured
-// borrows it, borrows it with `&mut` or moves it in, as that one is `Fn`, `FnMut` or `FnOnce`.
+// A borrow of a closure is called as the closure it points to; and a closure that calls one it
+// captured borrows it, borrows it with `&mut` or moves it in, as that one is `Fn`, `FnMut` or
+// `FnOnce`.
 
 fn by_dyn(h: &dyn Fn(&str) -> int) -> int {
     h("abc")

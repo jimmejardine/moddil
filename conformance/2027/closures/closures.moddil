@@ -1,4 +1,5 @@
-// covers: expr.closure.1, expr.closure.param.1, expr.closure.call.1, expr.closure.capture.1, prelude.fn.1
+// covers: expr.closure.1, expr.closure.param.1, expr.closure.call.1, expr.closure.capture.1
+// covers: prelude.fn.1
 
 fn apply(f: impl Fn(int) -> int, x: int) -> int {
     f(x)

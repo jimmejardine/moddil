@@ -1,4 +1,5 @@
-// covers: task.scope.1, task.spawn.1, task.join.1, task.sched.1, task.borrow.1, task.effects.1, item.test.value.2
+// covers: task.scope.1, task.spawn.1, task.join.1, task.sched.1, task.borrow.1, task.effects.1
+// covers: item.test.value.2
 
 fn sum(xs: &[int]) -> int {
     let mut t = 0;

@@ -16,8 +16,8 @@
 //! What is written to standard output is held, and written when there is a block of it (64
 //! KiB), at each line if it is a terminal, at `flush`, before anything is written to standard
 //! error, before a task waits for standard input that has nothing for it, and when the program
-//! ends, however it ends (`os.stdio.1`). Standard error is written at once. A `println` is one write, so lines
-//! written by tasks that run at the same time do not run into each other.
+//! ends, however it ends (`os.stdio.1`). Standard error is written at once. A `println` is one
+//! write, so lines written by tasks that run at the same time do not run into each other.
 
 use core::os;
 

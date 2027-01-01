@@ -1,4 +1,5 @@
-// covers: iter.lend.1, iter.lend.2, iter.lend.3, expr.for.lend.1, expr.for.lend.2, item.fn.ret-borrow.2
+// covers: iter.lend.1, iter.lend.2, iter.lend.3, expr.for.lend.1, expr.for.lend.2
+// covers: item.fn.ret-borrow.2
 
 // Lines of a buffer it refills: "xxx", "xx", "x" from `left` 3, each lent from the one buffer.
 struct Lines {

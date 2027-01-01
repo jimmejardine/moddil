@@ -2,7 +2,8 @@
 //! `Buf`, its memory, as a `Box`'s is) and of each slice they borrow, one after another in one
 //! storage buffer, which the host fills when the launch starts with the memory it is given
 //! beside the parameters' bytes (`gpu.memory.2`): however many there are, the kernel takes one
-//! of the few buffers a GPU gives a shader. The kernel only reads it: its parameters are borrowed shared.
+//! of the few buffers a GPU gives a shader. The kernel only reads it: its parameters are borrowed
+//! shared.
 //!
 //! - **In the kernel** a `Buf`, and a slice of one, is which memory it is of, where in it the
 //!   slice starts, and its length, in elements ([`crate::types::Types::memory`]): no more than

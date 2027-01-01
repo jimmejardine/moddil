@@ -1,7 +1,7 @@
 // covers: view.borrow.7
 //
-// A reborrow through a `&mut` borrow a view holds lasts no longer than the view: the view's destructor
-// could change what it points to.
+// A reborrow through a `&mut` borrow a view holds lasts no longer than the view: the view's
+// destructor could change what it points to.
 
 view G {
     r: &mut Vec<int>,

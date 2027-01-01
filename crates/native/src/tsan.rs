@@ -5,9 +5,10 @@
 //!   unless that address is one of the function's own stack slots (the slot's address, moved by
 //!   a constant or an index) or in its task's block of frame words (the pinned register's
 //!   address, `moddil_rt::frames`): a frame is its task's alone, as the block is, and most of
-//!   the code's accesses are to its slots. A slot another task borrows is seen where that task reads or writes it, through
-//!   an address that came as a parameter, an indirect result's place or from memory; the frame's
-//!   own accesses to it are not, so a race between those and the borrower's goes unreported.
+//!   the code's accesses are to its slots. A slot another task borrows is seen where that task
+//!   reads or writes it, through an address that came as a parameter, an indirect result's place or
+//!   from memory; the frame's own accesses to it are not, so a race between those and the
+//!   borrower's goes unreported.
 //! - A load of one of the runtime's words (`RtData`), which the runtime writes atomically and the
 //!   code reads with a load (a relaxed atomic one on the targets the JIT compiles for), is left
 //!   alone.

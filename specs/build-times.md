@@ -2,8 +2,8 @@
 
 ## Summary
 
-Build speed is decided mostly by **language rules**, not by compiler cleverness. Go is fast because of
-what it forbids; Rust and C++ are slow largely because of what they allow.
+Build speed is decided mostly by **language rules**, not by compiler cleverness. Go is fast because
+of what it forbids; Rust and C++ are slow largely because of what they allow.
 
 | Rule | One line |
 |---|---|
@@ -32,8 +32,8 @@ The compiler itself is query-based and lazy, and skips linking in dev builds
 **Evidence from Hashiverse** (Rust, about 573 packages in `Cargo.lock`):
 - `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 3`: every dependency is optimised even in
   dev builds, because unoptimised hash and crypto code is too slow to use.
-- Tests run under a custom `profiling` profile (release optimisation plus debug info), not the default
-  dev profile, because proof-of-work in debug builds is too slow.
+- Tests run under a custom `profiling` profile (release optimisation plus debug info), not the
+  default dev profile, because proof-of-work in debug builds is too slow.
 
 Both are workarounds that every serious Rust project rediscovers. Moddil makes them unnecessary.
 
@@ -44,14 +44,15 @@ Each is very hard to add later, so each is part of the language from the start.
 1. **No cycles between mods** (as in Go). Mods form a DAG and compile in parallel. Cycles between
    modules inside a mod are allowed ([`modules.md`: Cycles](modules.md#cycles)).
 2. **Explicit interfaces at mod boundaries.** Public signatures, effects and error sets are written
-   out; nothing is inferred across mods (consistent with [`error-handling.md`: Error types](error-handling.md#error-types)).
-   Each mod produces a small **interface artefact** (like OCaml's `.mli` or Go's export data).
-   Dependents are checked against that artefact only, so **editing a function body never re-checks
-   dependents**.
-3. **No inlining across mods in debug builds.** Cross-mod optimisation (LTO, ThinLTO) happens only in
-   release builds.
-4. **Generics are checked once, at their definition** ([`comptime.md`: Generics are bounded](comptime.md#generics-are-bounded)).
-   No per-instantiation re-checking as with C++ templates.
+   out; nothing is inferred across mods (consistent with [`error-handling.md`: Error
+   types](error-handling.md#error-types)). Each mod produces a small **interface artefact** (like
+   OCaml's `.mli` or Go's export data). Dependents are checked against that artefact only, so
+   **editing a function body never re-checks dependents**.
+3. **No inlining across mods in debug builds.** Cross-mod optimisation (LTO, ThinLTO) happens only
+   in release builds.
+4. **Generics are checked once, at their definition** ([`comptime.md`: Generics are
+   bounded](comptime.md#generics-are-bounded)). No per-instantiation re-checking as with C++
+   templates.
 5. **Generics compile differently in debug and release, with identical semantics**
    ([`types.md`: Generics](types.md#generics)).
    - Debug: one copy of the code, receiving a hidden **witness table** of type information and
@@ -72,10 +73,11 @@ Each is very hard to add later, so each is part of the language from the start.
 7. **Local type inference only.** Function signatures are explicit; there is no whole-program
    inference.
 8. **Trait implementations are checked locally** (an orphan-style coherence rule,
-   [`types.md`: Coherence: one impl per trait and type](types.md#coherence-one-impl-per-trait-and-type)), with no global
-   search across all mods.
+   [`types.md`: Coherence: one impl per trait and
+   type](types.md#coherence-one-impl-per-trait-and-type)), with no global search across all mods.
 9. **Cache keys are hashes of the canonical AST**, not of text, so formatting and comment changes
-   invalidate nothing ([LLMs as first-class programmers](agent-interface.md), [Diffs, code review and version control](semantic-vcs.md)).
+   invalidate nothing ([LLMs as first-class programmers](agent-interface.md), [Diffs, code review
+   and version control](semantic-vcs.md)).
 
 ## Live update (debug builds)
 
@@ -88,8 +90,8 @@ not.
 - A changed function is recompiled by Cranelift into new executable memory, and its table entry is
   swapped.
 - Updates are applied in **batches at safe points**, the preemption safe points of
-  [`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors): all tasks pause briefly, the batch is swapped atomically,
-  and tasks resume.
+  [`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors): all tasks
+  pause briefly, the batch is swapped atomically, and tasks resume.
 - **Frames already running finish on the old code** (Erlang keeps a "current" and an "old" version
   in the same way). Old code is freed once no task's stack refers to it; stackful tasks make that
   checkable.
@@ -108,13 +110,14 @@ not.
 | Effect handlers, scope structure | Restart | The affected scope restarts |
 
 **Restart plus replay.** A restarted scope can rebuild its state by **replaying its recorded effects
-through the new code** ([`determinism.md`: Record and replay](determinism.md#record-and-replay)). If the replay diverges, the tool
-reports exactly where. Even layout changes then feel live in most development loops.
+through the new code** ([`determinism.md`: Record and replay](determinism.md#record-and-replay)). If
+the replay diverges, the tool reports exactly where. Even layout changes then feel live in most
+development loops.
 
 **Targets**
 - Native: new code in executable memory; table entries swapped.
-- WASM (browser and Wasmtime): calls go through a function table (`call_indirect`). New code is a new
-  module instantiated against the same memory and table, then its entries are swapped in.
+- WASM (browser and Wasmtime): calls go through a function table (`call_indirect`). New code is a
+  new module instantiated against the same memory and table, then its entries are swapped in.
 
 **Staging.** Built in this order, each step usable on its own:
 1. **The MVP:** native debug builds, single-threaded, changed bodies with the same signature:
@@ -212,7 +215,8 @@ deploys with compiler-checked compatibility between versions
 - A shared cache is a supply-chain risk (cache poisoning).
 - Remote and shared-artefact entries are **signed**; only trusted CI writes, developers read.
 - Builds are reproducible, so independent rebuilders and random sampling can verify hits
-  ([`determinism.md`: Reproducible builds](determinism.md#reproducible-builds), [Package management and supply-chain security](packages-and-supply-chain.md)).
+  ([`determinism.md`: Reproducible builds](determinism.md#reproducible-builds), [Package management
+  and supply-chain security](packages-and-supply-chain.md)).
 
 ### Prebuilt dependencies
 
@@ -229,11 +233,11 @@ Prebuilt artefacts are **opt-in and verified**.
 - A project can require mods holding `unsafe` or `ffi` to be **built from source**.
 
 **Release builds** may be slow. Their optimised artefacts are cached per mod, and profile-guided
-optimisation profiles are just more inputs to the key. Dependencies normally arrive optimised from the
-cache and are never rebuilt locally ([Profiles](#profiles)).
+optimisation profiles are just more inputs to the key. Dependencies normally arrive optimised from
+the cache and are never rebuilt locally ([Profiles](#profiles)).
 
-**Visibility:** `moddil build --timings` shows hit and miss rates per layer and, for each miss, which
-input changed.
+**Visibility:** `moddil build --timings` shows hit and miss rates per layer and, for each miss,
+which input changed.
 
 ## Profiles
 
@@ -246,7 +250,8 @@ override to get this; in Moddil it is the default. Per-mod overrides remain avai
 example, optimising one hot mod of your own in dev builds).
 
 Other profiles: `release` (full optimisation, LTO), `profiling` (release plus debug info), `fuzz`.
-PGO from recorded runs and the debug-build speed target are in [`performance.md`: Optimisation control](performance.md#optimisation-control).
+PGO from recorded runs and the debug-build speed target are in [`performance.md`: Optimisation
+control](performance.md#optimisation-control).
 
 ## Budgets
 
@@ -272,8 +277,8 @@ Supporting tools:
 
 ## Agents
 
-Agents rebuild dozens of times per task ([LLMs as first-class programmers](agent-interface.md)), so the following matter even more for them
-than for humans:
+Agents rebuild dozens of times per task ([LLMs as first-class programmers](agent-interface.md)), so
+the following matter even more for them than for humans:
 - check-only mode for fast feedback on types, effects and ownership;
 - test impact analysis;
 - the shared cache;
@@ -300,13 +305,15 @@ that iterate dozens of times per task.
   package). It is the benchmark.
 - **Zig**: incremental compilation and its own fast backends; it aims for sub-second rebuilds.
 - **Jai / D / Delphi**: famously fast compilers.
-- **Rust**: Cranelift backend for debug builds, incremental compilation, parallel front end (in progress).
+- **Rust**: Cranelift backend for debug builds, incremental compilation, parallel front end (in
+  progress).
 - **Bazel/Buck2**: content-addressed, hermetic, remote-cached builds at monorepo scale.
 
 **What still hurts.**
-- **C++**: textual `#include`, template instantiation in every translation unit; modules are arriving slowly.
-- **Rust**: monomorphisation and LLVM optimisation are the dominant costs, and proc macros are opaque
-  to caching.
+- **C++**: textual `#include`, template instantiation in every translation unit; modules are
+  arriving slowly.
+- **Rust**: monomorphisation and LLVM optimisation are the dominant costs, and proc macros are
+  opaque to caching.
 - Macro and compile-time evaluation systems that can run arbitrary code break incremental caching.
 - Linking is often the slowest single step (mold and lld help).
 

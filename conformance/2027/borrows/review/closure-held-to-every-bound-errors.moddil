@@ -1,7 +1,8 @@
 // covers: view.borrow.6
 //
-// A closure is held to the strictest of the bounds it is used through: one written for a bound that lets it
-// keep what it is given, and given on where nothing is kept, would keep a borrow of a callee's local.
+// A closure is held to the strictest of the bounds it is used through: one written for a bound that
+// lets it keep what it is given, and given on where nothing is kept, would keep a borrow of a
+// callee's local.
 
 struct Wrap<F> {
     f: F,

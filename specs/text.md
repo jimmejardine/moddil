@@ -21,8 +21,8 @@ are well known:
   traps at run time (Rust's `&s[0..n]`).
 - **Mojibake**: text decoded with the wrong encoding, discovered far from where it entered.
 - **Lossy paths**: file names that are not valid Unicode, silently mangled when converted.
-- **Hidden locale dependence**: a CSV writer that emits `1,5` instead of `1.5` on a German machine, or
-  `"I".to_lowercase()` behaving differently under a Turkish locale.
+- **Hidden locale dependence**: a CSV writer that emits `1,5` instead of `1.5` on a German machine,
+  or `"I".to_lowercase()` behaving differently under a Turkish locale.
 - **Injection** through string concatenation into SQL, HTML or shell commands.
 - **Hidden cost**: implicit copies and allocations in string-heavy code.
 
@@ -114,9 +114,9 @@ Strings are not indexed by integers.
   ```
 
   At run time a `StrPos` is just a byte offset: the guarantee costs nothing.
-- **Storing positions.** Because a `StrPos` is a view, it cannot be kept in owned data. A parser that
-  records token spans either keeps `RcStr` slices of an immutable buffer (zero-copy, and safe to
-  store), or stores the plain offset (`at.offset()`, an `int`) and re-enters with
+- **Storing positions.** Because a `StrPos` is a view, it cannot be kept in owned data. A parser
+  that records token spans either keeps `RcStr` slices of an immutable buffer (zero-copy, and safe
+  to store), or stores the plain offset (`at.offset()`, an `int`) and re-enters with
   `s.pos_at(offset)?`, which fails visibly if the offset is not a boundary of `s`.
 
 ## Bytes, paths and OS strings
@@ -134,8 +134,9 @@ Strings are not indexed by integers.
   `os.to_str()?` fail with a typed error that keeps the original bytes. Lossy conversion is spelled
   out: `os.to_string_lossy()`.
 - **Environment variables and command-line arguments** are `OsString`s and are reached through
-  effects (`Env`, `Process`; [`effects-and-capabilities.md`: The effect catalogue](effects-and-capabilities.md#the-effect-catalogue)), never through
-  ambient globals. How `main` receives them is part of [`lifecycle.md`](lifecycle.md).
+  effects (`Env`, `Process`; [`effects-and-capabilities.md`: The effect
+  catalogue](effects-and-capabilities.md#the-effect-catalogue)), never through ambient globals. How
+  `main` receives them is part of [`lifecycle.md`](lifecycle.md).
 - **Freestanding targets** have `str`, `[u8]` and `char`, but no `OsStr` or `Path`
   ([`freestanding.md`](freestanding.md)).
 
@@ -163,20 +164,23 @@ Strings are not indexed by integers.
   - A non-blank line indented less than the closing quotes is a compile error, as is mixing tabs and
     spaces in the stripped indentation.
   - Raw blocks (`r"""…"""`) dedent but do not process escapes.
-  - Any **tagged literal** may use a block ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
+  - Any **tagged literal** may use a block ([`comptime.md`: Tagged string literals (embedded
+    DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
 - Embedding a file's text is comptime `embed("path")` ([`comptime.md`](comptime.md)).
 
 ## Formatting
 
 - **`fmt"…"`** is a tagged literal: parsed at compile time, with each `{…}` a **typed hole** checked
   against its argument's type. A bad format string is a compile error
-  ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
-- **`Display`** (for users) and **`Debug`** (for developers, derivable) are the formatting traits, as
-  in Rust; format specifiers (`{x:>8}`, `{x:.3}`, `{x:?}`, `{x:#x}`) follow Rust's.
+  ([`comptime.md`: Tagged string literals (embedded
+  DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
+- **`Display`** (for users) and **`Debug`** (for developers, derivable) are the formatting traits,
+  as in Rust; format specifiers (`{x:>8}`, `{x:.3}`, `{x:?}`, `{x:#x}`) follow Rust's.
 - **Locale-independent.** `fmt"…"`, `Display`, `Debug`, number parsing and
   `to_lowercase`/`to_uppercase` (using Unicode's default, locale-free rules) give the same result on
   every machine. This makes them safe for files, protocols and logs, and part of the determinism
-  guarantee ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)).
+  guarantee ([`determinism.md`: Sources of
+  nondeterminism](determinism.md#sources-of-nondeterminism)).
 - **No injection through formatting.** `sql"…"`, `html"…"` and `sh"…"` have their own tagged
   literals whose holes are parameters or escaped values, never string concatenation. `fmt"…"`
   produces plain text and cannot be passed where a `Sql` or `Html` value is expected.
@@ -190,10 +194,12 @@ The standard library's regular expressions are linear-time only.
 - `moddil/regex` uses a linear-time engine (RE2 and Rust's `regex`), so matching can never blow up
   on hostile input.
 - `re"…"` is a tagged literal, checked and compiled at compile time; capture groups become typed
-  fields ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
-- Backreferences and lookaround are rejected, with a diagnostic pointing to **`moddil/regex-backtrack`**:
-  a separate standard mod with the same syntax, whose every match takes a step limit (fuel), so a
-  pathological pattern is always bounded and the bound is visible at the call site.
+  fields ([`comptime.md`: Tagged string literals (embedded
+  DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
+- Backreferences and lookaround are rejected, with a diagnostic pointing to
+  **`moddil/regex-backtrack`**: a separate standard mod with the same syntax, whose every match
+  takes a step limit (fuel), so a pathological pattern is always bounded and the bound is visible at
+  the call site.
 
 ## Interning
 
@@ -238,8 +244,10 @@ with Locale = i18n::fixed("de-CH") { assert(order_summary(&o) == "…") }
 - **Visible:** a function that formats for humans says so in its signature; a CSV writer without
   `Locale` cannot accidentally write `1,5`.
 - **Scoped, not global:** each request, task or test installs its own handler
-  ([`effects-and-capabilities.md`](effects-and-capabilities.md)); there is no process-wide locale to race on.
-- **Deterministic:** simulation and replay install a fixed handler ([`determinism.md`](determinism.md)).
+  ([`effects-and-capabilities.md`](effects-and-capabilities.md)); there is no process-wide locale to
+  race on.
+- **Deterministic:** simulation and replay install a fixed handler
+  ([`determinism.md`](determinism.md)).
 - **Implementation:** a standard `moddil/i18n` mod built on ICU4X-style data (numbers, dates, plural
   rules, collation) and MessageFormat 2 for messages. Locale data is selected at build time so
   binaries carry only the locales they need, which matters for WASM size.

@@ -1,8 +1,11 @@
 # Observability and Debuggability
 
-Builds on effects and handlers ([Effects and capabilities as a unifying idea](effects-and-capabilities.md), R2), structured concurrency ([`concurrency.md`](concurrency.md)), error
-traces ([`error-handling.md`: Traces](error-handling.md#traces)), record and replay
-([`determinism.md`: Record and replay](determinism.md#record-and-replay)) and comptime literals ([`comptime.md`: Tagged string literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
+Builds on effects and handlers ([Effects and capabilities as a unifying
+idea](effects-and-capabilities.md), R2), structured concurrency
+([`concurrency.md`](concurrency.md)), error traces ([`error-handling.md`:
+Traces](error-handling.md#traces)), record and replay ([`determinism.md`: Record and
+replay](determinism.md#record-and-replay)) and comptime literals ([`comptime.md`: Tagged string
+literals (embedded DSLs)](comptime.md#tagged-string-literals-embedded-dsls)).
 
 ## Summary
 
@@ -19,10 +22,10 @@ traces ([`error-handling.md`: Traces](error-handling.md#traces)), record and rep
 
 ## Observability effects
 
-`log`, `span` and `metric` are effects with **handlers provided by mods** ([R2](requirements.md#firm-requirements)):
-stdout/pretty-printing, OTLP export, Prometheus, a ring buffer, test capture, the simulation runtime.
-The handler is chosen in `main` or the deployment manifest. There is no global logger, and libraries
-never choose where their events go.
+`log`, `span` and `metric` are effects with **handlers provided by mods**
+([R2](requirements.md#firm-requirements)): stdout/pretty-printing, OTLP export, Prometheus, a ring
+buffer, test capture, the simulation runtime. The handler is chosen in `main` or the deployment
+manifest. There is no global logger, and libraries never choose where their events go.
 
 **Write-only, so ambient.** Unlike other effects, these three do not appear in signatures:
 - their operations return nothing, and a handler **cannot resume with a value**, so a handler cannot
@@ -46,8 +49,8 @@ metric.count("orders.filled", venue: order.venue)
 
 - **Events have stable names:** the module path plus an optional `name:`, with typed
   fields. Adding a field is free. Renaming or removing a field, or changing its type, is reported by
-  the semantic diff ([`semantic-vcs.md`](semantic-vcs.md)): a warning, or a breaking change for events
-  marked `#[stable]`, which dashboards and alerts depend on.
+  the semantic diff ([`semantic-vcs.md`](semantic-vcs.md)): a warning, or a breaking change for
+  events marked `#[stable]`, which dashboards and alerts depend on.
 - The `fmt"…"` literal is checked at build time (argument types, field names) and **interned**: the
   build records a table of event IDs → format strings, keyed by the content-addressed build hash
   ([Build times](build-times.md)).
@@ -64,8 +67,8 @@ metric.count("orders.filled", venue: order.venue)
 
 ## Spans and context propagation
 
-- **Every scope and task is a span** automatically. The structured-concurrency tree is the span tree,
-  so parent/child relationships need no manual context passing.
+- **Every scope and task is a span** automatically. The structured-concurrency tree is the span
+  tree, so parent/child relationships need no manual context passing.
 - Users add spans for logical operations: `span("checkout", || { … })`, the body a closure as
   any block passed to a function is ([`closures.md`](closures.md): there are no trailing
   lambdas).
@@ -84,12 +87,14 @@ metric.count("orders.filled", venue: order.venue)
 - `mods/trace`'s `otlp` writes the spans a `Collector` keeps and a `Registry`'s series as
   OTLP's JSON, posts them to a collector, and answers a Prometheus scrape.
 - **GPU launches are spans** (`gpu::launch` is the span `gpu launch`, with the image's size;
-  [`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)).
-- **Calls through the `Remote` effect** ([Distributed and multi-tier programs](distribution.md)) carry W3C Trace Context automatically, so a
-  trace follows a request from browser to API to worker. Built: a call over HTTP is a span in
-  the caller's trace, or in one begun for it (`traced`); every request `mods/net`'s HTTP client
-  sends in a trace carries `traceparent`, and its server answers a request that has one in a
-  span of that trace (`span_in`). A request a browser's `fetch` sends does not carry it yet.
+  [`accelerators.md`: Launches are structured
+  tasks](accelerators.md#launches-are-structured-tasks)).
+- **Calls through the `Remote` effect** ([Distributed and multi-tier programs](distribution.md))
+  carry W3C Trace Context automatically, so a trace follows a request from browser to API to worker.
+  Built: a call over HTTP is a span in the caller's trace, or in one begun for it (`traced`); every
+  request `mods/net`'s HTTP client sends in a trace carries `traceparent`, and its server answers a
+  request that has one in a span of that trace (`span_in`). A request a browser's `fetch` sends does
+  not carry it yet.
 - Metrics: explicit counters, gauges and histograms (`metric.count`, `metric.gauge`,
   `metric.observe`, to the `Meter` installed; `mods/trace`'s `metrics::Registry` keeps them and
   renders them for Prometheus), plus rate/error/duration metrics derivable from spans
@@ -97,12 +102,15 @@ metric.count("orders.filled", venue: order.venue)
 
 ## Secrets never reach observability
 
-- `Secret<T>` is the information-flow marking from [Distributed and multi-tier programs](distribution.md) (secrets cannot flow to
-  `client`).
-- A `Secret<T>` value **cannot flow into the arguments of any observability event**. This is a compile
-  error, including when the secret is nested inside a struct or an error payload being logged.
-- Explicit projections are allowed and visible: `secret.redacted()`, `secret.hash_for_correlation()`.
-- **`Personal<T>`** (personal data) follows the same rule ([`security.md`: Information-flow labels](security.md#information-flow-labels)).
+- `Secret<T>` is the information-flow marking from [Distributed and multi-tier
+  programs](distribution.md) (secrets cannot flow to `client`).
+- A `Secret<T>` value **cannot flow into the arguments of any observability event**. This is a
+  compile error, including when the secret is nested inside a struct or an error payload being
+  logged.
+- Explicit projections are allowed and visible: `secret.redacted()`,
+  `secret.hash_for_correlation()`.
+- **`Personal<T>`** (personal data) follows the same rule ([`security.md`: Information-flow
+  labels](security.md#information-flow-labels)).
 - Reviewers no longer need to check every log line for leaked credentials or personal data.
 
 ## Task-aware stacks and the task tree
@@ -113,18 +121,20 @@ metric.count("orders.filled", venue: order.venue)
   blocked on** (network, a lock, a channel, a GPU join, a timer), with how long it has waited.
 - **Deadlock reports** come from the same data: a cycle of tasks blocked on each other's locks or
   channels.
-- Runtime handler mods expose this data ([`runtime.md`: Runtime contract](runtime.md#runtime-contract)).
+- Runtime handler mods expose this data ([`runtime.md`: Runtime
+  contract](runtime.md#runtime-contract)).
 
 ## Flight recorder and replay
 
-Record and replay itself is defined in [`determinism.md`: Record and replay](determinism.md#record-and-replay): every source of
-nondeterminism is an effect, so recording effect results is enough to replay a run exactly. This
-section covers how observability uses it.
+Record and replay itself is defined in [`determinism.md`: Record and
+replay](determinism.md#record-and-replay): every source of nondeterminism is an effect, so recording
+effect results is enough to replay a run exactly. This section covers how observability uses it.
 
 - The **flight recorder** is a recorder handler running in production with a **bounded ring
   buffer**, opt-in per scope or task and optionally sampled.
 - On an error or trap, it dumps its buffer alongside the error return trace and the task tree
-  ([Task-aware stacks and the task tree](#task-aware-stacks-and-the-task-tree)). That dump is a replayable recording of the moments before the failure.
+  ([Task-aware stacks and the task tree](#task-aware-stacks-and-the-task-tree)). That dump is a
+  replayable recording of the moments before the failure.
 - The **simulation runtime** replays the dump; debuggers can step forwards and backwards through it
   (time-travel debugging).
 - Recordings link to traces and logs by span ID, so an engineer or agent can jump from a failing
@@ -135,10 +145,10 @@ Limits:
 - Code outside the effect boundary (FFI, `unsafe`, code performing `nondet`) is not
   replayable unless wrapped by effects; the recorder flags it.
 - **Secrets in recordings:** effect results typed `Secret<T>` or `Personal<T>` are stored
-  **encrypted** with a per-deployment key, so the rest of a recording can be shared freely. Replaying
-  them needs the **`ReplayKey`** capability; without it, replay substitutes placeholders and reports
-  where the run diverged. Retention is configuration
-  ([`determinism.md`: Record and replay](determinism.md#record-and-replay)).
+  **encrypted** with a per-deployment key, so the rest of a recording can be shared freely.
+  Replaying them needs the **`ReplayKey`** capability; without it, replay substitutes placeholders
+  and reports where the run diverged. Retention is configuration ([`determinism.md`: Record and
+  replay](determinism.md#record-and-replay)).
 - **Sampling:** a deterministic head decision from a hash of the trace ID, propagated with
   the trace context, so a trace is kept or dropped as a whole. Every task also buffers its spans in
   its ring buffer, and a trace that errors, traps or exceeds a latency threshold is kept in full
@@ -147,13 +157,15 @@ Limits:
   processes' replies are recorded `Net` and `Remote` results. Recordings are linked by trace, span
   and `Remote` call IDs, so tools follow a request across processes and replay the chain in causal
   order. Moddil peers can also be loaded together into one simulation with their recorded external
-  inputs ([`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing)).
+  inputs ([`determinism.md`: Deterministic simulation
+  testing](determinism.md#deterministic-simulation-testing)).
 
 ## Live introspection
 
 Behind an **`Introspect` capability**, granted by `main` or the manifest and never ambient:
 - attach to a running process, locally or remotely;
-- view the task tree ([Task-aware stacks and the task tree](#task-aware-stacks-and-the-task-tree)) and per-task flight-recorder buffers;
+- view the task tree ([Task-aware stacks and the task tree](#task-aware-stacks-and-the-task-tree))
+  and per-task flight-recorder buffers;
 - enable or disable spans and log levels for a module **without restarting**, as BEAM allows;
 - take heap and task snapshots;
 - use probe points (USDT-style) that cost nothing while disabled.
@@ -182,16 +194,17 @@ These are budgets, tracked in CI like the others
 
 - Full debug info is always produced, including for optimised builds, stored separately and served
   from a **symbol store keyed by build hash**.
-- Debug and release builds share the same semantics ([Build times](build-times.md)), so behaviour cannot differ
-  between them, only performance and the quality of variable locations.
+- Debug and release builds share the same semantics ([Build times](build-times.md)), so behaviour
+  cannot differ between them, only performance and the quality of variable locations.
 - Optimised code keeps best-effort variable locations and inlined-frame information.
 - WASM builds carry DWARF and source maps.
 
 ## For agents
 
 The task tree, recordings, replay and debugger are exposed as a **structured API**, part of the
-compiler-as-a-service ([LLMs as first-class programmers](agent-interface.md)). An agent can ask: "replay incident 4711 and show the inputs
-of the task that failed", or "which tasks have been blocked on the database for over a second?".
+compiler-as-a-service ([LLMs as first-class programmers](agent-interface.md)). An agent can ask:
+"replay incident 4711 and show the inputs of the task that failed", or "which tasks have been
+blocked on the database for over a second?".
 
 ## Fit check against the reference examples
 

@@ -1,8 +1,9 @@
 # Compiler and bootstrap
 
 How the compiler is built, structured and bootstrapped, and which backends it uses. The work still
-to do is in [`roadmap.md`: Roadmap](roadmap.md#roadmap). WASM support facts were verified in November
-2026 ([WASM support: verified status (November 2026)](#wasm-support-verified-status-november-2026)).
+to do is in [`roadmap.md`: Roadmap](roadmap.md#roadmap). WASM support facts were verified in
+November 2026 ([WASM support: verified status (November
+2026)](#wasm-support-verified-status-november-2026)).
 
 ## Answers in brief
 
@@ -36,9 +37,12 @@ other ([The interpreter and differential testing](#the-interpreter-and-different
   - `cranelift`: fast code generation for debug builds.
   - `wasmtime`: the WASM runtime ([Risks](#risks)), embeddable in the compiler.
   - `wasm-encoder`, `wasmparser`, `wit-parser`, `wit-component`: WASM and Component Model (R1).
-  - `naga`: shader translation between WGSL, SPIR-V, MSL and HLSL ([Concurrency across GPUs and accelerators](accelerators.md)).
+  - `naga`: shader translation between WGSL, SPIR-V, MSL and HLSL ([Concurrency across GPUs and
+    accelerators](accelerators.md)).
   - `gimli`: DWARF debug info.
-  - `salsa`: query-based incremental compilation, as used by rust-analyzer ([Build times](build-times.md), compiler-as-a-service [LLMs as first-class programmers](agent-interface.md)).
+  - `salsa`: query-based incremental compilation, as used by rust-analyzer ([Build
+    times](build-times.md), compiler-as-a-service [LLMs as first-class
+    programmers](agent-interface.md)).
   - LLVM, through bindings of our own to its C API, loaded when a build asks for it.
   - `lsp-server` with `lsp-types` (rust-analyzer's synchronous loop, which suits salsa),
     `ariadne`/`codespan-reporting`, `logos`: language server, diagnostics, lexing.
@@ -60,13 +64,16 @@ crates to limit this, and the compiler's own debug builds use Cranelift.
 ```
 
 - **Stage 0** implements **Moddil-core**: the subset needed to write a compiler. That is types, sum
-  types, generics, ownership, modules and mods, basic effects and handlers. It is not the full language.
-- Stage 0 includes an **interpreter for MIR** (the mid-level IR, [Backends](#backends)). Compile-time evaluation ([Metaprogramming](comptime.md))
-  needs one anyway, and it lets the language run tests before any backend exists.
+  types, generics, ownership, modules and mods, basic effects and handlers. It is not the full
+  language.
+- Stage 0 includes an **interpreter for MIR** (the mid-level IR, [Backends](#backends)).
+  Compile-time evaluation ([Metaprogramming](comptime.md)) needs one anyway, and it lets the
+  language run tests before any backend exists.
 - **Dogfood early.** The first standard mods (`moddil/collections`, `text`, `serde`, `test`) are
   written in Moddil while the compiler is still in Rust.
 - **Fixed-point check**: stage 2 and stage 3 must be bit-identical. This runs in CI, and also checks
-  reproducible builds ([Package management and supply-chain security](packages-and-supply-chain.md)).
+  reproducible builds ([Package management and supply-chain
+  security](packages-and-supply-chain.md)).
 - **When to self-host: after v1.** Until then the Rust compiler is *the* compiler, and stages 1–3
   above describe the eventual plan. *Why:* self-hosting too early means rewriting the compiler
   every time the language changes, and it competes with the first audiences (Python bindings,
@@ -83,7 +90,8 @@ first-class WASM target (R1), so it can do the same: `bootstrap/moddil1.wasm` pl
 (Wasmtime, or a `wasm2c` path).
 
 **Trusting trust.** A checked-in binary raises Ken Thompson's "Reflections on Trusting Trust"
-problem, which is exactly the supply-chain concern of [Package management and supply-chain security](packages-and-supply-chain.md). Mitigations:
+problem, which is exactly the supply-chain concern of [Package management and supply-chain
+security](packages-and-supply-chain.md). Mitigations:
 - The WASM blob must be **reproducible**: anyone can rebuild it from source and get the same bytes.
 - Keep the **Rust stage 0 buildable** so the compiler can be built by two independent paths and the
   results compared (**diverse double-compiling**, David A. Wheeler).
@@ -100,8 +108,9 @@ problem, which is exactly the supply-chain concern of [Package management and su
 - **Parallel at every stage:** mods in DAG order; functions within a mod during code generation.
 - **Content-addressed, layered cache** ([Cached builds](build-times.md#cached-builds)).
 - **No link step in dev builds:** functions are reached through an indirection table and compiled by
-  Cranelift in process, which also enables **live update** ([Live update (debug builds)](build-times.md#live-update-debug-builds)). Release builds link normally with
-  `lld` or `mold`, with split debug info.
+  Cranelift in process, which also enables **live update** ([Live update (debug
+  builds)](build-times.md#live-update-debug-builds)). Release builds link normally with `lld` or
+  `mold`, with split debug info.
 - **Traps in compiled code leave by exceptions:** native code's found through tables, WASM's by
   the engine. A failed check records its site with the runtime, which says whether an isolated
   scope takes the trap.
@@ -117,12 +126,12 @@ problem, which is exactly the supply-chain concern of [Package management and su
     the exception passes through. A call that returns pays nothing for either: no branch, only
     a table.
   - **Throwing and catching natively:** the code calls the runtime with the exception's status
-    (its tag) and its frame pointer. The runtime walks the frames by their frame pointers, looks each
-    return address up in the tables the JIT registers as it finishes a module (a built program,
-    as it starts), and goes on at the first handler for the tag. Each place the host, the
-    runtime or C calls compiled code (an entry, a task's code, drop glue, an `#[export]`) is a
-    shim that catches any exception and returns its status, so unwinding never crosses a frame
-    of Rust or C, and a trap at the C ABI is as before (`ffi.export.3`).
+    (its tag) and its frame pointer. The runtime walks the frames by their frame pointers, looks
+    each return address up in the tables the JIT registers as it finishes a module (a built program,
+    as it starts), and goes on at the first handler for the tag. Each place the host, the runtime or
+    C calls compiled code (an entry, a task's code, drop glue, an `#[export]`) is a shim that
+    catches any exception and returns its status, so unwinding never crosses a frame of Rust or C,
+    and a trap at the C ABI is as before (`ffi.export.3`).
   - **Through LLVM's code** the same exceptions are `invoke` and `landingpad`, with a
     personality of ours that nothing calls: LLVM then writes the Itanium ABI's call-site
     tables on every OS (under Windows after a function's unwind codes, with no funclets), and
@@ -224,7 +233,8 @@ problem, which is exactly the supply-chain concern of [Package management and su
 
 - **Grammar first.** The machine-readable grammar is written before the parser, and the parser is
   **hand-written** against it (for good error recovery and diagnostics), with the grammar's
-  generated tests keeping them in step ([`definition.md`: One grammar source](definition.md#one-grammar-source)).
+  generated tests keeping them in step ([`definition.md`: One grammar
+  source](definition.md#one-grammar-source)).
 - **Syntax tree:** a lossless tree (every token, whitespace and comment, with error
   nodes) with a typed AST over it, in our own small implementation rather than a library; the
   parser recovers from errors from the start, so a tree always exists. The formatter, the language
@@ -299,8 +309,10 @@ moddil/
   whole. Rust, Go and Zig keep their standard libraries in their main repositories.
 - **Standard mods release independently anyway.** Each is released with a path-prefixed tag
   (`mods/net/v0.3.1`) and reached through a vanity name (`moddil.com/net`)
-  ([`packages-and-supply-chain.md`: Versions and majors](packages-and-supply-chain.md#versions-and-majors));
-  only the prelude and the `core` mod (`reference/2027/`) ship inside the toolchain ([`stdlib.md`: Distribution and versioning](stdlib.md#distribution-and-versioning)).
+  ([`packages-and-supply-chain.md`: Versions and
+  majors](packages-and-supply-chain.md#versions-and-majors)); only the prelude and the `core` mod
+  (`reference/2027/`) ship inside the toolchain ([`stdlib.md`: Distribution and
+  versioning](stdlib.md#distribution-and-versioning)).
 - **Crates** are published as `moddil-<name>`. They start coarse and split as they grow (`sema` into
   names, types and effects), following the many-small-crates rule in
   [Stage 0 language: Rust](#stage-0-language-rust).
@@ -315,8 +327,8 @@ moddil/
   ([`governance.md`: Moddil Evolution](governance.md#moddil-evolution)) and security advisories
   ([`governance.md`: Security response](governance.md#security-response)), created when governance
   needs them.
-- **Every directory has a `README.md`** describing its role, status and rules; contents land slice by
-  slice, starting with the grammar.
+- **Every directory has a `README.md`** describing its role, status and rules; contents land slice
+  by slice, starting with the grammar.
 
 ## Backends
 
@@ -377,13 +389,14 @@ its triple, CPU and features from it as Cranelift takes its ISA
 ([`targets.md`: Target names and tiers](targets.md#target-names-and-tiers)).
 
 **Linkers:** `lld` or `mold` for native code; `wasm-ld` or a Moddil linker for WASM modules and
-components. **Cross-compilation ([Cross-compilation and deployment](targets.md)):** LLVM plus bundled libc/sysroots, as Zig does
-([`targets.md`](targets.md)).
+components. **Cross-compilation ([Cross-compilation and deployment](targets.md)):** LLVM plus
+bundled libc/sysroots, as Zig does ([`targets.md`](targets.md)).
 
 ## WASM concurrency lowering
 
-Moddil's concurrency semantics (structured tasks, the `suspend` effect, no function colouring, [Concurrency across CPUs](concurrency.md))
-are target-independent. The backend chooses how to implement suspension:
+Moddil's concurrency semantics (structured tasks, the `suspend` effect, no function colouring,
+[Concurrency across CPUs](concurrency.md)) are target-independent. The backend chooses how to
+implement suspension:
 
 | # | Lowering | Where | Status |
 |---|---|---|---|
@@ -402,16 +415,18 @@ hosts.
 ## Wasmtime as the short-term reference runtime
 
 Wasmtime is the reference runtime for **WASI components and the Component Model**. Concurrency on
-WASI waits for its stack switching to mature; the first WASM lowering is JSPI ([WASM concurrency lowering](#wasm-concurrency-lowering)).
+WASI waits for its stack switching to mature; the first WASM lowering is JSPI ([WASM concurrency
+lowering](#wasm-concurrency-lowering)).
 
 **Why:**
 - It is the only mainstream runtime that implements **stack switching** today, so Moddil builds its
   *intended* concurrency lowering first rather than a workaround.
-- It is the most complete runtime for the **Component Model and WASI 0.3 async** (on by default), with
-  GC, exnref and memory64 at Tier 1. This makes it the natural home for WIT interop and capability
-  mapping (R1).
+- It is the most complete runtime for the **Component Model and WASI 0.3 async** (on by default),
+  with GC, exnref and memory64 at Tier 1. This makes it the natural home for WIT interop and
+  capability mapping (R1).
 - It is Rust, so it embeds in the compiler. The compiler can use it to run WASM test builds,
-  `moddil/runtime-sim` on WASM, and, after self-hosting, the WASM bootstrap blob ([Bootstrapping after self-hosting](#bootstrapping-after-self-hosting)).
+  `moddil/runtime-sim` on WASM, and, after self-hosting, the WASM bootstrap blob ([Bootstrapping
+  after self-hosting](#bootstrapping-after-self-hosting)).
 - It shares Cranelift with the native debug backend.
 
 **Caveats:**
@@ -448,15 +463,18 @@ probes on Node v24.16.0 (V8 13.6).
   `cont.new` ("Invalid opcode 0xe0"), so the prototype in this V8 version is incomplete.
 
 **Consequences:**
-- Stack switching is not assumed in browsers or Node yet; JSPI is the browser baseline ([WASM concurrency lowering](#wasm-concurrency-lowering)).
+- Stack switching is not assumed in browsers or Node yet; JSPI is the browser baseline ([WASM
+  concurrency lowering](#wasm-concurrency-lowering)).
 - Memory64 is not available in Safari: `wasm32` is the browser default.
 - Browser threads need cross-origin isolation (COOP/COEP headers).
-- The Component Model is only Phase 1 and absent from browsers, so the web gets core modules + JS glue.
+- The Component Model is only Phase 1 and absent from browsers, so the web gets core modules + JS
+  glue.
 
 ## Risks
 
 - Stack switching may change shape before standardisation, or arrive late in Safari. The
-  dependency stays isolated in the task runtime ([WASM concurrency lowering](#wasm-concurrency-lowering)).
+  dependency stays isolated in the task runtime ([WASM concurrency
+  lowering](#wasm-concurrency-lowering)).
 - **JSPI's per-switch cost** is measured, not assumed: JSPI stays the browser lowering until
   browsers ship stack switching, and its cost is measured on the game client (P51), which is when
   it could matter.

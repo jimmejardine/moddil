@@ -69,7 +69,8 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
   elaborated; and *instance*, a body for one set of concrete type arguments, which every runner
   lowers or runs. The interpreter runs instances as the backends compile them; it never needs
   target lowering
-  ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
+  ([`compiler.md`: The interpreter and differential
+  testing](compiler.md#the-interpreter-and-differential-testing)).
 - **Lowered MIR** is per target: suspension, layouts and calling conventions are made concrete for
   native, JSPI, WASM stack switching or GPU.
 - **A validator checks each phase's invariants** between passes: ids in range, cleanup blocks
@@ -90,8 +91,8 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
   ([Reference counting](#reference-counting)). *Why:* Cranelift and LLVM build SSA themselves, so
   optimisations that need SSA stay in the backends.
 - **Types in MIR** are Moddil types with layouts available on demand. Units of measure and
-  refinements are **erased to their base types** ([`units.md`](units.md), [`correctness.md`](correctness.md)); what they
-  checked becomes explicit `Assert`s or disappears.
+  refinements are **erased to their base types** ([`units.md`](units.md),
+  [`correctness.md`](correctness.md)); what they checked becomes explicit `Assert`s or disappears.
 - Every statement and terminator carries a **source span**, for diagnostics, traces and debug info.
   A body has its **lexical scopes**, a tree, and each local says where it is declared and in
   which scope, for a debugger's variables.
@@ -108,7 +109,8 @@ fn make_code(_ev_rand: &dyn Rand) -> Code {
 
 ### Effects
 
-The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabilities.md#compilation):
+The lowering of [`effects-and-capabilities.md`:
+Compilation](effects-and-capabilities.md#compilation):
 
 - **Handlers are hidden parameters** (evidence passing): a function `with Net, Time` receives one
   evidence argument per effect trait, as a `&dyn Trait`. Context data is a hidden `&T` parameter.
@@ -117,7 +119,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 - **`fail` is a second exit edge**: a call to a function that may fail has `[ok: bbA, err: bbB]`
   targets, compiled to the ordinary return channel. A body says what it can fail with (its
   error set, `!` if it cannot fail). Error sets are tagged layouts; the error return
-  trace is a debug-build side table ([`error-handling.md`: Summary of the model](error-handling.md#summary-of-the-model)).
+  trace is a debug-build side table ([`error-handling.md`: Summary of the
+  model](error-handling.md#summary-of-the-model)).
 - **`escape`** is a further exit edge through effect-polymorphic calls
   ([`closures.md`: Control flow out of a lambda](closures.md#control-flow-out-of-a-lambda)).
 - **Ambient effects** (`log`, `span`, `metric`, `Contracts`) are calls to the ambient handler
@@ -136,9 +139,9 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   would only repeat what the callee says.
 - **Task scopes are structured regions**: `ScopeEnter`, `Spawn` and `ScopeExit`
   terminators, so ownership checking knows which borrows children hold and that they end at
-  `ScopeExit` ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)). `select`
-  is a terminator that names its arms (each one's operation, its handle, the value it sends,
-  and where its result or its error goes); as built, it gives the chosen arm's index and has
+  `ScopeExit` ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)).
+  `select` is a terminator that names its arms (each one's operation, its handle, the value it
+  sends, and where its result or its error goes); as built, it gives the chosen arm's index and has
   one target, where the body branches on the index.
 - **Generators** use the same one-shot suspension, with a yield value
   ([`stdlib.md`: Generators](stdlib.md#generators)).
@@ -152,17 +155,17 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
     reaches a stored closure ([`memory.md`](memory.md));
   - **linear values must be consumed on every path**, including `fail` and `escape` edges
     ([`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear));
-  - drop bodies are checked to have an empty effect set ([`resources.md`: Destructors](resources.md#destructors)).
+  - drop bodies are checked to have an empty effect set ([`resources.md`:
+    Destructors](resources.md#destructors)).
 - **Drop elaboration** follows the check, on the same graph: a drop of a place that holds a
   value on every path is unconditional, one of a place that never does is removed, and one in
   doubt is behind a **drop flag**, an ordinary `bool` local that the body sets and tests, where
-  a value is moved on only some paths. A value with parts moved out of is dropped part by part, and so
-  is one a field of which was being dropped when its destructor trapped.
-  A point past a value's last move, or past its drop, unwinds past the cleanup that drops it,
-  so that cleanup needs no flag. A type parameter may need dropping, so the body every instance
-  shares keeps its drops; an instance's own body has none for a type with nothing to drop. No
-  runner keeps track of what was moved. `defer` and `errdefer` become cleanup blocks on the
-  normal and error/cancellation edges
+  a value is moved on only some paths. A value with parts moved out of is dropped part by part, and
+  so is one a field of which was being dropped when its destructor trapped. A point past a value's
+  last move, or past its drop, unwinds past the cleanup that drops it, so that cleanup needs no
+  flag. A type parameter may need dropping, so the body every instance shares keeps its drops; an
+  instance's own body has none for a type with nothing to drop. No runner keeps track of what was
+  moved. `defer` and `errdefer` become cleanup blocks on the normal and error/cancellation edges
   ([`resources.md`: Cleanup that can fail](resources.md#cleanup-that-can-fail)).
 - **Drop glue is a body.** What a `Drop` of a value of a concrete type runs is MIR, one body
   a type: a call of its destructor, which drops the fields, or a `Drop` of each part that
@@ -231,8 +234,9 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 ### Memory model
 
 - The interpreter gives places **provenance** and checks validity and the scoped-borrow aliasing
-  rules for `unsafe` code ([`unsafe.md`: Aliasing: the scoped-borrow model](unsafe.md#aliasing-the-scoped-borrow-model)).
-  This is what the Miri-style checker enforces, and what backends may assume.
+  rules for `unsafe` code ([`unsafe.md`: Aliasing: the scoped-borrow
+  model](unsafe.md#aliasing-the-scoped-borrow-model)). This is what the Miri-style checker enforces,
+  and what backends may assume.
 - **Floating point is strict IEEE**; fast-math flags and float atomics appear only as operations
   tagged `nondet`, so replayable code provably contains none
   ([`determinism.md`: The `nondet` effect](determinism.md#the-nondet-effect)).
@@ -241,7 +245,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 - **Bodies stay polymorphic**: generic code calls through witness tables (size,
   alignment, copy, drop, trait methods), which debug builds run as is
-  ([`build-times.md`: Language rules that decide build speed](build-times.md#language-rules-that-decide-build-speed)).
+  ([`build-times.md`: Language rules that decide build
+  speed](build-times.md#language-rules-that-decide-build-speed)).
 - **Monomorphisation is a pass** producing specialised bodies, run for release builds and for
   generics instantiated from optimised dependencies; trivial functions are inlined on MIR in debug
   builds too.
@@ -268,10 +273,11 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   snapshot tests, `moddil explain --mir` and bug reports. It is **never** a stable public format:
   tools use the compiler's queries and the language server instead.
 - **A hash per body** keys the build cache and live update
-  ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)): in debug builds
-  functions are called through a patchable indirection.
+  ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)): in
+  debug builds functions are called through a patchable indirection.
 - **Edition-neutral**: editions are a surface concern, so two editions that mean the same thing
-  produce the same MIR, which is how edition migrations are checked ([`evolution.md`](evolution.md)).
+  produce the same MIR, which is how edition migrations are checked
+  ([`evolution.md`](evolution.md)).
 
 ## Fit check against the reference examples
 

@@ -1,7 +1,7 @@
 // covers: view.borrow.6
 //
-// A closure written for no bound keeps what its calls give it, as they see; and one whose bounds all let it
-// keep what it is given is given from one to the other.
+// A closure written for no bound keeps what its calls give it, as they see; and one whose bounds
+// all let it keep what it is given is given from one to the other.
 
 fn run<T: Owned, F: FnMut(T)>(mut f: F, g: impl FnOnce(&mut dyn FnMut(T))) {
     g(&mut f)

@@ -650,7 +650,8 @@ fn tuple_fields(p: &mut Parser) {
     m.complete(p, K::TUPLE_FIELDS);
 }
 
-/// `enum_item ::= 'enum' IDENT generic_params? where_clause? '{' ( variant ( ',' variant )* ','? )? '}'`
+/// `enum_item ::= 'enum' IDENT generic_params? where_clause? '{' ( variant ( ',' variant )* ','? )?
+/// '}'`
 fn enum_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     p.bump(T![enum]);
     name(p, false);
@@ -954,7 +955,8 @@ fn mod_item(p: &mut Parser, m: Marker) -> CompletedMarker {
 
 // ─── Tests and documentation groups ─────────────────────────────────────────
 
-/// `test_item ::= 'test' STRING ( 'for' test_subject ( 'with' IDENT 'in' '[' type ( ',' type )* ','? ']' )? )?
+/// `test_item ::= 'test' STRING ( 'for' test_subject ( 'with' IDENT 'in' '[' type ( ',' type )*
+/// ','? ']' )? )?
 ///                ( 'with' IDENT ':' path_type ( ',' IDENT ':' path_type )* )? block`
 fn test_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     p.bump(T![test]);

@@ -30,8 +30,8 @@ impl Body {
     /// Whether the body has anything that traps, or calls: a check, a trap, a call (one whose
     /// callee's body stands in its place too: [`Body::inlined`]), a drop
     /// (which calls the type's glue), a `select`, a const's value (computed in the run, it
-    /// is a call), an error's trace or a suppressed error (which the runtime is called for). Not cleanup code's end, which every body has and
-    /// only unwinding reaches.
+    /// is a call), an error's trace or a suppressed error (which the runtime is called for). Not
+    /// cleanup code's end, which every body has and only unwinding reaches.
     fn raises(&self) -> bool {
         // A call put in place is counted as any other is.
         !self.inlined.is_empty()

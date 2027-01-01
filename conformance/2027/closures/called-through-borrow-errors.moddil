@@ -1,7 +1,7 @@
 // covers: expr.closure.call.1
 //
-// Through a shared borrow no closure is called that changes what it holds, and through none one that is
-// called once.
+// Through a shared borrow no closure is called that changes what it holds, and through none one
+// that is called once.
 
 fn shared(h: &Box<dyn FnMut(int)>) {
     h(1);  //~ E0302

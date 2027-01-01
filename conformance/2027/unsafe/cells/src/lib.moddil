@@ -1,4 +1,5 @@
-// covers: type.ptr.1, expr.unsafe.1, mod.caps.1, core.ptr.1, core.cell.1, core.atomic.1, attr.unsafe.1
+// covers: type.ptr.1, expr.unsafe.1, mod.caps.1, core.ptr.1, core.cell.1, core.atomic.1
+// covers: attr.unsafe.1
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
