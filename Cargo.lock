@@ -1211,6 +1211,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moddil-bench"
+version = "0.0.0"
+dependencies = [
+ "moddil-backend",
+ "moddil-check",
+ "moddil-interp",
+ "moddil-llvm",
+ "moddil-mir",
+ "moddil-native",
+ "moddil-project",
+ "moddil-sema",
+ "moddil-syntax",
+]
+
+[[package]]
 name = "moddil-check"
 version = "0.0.0"
 dependencies = [
@@ -1404,12 +1419,9 @@ dependencies = [
  "moddil-check",
  "moddil-env",
  "moddil-ffi",
- "moddil-interp",
  "moddil-layout",
- "moddil-llvm",
  "moddil-lower",
  "moddil-mir",
- "moddil-project",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",

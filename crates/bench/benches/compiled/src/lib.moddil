@@ -1,5 +1,5 @@
 //! The compiled code's benchmarks (P118): each test a kernel, whose count of operations its name
-//! ends with, and whose value its `// =>` line gives. `cargo bench -p moddil-native --bench
+//! ends with, and whose value its `// =>` line gives. `cargo bench -p moddil-bench --bench
 //! compiled` compiles and runs each with every backend, compares each run's value with that
 //! line, and shows what an operation costs and what compiling the kernel took.
 //!

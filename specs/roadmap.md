@@ -91,7 +91,7 @@ it says)
 `moddil run --watch`, then swaps of changed bodies at suspension points. The later steps of
 `build-times.md`'s staging become items of their own.
 
-**P41. The parallel runtime on a large machine** (`crates/native/benches/runtime`,
+**P41. The parallel runtime on a large machine** (`crates/bench/benches/runtime`,
 `tools/ci.py`, `crates/rt`; each M; needs a machine with several NUMA nodes and a network card)
 - `ci.py scaling`'s curves to 128 cores. "A contended lock" and "an rc shared across tasks"
   spawn 4 tasks, so past 4 workers their curves show only what idle workers cost: more tasks.
@@ -125,7 +125,7 @@ installed, lowered from instance MIR on one pinned LLVM major version. Left:
 - Debug info: line tables, so a debugger shows lines in a default release build
   (`--backend cranelift` has them, P112), and variables, which the MIR says
   (`Body::variables`).
-- Ceilings for the benchmarks' `llvm` column (`crates/native/benches/compiled/budgets.toml`),
+- Ceilings for the benchmarks' `llvm` column (`crates/bench/benches/compiled/budgets.toml`),
   so `ci.py bench` holds its costs as it holds Cranelift's.
 - Unwinding:
   - function sections: every function is a global (hidden) symbol the table of frames names,
@@ -173,7 +173,7 @@ the conformance suite's core tests are validated against it.
 - C code in a program built as WASM.
 
 **P60. `moddil bench`** (`crates/moddil`; L). Benchmarks with budgets that fail CI, as
-`ci.py bench` does for the runtime's own (`crates/native/benches/runtime/budgets.toml`). The
+`ci.py bench` does for the runtime's own (`crates/bench/benches/runtime/budgets.toml`). The
 HFT hot path's latency is measured this way, not checked by the compiler
 ([`examples/hft-platform.md`](examples/hft-platform.md)).
 
@@ -840,13 +840,12 @@ January 2027.
   how to check a change), which `python tools/ci.py links` checks as it does the crates'
   (`tools/check_crate_readmes.py`).
 
-**P173. Crates that depend on one another for the wrong thing** (`crates/interp`,
-`crates/mir`, `crates/rt`, `crates/native`, `crates/llvm`, `crates/wasm`; each M or L). Found
-by the codebase review of January 2027: four edges of the crates' graph are there for
-something that belongs to neither end.
-- `crates/native` takes `crates/llvm` as a development dependency, for the benchmarks' LLVM
-  column, and `crates/llvm` depends on `crates/native`: the benchmarks move to a crate of
-  their own, above both.
+**P194. `moddil-llvm` still builds Cranelift** (`crates/ffi`, `crates/interp`; M). Nothing of
+LLVM's crate names it, but `moddil-ffi` makes the interpreter's calls into C with Cranelift's
+JIT, and the crates above it (`moddil-interp`, `moddil-check`, `moddil-backend`) bring it. The
+calls move to a crate only the interpreter's runs with the OS need, or are handed to it, and
+what is left of `moddil-ffi` (a mod's C code built, the classes of its types) has no code
+generator.
 
 **P174. Numbers and platforms the types do not tell apart** (`crates/sema`, `crates/mir`,
 `crates/rt`, `crates/interp`, `crates/os`; each L, the last M). Found by the codebase review
@@ -896,13 +895,10 @@ document that names a crate; L as one change, by a script; the choice of each na
 user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its
 directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
 - `moddil-native` is the Cranelift backend and its JIT, and LLVM's code is native too: it
-  becomes `moddil-cranelift`, and what every backend shares (P173) `moddil-backend`. The
-  conformance suite's runner keeps its name, `native`, which says how the code runs.
+  becomes `moddil-cranelift`. The conformance suite's runner keeps its name, `native`, which says
+  how the code runs.
 - `moddil` is the language, the CLI's crate (`crates/moddil`) and the umbrella mod
   (`mods/moddil`): the crate becomes `moddil-cli`, its binary still `moddil`.
-- `moddil-interp` is the interpreter, compile-time evaluation, a program's checking and the
-  cache of checked mods; once P173 moves the last two to a crate of their own
-  (`moddil-check`), the name fits what is left.
 - `moddil-sema` (46,000 lines) and `moddil-mir` (34,000) are each several crates under one
   name: `sema` is names, types, traits, effects, units and the derives' templates; `mir` is
   the IR, the ownership checker, the removal of proved checks and the making of instances.

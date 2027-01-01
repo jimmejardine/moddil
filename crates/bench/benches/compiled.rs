@@ -7,7 +7,7 @@
 //! `ci.py bench` prints the table and fails a kernel past its ceiling in
 //! `benches/compiled/budgets.toml`.
 //!
-//! `cargo bench -p moddil-native --bench compiled [filter] [--csv=PATH] [--backends=a,b]
+//! `cargo bench -p moddil-bench --bench compiled [filter] [--csv=PATH] [--backends=a,b]
 //! [--against=NAME] [--checks]`
 //!
 //! - `--csv=PATH` writes the table to `PATH` too:
@@ -21,14 +21,10 @@
 //! A backend is an entry of [`BACKENDS`]: its column, its ratio to the baseline and its rows of
 //! the CSV follow from that.
 
-// Shared with the other benchmark, which uses other parts of it.
-#[allow(dead_code)]
-mod harness;
-
 use std::time::{Duration, Instant};
 
-use harness::{Args, Benchmark, Suite};
 use moddil_backend::Observed;
+use moddil_bench::{Args, Benchmark, Suite};
 
 /// A kernel a backend has made ready to run.
 trait Kernel {
@@ -398,5 +394,5 @@ fn main() {
         }
         println!();
     }
-    harness::write_csv(&args, rows);
+    moddil_bench::write_csv(&args, rows);
 }

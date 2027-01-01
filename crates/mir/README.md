@@ -281,7 +281,7 @@ Its limits, each of which keeps the check:
   changes: the facts are changed through one function, which ends what was kept.
 
 `Mono::elided()` counts the checks removed and left in the bodies given so far
-(`cargo bench -p moddil-native --bench compiled -- --checks` shows them for each kernel). In a
+(`cargo bench -p moddil-bench --bench compiled -- --checks` shows them for each kernel). In a
 debug build of the compiler with `MODDIL_VERIFY_ELIDED` set, the proven checks are kept
 instead, with the trap class `Proven`: a run traps with "a check proven to pass failed (a bug
 in moddil)" where the pass was wrong. `python tools/ci.py verify` runs the conformance suite

@@ -1,6 +1,4 @@
-//! What the benchmarks share: a mod of `benches/` read and checked, each of its tests a
-//! benchmark whose name ends with its count of operations, the arguments after
-//! `cargo bench … --`, and the CSV a run leaves for `ci.py`.
+#![doc = include_str!("../README.md")]
 
 use std::path::Path;
 
@@ -9,24 +7,27 @@ use moddil_project::Project;
 use moddil_sema::{Database, Program};
 
 /// A benchmark: a test of the mod, named `the name, 1000`.
-pub(crate) struct Benchmark {
+pub struct Benchmark {
     /// Its test, by index in the program.
-    pub(crate) test: u32,
+    pub test: u32,
     /// The test's whole name, with the count.
-    pub(crate) title: String,
+    pub title: String,
     /// Its name, without the count.
-    pub(crate) name: String,
+    pub name: String,
     /// How many operations a run of it does: what a run's time is divided by.
-    pub(crate) ops: f64,
+    pub ops: f64,
 }
 
 /// A mod of benchmarks, checked once for every run of them.
-pub(crate) struct Suite {
-    pub(crate) db: Database,
-    pub(crate) program: Program,
-    pub(crate) project: Project,
+pub struct Suite {
+    /// The database it is checked in.
+    pub db: Database,
+    /// The mod and those it depends on.
+    pub program: Program,
+    /// Its files, as they were read.
+    pub project: Project,
     /// The mod's own tests (not those of the mods it depends on) the filter keeps.
-    pub(crate) benchmarks: Vec<Benchmark>,
+    pub benchmarks: Vec<Benchmark>,
 }
 
 impl Suite {
@@ -36,7 +37,7 @@ impl Suite {
     /// # Panics
     ///
     /// If the mod does not load, or has errors.
-    pub(crate) fn load(dir: &str, filter: Option<&str>) -> Suite {
+    pub fn load(dir: &str, filter: Option<&str>) -> Suite {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("benches")
             .join(dir);
@@ -88,7 +89,7 @@ impl Suite {
 
     /// Why what a run `observed` is not what the benchmark's `// =>` lines say; `None` if it
     /// is. A benchmark of a wrong result measures nothing.
-    pub(crate) fn wrong(&self, observed: &[Observed]) -> Option<String> {
+    pub fn wrong(&self, observed: &[Observed]) -> Option<String> {
         if observed.is_empty() {
             return Some("it has no `// =>` line that ran: nothing checks its result".to_string());
         }
@@ -114,16 +115,17 @@ impl Suite {
 
 /// The arguments after `cargo bench … --`: a filter (the first that is not a flag) and flags,
 /// `--name` or `--name=value`.
-pub(crate) struct Args(Vec<String>);
+pub struct Args(Vec<String>);
 
 impl Args {
-    pub(crate) fn read() -> Args {
+    /// Those this process was given.
+    pub fn read() -> Args {
         Args(std::env::args().skip(1).collect())
     }
 
     /// The filter: only the benchmarks whose names contain it, or one of the alternatives it
     /// lists (`timer|a box`), run.
-    pub(crate) fn filter(&self) -> Option<&str> {
+    pub fn filter(&self) -> Option<&str> {
         self.0
             .iter()
             .find(|a| !a.starts_with('-'))
@@ -131,12 +133,12 @@ impl Args {
     }
 
     /// Whether `--name` is given.
-    pub(crate) fn flag(&self, name: &str) -> bool {
+    pub fn flag(&self, name: &str) -> bool {
         self.0.iter().any(|a| a.strip_prefix("--") == Some(name))
     }
 
     /// The value of `--name=value`.
-    pub(crate) fn value(&self, name: &str) -> Option<&str> {
+    pub fn value(&self, name: &str) -> Option<&str> {
         self.0
             .iter()
             .find_map(|a| a.strip_prefix("--")?.strip_prefix(name)?.strip_prefix('='))
@@ -148,7 +150,7 @@ impl Args {
 /// # Panics
 ///
 /// If the file cannot be written.
-pub(crate) fn write_csv(args: &Args, mut rows: Vec<String>) {
+pub fn write_csv(args: &Args, mut rows: Vec<String>) {
     if let Some(path) = args.value("csv") {
         rows.push(String::new());
         std::fs::write(path, rows.join("\n")).unwrap_or_else(|e| panic!("{path}: {e}"));

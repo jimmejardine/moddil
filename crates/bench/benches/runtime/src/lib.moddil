@@ -1,5 +1,5 @@
 //! The parallel runtime's benchmarks (P41): each test one, whose count of operations its name
-//! ends with; `cargo bench -p moddil-native --bench runtime` runs each under the deterministic
+//! ends with; `cargo bench -p moddil-bench --bench runtime` runs each under the deterministic
 //! and the parallel runtime and shows what an operation costs. Those "on every core" share their
 //! operations out over a task a worker (`Executor::workers`), however many the machine has.
 

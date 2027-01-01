@@ -23,10 +23,10 @@ Four more run only when named: `loom`, the runtime's protocols between threads (
 runtime's and scheduler's tests and the stress suite's parallel runs (tasks on the workers, their
 compiled code instrumented too) under ThreadSanitizer, on Linux with a nightly toolchain
 (`ci.py --wsl tsan`); `bench`, the runtime's benchmarks, what each operation costs under each
-runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml, then the
+runtime, failing one past its ceiling in crates/bench/benches/runtime/budgets.toml, then the
 compiled code's, what each kernel's operation costs and what compiling it took with each backend
 (a column a backend, and each other backend's cost as a ratio of the first's), every run's
-result checked, failing one past its ceiling in crates/native/benches/compiled/budgets.toml
+result checked, failing one past its ceiling in crates/bench/benches/compiled/budgets.toml
 twice running (the tables are left in target/bench.csv and target/bench-compiled.csv); and
 `scaling`, the benchmarks whose work spreads over the workers under the parallel runtime with
 2, 4, 8 ... workers up to one a core, written to target/bench-scaling.csv.
@@ -134,7 +134,7 @@ LAID_OUT = [
     "tour",
     "examples",
     "conformance",
-    "crates/native/benches",
+    "crates/bench/benches",
 ]
 
 
@@ -624,7 +624,7 @@ def step_tsan():
     return own and tasks
 
 
-BENCHES = ROOT / "crates" / "native" / "benches"
+BENCHES = ROOT / "crates" / "bench" / "benches"
 # The row of the runtime's table that is the machine's measure (`HANDOFF` in benches/runtime.rs).
 HANDOFF = "a thread's hand-off by the OS"
 
@@ -659,7 +659,7 @@ def compiled_budgets():
 def bench_runtime():
     csv = ROOT / "target" / "bench.csv"
     csv.parent.mkdir(exist_ok=True)
-    if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
+    if not run("cargo", "bench", "-q", "-p", "moddil-bench", "--bench", "runtime", "--",
                "--csv=" + str(csv)):
         return False
     ceilings = budgets()
@@ -696,7 +696,7 @@ def compiled_costs(backends=None):
     args = ["--csv=" + str(csv)]
     if backends:
         args.append("--backends=" + ",".join(backends))
-    if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "compiled", "--", *args):
+    if not run("cargo", "bench", "-q", "-p", "moddil-bench", "--bench", "compiled", "--", *args):
         return None
     costs = {}
     for line in csv.read_text(encoding="utf-8").splitlines()[1:]:
@@ -766,7 +766,7 @@ def step_bench():
 def step_scaling():
     csv = ROOT / "target" / "bench-scaling.csv"
     csv.parent.mkdir(exist_ok=True)
-    ok = run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
+    ok = run("cargo", "bench", "-q", "-p", "moddil-bench", "--bench", "runtime", "--",
              "--scaling", "--csv=" + str(csv))
     if ok:
         print("scaling: written to {}".format(csv))

@@ -5,7 +5,7 @@
 //! `ci.py bench` prints the table and fails a benchmark past its ceiling in
 //! `benches/runtime/budgets.toml`.
 //!
-//! `cargo bench -p moddil-native --bench runtime [filter] [--csv=PATH] [--scaling]`
+//! `cargo bench -p moddil-bench --bench runtime [filter] [--csv=PATH] [--scaling]`
 //!
 //! - `--csv=PATH` writes the table to `PATH` too: `benchmark,sim,parallel`. Its last row,
 //!   [`HANDOFF`], is no benchmark but the machine's own measure: what it costs one OS thread
@@ -17,14 +17,10 @@
 //!   parallel runtime with 2, 4, 8 … workers up to one a core (it has two turns at least), and
 //!   writes `benchmark,workers,ns_per_op` to the `--csv` path.
 
-// Shared with the other benchmark, which uses other parts of it.
-#[allow(dead_code)]
-mod harness;
-
 use std::time::Instant;
 
-use harness::{Args, Suite};
 use moddil_backend::Options;
+use moddil_bench::{Args, Suite};
 use moddil_native::run_test_runs;
 
 /// How many runs each is timed over.
@@ -149,5 +145,5 @@ fn main() {
         println!("{HANDOFF:<52} {ns:>12.1} {ns:>12.1}");
         rows.push(format!("{HANDOFF},{ns:.1},{ns:.1}"));
     }
-    harness::write_csv(&args, rows);
+    moddil_bench::write_csv(&args, rows);
 }

@@ -1,0 +1,36 @@
+[package]
+name = "moddil-bench"
+description = "The benchmarks of compiled code and of the runtime it runs on, a column a backend"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+moddil-backend.workspace = true
+moddil-check.workspace = true
+moddil-project.workspace = true
+moddil-sema.workspace = true
+moddil-syntax.workspace = true
+
+[dev-dependencies]
+moddil-interp.workspace = true
+moddil-llvm.workspace = true
+moddil-mir.workspace = true
+moddil-native.workspace = true
+
+# The parallel runtime's benchmarks (P41), run by `ci.py bench`.
+[[bench]]
+name = "runtime"
+harness = false
+
+# The compiled code's (P118), a column a backend, run by `ci.py bench` too.
+[[bench]]
+name = "compiled"
+harness = false
+
+[lints]
+workspace = true
