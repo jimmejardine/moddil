@@ -840,6 +840,35 @@ state they share a struct with a narrow interface, not a file cut in parts.
   `finish_closures_inner` (`check/closures.rs`, 299) and `quantity_method` (`check/units.rs`,
   293).
 
+**P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
+`crates/wasm`, `crates/os`, `crates/sched`; each L). Found by the codebase review of January
+2027. Eleven source files are over 2,000 lines, and each is long because one type does
+everything: its methods all read and write the same large set of fields, so no part can be
+read or tested alone. Each is divided into components with private state and a narrow
+interface, not into files of the same `impl`.
+- The type checker's `Checker` (`crates/sema` `check/mod.rs`) has 57 fields and `Inference` 42,
+  and its `impl` is spread over ten files. Groups of fields are components in waiting: the
+  hints (`boxed_hint`, `set_hint`, `seen_hint`, `opaque_hint`, `sig_hint`, `hint`), a closure's
+  state (`closures`, `closure_control`, `closure_calls`, `checking_closures`,
+  `result_closures`, `stored`, `stored_anons`), effects and control (`fx`, `fx_read`,
+  `control_uses`, `own_control`, `bound_control`), and the requirements left for the end
+  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`).
+- The ownership checker's `Checker` (`crates/mir` `ownership.rs`, 3,900 lines) is one `impl`
+  of 2,850 lines over 36 fields. Its parts: what each place holds, the loans and when they
+  end, moves and drops, a call's permits (`permits.rs` is the one part already apart), and
+  the diagnostics.
+- `impl Builder` (`crates/mir` `build/exprs.rs`, 2,780 lines in one `impl`, 33 fields),
+  `impl Pass` (`proven.rs`, 1,490 lines), `impl Translator` (`crates/wasm` `clif.rs`, 1,730),
+  `impl Collector` (`crates/sema` `collect/mod.rs`, 910), `impl ItemTree` (`items.rs`, 920),
+  `impl Net` (`crates/os` `net.rs`, 1,040) and `impl Scheduler` (`crates/sched`, a crate of
+  one file, 1,070).
+- `FnSig` (`crates/sema` `items.rs`) has 51 fields, 20 of them `bool`s that say what kind of
+  function it is (`kernel`, `foreign`, `export`, `py_export`, `intrinsic`, `selectable`,
+  `const_item`, …). Flags that exclude each other become one enum, and those read together a
+  struct of their own (the exports, the FFI's).
+- The two compilers' `Compiler` (38 and 34 fields) and `Lower` (23 and 21) are the same
+  shapes twice (P163).
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
