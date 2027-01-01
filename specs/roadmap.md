@@ -908,6 +908,44 @@ is written in several mods.
 - Hexadecimal written and read: `mods/crypto` (`hex`, `digit`), `mods/crypto/vectors` (`hex`,
   `unhex`), `mods/text` (`hex`) and `mods/trace` `otlp.moddil` (`hex16`).
 
+**P168. Small things written twice in the front end and the runtime** (`crates/sema`,
+`crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
+January 2027. Outside the two compilers (P163) little is repeated: 380 runs of six lines or
+more in 110,000. The largest:
+- `moddil_project::Mod` is written out field by field, with its seven flags (`stub`,
+  `unsafe_ok`, `os_ok`, `ffi_ok`, `runtime_ok`, `alloc_checked`, …), in `crates/project`
+  `lib.rs` twice, in `crates/conformance` `lib.rs` and in `crates/sema` `db.rs`: a constructor
+  for a mod of one file, and the capabilities as one set in place of a `bool` each.
+- A list of types is resolved the same way for a `fn(A, B) -> R` type and for a closure bound
+  (`crates/sema` `resolve.rs`, 25 lines twice), and the primitive types are looked up by name
+  in `resolve.rs` and again in `collect/mod.rs` (17 lines).
+- A walk over a type's shape (its fields, then its variants) is written twice in each of
+  `crates/mir`'s `elaborate.rs` (18 lines), `glue.rs` (17) and `instance.rs` (13), and once
+  more between `elaborate.rs` and `validate/drops.rs`: one walk that is given what to do at a
+  part.
+- `crates/sema`'s `check/exprs.rs` (14 lines), `lower/exprs.rs` (18), `held.rs` (12) and
+  `lower/templates.rs` (12) each hold a block twice in the one file.
+- Tests that build the same fixture by hand: `crates/mir` `tests.rs` (27 lines twice) and
+  `validate/tests.rs` (15), and `crates/os`'s `aio/cancel_tests.rs` and `interrupt_tests.rs`
+  (15).
+
+**P169. Documents and tests that fell behind** (`crates/*/README.md`, `mods/`, `tour/`,
+`crates/moddil` `tests/`; each S or M). Found by the codebase review of January 2027.
+- Ten READMEs give their status as a milestone or a slice the roadmap no longer has (`M0`,
+  `M1`, `M2d`, `S5`, `S9`), some linking to it: `crates/interp` ("no code-generation backend
+  exists until M1"), `crates/moddil`, `crates/native`, `crates/rt`, `crates/rt-main`,
+  `crates/rt-wasm`, `crates/wasm`, `crates/README.md`, `mods/moddil`, `tour` and `model`. Each
+  says what the crate does today, with no milestone.
+- `crates/moddil` `tests/cli.rs` is 3,540 lines for 78 tests, most of it scaffolding written
+  out each time: `Command::new(env!("CARGO_BIN_EXE_moddil"))` 38 times, a run's output made
+  text with `String::from_utf8_lossy` 105 times, and the loop that waits for a program to
+  listen on a port 7 times. A few helpers in `moddil_test_support` (a run that gives its exit
+  code and both streams as text; a child that is waited for until it listens, and stopped
+  when the test ends), then the file divided by what it tests (traps, deadlocks, the network,
+  builds, `fmt`, `perf`).
+- `tests/stdio.rs`, `web.rs`, `ffi.rs` and `link.rs` each have their own copy of the same
+  helpers (`built`, `text`, `tmp`).
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
