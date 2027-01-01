@@ -1,0 +1,14 @@
+// covers: num.limits.1
+
+fn narrow() -> u3 {
+    let all: u8 = u3::MAX;
+    u8::MAX  //~ E0201
+}
+
+fn wide() -> usize {
+    u64::MAX  //~ E0201
+}
+
+fn of_a_float() -> f64 {
+    f64::MAX  //~ E0403
+}

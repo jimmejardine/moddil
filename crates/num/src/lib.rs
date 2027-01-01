@@ -210,7 +210,8 @@ impl N {
         } else if b == 128 {
             (0, i128::MAX)
         } else {
-            (0, (1i128 << b) - 1)
+            // Of 127 bits at most: `1 << 127` is past an `i128`.
+            (0, i128::MAX >> (127 - b))
         }
     }
 }
@@ -335,6 +336,7 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
         _ => {
             let v = match exact(from, bits) {
                 Exact::Int(v) => v,
+                Exact::Big(v) if to.is_some_and(N::is_u128) => return Some(v),
                 Exact::Big(_) => i128::MAX,
                 Exact::Float(_) => return None,
             };

@@ -1,0 +1,109 @@
+// covers: num.limits.1, num.limits.2, num.types.2, num.types.3
+
+const MOST: usize = usize::MAX;
+const LEAST: isize = isize::MIN;
+// Worked out when compiling, at the width of the target.
+const WRAPPED: usize = usize::MAX +% 2;
+const AS_U64: u64 = usize::MAX;
+const BITS: int = usize::MAX.count_ones();
+const PAST: Option<usize> = usize::MAX.checked_add(1);
+const LOW: bool = isize::MIN == -isize::MAX - 1;
+
+type Size = usize;
+
+const OF_ALIAS: Size = usize::MAX >> 1;
+
+// A borrow of one is of static data, as of any const's.
+fn most() -> &usize {
+    &usize::MAX
+}
+
+const fn half() -> usize {
+    usize::MAX / 2
+}
+
+const HALF: usize = half();
+
+test "of usize and isize, at the target's width" {
+    (usize::MIN, usize::MAX)  // => (0, 18446744073709551615) (on wasm32, (0, 4294967295))
+    ;
+    isize::MIN  // => -9223372036854775808 (on wasm32, -2147483648)
+    ;
+    isize::MAX  // => 9223372036854775807 (on wasm32, 2147483647)
+    ;
+    *most()  // => 18446744073709551615 (on wasm32, 4294967295)
+    ;
+    usize::MIN == 0  // => true
+}
+
+test "a const made of one agrees with the code" {
+    (MOST == usize::MAX, LEAST == isize::MIN, LOW)  // => (true, true, true)
+    ;
+    WRAPPED  // => 1
+    ;
+    AS_U64  // => 18446744073709551615 (on wasm32, 4294967295)
+    ;
+    BITS  // => 64 (on wasm32, 32)
+    ;
+    PAST  // => None
+    ;
+    OF_ALIAS == isize::MAX.wrap::<usize>()  // => true
+    ;
+    HALF == half()  // => true
+    ;
+    usize::MAX == const { usize::MAX }  // => true
+}
+
+test "usize::MAX is the greatest" {
+    let all_ones: isize = -1;
+    all_ones.wrap::<usize>() == usize::MAX  // => true
+    ;
+    usize::MAX.checked_add(1)  // => None
+    ;
+    usize::MAX +% 1  // => 0
+    ;
+    isize::MAX +% 1 == isize::MIN  // => true
+}
+
+test "of the odd widths" {
+    (u3::MIN, u3::MAX, i3::MIN, i3::MAX)  // => (0, 7, -4, 3)
+    ;
+    (u1::MAX, i1::MIN, i1::MAX)  // => (1, -1, 0)
+    ;
+    (i24::MIN, i24::MAX)  // => (-8388608, 8388607)
+    ;
+    (i65::MIN, u65::MAX)  // => (-18446744073709551616, 36893488147419103231)
+    ;
+    u127::MAX  // => 170141183460469231731687303715884105727
+    ;
+    (i127::MIN, i127::MAX)  // => (-85070591730234615865843651857942052864, 85070591730234615865843651857942052863)
+    ;
+    let n: int = u24::MAX;
+    n + 1  // => 16777216
+}
+
+test "one past usize's greatest overflows" {
+    let top = usize::MAX;
+    top + 1  //~ trap
+}
+
+test "one below isize's least overflows" {
+    let low = isize::MIN;
+    low - 1  //~ trap
+}
+
+test "one past an odd width's greatest overflows" {
+    let top = u3::MAX;
+    top + 1  //~ trap
+}
+
+test "the widest convert as the others do" {
+    let big = u127::MAX;
+    big.checked_to::<u128>()  // => Some(170141183460469231731687303715884105727)
+    ;
+    u128::MAX.saturate::<u127>() == big  // => true
+    ;
+    u128::MAX.checked_to::<u127>()  // => None
+    ;
+    u128::MAX.saturate::<u128>() == u128::MAX  // => true
+}

@@ -9,8 +9,41 @@ use moddil_sema::Num;
 
 use crate::value::Value;
 
+thread_local! {
+    /// Whether the program run on this thread is for a target whose pointers are 32 bits wide:
+    /// its consts, which are evaluated here, are to be what they are there (`num.types.2`).
+    static NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The width of a pointer on the target of the program this thread runs, until it is dropped.
+pub(crate) struct Word(bool);
+
+impl Word {
+    /// That of `target`.
+    pub(crate) fn of(target: &moddil_syntax::target::Target) -> Word {
+        let narrow = target.arch == moddil_syntax::target::Arch::Wasm32;
+        Word(NARROW.replace(narrow))
+    }
+}
+
+impl Drop for Word {
+    fn drop(&mut self) {
+        NARROW.set(self.0);
+    }
+}
+
+/// `n`, but `usize` and `isize` as the integer of a pointer's width if that is 32 bits here.
+fn sized(n: Num) -> Num {
+    match n {
+        Num::Usize if NARROW.get() => Num::U32,
+        Num::Isize if NARROW.get() => Num::I32,
+        n => n,
+    }
+}
+
 /// The bits that hold a value of `n`.
 fn mask(n: Num) -> u128 {
+    let n = sized(n);
     if n.bits() == 128 {
         u128::MAX
     } else {
@@ -20,6 +53,7 @@ fn mask(n: Num) -> u128 {
 
 /// An integer of type `n` with bits `bits`, as an `i128` (exact but for `u128` past `i128::MAX`).
 pub(crate) fn signed(n: Num, bits: u128) -> i128 {
+    let n = sized(n);
     if n.is_signed() {
         let shift = 128 - n.bits();
         (bits.cast_signed() << shift) >> shift
@@ -184,6 +218,8 @@ pub(crate) fn overflows(op: BinOp, n: Num, a: u128, b: u128) -> bool {
     if n.is_float() {
         return false;
     }
+    let n = sized(n);
+    let a = a & mask(n);
     let width = n.bits();
     match op {
         BinOp::Shl | BinOp::Shr => {
@@ -260,7 +296,7 @@ pub(crate) fn unary(op: UnOp, n: Num, a: u128) -> Value {
 
 /// Whether negating `a` of type `n` overflows: it is the least value of a signed type.
 pub(crate) fn neg_overflows(n: Num, a: u128) -> bool {
-    n.is_signed() && signed(n, a) == n.int_range().0
+    n.is_signed() && signed(n, a) == sized(n).int_range().0
 }
 
 /// How a value of type `n` is written: `3`, `-1`, `1.5`, `inf`, `NaN`.
@@ -304,7 +340,7 @@ pub(crate) fn convert(
         Ty::Num(n) => Some(*n),
         _ => return None,
     };
-    let out = moddil_mir::convert(how.name(), from, bits, to_num)?;
+    let out = moddil_mir::convert(how.name(), from.map(sized), bits, to_num.map(sized))?;
     Some(match to_num {
         None => Value::Int(out.low::<i64>()),
         Some(n) => Value::Num(n, out),

@@ -1,0 +1,7 @@
+// covers: num.limits.1, num.limits.2, comptime.eval.1
+
+const THREE: usize = 3_000_000_000;
+// Fits where a pointer is 64 bits wide, and not where it is 32.
+const SIX: usize = THREE + THREE;    //~ E1004
+const PAST: usize = usize::MAX + 1;  //~ E1004
+const BELOW: i24 = i24::MIN - 1;     //~ E1004

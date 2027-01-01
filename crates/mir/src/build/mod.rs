@@ -132,7 +132,7 @@ pub fn mir_for<'db>(
 ) -> Option<Body> {
     let mut body = mir(db, owner).clone()?;
     let items = moddil_sema::item_tree(db, owner.program(db));
-    decide_targets(&mut body, &target);
+    decide_targets(items, &mut body, &target);
     // Without what a branch for another target raised.
     body.fails = body.raised(items);
     let mut solver = Solver::new(items, &[]);
@@ -144,8 +144,23 @@ pub fn mir_for<'db>(
     Some(body)
 }
 
-/// Decides `body`'s `if const` conditions for `target`, and empties the blocks no longer reached.
-pub(crate) fn decide_targets(body: &mut Body, target: &moddil_syntax::target::Target) {
+/// Decides `body`'s `if const` conditions for `target`, and empties the blocks no longer reached;
+/// and has it name, for a target of 32 bits, the consts that are others there (`num.limits.1`).
+pub(crate) fn decide_targets(
+    items: &ItemTree,
+    body: &mut Body,
+    target: &moddil_syntax::target::Target,
+) {
+    if target.arch == moddil_syntax::target::Arch::Wasm32 {
+        let statements = body.blocks.iter_mut().flat_map(|b| &mut b.statements);
+        for s in statements {
+            if let Statement::Assign(_, Rvalue::StaticRef(Callee::Fn { func, .. })) = s
+                && let Some(narrow) = items.on_32_bits(*func)
+            {
+                *func = narrow;
+            }
+        }
+    }
     if body.targets.is_empty() {
         return;
     }

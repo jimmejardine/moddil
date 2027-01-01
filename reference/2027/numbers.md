@@ -79,7 +79,7 @@ it is in.
 
 **num.lit.2** A literal of type `usize` or `isize` must fit it at any pointer width, as a `u32`
 or an `i32` does (E0204), so a program means the same on every target: `usize`'s greatest value
-is `d.wrap::<usize>()` for an `isize` `d` of `-1`.
+is `usize::MAX` (**num.limits.2**).
 
 **num.ops.1** The arithmetic operators (`+ - * / %`), the comparisons and, on the integers, the
 bitwise operators and shifts apply to two operands of one number type (E0201), giving that type.
@@ -111,9 +111,17 @@ overflow.
 of the two, and on the signed ones `a.abs()` is `a`'s distance from zero: of the least value
 it traps, as `-a` does (**expr.arith.overflow.1**).
 
-**num.limits.1** `T::MIN` and `T::MAX`, for `T` one of `i8`, `i16`, `i32`, `int`, `i128`, `u8`,
-`u16`, `u32`, `u64` and `u128`, are the least and the greatest `T`: constants of the type
-(`int::MAX` is `9_223_372_036_854_775_807`, `u8::MIN` is `0`).
+**num.limits.1** `T::MIN` and `T::MAX`, for `T` an integer type, are the least and the greatest
+`T`: constants of the type (`int::MAX` is `9_223_372_036_854_775_807`, `u8::MIN` is `0`, `i24::MAX`
+is `8_388_607`).
+
+**num.limits.2** `usize`'s and `isize`'s are those of the target's width (**num.types.2**):
+`usize::MAX` is `4_294_967_295` on wasm32 and `18_446_744_073_709_551_615` on the native targets.
+Compile-time code works with them, and with every `usize` and `isize`, at that width too, so a
+const made of one agrees with the code that reads it. Since its value, or whether it has one, may
+differ by the target, a program whose compile-time code names either type is checked for a target
+of each width, as one that asks the target is (**comptime.config.check.1**): a const `usize` sum
+that fits 64 bits and not 32 is an error (E1004).
 
 **num.bits.1** On every integer type, `a.count_ones()` is how many of `a`'s bits are 1, as an
 `int`, in the type's width and two's complement: `(-1i8).count_ones()` is 8.

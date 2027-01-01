@@ -394,6 +394,28 @@ impl ItemTree {
         t
     }
 
+    /// The const that stands for const item `f` on a target whose pointers are 32 bits wide, if
+    /// that is another (`num.limits.1`): `usize`'s and `isize`'s `MIN` and `MAX` in the prelude,
+    /// each with its `__MIN_32` or `__MAX_32` beside it. MIR names `f`, whatever the target, and
+    /// names the other once it is made for one.
+    pub fn on_32_bits(&self, f: FnId) -> Option<FnId> {
+        let sig = &self.fns[f];
+        let Container::Impl(k) = sig.container else {
+            return None;
+        };
+        let twin = match sig.name.as_str() {
+            "MIN" => "__MIN_32",
+            "MAX" => "__MAX_32",
+            _ => return None,
+        };
+        let of = &self.impls[k];
+        if !matches!(of.self_ty, Ty::Num(n) if n.is_pointer_sized()) {
+            return None;
+        }
+        let mut beside = of.methods.iter().copied();
+        beside.find(|&m| self.fns[m].name == twin)
+    }
+
     /// The default of function `f`'s parameter `k`, if it has one: its own, or, for a method of
     /// an impl of a trait, the trait's method's (`expr.call.default.1`).
     pub fn default_of(&self, f: FnId, k: usize) -> Option<FnId> {

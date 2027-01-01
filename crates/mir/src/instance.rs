@@ -430,7 +430,7 @@ impl<'db> Mono<'db> {
     fn instance(&self, instance: &Instance) -> Option<Body> {
         let owner = Owner::new(self.db, self.program, instance.item);
         let mut body = crate::mir(self.db, owner).clone()?;
-        crate::build::decide_targets(&mut body, &self.target);
+        crate::build::decide_targets(self.items, &mut body, &self.target);
         // The locals as the item's instances share them, for the members its places view
         // their error sets as.
         let shared: Option<Vec<Ty>> = body

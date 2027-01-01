@@ -380,7 +380,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 - An error whose type is a type parameter does not widen to a set that lists it (`Some(e)`,
   `e` an `EA`, as an `Option<EA | EB>`), so `first_ok` keeps its `__widened`. A member's error
   does (`err.set.2`).
-- `usize`, `isize` and the `uN` and `iN` widths have no `MIN` and `MAX`.
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,

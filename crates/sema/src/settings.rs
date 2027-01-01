@@ -6,14 +6,16 @@
 //! condition differently. An `if const` expression in compile-time code (a `const fn`, a const
 //! item, a `const { }` block) counts too: its value may be a length or a const argument. The
 //! conditions are read from the files' syntax, before anything is collected, so a program with
-//! none is checked once, as it always was.
+//! none is checked once, as it always was. Compile-time code that names `usize` or `isize` is a
+//! condition too: a value of one may be another where a pointer is 32 bits wide
+//! (`num.types.2`).
 
 use moddil_project::Project;
 
 use crate::{Db, Diagnostic, FileId, ModId, Program};
 use moddil_syntax::SyntaxKind as K;
 use moddil_syntax::ast;
-use moddil_syntax::target::{Arch, Os, Pred, Target};
+use moddil_syntax::target::{Arch, Field, Os, Pred, Target};
 
 /// What a program is checked for: a target, and a configuration of the mod being built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +56,10 @@ impl Settings {
     /// the project has chosen.
     pub fn of(project: &Project) -> Settings {
         let mut conditions = Vec::new();
+        let narrow = Pred::Is(Field::Arch(Arch::Wasm32), true);
+        for m in by_width(project) {
+            conditions.push((m, narrow.clone()));
+        }
         for f in &project.files {
             // A file with none, as most are, is not parsed for them.
             if !f.text.contains("if const") {
@@ -213,6 +219,61 @@ impl Settings {
         }
         parts.join(", ")
     }
+}
+
+/// The mods of `project` whose compile-time code names `usize` or `isize`, or an alias of either,
+/// each once.
+fn by_width(project: &Project) -> Vec<ModId> {
+    let word = |t: &str| t == "usize" || t == "isize";
+    if !(project.files.iter()).any(|f| f.text.contains("usize") || f.text.contains("isize")) {
+        return Vec::new();
+    }
+    // The types declared as one: `type Size = usize;`.
+    let mut names: Vec<String> = Vec::new();
+    for f in &project.files {
+        if !f.text.contains("usize") && !f.text.contains("isize") {
+            continue;
+        }
+        for alias in moddil_syntax::parse(&f.text)
+            .syntax()
+            .descendants_of(|k| k == K::TYPE_ITEM)
+        {
+            if alias.tokens().iter().any(|t| word(t.text()))
+                && let Some(name) = alias.children().find(|c| c.kind() == K::NAME)
+            {
+                names.push(name.text().trim().to_string());
+            }
+        }
+    }
+    let named = |t: &str| word(t) || names.iter().any(|n| n == t);
+    let mut out = Vec::new();
+    for f in &project.files {
+        let text = &f.text;
+        let may = text.contains("const")
+            && (text.contains("usize")
+                || text.contains("isize")
+                || names.iter().any(|n| text.contains(n.as_str())));
+        let mod_ = ModId::new(f.mod_ as usize);
+        if out.contains(&mod_) || !may {
+            continue;
+        }
+        let code = moddil_syntax::parse(text)
+            .syntax()
+            .descendants_of(|k| matches!(k, K::CONST_ITEM | K::CONST_BLOCK | K::FN_ITEM));
+        let found = code
+            .iter()
+            .any(|n| comptime(n) && !is_template(n) && n.tokens().iter().any(|t| named(t.text())));
+        if found {
+            out.push(mod_);
+        }
+    }
+    out
+}
+
+/// Whether `node` is a template, `const fn … -> Impl`: its code is that of the impls it makes.
+fn is_template(node: &moddil_syntax::SyntaxNode) -> bool {
+    let ret = node.children().find(|c| c.kind() == K::RET_TYPE);
+    ret.is_some_and(|r| r.tokens().iter().any(|t| t.text() == "Impl"))
 }
 
 /// Whether `node` is in compile-time code: a `const fn`, a const item or a `const { }` block.

@@ -183,6 +183,7 @@ pub(crate) fn run(
     observer: Observer<'_>,
     how: Run,
 ) -> Result<Value, Stop> {
+    let _word = crate::num::Word::of(program.target(db));
     Machine::new(db, program, item, args.to_vec(), how).run_to_end(observer)
 }
 
@@ -203,6 +204,7 @@ pub(crate) fn run_frozen(
         ..Run::default()
     };
     let _in = Evaluating::enter(item, &how.type_args);
+    let _word = crate::num::Word::of(program.target(db));
     let mut m = Machine::new(db, program, item, Vec::new(), how);
     let v = m.run_to_end(&mut |_, _, _| {})?;
     Ok(crate::frozen::freeze(&m.stack, &v))

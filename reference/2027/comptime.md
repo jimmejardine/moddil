@@ -384,7 +384,8 @@ and only the branch for the target is compiled, so the other may call what that 
 for `Os::Browser` and `Arch::Wasm32`. `moddil build` is for that machine's `os` and `arch` and its
 target's baseline processor (x86-64-v2; ARMv8.0, an Apple M1 on macOS), so what it builds runs on
 every machine of the target; `--target native` is for the building machine's own processor. A
-program does not see the processor: `target` has no field for it, and no code is chosen by it. A const's value, evaluated when compiling, is the host's.
+program does not see the processor: `target` has no field for it, and no code is chosen by it. A
+const's value, evaluated when compiling, is the target's (**comptime.config.check.1**).
 
 **comptime.config.1** A mod's manifest may declare a configuration: `[config]` gives each of its
 values a name and a default, `true`, `false` or a whole number (`TRACING = false`,
