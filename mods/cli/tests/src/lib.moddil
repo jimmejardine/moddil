@@ -245,6 +245,29 @@ test "each type read from text, defaults as text and as the type's, and a refine
     assert(got == Kinds { small: 1, port: (Port::new(8080) ?! "a port"), rate: 0.25, level: Level::Low, mark: 'é', retries: 3, label: "a".to_string(), colour: Some(true), size });
 }
 
+/// A refinement with a default of its own, which `#[default]` takes.
+type Workers = int where 1 <= self && self <= 64;
+
+impl Default for Workers {
+    fn default() -> Workers {
+        4
+    }
+}
+
+#[derive(Cli, Debug, PartialEq)]
+struct Pool {
+    #[default]
+    workers: Workers,
+}
+
+test "a refinement with its own `impl Default` may be marked `#[default]`" {
+    assert(parsed::<Pool>("") == Pool { workers: (Workers::new(4) ?! "a count") });
+    assert(parsed::<Pool>("--workers 8") == Pool { workers: (Workers::new(8) ?! "a count") });
+    // One given is still held to the refinement.
+    let said = refused::<Pool>("--workers 100");
+    assert(said.as_str().contains("100"));
+}
+
 test "positions in order: required, with a default, optional, and the rest" {
     assert(parsed::<Copy>("a") == Copy { source: "a".to_string(), target: ".".to_string(), mode: None, rest: Vec::new(), once: false });
     let got = parsed::<Copy>("a b 7 -1 8 -9 -- -10");

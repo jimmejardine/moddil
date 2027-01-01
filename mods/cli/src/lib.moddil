@@ -1083,7 +1083,11 @@ pub const fn cli(t: type) -> Impl<Cli> {
                                 a.required = false;
                             } else if const f.is_refined() {
                                 if const f.is_default() {
-                                    f.error("a refinement has no default of its own: `default = …` gives one");
+                                    if const f.implements(Default) && !f.inherits(Default) {
+                                        a.required = false;
+                                    } else {
+                                        f.error("a refinement has no default of its own: `impl Default` for it or `default = …` gives one");
+                                    }
                                 }
                             } else if const f.implements(FromStr) {
                                 if const f.is_default() {
@@ -1184,7 +1188,11 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             a.required = false;
                         } else if const f.is_refined() {
                             if const f.is_default() {
-                                f.error("a refinement has no default of its own: `default = …` gives one");
+                                if const f.implements(Default) && !f.inherits(Default) {
+                                    a.required = false;
+                                } else {
+                                    f.error("a refinement has no default of its own: `impl Default` for it or `default = …` gives one");
+                                }
                             }
                         } else if const f.implements(FromStr) {
                             if const f.is_default() {
@@ -1277,6 +1285,15 @@ pub const fn cli(t: type) -> Impl<Cli> {
                                     } else {
                                         f.default()
                                     }
+                                } else if const f.is_default() && f.implements(Default) && !f.inherits(Default) {
+                                    if sub.given(f.name) {
+                                        let value = sub.one(f.name)?;
+                                        try { f.new(value)? } catch {
+                                            e => fail(sub.refused(f.name, e)),
+                                        }
+                                    } else {
+                                        Default::default()
+                                    }
                                 } else {
                                     let value = sub.one(f.name)?;
                                     try { f.new(value)? } catch {
@@ -1314,6 +1331,15 @@ pub const fn cli(t: type) -> Impl<Cli> {
                             }
                         } else {
                             f.default()
+                        }
+                    } else if const f.is_default() && f.implements(Default) && !f.inherits(Default) {
+                        if found.given(f.name) {
+                            let value = found.one(f.name)?;
+                            try { f.new(value)? } catch {
+                                e => fail(found.refused(f.name, e)),
+                            }
+                        } else {
+                            Default::default()
                         }
                     } else {
                         let value = found.one(f.name)?;

@@ -299,8 +299,6 @@ that is not the host's. A cross build needs:
     refinement);
   - `W { … }` makes no value of it;
   - a function named by its trait (`default = Default::default`) is no key's value.
-- `cli` takes a refinement marked `#[default]` (P129), by `f.inherits(Default)`, as `serde`
-  does.
 - A derive function outside the prelude has no `#[derive_for]` (I0001): `serde` writes its
   impls for the tuples of two to twelve elements out one by one, where
   `#[derive_for(tuples(2..=12))]` would make them from one template.
@@ -324,8 +322,6 @@ blocks, task interleavings) come after it.
 **P129. A CLI's arguments from a struct** (`mods/cli`, `mods/runtime`, `crates/sema`; each M;
 [`lifecycle.md`](lifecycle.md))
 - A field's default, and a parameter's, of a type that names a type parameter.
-- A refinement marked `#[default]`, once reflection tells its own `impl Default` from its
-  base's (P125).
 - `#[derive(Config)]`: the layer of a configuration file between the defaults and the
   environment, `Secret<T>` fields read from neither the command line nor help, the variables'
   names from the struct's (`SERVER_PORT`), and `ExitCode::Config`.
