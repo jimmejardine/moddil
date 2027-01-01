@@ -217,14 +217,145 @@ fn answered(request: &str, path: &str, reader: &mut impl Read, length: usize) ->
     }
 }
 
-/// A running browser, killed when the test ends, however it ends.
-struct Browser(Child);
+/// A running browser, killed when the test ends, however it ends, with a profile of its own.
+struct Browser {
+    child: Child,
+    profile: PathBuf,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl Browser {
+    /// Starts `chrome`, its page and its switches given, with a profile in `dir`. The profile is
+    /// this process's alone: a Chrome started on one that another Chrome has open exits at
+    /// once, its page never asked for. So one left running by a run that was killed would have
+    /// every later run wait for its pages until it timed out.
+    fn open(dir: &Path, chrome: &mut Command) -> Browser {
+        forget_old_profiles(dir);
+        Browser::on(dir.join(format!("{PROFILE}{}", std::process::id())), chrome)
+    }
+
+    fn on(profile: PathBuf, chrome: &mut Command) -> Browser {
+        let _ = std::fs::remove_dir_all(&profile);
+        let child = chrome
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("chrome runs");
+        Browser {
+            #[cfg(windows)]
+            job: ends_with_this_process(&child),
+            child,
+            profile,
+        }
+    }
+}
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // Its own processes too, which hold the profile's files a moment longer:
+        // more than a second, on a machine the other tests keep busy.
+        #[cfg(windows)]
+        drop(self.job.take());
+        for _ in 0..200 {
+            if std::fs::remove_dir_all(&self.profile).is_ok() || !self.profile.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
+}
+
+/// What a browser's profile is named, before the number of the process that made it.
+const PROFILE: &str = "chrome-profile-";
+
+/// Removes the profiles in `dir` of runs that were killed: those made more than an hour ago,
+/// longer than any test runs.
+fn forget_old_profiles(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > Duration::from_secs(3600)));
+        if old && e.file_name().to_string_lossy().starts_with(PROFILE) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Puts `child`, and each process it starts, in a job that ends them when its handle is closed:
+/// by the test, or by Windows when the test's process ends, killed or not.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn ends_with_this_process(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // SAFETY: a new job, whose handle is owned here; the limits are a plain struct of the size
+    // given, zero where nothing is limited; the child's handle is open while it is borrowed.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let owned = OwnedHandle::from_raw_handle(job);
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        );
+        let put = AssignProcessToJobObject(job, child.as_raw_handle());
+        (set != 0 && put != 0).then_some(owned)
+    }
+}
+
+/// A browser left running has no say in a later one's page: with one open, as a
+/// killed run leaves it, the next page is run all the same. And a browser's profile is gone once
+/// its test is done with it.
+#[test]
+fn a_browser_left_running_does_not_stop_the_next() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("web/left-running"));
+    std::fs::write(
+        dir.join("page.html"),
+        "<!doctype html>\n<body data-exit=\"0\"></body>\n",
+    )
+    .expect("written");
+    let page = |dir: &Path| {
+        let (port, done) = serve(dir);
+        let mut c = Command::new(chrome);
+        c.args(["--headless=new", "--disable-gpu", "--no-first-run"])
+            .arg("--no-sandbox")
+            .arg(format!("http://127.0.0.1:{port}/page.html"));
+        (c, done)
+    };
+    // As another run's: a profile of another process's number.
+    let (mut c, done) = page(&dir);
+    let left = Browser::on(dir.join(format!("{PROFILE}0")), &mut c);
+    done.recv_timeout(Duration::from_secs(120))
+        .expect("the first page finishes");
+    let (mut c, done) = page(&dir);
+    let next = Browser::open(&dir, &mut c);
+    let dom = done
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the next page finishes");
+    assert!(dom.contains("data-exit=\"0\""), "{dom}");
+    let profile = next.profile.clone();
+    drop(next);
+    assert!(!profile.exists(), "its profile is left");
+    drop(left);
 }
 
 #[test]
@@ -236,10 +367,9 @@ fn a_built_program_runs_in_a_browser() {
     };
     let dir = glue.parent().expect("its directory");
     let (port, done) = serve(dir);
-    let profile = dir.join("chrome-profile");
-    let _ = std::fs::remove_dir_all(&profile);
     // With no `--dump-dom`, the browser keeps running until it is killed.
-    let _browser = Browser(
+    let _browser = Browser::open(
+        dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -247,12 +377,7 @@ fn a_built_program_runs_in_a_browser() {
                 "--no-first-run",
                 "--no-sandbox",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/page.html"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            .arg(format!("http://127.0.0.1:{port}/page.html")),
     );
     let dom = done
         .recv_timeout(Duration::from_secs(120))
@@ -289,9 +414,8 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
         String::from_utf8_lossy(&out.stderr)
     );
     let (port, done) = serve(&dir);
-    let profile = dir.join("chrome-profile");
-    let _ = std::fs::remove_dir_all(&profile);
-    let _browser = Browser(
+    let _browser = Browser::open(
+        &dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -305,14 +429,9 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
                 // SwiftShader's WebGPU runs over Vulkan, which Linux's Chrome enables on request.
                 "--enable-features=Vulkan",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
             .arg(format!(
                 "http://127.0.0.1:{port}/flight.html?size=48x24&frames=3"
-            ))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            )),
     );
     // SwiftShader compiles and runs the kernel on the CPU, slowly when the other tests load it.
     let dom = done
@@ -491,9 +610,8 @@ fn on_webgpu(chrome: &Path, project: &str, name: &str, adapter: Adapter) -> Stri
         String::from_utf8_lossy(&out.stderr)
     );
     let (port, done) = serve(&dir);
-    let profile = dir.join("chrome-profile");
-    let _ = std::fs::remove_dir_all(&profile);
-    let _browser = Browser(
+    let _browser = Browser::open(
+        &dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -511,12 +629,7 @@ fn on_webgpu(chrome: &Path, project: &str, name: &str, adapter: Adapter) -> Stri
                 // A headless Chrome uses the machine's GPU only if told to.
                 Adapter::Hardware => &["--enable-gpu", "--ignore-gpu-blocklist"][..],
             })
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/{name}.html"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            .arg(format!("http://127.0.0.1:{port}/{name}.html")),
     );
     done.recv_timeout(Duration::from_secs(300))
         .expect("the page finishes within 300 s")
@@ -1072,8 +1185,8 @@ fn in_chrome(name: &str, page: &str) {
     )
     .expect("written");
     let (port, done) = serve(&dir);
-    let profile = dir.join("chrome-profile");
-    let _browser = Browser(
+    let _browser = Browser::open(
+        &dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -1081,12 +1194,7 @@ fn in_chrome(name: &str, page: &str) {
                 "--no-first-run",
                 "--no-sandbox",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/{page}"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            .arg(format!("http://127.0.0.1:{port}/{page}")),
     );
     let dom = done
         .recv_timeout(Duration::from_secs(120))
@@ -1186,8 +1294,8 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
         ),
     )
     .expect("written");
-    let profile = dir.join("chrome-profile");
-    let _browser = Browser(
+    let _browser = Browser::open(
+        &dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -1195,12 +1303,7 @@ fn a_built_programs_http_requests_are_fetched_in_a_browser() {
                 "--no-first-run",
                 "--no-sandbox",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/ask.html"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            .arg(format!("http://127.0.0.1:{port}/ask.html")),
     );
     let dom = done
         .recv_timeout(Duration::from_secs(120))
@@ -1275,8 +1378,8 @@ fn a_page_gives_a_built_program_its_standard_input() {
     )
     .expect("written");
     let (port, done) = serve(&dir);
-    let profile = dir.join("chrome-profile");
-    let _browser = Browser(
+    let _browser = Browser::open(
+        &dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
@@ -1284,12 +1387,7 @@ fn a_page_gives_a_built_program_its_standard_input() {
                 "--no-first-run",
                 "--no-sandbox",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/typed.html"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
+            .arg(format!("http://127.0.0.1:{port}/typed.html")),
     );
     let dom = done
         .recv_timeout(Duration::from_secs(120))

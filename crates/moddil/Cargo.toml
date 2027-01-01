@@ -44,9 +44,10 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 moddil-layout.workspace = true
 moddil-test-support.workspace = true
 
-# The named pipe of the test of file operations cancelled, and the console a test types into.
+# The named pipe of the test of file operations cancelled, the console a test types into,
+# and the job a test's browser ends with.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Pipes"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [lints]
 workspace = true
