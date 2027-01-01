@@ -904,8 +904,9 @@ impl Collector<'_, '_> {
     fn blamed(&self, mut i: usize, instance: Instance) -> Instance {
         let items = self.mono.items();
         let own = |inst: &Instance| match inst.item {
-            Item::Fn(f) => !items.built_in(items.fns[f as usize].module),
-            Item::Closure(f, false, _) => !items.built_in(items.fns[f as usize].module),
+            Item::Fn(f) | Item::Closure(f, false, _) => {
+                !items.built_in(items.fns[f as usize].module)
+            }
             _ => false,
         };
         if own(&instance) {
