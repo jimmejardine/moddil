@@ -1,3 +1,5 @@
 [mod]
 name = "moddil.com/prop"
 edition = "2027"
+# `__test_setting`: what `moddil test` says of the run's properties.
+capabilities = ["runtime"]

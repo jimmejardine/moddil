@@ -11,6 +11,7 @@
 use crate::items::Lang;
 use moddil_syntax::ast::IntValue;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use la_arena::RawIdx;
 use moddil_syntax::TextRange;
@@ -18,8 +19,8 @@ use moddil_syntax::TextRange;
 use crate::hir::{Body, ExprId, ExprKind, LocalId, PatId};
 use crate::lower::body;
 use crate::traits::{Adjust, Solver};
-use crate::ty::TraitRef;
-use crate::{Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
+use crate::ty::{AssocTy, TraitRef};
+use crate::{Answer, Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
 
 mod blocks;
 mod calls;
@@ -778,7 +779,7 @@ impl<'a> Checker<'a> {
                 let name = items.traits[p.trait_ref.trait_ as usize].assoc[*k as usize]
                     .0
                     .clone();
-                let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
+                let a = Ty::Assoc(Arc::new(AssocTy {
                     self_ty: h.clone(),
                     trait_ref: p.trait_ref.clone(),
                     index: *k,
@@ -1389,8 +1390,40 @@ impl Checker<'_> {
                 let base = self.base_wanted(&a, b);
                 self.solver.unify(&base, b)
             }
+            // As its base in generic code too, where the type is a parameter that is a
+            // refinement (`refine.trait.3`).
+            (Ty::Param(..), _) if !self.solver.can_unify(&f, &e) => match self.base_of_param(&f) {
+                Some(base) => self.solver.unify(&base, &e),
+                None => false,
+            },
+            (Ty::Ref(_, a), Ty::Ref(false, b)) if !self.solver.can_unify(a, b) => {
+                let a = self.norm(a);
+                match self.base_of_param(&a) {
+                    Some(base) => self.solver.unify(&base, b),
+                    None => false,
+                }
+            }
             _ => self.solver.unify(&f, &e),
         }
+    }
+
+    /// The base of type parameter `of`, if it is a refinement in every instance: `T::Base`,
+    /// for a `T: Refined`.
+    fn base_of_param(&mut self, of: &Ty) -> Option<Ty> {
+        if !matches!(of, Ty::Param(..)) {
+            return None;
+        }
+        let refined = self.items.lang_ref(Lang::Refined)?;
+        if !matches!(self.solver.implements(of, &refined), Answer::Yes(_)) {
+            return None;
+        }
+        let base = Ty::Assoc(Arc::new(AssocTy {
+            self_ty: of.clone(),
+            trait_ref: refined,
+            index: 0,
+            name: "Base".into(),
+        }));
+        Some(self.norm(&base))
     }
 
     /// The base of the refinement `refined` that is wanted where an `expected` is: its base,

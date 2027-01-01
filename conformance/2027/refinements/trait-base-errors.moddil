@@ -1,0 +1,13 @@
+// covers: refine.trait.3
+
+fn base<T: Refined, U: Refined>(x: T) -> U::Base {
+    x  //~ E0201
+}
+
+fn changed<T: Refined>(x: &mut T) {
+    let b: &mut T::Base = x;  //~ E0201
+}
+
+fn unrefined<T>(x: T) -> int {
+    x  //~ E0201
+}

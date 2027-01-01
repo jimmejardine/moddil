@@ -1,0 +1,7 @@
+[mod]
+name = "contracts-tested"
+edition = "2027"
+contracts = "tested"
+
+[dependencies]
+prop = { path = "../../../../mods/prop" }

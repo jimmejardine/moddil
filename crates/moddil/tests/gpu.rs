@@ -31,6 +31,7 @@ fn program(db: &Database, path: &Path) -> Program {
             ffi_ok: m.ffi_ok,
             runtime_ok: m.runtime_ok,
             alloc_checked: m.alloc_checked,
+            contracts_tested: m.contracts_tested,
             contracts: m.contracts.clone(),
             config: m.config.values(),
         })

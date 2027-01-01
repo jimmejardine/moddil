@@ -83,6 +83,9 @@ pub struct Mod {
     pub runtime_ok: bool,
     /// Whether its manifest has `alloc = "checked"` (`alloc.checked.1`).
     pub alloc_checked: bool,
+    /// Whether its manifest has `contracts = "tested"`: each of its functions with contracts is
+    /// tested with values made for its parameters (`test.property.8`).
+    pub contracts_tested: bool,
     /// Its C code, its manifest's `[[c]]` parts (`ffi.c.1`), with paths resolved; none if it has
     /// no C.
     pub c: Vec<CPart>,
@@ -174,6 +177,7 @@ struct ModSection {
     ffi_ok: bool,
     runtime_ok: bool,
     alloc_checked: bool,
+    contracts_tested: bool,
     version: Option<String>,
 }
 
@@ -372,6 +376,7 @@ impl Loader {
         this.ffi_ok = section.ffi_ok;
         this.runtime_ok = section.runtime_ok;
         this.alloc_checked = section.alloc_checked;
+        this.contracts_tested = section.contracts_tested;
         this.version = section.version;
         this.contracts = contracts(dir);
         let config = self.config(&m);
@@ -624,6 +629,31 @@ impl Loader {
                     m.text,
                     p.range.clone(),
                     "`alloc` is \"checked\", or left out".to_string(),
+                ),
+                // Its functions' contracts are tested unasked (`test.property.8`), which takes
+                // the mod that makes their values.
+                ("contracts", Value::Str(s)) if s == "tested" => {
+                    out.contracts_tested = true;
+                    let prop = (m.table("dependencies"))
+                        .is_some_and(|t| t.pairs.iter().any(|p| p.key == "prop"));
+                    if !prop {
+                        self.problem(
+                            "E0704",
+                            m.path,
+                            m.text,
+                            p.range.clone(),
+                            "`contracts = \"tested\"` needs the mod `prop`, which makes the \
+                             values: add it to `[dependencies]`"
+                                .to_string(),
+                        );
+                    }
+                }
+                ("contracts", _) => self.problem(
+                    "E0704",
+                    m.path,
+                    m.text,
+                    p.range.clone(),
+                    "`contracts` is \"tested\", or left out".to_string(),
                 ),
                 ("edition", Value::Str(s)) if s == EDITION => {}
                 ("edition", _) => self.problem(

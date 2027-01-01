@@ -147,7 +147,8 @@ names a dependency so): `use core::collections::HashMap;`.
 `insert` (giving back the value it replaces), `get`, `get_mut`, `contains_key`, `remove` and
 `iter` are its methods. It iterates in hash order under its hasher's key. A literal of pairs makes
 one, later pairs winning (**expr.array.from.1**). `HashMap::try_new` and `try_insert` fail where
-there is no room, as `HashSet`'s do (**alloc.try.1**).
+there is no room, as `HashSet`'s do (**alloc.try.1**). It is `Clone` if `K` and `V` are, and its
+clone iterates in the same order.
 
 **coll.map.2** The traits `Map<K, V>` and `Set<T>` let code take any map or set; `HashMap` and
 `HashSet` implement them. A literal of pairs makes any type that implements `Map<K, V>` and
@@ -156,4 +157,5 @@ default, with each pair inserted in order, so later pairs win; such a type write
 own (**item.impl.coherence.1**).
 
 **coll.set.1** `HashSet<T>` is a set of values: `insert` (saying whether the value was new),
-`contains`, `remove`, `len`, `is_empty` and `iter` are its methods.
+`contains`, `remove`, `len`, `is_empty` and `iter` are its methods. It is `Clone` if `T` is, and its
+clone iterates in the same order.

@@ -570,6 +570,10 @@ impl Collector<'_> {
     /// The signature of test `t` in `file`; `doc`, for an example in a doc comment, its name.
     fn test_sig(&mut self, node: &SyntaxNode, file: u32, doc: Option<String>) -> TestSig {
         let property = node.kind() == K::PROPERTY_ITEM;
+        let bare = property
+            && node
+                .child(K::BLOCK)
+                .is_none_or(|b| b.children().next().is_none());
         let src = Src::File(file);
         self.unsupported_parts(src, node, false);
         if node.child(K::GENERIC_PARAMS).is_some() || node.child(K::WHERE_CLAUSE).is_some() {
@@ -636,6 +640,8 @@ impl Collector<'_> {
                     instance: None,
                     caps: caps.clone(),
                     property,
+                    bare,
+                    implied: false,
                 }
             }
             None => TestSig {
@@ -649,6 +655,8 @@ impl Collector<'_> {
                 instance: None,
                 caps,
                 property,
+                bare,
+                implied: false,
             },
         };
         let mut sig = sig;
@@ -792,6 +800,8 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
         } else if path == ["idempotent"] && input.is_none() && src.is_file() {
             // A component's operation that may be retried (`dist.retry.1`): its client's
             // generated code reads it.
+        } else if super::implied::is_skip(&attr) && src.is_file() {
+            // Its contracts are not tested unasked (`test.property.8`), which reads it.
         } else {
             ds.push(Diagnostic::unsupported(at, "this attribute"));
         }

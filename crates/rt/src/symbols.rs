@@ -24,6 +24,7 @@ use crate::run::{
     os_write_stdout, parallel, park, recv, recv_now, safe_point, scope_open, scope_run, select,
     send, send_now, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
 };
+use crate::settings::test_setting;
 use crate::unwind::{register_table, throw};
 use crate::{
     alloc, at_limit, catch_begin, catch_end, char_at_byte, char_is, escape_lock, escape_unlock,
@@ -223,6 +224,7 @@ runtime_fns! {
     InstallRuntime = install_runtime(i64, i64);
     Parallel = parallel() -> u8;
     HashSeed = hash_seed() -> i64;
+    TestSetting = test_setting(i64) -> i64;
     ExecutorOfTask = executor_of_task() -> i64;
     ExecutorNew = executor_new(i64, i64, i64, i64, i64, u8, i64) -> i64;
     ExecutorWorkers = executor_workers(i64) -> i64;
@@ -346,6 +348,7 @@ impl RtFn {
                 | RtFn::TryRealloc
                 | RtFn::Memmove
                 | RtFn::HashSeed
+                | RtFn::TestSetting
                 | RtFn::TaskId
         )
     }

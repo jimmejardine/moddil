@@ -603,6 +603,7 @@ impl Lower<'_, '_> {
             TaskOp::InstallRuntime => plain(self, RtFn::InstallRuntime),
             TaskOp::Parallel => plain(self, RtFn::Parallel),
             TaskOp::HashSeed => plain(self, RtFn::HashSeed),
+            TaskOp::TestSetting => plain(self, RtFn::TestSetting),
             TaskOp::ExecutorOfTask => plain(self, RtFn::ExecutorOfTask),
             TaskOp::ExecutorWorkers => plain(self, RtFn::ExecutorWorkers),
             TaskOp::ExecutorNew => plain(self, RtFn::ExecutorNew),

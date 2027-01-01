@@ -575,6 +575,7 @@ pub fn observes(which: Intrinsic) -> bool {
             TaskOp::InstallRuntime
                 | TaskOp::Parallel
                 | TaskOp::HashSeed
+                | TaskOp::TestSetting
                 | TaskOp::TaskId
                 | TaskOp::DropIn
         ),

@@ -1,6 +1,7 @@
 //! `moddil test`: a mod's tests natively, on the MIR interpreter or as WebAssembly.
 
 mod child;
+mod failures;
 
 use std::io::Write;
 use std::path::Path;
@@ -13,6 +14,7 @@ use moddil_sema::{Db, Program, TestSig};
 use moddil_syntax::TextRange;
 
 pub(crate) use child::serve;
+pub(crate) use failures::settings;
 
 use crate::program::Checked;
 use crate::report::{self, Stopped};
@@ -59,16 +61,19 @@ fn timed_out(limit: Duration) -> String {
 }
 
 /// `moddil test`: each test of the mod being built, on `runner`, under each of `seeds` until it
-/// fails with one (`task.runtime.1`), with `hash_seed` (`coll.hash.2`), each run under a seed
-/// stopped after `timeout`: a line a test, its reports, and how many passed.
+/// fails with one (`task.runtime.1`), with `hash_seed` (`coll.hash.2`), each property for
+/// `cases` values (by default, if 0), each run under a seed stopped after `timeout`: a line a
+/// test, its reports, and how many passed.
 pub(crate) fn test(
     checked: &Checked,
     path: &Path,
     runner: Runner,
     seeds: &[u64],
     hash_seed: u64,
+    cases: i64,
     timeout: Option<Duration>,
 ) -> Result<ExitCode, String> {
+    let settings = settings(checked, path, cases);
     let tests = checked.tests();
     let items = checked.items();
     let (program, files) = (checked.program, &checked.files[..]);
@@ -83,6 +88,7 @@ pub(crate) fn test(
                     let options = moddil_interp::TestOptions {
                         seed,
                         hash_seed,
+                        settings,
                         timeout,
                     };
                     interpreted(db, program, files, tests[k], options)
@@ -95,7 +101,7 @@ pub(crate) fn test(
                 ..options
             };
             let name = |i: u32| items.tests[i as usize].name.clone();
-            child::run(path, &tests, seeds, options, timeout, &name)
+            child::run(path, &tests, seeds, options, cases, timeout, &name)
         }
         Runner::Wasm => {
             // Its values as on wasm32 (`// => v (on wasm32, w)`).
@@ -105,7 +111,7 @@ pub(crate) fn test(
             };
             // Each test's run under the first seed it fails with, or the last (`under_seeds`).
             let mut runs: Vec<Option<TestRun>> = tests.iter().map(|_| None).collect();
-            let hosts = moddil_wasm::Hosts::new();
+            let hosts = moddil_wasm::Hosts::with_settings(settings);
             let began = std::time::Instant::now();
             // `--timings`: where the code came from, as a native run says it.
             let ready = |kept: bool| {
@@ -168,6 +174,12 @@ pub(crate) fn test(
         }
         run.show();
         failed += usize::from(!run.passed);
+    }
+    let broken = (runs.iter().zip(&tests))
+        .filter(|(run, i)| !run.passed && items.tests[**i as usize].property)
+        .map(|(run, &i)| (items.tests[i as usize].name.as_str(), &run.said[..]));
+    if let Some(line) = failures::keep(path, broken) {
+        println!("{line}");
     }
     println!("hash seed {hash_seed} (`--hash-seed {hash_seed}` gives its maps the same order)");
     println!("{} passed, {failed} failed", tests.len() - failed);

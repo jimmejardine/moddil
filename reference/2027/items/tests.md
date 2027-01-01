@@ -38,11 +38,13 @@ which the property's mod must depend on by that name (E0101): each type implemen
 `Arbitrary` (derived, for a struct or an enum, by `#[derive(Arbitrary)]`), and `Clone` and
 `Debug` (E0402). The block is run for a hundred values, small ones first. A value it traps for,
 or leaves with an error for, **breaks** the property: smaller values are then tried in its
-place, as its type's `shrink` gives them, for as long as one breaks it too, and the test fails
-with `prop::Failed { property, input, why, passed, shrunk, seed }`: the smallest value found as
-`Debug` shows it (the parameters' as a tuple, if there is more than one), and its trap (`assertion
-failed at file:line:column`) or its error. It is the test `prop::check("name", |(p₁, …, pₙ): (T₁, …,
-Tₙ)| block)?`.
+place, as its type's `shrink` gives them, for as long as one breaks it too. The smallest value
+found is told to the log, as `Debug` shows it (the parameters' as a tuple, if there is more than
+one), with how it broke the property and what it was drawn with (its seed and its size); and the
+test ends as its block does for that value: with the trap itself, where it traps, or with
+`prop::Failed { property, input, why, passed, shrunk, seed, size }`, `why` being the error. It is
+the test `prop::holds("name", |(p₁, …, pₙ): (T₁, …, Tₙ)| block)?`. A test may do the same with `prop::check("name", |x: T| …)?`, which fails with
+`prop::Failed` whatever breaks it.
 
 **test.property.2** A property's values are drawn from a seed made of the run's hash seed
 (**coll.hash.2**) and the property's name, so a run's values are drawn again under `moddil test
@@ -60,6 +62,34 @@ order, its receiver first, each borrowed as `subject` takes it (`&` or `&mut`). 
 many as `subject` takes, each a name (E0202). A value that breaks a `requires` of that call
 (**contract.requires.1**) is left out. What is tested is then the function's own contracts: that,
 called as it asks to be, it does not trap and keeps its `ensures` and its invariants.
+
+**test.property.5** `moddil test --cases n` runs each property for `n` values, not a hundred. A
+property whose `prop::Config` a test writes itself runs as that says.
+
+**test.property.6** What a value that broke a `property` was drawn with is kept in the project, in
+`moddil.failures` beside its manifest (for a program of one file `x.moddil`, in `x.failures`), a
+line each with the property's name and what was found: each later `moddil test` runs the property
+for the values kept for it first, beside the others. A line is never removed; one of a property
+there is no more is passed over. What is kept is the draw, not the value, so a line draws another
+value once the property's parameters, or how their types are made, have changed.
+
+**test.property.7** An attribute on a parameter of a property says where its values come from.
+With `#[prop(range = low..high)]`, or `low..=high`, they are numbers of that range, each as likely
+(of its base's, for a refined type, and then those within it), and one that breaks the property is
+made smaller within the range. With `#[prop(by = f)]` they are what `f` gives, a function of a
+`&mut prop::Gen`, and are not made smaller. Any other attribute there, or a second one, is an error
+(E1014).
+
+**test.property.8** In a mod whose manifest has `contracts = "tested"` under `[mod]`, which must
+depend on `prop` (E0704), each function with a `requires` or an `ensures` is tested as by a property
+with an empty block (**test.property.4**), named `` `f` keeps its contract ``, without one written. A
+function that fails with an error keeps its contract. Tested are its free functions and those of its
+types' own impls that are not generic, take at most six parameters, need no handler, control effect
+or `unsafe`, and whose parameters' types are `Arbitrary`, `Clone` and `Debug` (of `&str`, as a
+`String`; of a slice, as a `Vec`), if no property with an empty block is for them. A function marked
+`#[prop(skip)]` is left out. If too few values are made that it can be called with, the log says
+that it is not tested, and the test passes. `moddil doc` says of each public function whose
+contracts are tested that they are.
 
 `moddil test --timeout d` gives each test a time limit (`500ms`, `30s`, `2m`; a bare number is
 seconds), under each seed it runs with: one still running when it is up is stopped, reported as

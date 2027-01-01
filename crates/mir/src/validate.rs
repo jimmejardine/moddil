@@ -248,11 +248,18 @@ pub fn validate_all<'db>(
     reports
 }
 
-/// `t` with each refined type in it as its base.
+/// `t` with each refined type in it as its base: in generic code, the base of a type
+/// parameter that is a refinement (`T::Base`) as the parameter, whose values are its.
 fn plain(items: &ItemTree, t: &Ty) -> Ty {
     let mut t = t.clone();
-    while matches!(t, Ty::Refined(..)) {
-        t = items.base(&t);
+    loop {
+        t = match &t {
+            Ty::Refined(..) => items.base(&t),
+            Ty::Assoc(a) if items.lang(moddil_sema::Lang::Refined) == Some(a.trait_ref.trait_) => {
+                a.self_ty.clone()
+            }
+            _ => break,
+        };
     }
     t.map(&mut |x| plain(items, x))
 }

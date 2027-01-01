@@ -394,6 +394,35 @@ fn a_manifest_says_its_allocation_is_checked() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `contracts = "tested"` is read, needs `prop`, and has no other value (`test.property.8`).
+#[test]
+fn a_manifest_has_its_contracts_tested() {
+    let read = |name: &str, contracts: &str, deps: &str| {
+        let text = format!("[mod]\nname = \"a\"\ncontracts = \"{contracts}\"\n{deps}");
+        let dir = tree(
+            name,
+            &[
+                ("moddil.toml", &text),
+                ("src/lib.moddil", ""),
+                ("p/moddil.toml", "[mod]\nname = \"p\"\n"),
+                ("p/src/lib.moddil", ""),
+            ],
+        );
+        let got = load(&dir).map(|p| {
+            let tested = p.mods.iter().map(|m| m.contracts_tested);
+            tested.collect::<Vec<bool>>()
+        });
+        let _ = fs::remove_dir_all(&dir);
+        got.map_err(|ps| ps.into_iter().map(|p| p.message).collect::<String>())
+    };
+    let prop = "[dependencies]\nprop = { path = \"p\" }\n";
+    assert_eq!(read("contracts", "tested", prop), Ok(vec![true, false]));
+    let without = read("contracts-alone", "tested", "").expect_err("no `prop`");
+    assert!(without.contains("needs the mod `prop`"), "{without}");
+    let bad = read("contracts-bad", "proven", prop).expect_err("a value it has not");
+    assert!(bad.contains("`contracts` is \"tested\""), "{bad}");
+}
+
 #[test]
 fn a_manifest_declares_a_configuration() {
     let app = "[mod]\nname = \"app\"\n\n[config]\nTRACING = false\nLEVEL = 1\n\n\

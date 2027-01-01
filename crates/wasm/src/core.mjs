@@ -180,6 +180,8 @@ function entries(ctx) {
     live: () => Number(rt.moddil_wasm_live()),
     /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
     hashSeed: (s) => rt.moddil_wasm_hash_seed(BigInt(s)),
+    /** Adds a number to what the test run says of its properties, given as decimal text. */
+    testSetting: (n) => rt.moddil_wasm_test_setting(BigInt(n)),
     /** Sets the seed the next runs' tasks take their turns by, given as decimal text. */
     seed: (s) => {
       order = BigInt(s);

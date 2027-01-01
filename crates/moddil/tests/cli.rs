@@ -1259,30 +1259,114 @@ fn a_crash_in_a_native_test_fails_that_test_only() {
     }
 }
 
-/// A property that does not hold fails as a test does, naming the smallest value found, and
-/// one that holds passes, on every runner (`test.property.1`, `test.property.4`).
+/// A copy of the project `tests/<name>` in a directory of its own, as `how` names it, for a
+/// run that writes beside its manifest. It reads the mod `prop` where it is.
+fn project_copy(name: &str, how: &str) -> PathBuf {
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let from = here.join("tests").join(name);
+    let dir = fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("{name}-{how}")),
+    );
+    std::fs::create_dir_all(dir.join("src")).expect("a temporary directory");
+    std::fs::copy(from.join("src/lib.moddil"), dir.join("src/lib.moddil")).expect("a copy");
+    let manifest = std::fs::read_to_string(from.join("moddil.toml")).expect("a manifest");
+    let mods = here.join("../../mods").canonicalize().expect("the mods");
+    // As a manifest writes a path: `/`, and without Windows' `\\?\`.
+    let mods = mods.to_string_lossy().replace('\\', "/");
+    let mods = mods.trim_start_matches("//?/");
+    let manifest = manifest.replace("../../../../mods", mods);
+    std::fs::write(dir.join("moddil.toml"), manifest).expect("a manifest");
+    dir
+}
+
+/// A property that does not hold is told of with the smallest value found, and its test ends
+/// with the trap itself; what the value was drawn with is kept, and tried first by the next
+/// run, which holds for as many values as it is told (`test.property.1`, `test.property.4`,
+/// `test.property.5`, `test.property.6`).
+fn a_failing_value_is_kept(how: &[&str], way: &str) {
+    let project = project_copy("property", way);
+    let run = |more: &[&str]| {
+        let out = moddil(&[how, more].concat(), &project);
+        let text = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    };
+    let (passed, first) = run(&["--hash-seed", "7"]);
+    if first.contains("no Node") {
+        return;
+    }
+    assert!(!passed, "{first}");
+    for line in [
+        "test \"halves add up\" ... trapped",
+        "property \"halves add up\" does not hold for 1: postcondition broken at ",
+        "Error: trap: postcondition broken",
+        "test \"a double is even\" ... ok",
+        "1 failing value kept in ",
+        "1 passed, 1 failed",
+    ] {
+        assert!(first.contains(line), "{line}: {first}");
+    }
+    let kept = project.join("moddil.failures");
+    let text = std::fs::read_to_string(&kept).expect("the values kept");
+    assert!(
+        text.contains("\"halves add up\"  # 1: postcondition broken"),
+        "{text}"
+    );
+    // It is the first value tried, whatever the seed, and is kept once.
+    let (_, second) = run(&["--hash-seed", "8", "--cases", "1"]);
+    assert!(second.contains("(0 held before it"), "{second}");
+    assert!(!second.contains("kept in"), "{second}");
+    assert_eq!(std::fs::read_to_string(&kept).expect("kept"), text);
+}
+
+each_way!(a_failing_value_is_kept:
+    native => &["test"], interp => &["test", "--interp"], wasm => &["test", "--wasm"]);
+
+/// A mod with `contracts = "tested"` has each of its functions with contracts tested that can
+/// be, and its pages say which (`test.property.8`).
 #[test]
-fn a_property_that_does_not_hold_names_the_smallest_value_found() {
-    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/property");
-    for how in [&["test"][..], &["test", "--interp"], &["test", "--wasm"]] {
-        let out = moddil(how, &project);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.contains("no Node") {
-            continue;
-        }
-        assert!(!out.status.success(), "{how:?}: {stdout}{stderr}");
-        for line in [
-            "test \"halves add up\" ... failed",
-            "Failed { property: \"halves add up\", input: \"1\", why: \"postcondition broken at ",
-            "test \"a double is even\" ... ok",
-            "1 passed, 1 failed",
-        ] {
-            assert!(
-                stdout.contains(line) || stderr.contains(line),
-                "{how:?}: {line}: {stdout}{stderr}"
-            );
-        }
+fn contracts_are_tested_unasked() {
+    let project = project_copy("contracts-tested", "interp");
+    let out = moddil(&["test", "--interp"], &project);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in [
+        "test \"`clamp` keeps its contract\" ... ok",
+        "test \"`split` keeps its contract\" ... trapped",
+        "test \"`few` keeps its contract\" ... ok",
+        "test \"`Basket::add` keeps its contract\" ... ok",
+        "test \"`Basket::named` keeps its contract\" ... ok",
+        "property \"`picky` keeps its contract\" is not tested: only 0 of 1000 values",
+        "test \"halving is written\" ... ok",
+        "6 passed, 1 failed",
+    ] {
+        assert!(stdout.contains(line), "{line}: {stdout}");
+    }
+    let pages = project.join("pages");
+    let run = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["doc", "-o"])
+        .arg(&pages)
+        .arg(&project)
+        .output()
+        .expect("moddil runs");
+    assert!(run.status.success(), "{run:?}");
+    let page = std::fs::read_to_string(pages.join("contracts-tested").join("index.md"));
+    let page = page.expect("a page");
+    let of = |name: &str| {
+        let (_, rest) = page
+            .split_once(&format!("# `{name}`\n"))
+            .expect("its section");
+        rest.split("\n#").next().unwrap_or(rest).to_string()
+    };
+    for (name, tested) in [("clamp", true), ("halve", true), ("skipped", false)] {
+        assert_eq!(
+            of(name).contains("**Contracts tested**"),
+            tested,
+            "{name}: {page}"
+        );
     }
 }
 

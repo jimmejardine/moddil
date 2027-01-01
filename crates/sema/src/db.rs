@@ -207,6 +207,8 @@ pub struct ModInfo {
     pub runtime_ok: bool,
     /// Whether its manifest has `alloc = "checked"` (`alloc.checked.1`).
     pub alloc_checked: bool,
+    /// Whether its manifest has `contracts = "tested"` (`test.property.8`).
+    pub contracts_tested: bool,
     /// Its components' recorded contracts (`dist.contract.1`): each component's name (`shop.api`)
     /// and its file's text.
     pub contracts: Vec<(String, String)>,
@@ -290,6 +292,7 @@ impl Program {
                 ffi_ok: false,
                 runtime_ok: false,
                 alloc_checked: false,
+                contracts_tested: false,
                 contracts: Vec::new(),
                 config: Vec::new(),
             }],
@@ -401,6 +404,7 @@ impl Program {
                 ffi_ok: m.ffi_ok,
                 runtime_ok: m.runtime_ok,
                 alloc_checked: m.alloc_checked,
+                contracts_tested: m.contracts_tested,
                 contracts: m.contracts.clone(),
                 config: m.config.values(),
             })

@@ -299,6 +299,7 @@ pub(crate) fn wheel(
         ffi_ok: true,
         runtime_ok: true,
         alloc_checked: false,
+        contracts_tested: false,
         contracts: Vec::new(),
         config: Vec::new(),
     });

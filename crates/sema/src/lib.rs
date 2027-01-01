@@ -53,6 +53,7 @@ pub use check::{
     ArgSlot, Callee, Capture, CaptureMode, Effects, Evidence, FnEffects, Inference, Propagated,
     RestArgs, effects, infer, tuple_positions,
 };
+pub use collect::implied::runs;
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{
     Database, Db, Evaluated, Evaluator, FileId, Item, Kept, KeptLater, LengthRequest, Lengths,

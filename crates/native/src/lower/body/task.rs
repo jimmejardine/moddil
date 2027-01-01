@@ -525,6 +525,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let s = self.rt_call(RtFn::HashSeed, &[]).expect("a seed");
                 self.write(d, Val::Scalar(s))
             }
+            TaskOp::TestSetting => {
+                let i = self.value(&args[0])?;
+                let n = (self.rt_call(RtFn::TestSetting, &[i])).expect("a number");
+                self.write(d, Val::Scalar(n))
+            }
             TaskOp::TaskId => {
                 let t = match self.c.rt.running() {
                     // The word, unless it holds no task's number (under the parallel runtime,

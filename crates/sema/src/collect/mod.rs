@@ -28,6 +28,7 @@ use crate::{Code, Db, Diagnostic, SourceFile, Ty};
 
 mod adts;
 mod attrs;
+pub(crate) mod implied;
 mod lengths;
 mod report;
 mod selectable;
@@ -620,6 +621,15 @@ fn collect(
         items: None,
     });
     c.run(&sources);
+    // The properties its manifest asks for of its functions' contracts (`test.property.8`).
+    if program.mods(db).first().is_some_and(|m| m.contracts_tested) {
+        let own = |f: u32| {
+            let source = sources.iter().find(|s| s.src == Src::File(f));
+            source.map(|s| s.root.clone())
+        };
+        let more = implied::properties(&c.tree, &own);
+        c.tree.tests.extend(more);
+    }
     // A check of the whole tree finds again what it found in the tree beneath.
     if under.is_some() {
         let mut seen = before;

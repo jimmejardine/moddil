@@ -80,6 +80,9 @@ moved out through `*`, as out of a borrow ([Ownership](ownership.md)). A struct 
 itself through a `Box` (`enum List { Cons(int, Box<List>), Nil }`), which is not an infinite size
 (E0211).
 
+**type.box.2** `Box<T>` is `Clone` if `T` is, its clone a new box of a clone of the value, and
+`Debug` if `T` is, shown as the value.
+
 **type.box.dyn.1** `Box<dyn Trait>` owns a value of some type that implements `Trait`, known only
 through it: a `Box<T>` can be used where a `Box<dyn Trait>` is expected if `T` implements `Trait`
 (E0402), as a borrow is converted to a `dyn` borrow (**type.dyn.coerce.1**). `*b` is the value as a

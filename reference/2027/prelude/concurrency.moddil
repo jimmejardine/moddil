@@ -129,6 +129,13 @@ fn __runtime_install(rt: &Runtime) {
 #[intrinsic]
 fn __install_runtime(seed: int, workers: int);
 
+// Number `i` of what `moddil test` says of the run's properties (`test.property.5`), or 0 past
+// them: how many values each is to hold for (0 if it does not say), then three for each value
+// that broke one before: what `prop` makes of the property's name, and the seed and the size
+// the value was drawn with.
+#[intrinsic]
+fn __test_setting(i: int) -> int;
+
 // Waits, if the word at `p` holds `expected`, until a task unparks `p` (`task.park.1`): what a
 // sync cell waits with. A cancelled task unwinds from it. `holder` is the task holding the cell,
 // as far as the waiting task knows (-1 for none), which is as urgent as the most urgent task

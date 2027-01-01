@@ -73,6 +73,8 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     let mut cx = Lowerer::new(items, text, src, module);
     match owner.item(db) {
         Item::Fn(i) => cx.function(&items.fns[i as usize], &root),
+        // One that is not run: its function needs more than a test has.
+        Item::Test(i) if !crate::runs(db, program, &items.tests[i as usize]) => cx.nothing(),
         Item::Test(i) if items.tests[i as usize].property => {
             cx.property(&items.tests[i as usize], &root);
         }

@@ -69,6 +69,20 @@ impl<T> DerefMut for Box<T> {
     }
 }
 
+// A box of a clone of its value (`type.box.2`).
+impl<T: Clone> Clone for Box<T> {
+    fn clone(&self) -> Box<T> {
+        Box::new(Clone::clone(self.deref()))
+    }
+}
+
+// As its value.
+impl<T: Debug> Debug for Box<T> {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        Debug::fmt(self.deref(), out);
+    }
+}
+
 // `Rc<T>`: a value shared by counting its owners (`rc.1`). `x.to_rc()` moves `x` into an
 // allocation; `rc.share()` gives another owner of the same value; the value is dropped with its
 // last owner. What an `Rc` holds cannot be changed through it (`rc.immutable.1`). A `Weak<T>`

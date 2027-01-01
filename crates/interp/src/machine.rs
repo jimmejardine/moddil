@@ -44,6 +44,8 @@ struct Machine<'a> {
     callbacks_end: bool,
     /// The run's hash seed (`coll.hash.2`), or `None` until a hash draws one from the OS.
     hash_seed: Option<u64>,
+    /// What a test run's properties are told (`test.property.5`).
+    settings: &'static [i64],
     /// Whether it read a const whose value is being evaluated: its own, which has none.
     cyclic: bool,
     /// The tasks `os::task_tree_len` kept, until `os::task_tree_copy` (one task runs at a
@@ -144,6 +146,8 @@ pub(crate) struct Run {
     pub(crate) seed: u64,
     /// The hash seed that orders its maps (`coll.hash.2`): drawn from the OS if `None`.
     pub(crate) hash_seed: Option<u64>,
+    /// What its properties are told, for a test (`test.property.5`).
+    pub(crate) settings: &'static [i64],
     /// Whether its result is given as it is, its borrows not yet shown: for a const frozen
     /// when compiling (`comptime.static.1`).
     pub(crate) raw_result: bool,
@@ -162,6 +166,7 @@ impl Default for Run {
             os: None,
             seed: 0,
             hash_seed: Some(0),
+            settings: &[],
             raw_result: false,
             callbacks_end: false,
         }
@@ -242,6 +247,7 @@ impl<'a> Machine<'a> {
             os,
             seed,
             hash_seed,
+            settings,
             raw_result,
             callbacks_end,
         } = how;
@@ -271,6 +277,7 @@ impl<'a> Machine<'a> {
             raw_result,
             callbacks_end,
             hash_seed,
+            settings,
             cyclic: false,
             tree: None,
             allocs: std::collections::HashMap::new(),

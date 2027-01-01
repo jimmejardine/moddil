@@ -1,0 +1,107 @@
+//! A mod whose functions' contracts are tested without a property written for each.
+
+use prop::Arbitrary;
+
+pub fn clamp(n: int, low: int, high: int) -> int
+    requires low <= high
+    ensures result >= low && result <= high
+{
+    n
+        .max(low)
+        .min(high)
+}
+
+// Wrong: it loses a unit when the amount is odd.
+pub fn split(amount: int) -> (int, int)
+    requires amount >= 0
+    ensures result.0 + result.1 == amount
+{
+    (amount / 2, amount / 2)
+}
+
+#[derive(Arbitrary, Clone, Debug)]
+pub struct Basket {
+    lots: Vec<u8>,
+}
+
+impl Basket {
+    pub fn add(&mut self, lot: u8)
+        ensures self.lots.len() > 0
+    {
+        self.lots.push(lot);
+    }
+
+    pub fn named(&self, name: &str, more: &[u8]) -> int
+        ensures result >= self.lots.len()
+    {
+        self.lots.len() + name.len() + more.len()
+    }
+}
+
+struct TooMany {}
+
+// An error is one it may fail with.
+fn few(n: u8) -> u8 with fail(TooMany)
+    ensures result < 10
+{
+    if n >= 10 {
+        fail(TooMany {});
+    }
+    n
+}
+
+pub struct Opaque {}
+
+// Not tested: no values are made for its parameter.
+pub fn opaque(o: &Opaque, n: int) -> int
+    ensures result > n
+{
+    n
+}
+
+// Not tested: it is for any type.
+pub fn generic<T>(x: T, n: int) -> T
+    ensures n > 0
+{
+    x
+}
+
+trait Ticks {
+    fn now(&self) -> int;
+}
+
+fn since(n: int) -> int with ticks: Ticks {
+    ticks.now() - n
+}
+
+// Not tested: it needs a handler, which its body says.
+fn needs_ticks(n: int) -> int
+    ensures result > n
+{
+    since(n)
+}
+
+// Not tested: it says so.
+#[prop(skip)]
+pub fn skipped(n: int) -> int
+    ensures result > n
+{
+    n
+}
+
+// Hardly any value is made that it can be called with, so it is not known to be wrong.
+pub fn picky(n: int) -> int
+    requires n == 123_456_789
+    ensures result == 0
+{
+    1
+}
+
+pub fn halve(n: int) -> int
+    requires n > -100 && n < 100
+    ensures result * 2 <= n + 1
+{
+    n / 2
+}
+
+property "halving is written" for halve(n: int) {}

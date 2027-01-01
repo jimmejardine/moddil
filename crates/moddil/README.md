@@ -45,6 +45,10 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   in a process of their own ([`test/child.rs`](src/test/child.rs)), which checks the program
   once and compiles the tests together; if compiled code crashes it, the tests it was running
   are run again alone, so the crash fails one test, reported as a bug in the backend.
+- **A value that broke a property is tried again.** What `prop` drew it with is kept beside the
+  project's manifest (`moddil.failures`, [`test/failures.rs`](src/test/failures.rs)), and is told
+  to the next run's properties with `--cases`, as numbers each runtime gives them
+  (`test.property.5`, `test.property.6`).
 - **A module a job** under [`src/`](src): `main.rs` is the commands and their dispatch,
   `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
   (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,

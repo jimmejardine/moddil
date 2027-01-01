@@ -1458,6 +1458,12 @@ pub struct TestSig {
     /// Whether it is a `property` (`test.property.1`), whose body is run for values made for
     /// its parameters.
     pub property: bool,
+    /// Whether it is a property whose block is empty, or one that is not written: its
+    /// function's contracts are what it tests (`test.property.4`).
+    pub bare: bool,
+    /// Whether it is not written: its function has contracts, and its mod has them tested
+    /// (`test.property.8`).
+    pub implied: bool,
 }
 
 impl VariantDef {

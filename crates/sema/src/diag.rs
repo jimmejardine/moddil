@@ -371,6 +371,9 @@ codes! {
     /// the type the key is declared with, or a path that names no function
     /// (`comptime.derive.reads.1`, `comptime.derive.reads.3`).
     E1013 = "invalid derive attribute",
+    /// An attribute on a property's parameter that does not say where its values come from
+    /// (`test.property.7`).
+    E1014 = "invalid property attribute",
     /// A literal that its refined type's predicate does not hold for.
     E1101 = "literal outside its refinement",
     /// A contract that is not pure: it has an effect, an error or an assignment.

@@ -130,7 +130,7 @@ function's whole specification and evidence in one place:
 | Block / mechanism | What it is | See |
 |---|---|---|
 | `property "…" for f` | Property-based test; generators derived from types, automatic shrinking | [`correctness.md`: Property-based testing, with contracts as free oracles](correctness.md#property-based-testing-with-contracts-as-free-oracles) |
-| **Contracts as implicit tests** | Every function with contracts gets an automatic property test: generate inputs satisfying `requires`, check `ensures` and invariants (Eiffel AutoTest). Listed in the docs. | [`correctness.md`: Property-based testing, with contracts as free oracles](correctness.md#property-based-testing-with-contracts-as-free-oracles) |
+| **Contracts as implicit tests** | In a mod that asks for it (`contracts = "tested"` in its manifest), every function with contracts gets an automatic property test: generate inputs satisfying `requires`, check `ensures` and invariants (Eiffel AutoTest). Listed in the docs. | [`correctness.md`: Property-based testing, with contracts as free oracles](correctness.md#property-based-testing-with-contracts-as-free-oracles) |
 | `fuzz "…" for f` | Coverage-guided fuzz target; failing inputs are saved as attached regression tests | [`correctness.md`: Fuzzing, doc tests and snapshot tests](correctness.md#fuzzing-doc-tests-and-snapshot-tests) |
 | Snapshot expectations | For comptime expansions and generated code | [`correctness.md`: Fuzzing, doc tests and snapshot tests](correctness.md#fuzzing-doc-tests-and-snapshot-tests) |
 | `test.interleavings "…" for f` | Explores task interleavings under the simulation runtime | [`correctness.md`: Systematic concurrency testing](correctness.md#systematic-concurrency-testing) |

@@ -162,6 +162,11 @@ impl Machine<'_> {
                 let s = self.run_hash_seed();
                 return self.deliver(ret, Ok(Value::Int(s as i64)));
             }
+            TaskOp::TestSetting => {
+                let at = usize::try_from(values[0].as_int()).ok();
+                let n = at.and_then(|i| self.settings.get(i).copied()).unwrap_or(0);
+                return self.deliver(ret, Ok(Value::Int(n)));
+            }
             TaskOp::InstallRuntime => {
                 self.sched.set_seed(values[0].as_int() as u64);
                 // The deterministic runtime's seed is its hash seed too (`coll.hash.2`).

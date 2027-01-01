@@ -152,6 +152,9 @@ enum Command {
         /// each run, which it prints, so a test that depends on map order fails visibly.
         #[arg(long)]
         hash_seed: Option<u64>,
+        /// How many values each property is to hold for (`test.property.5`): 100 by default.
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        cases: Option<i64>,
         /// How long each test may run, under each seed: `30s`, `500ms`, `2m` (a bare number is
         /// seconds). One that runs longer is stopped and reported as timed out, and the rest
         /// still run. None by default.
@@ -237,6 +240,8 @@ enum Command {
         seeds: Vec<u64>,
         #[arg(long)]
         hash_seed: u64,
+        #[arg(long, default_value_t = 0)]
+        cases: i64,
         #[arg(long)]
         threads: Option<String>,
         #[arg(long)]
@@ -329,6 +334,7 @@ fn options(
         parallel,
         workers: root.cores,
         hash_seed: None,
+        settings: &[],
     })
 }
 
@@ -396,9 +402,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Perf {
             what: Perf::Checks { file, function },
         } => perf::checks(&Checked::new(&file)?, function.as_deref()),
-        Command::Doc { file, output } => {
-            doc::run(&Checked::new(&file)?.project, &file, output.as_deref())
-        }
+        Command::Doc { file, output } => doc::run(&Checked::new(&file)?, &file, output.as_deref()),
         Command::Run {
             file,
             on,
@@ -418,6 +422,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             seed,
             seeds,
             hash_seed,
+            cases,
             timeout,
         } => {
             let checked = Checked::new(&file)?;
@@ -435,6 +440,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 runner,
                 &seeds,
                 test::hash_seed(hash_seed),
+                cases.unwrap_or(0),
                 timeout,
             )
         }
@@ -491,12 +497,14 @@ fn command(command: Command) -> Result<ExitCode, String> {
             indices,
             seeds,
             hash_seed,
+            cases,
             threads,
             runtime,
         } => {
             let checked = Checked::new(&file)?;
             let options = Options {
                 hash_seed: Some(hash_seed),
+                settings: test::settings(&checked, &file, cases),
                 ..options(runtime, threads, &checked)?
             };
             build::load_c(&checked, Runner::Native(options))?;

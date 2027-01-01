@@ -144,6 +144,7 @@ pub(super) fn run(
     indices: &[u32],
     seeds: &[u64],
     options: Options,
+    cases: i64,
     timeout: Option<Duration>,
     name: &dyn Fn(u32) -> String,
 ) -> Vec<TestRun> {
@@ -152,6 +153,7 @@ pub(super) fn run(
         path,
         seeds,
         options,
+        cases,
         timeout,
         name,
     };
@@ -167,6 +169,8 @@ struct Batch<'a> {
     path: &'a Path,
     seeds: &'a [u64],
     options: Options,
+    /// How many values each property is to hold for, or 0.
+    cases: i64,
     timeout: Option<Duration>,
     name: &'a dyn Fn(u32) -> String,
 }
@@ -252,6 +256,7 @@ impl Batch<'_> {
                 "--hash-seed={}",
                 self.options.hash_seed.unwrap_or(0)
             ))
+            .arg(format!("--cases={}", self.cases))
             .arg(format!(
                 "--threads={}",
                 match self.options.threads {

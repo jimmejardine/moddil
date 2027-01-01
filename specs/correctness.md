@@ -142,7 +142,11 @@ property "never overdraws" for withdraw (account: Account, amount: Money) {
   case that still fails (QuickCheck, Hypothesis, proptest).
 - **Contracts are oracles.** Any function with contracts can be tested automatically: generate inputs
   that satisfy `requires`, run, check `ensures` and invariants (Eiffel AutoTest). Tests come for free
-  from specifications.
+  from specifications. A mod asks for them in its manifest (`contracts = "tested"`), since a made
+  value may run a function for very long.
+- **A failure is kept**: what the value was drawn with goes into a file of the project
+  (`moddil.failures`), and later runs try it first. A draw is kept, not the value, so that no type
+  has to be read back from text.
 
 ### Fuzzing, doc tests and snapshot tests
 

@@ -301,6 +301,8 @@ if (isMainThread) {
       } else if (cmd === 'release') {
         p.release();
         say({ s: 0 });
+      } else if (cmd === 'settings') {
+        for (const n of a.split(',')) p.testSetting(n);
       } else if (cmd === 'seed') {
         p.seed(a);
       } else if (cmd === 'run') {

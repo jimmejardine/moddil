@@ -1,4 +1,4 @@
-// covers: refine.trait.1, refine.trait.2
+// covers: refine.trait.1, refine.trait.2, refine.trait.3
 
 type Small = int where self < 10;
 type Word = String where self.len() <= 4;
@@ -54,4 +54,25 @@ test "a refinement has the impls of its own of traits its base lacks" {
     e.name()  // => "day 3"
     ;
     e + 1  // => 4
+}
+
+/// Twice what a refined value is, generically: it is used as its base.
+fn twice<T: Refined>(x: T) -> T::Base
+    where T::Base: Add<Output = T::Base> + Clone,
+{
+    let seen: &T::Base = &x;
+    let first = seen.clone();
+    let base: T::Base = x;
+    first + base
+}
+
+fn as_base<T: Refined>(x: &T) -> &T::Base {
+    x
+}
+
+test "generic code uses a refined value as its base" {
+    let d = Weekday::new(3) ?! "a day";
+    twice(d)  // => 6
+    ;
+    *as_base(&d)  // => 3
 }

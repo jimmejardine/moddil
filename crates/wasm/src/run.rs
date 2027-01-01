@@ -901,12 +901,33 @@ pub struct Hosts {
     /// What the hosts run from, once the first needs it, or why it could not be written.
     /// Dropped after `idle`: removed once the hosts have ended.
     files: OnceLock<Result<Files, String>>,
+    /// What the run's properties are told (`test.property.5`): `__test_setting`'s numbers.
+    settings: Vec<i64>,
 }
 
 impl Hosts {
     /// No host yet: the first program run starts one.
     pub fn new() -> Hosts {
         Hosts::default()
+    }
+
+    /// As [`Hosts::new`], for a run of tests whose properties are told `settings`
+    /// (`test.property.5`).
+    pub fn with_settings(settings: &[i64]) -> Hosts {
+        Hosts {
+            settings: settings.to_vec(),
+            ..Hosts::default()
+        }
+    }
+
+    /// Loads `c` into `host`, as [`Host::load`] does, and tells it the run's settings.
+    fn load(&self, host: &mut Host, c: &Compiled<'_>, hash_seed: Option<u64>) -> Result<(), Wasm> {
+        host.load(c, hash_seed)?;
+        if !self.settings.is_empty() {
+            let all: Vec<String> = self.settings.iter().map(i64::to_string).collect();
+            host.send(&format!("settings {}", all.join(",")))?;
+        }
+        Ok(())
     }
 
     /// A new host running `c` with `hash_seed`, as [`Host::load`] loads it.
@@ -917,7 +938,7 @@ impl Hosts {
             .as_ref()
             .map_err(|e| Wasm::NoHost(e.clone()))?;
         let mut host = Host::start(files)?;
-        host.load(c, hash_seed)?;
+        self.load(&mut host, c, hash_seed)?;
         Ok(host)
     }
 
@@ -931,7 +952,7 @@ impl Hosts {
         let Some(mut host) = kept else {
             return self.start(c, hash_seed);
         };
-        host.load(c, hash_seed)?;
+        self.load(&mut host, c, hash_seed)?;
         Ok(host)
     }
 

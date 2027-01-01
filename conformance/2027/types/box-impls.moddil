@@ -1,0 +1,21 @@
+// covers: type.box.2
+
+#[derive(Clone, Debug)]
+enum List {
+    Cons(int, Box<List>),
+    Nil,
+}
+
+test "a clone of a box is a box of its own" {
+    let a = Box::new("x".to_string());
+    let mut b = a.clone();
+    b.push_str("y");
+    (a.len(), b.len())  // => (1, 2)
+}
+
+test "a type that holds itself in a box is cloned and shown" {
+    let l = List::Cons(1, Box::new(List::Cons(2, Box::new(List::Nil))));
+    let m = l.clone();
+    drop(l);
+    fmt"{m:?}"  // => "List::Cons(1, List::Cons(2, List::Nil))"
+}

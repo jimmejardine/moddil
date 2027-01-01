@@ -41,6 +41,7 @@ mod rc_model;
 mod reactor;
 mod run;
 mod sched;
+mod settings;
 pub mod sites;
 #[cfg(not(target_arch = "wasm32"))]
 mod sleepers;
@@ -70,6 +71,7 @@ pub use run::{
     os_take, os_take_line, os_term_open, os_term_raw, os_term_size, os_unsent, os_wall_clock,
     os_web_crypto, os_write_stderr, os_write_stdout, trapped,
 };
+pub use settings::{add_test_setting, set_test_settings};
 pub use symbols::{Abi, RtData, RtFn, symbols};
 
 /// How many calls deep a run may go, the frame it starts in included: as the MIR interpreter's

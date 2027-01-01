@@ -1,3 +1,4 @@
+use core::collections::{HashMap, HashSet};
 use prop::{Arbitrary, Config, Failed};
 
 /// The value `r` failed for, or nothing if it held.
@@ -202,4 +203,116 @@ test "a refinement inside a collection is within its type" {
             assert(n % 2 == 0);
         }
     })?;
+}
+
+/// The values `T` makes at sizes up to 100, a thousand of them, and whether `seen` holds of one.
+fn comes_up<T: Arbitrary>(seen: impl Fn(&T) -> bool) -> bool {
+    let mut g = prop::Gen::new(5, 0);
+    let mut i = 0;
+    while i < 1000 {
+        g = prop::Gen::new(5 + i, i % 101);
+        let x = T::arbitrary(&mut g);
+        if seen(&x) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+test "the numbers code forgets come up, whatever the type" {
+    assert(comes_up(|x: &i8| *x == i8::MIN) && comes_up(|x: &i16| *x == i16::MIN) && comes_up(|x: &i32| *x == i32::MIN));
+    assert(comes_up(|x: &i128| *x == i128::MIN) && comes_up(|x: &isize| *x < 0));
+    assert(comes_up(|x: &u16| *x == u16::MAX) && comes_up(|x: &u32| *x == u32::MAX));
+    assert(comes_up(|x: &u64| *x == u64::MAX) && comes_up(|x: &u128| *x == u128::MAX) && comes_up(|x: &usize| *x > 1000));
+    assert(comes_up(|x: &f64| x.is_nan()) && comes_up(|x: &f32| x.is_nan()));
+    assert(comes_up(|x: &f64| *x == -1.0 / 0.0) && comes_up(|x: &f64| *x != x.trunc()));
+}
+
+test "numbers are made small" {
+    let wide = try { prop::check_with("u64", config(), |n: u64| assert(n < 1000))? };
+    let signed = try { prop::check_with("i16", config(), |n: i16| assert(n > -30))? };
+    let whole = try { prop::check_with("f64", config(), |x: f64| assert(!(x >= 7.5)))? };
+    let half = try { prop::check_with("f32", config(), |x: f32| assert(x == x.trunc() || !x.is_finite()))? };
+    (input(wide), input(signed), input(whole), input(half))  // => ("1000", "-30", "8.0", "0.5")
+}
+
+test "arrays, maps, sets, results and boxes are made small" {
+    let array = try { prop::check_with("array", config(), |a: [int; 3]| assert(a[1] < 5))? };
+    let map = try { prop::check_with("map", config(), |m: HashMap<int, bool>| assert(m.len() < 2))? };
+    let set = try { prop::check_with("set", config(), |s: HashSet<u8>| assert(!s.contains(&3)))? };
+    let result = try { prop::check_with("result", config(), |r: Result<int, String>| assert(r.is_ok()))? };
+    let boxed = try { prop::check_with("box", config(), |b: Box<int>| assert(*b < 9))? };
+    let shared = try { prop::check_with("rc", config(), |b: Rc<u8>| assert(*b < 9))? };
+    assert(input(map).contains("0: false"));
+    (input(array), input(set), input(result), input(boxed), input(shared))  // => ("[0, 5, 0]", "{3}", "Err(\"\")", "9", "9")
+}
+
+#[derive(Arbitrary, Debug, Clone)]
+enum Tree {
+    Leaf,
+    Value(int),
+    Node(Box<Tree>, Box<Tree>),
+}
+
+fn depth(t: &Tree) -> int {
+    match t {
+        Tree::Leaf | Tree::Value(_) => 1,
+        Tree::Node(a, b)            => 1 + depth(a).max(depth(b)),
+    }
+}
+
+test "a type that holds itself ends, and is made small" {
+    let r = try { prop::check_with("shallow", config(), |t: Tree| assert(depth(&t) < 3))? };
+    input(r)  // => "Tree::Node(Tree::Leaf, Tree::Node(Tree::Leaf, Tree::Leaf))"
+}
+
+test "a variant without fields is smaller, and a refined field stays within its type" {
+    let side = try { prop::check_with("side", config(), |s: Side| assert(s == Side::Buy))? };
+    let order = try {
+        prop::check_with("lots", config(), |o: Order| {
+            let lots: int = o.lots;
+            assert(lots < 5);
+        })?
+    };
+    (input(side), input(order).contains("lots: 6"))  // => ("Side::Sell", true)
+}
+
+fn small_even(g: &mut prop::Gen) -> Even {
+    prop::within::<Even>(g.between(1, 50) * 2)
+}
+
+property "a range is kept to" for clamp(#[prop(range = -3..4)] n: int, #[prop(range = 1.0..=2.0)] x: f64, #[prop(range = 10..=20)] e: Even) {
+    assert(n >= -3 && n < 4 && x >= 1.0 && x <= 2.0);
+    let e: int = e;
+    assert(e >= 10 && e <= 20 && e % 2 == 0);
+}
+
+fn five_or_six(g: &mut prop::Gen) -> int {
+    g.between(5, 6)
+}
+
+property "a function's values" for halve(#[prop(by = small_even)] e: Even, #[prop(by = five_or_six)] n: int) {
+    let e: int = e;
+    assert(e >= 2 && e <= 100 && (n == 5 || n == 6));
+}
+
+test "a value of a range is made small within it" {
+    let ranged = try { prop::check_from("range", config(), prop::range(40, 90, false), |n: int| assert(n < 60))? };
+    let given = try { prop::check_from("by", config(), prop::by(|g| g.between(7, 7)), |n: int| assert(n < 3))? };
+    (input(ranged), input(given))  // => ("60", "7")
+}
+
+test "a wide range is drawn across" {
+    let mut g = prop::Gen::new(1, 10);
+    let mut low = 0;
+    let mut high = 0;
+    let mut i = 0;
+    while i < 100 {
+        let n = g.between(int::MIN, int::MAX);
+        low = low.min(n);
+        high = high.max(n);
+        i += 1;
+    }
+    (low < -0x4000_0000_0000_0000, high > 0x4000_0000_0000_0000)  // => (true, true)
 }

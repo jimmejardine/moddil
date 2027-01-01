@@ -75,6 +75,8 @@ pub struct Options {
     /// The run's hash seed (`coll.hash.2`). If `None`, a run of `main` draws one from the OS
     /// and a test's is 0.
     pub hash_seed: Option<u64>,
+    /// What a test run's properties are told (`test.property.5`): `__test_setting`'s numbers.
+    pub settings: &'static [i64],
 }
 
 /// How `main` is built ahead of time. The default is a debug build for several threads, for the

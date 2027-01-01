@@ -1,4 +1,4 @@
-// covers: test.property.1, test.property.2, test.property.3, test.property.4
+// covers: test.property.1, test.property.2, test.property.3, test.property.4, test.property.7
 
 use prop::{Arbitrary, Failed};
 
@@ -90,6 +90,25 @@ property "a clamp keeps its contract" for clamp(n: int, low: int, high: int) {}
 property "a deposit grows the balance" for Account::deposit(account: Account, amount: int) {}
 
 property "an account knows what it holds" for Account::holds(account: Account, amount: int) {}
+
+/// An even number from 2 to 100.
+fn small_even(g: &mut prop::Gen) -> Even {
+    prop::within::<Even>(g.between(1, 50) * 2)
+}
+
+// Where a parameter's values come from: a range, its base's for a refined one, or a function.
+property "values from where a parameter says" for clamp(#[prop(range = -3..4)] n: int, #[prop(range = 10..=20)] e: Even, #[prop(by = small_even)] f: Even) {
+    let e: int = e;
+    let f: int = f;
+    assert(n >= -3 && n < 4 && e >= 10 && e <= 20 && f >= 2 && f <= 100);
+}
+
+test "a value from a range is made smaller within it, and a function's is not" {
+    let config = || prop::Config { cases: 100, seed: 1, shrinks: 1000 };
+    let ranged = try { prop::check_from("range", config(), prop::range(40, 90, false), |n: int| assert(n < 60))? };
+    let given = try { prop::check_from("by", config(), prop::by(|g| g.between(7, 7)), |n: int| assert(n < 3))? };
+    (broke(ranged).0, broke(given).0)  // => ("60", "7")
+}
 
 /// The value `r` failed for and how, or nothing if it held.
 fn broke(r: Result<(), Failed>) -> (String, String) {

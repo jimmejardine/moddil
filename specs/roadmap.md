@@ -349,18 +349,6 @@ that is not the host's. A cross build needs:
 - Tuples of more than four elements have no `Serialize`: a derive function outside the prelude
   has no `#[derive_for]`.
 
-**P126. Property tests** (`mods/prop`, `crates/sema`, `crates/moddil`; each M;
-[`correctness.md`](correctness.md#property-based-testing-with-contracts-as-free-oracles))
-- Values for floats, the sized integers other than `u8`, arrays, maps and sets, `Result`, `Box`
-  and `Rc`; an enum's variants and a refined field made smaller; generators chosen for a
-  parameter (`#[prop(range = …)]`, a function).
-- The number of values and the seed from the command (`moddil test --cases n`); a failing value
-  kept in the project and tried first in later runs.
-- A failing property's report: the trap itself, with the parts of its `assert`, where it has
-  only `Failed`'s text.
-- A property for every function with contracts, without one written, listed in the docs
-  ([`testing.md`](testing.md): Contracts as implicit tests).
-
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
 first, with nothing of the compiler's: a state, its actions and what must hold in every state;

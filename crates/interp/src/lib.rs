@@ -292,6 +292,8 @@ pub struct TestOptions {
     pub seed: u64,
     /// The hash seed that orders its maps (`coll.hash.2`).
     pub hash_seed: u64,
+    /// What the run's properties are told (`test.property.5`): `__test_setting`'s numbers.
+    pub settings: &'static [i64],
     /// How long it may run (`moddil test --timeout`): past it, it stops with [`Stop::TimedOut`].
     pub timeout: Option<std::time::Duration>,
 }
@@ -329,6 +331,7 @@ pub fn run_test(
             os,
             seed: options.seed,
             hash_seed: Some(options.hash_seed),
+            settings: options.settings,
             deadline: options.timeout.map(|t| std::time::Instant::now() + t),
             callbacks_end: true,
             ..Run::default()

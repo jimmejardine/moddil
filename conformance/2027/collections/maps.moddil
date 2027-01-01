@@ -258,3 +258,16 @@ test "what hashes, and how" {
     ;
     hash_of(&Key::A(0)) == hash_of(&Key::B)  // => false
 }
+
+test "a map and a set are cloned in their order" {
+    let m: HashMap<int, String> = [(3, "c".to_string()), (1, "a".to_string()), (2, "b".to_string())];
+    let mut n = m.clone();
+    let same = fmt"{m:?}" == fmt"{n:?}";
+    n.insert(4, "d".to_string());
+    let mut s: HashSet<int> = HashSet::new();
+    s.insert(5);
+    s.insert(6);
+    let t = s.clone();
+    s.remove(&5);
+    (same, m.len(), n.len(), t.contains(&5), s.len(), t.len())  // => (true, 3, 4, true, 1, 2)
+}

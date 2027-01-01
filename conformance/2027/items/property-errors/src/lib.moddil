@@ -1,4 +1,4 @@
-// covers: test.property.1, test.property.4
+// covers: test.property.1, test.property.4, test.property.7
 
 fn add(a: int, b: int) -> int {
     a + b
@@ -19,4 +19,32 @@ struct Opaque {}
 
 property "a parameter's type has values made for it" for add(o: Opaque) {  //~ E0402
     assert(true);
+}
+
+property "a range has both ends" for add(#[prop(range = 3..)] a: int) {  //~ E1014
+    assert(a == a);
+}
+
+property "where values come from is said once" for add(
+    #[prop(range = 0..3)] #[prop(range = 4..5)]  //~ E1014
+    a: int,
+) {
+    assert(a == a);
+}
+
+property "there is no other attribute" for add(#[other] a: int) {  //~ E1014
+    assert(a == a);
+}
+
+property "a range is of the parameter's type" for add(#[prop(range = 0..true)] a: int) {  //~ E0201
+    assert(a == a);
+}
+
+property "only a number has a range" for add(#[prop(range = false..true)] a: bool) {  //~ E0201 E0402 E0402
+    assert(a == a);
+}
+
+#[prop(often)]  //~ I0001
+fn odd(n: int) -> int {
+    n
 }

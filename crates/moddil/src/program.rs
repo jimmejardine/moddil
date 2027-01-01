@@ -201,6 +201,8 @@ impl Checked {
         let items = self.items();
         (0..items.tests.len() as u32)
             .filter(|&i| items.mod_of(items.tests[i as usize].module) == 0)
+            // One that is not written, of a function that needs more than a test has, is none.
+            .filter(|&i| moddil_sema::runs(&self.db, self.program, &items.tests[i as usize]))
             .collect()
     }
 

@@ -187,6 +187,7 @@ ops! {
         InstallRuntime = "__install_runtime",
         Parallel = "__parallel",
         HashSeed = "__hash_seed",
+        TestSetting = "__test_setting",
         ExecutorOfTask = "__executor_of_task",
         ExecutorNew = "__executor_new",
         ExecutorWorkers = "__executor_workers",

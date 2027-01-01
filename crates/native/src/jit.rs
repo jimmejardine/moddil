@@ -178,6 +178,7 @@ impl Loaded<'_> {
                         }
                         moddil_rt::set_seed(options.seed);
                         moddil_rt::set_hash_seed(hash_seed);
+                        moddil_rt::set_test_settings(options.settings);
                         if let Some(n) = options.workers {
                             moddil_rt::set_cores(n);
                         }

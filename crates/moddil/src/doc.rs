@@ -1,19 +1,21 @@
 //! `moddil doc`: the API pages of a mod, one Markdown file per module (`docs.md`), for a site to
 //! include. Each public item is its declaration as written up to its body (its signature, with
 //! the effects, errors and contracts it states, or a type's fields and variants), then its doc
-//! comment, examples and all. A module's own `//!` comment comes first.
+//! comment, examples and all. A module's own `//!` comment comes first. A function whose
+//! contracts a property tests (`test.property.4`, `test.property.8`) says so.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use moddil_project::Project;
-use moddil_syntax::{SyntaxKind as K, SyntaxNode};
+use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
+
+use crate::program::Checked;
 
 /// `moddil doc`: the pages of the mod at `path`, written into `output` (by default, `target/doc`
 /// beside the mod), and each page's path printed.
 pub(crate) fn run(
-    project: &Project,
+    checked: &Checked,
     path: &Path,
     output: Option<&Path>,
 ) -> Result<ExitCode, String> {
@@ -23,7 +25,7 @@ pub(crate) fn run(
         path.parent().map_or_else(PathBuf::new, Path::to_path_buf)
     };
     let out = output.map_or_else(|| base.join("target").join("doc"), Path::to_path_buf);
-    let written = write(project, &out)
+    let written = write(checked, &out)
         .map_err(|e| format!("writing the pages into {}: {e}", out.display()))?;
     for p in written {
         println!("{}", p.display());
@@ -31,9 +33,25 @@ pub(crate) fn run(
     Ok(ExitCode::SUCCESS)
 }
 
+/// The functions whose contracts a property tests, each by its file's index and where its item
+/// is.
+fn contracts_tested(checked: &Checked) -> Vec<(u32, TextRange)> {
+    let items = checked.items();
+    checked
+        .tests()
+        .into_iter()
+        .map(|i| &items.tests[i as usize])
+        .filter(|t| t.bare)
+        .filter_map(|t| items.fns.get(t.subject? as usize))
+        .filter_map(|f| Some((f.src.file()?, f.node)))
+        .collect()
+}
+
 /// Writes the pages of `project`'s root mod into `out`: `out/<mod>/<module path>.md`, the root
 /// module's `index.md`. The paths written, in order.
-fn write(project: &Project, out: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn write(checked: &Checked, out: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let project = &checked.project;
+    let tested = contracts_tested(checked);
     let name = project
         .mods
         .first()
@@ -42,14 +60,23 @@ fn write(project: &Project, out: &Path) -> std::io::Result<Vec<PathBuf>> {
         .unwrap_or_else(|| "main".to_string());
     let dir = out.join(name.replace('/', "_"));
     let mut written = Vec::new();
-    for f in project.files.iter().filter(|f| f.mod_ == 0) {
+    for (i, f) in project
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.mod_ == 0)
+    {
+        let tested: Vec<TextRange> = (tested.iter())
+            .filter(|(file, _)| *file as usize == i)
+            .map(|(_, at)| *at)
+            .collect();
         let root = moddil_syntax::parse(&f.text).syntax();
         let title = if f.module.is_empty() {
             name.clone()
         } else {
             format!("{name}::{}", f.module.join("::"))
         };
-        let mut page = page(&title, &root);
+        let mut page = page(&title, &root, &tested);
         // The root module's page says what the mod may do that its callers cannot see in its
         // signatures: the capabilities it declares, and its C code (`mod.caps.2`).
         if f.module.is_empty()
@@ -96,8 +123,9 @@ fn with_capabilities(page: &str, m: &moddil_project::Mod) -> String {
     out
 }
 
-/// The page of the module whose file parses to `root`, titled `title`.
-fn page(title: &str, root: &SyntaxNode) -> String {
+/// The page of the module whose file parses to `root`, titled `title`; `tested` is where its
+/// functions whose contracts are tested are.
+fn page(title: &str, root: &SyntaxNode, tested: &[TextRange]) -> String {
     let mut out = format!("# `{title}`\n\n");
     let inner = doc_text(root, K::INNER_ATTR, K::DOC_INNER);
     if !inner.is_empty() {
@@ -105,7 +133,7 @@ fn page(title: &str, root: &SyntaxNode) -> String {
         out.push_str("\n\n");
     }
     for item in items(root) {
-        item_section(&mut out, &item, 2);
+        item_section(&mut out, &item, 2, tested);
     }
     out
 }
@@ -127,7 +155,7 @@ fn items(parent: &SyntaxNode) -> Vec<SyntaxNode> {
 
 /// The section for `item`, if it is public, at heading `level`; an impl's public members under
 /// its own heading.
-fn item_section(out: &mut String, item: &SyntaxNode, level: usize) {
+fn item_section(out: &mut String, item: &SyntaxNode, level: usize, tested: &[TextRange]) {
     let hashes = "#".repeat(level);
     match item.kind() {
         K::FN_ITEM
@@ -149,6 +177,9 @@ fn item_section(out: &mut String, item: &SyntaxNode, level: usize) {
                 "{hashes} `{}`\n\n```moddil\n{decl}\n```\n\n",
                 name.trim()
             );
+            if tested.contains(&item.text_range()) {
+                out.push_str("**Contracts tested** for values made for its parameters.\n\n");
+            }
             let doc = doc_text(item, K::OUTER_ATTR, K::DOC_OUTER);
             if !doc.is_empty() {
                 out.push_str(&doc);
@@ -167,7 +198,7 @@ fn item_section(out: &mut String, item: &SyntaxNode, level: usize) {
             }
             let _ = write!(out, "{hashes} `{}`\n\n", declaration(item));
             for m in &members {
-                item_section(out, m, level + 1);
+                item_section(out, m, level + 1, tested);
             }
         }
         _ => {}
@@ -238,7 +269,7 @@ mod tests {
     fn a_page_shows_each_public_item_s_declaration_and_doc() {
         let text = "//! Accounts.\n\n/// Opens one.\n///\n/// # Example\n/// open(1)  // => 1\npub fn open(n: int) -> int requires n > 0 {\n    n\n}\n\nfn hidden() {}\n\n/// A balance.\npub struct Balance {\n    cents: int,\n}\n";
         let root = moddil_syntax::parse(text).syntax();
-        let p = page("bank", &root);
+        let p = page("bank", &root, &[]);
         assert!(p.starts_with("# `bank`\n\nAccounts.\n\n"), "{p}");
         assert!(
             p.contains("## `open`\n\n```moddil\npub fn open(n: int) -> int requires n > 0\n```\n\nOpens one.\n\n# Example\nopen(1)  // => 1"),

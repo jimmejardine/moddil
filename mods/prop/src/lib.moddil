@@ -1,6 +1,8 @@
 //! Property tests (`test.property.1`): values made from their types, a property run for many of
 //! them, and one it fails for made small.
 
+use core::collections::{HashMap, HashSet};
+
 /// Where values are drawn from: a seeded sequence of numbers, and a size, which what is made
 /// grows with. The sequence is a small one (a Lehmer generator), good enough to vary a test's
 /// values and cheap on every runner: not randomness for anything else (`moddil/rand`).
@@ -56,9 +58,45 @@ impl Gen {
 
     /// A number from `low` to `high`, both included.
     pub fn between(&mut self, low: int, high: int) -> int
-        requires low <= high && high - low < 0x3FFF_FFFF_FFFF_FFFF
+        requires low <= high
     {
-        low + self.below(high - low + 1)
+        match high.checked_sub(low) {
+            Some(span) if span < 0x3FFF_FFFF_FFFF_FFFF => low + self.below(span + 1),
+            _                                          => {
+                let first: i128 = low;
+                let to: i128 = high;
+                let n = (to - first).truncate::<u128>();
+                (first + self.up_to(n).truncate::<i128>()).truncate()
+            }
+        }
+    }
+
+    /// A number from 0 to `most`, both included.
+    fn up_to(&mut self, most: u128) -> u128 {
+        let mut bits: u128 = 0;
+        let mut i = 0;
+        while i < 4 {
+            bits = (bits << 31) | self.next().truncate::<u128>();
+            i += 1;
+        }
+        bits = (bits << 4) | (self.next() % 16).truncate::<u128>();
+        if most == u128::MAX { bits } else { bits % (most + 1) }
+    }
+
+    /// Whether to draw a value code forgets (the largest, the smallest), not one of the size:
+    /// one time in eight.
+    fn forgotten(&mut self) -> bool {
+        self.below(8) == 0
+    }
+
+    /// A value of what another holds, made at half the size: so a type that holds itself (a
+    /// tree) is made of ever smaller values, and ends.
+    fn inside<T: Arbitrary>(&mut self) -> T {
+        let size = self.size;
+        self.size = size / 2;
+        let x = T::arbitrary(self);
+        self.size = size;
+        x
     }
 }
 
@@ -73,19 +111,23 @@ pub trait Arbitrary {
 }
 
 /// `Arbitrary`'s derive. A struct is made of a value for each field, in declared order, and is
-/// made smaller a field at a time; a field of a refined type is a value of its base that is
-/// within it (one that is not leaves the whole value out, as `assume` does), and is not made
-/// smaller. An enum is one of its variants, each as likely, with a value for each of its
-/// fields, and is not made smaller.
+/// made smaller a field at a time. An enum is one of its variants, each as likely, with a value
+/// for each of its fields; of size zero, one of those with the fewest fields, so that an enum
+/// that holds itself ends. It is made smaller as a variant with no fields (one declared
+/// earlier, for one that has none itself), and then a field at a time.
 pub const fn arbitrary(t: type) -> Impl<Arbitrary> {
     impl Arbitrary for t {
         fn arbitrary(g: &mut Gen) -> Self {
             if const t.is_enum() {
-                let mut count = 0;
+                let mut counts: Vec<int> = Vec::new();
                 inline for v in variants(t) {
-                    count += 1;
+                    let mut n = 0;
+                    inline for f in fields(v) {
+                        n += 1;
+                    }
+                    counts.push(n);
                 }
-                let k = g.below(count);
+                let k = one_of(g, &counts);
                 inline for v in variants(t) {
                     if v.index == k {
                         return v { inline for f in fields(v) { [f]: Arbitrary::arbitrary(g), } };
@@ -93,26 +135,76 @@ pub const fn arbitrary(t: type) -> Impl<Arbitrary> {
                 }
                 loop {}
             } else {
-                t { inline for f in fields(t) { [f]: if const f.is_refined() { within(Arbitrary::arbitrary(g)) } else { Arbitrary::arbitrary(g) }, } }
+                t { inline for f in fields(t) { [f]: Arbitrary::arbitrary(g), } }
             }
         }
 
         fn shrink(&self) -> Vec<Self> {
             let mut out: Vec<Self> = Vec::new();
-            if const t.is_enum() {} else {
-                inline for f in fields(t) {
-                    if const f.is_refined() {} else {
-                        for smaller in self.[f].shrink() {
-                            let mut same = self.clone();
-                            same.[f] = smaller;
-                            out.push(same);
+            if const t.is_enum() {
+                let mut mine = 0;
+                let mut at = 0;
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        at = v.index;
+                        inline for f in fields(v) {
+                            mine += 1;
                         }
+                    }
+                }
+                inline for v in variants(t) {
+                    let mut n = 0;
+                    inline for f in fields(v) {
+                        n += 1;
+                    }
+                    if n == 0 && (mine > 0 || v.index < at) {
+                        out.push(v { inline for f in fields(v) { [f]: unreachable("it has no fields"), } });
+                    }
+                }
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        inline for f in fields(v) {
+                            for smaller in self.[f].shrink() {
+                                let mut same = self.clone();
+                                let place = &mut same;
+                                place.[f] = smaller;
+                                out.push(same);
+                            }
+                        }
+                    }
+                }
+            } else {
+                inline for f in fields(t) {
+                    for smaller in self.[f].shrink() {
+                        let mut same = self.clone();
+                        same.[f] = smaller;
+                        out.push(same);
                     }
                 }
             }
             out
         }
     }
+}
+
+/// Which of the variants with `counts` fields an enum's value is.
+fn one_of(g: &mut Gen, counts: &Vec<int>) -> int {
+    if g.size() > 0 {
+        return g.below(counts.len());
+    }
+    let mut least = counts[0];
+    for n in counts {
+        least = least.min(*n);
+    }
+    let mut few: Vec<int> = Vec::new();
+    let mut i = 0;
+    while i < counts.len() {
+        if counts[i] == least {
+            few.push(i);
+        }
+        i += 1;
+    }
+    few[g.below(few.len())]
 }
 
 /// The largest `int`, and the smallest.
@@ -132,41 +224,19 @@ fn part<T: Clone>(v: &Vec<T>, start: int, end: int) -> Vec<T> {
 
 impl Arbitrary for int {
     fn arbitrary(g: &mut Gen) -> int {
-        // One in eight is a number code forgets.
-        if g.below(8) == 0 {
+        if g.forgotten() {
             return [0, 1, -1, MAX, MIN][g.below(5)];
         }
         g.between(-g.size(), g.size())
     }
 
-    // Zero, then nearer and nearer to it from half way: the last two are one and two nearer,
-    // so that what holds only for odd numbers, or even ones, is still made smaller.
     fn shrink(&self) -> Vec<int> {
-        let x = *self;
-        let mut out: Vec<int> = Vec::new();
-        if x == 0 {
-            return out;
-        }
-        out.push(0);
-        if x < 0 && x != MIN {
-            out.push(-x);
-        }
-        let mut step = x / 2;
-        while step != 0 {
-            add(&mut out, x - step, x);
-            step = step / 2;
-        }
-        let one = if x > 0 { 1 } else { -1 };
-        if x != one {
-            add(&mut out, x - one - one, x);
-        }
-        add(&mut out, x - one, x);
-        out
+        as_narrow(nearer(*self))
     }
 }
 
 /// Adds `n` to `out`, unless it is there, or is `x`.
-fn add(out: &mut Vec<int>, n: int, x: int) {
+fn add<T: PartialEq>(out: &mut Vec<T>, n: T, x: T) {
     if n == x {
         return;
     }
@@ -199,7 +269,7 @@ impl<T: Arbitrary + Clone> Arbitrary for Vec<T> {
         let mut out: Vec<T> = Vec::new();
         let mut i = 0;
         while i < n {
-            out.push(T::arbitrary(g));
+            out.push(g.inside::<T>());
             i += 1;
         }
         out
@@ -252,18 +322,312 @@ impl Arbitrary for () {
     }
 }
 
+/// A number of the size, or one code forgets, for a type that holds `low` to `high`.
+fn narrow(g: &mut Gen, low: int, high: int) -> int {
+    if g.forgotten() {
+        return [0, 1, high, low][g.below(4)];
+    }
+    g.between(low.max(-g.size()), high.min(g.size()))
+}
+
+/// The smaller values to try for the integer `x`: zero, then nearer and nearer to it from half
+/// way. The last two are one and two nearer, so that what holds only for odd numbers, or even
+/// ones, is still made smaller.
+fn nearer(x: i128) -> Vec<i128> {
+    let mut out: Vec<i128> = Vec::new();
+    if x == 0 {
+        return out;
+    }
+    out.push(0);
+    if x < 0 && x != i128::MIN {
+        out.push(-x);
+    }
+    let mut step = x / 2;
+    while step != 0 {
+        add(&mut out, x - step, x);
+        step = step / 2;
+    }
+    let one: i128 = if x > 0 { 1 } else { -1 };
+    if x != one {
+        add(&mut out, x - one - one, x);
+    }
+    add(&mut out, x - one, x);
+    out
+}
+
+/// As `nearer`, for a number with no sign.
+fn nearer_zero(x: u128) -> Vec<u128> {
+    let mut out: Vec<u128> = Vec::new();
+    if x == 0 {
+        return out;
+    }
+    out.push(0);
+    let mut step = x / 2;
+    while step != 0 {
+        add(&mut out, x - step, x);
+        step = step / 2;
+    }
+    if x > 1 {
+        add(&mut out, x - 2, x);
+    }
+    add(&mut out, x - 1, x);
+    out
+}
+
+/// Those of `all` that are a `T`.
+fn as_narrow<T: Number>(all: Vec<i128>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for n in all {
+        if let Some(x) = n.checked_to::<T>() {
+            out.push(x);
+        }
+    }
+    out
+}
+
+impl Arbitrary for i8 {
+    fn arbitrary(g: &mut Gen) -> i8 {
+        g.between(-128, 127).truncate()
+    }
+
+    fn shrink(&self) -> Vec<i8> {
+        as_narrow(nearer(*self))
+    }
+}
+
 impl Arbitrary for u8 {
     fn arbitrary(g: &mut Gen) -> u8 {
-        g.below(256).truncate()
+        g.between(0, 255).truncate()
     }
 
     fn shrink(&self) -> Vec<u8> {
-        let mut out: Vec<u8> = Vec::new();
-        let wide: int = *self;
-        for n in wide.shrink() {
+        as_narrow(nearer(*self))
+    }
+}
+
+impl Arbitrary for i16 {
+    fn arbitrary(g: &mut Gen) -> i16 {
+        narrow(g, i16::MIN, i16::MAX).truncate()
+    }
+
+    fn shrink(&self) -> Vec<i16> {
+        as_narrow(nearer(*self))
+    }
+}
+
+impl Arbitrary for i32 {
+    fn arbitrary(g: &mut Gen) -> i32 {
+        narrow(g, i32::MIN, i32::MAX).truncate()
+    }
+
+    fn shrink(&self) -> Vec<i32> {
+        as_narrow(nearer(*self))
+    }
+}
+
+impl Arbitrary for u16 {
+    fn arbitrary(g: &mut Gen) -> u16 {
+        narrow(g, u16::MIN, u16::MAX).truncate()
+    }
+
+    fn shrink(&self) -> Vec<u16> {
+        as_narrow(nearer(*self))
+    }
+}
+
+impl Arbitrary for u32 {
+    fn arbitrary(g: &mut Gen) -> u32 {
+        narrow(g, u32::MIN, u32::MAX).truncate()
+    }
+
+    fn shrink(&self) -> Vec<u32> {
+        as_narrow(nearer(*self))
+    }
+}
+
+impl Arbitrary for isize {
+    fn arbitrary(g: &mut Gen) -> isize {
+        if g.forgotten() {
+            return [0, 1, -1, int::MAX.saturate(), int::MIN.saturate()][g.below(5)];
+        }
+        g.between(-g.size(), g.size()).truncate()
+    }
+
+    fn shrink(&self) -> Vec<isize> {
+        as_narrow(nearer((*self).truncate::<i128>()))
+    }
+}
+
+impl Arbitrary for i128 {
+    fn arbitrary(g: &mut Gen) -> i128 {
+        if g.forgotten() {
+            return [0, 1, -1, i128::MAX, i128::MIN][g.below(5)];
+        }
+        g.between(-g.size(), g.size()).truncate()
+    }
+
+    fn shrink(&self) -> Vec<i128> {
+        as_narrow(nearer((*self).truncate::<i128>()))
+    }
+}
+
+impl Arbitrary for u64 {
+    fn arbitrary(g: &mut Gen) -> u64 {
+        if g.forgotten() {
+            return [0, 1, u64::MAX, u64::MAX - 1][g.below(4)];
+        }
+        g.between(0, g.size()).truncate()
+    }
+
+    fn shrink(&self) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
+        for n in nearer_zero((*self).truncate::<u128>()) {
             out.push(n.truncate());
         }
         out
+    }
+}
+
+impl Arbitrary for usize {
+    fn arbitrary(g: &mut Gen) -> usize {
+        if g.forgotten() {
+            return [0, 1, u64::MAX.saturate(), (u64::MAX - 1).saturate()][g.below(4)];
+        }
+        g.between(0, g.size()).truncate()
+    }
+
+    fn shrink(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for n in nearer_zero((*self).truncate::<u128>()) {
+            out.push(n.truncate());
+        }
+        out
+    }
+}
+
+impl Arbitrary for u128 {
+    fn arbitrary(g: &mut Gen) -> u128 {
+        if g.forgotten() {
+            return [0, 1, u128::MAX, u128::MAX - 1][g.below(4)];
+        }
+        g.between(0, g.size()).truncate()
+    }
+
+    fn shrink(&self) -> Vec<u128> {
+        let mut out: Vec<u128> = Vec::new();
+        for n in nearer_zero((*self).truncate::<u128>()) {
+            out.push(n.truncate());
+        }
+        out
+    }
+}
+
+/// A float of the size, whole as often as not, and otherwise with a fraction of few digits.
+fn float(g: &mut Gen) -> f64 {
+    let n = g.between(-g.size(), g.size());
+    let whole = as_float(n);
+    if g.below(2) == 0 {
+        return whole;
+    }
+    let part = as_float(g.below(1024));
+    whole + part / 1024.0
+}
+
+/// The smaller floats to try for `x`: what it is that is simplest to read, a whole number if
+/// it can be, and nearer to zero.
+fn simpler(x: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    if !x.is_finite() {
+        out.push(0.0);
+        if x < 0.0 {
+            out.push(-x);
+        }
+        return out;
+    }
+    if x == 0.0 {
+        return out;
+    }
+    out.push(0.0);
+    if x < 0.0 {
+        out.push(-x);
+    }
+    // Whole, then to a half, a quarter: as far as that changes it.
+    let mut parts = 1.0;
+    while parts < 2048.0 {
+        let cut = (x * parts).trunc() / parts;
+        if cut == x {
+            break;
+        }
+        if cut != 0.0 {
+            out.push(cut);
+        }
+        parts = parts * 2.0;
+    }
+    if x == x.trunc() {
+        // A whole number, as an `int` is made smaller while one holds it.
+        if x < 9007199254740992.0 && x > -9007199254740992.0 {
+            if let Some(whole) = x.checked_to::<int>() {
+                for n in whole.shrink() {
+                    if n != 0 && n != -whole {
+                        out.push(as_float(n));
+                    }
+                }
+            }
+        } else {
+            // Its root first: a half at a time, the largest is a thousand away.
+            out.push(x.abs().sqrt().trunc());
+            out.push((x / 2.0).trunc());
+        }
+    }
+    out
+}
+
+/// `n`, which an `f64` holds.
+fn as_float(n: int) -> f64 {
+    n.checked_to::<f64>() ?! "a number of a value's size"
+}
+
+impl Arbitrary for f32 {
+    fn arbitrary(g: &mut Gen) -> f32 {
+        if g.forgotten() {
+            // The infinities, not a number, the largest, the nearest to zero.
+            let bits: [u32; 5] = [0x7F80_0000, 0xFF80_0000, 0x7FC0_0000, 0x7F7F_FFFF, 1];
+            return match g.below(7) {
+                0 => 0.0,
+                1 => -0.0,
+                k => f32::from_bits(bits[k - 2]),
+            };
+        }
+        float(g).checked_to::<f32>() ?! "a small number of thousandths"
+    }
+
+    fn shrink(&self) -> Vec<f32> {
+        let mut out: Vec<f32> = Vec::new();
+        for x in simpler(*self) {
+            if let Some(x) = x.checked_to::<f32>() {
+                out.push(x);
+            }
+        }
+        out
+    }
+}
+
+impl Arbitrary for f64 {
+    fn arbitrary(g: &mut Gen) -> f64 {
+        if g.forgotten() {
+            // The infinities, not a number, the largest, the nearest to zero.
+            let bits: [u64; 5] = [0x7FF0_0000_0000_0000, 0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000, 0x7FEF_FFFF_FFFF_FFFF, 1];
+            return match g.below(7) {
+                0 => 0.0,
+                1 => -0.0,
+                k => f64::from_bits(bits[k - 2]),
+            };
+        }
+        float(g)
+    }
+
+    fn shrink(&self) -> Vec<f64> {
+        simpler(*self)
     }
 }
 
@@ -321,7 +685,7 @@ fn text(chars: &Vec<char>) -> String {
 
 impl<T: Arbitrary + Clone> Arbitrary for Option<T> {
     fn arbitrary(g: &mut Gen) -> Option<T> {
-        if g.below(4) == 0 { None } else { Some(T::arbitrary(g)) }
+        if g.size() == 0 || g.below(4) == 0 { None } else { Some(g.inside::<T>()) }
     }
 
     fn shrink(&self) -> Vec<Option<T>> {
@@ -336,150 +700,540 @@ impl<T: Arbitrary + Clone> Arbitrary for Option<T> {
     }
 }
 
+impl<T: Arbitrary, E: Arbitrary> Arbitrary for Result<T, E> {
+    fn arbitrary(g: &mut Gen) -> Result<T, E> {
+        if g.below(4) == 0 { Err(E::arbitrary(g)) } else { Ok(T::arbitrary(g)) }
+    }
+
+    fn shrink(&self) -> Vec<Result<T, E>> {
+        let mut out: Vec<Result<T, E>> = Vec::new();
+        match self {
+            Ok(x) => {
+                for smaller in x.shrink() {
+                    out.push(Ok(smaller));
+                }
+            }
+            Err(e) => {
+                for smaller in e.shrink() {
+                    out.push(Err(smaller));
+                }
+            }
+        }
+        out
+    }
+}
+
+impl<T: Arbitrary> Arbitrary for Box<T> {
+    fn arbitrary(g: &mut Gen) -> Box<T> {
+        Box::new(g.inside::<T>())
+    }
+
+    fn shrink(&self) -> Vec<Box<T>> {
+        let mut out: Vec<Box<T>> = Vec::new();
+        for smaller in (**self).shrink() {
+            out.push(Box::new(smaller));
+        }
+        out
+    }
+}
+
+impl<T: Arbitrary + ToRc> Arbitrary for Rc<T> {
+    fn arbitrary(g: &mut Gen) -> Rc<T> {
+        g.inside::<T>().to_rc()
+    }
+
+    fn shrink(&self) -> Vec<Rc<T>> {
+        let mut out: Vec<Rc<T>> = Vec::new();
+        for smaller in (**self).shrink() {
+            out.push(smaller.to_rc());
+        }
+        out
+    }
+}
+
+impl<T: Arbitrary + Clone, const N: int> Arbitrary for [T; N] {
+    fn arbitrary(g: &mut Gen) -> [T; N] {
+        let mut all: [T; N] = [T::arbitrary(g); N];
+        let mut i = 1;
+        while i < N {
+            all[i] = T::arbitrary(g);
+            i += 1;
+        }
+        all
+    }
+
+    // With one item smaller.
+    fn shrink(&self) -> Vec<[T; N]> {
+        let mut out: Vec<[T; N]> = Vec::new();
+        let mut i = 0;
+        while i < N {
+            for smaller in self[i].shrink() {
+                let mut same = self.clone();
+                same[i] = smaller;
+                out.push(same);
+            }
+            i += 1;
+        }
+        out
+    }
+}
+
+// A map is made, and made smaller, as the `Vec` of its entries is.
+impl<K: Arbitrary + Clone + Hash + Eq, V: Arbitrary + Clone> Arbitrary for HashMap<K, V> {
+    fn arbitrary(g: &mut Gen) -> HashMap<K, V> {
+        map_of(Vec::arbitrary(g))
+    }
+
+    fn shrink(&self) -> Vec<HashMap<K, V>> {
+        let mut entries: Vec<(K, V)> = Vec::new();
+        for (k, v) in self.iter() {
+            entries.push((k.clone(), v.clone()));
+        }
+        let mut out: Vec<HashMap<K, V>> = Vec::new();
+        for smaller in entries.shrink() {
+            out.push(map_of(smaller));
+        }
+        out
+    }
+}
+
+fn map_of<K: Hash + Eq, V>(entries: Vec<(K, V)>) -> HashMap<K, V> {
+    let mut m: HashMap<K, V> = HashMap::new();
+    for (k, v) in entries {
+        m.insert(k, v);
+    }
+    m
+}
+
+impl<T: Arbitrary + Clone + Hash + Eq> Arbitrary for HashSet<T> {
+    fn arbitrary(g: &mut Gen) -> HashSet<T> {
+        set_of(Vec::arbitrary(g))
+    }
+
+    fn shrink(&self) -> Vec<HashSet<T>> {
+        let mut members: Vec<T> = Vec::new();
+        for x in self.iter() {
+            members.push(x.clone());
+        }
+        let mut out: Vec<HashSet<T>> = Vec::new();
+        for smaller in members.shrink() {
+            out.push(set_of(smaller));
+        }
+        out
+    }
+}
+
+fn set_of<T: Hash + Eq>(members: Vec<T>) -> HashSet<T> {
+    let mut s: HashSet<T> = HashSet::new();
+    for x in members {
+        s.insert(x);
+    }
+    s
+}
+
 /// A refinement's values are its base's that are within it (`within`): one that is not is
-/// left out, as `assume` leaves it. They are made no smaller.
+/// left out, as `assume` leaves it. They are made smaller as its base's are, to those that are
+/// within it.
 impl<T: Refined> Arbitrary for T where T::Base: Arbitrary, {
     fn arbitrary(g: &mut Gen) -> T {
         within(Arbitrary::arbitrary(g))
     }
 
     fn shrink(&self) -> Vec<T> {
+        let base: &T::Base = self;
+        let mut out: Vec<T> = Vec::new();
+        for smaller in base.shrink() {
+            if let Ok(x) = try { T::refine(smaller)? } {
+                out.push(x);
+            }
+        }
+        out
+    }
+}
+
+/// Where a property's values come from: how one is made, and the smaller ones to try in its
+/// place. Of several parameters it is a tuple of theirs.
+pub trait Source {
+    type Value;
+    /// A value, drawn from `g`.
+    fn make(&self, g: &mut Gen) -> Self::Value;
+    /// Smaller values to try in place of `x`, the smallest first.
+    fn smaller(&self, x: &Self::Value) -> Vec<Self::Value>;
+}
+
+/// The values of a type, as its `Arbitrary` makes them (`any`).
+pub struct Any<T> {}
+
+/// Any value of `T`: where a parameter's values come from if it does not say.
+pub fn any<T: Arbitrary>() -> Any<T> {
+    Any {}
+}
+
+impl<T: Arbitrary> Source for Any<T> {
+    type Value = T;
+
+    fn make(&self, g: &mut Gen) -> T {
+        T::arbitrary(g)
+    }
+
+    fn smaller(&self, x: &T) -> Vec<T> {
+        x.shrink()
+    }
+}
+
+/// The values a function makes (`by`).
+pub struct By<T, F> {
+    make: F,
+}
+
+/// What `make` gives: where the values of a parameter with `#[prop(by = make)]` come from.
+/// They are not made smaller, since what is smaller may be nothing `make` gives.
+pub fn by<T: Owned, F: Fn(&mut Gen) -> T>(make: F) -> By<T, F>
+    where F::Fails: Debug
+{
+    By { make }
+}
+
+impl<T: Owned, F: Fn(&mut Gen) -> T> Source for By<T, F> where F::Fails: Debug, {
+    type Value = T;
+
+    fn make(&self, g: &mut Gen) -> T {
+        (self.make)(g) ?! "a function values come from gives one"
+    }
+
+    fn smaller(&self, _x: &T) -> Vec<T> {
         Vec::new()
+    }
+}
+
+/// A number whose values can be drawn from a range.
+pub trait Ranged: Arbitrary + PartialOrd {
+    /// One from `low` up to `high`, which it may be if `inclusive`.
+    fn ranged(g: &mut Gen, low: &Self, high: &Self, inclusive: bool) -> Self;
+}
+
+/// The numbers of a range (`range`).
+pub struct Within<T> {
+    low: T,
+    high: T,
+    inclusive: bool,
+}
+
+/// The numbers from `low` up to `high`, which is one of them if `inclusive`: where the values of
+/// a parameter with `#[prop(range = low..high)]` or `low..=high` come from. Each is as likely;
+/// one is made smaller as its type's are, within the range.
+pub fn range<T: Ranged>(low: T, high: T, inclusive: bool) -> Within<T>
+    requires low < high || (inclusive && low <= high)
+{
+    Within { low, high, inclusive }
+}
+
+impl<T: Ranged> Source for Within<T> {
+    type Value = T;
+
+    fn make(&self, g: &mut Gen) -> T {
+        T::ranged(g, &self.low, &self.high, self.inclusive)
+    }
+
+    fn smaller(&self, x: &T) -> Vec<T> {
+        let mut out: Vec<T> = Vec::new();
+        for n in x.shrink() {
+            if n >= self.low && (n < self.high || (self.inclusive && n <= self.high)) {
+                out.push(n);
+            }
+        }
+        out
+    }
+}
+
+impl Ranged for int {
+    fn ranged(g: &mut Gen, low: &int, high: &int, inclusive: bool) -> int {
+        g.between(*low, if inclusive { *high } else { *high - 1 })
+    }
+}
+
+impl Ranged for i8 {
+    fn ranged(g: &mut Gen, low: &i8, high: &i8, inclusive: bool) -> i8 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for i16 {
+    fn ranged(g: &mut Gen, low: &i16, high: &i16, inclusive: bool) -> i16 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for i32 {
+    fn ranged(g: &mut Gen, low: &i32, high: &i32, inclusive: bool) -> i32 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for isize {
+    fn ranged(g: &mut Gen, low: &isize, high: &isize, inclusive: bool) -> isize {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for u8 {
+    fn ranged(g: &mut Gen, low: &u8, high: &u8, inclusive: bool) -> u8 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for u16 {
+    fn ranged(g: &mut Gen, low: &u16, high: &u16, inclusive: bool) -> u16 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for u32 {
+    fn ranged(g: &mut Gen, low: &u32, high: &u32, inclusive: bool) -> u32 {
+        let (first, to): (int, int) = ((*low).truncate(), (*high).truncate());
+        g.between(first, if inclusive { to } else { to - 1 }).truncate()
+    }
+}
+
+impl Ranged for u64 {
+    fn ranged(g: &mut Gen, low: &u64, high: &u64, inclusive: bool) -> u64 {
+        let (first, to): (i128, i128) = ((*low).truncate(), (*high).truncate());
+        let last = if inclusive { to } else { to - 1 };
+        (first + g.up_to((last - first).truncate()).truncate::<i128>()).truncate()
+    }
+}
+
+impl Ranged for usize {
+    fn ranged(g: &mut Gen, low: &usize, high: &usize, inclusive: bool) -> usize {
+        let (first, to): (i128, i128) = ((*low).truncate(), (*high).truncate());
+        let last = if inclusive { to } else { to - 1 };
+        (first + g.up_to((last - first).truncate()).truncate::<i128>()).truncate()
+    }
+}
+
+impl Ranged for f64 {
+    fn ranged(g: &mut Gen, low: &f64, high: &f64, inclusive: bool) -> f64 {
+        if inclusive && g.forgotten() {
+            return *high;
+        }
+        // A part of the way, in as many steps as fit an `int` an `f64` holds.
+        let part = as_float(g.below(0x10_0000_0000_0000)) / 4503599627370496.0;
+        let x = *low + (*high - *low) * part;
+        if x < *high { x } else { *low }
+    }
+}
+
+impl Ranged for f32 {
+    fn ranged(g: &mut Gen, low: &f32, high: &f32, inclusive: bool) -> f32 {
+        if inclusive && g.forgotten() {
+            return *high;
+        }
+        let part = (as_float(g.below(0x100_0000)) / 16777216.0).checked_to::<f32>() ?! "24 bits";
+        let x = *low + (*high - *low) * part;
+        if x < *high { x } else { *low }
+    }
+}
+
+// A tuple's sources are its elements', and a tuple is made smaller an element at a time.
+
+impl<A: Source, B: Source> Source for (A, B) where A::Value: Clone, B::Value: Clone, {
+    type Value = (A::Value, B::Value);
+
+    fn make(&self, g: &mut Gen) -> (A::Value, B::Value) {
+        let a = self.0.make(g);
+        let b = self.1.make(g);
+        (a, b)
+    }
+
+    fn smaller(&self, x: &(A::Value, B::Value)) -> Vec<(A::Value, B::Value)> {
+        let mut out: Vec<(A::Value, B::Value)> = Vec::new();
+        for n in self.0.smaller(&x.0) {
+            out.push((n, x.1.clone()));
+        }
+        for n in self.1.smaller(&x.1) {
+            out.push((x.0.clone(), n));
+        }
+        out
+    }
+}
+
+impl<A: Source, B: Source, C: Source> Source for (A, B, C) where A::Value: Clone, B::Value: Clone, C::Value: Clone, {
+    type Value = (A::Value, B::Value, C::Value);
+
+    fn make(&self, g: &mut Gen) -> (A::Value, B::Value, C::Value) {
+        let a = self.0.make(g);
+        let b = self.1.make(g);
+        let c = self.2.make(g);
+        (a, b, c)
+    }
+
+    fn smaller(&self, x: &(A::Value, B::Value, C::Value)) -> Vec<(A::Value, B::Value, C::Value)> {
+        let mut out: Vec<(A::Value, B::Value, C::Value)> = Vec::new();
+        for n in self.0.smaller(&x.0) {
+            out.push((n, x.1.clone(), x.2.clone()));
+        }
+        for n in self.1.smaller(&x.1) {
+            out.push((x.0.clone(), n, x.2.clone()));
+        }
+        for n in self.2.smaller(&x.2) {
+            out.push((x.0.clone(), x.1.clone(), n));
+        }
+        out
+    }
+}
+
+impl<A: Source, B: Source, C: Source, D: Source> Source for (A, B, C, D) where A::Value: Clone, B::Value: Clone, C::Value: Clone, D::Value: Clone, {
+    type Value = (A::Value, B::Value, C::Value, D::Value);
+
+    fn make(&self, g: &mut Gen) -> (A::Value, B::Value, C::Value, D::Value) {
+        let a = self.0.make(g);
+        let b = self.1.make(g);
+        let c = self.2.make(g);
+        let d = self.3.make(g);
+        (a, b, c, d)
+    }
+
+    fn smaller(&self, x: &(A::Value, B::Value, C::Value, D::Value)) -> Vec<(A::Value, B::Value, C::Value, D::Value)> {
+        let mut out: Vec<(A::Value, B::Value, C::Value, D::Value)> = Vec::new();
+        for n in self.0.smaller(&x.0) {
+            out.push((n, x.1.clone(), x.2.clone(), x.3.clone()));
+        }
+        for n in self.1.smaller(&x.1) {
+            out.push((x.0.clone(), n, x.2.clone(), x.3.clone()));
+        }
+        for n in self.2.smaller(&x.2) {
+            out.push((x.0.clone(), x.1.clone(), n, x.3.clone()));
+        }
+        for n in self.3.smaller(&x.3) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), n));
+        }
+        out
+    }
+}
+
+impl<A: Source, B: Source, C: Source, D: Source, E: Source> Source for (A, B, C, D, E) where A::Value: Clone, B::Value: Clone, C::Value: Clone, D::Value: Clone, E::Value: Clone, {
+    type Value = (A::Value, B::Value, C::Value, D::Value, E::Value);
+
+    fn make(&self, g: &mut Gen) -> (A::Value, B::Value, C::Value, D::Value, E::Value) {
+        let a = self.0.make(g);
+        let b = self.1.make(g);
+        let c = self.2.make(g);
+        let d = self.3.make(g);
+        let e = self.4.make(g);
+        (a, b, c, d, e)
+    }
+
+    fn smaller(&self, x: &(A::Value, B::Value, C::Value, D::Value, E::Value)) -> Vec<(A::Value, B::Value, C::Value, D::Value, E::Value)> {
+        let mut out: Vec<(A::Value, B::Value, C::Value, D::Value, E::Value)> = Vec::new();
+        for n in self.0.smaller(&x.0) {
+            out.push((n, x.1.clone(), x.2.clone(), x.3.clone(), x.4.clone()));
+        }
+        for n in self.1.smaller(&x.1) {
+            out.push((x.0.clone(), n, x.2.clone(), x.3.clone(), x.4.clone()));
+        }
+        for n in self.2.smaller(&x.2) {
+            out.push((x.0.clone(), x.1.clone(), n, x.3.clone(), x.4.clone()));
+        }
+        for n in self.3.smaller(&x.3) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), n, x.4.clone()));
+        }
+        for n in self.4.smaller(&x.4) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), x.3.clone(), n));
+        }
+        out
+    }
+}
+
+impl<A: Source, B: Source, C: Source, D: Source, E: Source, F: Source> Source for (A, B, C, D, E, F) where A::Value: Clone, B::Value: Clone, C::Value: Clone, D::Value: Clone, E::Value: Clone, F::Value: Clone, {
+    type Value = (A::Value, B::Value, C::Value, D::Value, E::Value, F::Value);
+
+    fn make(&self, g: &mut Gen) -> (A::Value, B::Value, C::Value, D::Value, E::Value, F::Value) {
+        let a = self.0.make(g);
+        let b = self.1.make(g);
+        let c = self.2.make(g);
+        let d = self.3.make(g);
+        let e = self.4.make(g);
+        let f = self.5.make(g);
+        (a, b, c, d, e, f)
+    }
+
+    fn smaller(&self, x: &(A::Value, B::Value, C::Value, D::Value, E::Value, F::Value)) -> Vec<(A::Value, B::Value, C::Value, D::Value, E::Value, F::Value)> {
+        let mut out: Vec<(A::Value, B::Value, C::Value, D::Value, E::Value, F::Value)> = Vec::new();
+        for n in self.0.smaller(&x.0) {
+            out.push((n, x.1.clone(), x.2.clone(), x.3.clone(), x.4.clone(), x.5.clone()));
+        }
+        for n in self.1.smaller(&x.1) {
+            out.push((x.0.clone(), n, x.2.clone(), x.3.clone(), x.4.clone(), x.5.clone()));
+        }
+        for n in self.2.smaller(&x.2) {
+            out.push((x.0.clone(), x.1.clone(), n, x.3.clone(), x.4.clone(), x.5.clone()));
+        }
+        for n in self.3.smaller(&x.3) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), n, x.4.clone(), x.5.clone()));
+        }
+        for n in self.4.smaller(&x.4) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), x.3.clone(), n, x.5.clone()));
+        }
+        for n in self.5.smaller(&x.5) {
+            out.push((x.0.clone(), x.1.clone(), x.2.clone(), x.3.clone(), x.4.clone(), n));
+        }
+        out
     }
 }
 
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone> Arbitrary for (A, B) {
     fn arbitrary(g: &mut Gen) -> (A, B) {
-        let a = A::arbitrary(g);
-        let b = B::arbitrary(g);
-        (a, b)
+        (any::<A>(), any::<B>()).make(g)
     }
 
     fn shrink(&self) -> Vec<(A, B)> {
-        let mut out: Vec<(A, B)> = Vec::new();
-        for x in self.0.shrink() {
-            out.push((x, self.1.clone()));
-        }
-        for x in self.1.shrink() {
-            out.push((self.0.clone(), x));
-        }
-        out
+        (any::<A>(), any::<B>()).smaller(self)
     }
 }
 
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone, C: Arbitrary + Clone> Arbitrary for (A, B, C) {
     fn arbitrary(g: &mut Gen) -> (A, B, C) {
-        let a = A::arbitrary(g);
-        let b = B::arbitrary(g);
-        let c = C::arbitrary(g);
-        (a, b, c)
+        (any::<A>(), any::<B>(), any::<C>()).make(g)
     }
 
     fn shrink(&self) -> Vec<(A, B, C)> {
-        let mut out: Vec<(A, B, C)> = Vec::new();
-        for x in self.0.shrink() {
-            out.push((x, self.1.clone(), self.2.clone()));
-        }
-        for x in self.1.shrink() {
-            out.push((self.0.clone(), x, self.2.clone()));
-        }
-        for x in self.2.shrink() {
-            out.push((self.0.clone(), self.1.clone(), x));
-        }
-        out
+        (any::<A>(), any::<B>(), any::<C>()).smaller(self)
     }
 }
 
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone, C: Arbitrary + Clone, D: Arbitrary + Clone> Arbitrary for (A, B, C, D) {
     fn arbitrary(g: &mut Gen) -> (A, B, C, D) {
-        let a = A::arbitrary(g);
-        let b = B::arbitrary(g);
-        let c = C::arbitrary(g);
-        let d = D::arbitrary(g);
-        (a, b, c, d)
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>()).make(g)
     }
 
     fn shrink(&self) -> Vec<(A, B, C, D)> {
-        let mut out: Vec<(A, B, C, D)> = Vec::new();
-        for x in self.0.shrink() {
-            out.push((x, self.1.clone(), self.2.clone(), self.3.clone()));
-        }
-        for x in self.1.shrink() {
-            out.push((self.0.clone(), x, self.2.clone(), self.3.clone()));
-        }
-        for x in self.2.shrink() {
-            out.push((self.0.clone(), self.1.clone(), x, self.3.clone()));
-        }
-        for x in self.3.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), x));
-        }
-        out
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>()).smaller(self)
     }
 }
 
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone, C: Arbitrary + Clone, D: Arbitrary + Clone, E: Arbitrary + Clone> Arbitrary for (A, B, C, D, E) {
     fn arbitrary(g: &mut Gen) -> (A, B, C, D, E) {
-        let a = A::arbitrary(g);
-        let b = B::arbitrary(g);
-        let c = C::arbitrary(g);
-        let d = D::arbitrary(g);
-        let e = E::arbitrary(g);
-        (a, b, c, d, e)
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>(), any::<E>()).make(g)
     }
 
     fn shrink(&self) -> Vec<(A, B, C, D, E)> {
-        let mut out: Vec<(A, B, C, D, E)> = Vec::new();
-        for x in self.0.shrink() {
-            out.push((x, self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone()));
-        }
-        for x in self.1.shrink() {
-            out.push((self.0.clone(), x, self.2.clone(), self.3.clone(), self.4.clone()));
-        }
-        for x in self.2.shrink() {
-            out.push((self.0.clone(), self.1.clone(), x, self.3.clone(), self.4.clone()));
-        }
-        for x in self.3.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), x, self.4.clone()));
-        }
-        for x in self.4.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), x));
-        }
-        out
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>(), any::<E>()).smaller(self)
     }
 }
 
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone, C: Arbitrary + Clone, D: Arbitrary + Clone, E: Arbitrary + Clone, F: Arbitrary + Clone> Arbitrary for (A, B, C, D, E, F) {
     fn arbitrary(g: &mut Gen) -> (A, B, C, D, E, F) {
-        let a = A::arbitrary(g);
-        let b = B::arbitrary(g);
-        let c = C::arbitrary(g);
-        let d = D::arbitrary(g);
-        let e = E::arbitrary(g);
-        let f = F::arbitrary(g);
-        (a, b, c, d, e, f)
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>(), any::<E>(), any::<F>()).make(g)
     }
 
     fn shrink(&self) -> Vec<(A, B, C, D, E, F)> {
-        let mut out: Vec<(A, B, C, D, E, F)> = Vec::new();
-        for x in self.0.shrink() {
-            out.push((x, self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone(), self.5.clone()));
-        }
-        for x in self.1.shrink() {
-            out.push((self.0.clone(), x, self.2.clone(), self.3.clone(), self.4.clone(), self.5.clone()));
-        }
-        for x in self.2.shrink() {
-            out.push((self.0.clone(), self.1.clone(), x, self.3.clone(), self.4.clone(), self.5.clone()));
-        }
-        for x in self.3.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), x, self.4.clone(), self.5.clone()));
-        }
-        for x in self.4.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), x, self.5.clone()));
-        }
-        for x in self.5.shrink() {
-            out.push((self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone(), x));
-        }
-        out
+        (any::<A>(), any::<B>(), any::<C>(), any::<D>(), any::<E>(), any::<F>()).smaller(self)
     }
 }
 
@@ -495,10 +1249,12 @@ pub struct Config {
 }
 
 impl Config {
-    /// A hundred values, drawn from a seed that is the run's hash seed's (`coll.hash.2`) and
-    /// `name`'s, so `moddil test --hash-seed n` draws a run's values again.
+    /// A hundred values, or as many as `moddil test --cases n` says, drawn from a seed that is
+    /// the run's hash seed's (`coll.hash.2`) and `name`'s, so `moddil test --hash-seed n` draws
+    /// a run's values again.
     pub fn of(name: &str) -> Config {
-        Config { cases: 100, seed: core::collections::hash_of(&name.to_string()) & 0xFFFF_FFFF_FFFF, shrinks: 1000 }
+        let asked = __test_setting(0);
+        Config { cases: if asked > 0 { asked } else { 100 }, seed: core::collections::hash_of(&name.to_string()) & 0xFFFF_FFFF_FFFF, shrinks: 1000 }
     }
 }
 
@@ -513,8 +1269,36 @@ pub struct Failed {
     /// How many values held before one failed, and how many times that one was made smaller.
     pub passed: int,
     pub shrunk: int,
-    /// The seed the values were drawn from (`Config::seed`).
+    /// What the value was drawn with, before it was made smaller: `T::arbitrary` of
+    /// `Gen::new(seed, size)` gives it again. If too few values were tried, `Config::seed`.
     pub seed: int,
+    pub size: int,
+}
+
+/// A value's draw: what `Gen::new` takes to make it again.
+struct Draw {
+    seed: int,
+    size: int,
+}
+
+/// The draws of the values that broke property `name` in runs before, as `moddil test` kept
+/// them (`test.property.6`).
+fn kept(name: &str) -> Vec<Draw> {
+    let mut id = 7;
+    for b in name.as_bytes() {
+        let b: int = *b;
+        id = (id * 131 + b) % M;
+    }
+    let mut out: Vec<Draw> = Vec::new();
+    let mut i = 1;
+    // Each name's number is written one more than it is, and after the last is a 0.
+    while __test_setting(i) != 0 {
+        if __test_setting(i) == id + 1 {
+            out.push(Draw { seed: __test_setting(i + 1), size: __test_setting(i + 2) });
+        }
+        i += 3;
+    }
+    out
 }
 
 /// Leaves the value being tried out, if `holds` is `false`: the property is neither kept nor
@@ -557,7 +1341,8 @@ pub fn site()
 enum Outcome {
     Held,
     Left,
-    Broke(String),
+    /// How, and whether it was a trap.
+    Broke(String, bool),
 }
 
 /// Where a trap is one that leaves a value out: `discard`'s call, and a call the caller names.
@@ -597,8 +1382,30 @@ fn run<T, F: Fn(T)>(body: &F, x: T, leaves: &Leaves) -> Outcome with spawn
 {
     match attempt(body, x) {
         Ok(None)      => Outcome::Held,
-        Ok(Some(why)) => Outcome::Broke(fmt"error: {why}"),
-        Err(t)        => { if t.class.as_str() == "precondition broken" && (t.at == leaves.discard || Some(t.at.clone()) == leaves.call) { Outcome::Left } else { Outcome::Broke(fmt"{t}") } }
+        Ok(Some(why)) => Outcome::Broke(fmt"error: {why}", false),
+        Err(t)        => { if t.class.as_str() == "precondition broken" && (t.at == leaves.discard || Some(t.at.clone()) == leaves.call) { Outcome::Left } else { Outcome::Broke(fmt"{t}", true) } }
+    }
+}
+
+/// A value that breaks a property, the smallest found, and how.
+struct Broken<T> {
+    /// None if too few values were tried, or one could not be made.
+    input: Option<T>,
+    why: String,
+    /// Whether it broke it with a trap, not an error.
+    trapped: bool,
+    passed: int,
+    shrunk: int,
+    draw: Draw,
+}
+
+impl<T: Debug> Broken<T> {
+    fn failed(&self, name: &str) -> Failed {
+        let input = match &self.input {
+            Some(x) => fmt"{x:?}",
+            None    => String::new(),
+        };
+        Failed { property: name.to_string(), input, why: self.why.clone(), passed: self.passed, shrunk: self.shrunk, seed: self.draw.seed, size: self.draw.size }
     }
 }
 
@@ -614,63 +1421,161 @@ pub fn check<T: Arbitrary + Clone + Debug, F: Fn(T)>(name: &str, body: F) with s
 pub fn check_with<T: Arbitrary + Clone + Debug, F: Fn(T)>(name: &str, config: Config, body: F) with spawn, fail(Failed)
     where F::Fails: Debug
 {
-    let left = || leave();
-    let leaves = Leaves { discard: trap_site(&left), call: None };
-    drive(name, config, &body, &leaves)?
+    check_from(name, config, any::<T>(), body)?
+}
+
+/// As `check_with`, for the values of `source`.
+pub fn check_from<T: Clone + Debug, S: Source<Value = T>, F: Fn(T)>(name: &str, config: Config, source: S, body: F) with spawn, fail(Failed)
+    where F::Fails: Debug
+{
+    if let Some(broken) = drive(name, config, &source, &body, &no_call()) {
+        fail(broken.failed(name));
+    }
 }
 
 /// As `check`, for a property that only calls its function, where `site` traps: a value that
 /// breaks that call's `requires` is left out, so what is tested is that the function, called as
-/// it asks to be, keeps its own `ensures` and invariants and does not trap. The compiler writes
-/// the call of this for a property with no body.
+/// it asks to be, keeps its own `ensures` and invariants and does not trap.
 pub fn check_contracts<T: Arbitrary + Clone + Debug, S: Fn(), F: Fn(T)>(name: &str, site: S, body: F) with spawn, fail(Failed)
     where S::Fails: Debug, F::Fails: Debug
 {
-    let left = || leave();
-    let leaves = Leaves { discard: trap_site(&left), call: Some(trap_site(&site)) };
-    drive(name, Config::of(name), &body, &leaves)?
+    if let Some(broken) = drive(name, Config::of(name), &any::<T>(), &body, &calls_at(&site)) {
+        fail(broken.failed(name));
+    }
 }
 
-fn drive<T: Arbitrary + Clone + Debug, F: Fn(T)>(name: &str, config: Config, body: &F, leaves: &Leaves) with spawn, fail(Failed)
+/// The test the compiler makes of a `property` with a body (`test.property.1`): the smallest
+/// value that breaks it is told of in the log, and the body is then run for it, so that what
+/// ends the test is the trap itself.
+pub fn holds<T: Arbitrary + Clone + Debug, F: Fn(T)>(name: &str, body: F) with spawn, fail(Failed)
     where F::Fails: Debug
 {
+    holds_from(name, any::<T>(), body)?;
+}
+
+/// As `holds`, for the values of `source` (`test.property.7`).
+pub fn holds_from<T: Clone + Debug, S: Source<Value = T>, F: Fn(T)>(name: &str, source: S, body: F) with spawn, fail(Failed)
+    where F::Fails: Debug
+{
+    if let Some(broken) = drive(name, Config::of(name), &source, &body, &no_call()) {
+        report(name, broken, &body)?;
+    }
+}
+
+/// As `holds`, of a property with no body, as `check_contracts`.
+pub fn holds_contracts<T: Arbitrary + Clone + Debug, C: Fn(), F: Fn(T)>(name: &str, site: C, body: F) with spawn, fail(Failed)
+    where C::Fails: Debug, F::Fails: Debug
+{
+    holds_contracts_from(name, any::<T>(), site, body)?;
+}
+
+/// As `holds_contracts`, for the values of `source`.
+pub fn holds_contracts_from<T: Clone + Debug, S: Source<Value = T>, C: Fn(), F: Fn(T)>(name: &str, source: S, site: C, body: F) with spawn, fail(Failed)
+    where C::Fails: Debug, F::Fails: Debug
+{
+    if let Some(broken) = drive(name, Config::of(name), &source, &body, &calls_at(&site)) {
+        report(name, broken, &body)?;
+    }
+}
+
+/// As `holds_contracts`, of the property a function with contracts has without one written
+/// (`test.property.8`): an error it fails with is one it may, and a function that hardly any
+/// value is made for, as it asks to be called, is not tested, which the log is told.
+pub fn keeps_contracts<T: Arbitrary + Clone + Debug, C: Fn(), F: Fn(T)>(name: &str, site: C, body: F) with spawn, fail(Failed)
+    where C::Fails: Debug, F::Fails: Debug
+{
+    if let Some(broken) = drive(name, Config::of(name), &any::<T>(), &body, &calls_at(&site)) {
+        if broken.input.is_none() {
+            log.warn(fmt"property {name:?} is not tested: {broken.why}");
+            return;
+        }
+        report(name, broken, &body)?;
+    }
+}
+
+/// Ends the test of property `name` that `broken` breaks: with its trap, run for it again,
+/// or with `Failed`. What the log is told ends with the value's draw, where `moddil test`
+/// finds it to keep (`test.property.6`).
+fn report<T: Clone + Debug, F: Fn(T)>(name: &str, broken: Broken<T>, body: &F) with fail(Failed)
+    where F::Fails: Debug
+{
+    let failed = broken.failed(name);
+    if let Some(x) = broken.input {
+        log.error(fmt"property {name:?} does not hold for {failed.input}: {failed.why} ({failed.passed} held before it, made smaller {failed.shrunk} times, drawn with seed {failed.seed}, size {failed.size})");
+        if broken.trapped {
+            // A body that does not trap again, as one that depends on more than its value may
+            // not, ends the test with what was found.
+            drop(try { (*body)(x)? });
+        }
+    }
+    fail(failed);
+}
+
+/// Where a value is left out, of a property with a body: only where the body says.
+fn no_call() -> Leaves with spawn {
+    let left = || leave();
+    Leaves { discard: trap_site(&left), call: None }
+}
+
+/// As `no_call`, and where the call `site` stands for traps.
+fn calls_at<C: Fn()>(site: &C) -> Leaves with spawn
+    where C::Fails: Debug
+{
+    let left = || leave();
+    Leaves { discard: trap_site(&left), call: Some(trap_site(site)) }
+}
+
+fn drive<S: Source, F: Fn(S::Value)>(name: &str, config: Config, source: &S, body: &F, leaves: &Leaves) -> Option<Broken<S::Value>> with spawn
+    where S::Value: Clone + Debug, F::Fails: Debug
+{
+    // The values that broke it in runs before come first (`test.property.6`).
+    let before = kept(name);
     let mut held = 0;
     let mut tried = 0;
-    while held < config.cases {
-        if tried >= config.cases * 10 {
-            fail(Failed { property: name.to_string(), input: String::new(), why: fmt"only {held} of {tried} values were not left out", passed: held, shrunk: 0, seed: config.seed });
+    // Those are held for beside the values asked for.
+    let mut want = config.cases;
+    while held < want || tried < before.len() {
+        let fresh = tried - before.len();
+        if fresh >= config.cases * 10 {
+            return Some(Broken { input: None, why: fmt"only {held} of {tried} values were not left out", trapped: false, passed: held, shrunk: 0, draw: Draw { seed: config.seed, size: 0 } });
         }
         // Small values first: the size grows to 100 over as many tries as there are values to
         // hold for, and then starts again.
-        let mut g = Gen::new(config.seed + tried, tried * 100 / config.cases % 101);
+        let draw = if fresh < 0 { Draw { seed: before[tried].seed, size: before[tried].size } } else { Draw { seed: config.seed + fresh, size: fresh * 100 / config.cases % 101 } };
         tried += 1;
+        let mut g = Gen::new(draw.seed, draw.size);
         // A value that cannot be made (a field outside its refinement) is left out.
-        let x = match try { scope(|s| T::arbitrary(&mut g), isolate: true)? } {
+        let x = match try { scope(|s| source.make(&mut g), isolate: true)? } {
             Ok(x)  => x,
             Err(t) => {
                 if t.at != leaves.discard {
-                    fail(Failed { property: name.to_string(), input: String::new(), why: fmt"making a value: {t}", passed: held, shrunk: 0, seed: config.seed });
+                    return Some(Broken { input: None, why: fmt"making a value: {t}", trapped: false, passed: held, shrunk: 0, draw });
                 }
                 continue;
             }
         };
         match run(body, x.clone(), leaves) {
-            Outcome::Held       => held += 1,
-            Outcome::Left       => {}
-            Outcome::Broke(why) => {
+            Outcome::Held => {
+                held += 1;
+                if fresh < 0 {
+                    want += 1;
+                }
+            }
+            Outcome::Left                => {}
+            Outcome::Broke(why, trapped) => {
+                let mut broken = Broken { input: None, why, trapped, passed: held, shrunk: 0, draw };
                 let mut least = x;
-                let mut reason = why;
                 let mut tries = 0;
-                let mut shrunk = 0;
                 let mut smaller = true;
                 while smaller && tries < config.shrinks {
                     smaller = false;
-                    for y in least.shrink() {
+                    for y in source.smaller(&least) {
                         tries += 1;
-                        if let Outcome::Broke(w) = run(body, y.clone(), leaves) {
+                        if let Outcome::Broke(w, t) = run(body, y.clone(), leaves) {
                             least = y;
-                            reason = w;
-                            shrunk += 1;
+                            broken.why = w;
+                            broken.trapped = t;
+                            broken.shrunk += 1;
                             smaller = true;
                             break;
                         }
@@ -679,8 +1584,10 @@ fn drive<T: Arbitrary + Clone + Debug, F: Fn(T)>(name: &str, config: Config, bod
                         }
                     }
                 }
-                fail(Failed { property: name.to_string(), input: fmt"{least:?}", why: reason, passed: held, shrunk, seed: config.seed });
+                broken.input = Some(least);
+                return Some(broken);
             }
         }
     }
+    None
 }
