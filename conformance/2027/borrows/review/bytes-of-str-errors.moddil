@@ -11,6 +11,6 @@ test "t" {
     let mut s = "hello".to_string();
     let r = f(s.as_str(), k.as_slice());
     s.clear();
-    s.push_str("zzzzz");  // should be E0305: `r` borrows `s`
+    s.push_str("zzzzz");
     assert(r[0] == 104);
 }

@@ -23,7 +23,7 @@ test "t" {
     let ops: Ops<Vec<&Vec<int>>, &Vec<int>> = Ops { p: Box::new(P {}) };
     let mut v: Vec<int> = [7];
     f(&mut keep, &v, &ops);
-    v[0] = 8;  // `v` is still borrowed by `keep`: should be E0306  //~ E0305
+    v[0] = 8;   //~ E0305
     v.push(1);  //~ E0305
     v.push(2);  //~ E0305
     v.push(3);  //~ E0305

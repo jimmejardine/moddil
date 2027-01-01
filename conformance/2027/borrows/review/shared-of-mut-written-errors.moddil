@@ -9,6 +9,6 @@ test "t" {
     let p = &m;
     let q = &m;
     let e = &(*p)[0];
-    (*q)[0] = 8;  // should be E0302  //~ E0302
+    (*q)[0] = 8;  //~ E0302
     assert(*e == 7);
 }
