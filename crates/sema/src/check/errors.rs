@@ -11,35 +11,7 @@ use crate::hir::{Arm, ExprId, ExprKind, PatId, PatKind};
 use crate::{Code, Ty, exhaust};
 
 use super::Checker;
-
-/// Where an error raised here goes.
-pub(super) enum FailCx {
-    /// Out of the function: its errors, whether it returns an `Option` (so `?` on `None` returns
-    /// `None`), whether its errors are inferred (so any error can leave it), and the closure
-    /// parameters whose errors a bound on `F::Fails` takes, which cannot leave it
-    /// (`expr.closure.fails.2`).
-    Fn {
-        allowed: Vec<Ty>,
-        option: bool,
-        infer: bool,
-        taken: Vec<Ty>,
-    },
-    /// Out of a test, which fails.
-    Test,
-    /// To a `try` block: the errors found so far, and whether its `?`s are on `Option`s (once one
-    /// says).
-    Try {
-        errors: Vec<Ty>,
-        option: Option<bool>,
-    },
-    /// Into an `errdefer` block's suppressed errors.
-    Suppressed,
-    /// Nowhere: a `defer` block or a destructor.
-    Never(&'static str),
-    /// Out of a closure: the errors found so far, which become its type's, and whether it
-    /// returns an `Option` (so `?` on `None` returns `None`).
-    Closure { errors: Vec<Ty>, option: bool },
-}
+use super::raised::FailCx;
 
 /// What a `?` or `?!` takes apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,141 +27,14 @@ pub enum Propagated {
 impl Checker<'_> {
     /// `members` raised at `range`: they go to the innermost context that takes them.
     pub(super) fn deliver(&mut self, members: &[Ty], range: TextRange) {
-        if members.is_empty() {
-            return;
-        }
-        // A closure parameter's errors that a bound takes are the function's to handle: they
-        // do not leave it (`expr.closure.fails.2`).
-        if let Some(FailCx::Fn { taken, .. }) = self.fail_cx.last() {
-            let is_taken = |m: &Ty| matches!(m, Ty::Assoc(a) if a.name.as_ref() == "Fails" && taken.contains(&a.self_ty));
-            if members.iter().any(is_taken) {
-                let held: Vec<String> = members
-                    .iter()
-                    .filter(|m| is_taken(m))
-                    .map(|m| format!("`{m}`"))
-                    .collect();
-                let rest: Vec<Ty> = members.iter().filter(|m| !is_taken(m)).cloned().collect();
-                self.report(
-                    Code::E0502,
-                    range,
-                    format!(
-                        "the errors {} are taken by a bound on them, so this function handles them: \
-                         catch them with `try … catch`",
-                        held.join(", ")
-                    ),
-                );
-                return self.deliver(&rest, range);
-            }
-        }
-        let show: Vec<String> = members.iter().map(|m| format!("`{m}`")).collect();
-        let show = show.join(", ");
-        match self.fail_cx.last() {
-            Some(FailCx::Test | FailCx::Suppressed) | None => {}
-            Some(FailCx::Try {
-                option: Some(true), ..
-            }) => self.report(
-                Code::E0506,
-                range,
-                "this `try` block's `?`s are on `Option`s, so it cannot also fail with an error",
-            ),
-            Some(FailCx::Closure { errors, .. }) => {
-                let mut errors = errors.clone();
-                let mut ds = Vec::new();
-                for m in members {
-                    if !errors.contains(m) && crate::collect::error_type(m, range, &errors, &mut ds)
-                    {
-                        errors.push(m.clone());
-                    }
-                }
-                self.out.diagnostics.extend(ds);
-                if let Some(FailCx::Closure { errors: e, .. }) = self.fail_cx.last_mut() {
-                    *e = errors;
-                }
-            }
-            Some(FailCx::Try { errors, .. }) => {
-                let mut errors = errors.clone();
-                let mut ds = Vec::new();
-                for m in members {
-                    if !errors.contains(m) && crate::collect::error_type(m, range, &errors, &mut ds)
-                    {
-                        errors.push(m.clone());
-                    }
-                }
-                self.out.diagnostics.extend(ds);
-                if let Some(FailCx::Try { errors: e, option }) = self.fail_cx.last_mut() {
-                    *e = errors;
-                    *option = Some(false);
-                }
-            }
-            Some(FailCx::Fn {
-                allowed,
-                infer: true,
-                ..
-            }) => {
-                let mut all = allowed.clone();
-                all.extend(self.out.escaping_errors.iter().cloned());
-                let mut ds = Vec::new();
-                for m in members {
-                    if !all.contains(m)
-                        && !m.has_error()
-                        && crate::collect::error_type(m, range, &all, &mut ds)
-                    {
-                        all.push(m.clone());
-                        self.out.escaping_errors.push(m.clone());
-                    }
-                }
-                self.out.diagnostics.extend(ds);
-            }
-            Some(FailCx::Never(why)) => {
-                let why = *why;
-                self.report(
-                    Code::E0501,
-                    range,
-                    format!("{why} cannot fail, so the error {show} must be handled here"),
-                );
-            }
-            Some(FailCx::Fn { allowed, .. }) if allowed.is_empty() => self.report(
-                Code::E0501,
-                range,
-                format!(
-                    "this function cannot fail (it has no `with fail(…)`), so the error {show} \
-                     must be handled here"
-                ),
-            ),
-            Some(FailCx::Fn { allowed, .. }) => {
-                let missing: Vec<String> = members
-                    .iter()
-                    .filter(|m| !allowed.contains(m) && !m.has_error())
-                    .map(|m| format!("`{m}`"))
-                    .collect();
-                if !missing.is_empty() {
-                    self.report(
-                        Code::E0502,
-                        range,
-                        format!(
-                            "this function's `with fail(…)` does not list {}: add it, or handle \
-                             it here",
-                            missing.join(", ")
-                        ),
-                    );
-                }
-            }
-        }
+        let ds = (self.raised).raise(members, range, &mut self.out.escaping_errors);
+        self.out.diagnostics.extend(ds);
     }
 
     /// `?` on an `Option`'s `None` at `range`: it goes to a function returning `Option`, or to a
     /// `try` block of `Option`s.
     fn deliver_none(&mut self, range: TextRange) {
-        let ok = match self.fail_cx.last_mut() {
-            Some(FailCx::Fn { option, .. } | FailCx::Closure { option, .. }) => *option,
-            Some(FailCx::Try { option, .. }) => {
-                let ok = *option != Some(false);
-                *option = Some(true);
-                ok
-            }
-            _ => false,
-        };
-        if !ok {
+        if !self.raised.raise_none() {
             self.report(
                 Code::E0506,
                 range,
@@ -240,8 +85,8 @@ impl Checker<'_> {
             .members()
             .iter()
             .any(|m| matches!(m, Ty::Assoc(a) if a.self_ty.has_infer()));
-        if self.marked == Some(e) {
-            self.call_fails = Some(fails);
+        if self.raised.is_marked(e) {
+            self.raised.marked_fails(fails);
         } else if abstract_fails {
             self.out.passes_on.insert(e);
             self.deliver(&fails.members(), range);
@@ -288,12 +133,10 @@ impl Checker<'_> {
     /// What `x` gives once `?` (or `?!`, `bang`) takes it apart: the value, and the errors to
     /// raise (`None` for an `Option`'s absence).
     fn propagate(&mut self, e: ExprId, x: ExprId) -> (Ty, Option<Vec<Ty>>) {
-        let outer = self.marked.replace(x);
-        let saved = self.call_fails.take();
+        self.raised.mark(x);
         let t = self.infer(x);
         self.solver.table.default_literal(&t);
-        self.marked = outer;
-        if let Some(fails) = std::mem::replace(&mut self.call_fails, saved) {
+        if let Some(fails) = self.raised.unmark() {
             self.out.propagated.insert(e, Propagated::Call);
             return (t, Some(fails.members()));
         }
@@ -369,11 +212,9 @@ impl Checker<'_> {
     pub(super) fn pass(&mut self, e: ExprId, x: ExprId) -> Ty {
         let range = self.range(e);
         self.check_note(e);
-        let outer = self.marked.replace(x);
-        let saved = self.call_fails.take();
+        self.raised.mark(x);
         let t = self.infer(x);
-        self.marked = outer;
-        if let Some(fails) = std::mem::replace(&mut self.call_fails, saved) {
+        if let Some(fails) = self.raised.unmark() {
             self.out.propagated.insert(e, Propagated::Call);
             self.deliver(&fails.members(), range);
         } else if self.body.for_nexts.contains(&x)
@@ -440,23 +281,18 @@ impl Checker<'_> {
     }
 
     /// Checks `body` with errors going to `cx`.
-    pub(super) fn within(&mut self, cx: FailCx, body: ExprId, expected: &Ty) -> FailCx {
-        self.fail_cx.push(cx);
+    pub(super) fn within(&mut self, cx: FailCx, body: ExprId, expected: &Ty) {
+        self.raised.enter(cx);
         self.check(body, expected);
-        self.fail_cx.pop().expect("the context pushed")
+        self.raised.leave();
     }
 
     /// `try { body }` and `try { body } catch { arms }`.
     pub(super) fn try_expr(&mut self, e: ExprId, body: ExprId, catch: Option<&[Arm]>) -> Ty {
         let range = self.range(e);
-        self.fail_cx.push(FailCx::Try {
-            errors: Vec::new(),
-            option: None,
-        });
+        self.raised.enter(FailCx::a_try());
         let t = self.infer(body);
-        let Some(FailCx::Try { errors, option }) = self.fail_cx.pop() else {
-            unreachable!("the `try` block's context")
-        };
+        let (errors, option) = self.raised.leave();
         let Some(arms) = catch else {
             let wrap = if option == Some(true) {
                 Lang::Option

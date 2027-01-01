@@ -341,10 +341,9 @@ impl Checker<'_> {
     /// The unit sum `e` is wanted in, if a type says (`let x: f64[m] = a + b`) and it is one of
     /// the operands' dimension (unit `u`'s).
     fn add_target(&mut self, e: ExprId, u: &UnitTy) -> Option<UnitTy> {
-        let (x, t) = self.sum_target.clone()?;
-        let t = self.solver.resolve_units(&t);
-        (x == e && !t.has_vars() && self.items.converts(u, &t) && !self.items.is_affine(&t))
-            .then_some(t)
+        let t = self.hints.sum.get(e)?;
+        let t = self.solver.resolve_units(t);
+        (!t.has_vars() && self.items.converts(u, &t) && !self.items.is_affine(&t)).then_some(t)
     }
 
     fn affine_misuse(&mut self, range: TextRange, op: BinaryOp) {

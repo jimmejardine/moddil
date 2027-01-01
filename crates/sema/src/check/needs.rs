@@ -65,18 +65,6 @@ pub(super) enum Mode {
     Entry(&'static str),
 }
 
-/// A call's needs, recorded until the body's types are known.
-pub(super) struct Need {
-    call: ExprId,
-    needs: Vec<Ty>,
-    /// The handlers installed around the call, innermost last: the `with`, the handler's index
-    /// and its effect.
-    installs: Vec<(ExprId, usize, Ty)>,
-    range: TextRange,
-    /// Inside a stored closure: how many of `installs` are around it rather than in it.
-    stored: Option<usize>,
-}
-
 /// Whether function `i`'s effects and errors are inferred: it is a private function or method
 /// of an inherent impl of the file, with a body, other than `main`.
 pub(crate) fn inferred(items: &ItemTree, i: u32) -> bool {
@@ -410,54 +398,18 @@ impl Checker<'_> {
         needs: Vec<Ty>,
         range: TextRange,
     ) {
-        if control != 0 {
-            match self.stored_ctx.last() {
-                Some(&(_, own, _)) => {
-                    let missing = control & !own;
-                    if missing != 0 {
-                        let name = crate::items::show_control(missing);
-                        self.report(
-                            Code::E0603,
-                            range,
-                            format!(
-                                "this call needs `{name}`, which the closure's bound or stored type \
-                                 does not list: add `with {name}` to it"
-                            ),
-                        );
-                    }
-                }
-                None => {
-                    self.control_uses.push((control, range));
-                    for &c in &self.checking_closures {
-                        self.closure_control
-                            .entry(c)
-                            .or_default()
-                            .push((control, range));
-                    }
-                }
-            }
+        let missing = self.scope.call(e, control, needs, range);
+        if missing != 0 {
+            let name = crate::items::show_control(missing);
+            self.report(
+                Code::E0603,
+                range,
+                format!(
+                    "this call needs `{name}`, which the closure's bound or stored type does not \
+                     list: add `with {name}` to it"
+                ),
+            );
         }
-        if needs.is_empty() {
-            return;
-        }
-        let installs = self
-            .installs
-            .iter()
-            .flat_map(|(w, effects)| {
-                effects
-                    .iter()
-                    .enumerate()
-                    .map(move |(k, t)| (*w, k, t.clone()))
-            })
-            .collect();
-        let stored = self.stored_ctx.last().map(|&(_, _, depth)| depth);
-        self.needs.push(Need {
-            call: e,
-            needs,
-            installs,
-            range,
-            stored,
-        });
     }
 
     /// `with E = value, … { body }` (`eff.with.1`).
@@ -468,13 +420,12 @@ impl Checker<'_> {
             self.handler_fits(h, &t);
             effects.push(h.effect.clone());
             if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(Lang::Runtime)) {
-                self.runtime_installs
-                    .push((h.range, !self.installs.is_empty()));
+                self.scope.runtime(h.range);
             }
         }
-        self.installs.push((e, effects));
+        self.scope.install(e, effects);
         let t = self.infer(body);
-        self.installs.pop();
+        self.scope.uninstall();
         t
     }
 
@@ -483,10 +434,7 @@ impl Checker<'_> {
     pub(super) fn check_runtime_installs(&mut self) {
         let main = matches!(self.owner, Item::Fn(f) if self.items.is_main(f));
         let closures: Vec<TextRange> = self.closures.iter().map(|&c| self.range(c)).collect();
-        for (k, (at, nested)) in std::mem::take(&mut self.runtime_installs)
-            .into_iter()
-            .enumerate()
-        {
+        for (k, (at, nested)) in self.scope.take_runtimes().into_iter().enumerate() {
             let why = if !main {
                 "a runtime is installed only by `main`, which chooses how the program's tasks run"
             } else if nested
@@ -542,13 +490,9 @@ impl Checker<'_> {
     /// as the function's if they are inferred, and reports it if not.
     pub(super) fn meet_needs(&mut self) {
         // The control effects (`eff.control.1`): an entry point has them from the runtime.
-        for (c, range) in std::mem::take(&mut self.control_uses) {
-            let missing = c & !self.own_control;
-            if missing == 0 {
-                continue;
-            }
+        for (missing, range) in self.scope.take_missing_control() {
             let name = crate::items::show_control(missing);
-            match self.mode {
+            match self.scope.mode() {
                 Mode::Inferred => self.out.escaping_control |= missing,
                 Mode::Entry(_) => {}
                 Mode::Written | Mode::Method => self.report(
@@ -561,33 +505,20 @@ impl Checker<'_> {
                 ),
             }
         }
-        let needs = std::mem::take(&mut self.needs);
-        for n in needs {
+        for n in self.scope.take_needs() {
             let mut found = Vec::new();
-            for t in &n.needs {
+            for t in &n.effects {
                 let t = super::finish::erase(&self.solver.deep(t));
                 if t.has_error() {
                     found.push(Evidence::Param(usize::MAX));
                     continue;
                 }
-                // In a stored closure, a handler installed in it meets the need first; one around
-                // it would be borrowed, which its owning what it captures refuses
-                // (`expr.closure.stored.1`).
-                if let Some(depth) = n.stored {
-                    let inside = n.installs.get(depth..).unwrap_or_default();
-                    if let Some(&(w, k, _)) = inside.iter().rev().find(|(_, _, x)| *x == t) {
-                        found.push(Evidence::Install(w, k));
-                        continue;
-                    }
-                }
-                if let Some(at) = n.installs.iter().rposition(|(_, _, x)| *x == t) {
-                    let (w, k, _) = n.installs[at];
+                if let Some(met) = self.scope.meet(&n, &t) {
                     // A trait's handler from outside an allocator's block could keep what the
                     // block allocates, past the block (`alloc.handler.1`), unless its trait
                     // promises it keeps nothing (`alloc.handler.2`).
                     let alloc = self.items.lang(Lang::Alloc);
-                    let inside_alloc = n.installs[at + 1..]
-                        .iter()
+                    let inside_alloc = (met.inside.iter())
                         .any(|(_, _, x)| matches!(x, Ty::Dyn(tr, _) if Some(tr.trait_) == alloc));
                     let keeps_nothing = match (&t, self.items.lang(Lang::KeepsNothing)) {
                         (Ty::Dyn(tr, _), Some(k)) => {
@@ -609,16 +540,12 @@ impl Checker<'_> {
                             ),
                         );
                     }
-                    found.push(Evidence::Install(w, k));
-                    continue;
-                }
-                if let Some(i) = self.own.iter().position(|x| *x == t) {
-                    found.push(Evidence::Param(i));
+                    found.push(met.by);
                     continue;
                 }
                 found.push(Evidence::Param(usize::MAX));
                 let name = show_effect(&t);
-                match self.mode {
+                match self.scope.mode() {
                     Mode::Inferred => {
                         if !self.out.escaping_needs.contains(&t) {
                             self.out.escaping_needs.push(t);
@@ -742,23 +669,17 @@ impl Checker<'_> {
                 // to list, not the function's (`expr.closure.stored.1`).
                 if let Ty::Closure(c) = &inner
                     && c.owner == self.owner
-                    && let Some(uses) = self.closure_control.remove(&c.expr)
                 {
-                    let own = d.dyn_control();
-                    for (control, at) in uses {
-                        self.control_uses.retain(|&(_, r)| r != at);
-                        let missing = control & !own;
-                        if missing != 0 {
-                            let name = crate::items::show_control(missing);
-                            self.report(
-                                Code::E0603,
-                                at,
-                                format!(
-                                    "this call needs `{name}`, which the closure's stored type \
-                                     does not list: add `with {name}` to it"
-                                ),
-                            );
-                        }
+                    for (missing, at) in self.scope.boxed(c.expr, d.dyn_control()) {
+                        let name = crate::items::show_control(missing);
+                        self.report(
+                            Code::E0603,
+                            at,
+                            format!(
+                                "this call needs `{name}`, which the closure's stored type does \
+                                 not list: add `with {name}` to it"
+                            ),
+                        );
                     }
                 }
                 self.stored.push((inner, d, range));

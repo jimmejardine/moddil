@@ -16,8 +16,8 @@ use crate::items::SelfKind;
 use crate::ty::{AssocTy, ClosureKind, ClosureTy, TraitRef};
 use crate::{Callee, Code, Ty};
 
-use super::errors::FailCx;
 use super::needs::Evidence;
+use super::raised::FailCx;
 use super::{Checker, index};
 
 /// How a closure captures a local of the enclosing body.
@@ -51,9 +51,6 @@ enum Use {
     /// It is a place that is changed, or borrowed with `&mut`.
     Write,
 }
-
-/// A closure being checked: the expected type it is written for, if one is known.
-pub(super) struct Hint(pub(super) Ty);
 
 impl Checker<'_> {
     /// The stored closure type `o`'s function says its result is (`expr.closure.result.1`).
@@ -142,18 +139,6 @@ impl Checker<'_> {
         (params, ret)
     }
 
-    /// The control effects a closure bound lists for `hint`, the type a closure is checked as,
-    /// if a call's bound gave it some (`expr.closure.control.1`).
-    fn bound_control_of(&mut self, hint: &Ty) -> Option<crate::Control> {
-        let h = self.norm(hint);
-        let found = self
-            .bound_control
-            .iter()
-            .filter(|(t, _)| self.solver.norm(t) == h)
-            .fold(0, |c, (_, x)| c | x);
-        (found != 0).then_some(found)
-    }
-
     /// `|p, …| body` (`expr.closure.1`).
     pub(super) fn closure_expr(
         &mut self,
@@ -162,7 +147,7 @@ impl Checker<'_> {
         ret: Option<&Ty>,
         body: ExprId,
     ) -> Ty {
-        let mut hint = self.hint.take().map(|h| h.0);
+        let mut hint = self.hints.closure.take(e);
         // A closure the function returns as `impl Fn…` is a stored one (`expr.closure.result.1`).
         let mut returned = false;
         if let Some((_, d)) = self.opaque_hint.clone()
@@ -171,22 +156,14 @@ impl Checker<'_> {
             hint = Some(d);
             returned = true;
         }
-        let (hint_params, hint_ret) = match self.sig_hint.take() {
-            Some(sig) => sig,
+        let (hint_params, hint_ret) = match self.hints.method.take(e) {
+            Some((params, ret)) => (params, Some(ret)),
             None => self.closure_hint(hint.as_ref(), params.len()),
         };
         // What its callers see of it: the trait's method, or the bound it is written for.
-        let seen = self.seen_hint.take().or_else(|| match &hint {
+        let seen = self.hints.seen.take(e).or_else(|| match &hint {
             Some(h) if !matches!(h, Ty::Dyn(..)) => {
-                let h = self.norm(h);
-                // Each bound on the type says a part: `Fn(&S) -> &T` is a bound for the
-                // parameters and one, `FnOnce`'s, for the result.
-                let of: Vec<_> = (self.bound_seen.iter())
-                    .filter(|(t, ..)| self.solver.norm(t) == h)
-                    .collect();
-                let once = of.iter().all(|(_, _, once)| *once);
-                (of.iter().find(|(_, seen, _)| seen.len() == params.len()))
-                    .map(|(_, seen, _)| (seen.clone(), once))
+                (self.bounds).seen_of(h, params.len(), &mut self.solver)
             }
             _ => None,
         });
@@ -238,39 +215,19 @@ impl Checker<'_> {
         let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
         let saved_range = self.ret_range.take();
         let saved_loops = std::mem::take(&mut self.loops);
-        self.fail_cx.push(FailCx::Closure {
-            errors: Vec::new(),
-            option,
-        });
+        self.raised.enter(FailCx::closure(option));
         // A closure written for a `Box<dyn Fn… with …>`: its type meets its control effects
-        // (`expr.closure.stored.1`).
-        let stored = match &hint {
-            Some(h @ Ty::Dyn(..)) => {
-                let depth = self.installs.iter().map(|(_, fx)| fx.len()).sum();
-                self.stored_ctx.push((e, h.dyn_control(), depth));
-                true
-            }
-            // A closure passed for a bound that lists control effects: its caller's
-            // (`expr.closure.control.1`).
-            Some(h) => match self.bound_control_of(h) {
-                Some(control) => {
-                    let depth = self.installs.iter().map(|(_, fx)| fx.len()).sum();
-                    self.stored_ctx.push((e, control, depth));
-                    true
-                }
-                None => false,
-            },
-            _ => false,
+        // (`expr.closure.stored.1`); one passed for a bound that lists some, its caller
+        // (`expr.closure.control.1`).
+        let lists = match &hint {
+            Some(h @ Ty::Dyn(..)) => Some(h.dyn_control()),
+            Some(h) => self.bounds.control_of(h, &mut self.solver),
+            None => None,
         };
-        self.checking_closures.push(index(e) as u32);
+        self.scope.enter_closure(index(e) as u32, lists);
         self.check(body, &rt);
-        self.checking_closures.pop();
-        if stored {
-            self.stored_ctx.pop();
-        }
-        let Some(FailCx::Closure { errors, .. }) = self.fail_cx.pop() else {
-            unreachable!("the closure's context")
-        };
+        self.scope.leave_closure();
+        let (errors, _) = self.raised.leave();
         self.ret = saved_ret;
         self.ret_range = saved_range;
         self.loops = saved_loops;
@@ -315,8 +272,8 @@ impl Checker<'_> {
             let seen = (sig.params.iter().skip(1))
                 .map(|p| self.items.seen_as(&p.ty))
                 .collect();
-            self.sig_hint = Some((params, Some(ret)));
-            self.seen_hint = Some((seen, false));
+            self.hints.method.set(closure, (params, ret));
+            self.hints.seen.set(closure, (seen, false));
             let t = self.infer(closure);
             self.anon_fails.push((closure, fails));
             out.push((func, t));
@@ -497,8 +454,8 @@ impl Checker<'_> {
                 .iter()
                 .all(|m| matches!(m, Ty::Assoc(_) | Ty::Param(..)));
         if fails != Ty::Never {
-            if self.marked == Some(e) {
-                self.call_fails = Some(fails);
+            if self.raised.is_marked(e) {
+                self.raised.marked_fails(fails);
             } else if passes_on {
                 self.out.passes_on.insert(e);
                 self.deliver(&fails.members(), range);
@@ -1084,9 +1041,10 @@ impl Checker<'_> {
                         CaptureMode::Move => t,
                     }
                 }
-                Capture::Evidence(Evidence::Param(i)) => {
-                    Ty::reference(false, self.own.get(i).cloned().unwrap_or(Ty::Error))
-                }
+                Capture::Evidence(Evidence::Param(i)) => Ty::reference(
+                    false,
+                    self.scope.own_effect(i).cloned().unwrap_or(Ty::Error),
+                ),
                 Capture::Evidence(Evidence::Install(w, k)) => match &self.body.exprs[w].kind {
                     ExprKind::With { handlers, .. } => {
                         Ty::reference(false, handlers[k].effect.clone())

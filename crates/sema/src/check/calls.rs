@@ -198,7 +198,7 @@ impl Checker<'_> {
             let (ty, tr) = (p.ty.subst(args), p.trait_ref.subst(args));
             // A closure bound that lists control effects takes them (`expr.closure.control.1`).
             if p.control != 0 {
-                self.bound_control.push((ty.clone(), p.control));
+                self.bounds.lists(ty.clone(), p.control);
             }
             // What a closure bound declares of the closure's parameters and result, as the
             // function wrote it (`view.borrow.2`).
@@ -210,7 +210,7 @@ impl Checker<'_> {
                 // Whether the bound is `FnOnce`: one that is `Fn` or `FnMut` too may call
                 // the closure again (`view.borrow.7`).
                 let once = self.items.lang(Lang::FnOnce) == Some(tr.trait_);
-                self.bound_seen.push((ty.clone(), seen, once));
+                self.bounds.declares(ty.clone(), seen, once);
             }
             for (i, fixed) in &p.assoc {
                 let name = self.items.traits[tr.trait_ as usize].assoc[*i as usize]

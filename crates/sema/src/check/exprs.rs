@@ -126,7 +126,7 @@ impl Checker<'_> {
             }
             ExprKind::Array(elements) => {
                 let elements = elements.clone();
-                let elem = match self.set_hint(e) {
+                let elem = match self.hints.built.take(e) {
                     Some(Ty::Array(t, _)) => (*t).clone(),
                     _ => self.solver.fresh_n(1).remove(0),
                 };
@@ -202,7 +202,7 @@ impl Checker<'_> {
             }
             ExprKind::Tuple(elements) => {
                 let elements = elements.clone();
-                let ts: Vec<Ty> = match self.set_hint(e) {
+                let ts: Vec<Ty> = match self.hints.built.take(e) {
                     Some(Ty::Tuple(xs)) if xs.len() == elements.len() => elements
                         .iter()
                         .zip(xs.iter())
@@ -446,15 +446,6 @@ impl Checker<'_> {
 
     /// A struct or variant built from its fields' values (`fields`, by index): each of its
     /// field's type, and visible here.
-    /// The type expected of `e`, if it is being built where one holding an error set is
-    /// (`err.set.2`).
-    fn set_hint(&mut self, e: ExprId) -> Option<Ty> {
-        match self.set_hint.take() {
-            Some((x, t)) if x == e => Some(t),
-            _ => None,
-        }
-    }
-
     fn adt_expr(
         &mut self,
         e: ExprId,
@@ -465,7 +456,7 @@ impl Checker<'_> {
     ) -> Ty {
         let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
         let ty = self.items.adts[adt as usize].ty_with(adt, args);
-        if let Some(x) = self.set_hint(e)
+        if let Some(x) = self.hints.built.take(e)
             && self.solver.can_unify(&ty, &x)
         {
             self.solver.unify(&ty, &x);

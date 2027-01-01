@@ -4,8 +4,8 @@ use crate::hir::{ExprId, PatKind, Stmt};
 use crate::{Code, Ty};
 
 use super::Checker;
-use super::errors::FailCx;
 use super::finish::Deferred;
+use super::raised::FailCx;
 
 /// The most types a value's type holds, written out (`type.size.2`).
 const TYPE_PARTS: u32 = 1 << 14;

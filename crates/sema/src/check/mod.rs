@@ -23,6 +23,7 @@ use crate::ty::{AssocTy, TraitRef};
 use crate::{Answer, Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
 
 mod blocks;
+mod bounds;
 mod calls;
 mod closures;
 pub(crate) mod comptime;
@@ -30,6 +31,7 @@ pub(crate) mod contracts;
 mod errors;
 mod exprs;
 mod finish;
+mod hints;
 mod keeping;
 mod lent;
 pub(crate) mod linear;
@@ -37,15 +39,20 @@ mod needs;
 mod operators;
 mod patterns;
 pub(crate) mod placement;
+mod raised;
+mod scope;
 pub(crate) mod units;
 
+use bounds::ClosureBounds;
 pub use closures::{Capture, CaptureMode};
-use errors::FailCx;
 pub use errors::Propagated;
 use finish::{Deferred, DeferredChecks, Obligation, Obligations};
+use hints::Hints;
 pub(crate) use needs::show_effect;
 pub use needs::{Effects, Evidence, FnEffects, effects};
-use needs::{EvidenceMap, Mode, Need, inferred};
+use needs::{EvidenceMap, Mode, inferred};
+use raised::{FailCx, Raised};
+use scope::EffectScope;
 
 /// What a call passes for one of its function's parameters, when its arguments are not simply
 /// the parameters in order (`expr.call.named.1`).
@@ -713,35 +720,23 @@ impl<'a> Checker<'a> {
             deferred: DeferredChecks::default(),
             own_units: Vec::new(),
             late: HashSet::new(),
-            fail_cx: vec![fail_cx(items, fx, owner, &ret)],
-            marked: None,
-            call_fails: None,
+            raised: Raised::new(fail_cx(items, fx, owner, &ret)),
+            hints: Hints::default(),
+            scope: EffectScope::new(
+                mode(items, owner),
+                sig.map_or_else(Vec::new, |(_, f)| f.needs.clone()),
+                sig.map_or(0, |(_, f)| f.control),
+            ),
+            bounds: ClosureBounds::default(),
             fx,
             fx_read: Vec::new(),
-            mode: mode(items, owner),
-            own: sig.map_or_else(Vec::new, |(_, f)| f.needs.clone()),
-            installs: Vec::new(),
-            needs: Vec::new(),
-            control_uses: Vec::new(),
-            checking_closures: Vec::new(),
-            closure_control: HashMap::new(),
-            own_control: sig.map_or(0, |(_, f)| f.control),
             owner,
             owner_args: sig.map_or_else(Vec::new, |(s, _)| s.generics.identity()),
             closures: Vec::new(),
-            runtime_installs: Vec::new(),
             closure_calls: Vec::new(),
             stored: Vec::new(),
-            boxed_hint: None,
-            set_hint: None,
-            lend: None,
-            lends_base: false,
             lending: HashSet::new(),
-            stored_ctx: Vec::new(),
-            bound_control: Vec::new(),
-            bound_seen: Vec::new(),
             met: Vec::new(),
-            seen_hint: None,
             opaque_hint: None,
             spawns: Vec::new(),
             result_closures: HashSet::new(),
@@ -750,14 +745,11 @@ impl<'a> Checker<'a> {
             copy_reqs: Vec::new(),
             assoc_eqs: Vec::new(),
             dim_reqs: Vec::new(),
-            hint: None,
             refined_results: HashMap::new(),
-            sig_hint: None,
             anon_fails: Vec::new(),
             stored_anons: HashSet::new(),
             literals: Vec::new(),
             unit_pending: Vec::new(),
-            sum_target: None,
             out: Inference {
                 expr_types: vec![Ty::Error; body.exprs.len()],
                 pat_types: vec![Ty::Error; body.pats.len()],
@@ -965,9 +957,8 @@ impl<'a> Checker<'a> {
                 .collect(),
             _ => Vec::new(),
         };
-        self.seen_hint = Some((seen.clone(), true));
+        self.hints.seen.set(parts.chan, (seen.clone(), true));
         let chan = self.infer(parts.chan);
-        self.seen_hint = None;
         let received = match &chan {
             Ty::Closure(c) => match self.norm(&c.ret) {
                 Ty::Ref(_, r) => match self.norm(&r) {
@@ -992,8 +983,9 @@ impl<'a> Checker<'a> {
                 };
                 seen.push(items.seen_as(&t));
                 params.push(t);
-                self.seen_hint = Some((seen, true));
-                self.sig_hint = Some((params, Some(self.fn_ret.clone())));
+                self.hints.seen.set(parts.done, (seen, true));
+                let sig = (params, self.fn_ret.clone());
+                self.hints.method.set(parts.done, sig);
                 self.infer(parts.done);
             }
             None => self.report(
@@ -1131,77 +1123,33 @@ struct Checker<'a> {
     deferred: DeferredChecks,
     /// The holes written with their own unit (`{x:[_]}`, `unit.fmt.2`), and their types.
     own_units: Vec<(ExprId, Ty)>,
-    /// Where errors raised here go, innermost last.
-    fail_cx: Vec<FailCx>,
-    /// The call a `?` or `?!` is around, while it is checked.
-    marked: Option<ExprId>,
-    /// The errors of the marked call, once it is found to be one that can fail.
-    call_fails: Option<Ty>,
+    /// Where the errors raised here go.
+    raised: Raised,
+    /// What is known of the expressions about to be checked.
+    hints: Hints,
+    /// The effects around what is being checked, and what its calls need of them.
+    scope: EffectScope,
+    /// What the calls' closure bounds say of the closures given for them.
+    bounds: ClosureBounds,
     /// Every function's effects and errors.
     fx: &'a Effects,
     /// The functions whose effects and errors the body's calls read from `fx`.
     fx_read: Vec<u32>,
-    /// How the body's needs are met.
-    mode: Mode,
-    /// The function's own effects, in order.
-    own: Vec<Ty>,
-    /// The `with` expressions around what is being checked, innermost last, with the effects
-    /// each installs.
-    installs: Vec<(ExprId, Vec<Ty>)>,
-    /// The needs of the calls checked so far.
-    needs: Vec<Need>,
-    /// Each call's control effects, with where it is.
-    control_uses: Vec<(crate::Control, TextRange)>,
-    /// The closures whose bodies are being checked, innermost last.
-    checking_closures: Vec<u32>,
-    /// Each closure's calls' control effects, as recorded in `control_uses`: a closure bound to
-    /// a local and later boxed as a `Box<dyn Fn… with …>` meets its type's
-    /// (`expr.closure.stored.1`), and no longer the function's.
-    closure_control: HashMap<u32, Vec<(crate::Control, TextRange)>>,
-    /// The function's own control effects.
-    own_control: crate::Control,
     /// The function or test being checked.
     owner: Item,
     /// Its type parameters, as types.
     owner_args: Vec<Ty>,
     /// The closures checked so far, innermost first.
     closures: Vec<ExprId>,
-    /// Each `with Runtime = …` (`task.runtime.1`): where, and whether a `with` is around it.
-    runtime_installs: Vec<(TextRange, bool)>,
     /// The calls of closures: the call, its callee, the callee's type and its arguments' tuple.
     closure_calls: Vec<(ExprId, ExprId, Ty, Ty)>,
     /// The closures kept in a `Box<dyn Fn…>`, with that `dyn` type and where: they own what
     /// they capture (`expr.closure.stored.1`).
     stored: Vec<(Ty, Ty, TextRange)>,
-    /// A closure passed to a call whose result is expected to be a `Box<dyn Fn…>`, and that
-    /// `dyn` type, which gives the closure's parameters their types.
-    boxed_hint: Option<(ExprId, Ty)>,
-    /// A struct, variant, tuple or array being built where a type holding an error set is
-    /// expected, and that type: its parts take their types from it (`err.set.2`).
-    set_hint: Option<(ExprId, Ty)>,
-    /// The argument of a call about to be checked: a `&mut` borrow of a refined value may be
-    /// lent as its base there, and nowhere else (`refine.base.1`).
-    lend: Option<ExprId>,
-    /// Whether the expression being coerced is such an argument.
-    lends_base: bool,
     /// The calls of `next` of the `for` loops over a lender (`expr.for.lend.1`).
     lending: HashSet<ExprId>,
-    /// The closures being checked whose control effects are met by their type or bound,
-    /// innermost last: stored closures (`expr.closure.stored.1`) and closures passed for a bound
-    /// that lists control effects (`expr.closure.control.1`). Each closure, the control effects
-    /// listed, and how many handlers are installed around it.
-    stored_ctx: Vec<(ExprId, crate::Control, usize)>,
-    /// The types a call's closure bounds bound, with the control effects each lists
-    /// (`expr.closure.control.1`): a closure checked as one of them has its control met there.
-    bound_control: Vec<(Ty, crate::Control)>,
-    /// The types a call's closure bounds bound, with what each bound declares of the
-    /// closure's parameters, and whether it declares a result that holds a borrow
-    /// (`view.borrow.2`).
-    bound_seen: Vec<(Ty, Vec<crate::Seen>, bool)>,
     /// The bounds met in the body, for what the closures they are met by may keep.
     met: Vec<keeping::Met>,
-    /// What the trait's method declares, for the method of an anonymous impl checked next.
-    seen_hint: Option<(Vec<crate::Seen>, bool)>,
     /// For a function whose result is `impl Fn…`: the type its body gives, and the closure
     /// type as a stored one's, which a closure written for it takes (`expr.closure.result.1`).
     opaque_hint: Option<(Ty, Ty)>,
@@ -1225,12 +1173,8 @@ struct Checker<'a> {
     /// The units given for unit parameters bounded by a dimension (`unit.param.3`), each with
     /// the dimension and where: checked once units are inferred.
     dim_reqs: Vec<(Ty, crate::units::Dim, TextRange)>,
-    /// For a closure about to be checked: the type expected of it.
-    hint: Option<closures::Hint>,
     /// The literals that may be a function's refined result, with the refined type.
     refined_results: HashMap<ExprId, Ty>,
-    /// For an anonymous impl's method about to be checked: its parameters' and result types.
-    sig_hint: Option<(Vec<Ty>, Option<Ty>)>,
     /// Anonymous impls' methods, and the errors their trait's methods allow.
     anon_fails: Vec<(ExprId, Ty)>,
     /// The anonymous impls kept in a `Box<dyn Trait>`, which own what they capture
@@ -1241,9 +1185,6 @@ struct Checker<'a> {
     literals: Vec<(ExprId, IntValue)>,
     /// The unit conversions found (`unit.conv.1`), whose factors are known once the units are.
     unit_pending: Vec<units::Pending>,
-    /// A sum or difference checked against a quantity type, and that type's unit, which its
-    /// operands are converted to (`unit.op.add.1`).
-    sum_target: Option<(ExprId, crate::units::UnitTy)>,
     /// The locals declared without a value (`let x;`), which `=` gives one even if they are not
     /// `mut`: the borrow checker sees that it does so once (`stmt.let.uninit.1`).
     late: HashSet<LocalId>,
@@ -1358,6 +1299,12 @@ impl Checker<'_> {
     /// if it can: `!` goes anywhere, `&mut T` where `&T` is wanted, and a borrow where a raw
     /// pointer is.
     fn coerce(&mut self, found: &Ty, expected: &Ty) -> bool {
+        self.coerce_as(found, expected, false)
+    }
+
+    /// [`Checker::coerce`] of a value that is an argument of a call, if `arg`: a `&mut` borrow of
+    /// a refined value may be lent as its base there, and nowhere else (`refine.base.1`).
+    fn coerce_as(&mut self, found: &Ty, expected: &Ty, arg: bool) -> bool {
         let f = self.norm(found);
         let e = self.norm(expected);
         match (&f, &e) {
@@ -1383,7 +1330,7 @@ impl Checker<'_> {
             {
                 // Lent by `&mut` as its base, it can be changed to a value that is not the
                 // refinement's: so only to a call, which asks when it returns.
-                if *n && !self.lends_base {
+                if *n && !arg {
                     return false;
                 }
                 let a = self.norm(a);
@@ -1450,23 +1397,21 @@ impl Checker<'_> {
     /// [`Checker::check`] of an argument of a call, where a `&mut` borrow of a refined value
     /// may be lent as its base (`refine.base.1`).
     fn check_arg(&mut self, e: ExprId, expected: &Ty) -> Ty {
-        self.lend = Some(e);
-        self.check(e, expected)
+        self.check_as(e, expected, true)
     }
 
     fn check(&mut self, e: ExprId, expected: &Ty) -> Ty {
-        let lent = self.lend.take() == Some(e);
+        self.check_as(e, expected, false)
+    }
+
+    /// [`Checker::check`] of an argument of a call, if `arg`.
+    fn check_as(&mut self, e: ExprId, expected: &Ty, arg: bool) -> Ty {
         if matches!(self.body.exprs[e].kind, ExprKind::Closure { .. }) {
             // A closure boxed where a `Box<dyn Fn…>` is expected takes its types from that
             // (`expr.closure.stored.1`).
-            let hint = match self.boxed_hint.take() {
-                Some((c, d)) if c == e => d,
-                other => {
-                    self.boxed_hint = other;
-                    expected.clone()
-                }
-            };
-            self.hint = Some(closures::Hint(hint));
+            let hint = self.hints.boxed.take(e);
+            let hint = hint.unwrap_or_else(|| expected.clone());
+            self.hints.closure.set(e, hint);
         }
         if let ExprKind::Call { args, .. } = &self.body.exprs[e].kind
             && let [arg] = args.as_slice()
@@ -1475,7 +1420,7 @@ impl Checker<'_> {
             && Some(b) == self.items.lang(Lang::Box)
             && let d @ Ty::Dyn(..) = self.norm(&xs[0])
         {
-            self.boxed_hint = Some((*arg, d));
+            self.hints.boxed.set(*arg, d);
         }
         if let Some(t) = self.array_literal(e, expected) {
             return t;
@@ -1494,7 +1439,7 @@ impl Checker<'_> {
             self.body.exprs[e].kind
             && let Ty::Quantity(_, u) = self.norm(expected)
         {
-            self.sum_target = Some((e, u));
+            self.hints.sum.set(e, u);
         }
         // What is built where a type holding an error set is expected takes its parts' types
         // from it, so a member's error among them is widened to the set (`err.set.2`).
@@ -1504,7 +1449,7 @@ impl Checker<'_> {
         ) {
             let x = self.norm(expected);
             if x.any(&|t| matches!(t, Ty::Errors(_))) {
-                self.set_hint = Some((e, x));
+                self.hints.built.set(e, x);
             }
         }
         let t = self.infer(e);
@@ -1516,14 +1461,11 @@ impl Checker<'_> {
         if let Ty::Ref(true, _) = self.norm(&t) {
             self.check_unique(e);
         }
-        self.lend = None;
-        if !self.unsize(e, &t, expected) && !self.unit_coercion(e, &t, expected) {
-            self.lends_base = lent;
-            let ok = self.coerce(&t, expected);
-            self.lends_base = false;
-            if !ok {
-                self.unit_mismatch(e, expected, &t);
-            }
+        if !self.unsize(e, &t, expected)
+            && !self.unit_coercion(e, &t, expected)
+            && !self.coerce_as(&t, expected, arg)
+        {
+            self.unit_mismatch(e, expected, &t);
         }
         t
     }
