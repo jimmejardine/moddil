@@ -903,7 +903,8 @@ is written in several mods.
   `zone.moddil`, `mods/text` `diff.moddil`, `mods/compress` `tar.moddil`, `mods/serde`
   `toml.moddil` and `mods/runtime` `root.moddil`.
 - Hexadecimal written and read: `mods/crypto` (`hex`, `digit`), `mods/crypto/vectors` (`hex`,
-  `unhex`), `mods/text` (`hex`) and `mods/trace` `otlp.moddil` (`hex16`).
+  `unhex`), `mods/text` (`hex`) and `mods/trace` `otlp.moddil` (`hex16`); and once more in the
+  tests of `mods/compress`, `mods/serde` and `mods/image` (`bytes_of`, 16 lines each).
 
 **P168. Small things written twice in the front end and the runtime** (`crates/sema`,
 `crates/mir`, `crates/project`, `crates/conformance`; each S). Found by the codebase review of
@@ -967,6 +968,31 @@ January 2027.
   `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant) and
   `crates/moddil` `tests/cli.rs` (8). Each waits for the state it needs, so a loaded machine
   neither fails them nor is waited for.
+
+**P171. What the Moddil sources repeat for want of a way to say it once** (the prelude,
+`mods/`, `crates/sema`; the first L, with a decision on its syntax; the rest S or M). Found by
+the codebase review of January 2027.
+- The prelude writes each integer type's methods out in full: `convert.moddil` has twelve
+  `impl`s of 70 to 90 lines (`int`, `i8` … `isize`), the same but for the type's name, 870
+  lines for 80; `float.moddil` does so for its four types. An `impl` written once for a list
+  of types (`impl for T in (i8, i16, …)`, or a template applied to the primitive types), which
+  the checker expands. It is what a user's mod needs for its own families of types too (L).
+- A derive's template repeats its checks of the attributes in each `impl` it makes:
+  `mods/serde` `lib.moddil` has 52 lines twice (`serialize` and `deserialize`, the `rename_all`
+  checks), and `mods/cli` 57 lines twice (an argument made from a field, for a command and
+  for a subcommand). Each becomes a `const fn` the two call; if a `const fn` cannot yet
+  report an error on a field it is given (`f.error`), that is what is built.
+- `mods/compress` has the writer of bits twice (`flate.moddil` and `zstd.moddil`, a `Writer`
+  of 20 lines and its methods), and `mods/crypto` `chacha.moddil` and `mods/rand` each write
+  ChaCha's quarter round and block: `rand` uses `crypto`'s, or both use one in the prelude's
+  reach.
+- `mods/collections`' persistent and plain structures share their walks (`tree.moddil` and
+  `persistent_tree.moddil`; `deque.moddil`, `persistent_list.moddil` and
+  `persistent_vec.moddil`), 8 or 9 lines at a time: small, and a sign of the iterator each
+  could be given by one helper.
+- `crates/wasm` `core.mjs` is the whole JavaScript runtime in one file of 2,060 lines (tasks,
+  channels, files, the network, the GPU): modules by subject, joined when the package is
+  made.
 
 ## Showcases
 
