@@ -943,6 +943,31 @@ more in 110,000. The largest:
 - `tests/stdio.rs`, `web.rs`, `ffi.rs` and `link.rs` each have their own copy of the same
   helpers (`built`, `text`, `tmp`).
 
+**P170. Files that hold several subjects, and names passed as text** (`crates/rt`,
+`crates/conformance`, `crates/sema`, `mods/cli`; each M). Found by the codebase review of
+January 2027.
+- `crates/rt` `run.rs` (2,430 lines) is three things: the tasks' scheduling (its first 1,440
+  lines), the 41 `os_…` and `gpu_…` functions compiled code calls (750 lines) and the
+  channels' (250). The OS functions become a module that asks the scheduler only to park
+  and wake a task; so do the channels'.
+- `crates/conformance` `lib.rs` (1,210 lines) holds the six runners (430 lines: the
+  interpreter, the three native ones, LLVM and WASM, each an `impl Implementation`), beside
+  the suite that runs them: the runners become a module that gives the suite a list.
+- `crates/sema` `items.rs` (2,500 lines) defines the item tree's data (`FnSig`, `AdtDef`,
+  `TraitDef`, …) and, in one `impl ItemTree` of 920 lines, every question asked of it.
+  `mods/cli` is one file of 1,330 lines: the description of a command (`Arg`, `Command`), the
+  scan of the arguments and the `Cli` trait.
+- A float function's name is text from the compiler to the runtime: `crates/rt` `num.rs`
+  matches 34 names (`"sqrt"`, `"sin"`, …) twice, for `f64` and `f32`, with a list of them in
+  `lib.rs`, where `crates/mir` has `FloatOp`. The runtime takes the operation's number, from
+  an enum both use. A template's predicates (`is_unit`, `is_positional`, `has_attr`, …) are
+  likewise matched as text where they are evaluated (`crates/sema` `lower/templates.rs`), with
+  no list a diagnostic could offer from.
+- Tests that wait a fixed time for another thread to get somewhere: `crates/os`'s
+  `interrupt_tests.rs` and `aio/cancel_tests.rs` (7 sleeps each, a `SETTLE` constant) and
+  `crates/moddil` `tests/cli.rs` (8). Each waits for the state it needs, so a loaded machine
+  neither fails them nor is waited for.
+
 ## Showcases
 
 The applications built with Moddil: each proves a part of the language on a real program, and
