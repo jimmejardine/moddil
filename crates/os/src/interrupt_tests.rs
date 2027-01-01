@@ -1,0 +1,254 @@
+//! A file function that waits for the OS on its own thread, ended from another
+//! ([`crate::interrupt`]), on what stays under way until something ends it: a pipe nothing
+//! has written to, and one nothing reads.
+
+use std::io::Write;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use crate::aio::cancel_tests::{Pipe, pipe};
+use crate::files::{AMBIENT, CANCELLED, Files, Handle, READ};
+use crate::interrupt::{Interrupter, begin};
+
+/// How long a test waits for what must come.
+const LONG: Duration = Duration::from_secs(30);
+/// How long a test lets a call be, for its thread to be waiting at the OS.
+const SETTLE: Duration = Duration::from_millis(50);
+
+/// The near end of `p`, open for reading.
+fn near(files: &mut Files, p: &Pipe) -> Handle {
+    let id = files.open(AMBIENT, &p.path, READ);
+    assert!(id >= 0, "{} opened: {id}", p.path);
+    files.handle(id).expect("open")
+}
+
+/// `io`, as a call of a thread of its own that can be ended: what ends it, and what gives its
+/// result.
+fn called<R: Send + 'static>(
+    io: impl FnOnce() -> R + Send + 'static,
+) -> (Interrupter, mpsc::Receiver<R>) {
+    let (told, ender) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let call = begin();
+        told.send(call.interrupter()).expect("told");
+        let r = io();
+        drop(call);
+        let _ = tx.send(r);
+    });
+    (ender.recv_timeout(LONG).expect("begun"), rx)
+}
+
+/// A read of one byte of `h`, on a thread of its own: its result and the byte.
+fn read(h: &Handle) -> (Interrupter, mpsc::Receiver<(i64, u8)>) {
+    let h = h.clone();
+    called(move || {
+        let mut b = [0u8];
+        (h.read(&mut b), b[0])
+    })
+}
+
+/// A read of a pipe with nothing in it, asked to end, is `CANCELLED`, having taken nothing:
+/// what is written afterwards is the next read's.
+#[test]
+fn a_read_asked_to_end_took_nothing() {
+    let mut files = Files::default();
+    let mut p = pipe("interrupt-read");
+    let h = near(&mut files, &p);
+    let (end, r) = read(&h);
+    std::thread::sleep(SETTLE);
+    assert!(r.try_recv().is_err(), "under way: the pipe is empty");
+    end.interrupt();
+    assert_eq!(r.recv_timeout(LONG).expect("ended").0, CANCELLED);
+    p.far.write_all(b"x").expect("written");
+    let (_, r) = read(&h);
+    assert_eq!(r.recv_timeout(LONG).expect("read"), (1, b'x'));
+}
+
+/// A call asked to end before its thread waits at the OS does not wait there.
+#[test]
+fn a_read_asked_to_end_before_it_began_does_not_wait() {
+    let mut files = Files::default();
+    let p = pipe("interrupt-before");
+    let h = near(&mut files, &p);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let call = begin();
+        call.interrupter().interrupt();
+        let mut b = [0u8];
+        let _ = tx.send(h.read(&mut b));
+    });
+    assert_eq!(rx.recv_timeout(LONG).expect("ended"), CANCELLED);
+}
+
+/// The race: a byte written as its read is asked to end is read by that read, or by the
+/// next: in neither order is it lost, or read twice.
+#[test]
+fn a_byte_written_as_its_read_is_asked_to_end_is_read_once() {
+    let mut files = Files::default();
+    let mut p = pipe("interrupt-race");
+    let h = near(&mut files, &p);
+    let (mut kept, mut ended) = (0, 0);
+    for i in 0..400u32 {
+        let byte = (i % 251) as u8;
+        let (end, r) = read(&h);
+        // Its thread is waiting at the OS, or about to.
+        std::thread::sleep(Duration::from_micros(300));
+        let go = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                go.wait();
+                // Sooner or later than the write: after none to 60 microseconds, by turns.
+                let wait = Duration::from_micros(u64::from(i % 16) * 4);
+                let from = std::time::Instant::now();
+                while from.elapsed() < wait {
+                    std::hint::spin_loop();
+                }
+                end.interrupt();
+            });
+            go.wait();
+            p.far.write_all(&[byte]).expect("written");
+        });
+        match r.recv_timeout(LONG).expect("ended") {
+            (1, got) => {
+                assert_eq!(got, byte, "round {i}");
+                kept += 1;
+            }
+            (CANCELLED, _) => {
+                let (_, r) = read(&h);
+                assert_eq!(r.recv_timeout(LONG).expect("read"), (1, byte), "round {i}");
+                ended += 1;
+            }
+            other => panic!("round {i}: {other:?}"),
+        }
+    }
+    eprintln!("the read kept its byte {kept} times, and was ended {ended} times");
+}
+
+/// The opening of a FIFO nothing has opened the other end of waits for one: asked to end, it
+/// is `CANCELLED`, and nothing is open.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_opening_of_a_fifo_asked_to_end_opened_nothing() {
+    let path = crate::aio::cancel_tests::fifo("interrupt-open");
+    let (end, r) = called(move || Files::default().open(AMBIENT, &path, READ));
+    std::thread::sleep(SETTLE);
+    assert!(r.try_recv().is_err(), "under way: no other end");
+    end.interrupt();
+    assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
+}
+
+/// A write the kernel took some of, and was then asked to end, is `CANCELLED`: the first of
+/// its bytes are in the pipe, in order, and none of the rest.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    let mut files = Files::default();
+    let mut p = pipe("interrupt-partial");
+    let id = files.open(AMBIENT, &p.path, crate::files::WRITE);
+    let h = files.handle(id).expect("open");
+    // More than a pipe holds (64 KiB, unless the system says otherwise).
+    let bytes: Vec<u8> = (0..4usize << 20).map(|i| (i % 253) as u8).collect();
+    let all = bytes.clone();
+    let (end, r) = called(move || h.write(&all));
+    std::thread::sleep(SETTLE);
+    assert!(r.try_recv().is_err(), "under way: the pipe is full");
+    end.interrupt();
+    assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
+    // What the pipe holds, without waiting for more.
+    // SAFETY: the far end's descriptor, open.
+    #[allow(unsafe_code)]
+    unsafe {
+        let fd = p.far.as_raw_fd();
+        libc::fcntl(
+            fd,
+            libc::F_SETFL,
+            libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
+        );
+    }
+    let mut got = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        match p.far.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("the pipe read: {e}"),
+        }
+    }
+    assert!(!got.is_empty() && got.len() < bytes.len(), "{}", got.len());
+    assert!(got == bytes[..got.len()], "the first bytes, in order");
+}
+
+/// A write to a pipe whose reader took the first of its bytes and no more, asked to end, is
+/// `CANCELLED`: those bytes were read, in order, and none of the rest is there to read.
+#[cfg(windows)]
+#[test]
+fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
+    #![allow(unsafe_code)]
+    use std::io::Read;
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+    use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+    let path = format!(
+        r"\\.\pipe\moddil-os-interrupt-{}-partial",
+        std::process::id()
+    );
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SAFETY: a new pipe's server end, with one instance, which `far` owns.
+    let server = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_INBOUND,
+            0,
+            1,
+            4096,
+            4096,
+            0,
+            std::ptr::null(),
+        )
+    };
+    assert!(server as isize != -1, "a pipe");
+    // SAFETY: the server's handle, just made.
+    let mut far = unsafe { std::fs::File::from_raw_handle(server as _) };
+    // The near end, open to write, for overlapped I/O as every file of this crate's is: a
+    // pipe is not opened by the modes that make a file.
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true);
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
+    let near = o.open(&path).expect("the near end");
+    let h = Handle::opened(near, crate::files::WRITE).expect("a handle");
+    let bytes: Vec<u8> = (0..1usize << 20).map(|i| (i % 253) as u8).collect();
+    let all = bytes.clone();
+    let (end, r) = called(move || h.write(&all));
+    std::thread::sleep(SETTLE);
+    let early = r.try_recv();
+    assert!(
+        early.is_err(),
+        "under way: nothing reads yet, not {early:?}"
+    );
+    let mut got = vec![0u8; 1000];
+    far.read_exact(&mut got).expect("the first bytes");
+    std::thread::sleep(SETTLE);
+    assert!(r.try_recv().is_err(), "under way: nothing reads the rest");
+    end.interrupt();
+    assert_eq!(r.recv_timeout(LONG).expect("ended"), CANCELLED);
+    assert!(got == bytes[..1000], "the first bytes, in order");
+    // What is left of it to read, its writer's end being closed: what follows, and not all.
+    let mut rest = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        match far.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => rest.extend_from_slice(&buf[..n]),
+        }
+    }
+    eprintln!(
+        "{} more bytes of the ended write were in the pipe",
+        rest.len()
+    );
+    assert!(rest.len() < bytes.len() - 1000, "{}", rest.len());
+    assert!(rest == bytes[1000..1000 + rest.len()], "in order");
+}

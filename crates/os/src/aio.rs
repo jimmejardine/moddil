@@ -62,7 +62,7 @@ mod walk;
 mod iocp;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
-mod cancel_tests;
+pub(crate) mod cancel_tests;
 
 /// The most bytes one read, or one step of a write, asks the OS for.
 const CHUNK: usize = 1 << 30;
@@ -361,24 +361,7 @@ pub fn able(file: &Handle, sync: bool) -> bool {
 /// OS's side, once it has completed, or at once if it failed to start.
 #[must_use]
 pub fn submit(file: &Handle, op: Op, wake: Box<dyn FnOnce() + Send>) -> Pending {
-    let (kind, at, buf) = match op {
-        Op::Read { at, len } => (Kind::Read, at, vec![0; len.min(CHUNK)]),
-        Op::Write { at, bytes } => (Kind::Write, at, bytes),
-        Op::Sync { data_only } => (Kind::Sync { data_only }, None, Vec::new()),
-    };
-    let shared = Arc::new(Shared {
-        #[cfg(windows)]
-        // SAFETY: an `OVERLAPPED` of zeros is a valid one.
-        ov: UnsafeCell::new(unsafe { std::mem::zeroed() }),
-        file: file.clone(),
-        kind,
-        at,
-        buf: UnsafeCell::new(buf),
-        written: AtomicUsize::new(0),
-        cancelling: AtomicBool::new(false),
-        result: AtomicI64::new(UNDONE),
-        wake: Mutex::new(Some(wake)),
-    });
+    let shared = made(file, op, wake);
     #[cfg(target_os = "linux")]
     let id = uring::start(&shared);
     #[cfg(windows)]
@@ -392,6 +375,28 @@ pub fn submit(file: &Handle, op: Op, wake: Box<dyn FnOnce() + Send>) -> Pending 
         0
     };
     Pending { shared, id }
+}
+
+/// Operation `op` on `file`, not yet under way.
+fn made(file: &Handle, op: Op, wake: Box<dyn FnOnce() + Send>) -> Arc<Shared> {
+    let (kind, at, buf) = match op {
+        Op::Read { at, len } => (Kind::Read, at, vec![0; len.min(CHUNK)]),
+        Op::Write { at, bytes } => (Kind::Write, at, bytes),
+        Op::Sync { data_only } => (Kind::Sync { data_only }, None, Vec::new()),
+    };
+    Arc::new(Shared {
+        #[cfg(windows)]
+        // SAFETY: an `OVERLAPPED` of zeros is a valid one.
+        ov: UnsafeCell::new(unsafe { std::mem::zeroed() }),
+        file: file.clone(),
+        kind,
+        at,
+        buf: UnsafeCell::new(buf),
+        written: AtomicUsize::new(0),
+        cancelling: AtomicBool::new(false),
+        result: AtomicI64::new(UNDONE),
+        wake: Mutex::new(Some(wake)),
+    })
 }
 
 #[cfg(test)]

@@ -105,6 +105,19 @@ pub(super) fn cancel(s: &Shared) {
     unsafe { CancelIoEx(h, s.ov.get()) };
 }
 
+/// A step of operation `s`, which nothing issued, completes as the port is told one has:
+/// having moved `n` bytes, with the error `failed` if it did not succeed.
+#[cfg(test)]
+pub(super) fn completes(s: &Arc<Shared>, n: usize, failed: Option<u32>) {
+    let p = port().expect("a completion port");
+    let key = s.ov.get() as usize;
+    p.ops
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, s.clone());
+    p.complete(key, n, failed);
+}
+
 impl Port {
     /// Issues operation `s`, or the rest of a write.
     fn issue(&self, s: &Shared) {

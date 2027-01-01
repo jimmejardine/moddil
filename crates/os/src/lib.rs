@@ -39,6 +39,8 @@ use std::time::Duration;
 pub mod aio;
 pub mod files;
 pub mod interrupt;
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod interrupt_tests;
 pub mod net;
 mod out;
 mod stdin;

@@ -15,13 +15,13 @@ const LONG: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(50);
 
 /// A pipe by its path, and its far end, which this test keeps open and writes to.
-struct Pipe {
-    path: String,
-    far: std::fs::File,
+pub(crate) struct Pipe {
+    pub(crate) path: String,
+    pub(crate) far: std::fs::File,
 }
 
 #[cfg(target_os = "linux")]
-fn fifo(name: &str) -> String {
+pub(crate) fn fifo(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("moddil-os-cancel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
     let path = dir.join(name);
@@ -35,7 +35,7 @@ fn fifo(name: &str) -> String {
 /// A pipe nothing has written to. Its far end is open to read and write, which a FIFO's
 /// opening does not wait for.
 #[cfg(target_os = "linux")]
-fn pipe(name: &str) -> Pipe {
+pub(crate) fn pipe(name: &str) -> Pipe {
     let path = fifo(name);
     let far = std::fs::OpenOptions::new()
         .read(true)
@@ -47,7 +47,7 @@ fn pipe(name: &str) -> Pipe {
 
 /// A pipe nothing has written to: the far end is its server's, which writes.
 #[cfg(windows)]
-fn pipe(name: &str) -> Pipe {
+pub(crate) fn pipe(name: &str) -> Pipe {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
     use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
@@ -377,6 +377,48 @@ fn a_write_cancelled_part_of_the_way_wrote_its_first_bytes() {
     );
     assert!(!got.is_empty() && got.len() < bytes.len(), "{}", got.len());
     assert!(got == bytes[..got.len()], "the first bytes, in order");
+}
+
+/// A write with a position, of which the OS took the first bytes before it was asked to end,
+/// is `CANCELLED`, and leaves the position past those bytes: the next write goes on from
+/// there. The completion is given to the port as the OS would give it, since a disk takes a
+/// write whole.
+#[cfg(windows)]
+#[test]
+fn a_write_cancelled_part_of_the_way_leaves_the_position_past_what_it_wrote() {
+    use crate::files::{CURRENT, WRITE};
+    if threads() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("moddil-os-cancel-pos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let mut files = Files::default();
+    let id = files.open(AMBIENT, &dir.join("f").to_string_lossy(), WRITE);
+    assert!(id >= 0, "{id}");
+    assert_eq!(files.write(id, b"abc"), 0);
+    let h = files.handle(id).expect("open");
+    assert!(super::able(&h, false));
+    let (tx, rx) = mpsc::channel();
+    let op = Op::Write {
+        at: None,
+        bytes: b"0123456789".to_vec(),
+    };
+    let s = super::made(
+        &h,
+        op,
+        Box::new(move || {
+            let _ = tx.send(());
+        }),
+    );
+    s.cancelling
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    super::iocp::completes(&s, 4, None);
+    rx.recv_timeout(LONG).expect("woken");
+    assert_eq!(
+        s.result.load(std::sync::atomic::Ordering::Acquire),
+        CANCELLED
+    );
+    assert_eq!(files.seek(id, 0, CURRENT), 7);
 }
 
 /// A walk asked to end goes no further than the step the kernel had done: a directory on the
