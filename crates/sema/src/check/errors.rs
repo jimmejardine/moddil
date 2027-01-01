@@ -27,7 +27,7 @@ pub enum Propagated {
 impl Checker<'_> {
     /// `members` raised at `range`: they go to the innermost context that takes them.
     pub(super) fn deliver(&mut self, members: &[Ty], range: TextRange) {
-        let ds = (self.raised).raise(members, range, &mut self.out.escaping_errors);
+        let ds = (self.raised).raise(members, range, &mut self.out.escaping.errors);
         self.out.diagnostics.extend(ds);
     }
 

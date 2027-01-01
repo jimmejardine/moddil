@@ -465,7 +465,7 @@ impl Builder<'_> {
     pub(super) fn use_part(&mut self, e: ExprId, v: Local, ty: &Ty) -> Operand {
         let op = self.use_place(Place::local(v), ty);
         if matches!(&op, Operand::Move(p) if *p == Place::local(v)) {
-            self.moved_parts.insert(e);
+            self.shown.moved(e);
         }
         op
     }
@@ -593,7 +593,7 @@ impl Builder<'_> {
                 Operand::Move(Place::local(t))
             });
         }
-        if let Some(&(v, _)) = self.recording.get(&e) {
+        if let Some((v, _)) = self.shown.awaited(e) {
             self.eval_into(v, e);
             // Used as any value is: moved if it is not `Copy`, so `assert(f(v))` with `f` taking
             // `v` gives it away, and the part's local is not dropped again after.

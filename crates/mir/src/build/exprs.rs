@@ -5,7 +5,7 @@ use moddil_sema::hir::{
     Align, Arm, BinaryOp, ExprId, ExprKind, FmtPiece, Halt, Handler, LocalId, LogicOp, PatKind,
     Radix, Spec, Stmt, UnaryOp,
 };
-use moddil_sema::{Callee, Container, Item, ItemTree, Ty};
+use moddil_sema::{Callee, Container, Evidence, Item, ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use super::places::Found;
@@ -176,7 +176,7 @@ impl Builder<'_> {
     /// [`Builder::eval_into`], once any conversion to a `dyn` borrow is done.
     fn eval_dyn_part(&mut self, dest: Local, e: ExprId) {
         // Each part is built once, so it leaves the table as it is built.
-        if let Some((v, flag)) = self.recording.remove(&e) {
+        if let Some((v, flag)) = self.shown.take(e) {
             self.eval_plain(v, e);
             self.cfg
                 .assign(flag, Rvalue::Use(Operand::Const(Const::Bool(true))));
@@ -194,17 +194,16 @@ impl Builder<'_> {
     /// method's receiver), it is shown from there, as are the places it is a field of: they are
     /// not computed, so not copied, and stay where they are.
     pub(super) fn part_in_place(&mut self, e: ExprId) {
-        let Some(&(_, evaluated)) = self.recording.get(&e) else {
+        let Some((_, evaluated)) = self.shown.awaited(e) else {
             return;
         };
         let Some(place) = self.place_of(e) else {
             return;
         };
-        self.recording.remove(&e);
         self.cfg
             .assign(evaluated, Rvalue::Use(Operand::Const(Const::Bool(true))));
         let mark = self.cfg.mark();
-        self.parts_in_place.insert(e, (place, mark));
+        self.shown.in_place(e, place, mark);
         if let ExprKind::Field { base, .. } = self.hir.exprs[e].kind {
             self.part_in_place(base);
         }
@@ -454,8 +453,7 @@ impl Builder<'_> {
             }
             ExprKind::Logic(op, l, r) => self.logic(dest, op, l, r),
             ExprKind::Compare { first, rest } => {
-                self.compare_expr = e;
-                self.compare(dest, first, &rest);
+                self.compare(e, dest, first, &rest);
             }
             ExprKind::Assign { target, op, value } => {
                 self.assignment(dest, e, target, op, value, range);
@@ -812,31 +810,16 @@ impl Builder<'_> {
             let evaluated = self.temp(Ty::Bool);
             self.cfg
                 .assign(evaluated, Rvalue::Use(Operand::Const(Const::Bool(false))));
-            self.recording.insert(x, (value, evaluated));
-            parts.push(AssertPart {
+            self.shown.await_part(x, value, evaluated);
+            let part = AssertPart {
                 range: self.range(x),
                 value: Place::local(value),
                 evaluated,
-            });
+            };
+            parts.push((x, part));
         }
         let c = self.operand(cond, &[]);
-        for x in &exprs {
-            self.recording.remove(x);
-        }
-        // A part moved away has no value left to show (and reading it would read what its new
-        // owner may have freed).
-        let mut kept = Vec::with_capacity(parts.len());
-        for (x, mut part) in exprs.iter().zip(parts) {
-            let mut moved = self.moved_parts.remove(x);
-            if let Some((p, mark)) = self.parts_in_place.remove(x) {
-                // Shown where it lives, unless the rest of the condition moved it away.
-                moved |= self.cfg.moved_since(&mark, p.local);
-                part.value = p;
-            }
-            if !moved {
-                kept.push(part);
-            }
-        }
+        let kept = self.shown.finish(parts, &self.cfg);
         self.cfg.push(Statement::Assert {
             cond: c,
             expected: true,
@@ -1437,7 +1420,7 @@ impl Builder<'_> {
                 self.scopes.push(ScopeItem::MeterPop);
                 self.cfg.node = self.scopes.node();
             }
-            self.installed.insert((e, k), Place::local(installed));
+            (self.handlers).put(Evidence::Install(e, k), Place::local(installed));
         }
         // What the block allocates is a view of its allocator (`alloc.view.1`).
         let outer = self.cfg.alloc_in.len();

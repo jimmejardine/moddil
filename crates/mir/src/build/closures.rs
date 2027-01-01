@@ -40,10 +40,7 @@ impl Builder<'_> {
                     self.cfg.assign(t, Rvalue::Ref(m, place));
                     Operand::Move(Place::local(t))
                 }
-                Capture::Evidence(Evidence::Param(i)) => Operand::Copy(self.evidence[&i].clone()),
-                Capture::Evidence(Evidence::Install(w, k)) => {
-                    Operand::Copy(self.installed[&(w, k)].clone())
-                }
+                Capture::Evidence(ev) => Operand::Copy(self.handlers.place(ev)),
             };
             ops.push(op);
         }
@@ -53,10 +50,7 @@ impl Builder<'_> {
 
     /// Where the handler `ev` names is, here.
     pub(super) fn evidence_place(&self, ev: Evidence) -> Place {
-        match ev {
-            Evidence::Param(i) => self.evidence[&i].clone(),
-            Evidence::Install(w, k) => self.installed[&(w, k)].clone(),
-        }
+        self.handlers.place(ev)
     }
 
     /// The type of argument `e` as [`Builder::operand`] passes it: after its conversion, if it

@@ -139,6 +139,42 @@ impl Callee {
     }
 }
 
+/// What a body does that its function's callers see, where the function does not declare it.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct Escaping {
+    /// The effects the body needs that nothing in it meets, each once.
+    needs: Vec<Ty>,
+    /// The errors that leave the body.
+    errors: Vec<Ty>,
+    /// The control effects the body needs.
+    control: crate::Control,
+}
+
+impl Escaping {
+    /// Whether nothing escapes: no handler is needed, no error leaves, nothing suspends.
+    fn is_empty(&self) -> bool {
+        self.needs.is_empty() && self.errors.is_empty() && self.control == 0
+    }
+
+    fn need(&mut self, effect: Ty) {
+        if !self.needs.contains(&effect) {
+            self.needs.push(effect);
+        }
+    }
+
+    /// Adds what escapes to `f`, its function's effects so far.
+    fn add_to(&self, f: &mut FnEffects) {
+        let mut needs = f.needs.clone();
+        needs.extend(self.needs.iter().cloned());
+        f.needs = needs::canonical(needs);
+        let mut fails = f.fails.members();
+        fails.extend(self.errors.iter().cloned());
+        fails.retain(|t| !t.has_error());
+        f.fails = Ty::errors(fails);
+        f.control |= self.control;
+    }
+}
+
 /// The types of a body's expressions, patterns and locals, the functions its calls and
 /// operators run, and the type errors found.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -206,13 +242,7 @@ pub struct Inference {
     /// The functions named where a C function pointer is wanted (`type.fnptr.1`), by the
     /// expression naming them.
     fn_ptrs: HashMap<ExprId, u32>,
-    /// For a function whose effects are inferred: the effects its body needs that nothing in it
-    /// meets.
-    escaping_needs: Vec<Ty>,
-    /// For a function whose errors are inferred: the errors that leave its body.
-    escaping_errors: Vec<Ty>,
-    /// For a function whose effects are inferred: the control effects its body needs.
-    escaping_control: crate::Control,
+    escaping: Escaping,
     captures: HashMap<ExprId, Vec<Capture>>,
     passes_on: HashSet<ExprId>,
     /// For a function whose result type is `impl Trait`: the type its body gives
@@ -1003,11 +1033,7 @@ impl<'a> Checker<'a> {
     /// (`gpu.kernel.1`). Function `i` is the body's.
     fn kernel_effects(&mut self, i: u32) {
         let sig = &self.items.fns[i as usize];
-        if sig.is_kernel()
-            && (!self.out.escaping_needs.is_empty()
-                || !self.out.escaping_errors.is_empty()
-                || self.out.escaping_control != 0)
-        {
+        if sig.is_kernel() && !self.out.escaping.is_empty() {
             self.out.diagnostics.push(Diagnostic::error(
                 Code::E0221,
                 sig.name_range,

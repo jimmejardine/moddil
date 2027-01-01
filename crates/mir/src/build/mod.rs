@@ -1,8 +1,10 @@
 //! Building MIR from the typed HIR: the `mir` query.
 //!
-//! [`Builder`] lowers one body. It is made of two components with their own state:
+//! [`Builder`] lowers one body. It is made of components with their own state:
 //! - [`cfg::Cfg`]: the blocks and locals under construction and the block being filled;
-//! - [`scopes::Scopes`]: the open scopes and loops, and what leaving them undoes.
+//! - [`scopes::Scopes`]: the open scopes and loops, and what leaving them undoes;
+//! - [`shown::Shown`]: what a failed `assert` shows;
+//! - [`handlers::Handlers`]: where the handlers in scope are.
 //!
 //! The lowering itself is split by topic: [`places`] (places and operands), [`exprs`]
 //! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons).
@@ -11,7 +13,9 @@ use moddil_sema::Lang;
 use std::collections::{HashMap, HashSet};
 
 use moddil_sema::hir::{self, ExprId};
-use moddil_sema::{Callee, Container, Db, Inference, Item, ItemTree, Owner, Solver, Src, Ty};
+use moddil_sema::{
+    Callee, Container, Db, Evidence, Inference, Item, ItemTree, Owner, Solver, Src, Ty,
+};
 use moddil_syntax::TextRange;
 
 use crate::{
@@ -23,15 +27,19 @@ mod cfg;
 mod closures;
 mod errors;
 mod exprs;
+mod handlers;
 mod patterns;
 mod places;
 mod scopes;
 mod select;
+mod shown;
 mod units;
 
 use cfg::Cfg;
 use errors::{OnError, Target};
+use handlers::Handlers;
 use scopes::{ScopeItem, Scopes};
+use shown::Shown;
 
 /// The MIR of `owner`, or `None` if its file has errors.
 #[salsa::tracked(returns(ref))]
@@ -275,7 +283,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         if let Some(&(l, _)) = named {
             b.locals[idx(l)] = Some(local);
         }
-        b.evidence.insert(n, Place::local(local));
+        (b.handlers).put(Evidence::Param(n), Place::local(local));
     }
     for &(local, pat) in &hir.param_pats {
         let place = Place::local(b.local(local));
@@ -440,12 +448,7 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
             moddil_sema::Capture::Local(l, _) => {
                 b.captured.insert(l, field.deref());
             }
-            moddil_sema::Capture::Evidence(moddil_sema::Evidence::Param(i)) => {
-                b.evidence.insert(i, field);
-            }
-            moddil_sema::Capture::Evidence(moddil_sema::Evidence::Install(w, k)) => {
-                b.installed.insert((w, k), field);
-            }
+            moddil_sema::Capture::Evidence(ev) => b.handlers.put(ev, field),
         }
     }
     for (i, (pat, _)) in params.iter().enumerate() {
@@ -478,17 +481,8 @@ struct Builder<'a> {
     scopes: Scopes,
     /// The MIR local of each HIR local, once declared.
     locals: Vec<Option<Local>>,
-    /// While an `assert`'s condition is built: for each of its parts, the locals holding its
-    /// value and whether it was evaluated.
-    recording: HashMap<ExprId, (Local, Local)>,
-    /// The parts of the `assert` being built whose values were moved away (to a call that takes
-    /// them, say), so a failure cannot show them: their locals are empty then.
-    moved_parts: HashSet<ExprId>,
-    /// The parts of the `assert` being built that are borrowed where they live, not computed
-    /// into a local of their own (a method's receiver): the place a failure shows.
-    parts_in_place: HashMap<ExprId, (Place, Vec<(usize, bool)>)>,
-    /// The comparison chain being built.
-    compare_expr: ExprId,
+    /// What the `assert`s being built show if they fail.
+    shown: Shown,
     /// Where an error raised now goes, innermost last.
     targets: Vec<Target>,
     /// For a call marked with `?` or `?!`: what happens to its error.
@@ -499,11 +493,8 @@ struct Builder<'a> {
     binds: Vec<patterns::Bound>,
     /// Every function's effects and errors.
     fx: &'a moddil_sema::Effects,
-    /// Where the function's own handlers are, by their index in its needs: its hidden
-    /// parameters, or, in a closure's body, its captures.
-    evidence: HashMap<usize, Place>,
-    /// Where the handlers each `with` installs are: by the `with` and the handler's index.
-    installed: HashMap<(ExprId, usize), Place>,
+    /// Where the handlers in scope are.
+    handlers: Handlers,
     /// For a local holding a view a call gave: the refined values that call was lent as less
     /// than they are, which the view may still borrow (`refine.base.3`). They are asked their
     /// predicates when something is written through it.
@@ -566,18 +557,14 @@ impl<'a> Builder<'a> {
             cfg: Cfg::new(body),
             scopes: Scopes::new(),
             locals: vec![None; hir.locals.len()],
-            recording: HashMap::new(),
-            moved_parts: HashSet::new(),
-            parts_in_place: HashMap::new(),
-            compare_expr: ExprId::from_raw(la_arena::RawIdx::from_u32(0)),
+            shown: Shown::default(),
             targets: vec![Target::Out],
             on_error: HashMap::new(),
             selectables: selectables(db, program, hir, types),
             params: Vec::new(),
             binds: Vec::new(),
             fx: moddil_sema::effects(db, program),
-            evidence: HashMap::new(),
-            installed: HashMap::new(),
+            handlers: Handlers::default(),
             uncoerced: None,
             unconverted: None,
             lent_on: HashMap::new(),

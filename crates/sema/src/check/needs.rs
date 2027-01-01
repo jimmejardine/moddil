@@ -82,7 +82,7 @@ pub(crate) fn inferred(items: &ItemTree, i: u32) -> bool {
 }
 
 /// `ts` in the canonical order of an effect set, each once.
-fn canonical(mut ts: Vec<Ty>) -> Vec<Ty> {
+pub(super) fn canonical(mut ts: Vec<Ty>) -> Vec<Ty> {
     ts.retain(|t| !t.has_error());
     ts.sort_by_key(|t| format!("{t:?}"));
     ts.dedup();
@@ -284,14 +284,7 @@ pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
         let read = read.iter().map(|&g| (g, grown[g as usize])).collect();
         let f = &fx.fns[i as usize];
         let mut next = f.clone();
-        let mut needs = f.needs.clone();
-        needs.extend(out.escaping_needs.iter().cloned());
-        next.needs = canonical(needs);
-        let mut fails = f.fails.members();
-        fails.extend(out.escaping_errors.iter().cloned());
-        fails.retain(|t| !t.has_error());
-        next.fails = Ty::errors(fails);
-        next.control |= out.escaping_control;
+        out.escaping.add_to(&mut next);
         let types = out;
         checked.insert(i, Checked { types, read, times });
         if next == *f {
@@ -493,7 +486,7 @@ impl Checker<'_> {
         for (missing, range) in self.scope.take_missing_control() {
             let name = crate::items::show_control(missing);
             match self.scope.mode() {
-                Mode::Inferred => self.out.escaping_control |= missing,
+                Mode::Inferred => self.out.escaping.control |= missing,
                 Mode::Entry(_) => {}
                 Mode::Written | Mode::Method => self.report(
                     Code::E0603,
@@ -546,11 +539,7 @@ impl Checker<'_> {
                 found.push(Evidence::Param(usize::MAX));
                 let name = show_effect(&t);
                 match self.scope.mode() {
-                    Mode::Inferred => {
-                        if !self.out.escaping_needs.contains(&t) {
-                            self.out.escaping_needs.push(t);
-                        }
-                    }
+                    Mode::Inferred => self.out.escaping.need(t),
                     Mode::Written => self.report(
                         Code::E0603,
                         n.range,

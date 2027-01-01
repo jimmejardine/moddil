@@ -87,10 +87,15 @@ impl Builder<'_> {
         self.cfg.assign(dest, Rvalue::Binary(op, a, b));
     }
 
-    /// `a < b <= c`: each operand once, left to right, stopping at the first comparison that
+    /// `e`, `a < b <= c`: each operand once, left to right, stopping at the first comparison that
     /// fails.
-    pub(super) fn compare(&mut self, dest: Local, first: ExprId, rest: &[(CompareOp, ExprId)]) {
-        let e = self.compare_expr;
+    pub(super) fn compare(
+        &mut self,
+        e: ExprId,
+        dest: Local,
+        first: ExprId,
+        rest: &[(CompareOp, ExprId)],
+    ) {
         if self.types.compare_callee(e, 0).is_some() {
             return self.compare_traits(e, dest, first, rest);
         }
