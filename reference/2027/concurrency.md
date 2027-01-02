@@ -210,16 +210,15 @@ run it: so under the parallel runtime a run whose calls are long is shared out t
 `limit: n`, `n` tasks share the items out.
 
 **task.each.1** `items.parallel_for_each_mut(f)`, for a `&mut` slice, an array or a `Vec`, calls
-`f` with a `&mut` borrow of each item, each call in a task: the items are halved, and each half
-again, a task for each half down to one item, its half its own to change. The first call to fail cancels the
-others, and the call fails with its error; what the calls that ended had changed stays changed.
-`limit: n` splits the items into `n` runs of as near one length as halving gives, a task for
-each, which takes its items in turn.
+`f` with a `&mut` borrow of each item, in tasks that share the items out as `parallel_map`'s do
+(**task.map.3**). The first call to fail cancels the others, and the call fails with its error;
+what the calls that ended had changed stays changed. `limit: n` splits the items into `n` runs of
+as near one length as halving gives, a task for each, which takes its items in turn.
 
 **task.reduce.1** `items.parallel_reduce(identity, f, combine)` calls `f` with a borrow of each
-item, each call in a task, and joins the results with `combine`: an item's result is `f`'s, and
-a run's is `combine` of its two halves' results, the first half's first. The halves are of the
-items alone, at `len / 2`, so the calls of `combine` are the same every run and on every
+item, in tasks, as `parallel_map` does, and joins the results with `combine`: an item's result is
+`f`'s, and a run's is `combine` of its two halves' results, the first half's first. The halves are
+of the items alone, at `len / 2`, so the calls of `combine` are the same every run and on every
 runtime, and a `combine` that is not exact (a sum of floats) gives the same result each time;
 it is to be associative only for the result to be that of the items in turn. With no items the
 result is `identity`, which is not used otherwise. The first call of `f` to fail cancels the

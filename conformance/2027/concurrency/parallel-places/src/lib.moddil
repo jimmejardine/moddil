@@ -1,4 +1,4 @@
-// covers: task.map.1, task.map.3
+// covers: task.map.1, task.map.3, task.each.1, task.reduce.1
 //
 // `parallel_map` writes each result where the `Vec` it gives holds it. However the calls end,
 // each result made is dropped once, and a place no call filled is not dropped. There are more
@@ -233,4 +233,87 @@ test "results with no size, and none" {
     all.parallel_map(|_| ()).len()  // => 2500
     ;
     all[..0].parallel_map(|i| i.to_string()).len()  // => 0
+}
+
+/// What `parallel_reduce` of `items` gives with `mixed`, by the rule: the halves' results.
+fn halves(items: &[int]) -> int {
+    let n = items.len();
+    if n == 1 { items[0] } else { mixed(halves(&items[..n / 2]), halves(&items[n / 2..])) }
+}
+
+/// Neither associative nor commutative: what is joined with what shows.
+fn mixed(a: int, b: int) -> int {
+    a *% 31 +% (b ^ 5)
+}
+
+test "parallel_reduce joins the halves' results, however the items are shared out" {
+    let all = items();
+    let mut wrong = 0;
+    for n in [1, 2, 3, 1023, 1024, 1025, 2047, 2049, 2500] {
+        if all[..n].parallel_reduce(0, |i| *i, mixed) != halves(&all[..n]) {
+            wrong += 1;
+        }
+    }
+    wrong  // => 0
+}
+
+test "parallel_reduce drops each result it made, its own and those joined" {
+    let tally = Tally::new();
+    let last = items().parallel_reduce(tally.result(0), |i| tally.result(if *i == 0 { 2499 } else { *i - 1 }), |_, b| b);
+    last.i  // => 2498
+    ;
+    drop(last);
+    tally.made()  // => 2501
+    ;
+    total(&tally.live)  // => 0
+    ;
+    let tally = Tally::new();
+    let r = try {
+        items().parallel_reduce(Made { i: -1, live: tally.live[0].get() }, |i| {
+            if *i == 2100 { fail(Oops { i: *i }) }
+            tally.result(*i)
+        }, |_, b| b)?
+    };
+    match r {
+        Ok(_)  => -1,
+        Err(e) => e.i,
+    }  // => 2100
+    ;
+    // The identity was not made by `result`, and is dropped too.
+    total(&tally.live)  // => -1
+}
+
+test "parallel_for_each_mut changes each item once, and keeps what changed before a failure" {
+    let mut all = items();
+    all.parallel_for_each_mut(|x| {
+        if *x % 50 == 7 {
+            sleep(Duration::millis(1));
+        }
+        *x = *x * 2 + 1;
+    });
+    let mut wrong = 0;
+    for i in 0..ITEMS {
+        if all[i] != i * 2 + 1 {
+            wrong += 1;
+        }
+    }
+    wrong  // => 0
+    ;
+    let r = try {
+        all.parallel_for_each_mut(|x| {
+            if *x == 4001 {
+                sleep(Duration::millis(1));
+                fail(Oops { i: *x })
+            }
+            *x = 0;
+        })?
+    };
+    r  // => Err(Oops { i: 4001 })
+    ;
+    for i in 0..ITEMS {
+        if all[i] != (if i == 2000 { 4001 } else { 0 }) {
+            wrong += 1;
+        }
+    }
+    wrong  // => 0
 }

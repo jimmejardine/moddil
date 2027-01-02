@@ -500,17 +500,32 @@ impl<T> [T] {
         self.parallel_map(|x| try { f(x)? }, limit: limit)
     }
 
-    // `f` of a `&mut` borrow of each item, each call in a task (`task.each.1`): the items are
-    // halved, each task's half its own to change. The first call to fail cancels the rest.
-    // With `limit`, the items are split into that many runs, a task for each.
+    // `f` of a `&mut` borrow of each item, in tasks (`task.each.1`), shared out as
+    // `__share_out` does. The first call to fail cancels the rest. With `limit`, the items are
+    // split into that many runs, a task for each, its run its own to change.
     fn parallel_for_each_mut<E>(&mut self, f: impl Fn(&mut T) with E, limit: int = 0) with spawn, suspend, E
         requires limit >= 0
     {
         let n = self.len();
-        __each_mut(self, &f, if limit == 0 || limit > n { n } else { limit })?;
+        if n == 0 {
+            return;
+        }
+        if limit != 0 {
+            return __each_mut(self, &f, if limit > n { n } else { limit })?;
+        }
+        let first: *mut T = &mut self[0];
+        __share_out(n, |i| {
+            // Sound: `i` is below `n`, so this is an item of `self`, which is not used until
+            // `__share_out` has given or failed, when every task it started has ended; and it
+            // calls this once for each `i`, so no other task has the item.
+            let item = unsafe("item `i`, which is this call's alone") {
+                &mut *core::ptr::add_mut(first, i)
+            };
+            f(item)?
+        })?;
     }
 
-    // `f` of each item, each call in a task, the results joined by `combine` (`task.reduce.1`):
+    // `f` of each item, in tasks, the results joined by `combine` (`task.reduce.1`):
     // the two halves' results, each half's from its own halves', so the calls of `combine` are
     // the same whatever runs the tasks. `identity` is the result of no items.
     fn parallel_reduce<A, E>(&self, identity: A, f: impl Fn(&T) -> A with E, combine: impl Fn(A, A) -> A) -> A with spawn, suspend, E {
@@ -822,11 +837,13 @@ fn __each_mut<T, E, F: Fn(&mut T) with E>(items: &mut [T], f: &F, tasks: int) wi
 }
 
 // `f` of each of `items`, of which there is one at least, joined by `combine`: the two halves
-// each in a task, down to one item.
+// each in a task, down to `__GRAIN` items, whose results are made first and then joined as their
+// halves and quarters would be.
 fn __reduce_halves<T, A, E, F: Fn(&T) -> A with E, C: Fn(A, A) -> A>(items: &[T], f: &F, combine: &C) -> A with spawn, suspend, E {
     let n = items.len();
-    if n == 1 {
-        (*f)(&items[0])?
+    if n <= __GRAIN {
+        let results = items.parallel_map(|x| (*f)(x)?)?;
+        __joined(&mut results.into_iter(), n, combine)
     } else {
         let mid = n / 2;
         let mut left: Option<A> = None;
@@ -840,6 +857,18 @@ fn __reduce_halves<T, A, E, F: Fn(&T) -> A with E, C: Fn(A, A) -> A>(items: &[T]
             })?;
         })?;
         (*combine)(left ?! "the half's task ended", right ?! "the half's task ended")
+    }
+}
+
+// The next `n` of `results`, one at least, joined: the first half's with the rest's.
+fn __joined<A, C: Fn(A, A) -> A>(results: &mut IntoIter<A>, n: int, combine: &C) -> A {
+    if n == 1 {
+        results.next() ?! "a result for each item"
+    } else {
+        let mid = n / 2;
+        let left = __joined(results, mid, combine);
+        let right = __joined(results, n - mid, combine);
+        (*combine)(left, right)
     }
 }
 
