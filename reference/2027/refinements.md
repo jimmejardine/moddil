@@ -15,18 +15,21 @@ The base holds nothing that changes without the value being changed (**refine.sh
 
 **refine.pure.1** A predicate gives the same answer for the same value, whenever and wherever
 it is asked: it is pure as a contract is (**contract.2**, E1102), and nothing it calls, in any
-depth, gives what can differ for the same value (E1102, at the refinement, naming the calls
-that lead there): the time (`elapsed()`), what the OS, a GPU, a task or a channel gives, how
+depth, gives what can differ for the same value (E1102, at each call in the predicate that leads
+there, naming the calls after it): the time (`elapsed()`), what the OS, a GPU, a task or a channel gives, how
 many owners or weak handles an `Rc`'s value has (`Rc::strong_count`, `Rc::weak_count`), whether
 a `Weak`'s value is still there (`upgrade`), what a cell holds (`UnsafeCell::get`, and so a
-lock), how much storage a buffer has (`capacity()`, which a clone need not keep), or a C
-function. A method of a trait called through a bound (`type AllGood<T: Chk> = Vec<T> where
+lock), how much storage a buffer has (`capacity()`, which a clone need not keep; what the prelude
+asks of it to know when to grow is not such), whether there is room for storage (a `try_` form), a
+hash and the order a `HashMap` or a `HashSet` is in (`hash_of`, `iter()`: the run's hash seed is in
+them, and a literal is asked when compiling), where a value is (`core::ptr::addr_eq`), a C function, or a `fn` value, which may be C's. A method of a trait called through a bound (`type AllGood<T: Chk> = Vec<T> where
 self[0].good();`) is the impl's of each type the refinement is used with, wherever the program's
 code reaches it, generic code included: `AllGood<Clock>` is refused where `Clock`'s `good` reads
 the time. A predicate may trap (an overflow, an index out of bounds), as any code may. In a
-program that reaches more than 10,000 instances of generic code, the instances are not walked: a
-refinement with no type parameters is checked from its own predicate all the same, and one with
-type parameters, whose uses only that walk finds, is an error (E1004).
+program that reaches more than 100,000 instances of generic code, which no walk of them ends
+soon, a refinement with no type parameters is checked from its own predicate all the same, and
+one with type parameters, whose uses only that walk finds, is an error (E1004). One whose
+instances have no end is E0211 (**generic.grow.1**).
 
 **type.alias.generic.1** An alias may be generic, `type Pairs<T> = Vec<(T, T)>;`: each use gives
 its parameters arguments (E0404 for another number), `Pairs<int>` being `Vec<(int, int)>`, or

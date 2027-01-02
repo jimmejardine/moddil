@@ -1,5 +1,6 @@
 use moddil_sema::{Database, Program};
 
+use super::consts::within;
 use super::diagnostics;
 
 /// Where a `compile_error` in a tag's text is reported (`comptime.error.1`): `start` and `end`
@@ -65,8 +66,8 @@ fn an_evaluated_error_in_a_template_is_reported_once() {
 /// trait's const, as a literal whose type is a type parameter, is an error (E1004) where it is.
 #[test]
 fn what_too_many_instances_leave_unchecked_is_reported() {
-    // Four generic functions, each calling the next for ten more types: 11,110 instances.
-    let types: Vec<String> = (0..10).map(|i| format!("T{i}")).collect();
+    // Four generic functions, each calling the next for five more types: 780 instances.
+    let types: Vec<String> = (0..5).map(|i| format!("T{i}")).collect();
     let structs: String = types.iter().map(|t| format!("struct {t} {{}}\n")).collect();
     let calls = |name: &str, given: &str| -> String {
         (types.iter())
@@ -84,7 +85,8 @@ fn what_too_many_instances_leave_unchecked_is_reported() {
     let reported = |text: String| {
         let db = Database::default();
         let file = Program::single(&db, "t.moddil".to_string(), text.clone());
-        let d = diagnostics(&db, file);
+        assert_eq!(within(&db, file, 10_000), []);
+        let d = within(&db, file, 500);
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].code, moddil_sema::Code::E1004);
         let r = d[0].range;
@@ -98,4 +100,25 @@ fn what_too_many_instances_leave_unchecked_is_reported() {
         if scale > 2 { None } else { Some(Cents { units }) }\n    }\n}\n\
         fn price<T: FromDecimalLiteral>() -> T {\n    0.105\n}\n";
     assert_eq!(reported(format!("{a_literal}{many}")), "0.105");
+    // A predicate, an invariant and a promise of no storage, each with type parameters
+    // (`refine.pure.1`, `contract.invariant.1`, `alloc.none.1`).
+    let a_predicate = "type NE<T> = Vec<T> where self.len() > 0;\n";
+    assert_eq!(reported(format!("{a_predicate}{many}")), "NE");
+    let an_invariant = "struct Some2<T> {\n    v: Vec<T>,\n    invariant v.len() == 2\n}\n";
+    assert_eq!(
+        reported(format!("{an_invariant}{many}")),
+        "invariant v.len() == 2"
+    );
+    let a_promise = "#[no_alloc]\nfn same<T>(x: T) -> T {\n    x\n}\n";
+    assert_eq!(reported(format!("{a_promise}{many}")), "same");
+    // One with none is checked from itself, where that is all it may run.
+    let alone = "type Ne = Vec<int> where self.len() > 0;\n\
+        #[no_alloc]\nfn same(x: int) -> int {\n    x\n}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), format!("{alone}{many}"));
+    assert_eq!(within(&db, file, 500), []);
+    // What a `dyn` value's method runs, its maker says, whom the walk may not reach.
+    let a_dyn = "trait Say {\n    fn say(&self) -> int;\n}\n\
+        #[no_alloc]\nfn says(s: &dyn Say) -> int {\n    s.say()\n}\n";
+    assert_eq!(reported(format!("{a_dyn}{many}")), "says");
 }

@@ -9,6 +9,7 @@
 //! `alloc = "checked"`, with a form that traps (`alloc.checked.1`: E0615).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use moddil_mir::{FrozenValue, TrapClass};
 use moddil_sema::hir::{ExprId, ExprKind, TagText};
@@ -21,6 +22,11 @@ use moddil_interp::{Stop, Value, evaluate, frozen, frozen_instance, frozen_item,
 /// no errors, those of evaluating its const items when compiling (E1004), and of a value that
 /// cannot be static data (E1008).
 pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    within(db, program, LIMIT)
+}
+
+/// [`diagnostics`], with at most `limit` instances of the program's code walked.
+pub(crate) fn within(db: &dyn Db, program: Program, limit: usize) -> Vec<Diagnostic> {
     let mut out = moddil_mir::diagnostics(db, program).clone();
     if moddil_mir::has_errors(db, program) {
         return out;
@@ -130,10 +136,16 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             &sizes.check(&closed, None),
         ));
     }
-    out.extend(check_growth(db, program));
-    out.extend(check_instances(db, program, &generic, &mut sizes));
-    out.extend(check_allocation(db, program));
-    out.extend(check_predicates(db, program));
+    let walks = Walks::new(db, program, limit);
+    // A program whose instances have no end is not checked for each: that is its error.
+    match walks.growth() {
+        Some(grows) => out.extend(grows),
+        None => {
+            out.extend(check_instances(&walks, &generic, &mut sizes));
+            out.extend(check_allocation(&walks));
+            out.extend(check_predicates(&walks));
+        }
+    }
     // In order, and what a template's impls each have, once (`comptime.template.2`).
     moddil_sema::settle(&mut out);
     out
@@ -424,13 +436,9 @@ impl<'a> Sizes<'a> {
 /// `const { }` blocks whose types name a type parameter, each evaluated when compiling
 /// (`comptime.static.1`, `comptime.block.2`). A program of more instances than are walked has
 /// one error (E1004), at the first of these.
-fn check_instances(
-    db: &dyn Db,
-    program: Program,
-    generic: &Generic,
-    sizes: &mut Sizes<'_>,
-) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
+fn check_instances(walks: &Walks<'_>, generic: &Generic, sizes: &mut Sizes<'_>) -> Vec<Diagnostic> {
+    let Walks { db, program, .. } = *walks;
+    let (items, mono) = (walks.items, &walks.mono);
     let values = generic_values(db, program);
     if generic.refined.is_empty()
         && generic.decimals.is_empty()
@@ -439,11 +447,8 @@ fn check_instances(
     {
         return Vec::new();
     }
-    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let roots = written(db, program);
-    let settled = settled(db, program);
-    let Some(all) = moddil_mir::collect_above(&mono, &roots, CAP, &settled) else {
-        return unchecked(db, program, generic, &values);
+    let Some(all) = &walks.reached else {
+        return unchecked(walks, generic, &values);
     };
     let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
     let mut out = Vec::new();
@@ -551,141 +556,293 @@ fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
         .collect()
 }
 
-/// The refinements whose predicate is not a matter of the value alone (`refine.pure.1`: E1102,
-/// at the refinement). A predicate, in each instance of it the program reaches, calls nothing
-/// that reads the clock, the OS, a task or a channel, a cell, an `Rc`'s counts, whether a
-/// `Weak`'s value is still there, or how much storage a buffer has ([`moddil_mir::observes`],
-/// [`moddil_mir::observer`]), itself or through what it calls: what a trait's method does for
-/// the type a use gives the refinement counts, as that type's impl has it. In a program of more
-/// instances than are walked ([`CAP`]), a refinement with no parameters is checked from its
-/// own predicate, and one with parameters, whose instances the walk would find, is an error
-/// (E1004): no predicate is left unchecked without a word.
-fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
-    // Each predicate's functions, and the refinement they are of.
-    let mut of: HashMap<FnId, TypeId> = HashMap::new();
-    let mut generic = false;
-    for (t, def) in items.types.entries() {
-        let Some(r) = &def.refinement else { continue };
-        if !items.fns[r.holds].src.is_file() {
-            continue;
-        }
-        generic = generic || !def.params.is_empty();
-        for f in [Some(r.holds), Some(r.check), r.holds_ref]
-            .into_iter()
-            .flatten()
-        {
-            of.insert(f, t);
+/// The most instances of a program's code that are walked ([`within`]): past it, what is
+/// checked for each instance cannot be, which is an error where it is (E1004). It is as many
+/// as a back end lists of a program before it compiles it.
+const LIMIT: usize = 100_000;
+
+/// The walks of a program's instances that the checks here read: each is made once.
+struct Walks<'a> {
+    db: &'a dyn Db,
+    program: Program,
+    items: &'a moddil_sema::ItemTree,
+    mono: moddil_mir::Mono<'a>,
+    /// The most instances walked.
+    limit: usize,
+    /// The code the program's own reaches, but not through that of a mod checked before
+    /// ([`settled`]): `None` past the limit, or where the instances have no end.
+    reached: Option<moddil_mir::Reached>,
+    /// Where they have no end, the one that shows it.
+    grows: Option<moddil_mir::Instance>,
+    /// The calls of all the program may run, made when first asked for: `None` past the limit.
+    calls: std::cell::OnceCell<Option<moddil_mir::CallGraph>>,
+}
+
+impl<'a> Walks<'a> {
+    fn new(db: &'a dyn Db, program: Program, limit: usize) -> Self {
+        let mono = moddil_mir::Mono::new(db, program, *program.target(db));
+        let settled = settled(db, program);
+        let (reached, grows) =
+            match moddil_mir::collect_above(&mono, &written(db, program), limit, &settled) {
+                Ok(reached) => (Some(reached), None),
+                Err(grows) => (None, grows),
+            };
+        Walks {
+            db,
+            program,
+            items: moddil_sema::item_tree(db, program),
+            mono,
+            limit,
+            reached,
+            grows,
+            calls: std::cell::OnceCell::new(),
         }
     }
+
+    /// The calls of all the code the program's own reaches, with the predicates and the
+    /// invariants that have no type parameters, reached or not: whatever a value in it was
+    /// made as, the code that made it is there.
+    fn calls(&self) -> Option<&moddil_mir::CallGraph> {
+        let make = || {
+            self.reached.as_ref()?;
+            let mut roots = written(self.db, self.program);
+            let more = Predicate::all(self.items).filter_map(|p| p.alone(self.items));
+            roots.extend(more.collect::<Vec<_>>());
+            moddil_mir::call_graph(&self.mono, &roots, self.limit)
+        };
+        self.calls.get_or_init(make).as_ref()
+    }
+
+    /// The calls of what `roots` alone reach, if that says all of what they may run: none of
+    /// it calls through a value that other code may have made.
+    fn calls_of(&self, roots: &[moddil_mir::Instance]) -> Option<moddil_mir::CallGraph> {
+        moddil_mir::call_graph(&self.mono, roots, self.limit).filter(|g| !g.open)
+    }
+
+    /// A generic function the program reaches with type arguments that grow at each call of
+    /// itself (`generic.grow.1`): its instances have no end, and no program can hold them all
+    /// (E0211, at the function).
+    fn growth(&self) -> Option<Vec<Diagnostic>> {
+        let (Item::Fn(f) | Item::Closure(Home::Fn(f), _)) = self.grows.as_ref()?.item else {
+            return None;
+        };
+        let sig = &self.items.fns[f];
+        let message = format!(
+            "`{}` is reached with type arguments that grow without end: each instance of it \
+             reaches one with other, larger type arguments (`f::<T>` calling `f::<Option<T>>`), \
+             and a program holds every instance it can reach",
+            sig.name
+        );
+        let d = Diagnostic::error(Code::E0211, sig.name_range, message);
+        Some(moddil_sema::in_file(self.items, Item::Fn(f), &[d]))
+    }
+
+    /// What a check that cannot be made says: that it `reaches more than n instances`.
+    fn over(&self) -> String {
+        format!("reaches more than {} instances of generic code", self.limit)
+    }
+}
+
+/// What holds of every value of a type, which its predicate says (`refine.1`), or a struct's
+/// invariants (`contract.invariant.1`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Of {
+    Refinement(TypeId),
+    Struct(moddil_sema::AdtId),
+}
+
+/// A function that asks it.
+struct Predicate {
+    f: FnId,
+    of: Of,
+}
+
+impl Predicate {
+    /// Each there is in the program, in the order of the types.
+    fn all(items: &moddil_sema::ItemTree) -> impl Iterator<Item = Predicate> {
+        let refinements = items.types.entries().filter_map(|(t, def)| {
+            let r = def.refinement.as_ref()?;
+            let fs = [Some(r.holds), Some(r.check), r.holds_ref];
+            (items.fns[r.holds].src.is_file()).then_some((t, fs))
+        });
+        let refinements = refinements.flat_map(|(t, fs)| {
+            fs.into_iter()
+                .flatten()
+                .map(move |f| (Of::Refinement(t), f))
+        });
+        let invariant = items.lang(moddil_sema::LangTrait::Invariant);
+        let invariants = items.fns.entries().filter_map(move |(f, sig)| {
+            let moddil_sema::Container::Impl(k) = sig.container else {
+                return None;
+            };
+            let of = &items.impls[k];
+            let tr = of.trait_ref.as_ref()?;
+            (Some(tr.trait_) == invariant).then_some((Of::Struct(of.self_ty.adt()?), f))
+        });
+        refinements
+            .chain(invariants)
+            .map(|(of, f)| Predicate { f, of })
+    }
+
+    /// Whether what it asks has type parameters, and so an instance for each use.
+    fn generic(&self, items: &moddil_sema::ItemTree) -> bool {
+        !items.fns[self.f].generics.params.is_empty()
+    }
+
+    /// Its one instance, if it is not generic.
+    fn alone(&self, items: &moddil_sema::ItemTree) -> Option<moddil_mir::Instance> {
+        (!self.generic(items)).then(|| moddil_mir::Instance::new(Item::Fn(self.f), Vec::new()))
+    }
+
+    /// Where its type is named, as its file's diagnostics have it.
+    fn at(&self, items: &moddil_sema::ItemTree) -> TextRange {
+        match self.of {
+            Of::Refinement(t) => items.types[t].name_range,
+            Of::Struct(a) => items.adts[a].name_range,
+        }
+    }
+
+    /// What it is called, for the type arguments `targs`: `` the predicate of `Pos` ``.
+    fn name(&self, items: &moddil_sema::ItemTree, targs: &[Ty]) -> String {
+        let (what, name) = match self.of {
+            Of::Refinement(t) => ("the predicate of", &items.types[t].name),
+            Of::Struct(a) => ("an invariant of", &items.adts[a].name),
+        };
+        if targs.is_empty() {
+            return format!("{what} `{name}`");
+        }
+        let args: Vec<String> = targs.iter().map(|a| a.to_string()).collect();
+        format!("{what} `{name}<{}>`", args.join(", "))
+    }
+}
+
+/// The steps from a call to what it leads to, as they are shown: `a → b → …`. A call is as it
+/// is written, in code's letters; what is not a call, in words.
+fn shown_path<'s>(first: &'s str, rest: &[&'s str]) -> String {
+    let mut path = String::new();
+    for (k, step) in std::iter::once(&first).chain(rest).enumerate() {
+        if k == 6 && rest.len() > 6 {
+            path.push_str(" → …");
+            break;
+        }
+        if k > 0 {
+            path.push_str(" → ");
+        }
+        match step.split_once(' ') {
+            Some(("an" | "the", _)) => path.push_str(step),
+            _ => {
+                let _ = write!(path, "`{step}`");
+            }
+        }
+    }
+    path
+}
+
+/// The refinements whose predicate, and the structs whose invariants, are not a matter of the
+/// value alone (`refine.pure.1`, `contract.invariant.1`: E1102, at each call in it that leads
+/// to what is not, or at the struct's invariants). Such a predicate, in each instance of it the
+/// program reaches, calls what reads the clock, the OS, a task or a channel, a cell, an `Rc`'s
+/// counts, whether a `Weak`'s value is still there, or how much storage a buffer has
+/// ([`moddil_mir::observes`], [`moddil_mir::observer`]), itself or through what it calls: what a
+/// trait's method does for the type a use gives the refinement counts, as that type's impl has
+/// it. In a program of more instances than are walked, one with no parameters is checked from
+/// itself, where that says all it may run; any other is an error (E1004): none is left
+/// unchecked without a word.
+fn check_predicates(walks: &Walks<'_>) -> Vec<Diagnostic> {
+    let Walks { db, program, .. } = *walks;
+    let items = walks.items;
+    let settled = settled(db, program);
+    let of: HashMap<FnId, Predicate> = (Predicate::all(items))
+        .filter(|p| !settled(Item::Fn(p.f)))
+        .map(|p| (p.f, p))
+        .collect();
     if of.is_empty() {
         return Vec::new();
     }
-    // A refinement with no parameters has one instance; one with parameters has those the
-    // program's code reaches.
-    let mut roots: Vec<moddil_mir::Instance> = (of.iter())
-        .filter(|(_, t)| items.types[**t].params.is_empty())
-        .map(|(f, _)| moddil_mir::Instance::new(Item::Fn(*f), Vec::new()))
-        .collect();
-    roots.sort_by_key(|r| match r.item {
+    let mut alone: Vec<moddil_mir::Instance> = of.values().filter_map(|p| p.alone(items)).collect();
+    alone.sort_by_key(|r| match r.item {
         Item::Fn(f) => f,
         _ => FnId::new(0),
     });
-    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
     let mut out = Vec::new();
-    // The refinements that cannot be checked: E1004 at each, once.
+    // One that cannot be checked: E1004, at its type.
     let unchecked = |out: &mut Vec<Diagnostic>, generic: bool| {
         let mut told = HashSet::new();
-        let mut fs: Vec<(&FnId, &TypeId)> = of.iter().collect();
-        fs.sort();
-        for (&f, &t) in fs {
-            if items.types[t].params.is_empty() == generic || !told.insert(t) {
-                continue;
+        let mut ps: Vec<&Predicate> = of
+            .values()
+            .filter(|p| p.generic(items) == generic)
+            .collect();
+        ps.sort_by_key(|p| p.f);
+        for p in ps {
+            if told.insert(p.of) {
+                let message = format!(
+                    "checking that {} is a matter of the value alone {}",
+                    p.name(items, &[]),
+                    walks.over()
+                );
+                let d = Diagnostic::error(Code::E1004, p.at(items), message);
+                out.extend(moddil_sema::in_file(items, Item::Fn(p.f), &[d]));
             }
-            let d = Diagnostic::error(
-                Code::E1004,
-                items.types[t].name_range,
-                format!(
-                    "checking that the predicate of `{}` is a matter of the value alone \
-                     reaches more than {CAP} instances of generic code",
-                    items.types[t].name
-                ),
-            );
-            out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
         }
     };
-    let whole = if generic {
-        let mut all = roots.clone();
-        all.extend(written(db, program));
-        let graph = moddil_mir::call_graph(&mono, &all, CAP);
-        if graph.is_none() {
-            unchecked(&mut out, true);
-        }
-        graph
-    } else {
-        None
+    // From the predicates alone where that is all there is to read.
+    let few = match of.values().any(|p| p.generic(items)) || walks.calls.get().is_some() {
+        true => None,
+        false => walks.calls_of(&alone),
     };
-    // Past the cap, or with no refinement that has parameters: from the predicates alone.
-    let graph = match whole {
-        Some(g) => g,
-        None => match moddil_mir::call_graph(&mono, &roots, CAP) {
-            Some(g) => g,
-            None => {
-                unchecked(&mut out, false);
-                return out;
-            }
-        },
-    };
-    let way = graph.observing();
-    let mut seen = HashSet::new();
-    for i in 0..graph.instances.len() {
-        let moddil_mir::Code::Item(instance) = graph.instances.code(i) else {
-            continue;
-        };
-        let Item::Fn(f) = instance.item.owner() else {
-            continue;
-        };
-        let (Some(&t), Some(_)) = (of.get(&f), way[i]) else {
-            continue;
-        };
-        if !seen.insert((t, instance.targs.clone())) {
-            continue;
-        }
-        let shown = |step: &str| match step.split_once(' ') {
-            Some(("an" | "the", _)) => step.to_string(),
-            _ => format!("`{step}`"),
-        };
-        let steps = graph.observed(&way, i);
-        let mut path = String::new();
-        for (k, step) in steps.iter().enumerate() {
-            if k == 5 && steps.len() > 6 {
-                path.push_str(" → …");
-                break;
-            }
-            if k > 0 {
-                path.push_str(" → ");
-            }
-            path.push_str(&shown(step));
-        }
-        let name = if instance.targs.is_empty() {
-            items.types[t].name.clone()
-        } else {
-            let args: Vec<String> = instance.targs.iter().map(|a| a.to_string()).collect();
-            format!("{}<{}>", items.types[t].name, args.join(", "))
-        };
-        let d = Diagnostic::error(
-            Code::E1102,
-            items.types[t].name_range,
-            format!(
-                "the predicate of `{name}` is not a matter of the value alone: {path} gives \
-                 what can differ for the same value (the time, a count of owners, a buffer's \
-                 capacity, what a cell or a channel holds), so a value that passed could \
-                 stop meeting it with no change made to it"
-            ),
-        );
-        out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
+    if let Some(graph) = few.as_ref().or_else(|| walks.calls()) {
+        observing(items, graph, &of, &mut out);
+        return out;
+    }
+    unchecked(&mut out, true);
+    match walks.calls_of(&alone) {
+        Some(graph) => observing(items, &graph, &of, &mut out),
+        None => unchecked(&mut out, false),
     }
     out
+}
+
+/// [`check_predicates`], over the calls `graph` has.
+fn observing(
+    items: &moddil_sema::ItemTree,
+    graph: &moddil_mir::CallGraph,
+    of: &HashMap<FnId, Predicate>,
+    out: &mut Vec<Diagnostic>,
+) {
+    // The predicate an instance is code of, its closures' among it.
+    let asks = |i: usize| match graph.instances.code(i) {
+        moddil_mir::Code::Item(instance) => match instance.item.owner() {
+            Item::Fn(f) => of.get(&f).map(|p| (p, instance)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let way = graph.observing();
+    let calls = (graph.calls.iter())
+        // Its own closures answer for what they call, and a refinement's for its base's.
+        .filter(|c| way[c.to].is_some() && asks(c.to).is_none())
+        .map(|c| (c.from, c.range, &c.name, graph.observed(&way, c.to)));
+    let sites = (graph.observes.iter()).map(|s| (s.at, s.range, &s.name, Vec::new()));
+    let mut seen = HashSet::new();
+    for (from, range, name, rest) in sites.chain(calls) {
+        let Some((p, instance)) = asks(from) else {
+            continue;
+        };
+        if !seen.insert((p.of, &instance.targs, range, name)) {
+            continue;
+        }
+        let message = format!(
+            "{} is not a matter of the value alone: {} gives what can differ for the same \
+             value (the time, a count of owners, a buffer's capacity, what a cell or a channel \
+             holds, the run's hash seed), so a value that passed could stop meeting it with no change made to it",
+            p.name(items, &instance.targs),
+            shown_path(name, &rest)
+        );
+        // A drop has no place of its own.
+        let range = if range.is_empty() { p.at(items) } else { range };
+        let d = Diagnostic::error(Code::E1102, range, message);
+        out.extend(moddil_sema::in_file(items, Item::Fn(p.f), &[d]));
+    }
 }
 
 /// Where the program's code asks for storage and may not. A `#[no_alloc]` function, in each
@@ -693,26 +850,25 @@ fn check_predicates(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 /// may (`alloc.none.1`: E0614, at each such call). In a program whose manifest has
 /// `alloc = "checked"`, the code of its own mod does neither with a form that traps where
 /// there is no room (`alloc.checked.1`: E0615, at each such call in that code). Each says how
-/// the call leads to the storage asked for. In a program of more instances than are walked
-/// ([`CAP`]), a `#[no_alloc]` function with no type parameters is checked from itself; one
-/// with type parameters, and the manifest's `alloc = "checked"`, cannot be, which is an error
+/// the call leads to the storage asked for. In a program of more instances than are walked, a
+/// `#[no_alloc]` function with no type parameters is checked from itself, where that says all it
+/// may run; any other, and the manifest's `alloc = "checked"`, cannot be, which is an error
 /// (E1004): nothing is left unchecked without a word.
-fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
+fn check_allocation(walks: &Walks<'_>) -> Vec<Diagnostic> {
+    let Walks { db, program, .. } = *walks;
+    let items = walks.items;
     let checked = program.mods(db).first().is_some_and(|m| m.alloc_checked);
     if !checked && !items.fns.iter().any(|f| f.no_alloc) {
         return Vec::new();
     }
-    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let roots = written(db, program);
-    if let Some(graph) = moddil_mir::call_graph(&mono, &roots, CAP) {
-        return allocation_in(items, &graph, checked);
+    if let Some(graph) = walks.calls() {
+        return allocation_in(items, graph, checked);
     }
     let mut out = Vec::new();
-    let over = format!("reaches more than {CAP} instances of generic code");
+    let over = walks.over();
     // The manifest's rule is of all the mod's code: at the first of it the walk starts from.
     if checked {
-        let first = roots.iter().find_map(|r| {
+        let first = written(db, program).iter().find_map(|r| {
             let (range, module) = match r.item {
                 Item::Fn(f) => (items.fns[f].name_range, items.fns[f].module),
                 Item::Test(t) => (items.tests[t].name_range, items.tests[t].module),
@@ -726,33 +882,25 @@ fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         });
         out.extend(first.unwrap_or_default());
     }
-    let mut own = Vec::new();
     for (f, sig) in items.fns.entries() {
         if !sig.no_alloc || !sig.src.is_file() {
             continue;
         }
-        if sig.generics.params.is_empty() {
-            own.push(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
+        let generic = !sig.generics.params.is_empty();
+        let own = moddil_mir::Instance::new(Item::Fn(f), Vec::new());
+        let calls = if generic {
+            None
+        } else {
+            walks.calls_of(&[own])
+        };
+        if let Some(graph) = calls {
+            out.extend(allocation_in(items, &graph, false));
             continue;
         }
-        let message = format!(
-            "checking `#[no_alloc]` for each instance of `{}` the program reaches {over}",
-            sig.name
-        );
+        let each = if generic { "each instance of " } else { "" };
+        let message = format!("checking `#[no_alloc]` for {each}`{}` {over}", sig.name);
         let d = Diagnostic::error(Code::E1004, sig.name_range, message);
         out.extend(moddil_sema::in_file(items, Item::Fn(f), &[d]));
-    }
-    match moddil_mir::call_graph(&mono, &own, CAP) {
-        Some(graph) => out.extend(allocation_in(items, &graph, false)),
-        None => {
-            for r in &own {
-                let Item::Fn(f) = r.item else { continue };
-                let sig = &items.fns[f];
-                let message = format!("checking `#[no_alloc]` for `{}` {over}", sig.name);
-                let d = Diagnostic::error(Code::E1004, sig.name_range, message);
-                out.extend(moddil_sema::in_file(items, r.item, &[d]));
-            }
-        }
     }
     out
 }
@@ -823,20 +971,7 @@ fn allocation_in(
             if !seen.insert((code, instance.item.owner(), range)) {
                 continue;
             }
-            // A call as it is written, in code's letters; what is not a call, in words.
-            let shown = |step: &str| match step.split_once(' ') {
-                Some(("an" | "the", _)) => step.to_string(),
-                _ => format!("`{step}`"),
-            };
-            let mut path = shown(name);
-            for (k, step) in rest.iter().enumerate() {
-                if k == 5 && rest.len() > 6 {
-                    path.push_str(" → …");
-                    break;
-                }
-                path.push_str(" → ");
-                path.push_str(&shown(step));
-            }
+            let path = shown_path(name, &rest);
             let within = if instance.targs.is_empty() {
                 String::new()
             } else {
@@ -860,40 +995,16 @@ fn allocation_in(
     out
 }
 
-/// A generic function the program reaches with type arguments that grow at each call of
-/// itself (`generic.grow.1`): its instances have no end, and no program can hold them all
-/// (E0211, at the function).
-fn check_growth(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
-    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    let settled = settled(db, program);
-    let Some(instance) = moddil_mir::grows_above(&mono, &written(db, program), CAP, &settled)
-    else {
-        return Vec::new();
-    };
-    let (Item::Fn(f) | Item::Closure(Home::Fn(f), _)) = instance.item else {
-        return Vec::new();
-    };
-    let sig = &items.fns[f];
-    let message = format!(
-        "`{}` is reached with type arguments that grow without end: each instance of it \
-         reaches one with other, larger type arguments (`f::<T>` calling `f::<Option<T>>`), \
-         and a program holds every instance it can reach",
-        sig.name
-    );
-    let d = Diagnostic::error(Code::E0211, sig.name_range, message);
-    moddil_sema::in_file(items, Item::Fn(f), &[d])
-}
-
-/// The most instances walked: past it, a program's instances are not all checked.
-const CAP: usize = 10_000;
-
-/// For a program of more instances than are walked ([`CAP`]): E1004 at the first
+/// For a program of more instances than are walked ([`Walks::limit`]): E1004 at the first
 /// thing that leaves unchecked, a literal of `generic` or one of `values`.
-fn unchecked(db: &dyn Db, program: Program, generic: &Generic, values: &[Item]) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
-    let reaches =
-        format!("for each instance of the generic code it is in reaches more than {CAP} instances");
+fn unchecked(walks: &Walks<'_>, generic: &Generic, values: &[Item]) -> Vec<Diagnostic> {
+    let Walks {
+        db, program, limit, ..
+    } = *walks;
+    let items = walks.items;
+    let reaches = format!(
+        "for each instance of the generic code it is in reaches more than {limit} instances"
+    );
     let literals = (generic.refined.iter().map(|l| (l.0, l.1)))
         .chain(generic.decimals.iter().map(|l| (l.0, l.1)))
         .map(|(item, e)| {

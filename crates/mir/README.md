@@ -52,7 +52,9 @@ Moddil's **mid-level IR**, built from the typed HIR, and the passes over it
 
 `call_graph(program)` also says which instances reach what can differ for the same value (the
 time, a count of owners, a buffer's capacity, a cell, a C function: `observes`, `observer`), which
-the interpreter's checks ask of each refinement's predicate (`refine.pure.1`, E1102).
+`moddil-check` asks of each refinement's predicate and each struct's invariants (`refine.pure.1`,
+`contract.invariant.3`, E1102). `open` says whether it calls through a `dyn` or a `fn` value, which
+only a walk of the whole program knows the functions of.
 
 - **Checks:** `+`, `-`, `*`, `/`, negation and shifts are preceded by an `Overflows` test and an
   `Assert` with the `overflow` trap class; `/` and `%` by a zero test with `division by zero`.
@@ -702,7 +704,10 @@ its error again.
   than 16,384 types, and at the 4,097th instance of one function in a row, each reached
   from the last, as it does past `cap` instances: `grows(mono, roots, cap)` gives that instance, or the function of the program's
   own that reached it if it is the prelude's (a destructor's), a function that calls itself
-  with type arguments that grow, which the interpreter's checks report (`generic.grow.1`).
+  with type arguments that grow, which `moddil-check` reports (`generic.grow.1`). A check's walk
+  (`collect_above`, `call_graph`) that passes 10,000 instances starts again and takes what it
+  reached last, so that type arguments that grow are followed to where that shows, however many
+  instances each one reaches.
   It gives the code in the order first reached (breadth first, a body's in the body's
   order) and the C functions. `Instances` is that set of `Code`: each has an index and a
   symbol name (`symbol`: `_M`, the mod, the module's path, the type and trait, the name, the

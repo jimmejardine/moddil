@@ -64,7 +64,9 @@ instance of the same function it was reached from (a type a program writes 70 de
 nothing), or, written out, hold more than 16,384 types (`f::<T>` calling `f::<(T, T)>`, or a function that gives itself a closure that
 captured the one it was given, doubles them at each call); and at most 4,096 instances of one
 function reach each other in a row, which one that counts a const argument up passes
-(`f::<N>` calling `f::<{ N + 1 }>`).
+(`f::<N>` calling `f::<{ N + 1 }>`). It is found however many instances each one reaches
+(`f::<T>` calling `f::<(T, int)>` and `f::<(T, bool)>`), and is then the one error there is of the
+program's instances.
 
 **generic.borrow.1** A type argument may be a borrow, or hold one: `Some(&x)` is an
 `Option<&int>`. A type with such an argument is a view ([Views](views.md)), second-class as a

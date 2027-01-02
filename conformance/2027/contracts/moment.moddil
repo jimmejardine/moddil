@@ -1,0 +1,46 @@
+// covers: contract.3
+//
+// A `requires` and an `ensures` are of the moment they are checked at: one may ask what differs at
+// another, as nothing after it relies on the answer.
+
+fn push_within(v: &mut Vec<int>, x: int)
+    requires v.capacity() > v.len()
+    ensures v.len() == old(v.len()) + 1
+{
+    v.push(x);
+}
+
+fn roomy(n: int) -> Vec<int>
+    requires n >= 0
+    ensures result.capacity() >= n
+{
+    Vec::with_capacity(n)
+}
+
+fn only(r: &Rc<int>) -> int
+    requires Rc::strong_count(r) == 1
+{
+    **r
+}
+
+test "a contract asks what holds now" {
+    let mut v = roomy(4);
+    push_within(&mut v, 1);
+    v  // => [1]
+}
+
+test "and no longer does once it is full" {
+    let mut v = roomy(4);
+    while v.len() < v.capacity() {
+        push_within(&mut v, 0);
+    }
+    push_within(&mut v, 1);  //~ trap
+}
+
+test "one owner, and two" {
+    let a = 3.to_rc();
+    only(&a)  // => 3
+    ;
+    let b = a.share();
+    only(&a);  //~ trap
+}

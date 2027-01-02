@@ -1,0 +1,71 @@
+// covers: contract.invariant.3
+//
+// An invariant gives the same answer for the same value, as a refinement's predicate does: nothing
+// it calls, in any depth, gives what can differ for it.
+
+// How much storage a buffer has, which a clone need not keep.
+#[derive(Clone)]
+struct Roomy {
+    v: Vec<int>,
+    invariant v.capacity() >= 8,  //~ E1102
+}
+
+// How many owners an `Rc`'s value has.
+struct Alone {
+    r: Rc<int>,
+    invariant Rc::strong_count(r) == 1,  //~ E1102
+}
+
+// Whether a `Weak`'s value is still there.
+struct Watching {
+    w: Weak<int>,
+    invariant w.upgrade().is_some(),  //~ E1102
+}
+
+// For the types the program makes one of: a `Clock`, not an `int`.
+trait Check {
+    fn good(&self) -> bool;
+}
+
+struct Clock {}
+
+impl Check for Clock {
+    fn good(&self) -> bool {
+        late()
+    }
+}
+
+impl Check for int {
+    fn good(&self) -> bool {
+        *self > 0
+    }
+}
+
+fn late() -> bool {
+    elapsed().nanos() > 0
+}
+
+struct Checked<T: Check> {
+    t: T,
+    invariant t.good(),  //~ E1102
+}
+
+// Through a `dyn` value, for the types the program makes one of.
+struct Calls {
+    f: Box<dyn Fn() -> int>,
+    invariant f() > 0,  //~ E1102
+}
+
+// What the value alone says may be asked, whatever it takes to.
+struct Sorted {
+    v: Vec<int>,
+    invariant v.clone().len() == v.len() && v.iter().all(|x| *x >= v[0]),
+}
+
+test "a use of each" {
+    let n: int = 1;
+    let one = Checked { t: n };
+    let clock = Checked { t: Clock {} };
+    let calls = Calls { f: Box::new(|| elapsed().nanos()) };
+    let sorted = Sorted { v: [1, 2, 3] };
+}

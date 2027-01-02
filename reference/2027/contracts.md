@@ -15,6 +15,14 @@ reached through one, by `&mut`, nor gives one to a `&mut` parameter of what it c
 `bump(c)`), which could change it (E1102). A `&mut` borrow of what the clause itself makes
 (`xs.iter().all(…)`) changes nothing of the program's.
 
+**contract.3** A `requires` and an `ensures` say what holds at the moment they are checked, and
+nothing relies on them past it, so they may ask what differs at another: how much storage a buffer
+has (`requires v.capacity() > v.len()`), how many owners a value has, the time. What the compiler
+takes from one to leave a later check out is a comparison of numbers and lengths it has read,
+until what it read them from is written. A refinement's predicate (**refine.pure.1**) and a
+struct's invariants (**contract.invariant.3**) are relied on for as long as the value lives, and
+may not.
+
 **contract.requires.1** On entry, after the parameters are bound, each `requires` is evaluated;
 one that is `false` traps (a broken precondition), and the trap is reported where the function
 was called: a broken precondition is the caller's fault ([Traps](traps.md)).
@@ -74,6 +82,17 @@ value (**refine.base.3**):
 And no function of its impls gives back a `&mut` borrow of a struct of that type it was lent
 (`fn lo_mut(&mut self) -> &mut int`, or a view that holds one; E0322, at its result type): it
 gives a value back, or takes a closure that changes the field.
+
+**contract.invariant.3** An invariant gives the same answer for the same struct, whenever and
+wherever it is asked, as a refinement's predicate does (**refine.pure.1**): what its calls may
+run, in any depth, gives nothing that can differ for the same value (E1102, at the struct's first
+invariant, naming the calls), for each instance of a generic struct the program reaches. With
+`invariant v.capacity() >= 8` a clone of a struct would break it, and with `invariant
+Rc::strong_count(r) == 1` another handle would, with no change made to the struct and nothing
+checked. A method of a `dyn` value and a closure count as what the program makes such values of.
+What an `unsafe` block in an invariant reads through a raw pointer is its text's to answer for
+(**expr.unsafe.2**): that nothing else changes it. A program of more instances than are walked is
+as **refine.pure.1** says (E1004).
 
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
 entry to and return from each impl's method, as its own are, and its own after them on entry. They

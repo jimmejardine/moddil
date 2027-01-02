@@ -1,8 +1,7 @@
 // covers: alloc.none.1
 //
-// A program of more than 10,000 instances of generic code: a `#[no_alloc]` function with no type
-// parameters is checked from itself (E0614), and one with type parameters cannot be checked
-// (E1004).
+// In a program of 32,000 instances of generic code, a `#[no_alloc]` function is checked as in any
+// other: one with type parameters for the type arguments the program gives it.
 
 fn f0<T>(n: int) -> int {
     f1::<(T, int)>(n) + f1::<(T, bool)>(n)
@@ -63,7 +62,12 @@ fn quiet(n: int) -> int {
 }
 
 #[no_alloc]
-fn generic<T>(x: T) -> T {  //~ E1004
+fn generic<T: Clone>(x: &T) -> T {
+    x.clone()  //~ E0614
+}
+
+#[no_alloc]
+fn same<T>(x: T) -> T {
     x
 }
 
@@ -71,5 +75,8 @@ test "more than 10,000 instances" {
     assert(f0::<int>(0) == 0);
     assert(plain(1).len() == 1);
     assert(quiet(1) == 2);
-    assert(generic(1) == 1);
+    assert(generic(&1) == 1);
+    let a = "a".to_string();
+    assert(generic(&a) == a);
+    assert(same(1) == 1);
 }

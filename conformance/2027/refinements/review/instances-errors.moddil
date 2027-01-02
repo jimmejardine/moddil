@@ -1,10 +1,27 @@
 // covers: refine.pure.1
 //
-// A program of more than 10,000 instances of generic code: a predicate with no type parameters is
-// checked from itself (E1102), and one with type parameters cannot be checked (E1004).
+// In a program of 32,000 instances of generic code, a predicate is asked what it calls as in any
+// other, for the type arguments the program gives it.
 
-type NE<T> = Vec<T> where self.len() > 0;          //~ E1004
-type Roomy = Vec<int> where self.capacity() >= 8;  //~ E1102
+trait Chk {
+    fn good(&self) -> bool;
+}
+#[derive(Debug)]
+struct Clock {}
+impl Chk for Clock {
+    fn good(&self) -> bool {
+        elapsed().nanos() > 0
+    }
+}
+impl Chk for int {
+    fn good(&self) -> bool {
+        *self > 0
+    }
+}
+
+type NE<T> = Vec<T> where self.len() > 0;
+type AllGood<T: Chk> = Vec<T> where self[0].good();  //~ E1102
+type Roomy = Vec<int> where self.capacity() >= 8;    //~ E1102
 fn ok(r: &Roomy) -> bool {
     let v: &Vec<int> = r;
     v.capacity() >= 8
@@ -60,6 +77,8 @@ test "more than 10,000 instances" {
 
 test "t" {
     let e: NE<int> = NE::new([1]) ?! "k";
+    let g: AllGood<int> = AllGood::new([1]) ?! "k";
+    let c: AllGood<Clock> = AllGood::new([Clock {}]) ?! "k";
     let mut v: Vec<int> = Vec::with_capacity(16);
     v.push(1);
     let r = Roomy::new(v) ?! "k";

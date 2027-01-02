@@ -442,6 +442,10 @@ pub struct CallGraph {
     /// The places that ask what is no matter of the values they are given ([`observes`]):
     /// each as a place storage is asked for is, `traps` unset.
     pub observes: Vec<AllocSite>,
+    /// Whether it calls a method of a `dyn` value (an allocator's apart) or a `fn` value: what
+    /// that may run is known only if the roots are all the program's, as the value may have
+    /// been made by code they do not reach.
+    pub open: bool,
 }
 
 /// How an instance comes to ask for storage: the place it does ([`CallGraph::sites`]'s
@@ -529,10 +533,15 @@ impl CallGraph {
 }
 
 /// The calls `mono`'s program may make from `roots`, as [`collect`] walks them. `None` past
-/// `cap` instances.
+/// `cap` instances, or where they have no end.
 pub fn call_graph(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<CallGraph> {
-    let c = collect_with(mono, roots, cap, None, true)?;
+    let c = walked(mono, roots, cap, true, None).ok()?;
     let mut g = c.graph?;
+    let alloc = mono.items().lang(LangTrait::Alloc);
+    let open = g.unknown.iter().any(|(_, _, _, what)| match what {
+        Unknown::FnValue => true,
+        Unknown::Method(key, _) => Some(key.0) != alloc,
+    });
     // A call whose function only the value says: every one it may be.
     for (from, range, name, target) in std::mem::take(&mut g.unknown) {
         let to: Vec<usize> = match target {
@@ -568,39 +577,47 @@ pub fn call_graph(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Cal
         calls: g.calls,
         sites: g.sites,
         observes: g.observes,
+        open,
     })
 }
 
 /// Whether what intrinsic `which` gives is no matter of the values it is given alone, so a
 /// refinement's predicate may not ask it (`refine.pure.1`): the clock, the OS, a GPU, the
-/// scheduler's tasks and channels, and how much storage a buffer has, which a copy of it need
-/// not have. What an allocator, a `catch` or a task's own bookkeeping asks is not such: code
+/// scheduler's tasks and channels, whether there is room for storage, how much a buffer has,
+/// which a copy of it need not have, where a value is, and what differs from run to run (the
+/// hash seed). What an allocator, a `catch` or a task's own bookkeeping asks is not such: code
 /// that allocates, or counts an `Rc`'s owners to share it, gives the same values.
-pub fn observes(which: Intrinsic) -> bool {
+///
+/// `built_in` says the prelude's or `core`'s code asks. That asks some of these to do its work
+/// by, as a `Vec` asks its room to know when to make more, and gives no value by them, but for
+/// what [`observer`] names.
+pub fn observes(which: Intrinsic, built_in: bool) -> bool {
     match which {
-        Intrinsic::Runtime(RuntimeOp::Os(_) | RuntimeOp::Gpu(_))
-        | Intrinsic::Buf(BufOp::Capacity) => true,
-        Intrinsic::Runtime(RuntimeOp::Task(op)) => !matches!(
-            op,
-            TaskOp::InstallRuntime
-                | TaskOp::Parallel
-                | TaskOp::HashSeed
-                | TaskOp::TestSetting
-                | TaskOp::TaskId
-                | TaskOp::DropIn
-        ),
+        Intrinsic::Runtime(
+            RuntimeOp::Os(_) | RuntimeOp::Gpu(_) | RuntimeOp::Alloc(AllocOp::RawTryAlloc),
+        )
+        | Intrinsic::Buf(BufOp::TrySetCapacity) => true,
+        Intrinsic::Buf(BufOp::Capacity) | Intrinsic::Ptr(PtrOp::AddrEq) => !built_in,
+        Intrinsic::Runtime(RuntimeOp::Task(op)) => match op {
+            TaskOp::InstallRuntime | TaskOp::DropIn => false,
+            TaskOp::Parallel | TaskOp::HashSeed | TaskOp::TestSetting | TaskOp::TaskId => !built_in,
+            _ => true,
+        },
         _ => false,
     }
 }
 
 /// Whether the prelude's or `core`'s function `f` gives what is no matter of the values it is
 /// given alone (`refine.pure.1`): how many owners or weak handles an `Rc`'s value has, whether
-/// a `Weak`'s value is still there, and the way into a cell, which is changed through a shared
-/// borrow.
-pub fn observer(items: &ItemTree, f: FnId) -> bool {
+/// a `Weak`'s value is still there, how much storage a `Vec` or a `String` has, the order a
+/// `HashMap` or a `HashSet` is in, and the way into a cell, which is changed through a shared
+/// borrow. Called by other code than theirs (`built_in` unset), a hash too, which the run's
+/// seed is in.
+pub fn observer(items: &ItemTree, f: FnId, built_in: bool) -> bool {
     let sig = &items.fns[f];
+    let core = |module: &str, name: &str| items.core_item(module, name);
     let Container::Impl(k) = sig.container else {
-        return false;
+        return !built_in && core("collections", "hash_of") == Some(moddil_sema::Def::Fn(f));
     };
     let of = &items.impls[k];
     if of.trait_ref.is_some() {
@@ -609,11 +626,17 @@ pub fn observer(items: &ItemTree, f: FnId) -> bool {
     let Some(a) = of.self_ty.adt() else {
         return false;
     };
-    let name = sig.name.as_str();
-    (items.lang(LangType::Rc) == Some(a) && matches!(name, "strong_count" | "weak_count"))
-        || (items.lang(LangType::Weak) == Some(a) && name == "upgrade")
-        || (items.core_item("cell", "UnsafeCell") == Some(moddil_sema::Def::Adt(a))
-            && name == "get")
+    let lang = |l: LangType| items.lang(l) == Some(a);
+    let is = |module: &str, name: &str| core(module, name) == Some(moddil_sema::Def::Adt(a));
+    match sig.name.as_str() {
+        "strong_count" | "weak_count" => lang(LangType::Rc),
+        "upgrade" => lang(LangType::Weak),
+        "capacity" => lang(LangType::Vec) || lang(LangType::String),
+        "iter" => is("collections", "HashMap") || is("collections", "HashSet"),
+        "get" => is("cell", "UnsafeCell"),
+        "new" => !built_in && is("collections", "SipHasher"),
+        _ => false,
+    }
 }
 
 /// A vtable walked: of `ty`, for `trait_` with its arguments, and the instance each slot
@@ -655,7 +678,49 @@ fn collect_with<'a, 'db>(
     lowering: Option<&'a dyn Lowering>,
     graph: bool,
 ) -> Option<Collector<'a, 'db>> {
-    collect_until(mono, roots, cap, lowering, graph, None).ok()
+    collect_until(mono, roots, cap, lowering, graph, None, Order::First).ok()
+}
+
+/// What a walk takes next, of what it has reached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// What was reached first.
+    First,
+    /// What was reached last. A function whose type arguments grow is followed to where they
+    /// are seen to grow before what else it reaches is walked, however many times each
+    /// instance of it reaches others: the other way, `f::<T>` that calls `f::<(T, int)>` and
+    /// `f::<(T, bool)>` is at 2^n instances when its type arguments are n deep.
+    Last,
+}
+
+/// How many instances are walked in the order they are reached in, where a walk may go on to
+/// more: past it, the walk starts again, and takes what it reached last ([`Order::Last`]).
+const FIRST: usize = 10_000;
+
+/// [`collect_until`] of the bodies every instance shares, for a check of a program of up to
+/// `cap` instances.
+fn walked<'a, 'db>(
+    mono: &'a Mono<'db>,
+    roots: &[Instance],
+    cap: usize,
+    graph: bool,
+    settled: Option<Settled<'_>>,
+) -> Result<Collector<'a, 'db>, Option<Instance>> {
+    let few = collect_until(
+        mono,
+        roots,
+        cap.min(FIRST),
+        None,
+        graph,
+        settled,
+        Order::First,
+    );
+    match few {
+        Err(None) if cap > FIRST => {
+            collect_until(mono, roots, cap, None, graph, settled, Order::Last)
+        }
+        done => done,
+    }
 }
 
 /// Whether an item's code, which has no type parameters, was walked before, in a program it
@@ -667,24 +732,16 @@ pub type Settled<'a> = &'a dyn Fn(Item) -> bool;
 /// and was walked where it was checked. So what is given is the instances of the code walked
 /// and of what it calls, not all the program holds: enough to check each of those, and no
 /// list of what a program is made of.
+///
+/// Past `cap` instances it is `Err(None)`. Where they have no end (`generic.grow.1`), it is an
+/// `Err` with the instance [`grows`] gives.
 pub fn collect_above(
     mono: &Mono<'_>,
     roots: &[Instance],
     cap: usize,
     settled: Settled<'_>,
-) -> Option<Reached> {
-    (collect_until(mono, roots, cap, None, false, Some(settled)).ok()).map(|c| c.out)
-}
-
-/// As [`grows`], not walking the code `settled` names ([`collect_above`]): an instance that
-/// grows is of generic code, which is walked wherever it is reached from code that is.
-pub fn grows_above(
-    mono: &Mono<'_>,
-    roots: &[Instance],
-    cap: usize,
-    settled: Settled<'_>,
-) -> Option<Instance> {
-    (collect_until(mono, roots, cap, None, false, Some(settled)).err()).flatten()
+) -> Result<Reached, Option<Instance>> {
+    walked(mono, roots, cap, false, Some(settled)).map(|c| c.out)
 }
 
 /// How deep the type arguments of an instance nest before the instances are taken to have
@@ -745,9 +802,7 @@ fn heavy(targs: &[Ty]) -> bool {
 /// function of the program's own that reached it, where the instance itself is the prelude's (the
 /// destructor of a `Vec<Vec<…>>` is reached before the function that makes it is).
 pub fn grows(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Instance> {
-    collect_until(mono, roots, cap, None, false, None)
-        .err()
-        .flatten()
+    walked(mono, roots, cap, false, None).err().flatten()
 }
 
 /// [`collect_with`]; past `cap` instances, `Err`, with the instance whose type arguments
@@ -759,6 +814,7 @@ fn collect_until<'a, 'db>(
     lowering: Option<&'a dyn Lowering>,
     graph: bool,
     settled: Option<Settled<'_>>,
+    order: Order,
 ) -> Result<Collector<'a, 'db>, Option<Instance>> {
     let mut c = Collector {
         mono,
@@ -792,7 +848,18 @@ fn collect_until<'a, 'db>(
         }
     }
     let (mut next, mut walked) = (0, 0);
-    while next < c.out.instances.len() {
+    // What was reached and not walked, with the last of it at the end ([`Order::Last`]).
+    let mut left: Vec<usize> = Vec::new();
+    let mut seen = 0;
+    loop {
+        if order == Order::Last {
+            left.extend((seen..c.out.instances.len()).rev());
+            seen = c.out.instances.len();
+            let Some(last) = left.pop() else { break };
+            next = last;
+        } else if next == c.out.instances.len() {
+            break;
+        }
         let code = c.out.instances.code(next).clone();
         if let Some(g) = &mut c.graph {
             g.from = Some(next);
@@ -908,7 +975,7 @@ impl Collector<'_, '_> {
         if let Code::Item(Instance {
             item: Item::Fn(f), ..
         }) = code
-            && observer(self.mono.items(), *f)
+            && observer(self.mono.items(), *f, self.in_built_in())
         {
             self.observes();
         }
@@ -1036,6 +1103,18 @@ impl Collector<'_, '_> {
                 traps: false,
             });
         }
+    }
+
+    /// Whether the code walked is the prelude's or `core`'s.
+    fn in_built_in(&self) -> bool {
+        let items = self.mono.items();
+        self.at.is_some_and(|i| match self.out.instances.code(i) {
+            Code::Item(instance) => match instance.item.owner() {
+                Item::Fn(f) => items.built_in(items.fns[f].module),
+                _ => false,
+            },
+            _ => false,
+        })
     }
 
     fn c(&mut self, f: FnId) {
@@ -1337,8 +1416,9 @@ impl Collector<'_, '_> {
     /// What call `what` may run.
     fn call(&mut self, what: &Call) {
         match what {
-            Call::Foreign(_) => self.observes(),
-            Call::Intrinsic(which, _) if observes(*which) => self.observes(),
+            // A `fn` value is C's as often as not, and nothing says which.
+            Call::Foreign(_) | Call::FnPtr(..) => self.observes(),
+            Call::Intrinsic(which, _) if observes(*which, self.in_built_in()) => self.observes(),
             _ => {}
         }
         match what {

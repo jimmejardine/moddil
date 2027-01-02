@@ -3,6 +3,8 @@
 // A predicate gives the same answer for the same value: nothing it calls, in any depth, gives
 // what can differ for it.
 
+use core::collections::HashSet;
+
 // How much storage a buffer has, which a clone need not keep.
 type Roomy = Vec<int> where self.capacity() >= 8;  //~ E1102
 
@@ -59,3 +61,69 @@ fn uses() -> bool with fail(RefinementError) {
 test "the refinements are used" {
     uses() ?! "made"
 }
+
+// A hash, which the run's seed is in: a literal is asked when compiling, under seed 0. And so the
+// order a map or a set is in.
+type Even = int where core::collections::hash_of(&self) % 2 == 0;  //~ E1102
+
+trait First {
+    fn starts(&self, at: int) -> bool;
+}
+
+impl First for HashSet<int> {
+    fn starts(&self, at: int) -> bool {
+        for x in self.iter() {
+            return *x == at;
+        }
+        false
+    }
+}
+
+type From1 = HashSet<int> where self.starts(1);  //~ E1102
+
+// Whether there is room for storage.
+trait Fits {
+    fn fits(&self) -> bool;
+}
+
+impl Fits for int {
+    fn fits(&self) -> bool {
+        try {
+            Vec::<int>::try_with_capacity(*self)?;
+            true
+        } catch {
+            _ => false,
+        }
+    }
+}
+
+type Small = int where self.fits();  //~ E1102
+
+// Where a value is.
+type Here = Vec<int> where core::ptr::addr_eq(&self[0], &self[1]);  //~ E1102
+
+// What a set is asked that is no matter of its order, and storage a `Vec` asks for as it grows.
+trait Distinct {
+    fn distinct(&self) -> bool;
+}
+
+impl Distinct for Vec<int> {
+    fn distinct(&self) -> bool {
+        let mut seen = HashSet::new();
+        for x in self.iter() {
+            seen.insert(*x);
+        }
+        let mut copy: Vec<int> = Vec::new();
+        for x in self.iter() {
+            copy.push(*x);
+        }
+        seen.len() == copy.len()
+    }
+}
+
+type Unlike = Vec<int> where self.distinct();
+
+// Each call in the predicate that leads to what differs, not the first alone.
+type Often = Vec<int> where self.capacity() > 2  //~ E1102
+&& (elapsed().nanos() > 0                        //~ E1102
+|| self.capacity() > 9);                         //~ E1102

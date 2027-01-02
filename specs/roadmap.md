@@ -393,18 +393,9 @@ the profiler L; [`toolchain.md`](toolchain.md))
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
-`refine.pure.1`). Until the first group is closed, the pass that removes checks does not trust
-a refined place by its type.
-- Not shown closed:
-  - an `invariant`'s and a contract's calls are not asked what a predicate's are (what can
-    differ for the same value over the program's instances, E1102): `invariant
-    self.v.capacity() >= 8` is accepted, and a clone breaks it;
-  - a program of more than 10,000 instances has an error (E1004) at each refinement with type
-    parameters, at each generic `#[no_alloc]` function and at `alloc = "checked"`, in place of
-    the check. To write: a walk of what those alone reach, for the type arguments the program
-    gives them;
-  - the check names the first call that leads to what differs, not each, and its cost on a
-    large program is not measured.
+`refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
+predicate in safe code is closed. The pass that removes checks still does not trust a refined
+place by its type: that waits for an independent review of this, by someone who did not build it.
 - A predicate cannot hand `self` to a function that takes a borrow of a base that is not
   `Copy` (`type Alone = Rc<int> where Rc::strong_count(&self) == 1;` is E0201): only a method
   call takes either a value or a borrow.
@@ -1000,7 +991,7 @@ measurement asks for it.
 [`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). What the
 pass that removes proven checks does not use or do:
 - A refinement's predicate as a fact by a place's type (a parameter, a call's result, a field,
-  an element): a refined place can hold a value its predicate does not hold of (P135).
+  an element): it waits for the review of refined values (P135).
 - A struct's invariant, which does hold of a struct outside the functions of its impls
   (`contract.invariant.1`, `contract.invariant.2`).
 - A predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a division; a

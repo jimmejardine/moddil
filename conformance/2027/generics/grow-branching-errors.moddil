@@ -1,0 +1,20 @@
+// covers: generic.grow.1
+//
+// A function that reaches two instances of itself from each: they are 2^n where the type arguments
+// are n deep, and are found to have no end all the same.
+
+// Past as many instances as are walked, nothing is checked for each (E1004): not where they have
+// no end, which is the one error.
+type NonEmpty<T> = Vec<T> where self.len() > 0;
+
+fn split<T>(n: int) -> int {  //~ E0211
+    if n == 0 {
+        return 1;
+    }
+    split::<(T, int)>(n - 1) + split::<(T, bool)>(n - 1)
+}
+
+test "two at each call" {
+    assert(split::<int>(2) == 4);
+    let one: NonEmpty<int> = NonEmpty::new([1]) ?! "one";
+}
