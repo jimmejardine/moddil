@@ -1110,9 +1110,20 @@ fn grab(into: &mut Vec<&mut int>, p: &mut int) {}
         &with("fn f(p: &mut Pos) { let t: (&mut int, int) = (p, 0); }"),
         &[("E0201", 6)],
     );
+    // A closure's call lends as a function's does, if what it captured cannot keep the borrow.
+    ok(&with(
+        "fn f(p: &mut Pos) { let g = |q: &mut int| { *q = 0; }; g(p); }",
+    ));
     err(
-        &with("fn f(p: &mut Pos) { let g = |q: &mut int| { *q = 0; }; g(p); }"),
-        &[("E0201", 6)],
+        &with(
+            "fn f(p: &mut Pos, v: &mut Vec<&mut int>) { let mut g = |q: &mut int| { v.push(q); }; \
+             g(p); }",
+        ),
+        &[("E0322", 6)],
+    );
+    err(
+        &with("fn f(p: &mut Pos, g: impl Fn(&mut int)) { g(p); }"),
+        &[("E0322", 6)],
     );
     // A borrow of a part that outlives the call.
     err(

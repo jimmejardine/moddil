@@ -441,7 +441,7 @@ impl Checker<'_> {
         for (i, &a) in args.iter().enumerate() {
             match params.get(i) {
                 Some(p) => {
-                    self.check(a, p);
+                    self.check_arg(a, p);
                 }
                 None => {
                     self.infer(a);

@@ -44,11 +44,11 @@ fn in_a_tuple(p: &mut Pos) {
     let t: (&mut int, int) = (p, 0);  //~ E0201
 }
 
-fn given_to_a_closure(p: &mut Pos) {
-    let write = |q: &mut int| {
-        *q = 0;
+fn kept_in_a_capture(p: &mut Pos, kept: &mut Vec<&mut int>) {
+    let mut keep = |q: &mut int| {
+        kept.push(q);
     };
-    write(p);  //~ E0201
+    keep(p);  //~ E0322
 }
 
 fn a_part_kept(h: &mut Head) {

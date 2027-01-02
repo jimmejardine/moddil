@@ -128,11 +128,44 @@ impl Builder<'_> {
         let tuple = if args.is_empty() {
             Operand::Const(Const::Unit)
         } else {
-            let ops = self.operands(args);
+            let mut ops = self.operands(args);
             // Each argument's type as it is passed: converted, where it is (a `&String` passed
             // as a `&str`, `type.deref.coerce.1`).
-            let tys: Vec<Ty> = args.iter().map(|&a| self.passed_ty(a)).collect();
+            let mut tys: Vec<Ty> = args.iter().map(|&a| self.passed_ty(a)).collect();
+            // A refined value lent to the closure as its base (`refine.base.3`) is borrowed
+            // again as that, and the tuple lends it: its call asks it as any call does.
+            let params: Vec<Option<Ty>> = match self.types.callee(e).and_then(|c| c.args().get(1)) {
+                Some(t) => match self.solver.deep(t) {
+                    Ty::Tuple(ts) => ts.iter().cloned().map(Some).collect(),
+                    _ => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            let lent = self.lent_for(&params, &mut ops);
+            for (k, param) in params.into_iter().enumerate() {
+                let Some(param @ Ty::Ref(true, _)) = param else {
+                    continue;
+                };
+                let given = self.solver.deep(&tys[k]);
+                if let Ty::Ref(true, of) = &given
+                    && matches!(**of, Ty::Refined(..))
+                    && given != param
+                {
+                    if let Operand::Copy(p) | Operand::Move(p) = &ops[k]
+                        && self.cfg.mut_borrow_of(p.local).is_some()
+                    {
+                        let again = self.temp(param.clone());
+                        let of = p.deref();
+                        self.cfg.assign(again, Rvalue::Ref(true, of));
+                        ops[k] = Operand::Move(Place::local(again));
+                    }
+                    tys[k] = param;
+                }
+            }
             let t = self.temp(Ty::tuple(tys));
+            if !lent.is_empty() {
+                self.lent_on.insert(t, lent);
+            }
             self.cfg
                 .assign(t, Rvalue::Aggregate(AggregateKind::Tuple, ops));
             Operand::Move(Place::local(t))

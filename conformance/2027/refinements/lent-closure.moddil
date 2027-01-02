@@ -1,0 +1,144 @@
+// covers: refine.base.1, refine.base.3
+
+// A closure's call is lent a refined value as a function's is, and asks it when it returns.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 10;
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Heads = Vec<Head> where self[0].len() < 4;
+
+#[derive(Debug)]
+struct Point {
+    pub x: int,
+    pub y: int,
+}
+
+type Near = Point where self.x < self.y;
+
+struct Span {
+    pub lo: int,
+    pub hi: int,
+    invariant lo <= hi,
+}
+
+fn raise(p: &mut Pos, by: int) {
+    let add = |n: &mut int| {
+        *n += by;
+    };
+    add(p);
+    add(&mut *p);
+}
+
+test "changed, in a local and through a borrow" {
+    let mut p = Pos::new(3) ?! "positive";
+    let set = |n: &mut int, to: int| -> int {
+        let was = *n;
+        *n = to;
+        was
+    };
+    set(&mut p, 8) + p  // => 11
+    ;
+    raise(&mut p, 2);
+    p  // => 12
+    ;
+    let mut b = Big::new(20) ?! "big";
+    set(&mut b, 30);
+    b  // => 30
+    ;
+    let mut calls = 0;
+    let mut count = |n: &mut int| {
+        calls += 1;
+        *n += calls;
+    };
+    count(&mut p);
+    p * 10 + calls  // => 131
+}
+
+test "a part of one" {
+    let set = |n: &mut int| {
+        *n = 7;
+    };
+    let mut h = Head::new([1, 2]) ?! "a head";
+    set(&mut h[0]);
+    h[0]  // => 7
+    ;
+    let mut n = Near::new(Point { x: 1, y: 9 }) ?! "near";
+    set(&mut n.x);
+    n.x  // => 7
+    ;
+    let mut s = Span { lo: 1, hi: 9 };
+    set(&mut s.lo);
+    s.lo  // => 7
+}
+
+test "two at once" {
+    let mut p = Pos::new(3) ?! "positive";
+    let mut q = Pos::new(4) ?! "positive";
+    let both = |a: &mut int, b: &mut int| swap(a, b);
+    both(&mut p, &mut q);
+    p * 10 + q  // => 43
+}
+
+test "asked when it returns" {
+    let mut p = Pos::new(3) ?! "positive";
+    let clear = |n: &mut int| {
+        *n = 0;
+    };
+    clear(&mut p);  //~ trap
+}
+
+test "asked of each that is lent" {
+    let mut p = Pos::new(3) ?! "positive";
+    let mut q = Pos::new(4) ?! "positive";
+    let second = |a: &mut int, b: &mut int| {
+        *b = -*a;
+    };
+    second(&mut p, &mut q);  //~ trap
+}
+
+test "asked of what it is a part of" {
+    let h = Head::new([1]) ?! "a head";
+    let mut hs = Heads::new([h]) ?! "heads";
+    let grow = |v: &mut Vec<int>| {
+        for i in 0..3 {
+            v.push(i);
+        }
+    };
+    grow(&mut hs[0]);  //~ trap
+}
+
+test "asked of a struct's invariants" {
+    let mut s = Span { lo: 1, hi: 9 };
+    let past = |n: &mut int| {
+        *n = 10;
+    };
+    past(&mut s.lo);  //~ trap
+}
+
+test "asked where it fails" {
+    let mut p = Pos::new(3) ?! "positive";
+    let clear = |n: &mut int| -> int {
+        *n = 0;
+        300.to::<u8>()?;
+        1
+    };
+    let n = try {
+        clear(&mut p)?  //~ trap
+    } catch {
+        _ => -1,
+    };
+}
+
+fn leaves(p: &mut Pos) -> int {
+    let change = |n: &mut int, out: bool| {
+        *n = -1;
+        if out { escape 7 }
+    };
+    change(p, true);  //~ trap
+    0
+}
+
+test "asked where it is unwound" {
+    let mut p = Pos::new(3) ?! "positive";
+    let n = leaves(&mut p);
+}

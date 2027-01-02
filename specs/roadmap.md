@@ -451,9 +451,10 @@ that finds none.
   - a base that holds a `dyn` value, a closure or a raw pointer is refused (E1105) whatever
     the predicate reads;
   - E0322 (a borrow that could outlive the check) stays conservative for a call through a
-    trait or with bounded type parameters.
+    trait or with bounded type parameters, and of a closure whose captures are not seen where
+    it is called (`f(&mut p)`, for an `f: impl Fn(&mut int)` or a `Box<dyn Fn(&mut int)>`):
+    E0308 refuses such a closure that stores what it is lent, which the rule could rely on.
 - What a refined value cannot be used as, though its base can:
-  - a closure's call is not a lending call (`g(&mut p)` is E0201);
   - an inline refinement that names `Self` or a type parameter is E0102 (`(Vec<Self> where
     self.len() > 0)`): it is a hidden `type` item of its own, with no parameters (`derive.rs`).
     To decide first: in a trait's signature one is of no use even of an `int`, as the impl's,

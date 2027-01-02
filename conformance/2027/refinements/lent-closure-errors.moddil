@@ -1,0 +1,52 @@
+// covers: refine.base.3
+
+// A closure that could keep the borrow, or give it back, is not lent a refined value.
+
+type Pos = int where self > 0;
+type Head = Vec<int> where self.len() > 0;
+
+fn kept(p: &mut Pos, v: &mut Vec<&mut int>) {
+    let mut keep = |n: &mut int| {
+        v.push(n);
+    };
+    keep(p);  //~ E0322
+}
+
+fn owned(h: &mut Head) {
+    let mut v: Vec<&mut int> = [];
+    let mut keep = |n: &mut int| {
+        v.push(n);
+    };
+    keep(&mut h[0]);  //~ E0322
+}
+
+fn given_back(p: &mut Pos) {
+    let same = |n: &mut int| -> &mut int { n };
+    *same(p) = 0;  //~ E0322
+}
+
+fn given_a_place(p: &mut Pos, v: &mut Vec<&mut int>) {
+    let put = |n: &mut int, to: &mut Vec<&mut int>| {
+        to.push(n);
+    };
+    put(p, v);  //~ E0322
+}
+
+fn not_known(p: &mut Pos, f: impl Fn(&mut int), g: &Box<dyn Fn(&mut int)>) {
+    f(p);  //~ E0322
+    g(p);  //~ E0322
+}
+
+fn of_another_type(p: &mut Pos) {
+    let set = |b: &mut bool| {
+        *b = true;
+    };
+    set(p);  //~ E0201
+}
+
+fn through_another(p: &mut Pos, f: &dyn Fn(&mut int)) {
+    let pass = |n: &mut int| {
+        f(n);
+    };
+    pass(p);  //~ E0322
+}

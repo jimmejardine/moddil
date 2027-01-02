@@ -84,7 +84,8 @@ struct Lent<'a, 'b> {
     solver: &'a mut Solver<'b>,
     /// The struct whose own impl the body is in, if it is in one.
     own: Option<AdtId>,
-    /// The arguments of the calls of functions and methods: where a `&mut` borrow may be lent.
+    /// The arguments of the calls of functions, methods and closures: where a `&mut` borrow
+    /// may be lent.
     args: HashSet<ExprId>,
     found: Vec<Diagnostic>,
 }
@@ -95,6 +96,9 @@ impl Lent<'_, '_> {
     /// returns.
     fn call(&mut self, e: ExprId) {
         let (receiver, args) = match &self.body.exprs[e].kind {
+            &ExprKind::Call { callee, ref args } if self.calls_closure(e, callee) => {
+                return self.closure_call(e, callee, args);
+            }
             ExprKind::Call { args, .. } => (None, args.as_slice()),
             ExprKind::MethodCall { receiver, args, .. } => (Some(*receiver), args.as_slice()),
             _ => return,
@@ -102,7 +106,8 @@ impl Lent<'_, '_> {
         let Some(callee) = self.out.callee(e) else {
             return;
         };
-        // A closure's call takes its arguments as one tuple: none of them is lent.
+        // A closure trait's method, named, takes its arguments as one tuple: none of them is
+        // lent.
         if let Callee::Trait { func, .. } = callee
             && let Some(t) = self.items.trait_of(*func)
             && [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce]
@@ -204,30 +209,19 @@ impl Lent<'_, '_> {
         }
         for &(a, k) in &given {
             self.args.insert(a);
-            let (place, inside) = match self.body.exprs[a].kind {
-                ExprKind::Ref {
-                    mutable: true,
-                    expr,
-                } => (self.out.expr(expr), self.inside(expr)),
-                _ => match self.out.expr(a) {
-                    // A `&mut` borrow a refined value holds (`set(g.r, 1)`) lends what the
-                    // predicate may have read.
-                    Ty::Ref(true, t) => {
-                        let held = self.inside(a).filter(|t| matches!(t, Ty::Refined(..)));
-                        ((*t).clone(), held)
-                    }
-                    // A value that reaches somewhere a borrow can be put: a view that
-                    // holds a `&mut` view, a closure that captured one.
-                    t => {
-                        if self.items.may_keep(&t) {
-                            match declared(k) {
-                                Some(d) if self.only_moves_in(callee, d) => moved = true,
-                                _ => keeps = true,
-                            }
+            let (place, inside) = match self.borrowed(a) {
+                Ok(given) => given,
+                // A value that reaches somewhere a borrow can be put: a view that holds a
+                // `&mut` view, a closure that captured one.
+                Err(t) => {
+                    if self.items.may_keep(&t) {
+                        match declared(k) {
+                            Some(d) if self.only_moves_in(callee, d) => moved = true,
+                            _ => keeps = true,
                         }
-                        continue;
                     }
-                },
+                    continue;
+                }
             };
             let found = self.as_base(callee, k, &place).or(inside);
             if found.is_none()
@@ -283,6 +277,12 @@ impl Lent<'_, '_> {
         } else {
             return;
         };
+        self.outlives(e, &of, &why);
+    }
+
+    /// Reports call `e`, which is lent the refined value or the struct with invariants `of` and
+    /// could leave a borrow of it, by `why`.
+    fn outlives(&mut self, e: ExprId, of: &Ty, why: &str) {
         let message = match of {
             Ty::Refined(..) => format!(
                 "this call is lent a `{of}` as its base, to change it, and {why}: the `{of}` \
@@ -500,6 +500,98 @@ impl Lent<'_, '_> {
             return false;
         };
         matches!(self.solver.implements(ty, &tr), crate::Answer::Yes(_))
+    }
+
+    /// What argument `a` borrows by `&mut`, if it is such a borrow: the type of the place, and
+    /// the refined value or struct with invariants that the place is a part of. The argument's
+    /// own type, if it is no such borrow.
+    fn borrowed(&mut self, a: ExprId) -> Result<(Ty, Option<Ty>), Ty> {
+        match self.body.exprs[a].kind {
+            ExprKind::Ref {
+                mutable: true,
+                expr,
+            } => Ok((self.out.expr(expr), self.inside(expr))),
+            _ => match self.out.expr(a) {
+                // A `&mut` borrow a refined value holds (`set(g.r, 1)`) lends what the
+                // predicate may have read.
+                Ty::Ref(true, t) => {
+                    let held = self.inside(a).filter(|t| matches!(t, Ty::Refined(..)));
+                    Ok(((*t).clone(), held))
+                }
+                t => Err(t),
+            },
+        }
+    }
+
+    /// Whether call `e` is of a value `f`, a closure, and not of a function named.
+    fn calls_closure(&self, e: ExprId, f: ExprId) -> bool {
+        let named = matches!(
+            self.body.exprs[f].kind,
+            ExprKind::Fn { .. } | ExprKind::AssocFn { .. } | ExprKind::TraitFn { .. }
+        );
+        let Some(Callee::Trait { func, .. }) = self.out.callee(e) else {
+            return false;
+        };
+        let closures = [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce];
+        let of = self.items.trait_of(*func);
+        !named && of.is_some_and(|t| closures.iter().any(|&l| self.items.lang(l) == Some(t)))
+    }
+
+    /// [`Lent::call`] of a closure `f`: lent a refined value as a function is, and asked about
+    /// as one when it returns. What could outlive that is the same: a borrow in the result, in
+    /// another argument, or in what the closure captured.
+    fn closure_call(&mut self, e: ExprId, f: ExprId, args: &[ExprId]) {
+        let params = match self.out.callee(e).and_then(|c| c.args().get(1)) {
+            Some(t) => self.solver.deep(t),
+            None => return,
+        };
+        let Ty::Tuple(params) = params else { return };
+        let mut lent = None;
+        let mut keeps = self.closure_keeps(&self.out.expr(f));
+        for (&a, param) in args.iter().zip(params.iter()) {
+            self.args.insert(a);
+            let (place, inside) = match self.borrowed(a) {
+                Ok(given) => given,
+                Err(t) => {
+                    keeps |= self.items.may_keep(&t);
+                    continue;
+                }
+            };
+            let as_base = matches!(place, Ty::Refined(..))
+                && matches!(param, Ty::Ref(true, to) if **to != place);
+            match as_base.then(|| place.clone()).or(inside) {
+                Some(of) => lent = lent.or(Some(of)),
+                None => {
+                    keeps |= self.items.may_change(&place) || self.items.may_keep_shared(&place);
+                }
+            }
+        }
+        let Some(of) = lent else { return };
+        let result = self.out.expr(e);
+        let why = if self.items.may_change(&result) {
+            format!("gives back a `{result}`, which may borrow it still")
+        } else if keeps {
+            "is of a closure that may keep a borrow of it, in what it captured or is given"
+                .to_string()
+        } else {
+            return;
+        };
+        self.outlives(e, &of, &why);
+    }
+
+    /// Whether a `&mut` borrow given to a closure of type `f` may be kept in what it captured:
+    /// that is known of a closure of this body, whose captures are written in its type, and of
+    /// no other (a type parameter, a stored one).
+    fn closure_keeps(&self, f: &Ty) -> bool {
+        let f = match f {
+            Ty::Ref(_, to) => &**to,
+            f => f,
+        };
+        let Ty::Closure(c) = f else { return true };
+        // A borrow it captured is one it is given; what it owns it may change too.
+        c.captures.iter().any(|t| {
+            self.items.may_keep(t) || (!matches!(t, Ty::Ref(..)) && self.items.may_change(t))
+        })
     }
 
     /// The struct with invariants that a call of `callee`, given a `&mut` borrow of a `place`

@@ -2243,8 +2243,25 @@ impl Builder<'_> {
     fn lent_as_base(&mut self, callee: &Callee, args: &mut [Operand]) -> Vec<(Ty, Place)> {
         let items = self.items;
         let sig = &items.fns[callee.func()];
+        let params: Vec<Option<Ty>> = (0..args.len())
+            .map(|k| {
+                let param = sig.params.get(k)?;
+                Some(self.solver.deep(&param.ty.subst(callee.args())))
+            })
+            .collect();
+        self.lent_for(&params, args)
+    }
+
+    /// [`Builder::lent_as_base`] of `args`, given for parameters of the types `params`: a
+    /// function's, or those of a closure, whose call gives them as one tuple.
+    pub(super) fn lent_for(
+        &mut self,
+        params: &[Option<Ty>],
+        args: &mut [Operand],
+    ) -> Vec<(Ty, Place)> {
+        let items = self.items;
         let mut lent = Vec::new();
-        for (k, arg) in args.iter_mut().enumerate() {
+        for (arg, param) in args.iter_mut().zip(params) {
             let (Operand::Copy(p) | Operand::Move(p)) = &*arg else {
                 continue;
             };
@@ -2252,7 +2269,6 @@ impl Builder<'_> {
                 continue;
             }
             let local = p.local;
-            let param = (sig.params.get(k)).map(|p| self.solver.deep(&p.ty.subst(callee.args())));
             let of = match self.cfg.mut_borrow_of(local) {
                 Some(of) => of,
                 None => {
@@ -2266,7 +2282,7 @@ impl Builder<'_> {
                         continue;
                     };
                     let as_base = matches!(&*inner, Ty::Refined(..))
-                        && !matches!(&param, Some(Ty::Ref(_, t)) if **t == *inner);
+                        && !matches!(param, Some(Ty::Ref(_, t)) if **t == *inner);
                     if !as_base {
                         continue;
                     }
@@ -2289,7 +2305,7 @@ impl Builder<'_> {
                 }
                 // Lent as what it is, the function keeps it so.
                 let whole = n == of.projection.len();
-                if whole && matches!(&param, Some(Ty::Ref(_, t)) if **t == ty) {
+                if whole && matches!(param, Some(Ty::Ref(_, t)) if **t == ty) {
                     continue;
                 }
                 lent.push((ty, part));

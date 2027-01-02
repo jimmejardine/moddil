@@ -70,7 +70,7 @@ a `&mut X`: it is no `&mut [int]` (E0201; a part lent is, `&mut x[..]`, **refine
 not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&T`
 wherever a `&mut T` is (**borrow.coerce.1**), and a `&mut T` only where it is lent to a call
 (**refine.base.3**), nowhere else (E0201): not in a `let` with the base's type, a field, a
-tuple, a function's result or an argument of a closure's call. Where two arguments borrow one
+tuple or a function's result. Where two arguments borrow one
 type parameter (`swap<T>(a: &mut T, b: &mut T)`), one of them an `X` and the other a `T`, the type
 parameter is `T`, whichever is written first, and the `X` is lent as it.
 
@@ -168,9 +168,10 @@ It is lent so by
 
 Wherever the value is: a local, a field, an element, what a `&mut X` borrows, a `Box` holds or
 a value of a type with `DerefMut` dereferences to. Whatever the call's other arguments are, and
-the indexes of the part. A refinement of a refinement is asked each predicate. The function
-called is one that names its function (a path, a method): a closure's call lends nothing
-(**refine.base.1**).
+the indexes of the part. A refinement of a refinement is asked each predicate. A closure's call
+lends as a function's does (`let set = |n: &mut int| { *n = 7; };`, then `set(&mut p)` or
+`set(&mut v[0])`), and is asked as it is. Not so a closure trait's method called by its name
+(`f.call_mut((&mut p,))`), whose arguments are one tuple (E0201).
 
 The value is asked however the call is left. A call that fails is checked as one that returns.
 One that unwinds is checked as it unwinds: a closure it was given `escape`d through it
@@ -203,6 +204,10 @@ is an error (E0322), since nothing would check a write through it:
   or not, is not such a one, nor one a `dyn` value the function is given names: `fn thru<T>(x:
   &mut int, g: impl FnOnce(&mut int) -> T) -> T` makes a `T` of the borrow.
 
+- a call of a closure lent the value that could keep the borrow in what it captured: one of this
+  function that captured a place a `&mut` borrow can be put in (`|n| { v.push(n); }`, for a `v`
+  that is a `Vec<&mut int>`), and any whose captures are not seen here (an `f: impl FnMut(&mut
+  int)`, a `Box<dyn Fn(&mut int)>`);
 - a `&mut` borrow the value holds (a field `n: &mut int` of a view), taken out of it: in a
   `let`, a field, a closure's result, by a pattern. Taking it lends it again and leaves the
   value as it was, to be used after what it points to had changed. It is written through where
