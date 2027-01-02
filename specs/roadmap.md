@@ -57,6 +57,46 @@ interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a seco
 generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
 `collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
 
+**P200. Safe code breaks a struct's invariant** (`crates/mir` `build/`, `crates/sema`
+`check/lent.rs`; M). Found by a review of P135, January 2027; each on every runner.
+- An element of an array field is changed and nothing is asked: `struct S { c: [int; 2], invariant
+  c[0] < 10 }`, then `s.c[0] = 50;`, `set(&mut s.c[0])` or `s.c[0].x = 50`. `structs_of`
+  (`build/exprs.rs`) walks a place back and stops at the first projection that is no field.
+- A function of the struct's own impls may break it while it runs (`contract.invariant.1`), and the
+  broken struct gets out where the checks that pay for that do not look (`own_lent`, `handed_on`,
+  `lent_whole`, `lent_one` in `build/mod.rs`, `own_result`):
+  - it is inside something else: `fn via(v: &mut Vec<Span>) { v[0].lo = 99; }`, a field, an
+    `Option`, a tuple, a view that holds `&mut Span`, and a `&mut` borrow of its field given back;
+  - a closure written there changes it, gives it, or is lent it by other code;
+  - a shared borrow is handed on inside another value: `Some(&*self)`, `[&*self]`, a capture;
+  - a trait's default method is called, which is not the struct's own code.
+
+**P201. A refinement inherits a trait whose supertrait names `Self`** (`crates/sema`
+`traits.rs`; S). A segfault natively, in safe code: with `type Pos = int where self > 0;`, `trait
+Make<T> { fn make(&self) -> Vec<int>; }`, an impl of `Make<int>` for `int`, `trait Sub: Make<Self>
+{}` and `impl Sub for int {}`, a `fn f<T: Sub>(t: T) -> Vec<int> { t.make() }` takes a `Pos`.
+`by_refinement` says `Pos: Sub`, so `Pos: Make<Pos>`, which nothing implements. `not_inherited`
+reads the methods, not the supertraits' arguments. An instance with no impl should stop the
+compiler, not be compiled.
+
+**P202. `Simd<T, N>` in generic code takes any `T`** (`crates/sema` `resolve.rs`; S). A segfault
+natively, in safe code: `fn f<T: Copy>(p: [T; 4]) -> [T; 4] { let a = Simd::from_array(p); (a -
+a).to_array() }` of four `&Vec<int>` subtracts pointers and gives them as borrows. Of a refinement,
+the interpreter gives a `Pos` of 0. What a lane may be (E0230) is asked of the type as written, and
+not of an instance's.
+
+**P203. A refined literal is asked its predicate as a debug build is** (`crates/sema`; S). In a
+release build too: with `const fn p(n: int) -> bool { if const target.debug { n > 3 } else { n < 3
+} }` and `type X = int where p(self);`, `let x: X = 5;` is accepted and does not hold in a release
+build. Read from what is accepted; no release executable was run.
+
+**P204. Three programs that stop the compiler** (`crates/sema`; S)
+- `fn f<T: Refined<Base = B>, B: Sub<Output = B>>(a: T, b: T) -> B { let x: B = a; … }`: the MIR
+  is not valid (`validate.rs`, "the value assigned is a `T`, not a `B`").
+- `impl Number for My {}` of a program's own struct is accepted, and `5.truncate::<My>()` is then
+  I0001, or a panic of the interpreter: the trait is the compiler's to implement.
+- `impl Owned for V {}` of a view is accepted, and has no effect.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -394,8 +434,9 @@ the profiler L; [`toolchain.md`](toolchain.md))
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
 `refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
-predicate in safe code is closed. The pass that removes checks still does not trust a refined
-place by its type: that waits for an independent review of this, by someone who did not build it.
+predicate in safe code is closed but P201 to P203, which a review found. The pass that removes
+checks still does not trust a refined place by its type: that waits for those, and for a review
+that finds none.
 - A predicate cannot hand `self` to a function that takes a borrow of a base that is not
   `Copy` (`type Alone = Rc<int> where Rc::strong_count(&self) == 1;` is E0201): only a method
   call takes either a value or a borrow.
@@ -992,8 +1033,8 @@ measurement asks for it.
 pass that removes proven checks does not use or do:
 - A refinement's predicate as a fact by a place's type (a parameter, a call's result, a field,
   an element): it waits for the review of refined values (P135).
-- A struct's invariant, which does hold of a struct outside the functions of its impls
-  (`contract.invariant.1`, `contract.invariant.2`).
+- A struct's invariant, which is to hold of a struct outside the functions of its impls
+  (`contract.invariant.1`, `contract.invariant.2`), and does not yet (P200).
 - A predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a division; a
   base wider than 64 bits; generic code after `refine.base.2`'s check.
 - A small body put into its caller loses its marks, and marks taken out leave empty blocks and
