@@ -71,12 +71,6 @@ generic error. So too for a set in a signature's types (`Option<E | Low>`). `err
   - a shared borrow is handed on inside another value: `Some(&*self)`, `[&*self]`, a capture;
   - a trait's default method is called, which is not the struct's own code.
 
-**P202. `Simd<T, N>` in generic code takes any `T`** (`crates/sema` `resolve.rs`; S). A segfault
-natively, in safe code: `fn f<T: Copy>(p: [T; 4]) -> [T; 4] { let a = Simd::from_array(p); (a -
-a).to_array() }` of four `&Vec<int>` subtracts pointers and gives them as borrows. Of a refinement,
-the interpreter gives a `Pos` of 0. What a lane may be (E0230) is asked of the type as written, and
-not of an instance's.
-
 **P203. A refined literal is asked its predicate as a debug build is** (`crates/sema`; S). In a
 release build too: with `const fn p(n: int) -> bool { if const target.debug { n > 3 } else { n < 3
 } }` and `type X = int where p(self);`, `let x: X = 5;` is accepted and does not hold in a release
@@ -436,7 +430,7 @@ the profiler L; [`toolchain.md`](toolchain.md))
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
 `refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
-predicate in safe code is closed but P202 and P203, which a review found. The pass that removes
+predicate in safe code is closed but P203, which a review found. The pass that removes
 checks still does not trust a refined place by its type: that waits for those, and for a review
 that finds none.
 - The rules that refuse a trait are wider than they need be:

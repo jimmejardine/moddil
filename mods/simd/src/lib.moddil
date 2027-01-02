@@ -7,7 +7,7 @@
 //! one.
 
 /// A number a slice of which these functions work on: one with a zero.
-pub trait Lane: Copy {
+pub trait Lane: SimdLane {
     fn zero() -> Self;
 }
 

@@ -14,9 +14,18 @@ them, with the same results (`specs/numerics.md`, `specs/determinism.md`). Both 
 prelude ([`simd.moddil`](prelude/simd.moddil)).
 
 **simd.type.1** `Simd<T, N>` is a struct of one field, `lanes: [T; N]`. `T` is a number type of
-at most 64 bits but `f16` and `bf16` (`int`, `i8` to `i64`, `u8` to `u64`, `f32`, `f64`), and `N` is from 1 to 64
-(E0230 otherwise). It is `Copy` while its lanes fit the copy limit, as an array is. A GPU kernel
+at most 64 bits but `f16` and `bf16` (`int`, `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`,
+`f64`), and `N` is from 1 to 64 (E0230 otherwise). A lane count that is a const parameter's is asked
+of each instance the program reaches (E0230, where a value of the type is, naming the instance: "in
+`f::<100>`"), and a lane type that is a type parameter's has the bound **simd.lane.1** says. It is `Copy` while its lanes fit the copy limit, as an array is. A GPU kernel
 may not use a `Simd` (E0221).
+
+**simd.lane.1** `Simd`'s `T` is bounded by the prelude's trait `SimdLane` (`trait SimdLane:
+Number {}`), which the number types **simd.type.1** lists have, and no other type: an impl of it is
+an error (E0406), and a refinement does not have it, as it is not a `Number` (**refine.base.1**). So
+generic code that holds or makes a `Simd<T, N>` says so, `fn sum<T: SimdLane>(x: [T; 4]) -> T`, and is
+given nothing else for `T` (E0402): an operation on lanes is one on numbers, and would compute with
+a borrow's address, or give a refined value its predicate does not hold of.
 
 **simd.make.1** `Simd::splat(x)` has every lane `x`; `Simd::from_array(a)` has `a`'s elements,
 and `to_array()` gives them back. `Simd::from_slice(s)` has the first `N` elements of `s`, and

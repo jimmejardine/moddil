@@ -135,6 +135,7 @@ lang! {
     Default = "Default",
     Refined = "Refined",
     Number = "Number",
+    SimdLane = "SimdLane",
     ToRc = "ToRc",
 }
 
@@ -1043,6 +1044,23 @@ impl ItemTree {
         (self.lang(LangType::Simd) == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
+    }
+
+    /// Why the `Simd`s and `Mask`s in `ty` are none there can be, if one is not (`simd.type.1`):
+    /// what is asked of them as written, of the types an instance has.
+    pub fn lanes_unfit(&self, ty: &Ty) -> Option<String> {
+        let why = std::cell::RefCell::new(None);
+        ty.any(&|t| {
+            if let Ty::Adt(a, _, args) = t
+                && [LangType::Simd, LangType::Mask]
+                    .into_iter()
+                    .any(|l| self.lang(l) == Some(*a))
+            {
+                *why.borrow_mut() = args.iter().find_map(crate::resolve::lanes_unfit);
+            }
+            why.borrow().is_some()
+        });
+        why.into_inner()
     }
 
     /// The prelude's inherent method `name` of the struct or enum `ty` is an instance of, with

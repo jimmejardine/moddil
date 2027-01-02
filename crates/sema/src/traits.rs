@@ -571,6 +571,12 @@ impl<'a> Solver<'a> {
         let a = self.norm(a);
         let b = self.norm(b);
         match (&a, &b) {
+            // A variable met with what could not be found is that, so that nothing asks for it
+            // to be inferred: a `Simd` of a wrong lane type has its methods all the same.
+            (Ty::Error, Ty::Infer(x)) | (Ty::Infer(x), Ty::Error) => {
+                self.table.bind(*x, Ty::Error);
+                true
+            }
             (Ty::Error, _) | (_, Ty::Error) => true,
             (Ty::Infer(x), Ty::Infer(y)) if x == y => true,
             // A number literal where a quantity whose unit is only being inferred is wanted

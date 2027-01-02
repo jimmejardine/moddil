@@ -369,9 +369,10 @@ fn value_types(db: &dyn Db, program: Program, owner: Owner<'_>) -> Vec<(TextRang
         .collect()
 }
 
-/// What is asked of each type for `type.size.1`, once: the type too large that it is or names,
-/// if there is one.
+/// What is asked of the types of values, once each: for `type.size.1`, the type too large that
+/// it is or names, if there is one.
 struct Sizes<'a> {
+    items: &'a moddil_sema::ItemTree,
     layouts: std::cell::RefCell<moddil_layout::Layouts<'a>>,
     known: HashMap<Ty, Option<String>>,
 }
@@ -384,6 +385,7 @@ impl<'a> Sizes<'a> {
             _ => moddil_layout::NATIVE_WORD,
         };
         Sizes {
+            items,
             layouts: std::cell::RefCell::new(moddil_layout::Layouts::new(items, word)),
             known: HashMap::new(),
         }
@@ -408,11 +410,22 @@ impl<'a> Sizes<'a> {
     }
 
     /// E0233 for each type too large among `types`, those of the values of one body
-    /// (`type.size.1`), once each, for the instance of generic code `instance` if it is one.
+    /// (`type.size.1`), and E0230 for each that is or names a `Simd` or a `Mask` with lanes it may
+    /// not have (`simd.type.1`), once each, for the instance of generic code `instance` if it is
+    /// one.
     fn check(&mut self, types: &[(TextRange, Ty)], instance: Option<&str>) -> Vec<Diagnostic> {
         let mut said = HashSet::new();
         let mut out = Vec::new();
         for (range, ty) in types {
+            // The lanes of a `Simd` or a `Mask`, whose count may be known here alone.
+            if let Some(why) = self.items.lanes_unfit(ty)
+                && said.insert(why.clone())
+            {
+                let within = instance.map(|i| format!(" (in `{i}`)"));
+                let why = format!("{why}{}", within.unwrap_or_default());
+                out.push(Diagnostic::error(Code::E0230, *range, why));
+                continue;
+            }
             let Some(large) = self.too_large(ty) else {
                 continue;
             };

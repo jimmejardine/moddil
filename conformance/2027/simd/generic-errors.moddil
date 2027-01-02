@@ -1,0 +1,52 @@
+// covers: simd.lane.1, simd.type.1
+
+// A `Simd`'s lanes are numbers in generic code too: its lane type is bounded by `SimdLane`,
+// which the prelude's numbers of at most 64 bits have and nothing else.
+
+type Pos = i32 where self > 0;
+
+fn twice<T: Copy>(p: [T; 4]) -> [T; 4] {
+    let a = Simd::from_array(p);  //~ E0402 E0402
+    (a - a).to_array()            //~ E0205
+}
+
+fn first<T: Copy>(p: T) -> T {
+    let a: Simd<T, 4> = Simd::splat(p);  //~ E0402 E0402
+    a[0]                                 //~ E0205
+}
+
+struct Kept<T> {
+    lanes: Simd<T, 4>,  //~ E0402
+}
+
+fn sub<T: SimdLane>(p: [T; 4]) -> [T; 4] {
+    let a = Simd::from_array(p);
+    (a - a).to_array()
+}
+
+fn blended<T: Copy>(m: Mask<2>, a: Simd<T, 2>, b: Simd<T, 2>) -> Simd<T, 2> {  //~ E0402 E0402 E0402
+    m.blend(a, b)  //~ E0402
+}
+
+fn main() {
+    let v: Vec<int> = [1, 2, 3];
+    sub([&v, &v, &v, &v]);  //~ E0402
+    let p: Pos = 3;
+    sub([p; 4]);                //~ E0402
+    sub(["a", "b", "c", "d"]);  //~ E0402
+    let x: i128 = 1;
+    sub([x; 4]);  //~ E0402
+    let h: f16 = 1.0;
+    sub([h; 4]);  //~ E0402
+    // With nothing written of the type either.
+    let b = Simd::from_array([&v, &v]);  //~ E0402 E0402
+}
+
+#[derive(Clone, Copy)]
+struct Mine {
+    a: int,
+}
+
+impl SimdLane for Mine {}  //~ E0406
+
+impl SimdLane for u128 {}  //~ E0406

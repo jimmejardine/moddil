@@ -1,0 +1,42 @@
+// covers: simd.lane.1, simd.ops.1, simd.reduce.1
+
+// Code of any lane type says so with `SimdLane`.
+
+fn scaled<T: SimdLane, const N: int>(x: [T; N], k: T) -> [T; N] {
+    let a = Simd::from_array(x);
+    (a * Simd::splat(k) + a).to_array()
+}
+
+struct Sum<T: SimdLane> {
+    lanes: Simd<T, 4>,
+}
+
+impl<T: SimdLane> Sum<T> {
+    fn add(&mut self, x: [T; 4]) {
+        self.lanes = self.lanes + Simd::from_array(x);
+    }
+
+    fn total(&self) -> T {
+        self.lanes.sum()
+    }
+}
+
+// A lane is a number, so it is converted as one, and it is copied.
+fn narrowed<T: SimdLane>(x: int) -> Simd<T, 2> {
+    Simd::splat(x.saturate::<T>())
+}
+
+test "of any lane type" {
+    scaled([1, 2, 3], 2)  // => [3, 6, 9]
+    ;
+    let bytes: [u8; 2] = [1, 2];
+    scaled(bytes, 3)  // => [4, 8]
+    ;
+    scaled([1.5, 2.0], 2.0)  // => [4.5, 6.0]
+    ;
+    let mut s = Sum { lanes: Simd::splat(1) };
+    s.add([1, 2, 3, 4]);
+    s.total()  // => 14
+    ;
+    narrowed::<i8>(1000).to_array()  // => [127, 127]
+}

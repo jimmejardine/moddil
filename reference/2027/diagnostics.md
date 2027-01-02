@@ -93,11 +93,11 @@ and a code never changes meaning.
 | E0321 | A `linear struct` without an `abandon`, or an `abandon` for a type that is not one | [lin.abandon.1](linear.md) |
 | E0322 | A `&mut` borrow of a refined value or a part of one, as its base, or of a field of a struct with invariants outside its impls, that could outlive the call that would check the value: one not itself an argument, or a call whose result, or another value it is given, could keep it | [refine.base.3](refinements.md), [contract.invariant.2](contracts.md) |
 | E0401 | A name used as a trait that is not one, or a dimension bounding what is not a function's unit parameter | [item.trait.1](items/traits.md), [unit.param.3](units.md) |
-| E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [generic.bound.2](generics.md), [item.trait.super.1](items/traits.md), [item.trait.assoc.bound.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md), [alloc.owned.1](alloc.md), [task.channel.4](concurrency.md) |
+| E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [generic.bound.2](generics.md), [item.trait.super.1](items/traits.md), [item.trait.assoc.bound.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md), [simd.lane.1](simd.md), [alloc.owned.1](alloc.md), [task.channel.4](concurrency.md) |
 | E0403 | A method or function that the type does not have | [expr.method.1](expressions/methods.md), [expr.path.assoc.1](expressions/methods.md), [generic.bound.1](generics.md) |
 | E0404 | Wrong number of type arguments | [generic.1](generics.md) |
 | E0405 | A type that cannot be inferred | [generic.infer.1](generics.md) |
-| E0406 | Two impls of a trait for the same type (units erased), or an impl of `Refined` | [item.impl.coherence.1](items/impls.md), [refine.trait.1](refinements.md), [unit.impl.1](units.md) |
+| E0406 | Two impls of a trait for the same type (units erased), or an impl of `Refined` or `SimdLane` | [item.impl.coherence.1](items/impls.md), [refine.trait.1](refinements.md), [simd.lane.1](simd.md), [unit.impl.1](units.md) |
 | E0407 | An impl that leaves out a method, associated type or const of its trait | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md), [item.const.assoc.1](items/traits.md) |
 | E0408 | An impl that defines something its trait does not declare | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |
 | E0409 | An impl's method whose signature differs from the trait's | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |

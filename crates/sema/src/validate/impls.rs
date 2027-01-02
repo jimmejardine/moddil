@@ -56,6 +56,10 @@ impl ImplCheck<'_, '_> {
             ));
             return;
         }
+        if let Some(why) = self.closed(tr) {
+            self.report(Diagnostic::error(Code::E0406, imp.range, why));
+            return;
+        }
         self.unsafe_traits(tr);
         let mut args = vec![imp.self_ty.clone()];
         args.extend(tr.args.iter().cloned());
@@ -128,6 +132,23 @@ impl ImplCheck<'_, '_> {
             }
         }
         true
+    }
+
+    /// Why no program implements the trait `tr`, if none may: the compiler does with a value of
+    /// any type that has it what it can do with those the prelude gives it alone.
+    fn closed(&self, tr: &TraitRef) -> Option<String> {
+        if self.imp.written_in() == Src::Prelude {
+            return None;
+        }
+        let is = |l: LangTrait| self.tree.lang(l) == Some(tr.trait_);
+        if is(LangTrait::SimdLane) {
+            return Some(
+                "the prelude's numbers of at most 64 bits implement `SimdLane`, and nothing else \
+                 may: a `Simd`'s lanes are numbers the compiler has instructions for"
+                    .to_string(),
+            );
+        }
+        None
     }
 
     /// A trait whose impls the compiler takes at their word is implemented in unsafe code only:

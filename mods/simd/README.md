@@ -11,7 +11,7 @@ of a `Simd`.
 
 ## Where to start reading
 
-- `src/lib.moddil`: the `Lane` types, then each function.
+- `src/lib.moddil`: the `Lane` types (the prelude's `SimdLane`s with a zero), then each function.
 
 ## What must stay true
 

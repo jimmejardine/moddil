@@ -3,9 +3,20 @@
 // instructions where the target has them, and lane by lane otherwise, with the same results. A
 // `Mask<N>` holds a lane-wise comparison's answers.
 
+// A lane of a `Simd` (`simd.lane.1`): a number of at most 64 bits, whose type the compiler has
+// instructions for. No other type is one.
+trait SimdLane: Number {}
+
+impl SimdLane for int {}
+
+#[derive_for(i8, i16, i32, u8, u16, u32, u64, isize, usize, f32, f64)]
+const fn simd_lane(t: type) -> Impl<SimdLane> {
+    impl SimdLane for t {}
+}
+
 // `N` lanes of number type `T` (`simd.type.1`).
 #[derive(Clone, Copy, Debug)]
-struct Simd<T, const N: int> {
+struct Simd<T: SimdLane, const N: int> {
     lanes: [T; N],
 }
 
@@ -15,7 +26,7 @@ struct Mask<const N: int> {
     lanes: [bool; N],
 }
 
-impl<T, const N: int> Simd<T, N> {
+impl<T: SimdLane, const N: int> Simd<T, N> {
     // Every lane `x` (`simd.make.1`).
     #[intrinsic]
     fn splat(x: T) -> Simd<T, N>;
@@ -119,43 +130,43 @@ impl<T, const N: int> Simd<T, N> {
 }
 
 // Lane-wise arithmetic (`simd.ops.1`): an integer lane traps as its scalar would.
-impl<T, const N: int> Add for Simd<T, N> {
+impl<T: SimdLane, const N: int> Add for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn add(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Sub for Simd<T, N> {
+impl<T: SimdLane, const N: int> Sub for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn sub(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Mul for Simd<T, N> {
+impl<T: SimdLane, const N: int> Mul for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn mul(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Div for Simd<T, N> {
+impl<T: SimdLane, const N: int> Div for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn div(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Rem for Simd<T, N> {
+impl<T: SimdLane, const N: int> Rem for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn rem(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Neg for Simd<T, N> {
+impl<T: SimdLane, const N: int> Neg for Simd<T, N> {
     type Output = Simd<T, N>;
     #[intrinsic]
     fn neg(self) -> Simd<T, N>;
 }
 
-impl<T, const N: int> Index for Simd<T, N> {
+impl<T: SimdLane, const N: int> Index for Simd<T, N> {
     type Output = T;
     fn index(&self, i: int) -> &T {
         &self.lanes[i]
@@ -177,7 +188,7 @@ impl<const N: int> Mask<N> {
 
     // For each lane, `a`'s where the mask is `true` and `b`'s where it is `false`.
     #[intrinsic]
-    fn blend<T>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>;
+    fn blend<T: SimdLane>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>;
 
     // Whether any lane is `true`, whether every one is, and how many are.
     #[intrinsic]
@@ -202,14 +213,14 @@ impl<const N: int> Not for Mask<N> {
 
 // A quantity of `Simd` converted to another unit (`unit.simd.1`): each lane multiplied or
 // divided by the factor, or the offset added, as a number of its lane type is.
-fn __simd_scale<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+fn __simd_scale<T: SimdLane, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
     x * Simd::splat(k)
 }
 
-fn __simd_divide<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+fn __simd_divide<T: SimdLane, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
     x / Simd::splat(k)
 }
 
-fn __simd_shift<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+fn __simd_shift<T: SimdLane, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
     x + Simd::splat(k)
 }

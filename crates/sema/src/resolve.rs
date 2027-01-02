@@ -1261,32 +1261,41 @@ pub(crate) fn adt_args(
 }
 
 /// Whether `Simd<T, N>`'s or `Mask<N>`'s arguments are ones it may have (`simd.type.1`): `T`
-/// a number type of at most 64 bits but a 16-bit float, and from 1 to 64 lanes (E0230).
+/// a number type of at most 64 bits but a 16-bit float, and from 1 to 64 lanes (E0230). Of a
+/// type parameter the `SimdLane` bound of `Simd` asks it, and of a lane count each instance is
+/// asked ([`ItemTree::lanes_unfit`]).
 fn simd_args(types: &[Ty], range: TextRange, diags: &mut Vec<Diagnostic>) -> bool {
-    let mut ok = true;
-    for t in types {
-        let bad = match t {
-            Ty::Len(n) if !(1..=64).contains(n) => Some(format!(
-                "a `Simd` or `Mask` has from 1 to 64 lanes, not {n}"
-            )),
-            Ty::Num(crate::ty::Num::I128 | crate::ty::Num::U128) => Some(format!(
-                "a `Simd`'s lanes are numbers of at most 64 bits, not `{t}`"
-            )),
-            Ty::Num(crate::ty::Num::F16 | crate::ty::Num::Bf16) => Some(format!(
-                "a `Simd`'s lanes are not 16-bit floats: widen `{t}` to `f32` lanes"
-            )),
-            Ty::Num(n) if n.is_odd() => Some(format!(
-                "a `Simd`'s lanes are of a standard width, not `{t}`"
-            )),
-            Ty::Len(_) | Ty::Int | Ty::Num(_) | Ty::Param(..) | Ty::Infer(_) | Ty::Error => None,
-            t => Some(format!("a `Simd`'s lanes are numbers, not `{t}`")),
-        };
-        if let Some(msg) = bad {
-            diags.push(Diagnostic::error(Code::E0230, range, msg));
-            ok = false;
-        }
-    }
+    let bad: Vec<String> = types.iter().filter_map(lanes_unfit).collect();
+    let ok = bad.is_empty();
+    diags.extend((bad.into_iter()).map(|why| Diagnostic::error(Code::E0230, range, why)));
     ok
+}
+
+/// Why `t`, a `Simd`'s lane type or the lane count of a `Simd` or a `Mask`, is none it may have.
+pub(crate) fn lanes_unfit(t: &Ty) -> Option<String> {
+    match t {
+        Ty::Len(n) if !(1..=64).contains(n) => Some(format!(
+            "a `Simd` or `Mask` has from 1 to 64 lanes, not {n}"
+        )),
+        Ty::Num(crate::ty::Num::I128 | crate::ty::Num::U128) => Some(format!(
+            "a `Simd`'s lanes are numbers of at most 64 bits, not `{t}`"
+        )),
+        Ty::Num(crate::ty::Num::F16 | crate::ty::Num::Bf16) => Some(format!(
+            "a `Simd`'s lanes are not 16-bit floats: widen `{t}` to `f32` lanes"
+        )),
+        Ty::Num(n) if n.is_odd() => Some(format!(
+            "a `Simd`'s lanes are of a standard width, not `{t}`"
+        )),
+        Ty::Len(_)
+        | Ty::LenSum(_)
+        | Ty::LenOp(_)
+        | Ty::Int
+        | Ty::Num(_)
+        | Ty::Param(..)
+        | Ty::Infer(_)
+        | Ty::Error => None,
+        t => Some(format!("a `Simd`'s lanes are numbers, not `{t}`")),
+    }
 }
 
 pub(crate) fn path_type(

@@ -1,0 +1,29 @@
+// covers: simd.type.1
+
+// The lane count of each instance is from 1 to 64, as one written is.
+
+fn total<const N: int>(x: [f32; N]) -> f32 {
+    let a = Simd::from_array(x);  //~ E0230 E0230
+    a.sum()
+}
+
+fn doubled<const N: int>() -> int {
+    let m: Mask<{ N * 2 }> = Mask::splat(true);  //~ E0230
+    m.count()
+}
+
+fn kept<T: SimdLane, const N: int>(x: [T; N]) -> T {
+    (|| Simd::from_array(x))()[0]  //~ E0230
+}
+
+fn main() {
+    total([1.0; 64]);
+    total([1.0; 65]);
+    let none: [f32; 0] = [];
+    total(none);
+    doubled::<32>();
+    doubled::<33>();
+    kept([1, 2]);
+    kept([1; 100]);
+    let m = Mask::from_array([true; 65]);  //~ E0230
+}
