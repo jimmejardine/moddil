@@ -281,7 +281,9 @@ same value as the base (`let n: int = p`). An own function may not be called `ne
 refinement's (`refine.new.1`; E0414).
 
 **refine.lit.1** A literal where an `X` is expected (a `let`'s type, a parameter, a function's
-result) is an `X`, and compiling checks that `p` holds for it (E1101). So is one inside a value
+result) is an `X`, and compiling checks that `p` holds for it (E1101), in a debug build and in a
+release one and on each target where they may differ (**comptime.config.check.1**,
+**num.limits.2**). So is one inside a value
 built where a type that holds an `X` is expected: an element of an array or a `Vec` (`let a: [Pos;
 2] = [1, 2];`), a part of a tuple, a field of a struct or a variant (`Some(3)` where an
 `Option<Pos>` is), and an argument of a call whose result is a struct or an enum and takes its

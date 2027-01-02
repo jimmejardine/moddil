@@ -57,11 +57,6 @@ interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a seco
 generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
 `collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
 
-**P203. A refined literal is asked its predicate as a debug build is** (`crates/sema`; S). In a
-release build too: with `const fn p(n: int) -> bool { if const target.debug { n > 3 } else { n < 3
-} }` and `type X = int where p(self);`, `let x: X = 5;` is accepted and does not hold in a release
-build. Read from what is accepted; no release executable was run.
-
 **P204. Three programs that stop the compiler** (`crates/sema`; S)
 - `fn f<T: Refined<Base = B>, B: Sub<Output = B>>(a: T, b: T) -> B { let x: B = a; … }`: the MIR
   is not valid (`validate.rs`, "the value assigned is a `T`, not a `B`").
@@ -283,8 +278,6 @@ and padding.
 `comptime.config.1` and after)
 - `if const` around a struct's fields, an enum's variants, and an impl's or a trait's members.
 - A configuration's value as an expression (`config.PRECISION` as an `int`), and text values.
-- Whether a build is a debug one as a setting: compile-time code that reads `target.debug` is
-  run as a debug build's whatever is built.
 - The language server finds a program's settings only when it reads the program: a condition
   added while editing counts after the next reload.
 - Each setting is collected and checked whole. Sharing what the settings agree on (the mods no
@@ -416,9 +409,9 @@ the profiler L; [`toolchain.md`](toolchain.md))
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
 `refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
-predicate in safe code is closed but P203, which a review found. The pass that removes
-checks still does not trust a refined place by its type: that waits for those, and for a review
-that finds none.
+predicate in safe code is closed, those of the review of January 2027 among them. The pass that
+removes checks still does not trust a refined place by its type: that waits for a review that finds
+nothing.
 - The rules that refuse a trait are wider than they need be:
   - a refined iterator is no `Iterator` (`fn total(it: impl Iterator<Item = int>)` refuses
     one, though `for x in it` runs): it could be again for a base that holds no `&mut` borrow;

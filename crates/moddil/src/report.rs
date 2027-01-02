@@ -140,6 +140,7 @@ impl Stopped {
                     .collect(),
                 suppressed: trace.suppressed,
             },
+            moddil_interp::Stop::PerBuild(f) => Stopped::Broken(moddil_interp::per_build(&f)),
             moddil_interp::Stop::TimedOut => Stopped::Broken("timed out".to_string()),
         }
     }

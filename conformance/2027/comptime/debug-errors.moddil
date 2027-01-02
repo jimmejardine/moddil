@@ -1,0 +1,62 @@
+// covers: comptime.config.check.1, comptime.target.1, refine.lit.1, comptime.const-fn.2
+
+// Compile-time code finds of `target.debug` what the build being made has, so a program is checked
+// for a debug build and for a release one: a literal is of a refinement in both.
+
+const fn over(n: int) -> bool {
+    if const target.debug { n > 3 } else { n < 3 }
+}
+
+type Over = int where over(self);
+
+const fn under(n: int) -> bool {
+    if const target.debug { n < 3 } else { n > 3 }
+}
+
+type Under = int where under(self);
+
+type Here = int where if const target.debug { self > 3 } else { self < 3 };
+
+struct Kept {
+    a: int,
+    invariant if const target.debug { a > 3 } else { a < 3 },
+}
+
+const KEPT: Kept = Kept { a: 5 };  //~ E1004
+
+// A trait's method is no `const fn`, though compile-time code may call it: nothing says it is
+// other code in another build, unless a `const fn` it calls does.
+trait Ok2 {
+    fn ok(&self) -> bool;
+
+    fn fine(&self) -> bool;
+}
+
+impl Ok2 for int {
+    fn ok(&self) -> bool {
+        if const target.debug { *self > 3 } else { *self < 3 }
+    }
+
+    fn fine(&self) -> bool {
+        over(*self)
+    }
+}
+
+type ByTrait = int where self.ok();
+
+type ByConst = int where self.fine();
+
+const fn asked(n: int) -> bool {
+    n.ok()
+}
+
+const ASKED: bool = asked(5);  //~ E1001
+
+fn main() {
+    let a: Over = 5;                                                              //~ E1101
+    let b: Under = 5;                                                             //~ E1101
+    let c: Here = 5;                                                              //~ E1101
+    let d: ByTrait = 5;                                                           //~ E1001
+    let e: ByConst = 5;                                                           //~ E1101
+    let f: (int where if const target.debug { self > 3 } else { self < 3 }) = 5;  //~ E1101
+}

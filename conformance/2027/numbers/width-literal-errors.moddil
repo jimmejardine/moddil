@@ -1,0 +1,26 @@
+// covers: num.limits.2, refine.lit.1
+
+// A literal is of a refinement at each width a pointer has: 6 +% 4294967295 is 5 in 32 bits.
+
+type Far = usize where self +% 4294967295 > 5;
+
+type Twice<T: WrappingInt + PartialOrd> = T where self.wrapping_add(self) > self;
+
+struct Size {
+    n: usize,
+}
+
+// It need not name the type itself.
+const fn far(s: Size) -> bool {
+    s.n +% 4294967295 > 5
+}
+
+type Six = bool where self == far(Size { n: 6 });
+
+fn main() {
+    let a: Far = 6;                                   //~ E1101
+    let b: (usize where self +% 4294967295 > 5) = 6;  //~ E1101
+    let c: Twice<usize> = 3000000000;                 //~ E1101
+    let d: Six = true;                                //~ E1101
+    let e: Far = 7;
+}

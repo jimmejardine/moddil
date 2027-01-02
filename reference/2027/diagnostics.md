@@ -148,7 +148,7 @@ and a code never changes meaning.
 | E0417 | `.clone()` written on an `Rc` or a `Weak`, which is `.share()` | [rc.clone.1](rc.md) |
 | E0901 | `str` or a slice named where it would need a size | [text.str.2](text.md), [type.slice.1](types.md) |
 | E0902 | An invalid literal: a `fmt` hole, or a tag's, without an expression, a lone `}` in a tag's literal with holes, or a block literal's line indented wrongly | [expr.fmt.2](text.md), [text.lit.block.1](text.md), [comptime.tag.2](comptime.md) |
-| E1001 | Compile-time code calling a function that is not a `const fn` | [comptime.const-fn.2](comptime.md), [attr.around.args.1](attributes.md) |
+| E1001 | Compile-time code calling a function that is not a `const fn`, or reaching one through a trait that has an `if const` on the target or the configuration | [comptime.const-fn.2](comptime.md), [comptime.config.check.1](comptime.md), [attr.around.args.1](attributes.md) |
 | E1002 | Compile-time code with an effect or an error | [comptime.const-fn.2](comptime.md) |
 | E1003 | A const whose type holds a `&mut` borrow, a view, or a borrow of a value holding one | [comptime.static.3](comptime.md) |
 | E1004 | Evaluating a const when compiling traps or runs out of steps, or a check of each instance of generic code in a program of more than 100,000 of them | [comptime.eval.1](comptime.md), [refine.pure.1](refinements.md), [alloc.none.1](alloc.md) |

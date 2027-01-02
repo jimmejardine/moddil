@@ -216,14 +216,6 @@ impl ModInfo {
     }
 }
 
-/// `target` as a program is checked for it: a debug build, whatever is built.
-pub(crate) fn checked_for(target: Target) -> Target {
-    Target {
-        debug: true,
-        ..target
-    }
-}
-
 impl Program {
     /// Has the program trust `mods` from here on ([`Program::trusted`]).
     pub fn trust(self, db: &mut Database, mods: Vec<ModId>) {
@@ -324,7 +316,7 @@ impl Program {
         {
             mods[0].config = values;
         }
-        let target = checked_for(setting.target);
+        let target = setting.target;
         if mods == *self.mods(db) && target == *self.target(db) {
             return self;
         }
@@ -392,7 +384,6 @@ impl Program {
                 config: m.config.values(),
             })
             .collect::<Vec<_>>();
-        let target = checked_for(target);
         let under = Program::beneath(db, &files, &mods, target);
         Program::builder(files, mods, target).under(under).new(db)
     }

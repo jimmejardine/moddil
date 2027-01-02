@@ -120,7 +120,7 @@ is `8_388_607`).
 `usize::MAX` is `4_294_967_295` on wasm32 and `18_446_744_073_709_551_615` on the native targets.
 Compile-time code works with them, and with every `usize` and `isize`, at that width too, so a
 const made of one agrees with the code that reads it. Since its value, or whether it has one, may
-differ by the target, a program whose compile-time code names either type is checked for a target
+differ by the target, a program whose code names either type is checked for a target
 of each width, as one that asks the target is (**comptime.config.check.1**): a const `usize` sum
 that fits 64 bits and not 32 is an error (E1004).
 

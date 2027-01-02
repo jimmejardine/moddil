@@ -82,6 +82,44 @@ fn a_release_build_runs_and_splits_its_line_tables() {
     }
 }
 
+/// What compile-time code finds of `target.debug` is the build's, in a debug build and in a
+/// release one made after it of the same program, which takes nothing of the debug one from the
+/// cache: a const, a length, a `const { }` block, a default value, and a literal's refinement, as
+/// the code that runs (`comptime.target.1`).
+#[test]
+fn compile_time_code_is_of_the_build_made() {
+    let path = file(
+        "debug-or-not.moddil",
+        "const fn n() -> int { if const target.debug { 1 } else { 2 } }
+const N: int = n();
+const fn p(x: int) -> bool { if const target.debug { x > 3 } else { x > 4 } }
+type X = int where p(self);
+struct S { a: [int; N] }
+struct D { d: int = if const target.debug { 1 } else { 2 } }
+fn d(d: int = if const target.debug { 1 } else { 2 }) -> int { d }
+fn main() -> (int, int, int, int, int, int, int, bool, bool) {
+    let x: X = 5;
+    let a = [0; N];
+    let s = S { a: [7; N] };
+    (N, a.len(), n(), const { n() }, s.a.len(), D {}.d, d(), p(x), p(4))
+}\n",
+    );
+    let exe = path.with_extension(std::env::consts::EXE_EXTENSION);
+    let release: &[&str] = &["--release", "--backend", "cranelift"];
+    for (how, prints) in [
+        (&[][..], "(1, 1, 1, 1, 1, 1, 1, true, true)"),
+        (release, "(2, 2, 2, 2, 2, 2, 2, true, false)"),
+        (&[], "(1, 1, 1, 1, 1, 1, 1, true, true)"),
+        (release, "(2, 2, 2, 2, 2, 2, 2, true, false)"),
+    ] {
+        let Some(out) = build(&path, &exe, how) else {
+            return;
+        };
+        assert!(out.ok(), "{}", out.stderr);
+        assert_eq!(Command::new(&exe).ran().stdout.trim(), prints, "{how:?}");
+    }
+}
+
 /// A release build's code is LLVM's, or Cranelift's where `--backend` asks for it: either
 /// way a program that does the same, tasks, an isolated scope's trap and its cleanup
 /// included. Where no LLVM is to be used, the build fails, and says `--backend cranelift`

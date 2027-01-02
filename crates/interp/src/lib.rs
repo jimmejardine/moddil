@@ -79,6 +79,19 @@ pub enum Stop {
     },
     /// It ran past its time limit (`TestOptions::timeout`).
     TimedOut,
+    /// Compile-time code called this function, which is no `const fn` and has an `if const` of its
+    /// own: what it gives may be another for another build, and the program is checked for each
+    /// build only where a `const fn` says it is (`comptime.config.check.1`).
+    PerBuild(String),
+}
+
+/// What a [`Stop::PerBuild`] of `name` says.
+pub fn per_build(name: &str) -> String {
+    format!(
+        "compile-time code calls `{name}`, which is not a `const fn` and has an `if const`: what \
+         it gives may differ between the builds of the program. Put the `if const` in a `const \
+         fn` that it calls"
+    )
 }
 
 /// The trace of an error (`err.trace.1`): where it was raised, then each `?` that passed it on;

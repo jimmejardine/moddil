@@ -385,7 +385,9 @@ for `Os::Browser` and `Arch::Wasm32`. `moddil build` is for that machine's `os` 
 target's baseline processor (x86-64-v2; ARMv8.0, an Apple M1 on macOS), so what it builds runs on
 every machine of the target; `--target native` is for the building machine's own processor. A
 program does not see the processor: `target` has no field for it, and no code is chosen by it. A
-const's value, evaluated when compiling, is the target's (**comptime.config.check.1**).
+const's value, evaluated when compiling, is the target's and the build's
+(**comptime.config.check.1**): what compile-time code finds of `target.debug` is what the code that
+runs finds, and a literal is of a refinement as the build's predicate says (**refine.lit.1**).
 
 **comptime.config.1** A mod's manifest may declare a configuration: `[config]` gives each of its
 values a name and a default, `true`, `false` or a whole number (`TRACING = false`,
@@ -421,16 +423,21 @@ an item of one name, and a name only one branch declares is unknown (E0101) wher
 taken. It takes no attributes or `pub` of its own; its items have theirs.
 
 **comptime.config.check.1** A program whose types or items `if const` chooses, or whose
-compile-time code (a `const fn`, a const item, a `const { }` block) has an `if const`, whose
-value may be a length or a const argument, is checked once for each *setting* that decides any
+compile-time code (a `const fn`, a const item, a `const { }` block, a refinement's predicate, an
+invariant, a parameter's or a field's default value) has an `if const`, whose
+value may be a length or a const argument, or say that a literal is of a refinement, is checked
+once for each *setting* that decides any
 of these differently: a target (Linux, Windows and macOS on
-x86-64 and on AArch64, and a JavaScript host on WASM) and a configuration of the mod being built
+x86-64 and on AArch64, and a JavaScript host on WASM), a debug build and, where such a condition
+asks for `target.debug`, a release one of each but WASM, and a configuration of the mod being built
 (its defaults, and each its manifest names). Every command that checks reports the diagnostics
 of every setting, each once: one that not every setting has says which do (`in configuration
-`double``, ``for `Os::Browser` on `Arch::Wasm32` ``), and an error in any setting is the
-program's. A branch of the mod being built that no setting takes is E1007: nothing would check
-it. What runs or is built is the program for the machine or the target it is built for, in the
-configuration chosen (**comptime.config.1**).
+`double``, ``for `Os::Browser` on `Arch::Wasm32` ``, `in a release build`), and an error in any
+setting is the program's. A function that is no `const fn` and has an `if const` of its own, which
+compile-time code reaches through a trait, is an error there (E1001): the `if const` goes in a
+`const fn` it calls. A branch of the mod being built that no setting takes is E1007: nothing would check
+it. What runs or is built is the program for the machine or the target it is built for, and the kind
+of build, in the configuration chosen (**comptime.config.1**).
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

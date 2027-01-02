@@ -83,6 +83,9 @@ struct Machine<'a> {
     traces_made: u64,
     /// The bodies run so far: asking the database for one costs more than most calls do.
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
+    /// For compile-time evaluation: a function reached that not every build was checked for
+    /// ([`Stop::PerBuild`]).
+    per_build: std::cell::Cell<Option<FnId>>,
     /// The bodies of the anonymous impls' methods called through `dyn` whose trait's method
     /// has contracts ([`Machine::thunk`]).
     thunks: std::cell::RefCell<std::collections::HashMap<moddil_mir::Code, &'a Body>>,
@@ -128,6 +131,34 @@ fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Body {
     moddil_mir::mir_for(db, owner, *owner.program(db).target(db))
         .as_ref()
         .expect("the interpreter only runs files without errors")
+}
+
+/// The function `item` is, or is a closure of, if it is not compile-time code: no `const fn` or
+/// const item, nor in a `const { }` block. Compile-time code reaches one through a trait.
+fn runtime_fn(db: &dyn Db, program: Program, item: Item) -> Option<FnId> {
+    let Item::Fn(f) = item.owner() else {
+        return None;
+    };
+    let sig = &moddil_sema::item_tree(db, program).fns[f];
+    // (The check of a struct's invariants is made from their text, which is read for its
+    // conditions.)
+    if sig.is_const || sig.name == "__holds" {
+        return None;
+    }
+    if let Item::Closure(_, e) = item {
+        let body = &moddil_sema::body(db, Owner::new(db, program, Item::Fn(f))).body;
+        let e = moddil_sema::hir::ExprId::from_raw(la_arena::RawIdx::from_u32(e));
+        let at = body.exprs[e].range;
+        let compiled = body.exprs.iter().any(|(_, x)| {
+            matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_))
+                && x.range.start <= at.start
+                && at.end <= x.range.end
+        });
+        if compiled {
+            return None;
+        }
+    }
+    Some(f)
 }
 
 /// How a run goes, beyond what it runs. The default is a test's or a const's: no type arguments,
@@ -297,6 +328,7 @@ impl<'a> Machine<'a> {
             trace_ids: std::collections::HashMap::new(),
             traces_made: 0,
             bodies: std::cell::RefCell::default(),
+            per_build: std::cell::Cell::new(None),
             thunks: std::cell::RefCell::default(),
             calls: std::collections::HashMap::new(),
         }
@@ -506,6 +538,12 @@ impl<'a> Machine<'a> {
                     return Err(Stop::Trap(trap));
                 }
                 *f -= 1;
+                if let Some(f) = self.per_build.get() {
+                    let name = moddil_sema::item_tree(self.db, self.program).fns[f]
+                        .name
+                        .clone();
+                    return Err(Stop::PerBuild(name));
+                }
             }
             if let Some(done) = self.step(observer) {
                 return done;
@@ -519,6 +557,12 @@ impl<'a> Machine<'a> {
             return found;
         }
         let found = body(self.db, Owner::new(self.db, self.program, item));
+        if self.fuel.is_some()
+            && !found.targets.is_empty()
+            && let Some(f) = runtime_fn(self.db, self.program, item)
+        {
+            self.per_build.set(Some(f));
+        }
         self.bodies.borrow_mut().insert(item, found);
         found
     }

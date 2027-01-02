@@ -4,11 +4,12 @@
 //! configuration, so a program that has any is not one program: it is checked once for each
 //! *setting*, a target and a configuration of the mod being built, that decides some such
 //! condition differently. An `if const` expression in compile-time code (a `const fn`, a const
-//! item, a `const { }` block) counts too: its value may be a length or a const argument. The
-//! conditions are read from the files' syntax, before anything is collected, so a program with
-//! none is checked once, as it always was. Compile-time code that names `usize` or `isize` is a
-//! condition too: a value of one may be another where a pointer is 32 bits wide
-//! (`num.types.2`).
+//! item, a `const { }` block, a refinement's predicate, an invariant) counts too: its value may be
+//! a length or a const argument, or say that a literal is of a refinement. Whether the build is a
+//! debug one (`target.debug`) is part of the target. The conditions are read from the files'
+//! syntax, before anything is collected, so a program with none is checked once, as it always was.
+//! Code that names `usize` or `isize` is a condition too: compile-time code may find another value
+//! of one where a pointer is 32 bits wide (`num.types.2`).
 
 use moddil_project::Project;
 
@@ -20,7 +21,7 @@ use moddil_syntax::target::{Arch, Field, Os, Pred, Target};
 /// What a program is checked for: a target, and a configuration of the mod being built.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
-    /// The target: `debug` is true, as a program is checked (`crate::db::checked_for`).
+    /// The target, a debug build or a release one.
     pub target: Target,
     /// The configuration of the mod being built, if not its defaults.
     pub configuration: Option<String>,
@@ -56,6 +57,9 @@ impl Settings {
     /// the project has chosen.
     pub fn of(project: &Project) -> Settings {
         let mut conditions = Vec::new();
+        // Whether an expression asks for `target.debug`. (A type or an item that does is an
+        // error in every build.)
+        let mut by_build = false;
         let narrow = Pred::Is(Field::Arch(Arch::Wasm32), true);
         for m in by_width(project) {
             conditions.push((m, narrow.clone()));
@@ -80,9 +84,11 @@ impl Settings {
                     .children()
                     .find_map(ast::Expr::cast)
                     .map(|c| Pred::from_expr(&c))
-                    && !conditions.contains(&(mod_, p.clone()))
                 {
-                    conditions.push((mod_, p));
+                    by_build |= node.kind() == K::IF_EXPR && p.has_debug();
+                    if !conditions.contains(&(mod_, p.clone())) {
+                        conditions.push((mod_, p));
+                    }
                 }
             }
         }
@@ -94,7 +100,7 @@ impl Settings {
         // This machine first, and the configuration chosen first: the first setting is the one
         // the project is read for, and each other is named by the first target that has it.
         let own = &project.mods[0].config;
-        let host = crate::db::checked_for(Target::host());
+        let host = Target::host();
         let mut targets = vec![host];
         targets.extend(
             TARGETS
@@ -106,6 +112,15 @@ impl Settings {
                 })
                 .filter(|t| *t != host),
         );
+        // A release build decides what asks for one otherwise (`target.debug`): the same
+        // targets again, but WebAssembly's, which has none.
+        if by_build {
+            let native: Vec<Target> = (targets.iter())
+                .filter(|t| t.arch != Arch::Wasm32)
+                .map(|t| t.release())
+                .collect();
+            targets.extend(native);
+        }
         let mut configurations = vec![own.chosen.clone()];
         for c in std::iter::once(None).chain(own.named.iter().map(|(n, _)| Some(n.clone()))) {
             if !configurations.contains(&c) {
@@ -198,14 +213,32 @@ impl Settings {
         // configuration.
         let every_configuration = has(&|s| s.target == setting.target);
         let every_target = has(&|s| s.configuration == setting.configuration);
+        // For every target of this kind of build, and no other.
+        let every_build = has(&|s| s.target.debug == setting.target.debug);
         let mut parts = Vec::new();
         if !every_target || every_configuration {
             // It is the target's, or both's.
             if indices.len() < self.distinct.len() && !(every_target && every_configuration) {
-                parts.push(format!(
-                    "for `Os::{:?}` on `Arch::{:?}`",
-                    setting.target.os, setting.target.arch
-                ));
+                // The build is named if the same target has it in one kind only: WebAssembly has
+                // no release build.
+                let machine = |s: &Setting| (s.target.os, s.target.arch);
+                let by_build = setting.target.arch != Arch::Wasm32
+                    && self.distinct.iter().any(|(s, _)| !s.target.debug)
+                    && (every_build || !has(&|s| machine(s) == machine(setting)));
+                let build = match (by_build, setting.target.debug) {
+                    (false, _) => "",
+                    (true, true) => "in a debug build",
+                    (true, false) => "in a release build",
+                };
+                if !build.is_empty() {
+                    parts.push(build.to_string());
+                }
+                if build.is_empty() || !every_build {
+                    parts.push(format!(
+                        "for `Os::{:?}` on `Arch::{:?}`",
+                        setting.target.os, setting.target.arch
+                    ));
+                }
             }
         }
         if !every_configuration {
@@ -221,65 +254,39 @@ impl Settings {
     }
 }
 
-/// The mods of `project` whose compile-time code names `usize` or `isize`, or an alias of either,
-/// each once.
+/// The mods of `project` whose code names `usize` or `isize`, each once. What compile-time code
+/// finds may then be another where a pointer is 32 bits wide, whether or not it names one itself:
+/// it may have a struct's field, or a refinement's `self`.
 fn by_width(project: &Project) -> Vec<ModId> {
     let word = |t: &str| t == "usize" || t == "isize";
-    if !(project.files.iter()).any(|f| f.text.contains("usize") || f.text.contains("isize")) {
-        return Vec::new();
-    }
-    // The types declared as one: `type Size = usize;`.
-    let mut names: Vec<String> = Vec::new();
-    for f in &project.files {
-        if !f.text.contains("usize") && !f.text.contains("isize") {
-            continue;
-        }
-        for alias in moddil_syntax::parse(&f.text)
-            .syntax()
-            .descendants_of(|k| k == K::TYPE_ITEM)
-        {
-            if alias.tokens().iter().any(|t| word(t.text()))
-                && let Some(name) = alias.children().find(|c| c.kind() == K::NAME)
-            {
-                names.push(name.text().trim().to_string());
-            }
-        }
-    }
-    let named = |t: &str| word(t) || names.iter().any(|n| n == t);
     let mut out = Vec::new();
     for f in &project.files {
-        let text = &f.text;
-        let may = text.contains("const")
-            && (text.contains("usize")
-                || text.contains("isize")
-                || names.iter().any(|n| text.contains(n.as_str())));
         let mod_ = ModId::new(f.mod_ as usize);
-        if out.contains(&mod_) || !may {
-            continue;
-        }
-        let code = moddil_syntax::parse(text)
-            .syntax()
-            .descendants_of(|k| matches!(k, K::CONST_ITEM | K::CONST_BLOCK | K::FN_ITEM));
-        let found = code
-            .iter()
-            .any(|n| comptime(n) && !is_template(n) && n.tokens().iter().any(|t| named(t.text())));
-        if found {
+        let may = f.text.contains("usize") || f.text.contains("isize");
+        if may
+            && !out.contains(&mod_)
+            && (moddil_syntax::parse(&f.text).syntax().tokens().iter()).any(|t| word(t.text()))
+        {
             out.push(mod_);
         }
     }
     out
 }
 
-/// Whether `node` is a template, `const fn … -> Impl`: its code is that of the impls it makes.
-fn is_template(node: &moddil_syntax::SyntaxNode) -> bool {
-    let ret = node.children().find(|c| c.kind() == K::RET_TYPE);
-    ret.is_some_and(|r| r.tokens().iter().any(|t| t.text() == "Impl"))
-}
-
-/// Whether `node` is in compile-time code: a `const fn`, a const item or a `const { }` block.
+/// Whether `node` is in compile-time code: a `const fn`, a const item or a `const { }` block, or
+/// what is asked of a value made there: a refinement's predicate, which a literal is asked when
+/// compiling (`refine.lit.1`), or a struct's invariant; or a parameter's or a field's default
+/// value. (A trait's method is none, though compile-time code may call it: one with an `if const`
+/// stops the evaluation, `moddil_interp::Stop::PerBuild`.)
 fn comptime(node: &moddil_syntax::SyntaxNode) -> bool {
     node.ancestors().any(|a| match a.kind() {
-        K::CONST_ITEM | K::CONST_BLOCK => true,
+        K::CONST_ITEM
+        | K::CONST_BLOCK
+        | K::TYPE_ITEM
+        | K::REFINED_TYPE
+        | K::INVARIANT
+        | K::PARAM
+        | K::FIELD => true,
         K::FN_ITEM => a
             .child_tokens()
             .take_while(|t| t.kind() != K::FN_KW)
@@ -416,7 +423,7 @@ impl Checks {
     /// types or items otherwise there.
     pub fn program_for(&self, project: &Project, target: Target) -> Program {
         let setting = Setting {
-            target: crate::db::checked_for(target),
+            target,
             configuration: self.chosen.clone(),
         };
         self.programs[self.settings.like(project, &setting)]

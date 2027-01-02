@@ -9,6 +9,7 @@ fn eval(text: &str, args: &[Value]) -> Result<Value, Trap> {
         Err(Stop::Trap(t)) => Err(t),
         Err(Stop::Failed { .. }) => panic!("an error escaped"),
         Err(Stop::TimedOut) => panic!("no time limit was set"),
+        Err(Stop::PerBuild(_)) => panic!("nothing is run as compile-time code"),
     }
 }
 

@@ -504,7 +504,11 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 let checked = checked.retarget(moddil_syntax::target::Target::WASM);
                 build::wasm(&checked, &file, output)?;
             } else {
-                let checked = checked.retarget(target.target);
+                // What compile-time code finds of `target.debug` is this build's too.
+                let checked = checked.retarget(match release {
+                    true => target.target.release(),
+                    false => target.target,
+                });
                 let c = build::c_code(&checked, &target)?;
                 if lib {
                     build::library(&checked, output, static_lib, &c, &target)?;

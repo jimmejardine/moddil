@@ -223,6 +223,10 @@ impl Evaluated<'_> {
             ),
             Stop::Trap(t) => format!("{evaluating} traps: {}", t.class.name()),
             Stop::Failed { .. } => format!("{evaluating} fails"),
+            Stop::PerBuild(f) => {
+                let message = moddil_interp::per_build(&f);
+                return Some(Diagnostic::error(Code::E1001, self.range, message));
+            }
             // Compiling sets no time limit, only fuel.
             Stop::TimedOut => format!("{evaluating} runs out of time"),
         };
@@ -288,6 +292,11 @@ fn check_literal(
             range,
             format!("this is not a {shown}: `{}` does not hold for it", r.clause),
         )),
+        Err(Stop::PerBuild(f)) => Some(Diagnostic::error(
+            Code::E1001,
+            range,
+            moddil_interp::per_build(&f),
+        )),
         Err(_) => Some(Diagnostic::error(
             Code::E1004,
             range,
@@ -324,6 +333,11 @@ fn check_decimal(
             Code::E0204,
             range,
             format!("this literal is not exactly a {shown}: its `from_decimal` gives `None`"),
+        )),
+        Err(Stop::PerBuild(f)) => Some(Diagnostic::error(
+            Code::E1001,
+            range,
+            moddil_interp::per_build(&f),
         )),
         Err(_) => Some(Diagnostic::error(
             Code::E1004,
