@@ -67,6 +67,53 @@ Option<E>) -> Option<E>` of an `Option<A | B>` runs in the interpreter, and nati
 code cannot compile a trap without a site": `error_set_call` gives the member's method the place of
 the set for its result, where a member is written beside its id.
 
+**P207. Contained traps corrupt the heap under the parallel runtime** (`crates/rt`, `crates/lower`;
+M; the first to fix: safe code crashes). Tasks that each catch traps again and again end the
+process with 0xC0000374, in every run on Windows, January 2027; the default runtime is fine:
+
+```moddil
+fn boom(n: int) { let v: Vec<int> = [1]; assert(v[0] != n); }
+fn one() -> bool { let r = try { scope(|s| { boom(1); }, isolate: true)? }; r.is_err() }
+fn many(n: int) -> int { let mut bad = 0; for _ in 0..n { if !one() { bad += 1; } } bad }
+fn main() -> int with spawn, suspend {
+    scope(|s| {
+        let a = s.spawn(|| many(1500));
+        let b = s.spawn(|| many(1500));
+        let c = s.spawn(|| many(1500));
+        a.join() + b.join() + c.join()
+    })
+}
+```
+
+One task alone is fine, and so are scopes that fail with an error or are cancelled, so the fault is
+in containing a trap. The cause is not known. To read first: `write_trapped` (`crates/lower`
+`task.rs`), `trapped` and `keep` (`crates/rt` `host.rs`), and the throw in `unwind.rs`. A fault
+seen there, whether or not it is this one: `last_trapped` (`run.rs`) is one slot for the whole run,
+so a task may be told of another's trap. What a contained trap leaves should be of the task whose
+scope failed.
+
+**P208. The interpreter drops no value of a task nobody joined** (`crates/interp`
+`machine/tasks.rs`; S). Nor one sent to a channel whose receiver is gone. With
+`struct D { k: Rc<int> }`, its `Drop`, and `fn d(k: &Rc<int>) -> D { D { k: k.share() } }`, after
+`scope(|s| { let t = s.spawn(|| d(&k)); 1 })` the strong count of `k` is 2, and 1 on every other
+runner. Tasks are spawned with no drop, and what `detach` and `end` give back is not looked at.
+
+**P209. A refined error type is not supported in an error set** (`crates/lower` `error.rs`,
+`call.rs`, `crates/mir` `collect.rs`, `crates/interp` `calls.rs`; S). Given `fn fl<E>(e: E) with
+fail(E) { fail(e); }` and `fn f<E: Debug>(e: E) -> bool { let r = try { fl(e)? }; r.is_err() }`,
+`f(p)` of a `p: Pos` (`type Pos = int where self > 0;`) is I0001 natively and in WASM, and runs in
+the interpreter. A set's members are found by `adt()`, which a refinement has none of. To settle:
+a set of a type and its refinement, which would have one id. See P199 and P206.
+
+**P210. A trap while unwinding is reported with the first trap's note** (`crates/rt`; S). Where a
+scope contained a trap and a destructor then traps as the task unwinds, the report names the second
+trap and shows the values of the first `assert` (the last test of
+`conformance/2027/ownership/assign-traps`; native, WASM and parallel).
+
+**P211. A test of cancelling fails now and then** (`conformance/2027/concurrency/cancel.moddil`;
+S). "a trap while unwinding ends the program" failed 2 of 600 runs under the parallel runtime: its
+task can end before it is cancelled. It should wait for what only its cancelling ends.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -401,11 +448,28 @@ the profiler L; [`toolchain.md`](toolchain.md))
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
-`refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
-predicate in safe code is closed, those of the review of January 2027 among them. The pass that
-removes checks still does not trust a refined place by its type: that waits for a review that finds
-nothing.
-- The rules that refuse a trait are wider than they need be:
+`refine.pure.1`, `ffi.refine.1`). Two independent reviews, of January 2027, attacked refined types
+and invariants with some 600 programs, and what they found is fixed, but for the bugs below. The
+second found no gap in where a predicate or an invariant is asked: its holes were in memory safety
+around them (`Alloc::free`, `Rc`, destructors that trap). The pass that removes checks still does
+not trust a refined place by its type. What is left, in this order:
+- **The bugs the second review and its fixes left**: P207 first, then P208 to P211, P199 and P206.
+- **A third review**, by one who wrote none of it, until one finds no hole. It attacks the newest
+  changes first: an assignment whose old value's destructor traps, and what a `defer` reads
+  (`expr.assign.2`, `stmt.defer.2`; `build/scopes.rs`, `ownership/unwind.rs`), the counting of
+  `Rc` (`rc.task.1`, `crates/rt/src/rc_model.rs`), the destructors of refinements
+  (`refine.drop.1`), and a struct's own functions (`build/own.rs`). Then what neither review
+  covered:
+  - built executables and `--release` code by LLVM and by Cranelift, and the tests that run with
+    the checks the pass removed kept (`ci.py verify`);
+  - the thread sanitizer, and `Rc` on ARM, where a release store is not a plain one;
+  - kernels; `mods/remote`, `mods/config` and `mods/cli` as they run; units with refinements;
+    `pkey` and `tls` in `mods/aws-lc`;
+  - `ownership.rs` read through, not only attacked from outside; Linux, macOS and a real browser.
+- **Trusting a refined place by its type**, and a struct's invariant, in the pass that removes
+  checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
+  finds none.
+- **The rules that refuse a trait** are wider than they need be:
   - a refined iterator is no `Iterator` (`fn total(it: impl Iterator<Item = int>)` refuses
     one, though `for x in it` runs): it could be again for a base that holds no `&mut` borrow;
   - a refined map is no `Map` (its `insert` gives an `Option<V>`), and a trait with a function
@@ -420,6 +484,14 @@ nothing.
     trait or with bounded type parameters, and of a closure whose captures are not seen where
     it is called (`f(&mut p)`, for an `f: impl Fn(&mut int)` or a `Box<dyn Fn(&mut int)>`):
     E0308 refuses such a closure that stores what it is lent, which the rule could rely on.
+- Small faults the second review found:
+  - in a function of a struct's own impls that takes `mut self`, `let Span { lo, .. } = &mut self;`
+    is E0322, though the function holds the struct and may change it (`contract.invariant.1`);
+  - a refinement of a linear struct is refused (E0318, at the `type`) without saying that one
+    cannot be;
+  - text from outside that breaks a struct's invariant traps in `serde`, which no isolated scope
+    takes, where one that breaks a refined field is a `DecodeError`: it should be one too, or a
+    program that reads what it is sent can be ended by it.
 - What a built program does not say of a trap that `moddil run` does: the values of a failed
   `assert`'s parts (their types' tables and source would have to be in the program); and a C
   library (`moddil build --lib`) says only that a function called from C trapped, not which trap
