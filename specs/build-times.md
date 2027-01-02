@@ -162,7 +162,8 @@ deploys with compiler-checked compatibility between versions
 - Processes that want the same mods checked at once (the conformance suite's) take turns in
   that database, not by a lock file for each set of mods. A turn is a row its holder renews, so
   one left by a process that was killed is over in five seconds.
-- The database of a compiler no command ran for three days is removed. When a file was last read
+- The database of a compiler no command ran for three days is removed, and those used longest
+  ago while all come to more than 8 GiB. When a file was last read
   is not recorded everywhere, so a command that opens the database writes the hour in it, and its
   files' last change is its last use.
 - A program checked whole with no errors is kept whole too (its items, its effects, its

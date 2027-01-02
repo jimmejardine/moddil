@@ -11,6 +11,11 @@ use std::time::{Duration, SystemTime};
 
 /// How long a database no command opened is kept.
 const KEPT_FOR: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+/// How many bytes the databases may come to: past it, those used longest ago go first.
+const CEILING: u64 = 8 << 30;
+/// A database used this recently may be in use, so stays whatever they come to: one that is in
+/// use is marked each hour.
+const IN_USE: Duration = Duration::from_secs(60 * 60);
 
 /// What SQLite writes beside a database, after its name.
 const BESIDE: [&str; 2] = ["-wal", "-shm"];
@@ -25,29 +30,79 @@ pub(super) fn mark(db: &rusqlite::Connection) {
 }
 
 /// Removes from `dir` the databases not used for [`KEPT_FOR`], but `own`, and what else was
-/// left there for as long. One that is open on Windows stays, with what is beside it.
+/// left there for as long; then those used longest ago, while the files come to more than
+/// [`CEILING`]. One that is open on Windows stays, with what is beside it.
 pub(super) fn expire(dir: &Path, own: &Path) {
+    expire_past(dir, own, CEILING);
+}
+
+fn expire_past(dir: &Path, own: &Path, ceiling: u64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let mut total = 0;
+    let mut left = Vec::new();
     for path in entries.flatten().map(|e| e.path()) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         let of = BESIDE.iter().find_map(|b| name.strip_suffix(b));
-        let with_its_database = of.is_some_and(|of| dir.join(of).exists());
-        if name == super::PRUNED || path == own || with_its_database {
+        if name == super::PRUNED || of.is_some_and(|of| dir.join(of).exists()) {
             continue;
         }
+        let kept = Kept::at(path);
+        if kept.path != own && kept.age > KEPT_FOR && kept.remove() {
+            continue;
+        }
+        total += kept.size;
+        if kept.path != own && kept.age > IN_USE {
+            left.push(kept);
+        }
+    }
+    left.sort_by_key(|k| std::cmp::Reverse(k.age));
+    for kept in left {
+        if total <= ceiling {
+            break;
+        }
+        if kept.remove() {
+            total -= kept.size;
+        }
+    }
+}
+
+/// A file of the directory, with what SQLite wrote beside it.
+struct Kept {
+    path: PathBuf,
+    beside: [PathBuf; 2],
+    /// How long ago it was last used.
+    age: Duration,
+    /// The bytes of all its files.
+    size: u64,
+}
+
+impl Kept {
+    fn at(path: PathBuf) -> Kept {
         let beside = BESIDE.map(|b| PathBuf::from(format!("{}{b}", path.display())));
+        let size = |p: &PathBuf| std::fs::metadata(p).map_or(0, |m| m.len());
         // What was written last may be in the log beside it only.
         let used = modified(&path).max(modified(&beside[0]));
-        let old = used.is_some_and(|t| t.elapsed().is_ok_and(|age| age > KEPT_FOR));
-        if old && std::fs::remove_file(&path).is_ok() {
-            for b in beside {
+        Kept {
+            age: used.and_then(|t| t.elapsed().ok()).unwrap_or_default(),
+            size: size(&path) + beside.iter().map(size).sum::<u64>(),
+            path,
+            beside,
+        }
+    }
+
+    /// Whether it could be removed.
+    fn remove(&self) -> bool {
+        let removed = std::fs::remove_file(&self.path).is_ok();
+        if removed {
+            for b in &self.beside {
                 let _ = std::fs::remove_file(b);
             }
         }
+        removed
     }
 }
 
@@ -109,6 +164,41 @@ mod tests {
             "used.db",
         ];
         assert_eq!(left, kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Past the ceiling those used longest ago go, until the rest fit: not the compiler's own,
+    /// nor one that may be in use.
+    #[test]
+    fn past_the_ceiling_those_used_longest_ago_go() {
+        let dir = dir("ceiling");
+        let sizes = [
+            ("own.db", 60),
+            ("b.db", 40),
+            ("b.db-wal", 20),
+            ("c.db", 30),
+            ("d.db", 30),
+        ];
+        let hours = |n: u64| SystemTime::now() - Duration::from_secs(n * 3600);
+        for ((name, size), at) in sizes.into_iter().zip([50, 40, 40, 30, 0]) {
+            let path = dir.join(name);
+            std::fs::write(&path, vec![0; size]).expect("written");
+            let file = std::fs::File::options().append(true).open(path);
+            file.and_then(|f| f.set_modified(hours(at)))
+                .expect("its time");
+        }
+        let left = |ceiling: u64| {
+            expire_past(&dir, &dir.join("own.db"), ceiling);
+            let names = std::fs::read_dir(&dir).expect("the directory").flatten();
+            let mut left: Vec<String> = names
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            left.sort();
+            left.join(" ")
+        };
+        assert_eq!(left(180), "b.db b.db-wal c.db d.db own.db");
+        assert_eq!(left(179), "c.db d.db own.db");
+        assert_eq!(left(0), "d.db own.db");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
