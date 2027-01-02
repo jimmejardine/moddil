@@ -1,0 +1,84 @@
+// covers: refine.base.3, view.borrow.6
+
+// A refined value is lent to a closure whose captures are not seen, and beside what keeps
+// nothing, and is asked its predicate when the call returns.
+
+type Pos = int where self > 0;
+
+fn twice(p: &mut Pos, f: impl Fn(&mut int), g: &Box<dyn Fn(&mut int)>) {
+    f(p);
+    g(p);  //~ trap
+}
+
+fn adds(n: int) -> Box<dyn Fn(&mut int)> {
+    Box::new(|q: &mut int| {
+        *q += n;
+    })
+}
+
+test "a closure given" {
+    let mut p: Pos = 3;
+    twice(&mut p, |q| {
+        *q *= 2;
+    }, &adds(1));
+    p  // => 7
+    ;
+    twice(&mut p, |q| {
+        *q *= 2;
+    }, &adds(-20));
+}
+
+trait Rng {
+    fn draw(&mut self, into: &mut int);
+}
+
+struct Down {
+    n: int,
+}
+
+impl Rng for Down {
+    fn draw(&mut self, into: &mut int) {
+        self.n -= 1;
+        *into = self.n;
+    }
+}
+
+fn drawn<R: Rng>(r: &mut R, p: &mut Pos) {
+    r.draw(p);  //~ trap
+}
+
+test "beside a value of a type parameter" {
+    let mut r = Down { n: 2 };
+    let mut p: Pos = 3;
+    drawn(&mut r, &mut p);
+    p  // => 1
+    ;
+    drawn(&mut r, &mut p);
+}
+
+fn counted<T, F: FnMut(&mut int, &mut T)>(p: &mut Pos, mut f: F, to: &mut T) {
+    f(p, to);
+}
+
+test "beside a place of a type parameter" {
+    let mut p: Pos = 3;
+    let mut seen: Vec<int> = [];
+    counted(&mut p, |q, to: &mut Vec<int>| {
+        to.push(*q);
+        *q += 1;
+    }, &mut seen);
+    (p, seen)  // => (4, [3])
+}
+
+fn made<R: Default>(x: &mut int) -> R {
+    *x -= 1;
+    R::default()
+}
+
+test "a result no bound makes of it" {
+    let mut p: Pos = 2;
+    let s: String = made(&mut p);
+    p  // => 1
+    ;
+    let n: int = made(&mut p);  //~ trap
+}

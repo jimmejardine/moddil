@@ -205,26 +205,26 @@ is an error (E0322), since nothing would check a write through it:
 
 - one that is not an argument itself: kept in a `let` (`let first = &mut v[0];`), or made on a
   path of an `if`, a `match` or a block that is the argument;
-- a call lent the value whose result could hold a `&mut` borrow: a `&mut` borrow or a view
-  with one in it (`v.iter_mut()`, `v.get_mut(0)`, `v.as_mut_slice()`), a closure, an `impl
-  Trait`, a `dyn` value, or a value of a type parameter or an associated type;
-- a call lent the value and given somewhere a `&mut` borrow can be put: a value it may change
-  that can hold one (a `&mut` borrow of a `Vec<&mut int>`, or one a method is called on:
-  `v.push(&mut p)`), or a value given whole that reaches such a place or may (a view with a
-  `&mut` borrow of one in it, a closure that captured one, a `dyn` value, a value of a type
-  parameter or an associated type), or a cell changed through a shared borrow that can hold
-  one, however it is reached (`m.set(&mut p)` and `stash(&m, &mut p)`, for an `m` that is a
-  `Mutex<Option<&mut int>>`). Not a value the function can only move: one whose parameter is
-  a type parameter of the function itself that nothing names but the types of the values it
-  is given and gives back (`push`'s `value: T`), nor one behind a `&mut` borrow that can hold
-  no `&mut` borrow (an `Iter<int>`). A type parameter a bound names anywhere, the type bounded
-  or not, is not such a one, nor one a `dyn` value the function is given names: `fn thru<T>(x:
-  &mut int, g: impl FnOnce(&mut int) -> T) -> T` makes a `T` of the borrow.
-
-- a call of a closure lent the value that could keep the borrow in what it captured: one of this
-  function that captured a place a `&mut` borrow can be put in (`|n| { v.push(n); }`, for a `v`
-  that is a `Vec<&mut int>`), and any whose captures are not seen here (an `f: impl FnMut(&mut
-  int)`, a `Box<dyn Fn(&mut int)>`);
+- a call whose signature permits it to keep the borrow where a `&mut` borrow can be, as the borrow
+  checker reads it (**view.borrow.3**), which holds the function's body to the same:
+  - in its result, of a type that can hold one: a `&mut` borrow or a view with one in it
+    (`v.iter_mut()`, `v.get_mut(0)`, `v.as_mut_slice()`), a closure, an `impl Trait`, a `dyn`
+    value, or a value of a type parameter or an associated type. Not one of a type parameter no
+    bound makes of a borrow (`fn made<R: Default>(x: &mut int) -> R`); but `fn thru<T>(x: &mut int,
+    g: impl FnOnce(&mut int) -> T) -> T` makes a `T` of the borrow;
+  - in its error, of such a type (`with fail(Bad)`, for a `view Bad { r: &mut int }`);
+  - in another argument that can hold one: a place it may change that holds borrows as it is
+    declared (`v.push(&mut p)`, for a `v` that is a `Vec<&mut int>`; `out: &mut Vec<&mut int>`), one
+    a bound can put a borrow in (`s: &mut S`, for an `S: Sink<&mut int>`), and one whose parameter
+    says it is kept (`k: &mut K from p`, `f: impl FnMut(&mut int from p)`). Not a closure whose bound
+    does not say so, nor a value of a type parameter whose trait does not: the closure, or the impl,
+    that keeps the borrow is the error then (E0308);
+- a call of a closure lent the value that could give the borrow back, or keep it: one of this
+  function that captured a place a `&mut` borrow can be put in (`|n| { v.push(n); }`, for a `v` that
+  is a `Vec<&mut int>`), or is given one; and one whose captures are not seen here, where its bound
+  or its type says it may (**view.borrow.6**): an `f: impl FnMut(&mut int from p)`, an `f: impl
+  FnMut(&mut int, &mut Vec<&mut int>)`. An `f: impl FnMut(&mut int)` and a `Box<dyn Fn(&mut int)>`
+  keep nothing they are lent, and are lent a refined value as a function is;
 - a `&mut` borrow the value holds (a field `n: &mut int` of a view), taken out of it: in a
   `let`, a field, a closure's result, by a pattern. Taking it lends it again and leaves the
   value as it was, to be used after what it points to had changed. It is written through where

@@ -397,11 +397,7 @@ not trust a refined place by its type. What is left, in this order:
   - a trait with a const that holds `Self` is refused, where the const's value could be asked
     the predicate when compiling, as a literal is;
   - a base that holds a `dyn` value, a closure or a raw pointer is refused (E1105) whatever
-    the predicate reads;
-  - E0322 (a borrow that could outlive the check) stays conservative for a call through a
-    trait or with bounded type parameters, and of a closure whose captures are not seen where
-    it is called (`f(&mut p)`, for an `f: impl Fn(&mut int)` or a `Box<dyn Fn(&mut int)>`):
-    E0308 refuses such a closure that stores what it is lent, which the rule could rely on.
+    the predicate reads.
 - Small faults the second review found:
   - text from outside that breaks a struct's invariant traps in `serde`, which no isolated scope
     takes, where one that breaks a refined field is a `DecodeError`: it should be one too, or a

@@ -1,0 +1,53 @@
+// covers: refine.base.3, view.borrow.3, view.borrow.6
+
+// A refined value is lent beside what could hold the borrow where the signature says it is not
+// kept: it is the one that would keep it that is refused.
+
+type Pos = int where self > 0;
+
+trait Keeper {
+    fn keep(&mut self, p: &mut int);
+}
+
+impl Keeper for Vec<&mut int> {
+    fn keep(&mut self, p: &mut int) {
+        self.push(p);  //~ E0308
+    }
+}
+
+fn kept_by<K: Keeper>(k: &mut K, p: &mut Pos) {
+    k.keep(p);
+}
+
+fn give(p: &mut int, f: impl FnOnce(&mut int)) {
+    f(p);
+}
+
+fn given(p: &mut Pos) {
+    let mut v: Vec<&mut int> = [];
+    give(p, |q: &mut int| {
+        v.push(q);  //~ E0308
+    });
+}
+
+fn called(p: &mut Pos, mut f: impl FnMut(&mut int)) {
+    f(p);
+}
+
+fn given_to_call(p: &mut Pos) {
+    let mut v: Vec<&mut int> = [];
+    called(p, |q: &mut int| {
+        v.push(q);  //~ E0308
+    });
+}
+
+fn with_a_place<T, F: FnMut(&mut int, &mut T)>(p: &mut Pos, mut f: F, to: &mut T) {
+    f(p, to);
+}
+
+fn given_a_place(p: &mut Pos) {
+    let mut v: Vec<&mut int> = [];
+    with_a_place(p, |q, to: &mut Vec<&mut int>| {
+        to.push(q);  //~ E0308
+    }, &mut v);
+}

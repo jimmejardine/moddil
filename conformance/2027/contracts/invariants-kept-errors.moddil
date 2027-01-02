@@ -1,0 +1,55 @@
+// covers: contract.invariant.2, view.borrow.6
+
+// A closure given the borrow of a field keeps it only where its bound says so, so a function of
+// the struct's own, or one that may be, is lent the struct beside one.
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+trait Each {
+    fn every(&mut self, f: impl FnMut(&mut int));
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int));
+}
+
+impl Each for Span {
+    fn every(&mut self, f: impl FnMut(&mut int)) {
+        f(&mut self.lo);
+    }
+
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int)) {
+        (*f)(&mut self.lo);
+    }
+}
+
+fn run<T: Each>(x: &mut T, f: impl FnMut(&mut int)) {
+    x.every(f);
+}
+
+fn kept_by_a_bound(v: &mut Span) {
+    let mut seen: Vec<&mut int> = [];
+    run(v, |r| seen.push(r));  //~ E0308
+}
+
+fn kept_by_a_trait(v: &mut Span) {
+    let mut seen: Vec<&mut int> = [];
+    v.every(|r| seen.push(r));  //~ E0308
+}
+
+fn kept_through_dyn(d: &mut dyn Each2) {
+    let mut seen: Vec<&mut int> = [];
+    let mut keep = |r: &mut int| seen.push(r);  //~ E0308
+    d.poke(&mut keep);
+}
+
+trait Each2 {
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int));
+}
+
+impl Each2 for Span {
+    fn poke(&mut self, f: &mut dyn FnMut(&mut int)) {
+        (*f)(&mut self.hi);
+    }
+}

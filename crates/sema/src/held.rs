@@ -18,7 +18,6 @@
 //! types than a program holds ([`ItemTree::WALKED`]): [`Held::open`] then says the value may
 //! hold anything, and every question answers so.
 
-use crate::ParamId;
 use moddil_cast::Fit;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -589,25 +588,6 @@ impl ItemTree {
     /// Whether a value of type `ty` holds or reaches a `&mut` borrow.
     pub fn holds_mut_borrow(&self, ty: &Ty) -> bool {
         (self.held(ty)).asks(Q::MutBorrow, &|p| matches!(p.ty, Ty::Ref(true, _)))
-    }
-
-    /// Whether a function whose declared parameter or result type is `ty` can put no `&mut`
-    /// borrow in a value of it: nothing in it is a `&mut` borrow, a closure or a type not
-    /// known to the function, but its type parameters that `open` says nothing is asked of,
-    /// whose values it can only move.
-    pub fn holds_no_borrow(&self, ty: &Ty, open: &dyn Fn(ParamId) -> bool) -> bool {
-        !self.holds_where(ty, &|t| match t {
-            Ty::Param(i, _) => !open(*i),
-            other => matches!(
-                other,
-                Ty::Ref(true, _)
-                    | Ty::Closure(_)
-                    | Ty::Anon(_)
-                    | Ty::Dyn(..)
-                    | Ty::Opaque(_)
-                    | Ty::Assoc(_)
-            ),
-        })
     }
 
     /// Whether a `&mut` borrow given to a function along with a value of type `ty` may be

@@ -87,11 +87,11 @@ view Given<T> {
 }
 
 trait Keeper {
-    fn keep(&mut self, p: &mut int);
+    fn keep(&mut self from p, p: &mut int);
 }
 
 impl Keeper for Vec<&mut int> {
-    fn keep(&mut self, p: &mut int) {
+    fn keep(&mut self from p, p: &mut int) {
         self.push(p);
     }
 }
@@ -100,7 +100,7 @@ fn stash(p: &mut int, out: Given<&mut Vec<&mut int>>) {
     out.r.push(p);
 }
 
-fn give(p: &mut int, f: impl FnOnce(&mut int)) {
+fn give(p: &mut int, f: impl FnOnce(&mut int from p)) {
     f(p);
 }
 
@@ -241,4 +241,41 @@ fn made_of_the_borrow(p: &mut Pos, h: &mut Head) {
     // One that makes a value that holds no borrow is lent it.
     let n = thru(p, |q| *q + 1);
     let n = thru_vec(h, |v| v.len());
+}
+
+// An error may hold the borrow, as a result may.
+view Bad {
+    r: &mut int,
+}
+
+fn failing(x: &mut int) with fail(Bad) {
+    fail(Bad { r: x })
+}
+
+fn failed(p: &mut Pos) {
+    try {
+        failing(p)?;  //~ E0322
+    } catch {
+        e => {
+            *e.r = -1;
+        }
+    }
+}
+
+// What is lent beside it, a part of another refined value, may keep it.
+view Many {
+    all: Vec<&mut int>,
+    n: int,
+}
+
+impl Debug for Many {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Many");
+    }
+}
+
+type Some2 = Many where self.n > 0;
+
+fn kept_by_a_part(p: &mut Pos, m: &mut Some2) {
+    m.all.push(p);  //~ E0322
 }

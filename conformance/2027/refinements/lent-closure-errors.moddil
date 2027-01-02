@@ -32,9 +32,22 @@ fn given_a_place(p: &mut Pos, v: &mut Vec<&mut int>) {
     put(p, v);  //~ E0322
 }
 
-fn not_known(p: &mut Pos, f: impl Fn(&mut int), g: &Box<dyn Fn(&mut int)>) {
+// One whose captures are not seen keeps what its bound says, or its type.
+fn said_to_keep(p: &mut Pos, mut f: impl FnMut(&mut int from p)) {
     f(p);  //~ E0322
-    g(p);  //~ E0322
+}
+
+fn said_by_a_place(p: &mut Pos, mut f: impl FnMut(&mut int, &mut Vec<&mut int>)) {
+    let mut v: Vec<&mut int> = [];
+    f(p, &mut v);  //~ E0322
+}
+
+fn stored_with_a_place<T>(p: &mut Pos, f: &dyn Fn(&mut int, &mut T), to: &mut T) {
+    (*f)(p, to);  //~ E0322
+}
+
+fn said_by_the_result<R>(p: &mut Pos, f: impl Fn(&mut int) -> R) -> R {
+    f(p)  //~ E0322
 }
 
 fn of_another_type(p: &mut Pos) {

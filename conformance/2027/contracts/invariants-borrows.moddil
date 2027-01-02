@@ -25,6 +25,18 @@ impl Span {
         f(&mut self.lo);
     }
 
+    fn each_kept(&mut self, f: impl FnMut(&mut int from self)) {
+        f(&mut self.lo);
+    }
+
+    fn put(&mut self, out: &mut Vec<&mut int>) {
+        out.push(&mut self.lo);
+    }
+
+    fn fails(&mut self) with fail(Bad) {  //~ E0322
+        fail(Bad { r: &mut self.lo })
+    }
+
     // Its own code may: it is checked when this returns.
     fn bump(&mut self) -> int {
         let r = &mut self.lo;
@@ -106,24 +118,54 @@ fn given_by_a_trait(v: &mut Span) {
     *v.slot() = -1;  //~ E0322
 }
 
-// And one that gives it to a closure, which keeps it.
-fn closure_kept(v: &mut Span) {
+// And one that gives it to what keeps it, as its signature says.
+fn given_to_keep(v: &mut Span) {
     let mut seen: Vec<&mut int> = [];
-    v.each(|r| seen.push(r));  //~ E0322
+    v.each_kept(|r| seen.push(r));  //~ E0322
+    v.put(&mut seen);               //~ E0322
+}
+
+// And one that fails with it.
+view Bad {
+    r: &mut int,
+}
+
+fn failing(x: &mut int) with fail(Bad) {
+    fail(Bad { r: x })
+}
+
+fn failed(v: &mut Span) {
+    try {
+        failing(&mut v.lo)?;  //~ E0322
+        v.fails()?;           //~ E0322
+    } catch {
+        e => {
+            *e.r = 99;
+        }
+    }
 }
 
 trait Each {
     fn every(&mut self, f: impl FnMut(&mut int));
+    fn every_kept(&mut self, f: impl FnMut(&mut int from self));
 }
 
 impl Each for Span {
     fn every(&mut self, f: impl FnMut(&mut int)) {
         f(&mut self.lo);
     }
+
+    fn every_kept(&mut self, f: impl FnMut(&mut int from self)) {
+        f(&mut self.lo);
+    }
 }
 
 fn run<T: Each>(x: &mut T, f: impl FnMut(&mut int)) {
     x.every(f);
+}
+
+fn run_kept<T: Each>(x: &mut T, f: impl FnMut(&mut int from x)) {
+    x.every_kept(f);
 }
 
 fn pass<T>(x: &mut T) -> &mut T {
@@ -133,22 +175,22 @@ fn pass<T>(x: &mut T) -> &mut T {
 // Code that may be its own, by a type parameter's bound, given something to keep a borrow in.
 fn kept_by_a_bound(v: &mut Span) {
     let mut seen: Vec<&mut int> = [];
-    run(v, |r| seen.push(r));  //~ E0322
+    run_kept(v, |r| seen.push(r));  //~ E0322
 }
 
 fn kept_by_a_trait(v: &mut Span) {
     let mut seen: Vec<&mut int> = [];
-    v.every(|r| seen.push(r));  //~ E0322
+    v.every_kept(|r| seen.push(r));  //~ E0322
 }
 
 trait Poke {
-    fn poke(&mut self, f: &mut dyn FnMut(&mut int));
+    fn poke(&mut self, out: &mut Vec<&mut int>);
     fn touch(&mut self);
 }
 
 impl Poke for Span {
-    fn poke(&mut self, f: &mut dyn FnMut(&mut int)) {
-        (*f)(&mut self.lo);
+    fn poke(&mut self, out: &mut Vec<&mut int>) {
+        out.push(&mut self.lo);
     }
 
     fn touch(&mut self) {
@@ -159,8 +201,7 @@ impl Poke for Span {
 // And through `dyn`, of a trait a struct with invariants has an impl of.
 fn kept_through_dyn(d: &mut dyn Poke) {
     let mut seen: Vec<&mut int> = [];
-    let mut keep = |r: &mut int| seen.push(r);
-    d.poke(&mut keep);  //~ E0322
+    d.poke(&mut seen);  //~ E0322
     d.touch();
 }
 

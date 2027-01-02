@@ -1121,8 +1121,10 @@ fn grab(into: &mut Vec<&mut int>, p: &mut int) {}
         ),
         &[("E0322", 6)],
     );
+    // One whose captures are not seen keeps what its bound says.
+    ok(&with("fn f(p: &mut Pos, g: impl Fn(&mut int)) { g(p); }"));
     err(
-        &with("fn f(p: &mut Pos, g: impl Fn(&mut int)) { g(p); }"),
+        &with("fn f(p: &mut Pos, mut g: impl FnMut(&mut int from p)) { g(p); }"),
         &[("E0322", 6)],
     );
     // A borrow of a part that outlives the call.

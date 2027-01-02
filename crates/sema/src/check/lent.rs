@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use super::Inference;
 use crate::hir::{Body, ExprId, ExprKind, FmtPiece, LocalId, PatId, PatKind, Stmt};
 use crate::items::{Container, ItemTree};
+use crate::permits::{Flow, Permits};
 use crate::traits::Solver;
 use crate::{Callee, Code, Diagnostic, LangTrait, ParamId, Ty};
 
@@ -91,6 +92,7 @@ pub(super) fn check(
     let own = own_structs(items, body, owner, &|l| out.local(l));
     let mut cx = Lent {
         items,
+        owner,
         body,
         out,
         solver,
@@ -130,8 +132,32 @@ pub(super) fn check(
     cx.found
 }
 
+/// What an argument is to a call that may be lent a refined value.
+#[derive(Default)]
+struct Role {
+    /// The refined value, or struct with invariants, it lends the call.
+    lent: Option<Ty>,
+    /// A struct with invariants it lends to code that may be the struct's own, by a type
+    /// parameter or a `dyn` value.
+    soft: Option<Ty>,
+    /// Whether a `&mut` borrow could be kept in what it gives the call.
+    holds: bool,
+}
+
+/// What of argument `k` is somewhere after the call if the borrow lent for it is: the borrow
+/// passed for a parameter that is declared one, and for another (a `T`, which the borrow is the
+/// value of) what the value holds.
+fn outlasts(permits: &Permits, k: usize) -> Flow {
+    match permits.by_ref(k) {
+        true => Flow::Passed,
+        false => Flow::Held,
+    }
+}
+
 struct Lent<'a, 'b> {
     items: &'a ItemTree,
+    /// The item whose body it is.
+    owner: crate::Item,
     body: &'a Body,
     out: &'a Inference,
     solver: &'a mut Solver<'b>,
@@ -187,19 +213,8 @@ impl Lent<'_, '_> {
             }
             None => given.extend(args.iter().enumerate().map(|(i, &a)| (a, i + own))),
         }
-        let mut lent = None;
-        // A struct with invariants lent to code that may be its own, by a type parameter or
-        // a `dyn` value: that code gives no borrow of a field back, but may hand one on.
-        let mut soft = None;
-        // Whether something it is given could keep the borrow: `keeps`, whatever the
-        // function is, or `moved`, unless it can only move what it was given there.
-        let mut keeps = false;
-        let mut moved = false;
-        // Whether each borrow lent is one to the function: its parameter is declared a
-        // `&mut` borrow, not a type parameter that the borrow is the value of.
-        let mut as_borrows = true;
-        let declared = |k: usize| sig.params.get(k).map(|p| &p.ty);
-        let mut receiver_lent = false;
+        // What each argument is to the call.
+        let mut roles: Vec<(usize, Role)> = Vec::new();
         if let Some(r) = receiver {
             let adjust = self.out.adjust(e);
             let through = self.out.derefs().method(e).is_some();
@@ -210,12 +225,13 @@ impl Lent<'_, '_> {
                 _ => false,
             } || (through
                 && matches!(sig.params.first().map(|p| &p.ty), Some(Ty::Ref(true, _))));
+            let mut role = Role::default();
             if by_mut {
                 let place = match &rt {
                     Ty::Ref(_, t) => (**t).clone(),
                     t => t.clone(),
                 };
-                let found = if through {
+                role.lent = if through {
                     // What the receiver dereferences to (`b.clear()`, `b` a `Box` of a
                     // refined `Vec`) is what the method is lent.
                     let target = self.out.derefs().method(e).and_then(|d| {
@@ -232,81 +248,61 @@ impl Lent<'_, '_> {
                     self.as_base(callee, 0, &place, Some(r))
                         .or_else(|| self.inside(r))
                 };
-                receiver_lent = found.is_some();
-                as_borrows &= !receiver_lent || matches!(declared(0), Some(Ty::Ref(true, _)));
-                if found.is_none()
-                    && let Some(of) = self.maybe_own(callee, 0, &place, Some(r))
-                {
-                    soft = soft.or(Some(of));
-                    receiver_lent = true;
-                }
-                lent = lent.or(found);
-            }
-            // A receiver that is not what is lent may be where the borrow is kept
-            // (`v.push(&mut p)`, `v` a `Vec<&mut int>`).
-            if !receiver_lent {
-                let shared = adjust.autoref == Some(false)
-                    || (adjust.autoref.is_none() && matches!(rt, Ty::Ref(false, _)));
-                // Borrowed shared, it keeps one only in a cell (`m.set(&mut p)`, `m` a
-                // `Mutex<Option<&mut int>>`).
-                let holds = match &rt {
-                    t if shared => self.items.may_keep_shared(t),
-                    Ty::Ref(true, t) => self.items.may_change(t) || self.items.may_keep_shared(t),
-                    t if by_mut => self.items.may_change(t) || self.items.may_keep_shared(t),
-                    t => self.items.may_keep(t),
-                };
-                if holds {
-                    match declared(0) {
-                        Some(d) if self.only_moves_in(callee, d) => moved = true,
-                        _ => keeps = true,
-                    }
+                if role.lent.is_none() {
+                    role.soft = self.maybe_own(callee, 0, &place, Some(r));
                 }
             }
+            // It may be where the borrow is kept (`v.push(&mut p)`, `v` a `Vec<&mut int>`).
+            let shared = adjust.autoref == Some(false)
+                || (adjust.autoref.is_none() && matches!(rt, Ty::Ref(false, _)));
+            role.holds = match &rt {
+                t if shared => self.items.may_keep_shared(t),
+                Ty::Ref(true, t) => self.items.may_change(t) || self.items.may_keep_shared(t),
+                t if by_mut => self.items.may_change(t) || self.items.may_keep_shared(t),
+                t => self.items.may_keep(t),
+            };
+            roles.push((0, role));
         }
         for &(a, k) in &given {
             self.args.insert(a);
-            let (place, inside) = match self.borrowed(a) {
-                Ok(given) => given,
+            let mut role = Role::default();
+            match self.borrowed(a) {
+                Ok((place, inside)) => {
+                    let at = Some(self.borrowed_at(a));
+                    role.lent = self.as_base(callee, k, &place, at).or(inside);
+                    if role.lent.is_none() {
+                        role.soft = self.maybe_own(callee, k, &place, at);
+                    }
+                    role.holds =
+                        self.items.may_change(&place) || self.items.may_keep_shared(&place);
+                }
                 // A value that reaches somewhere a borrow can be put: a view that holds a
                 // `&mut` view, a closure that captured one.
-                Err(t) => {
-                    if self.items.may_keep(&t) {
-                        match declared(k) {
-                            Some(d) if self.only_moves_in(callee, d) => moved = true,
-                            _ => keeps = true,
-                        }
-                    }
-                    continue;
-                }
-            };
-            let at = Some(self.borrowed_at(a));
-            let found = self.as_base(callee, k, &place, at).or(inside);
-            if found.is_none()
-                && let Some(of) = self.maybe_own(callee, k, &place, at)
-            {
-                soft = soft.or(Some(of));
-                continue;
+                Err(t) => role.holds = self.items.may_keep(&t),
             }
-            match found {
-                Some(of) => {
-                    as_borrows &= matches!(declared(k), Some(Ty::Ref(true, _)));
-                    lent = lent.or(Some(of));
-                }
-                // Something the call may change, which a borrow can be put in: it could be
-                // given the borrow to keep.
-                None if self.items.may_change(&place) || self.items.may_keep_shared(&place) => {
-                    match declared(k) {
-                        Some(d) if self.only_moves_in(callee, d) => moved = true,
-                        _ => keeps = true,
-                    }
-                }
-                None => {}
-            }
+            roles.push((k, role));
         }
-        let Some(of) = lent else {
-            if let Some(of) = soft
+        if !roles
+            .iter()
+            .any(|(_, r)| r.lent.is_some() || r.soft.is_some())
+        {
+            return;
+        }
+        let permits = Permits::of_fn(self.items, callee.func());
+        let result = self.out.expr(e);
+        let error = self.solver.deep(&sig.fails.subst(callee.args()));
+        for (k, role) in &roles {
+            let keeps = (roles.iter()).any(|(j, other)| {
+                j != k && other.holds && permits.keeps(*k, *j) >= outlasts(&permits, *k)
+            });
+            if let Some(of) = &role.lent {
+                if let Some(why) = self.why_outlives(&permits, *k, &result, &error, keeps) {
+                    return self.outlives(e, of, &why);
+                }
+            } else if let Some(of) = &role.soft
                 && keeps
             {
+                // That code gives no borrow of a field back, but may hand one on.
                 self.found.push(Diagnostic::error(
                     Code::E0322,
                     self.body.exprs[e].range,
@@ -317,24 +313,37 @@ impl Lent<'_, '_> {
                          function returns, and it could be changed after that"
                     ),
                 ));
+                return;
             }
-            return;
-        };
-        let result = self.out.expr(e);
-        // A function that is lent the borrow as a borrow puts it nowhere it can only move
-        // values to and from: a `&mut T` is no `T`.
-        keeps |= moved && !as_borrows;
-        let gives =
-            self.items.may_change(&result) && !(as_borrows && self.only_moves(callee, &sig.ret));
-        let why = if gives {
-            format!("gives back a `{result}`, which may borrow it still")
-        } else if keeps {
+        }
+    }
+
+    /// How the borrow lent for argument `k` of a call may outlive it, by what the call's
+    /// signature permits: in its result, of type `result`, or its error, if one of those can hold
+    /// a `&mut` borrow, or, if `keeps`, in another argument.
+    fn why_outlives(
+        &self,
+        permits: &Permits,
+        k: usize,
+        result: &Ty,
+        error: &Ty,
+        keeps: bool,
+    ) -> Option<String> {
+        let least = outlasts(permits, k);
+        if permits.result(k) >= least && self.items.may_change(result) {
+            return Some(format!(
+                "gives back a `{result}`, which may borrow it still"
+            ));
+        }
+        if permits.error(k) >= least && self.items.may_change(error) {
+            return Some(format!(
+                "may fail with a `{error}`, which may borrow it still"
+            ));
+        }
+        keeps.then(|| {
             "is given something a `&mut` borrow can be kept in, which may keep a borrow of it"
                 .to_string()
-        } else {
-            return;
-        };
-        self.outlives(e, &of, &why);
+        })
     }
 
     /// Reports call `e`, which is lent the refined value or the struct with invariants `of` and
@@ -511,8 +520,8 @@ impl Lent<'_, '_> {
     }
 
     /// Reports the body's function if it is one of the impls of a struct with invariants
-    /// that gives back a `&mut` borrow of a struct it was lent: the borrow would outlive the
-    /// check made where the function returns.
+    /// that gives back a `&mut` borrow of a struct it was lent, or may fail with one: the borrow
+    /// would outlive the check made where the function returns.
     fn own_result(&mut self, owner: crate::Item) {
         let (crate::Item::Fn(f), Some(&one)) = (owner, self.own.first()) else {
             return;
@@ -522,26 +531,36 @@ impl Lent<'_, '_> {
             t => t.adt(),
         };
         let sig = &self.items.fns[f];
-        if !(sig.ret_lends || self.items.holds_mut_borrow(&sig.ret)) {
-            return;
-        }
-        let from = sig
-            .ret_from
-            .iter()
-            .find_map(|&k| match &sig.params.get(k as usize)?.ty {
-                Ty::Ref(true, t) if t.adt() == own => Some((**t).clone()),
-                _ => None,
-            });
-        let Some(of) = from else { return };
+        let lent = |k: usize| match &sig.params.get(k)?.ty {
+            Ty::Ref(true, t) if t.adt() == own => Some((**t).clone()),
+            _ => None,
+        };
+        let found = if sig.ret_lends || self.items.holds_mut_borrow(&sig.ret) {
+            (sig.ret_from.iter())
+                .find_map(|&k| lent(k as usize))
+                .map(|of| (of, sig.ret_range.unwrap_or(sig.name_range), "gives back"))
+        } else {
+            None
+        };
+        // An error says nothing of which parameter it borrows: any of them, if it may.
+        let found = found.or_else(|| {
+            let permits = Permits::of_fn(self.items, f);
+            (0..sig.params.len())
+                .filter(|&k| {
+                    permits.error(k) == Flow::Passed && self.items.holds_mut_borrow(&sig.fails)
+                })
+                .find_map(lent)
+                .map(|of| (of, sig.name_range, "may fail with"))
+        });
+        let Some((of, at, how)) = found else { return };
         if self.guarded(&of, None) {
             self.found.push(Diagnostic::error(
                 Code::E0322,
-                sig.ret_range.unwrap_or(sig.name_range),
+                at,
                 format!(
-                    "this function of `{of}`'s impls gives back a `&mut` borrow of the \
-                     `{of}` it was lent, which could change it after its invariants are \
-                     checked, where the function returns. Give back a value, or take a \
-                     closure that changes it"
+                    "this function of `{of}`'s impls {how} a `&mut` borrow of the `{of}` it \
+                     was lent, which could change it after its invariants are checked, where \
+                     the function returns. Give back a value, or take a closure that changes it"
                 ),
             ));
         }
@@ -666,52 +685,87 @@ impl Lent<'_, '_> {
             None => return,
         };
         let Ty::Tuple(params) = params else { return };
-        let mut lent = None;
-        let mut keeps = self.closure_keeps(&self.out.expr(f));
+        let mut roles: Vec<Role> = Vec::new();
         for (&a, param) in args.iter().zip(params.iter()) {
             self.args.insert(a);
-            let (place, inside) = match self.borrowed(a) {
-                Ok(given) => given,
-                Err(t) => {
-                    keeps |= self.items.may_keep(&t);
-                    continue;
+            roles.push(match self.borrowed(a) {
+                Ok((place, inside)) => {
+                    let as_base = matches!(place, Ty::Refined(..))
+                        && matches!(param, Ty::Ref(true, to) if **to != place);
+                    Role {
+                        holds: self.items.may_change(&place) || self.items.may_keep_shared(&place),
+                        lent: as_base.then_some(place).or(inside),
+                        soft: None,
+                    }
+                }
+                Err(t) => Role {
+                    holds: self.items.may_keep(&t),
+                    ..Role::default()
+                },
+            });
+        }
+        if !roles.iter().any(|r| r.lent.is_some()) {
+            return;
+        }
+        let known = self.closure_keeps(&self.out.expr(f));
+        // One whose captures are not seen keeps what its bound, or its type, says it may: its
+        // body is held to that (`view.borrow.6`).
+        let permits = known.is_none().then(|| self.closure_permits(e, &params));
+        let result = self.out.expr(e);
+        for (k, role) in roles.iter().enumerate() {
+            let Some(of) = &role.lent else { continue };
+            let others = |to: &dyn Fn(usize) -> bool| {
+                (roles.iter().enumerate()).any(|(j, other)| j != k && other.holds && to(j))
+            };
+            let keeps = match &permits {
+                None => known == Some(true) || others(&|_| true),
+                // The closure is the first argument of its call.
+                Some(p) => {
+                    let least = outlasts(p, k + 1);
+                    p.keeps(k + 1, 0) >= least || others(&|j| p.keeps(k + 1, j + 1) >= least)
                 }
             };
-            let as_base = matches!(place, Ty::Refined(..))
-                && matches!(param, Ty::Ref(true, to) if **to != place);
-            match as_base.then(|| place.clone()).or(inside) {
-                Some(of) => lent = lent.or(Some(of)),
-                None => {
-                    keeps |= self.items.may_change(&place) || self.items.may_keep_shared(&place);
-                }
-            }
+            let why = if self.items.may_change(&result) {
+                format!("gives back a `{result}`, which may borrow it still")
+            } else if keeps {
+                "is of a closure that may keep a borrow of it, in what it captured or is given"
+                    .to_string()
+            } else {
+                continue;
+            };
+            return self.outlives(e, of, &why);
         }
-        let Some(of) = lent else { return };
-        let result = self.out.expr(e);
-        let why = if self.items.may_change(&result) {
-            format!("gives back a `{result}`, which may borrow it still")
-        } else if keeps {
-            "is of a closure that may keep a borrow of it, in what it captured or is given"
-                .to_string()
-        } else {
-            return;
-        };
-        self.outlives(e, &of, &why);
     }
 
-    /// Whether a `&mut` borrow given to a closure of type `f` may be kept in what it captured:
-    /// that is known of a closure of this body, whose captures are written in its type, and of
-    /// no other (a type parameter, a stored one).
-    fn closure_keeps(&self, f: &Ty) -> bool {
+    /// What call `e` of a closure whose captures are not seen permits, given `params`: a type
+    /// parameter's bounds say it, and the type of a stored one.
+    fn closure_permits(&self, e: ExprId, params: &[Ty]) -> Permits {
+        let items = self.items;
+        let callee = self.out.callee(e);
+        let of = callee.and_then(|c| c.args().first());
+        let bounds = match self.owner {
+            crate::Item::Fn(f) => items.closure_bounds(f),
+            _ => Vec::new(),
+        };
+        let shared = callee
+            .and_then(|c| items.trait_of(c.func()))
+            .is_some_and(|t| items.lang(LangTrait::Fn) == Some(t));
+        Permits::of_called(items, &bounds, of, params, (shared, true))
+    }
+
+    /// Whether a `&mut` borrow given to a closure of type `f` may be kept in what it captured,
+    /// of a closure of this body, whose captures are written in its type; `None` of any other (a
+    /// type parameter, a stored one).
+    fn closure_keeps(&self, f: &Ty) -> Option<bool> {
         let f = match f {
             Ty::Ref(_, to) => &**to,
             f => f,
         };
-        let Ty::Closure(c) = f else { return true };
+        let Ty::Closure(c) = f else { return None };
         // A borrow it captured is one it is given; what it owns it may change too.
-        c.captures.iter().any(|t| {
+        Some(c.captures.iter().any(|t| {
             self.items.may_keep(t) || (!matches!(t, Ty::Ref(..)) && self.items.may_change(t))
-        })
+        }))
     }
 
     /// The struct with invariants that a call of `callee`, given a `&mut` borrow of a `place`
@@ -825,50 +879,6 @@ impl Lent<'_, '_> {
             matches!(declared, Ty::Ref(true, t) if matches!(**t, Ty::Param(ParamId::SELF, _)));
         let tr = self.items.trait_ref_of(*func, args)?;
         (this && self.solver.inherits(place, &tr)).then(|| place.clone())
-    }
-
-    /// Whether `callee` can put no `&mut` borrow in a value of `declared`, the type it
-    /// declares for a parameter or its result: it is the function itself (not a trait's,
-    /// whose impl may know more), and the type holds nothing a borrow can be put in but
-    /// values of the function's type parameters that nothing is asked of, which it can only
-    /// move and drop (`push`'s `value: T`, `pop`'s `Option<T>`, `swap`'s `&mut T`). A
-    /// parameter is asked of where any bound names it, the type bounded or not (`G:
-    /// FnOnce(&mut int) -> T` makes a `T` of a borrow), or a parameter's `dyn` value or
-    /// function pointer does.
-    fn only_moves(&self, callee: &Callee, declared: &Ty) -> bool {
-        let Callee::Fn { func, .. } = callee else {
-            return false;
-        };
-        let sig = &self.items.fns[*func];
-        let outer = match sig.container {
-            Container::Impl(n) => &self.items.impls[n].generics.preds[..],
-            _ => &[],
-        };
-        let open = |i: ParamId| {
-            let it = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(j, _) if *j == i));
-            // In what a value of the type holds too: a field's `dyn Trait<T>`.
-            let made = |t: &Ty| {
-                self.items.holds_where(t, &|t| {
-                    matches!(
-                        t,
-                        Ty::Dyn(..) | Ty::FnPtr(..) | Ty::Closure(_) | Ty::Anon(_) | Ty::Opaque(_)
-                    ) && it(t)
-                })
-            };
-            !(sig.generics.preds.iter().chain(outer)).any(|p| {
-                it(&p.ty) || p.trait_ref.args.iter().any(it) || p.assoc.iter().any(|(_, t)| it(t))
-            }) && !sig.params.iter().any(|p| made(&p.ty))
-        };
-        self.items.holds_no_borrow(declared, &open)
-    }
-
-    /// [`Lent::only_moves`] of a parameter: of what it borrows, if it is declared a `&mut`
-    /// borrow, which is the function's to change, not to keep a borrow in.
-    fn only_moves_in(&self, callee: &Callee, declared: &Ty) -> bool {
-        match declared {
-            Ty::Ref(true, to) => self.only_moves(callee, to),
-            other => self.only_moves(callee, other),
-        }
     }
 
     /// The refined type the place `e` is a part of, if it is one reached as a part of the
