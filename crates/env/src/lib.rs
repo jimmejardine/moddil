@@ -150,6 +150,9 @@ vars! {
     /// Set by the build script of the LLVM backend for its tests: where the unwinder's fixtures
     /// are.
     LLVM_OBJECTS: Tests;
+    /// Set to anything where LLVM is to be found, as on the runners CI installs it on: a test
+    /// fails if it is not, or if the unwinder's fixtures were not built.
+    LLVM_REQUIRED: Tests;
     /// Set by moddil for the Node it starts: what the program writes to standard output comes
     /// at each line, as for a terminal.
     STDOUT_LINES: Tests;

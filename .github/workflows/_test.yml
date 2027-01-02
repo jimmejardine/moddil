@@ -51,8 +51,25 @@ jobs:
           path: ${{ runner.temp }}/moddil-cache
           key: moddil-cache-${{ inputs.os }}-${{ hashFiles('**/moddil.toml', '**/CMakeLists.txt') }}
           restore-keys: moddil-cache-${{ inputs.os }}-
+      # LLVM, which release builds are made with (crates/llvm). On Windows two files of its
+      # release, kept between runs; on Linux its apt packages. None on macOS: LLVM's objects
+      # are not read there yet, so `--release` is Cranelift's.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: llvm
+        if: runner.os == 'Windows'
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-${{ inputs.os }}-${{ hashFiles('tools/install_llvm.sh') }}
+      - name: Install LLVM
+        if: runner.os == 'Linux' || (runner.os == 'Windows' && steps.llvm.outputs.cache-hit != 'true')
+        shell: bash
+        run: bash tools/install_llvm.sh "$RUNNER_TEMP/llvm"
       - run: python tools/ci.py test verify tour examples
         env:
+          MODDIL_LLVM_DIR: ${{ runner.os == 'Windows' && format('{0}/llvm', runner.temp) || runner.os == 'Linux' && '/usr/lib/llvm-22' || 'none' }}
+          # Where there is to be one, a test fails if it is not found: without it the tests
+          # that need LLVM only say they are skipped.
+          MODDIL_LLVM_REQUIRED: ${{ runner.os != 'macOS' && '1' || '' }}
           # The cache step's directory, the same on every OS. Set here, not for the workflow:
           # `runner` is not known until a step runs.
           MODDIL_CACHE: ${{ runner.temp }}/moddil-cache

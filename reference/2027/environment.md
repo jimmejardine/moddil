@@ -52,6 +52,8 @@ it: `cargo run -p moddil-env` writes it.
   without a `clang`.
 - **`MODDIL_LLVM_OBJECTS`**: Set by the build script of the LLVM backend for its tests: where the unwinder's fixtures
   are.
+- **`MODDIL_LLVM_REQUIRED`**: Set to anything where LLVM is to be found, as on the runners CI installs it on: a test
+  fails if it is not, or if the unwinder's fixtures were not built.
 - **`MODDIL_STDOUT_LINES`**: Set by moddil for the Node it starts: what the program writes to standard output comes
   at each line, as for a terminal.
 - **`MODDIL_WSL_DISTRO`**: The WSL distribution `tools/ci.py --wsl` runs the checks in.

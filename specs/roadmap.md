@@ -187,9 +187,8 @@ it says)
 **P43. The LLVM release backend** (`crates/llvm`, `crates/cli`; XL as a whole, each part M or
 L; [`compiler.md`: Backends](compiler.md#backends)). Release builds are LLVM's where one is
 installed, lowered from instance MIR on one pinned LLVM major version. Left:
-- An LLVM where the work is checked: CI's runners install none, so its conformance runner and
-  tests are skipped there. A pinned LLVM that CI installs and caches on each OS, and one a
-  `moddil` release ships with or fetches.
+- An LLVM that a `moddil` release ships with or fetches. CI installs one on Linux and Windows
+  (`tools/install_llvm.sh`); on macOS it waits for Mach-O objects to be read (below).
 - A release profile in place of the `--release` flag: optimisation levels, stripping, and
   unused code dropped by the linker on ELF and Mach-O too.
 - `--lib` and `--wheel` in release, by LLVM: a library's object and its frames' registration.

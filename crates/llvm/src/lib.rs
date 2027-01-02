@@ -282,6 +282,19 @@ mod tests {
             .map(|(shown, _)| shown)
     }
 
+    /// The tests that need LLVM say they are skipped where there is none. Where there is to be
+    /// one (CI's runners), they may not be.
+    #[test]
+    fn llvm_is_here_where_it_is_required() {
+        if !moddil_env::LLVM_REQUIRED.is_set() {
+            return;
+        }
+        assert_eq!(ffi::api().err(), None);
+        if !cfg!(llvm_fixtures) {
+            panic!("the unwinder's fixtures were not built");
+        }
+    }
+
     #[test]
     fn smoke() {
         if ffi::api().is_err() {

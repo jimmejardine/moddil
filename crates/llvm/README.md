@@ -24,7 +24,9 @@ LLVM through this crate's own bindings to its C API. LLVM is loaded when a build
 - LLVM's code gives what Cranelift's gives: the conformance suite's `llvm` runner.
 - A trap unwinds LLVM's frames as it does Cranelift's (`tests/unwind.rs`).
 - Without LLVM installed, the tests that need it say so and pass: nothing here may fail for its
-  absence.
+  absence, but where the environment says one is there (`LLVM_REQUIRED` of `moddil-env`). CI
+  says so on Linux and Windows, where `tools/install_llvm.sh` installs one, so that the tests
+  are not skipped there unseen (`llvm_is_here_where_it_is_required`).
 
 ## How to check a change
 
