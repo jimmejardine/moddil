@@ -31,13 +31,6 @@ the first run after a while with none, and WSL said afterwards that it had been 
 WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
 to say.
 
-**P198. Dropping a hundred thousand `Vec`s takes half a minute** (`crates/rt`; S). Natively on
-Windows: a `Vec<Vec<int>>` of 200,000, half of them empty, walked by value (`for v in a { }`)
-takes 83 s. A `HashMap` does so as it grows (`for bucket in old`), so the insert that takes one
-past 98,304 entries takes 30 s, and the next such insert as long or longer; 80,000 entries take
-2 s in all. The time grows much faster than the number freed. Not profiled: the system allocator
-is given them back first to last, the empty ones too, and no other OS was tried.
-
 **P212. A generic body cannot hold an error set of a type and its refinement** (`crates/layout`
 `error_id`, `crates/interp` `value.rs`; S). Given `fn two<A, B>(a: A, b: B, k: bool) -> int with
 fail(A | B)`, a generic body that calls it and handles its errors, of a `Pos` (`type Pos = int

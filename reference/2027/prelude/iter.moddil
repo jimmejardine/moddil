@@ -496,6 +496,6 @@ impl<T, const N: int> IntoIterator for [T; N] {
     type Item = T;
     type IntoIter = IntoIter<T>;
     fn into_iter(self) -> IntoIter<T> {
-        IntoIter { buf: Buf::from_array(self) }
+        IntoIter::__of(Buf::from_array(self))
     }
 }

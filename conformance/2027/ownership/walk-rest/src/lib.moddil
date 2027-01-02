@@ -1,0 +1,77 @@
+// covers: expr.for.1, own.drop.1
+
+// A `Vec` walked by value: what is taken is the walk's, and what is left is dropped with it, in
+// order.
+
+use core::cell::UnsafeCell;
+
+/// Notes its number in `log` when it is dropped.
+struct Noted {
+    n: int,
+    log: *mut Vec<int>,
+}
+
+impl Drop for Noted {
+    fn drop(self) {
+        unsafe("log points to a list that outlives the value") {
+            (*self.log).push(self.n);
+        }
+    }
+}
+
+/// The order five values are dropped in, of which `take` are asked for first.
+fn order(take: int) -> Vec<int> {
+    let log: UnsafeCell<Vec<int>> = UnsafeCell::new(Vec::new());
+    {
+        let mut all: Vec<Noted> = [];
+        for n in 0..5 {
+            all.push(Noted { n: n, log: log.get() });
+        }
+        let mut walk = all.into_iter();
+        for _ in 0..take {
+            let _ = walk.next();
+        }
+    }
+    unsafe("every value that writes to it is dropped") {
+        (*log.get()).clone()
+    }
+}
+
+test "what a walk did not take is dropped first to last" {
+    let all: Vec<int> = [0, 1, 2, 3, 4];
+    assert(order(0) == all);
+    assert(order(2) == all);
+    assert(order(7) == all);
+}
+
+test "an array's elements and a vector's come in order" {
+    let mut seen: Vec<int> = [];
+    for x in [1, 2, 3, 4] {
+        seen.push(x);
+    }
+    let rest: Vec<Vec<int>> = [[5], [], [6, 7]];
+    for v in rest {
+        for x in v {
+            seen.push(x);
+        }
+    }
+    let all: Vec<int> = [1, 2, 3, 4, 5, 6, 7];
+    assert(seen == all);
+}
+
+// Taking one moves none of the others: this took minutes where it did.
+test "a long vector of vectors is walked in time that grows as its length" {
+    let mut all: Vec<Vec<int>> = [];
+    for i in 0..100000 {
+        if i % 2 == 0 {
+            all.push([i]);
+        } else {
+            all.push([]);
+        }
+    }
+    let mut n = 0;
+    for v in all {
+        n += v.len();
+    }
+    assert(n == 50000);
+}
