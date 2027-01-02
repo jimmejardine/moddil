@@ -189,22 +189,29 @@ other, and the call fails with its error. `all3(a, b, c)` is the same for three;
 (`all(a, || all(b, c))`).
 
 **task.map.1** `items.parallel_map(f)`, for a slice, an array or a `Vec`, calls `f` with a borrow
-of each item, each call in a task, and gives the results as a `Vec` in the items' order. The first
+of each item, in tasks it starts, and gives the results as a `Vec` in the items' order. The first
 call to fail cancels the others, and those not yet started are not made; the call fails with its
-error. `limit: n` lets no more than `n` of the calls run at once (the next starts when one
-ends); without it, or with 0, all of them do. A negative `limit` breaks the method's `requires`
-([Contracts](contracts.md)). `f` is an `Fn`, so the calls share what it captures, read-only.
-Without a limit the items are halved, and each half again, a task for each half down to one
-item, and each call's result is written to its item's place; with one, `n` tasks share the items
-out.
+error, and each result already made is dropped. `limit: n` lets no more than `n` of the calls run
+at once (the next starts when one ends); without it, or with 0, all of them do (**task.map.3**).
+A negative `limit` breaks the method's `requires` ([Contracts](contracts.md)). `f` is an `Fn`, so
+the calls share what it captures, read-only.
 
 **task.map.2** `items.parallel_map_all(f)` is `parallel_map` with each call's result kept as a
 value, `Ok` or `Err`: a `Vec<Result<U, E>>` in the items' order. No call cancels another, every
 one is made, and the call does not fail. It takes `limit` as `parallel_map` does.
 
+**task.map.3** Without a limit, a `parallel_map` call that waits never holds up another: all those
+that wait do so at once, and one may wait for what another does (receive what it sends). Calls
+that do not wait need no task each, since starting one costs more than a small call does: the
+items are halved, and each half again, a task for each half, until a run is short, and a run's
+calls are made one after another. A task that makes a run's calls has started another for what is
+left of it, which goes on with the next item once a call waits, or as soon as a worker is free to
+run it: so under the parallel runtime a run whose calls are long is shared out too. With
+`limit: n`, `n` tasks share the items out.
+
 **task.each.1** `items.parallel_for_each_mut(f)`, for a `&mut` slice, an array or a `Vec`, calls
-`f` with a `&mut` borrow of each item, each call in a task: the items are halved as
-`parallel_map`'s are, each task's half its own to change. The first call to fail cancels the
+`f` with a `&mut` borrow of each item, each call in a task: the items are halved, and each half
+again, a task for each half down to one item, its half its own to change. The first call to fail cancels the
 others, and the call fails with its error; what the calls that ended had changed stays changed.
 `limit: n` splits the items into `n` runs of as near one length as halving gives, a task for
 each, which takes its items in turn.

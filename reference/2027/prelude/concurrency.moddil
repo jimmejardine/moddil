@@ -443,28 +443,36 @@ fn timeout<F: FnOnce() -> T, T>(limit: Duration, body: F) -> T with spawn, suspe
 }
 
 impl<T> [T] {
-    // `f` of each item, each call in a task, in the items' order (`task.map.1`). The first call
-    // to fail cancels the rest, and its error is the call's. Without a limit the items are
-    // halved, and each half again, a task for each half, down to one item, whose result its
-    // task writes to that item's place. With `limit`, that many tasks share the items out, each
-    // taking the next when its call ends, so no more than `limit` calls run at once.
+    // `f` of each item, in tasks, in the items' order (`task.map.1`). The first call to fail
+    // cancels the rest, and its error is the call's. Without a limit the items are shared out
+    // as `__share_out` does (`task.map.3`), and each result is written to its item's place in
+    // the `Vec` given. With `limit`, that many tasks share the items out, each taking the next
+    // when its call ends, so no more than `limit` calls run at once.
     fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
         requires limit >= 0
     {
         let n = self.len();
         if limit == 0 {
-            let mut places: Vec<Option<U>> = [];
-            let mut i = 0;
-            while i < n {
-                places.push(None);
-                i += 1;
+            if n == 0 {
+                return Vec::new();
             }
-            __map_halves(self, places.as_mut_slice(), &f)?;
-            let mut out: Vec<U> = [];
-            for place in places {
-                out.push(place ?! "a value for each item");
-            }
-            out
+            let mut places = __Places::<U>::new(n);
+            let place: *mut U = &mut places.buf.as_mut_slice()[0];
+            let made: *mut bool = &mut places.made[0];
+            __share_out(n, |i| {
+                let v = f(&self[i])?;
+                // Sound: `i` is below `n`, so both are places of `places`, which is neither
+                // used nor moved until `__share_out` has given or failed, when every task it
+                // started has ended. `__share_out` calls this once for each `i`, so no other
+                // task has the two places, and nothing is there to drop. The flag follows the
+                // value with nothing between them that can trap or suspend: a place is marked
+                // just when it holds a value.
+                unsafe("item `i`'s places, which are this call's alone") {
+                    core::ptr::write(core::ptr::add_mut(place, i), v);
+                    core::ptr::write(core::ptr::add_mut(made, i), true);
+                }
+            })?;
+            places.all()
         } else {
             let next = __indices(n);
             let (done, results) = __channel::<(int, U)>(n);
@@ -638,19 +646,158 @@ impl<T> Vec<T> {
     }
 }
 
-// `f` of each of `items` into its place of `places`, which are as many: the two halves each in
-// a task, down to one item.
-fn __map_halves<T, U, E, F: Fn(&T) -> U with E>(items: &[T], places: &mut [Option<U>], f: &F) with spawn, suspend, E {
-    let n = items.len();
-    if n == 1 {
-        places[0] = Some((*f)(&items[0])?);
-    } else if n > 1 {
-        let mid = n / 2;
-        let (left, right) = places.split_at_mut(mid);
-        scope(|s| {
-            s.spawn(|| __map_halves(&items[..mid], left, f)?)?;
-            s.spawn(|| __map_halves(&items[mid..], right, f)?)?;
+// The results of a `parallel_map` while its calls are made: a place for each item, which holds
+// nothing until the item's call has given its result.
+struct __Places<U> {
+    // Its length is the number of places, so that they are its to point into, though those not
+    // marked in `made` hold nothing: nobody reads it while that is so, and `drop` leaves it
+    // with no elements for the buffer's own drop.
+    buf: Buf<U>,
+    // Which places hold a value.
+    made: Vec<bool>,
+}
+
+impl<U> __Places<U> {
+    fn new(n: int) -> __Places<U> {
+        let mut made: Vec<bool> = Vec::with_capacity(n);
+        made.buf.extend_repeat(false, n);
+        let mut places = __Places { buf: Buf::with_capacity(n), made };
+        // Last: from here on, `drop` knows which places hold nothing.
+        places.buf.__set_len(n);
+        places
+    }
+
+    // The values, every place holding one.
+    fn all(mut self) -> Vec<U> {
+        self.made.clear();
+        Vec { buf: replace(&mut self.buf, Buf::with_capacity(0)) }
+    }
+}
+
+// What is left when a call failed, trapped or was cancelled: the values made are dropped, each
+// once, and the places that hold none are not touched.
+impl<U> Drop for __Places<U> {
+    fn drop(mut self) {
+        let n = self.made.len();
+        let mut i = 0;
+        while i < n {
+            if self.made[i] {
+                let place: *mut U = &mut self.buf.as_mut_slice()[i];
+                // Sound: a marked place holds a value (`parallel_map`), and the buffer is left
+                // with no elements below, so its own drop drops none again.
+                unsafe("a place that is marked holds a value") {
+                    core::ptr::drop_in_place(place);
+                }
+            }
+            i += 1;
+        }
+        self.buf.__set_len(0);
+    }
+}
+
+// How many calls a task may make in turn: the items are not halved below it. Starting a task
+// costs what some thousands of the cheapest calls do, and a run of calls that take longer is
+// shared out as they are made (`__turns`), so a long run costs little.
+const __GRAIN: int = 1024;
+
+// What the tasks of one `__share_out` share, of calls `call`. They are all of one scope, whose
+// number is `scope`, so a call that fails fails it, and cancels the rest, at once.
+view __Shared<F> {
+    scope: int,
+    // How many calls there are.
+    n: int,
+    call: &F,
+    // For each run of `__GRAIN` calls, the next that no task has taken.
+    next: &[core::cell::UnsafeCell<int>],
+    // 1 once a call has failed or trapped, or the whole is cancelled: a task that is running is
+    // cancelled only where it next waits, and its next calls may not.
+    stop: &core::cell::UnsafeCell<int>,
+}
+
+// `Copy` whatever `F` is, which it only borrows: the tasks' closures hold copies of it.
+impl<F> Copy for __Shared<F> {}
+
+impl<F> Clone for __Shared<F> {
+    fn clone(&self) -> __Shared<F> {
+        *self
+    }
+}
+
+// `call` of each of `0..n`, once, all those that wait waiting at once (`task.map.3`). The first
+// to fail cancels the rest, and those not started are not made.
+fn __share_out<E, F: Fn(int) with E>(n: int, call: F) with spawn, suspend, E {
+    let runs = (n + __GRAIN - 1) / __GRAIN;
+    let mut next: Vec<core::cell::UnsafeCell<int>> = Vec::with_capacity(runs);
+    for k in 0..runs {
+        next.push(core::cell::UnsafeCell::new(k * __GRAIN));
+    }
+    let stop: core::cell::UnsafeCell<int> = core::cell::UnsafeCell::new(0);
+    scope(|s| {
+        let all = s.spawn(|| {
+            scope(|s| {
+                __halves(__Shared { scope: s.id, n, call: &call, next: next.as_slice(), stop: &stop }, 0, runs)?;
+            })?;
         })?;
+        // Cancelled while it waits here, the body stops the tasks that do not wait.
+        errdefer {
+            __stop(&stop);
+        }
+        all.join()?
+    })?;
+}
+
+fn __stop(stop: &core::cell::UnsafeCell<int>) {
+    unsafe("the word is the caller's, and every use of it is atomic") {
+        core::atomic::store(stop.get(), 1, core::atomic::Ordering::Relaxed);
+    }
+}
+
+// The calls of runs `first..end`: the two halves each in a task, down to one run.
+//
+// A task started here, or in `__turns`, is of the scope `s.scope`, which has not ended: the task
+// that starts it is one of its own. Its closure holds copies alone (`expr.closure.capture.2`),
+// of numbers and of what `s` borrows, which `__share_out` keeps past that scope.
+fn __halves<E, F: Fn(int) with E>(s: __Shared<F>, first: int, end: int) with spawn, suspend, E {
+    if end - first > 1 {
+        let mid = first + (end - first) / 2;
+        let mut scope = Scope { id: s.scope };
+        scope.spawn(|| __halves(s, first, mid)?)?;
+        scope.spawn(|| __halves(s, mid, end)?)?;
+    } else {
+        __turns(s, first)?;
+    }
+}
+
+// Makes the calls of run `k` that no other task has taken, one after another. Before its first
+// it starts a task that does the same with what is left: if none of these calls waits, that task
+// finds nothing left when its turn comes; if one does, it goes on with the next, so a call that
+// waits holds up no other. A worker with nothing else to do takes calls so too.
+fn __turns<E, F: Fn(int) with E>(s: __Shared<F>, k: int) with spawn, suspend, E {
+    let end = if (k + 1) * __GRAIN < s.n { (k + 1) * __GRAIN } else { s.n };
+    let (next, stop) = (s.next[k].get(), s.stop.get());
+    let relaxed = core::atomic::Ordering::Relaxed;
+    let mut alone = true;
+    errdefer {
+        __stop(s.stop);
+    }
+    loop {
+        let (i, stopped) = unsafe("the words are `__share_out`'s, and every use of them is atomic") {
+            (core::atomic::fetch_add(next, 1, relaxed), core::atomic::load(stop, relaxed))
+        };
+        if i >= end {
+            return;
+        }
+        // The call that failed, or what cancels the whole, cancels this task too: it waits for
+        // that, and unwinds. To return would say its calls were made.
+        while stopped == 1 {
+            __park(stop, 1, -1);
+        }
+        if alone && i + 1 < end {
+            alone = false;
+            let mut scope = Scope { id: s.scope };
+            scope.spawn(|| __turns(s, k)?)?;
+        }
+        (*s.call)(i)?;
     }
 }
 

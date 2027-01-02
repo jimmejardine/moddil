@@ -1,7 +1,7 @@
 //! Reserved names (`names.reserved.1`): a name that starts with `__` is the compiler's and the
 //! prelude's to declare, and only a mod with the `runtime` capability may name one the prelude
-//! declares, but for those that are for the glue the compiler makes alone
-//! (`names.reserved.2`, [`GLUE_ONLY`]); the roots the code the compiler writes starts its paths at
+//! declares, but for those that are for the glue the compiler makes and the prelude alone
+//! (`names.reserved.2`, [`NO_MODS`]); the roots the code the compiler writes starts its paths at
 //! ([`moddil_syntax::is_reserved_root`]) are its own to write.
 //!
 //! The check is on a program's files as they are parsed, so it is by where a name is written:
@@ -41,11 +41,13 @@ pub(crate) fn reserved_names(db: &dyn Db, file: SourceFile) -> Reserved {
     out
 }
 
-/// The prelude's built-in functions that only the glue the compiler makes for a type calls
-/// (`names.reserved.2`): `__rebias`, which rebias glue runs on a part of a value a task is
-/// moved, and `Buf`'s `__free`, which drop glue runs once a buffer's elements are dropped. A
-/// runner that drops and moves values itself has neither.
-const GLUE_ONLY: [&str; 2] = ["__rebias", "__free"];
+/// The prelude's built-in functions that no mod calls (`names.reserved.2`). Only the glue the
+/// compiler makes for a type calls `__rebias`, which rebias glue runs on a part of a value a
+/// task is moved, and `Buf`'s `__free`, which drop glue runs once a buffer's elements are
+/// dropped: a runner that drops and moves values itself has neither. Only the prelude calls
+/// `Buf`'s `__set_len`, which makes places that hold nothing a buffer's elements: a method
+/// cannot be marked `#[unsafe]` (`attr.unsafe.1`).
+const NO_MODS: [&str; 3] = ["__rebias", "__free", "__set_len"];
 
 /// How code writes a reserved name.
 enum Use {
@@ -90,12 +92,12 @@ fn check(root: &SyntaxNode, out: &mut Reserved) {
                 ),
             )),
             Use::Names if own.contains(name) => {}
-            Use::Names if GLUE_ONLY.contains(&name) => out.always.push(error(
+            Use::Names if NO_MODS.contains(&name) => out.always.push(error(
                 &tok,
                 format!(
-                    "`{name}` is reserved for the glue the compiler makes for a type (what \
-                     drops a value, and what hands a task the `Rc`s it is moved): no mod \
-                     names it"
+                    "`{name}` is reserved for the prelude and the glue the compiler makes for \
+                     a type (what drops a value, and what hands a task the `Rc`s it is moved): \
+                     no mod names it"
                 ),
             )),
             Use::Names => out.named.push(error(

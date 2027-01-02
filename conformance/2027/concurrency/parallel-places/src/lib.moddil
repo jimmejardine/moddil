@@ -1,0 +1,236 @@
+// covers: task.map.1, task.map.3
+//
+// `parallel_map` writes each result where the `Vec` it gives holds it. However the calls end,
+// each result made is dropped once, and a place no call filled is not dropped. There are more
+// items than a task takes in turn, so the items are halved too.
+
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
+
+const ITEMS: int = 2500;
+
+/// For each item, how many of its results are made and not dropped, and how many were made.
+struct Tally {
+    live: Vec<UnsafeCell<int>>,
+    made: Vec<UnsafeCell<int>>,
+}
+
+impl Tally {
+    fn new() -> Tally {
+        let mut live: Vec<UnsafeCell<int>> = [];
+        let mut made: Vec<UnsafeCell<int>> = [];
+        for _ in 0..ITEMS {
+            live.push(UnsafeCell::new(0));
+            made.push(UnsafeCell::new(0));
+        }
+        Tally { live, made }
+    }
+
+    /// The result of item `i`: one made, and live until it is dropped.
+    fn result(&self, i: int) -> Made {
+        let live = self.live[i].get();
+        unsafe("the tally outlives its results, and its counts are changed atomically") {
+            atomic::fetch_add(self.made[i].get(), 1, Ordering::Relaxed);
+            atomic::fetch_add(live, 1, Ordering::Relaxed);
+        }
+        Made { i, live }
+    }
+
+    fn made(&self) -> int {
+        total(&self.made)
+    }
+
+    /// Whether each item has as many live results as `each` says, and had one made at most.
+    fn all_live(&self, each: int) -> bool {
+        for i in 0..ITEMS {
+            if read(&self.live[i]) != each || read(&self.made[i]) > 1 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn read(c: &UnsafeCell<int>) -> int {
+    unsafe("nothing changes the count once the call is over") {
+        *c.get()
+    }
+}
+
+fn total(counts: &Vec<UnsafeCell<int>>) -> int {
+    let mut n = 0;
+    for c in counts {
+        n += read(c);
+    }
+    n
+}
+
+struct Made {
+    i: int,
+    live: *mut int,
+}
+
+impl Drop for Made {
+    fn drop(self) {
+        unsafe("the tally outlives its results, and its counts are changed atomically") {
+            atomic::fetch_add(self.live, -1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Oops {
+    i: int,
+}
+
+/// The item whose call failed, or -1 if none did.
+fn failed(r: &Result<Vec<Made>, Oops>) -> int {
+    match r {
+        Ok(_)  => -1,
+        Err(e) => e.i,
+    }
+}
+
+fn items() -> Vec<int> {
+    let mut items: Vec<int> = [];
+    for i in 0..ITEMS {
+        items.push(i);
+    }
+    items
+}
+
+test "each result is in its item's place, and the caller's to drop" {
+    let tally = Tally::new();
+    let out = items().parallel_map(|i| tally.result(*i));
+    let mut in_place = out.len() == ITEMS;
+    for i in 0..ITEMS {
+        in_place = in_place && out[i].i == i;
+    }
+    (in_place, tally.made(), tally.all_live(1))  // => (true, 2500, true)
+    ;
+    drop(out);
+    tally.all_live(0)  // => true
+}
+
+test "a call that fails: those made are dropped, and the next calls are not made" {
+    let tally = Tally::new();
+    let r = try {
+        items().parallel_map(|i| {
+            if *i == 1700 { fail(Oops { i: *i }) }
+            tally.result(*i)
+        })?
+    };
+    failed(&r)  // => 1700
+    ;
+    (tally.made() < ITEMS, tally.all_live(0))  // => (true, true)
+}
+
+test "a call that fails while others wait" {
+    let tally = Tally::new();
+    let r = try {
+        items().parallel_map(|i| {
+            if *i % 50 == 7 {
+                sleep(Duration::millis(if *i == 1707 { 1 } else { 5 }));
+            }
+            if *i == 1707 { fail(Oops { i: *i }) }
+            tally.result(*i)
+        })?
+    };
+    failed(&r)  // => 1707
+    ;
+    // All but those that waited: one in fifty.
+    (tally.made(), tally.all_live(0))  // => (2450, true)
+}
+
+test "a call that traps in an isolated scope" {
+    let tally = Tally::new();
+    let all = items();
+    let r = try {
+        scope(|_| {
+            all.parallel_map(|i| {
+                let over = 9223372036854774107 + *i;
+                if over > 0 { tally.result(*i) } else { tally.result(0) }
+            }).len()
+        }, isolate: true)?
+    };
+    match r {
+        Ok(n)                      => n.to_string(),
+        Err(Trapped { class, .. }) => class,
+    }  // => "overflow"
+    ;
+    (tally.made() < ITEMS, tally.all_live(0))  // => (true, true)
+}
+
+test "a call cancelled from outside while some of its calls wait" {
+    let tally = Tally::new();
+    let all = items();
+    let r = try {
+        timeout(Duration::millis(2), || {
+            all.parallel_map(|i| {
+                if *i % 50 == 7 {
+                    sleep(Duration::millis(5));
+                }
+                tally.result(*i)
+            }).len()
+        })?
+    };
+    (r.is_err(), tally.made(), tally.all_live(0))  // => (true, 2450, true)
+}
+
+fn leaves(tally: &Tally) -> int {
+    let out = items().parallel_map(|i| {
+        if *i == 30 {
+            escape 7;
+        }
+        tally.result(*i)
+    });
+    out.len()
+}
+
+test "a call that leaves the function around it" {
+    let tally = Tally::new();
+    leaves(&tally)  // => 7
+    ;
+    (tally.made() < ITEMS, tally.all_live(0))  // => (true, true)
+}
+
+test "with a limit" {
+    let tally = Tally::new();
+    let r = try {
+        items()[..200].parallel_map(|i| {
+            if *i == 120 { fail(Oops { i: *i }) }
+            tally.result(*i)
+        }, limit: 3)?
+    };
+    failed(&r)  // => 120
+    ;
+    (tally.made() < 200, tally.all_live(0))  // => (true, true)
+    ;
+    let out = items()[..200].parallel_map(|i| *i * 2, limit: 3);
+    (out.len(), out[0], out[199])  // => (200, 0, 398)
+}
+
+test "the calls that wait wait at once, each for another too" {
+    let (tx, rx) = channel::<int>(0);
+    let all = items();
+    // The first call waits for what the last sends, which waits itself.
+    let out = all.parallel_map(|i| {
+        if *i == 0 {
+            rx.recv() ?! "the last call sends"
+        } else if *i == ITEMS - 1 {
+            sleep(Duration::millis(1));
+            tx.send(*i) ?! "the first call receives";
+            0
+        } else {
+            0
+        }
+    });
+    (out.len(), out[0], out[ITEMS - 1])  // => (2500, 2499, 0)
+}
+
+test "results with no size, and none" {
+    let all = items();
+    all.parallel_map(|_| ()).len()  // => 2500
+    ;
+    all[..0].parallel_map(|i| i.to_string()).len()  // => 0
+}

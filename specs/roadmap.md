@@ -379,8 +379,10 @@ the profiler L; [`toolchain.md`](toolchain.md))
 
 **P134. Tasks run together** (the prelude, `crates/sema`; each M;
 [`concurrency.md`](concurrency.md))
-- `parallel_map`'s output as uninitialised places, not `Option`s, and a grain size below which
-  a half is not split.
+- A grain for `parallel_for_each_mut` without a `limit` and for `parallel_reduce`, which start a
+  task for each item (10,000 take seconds). What `parallel_map` has (the prelude's `__share_out`)
+  does for the first as it is; the second must keep its tree of `combine` calls
+  (`task.reduce.1`).
 - `Split`, by which hash maps and trees take part.
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;

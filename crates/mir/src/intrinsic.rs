@@ -70,6 +70,7 @@ ops! {
         Push = "push",
         Remove = "remove",
         SetCapacity = "set_capacity",
+        SetLen = "__set_len",
         Swap = "swap",
         TrySetCapacity = "try_set_capacity",
         Unmade = "__unmade",

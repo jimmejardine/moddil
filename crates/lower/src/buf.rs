@@ -189,6 +189,12 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
                 self.heap(Heap::Free, &[p, bytes, align])?;
                 Val::Unit
             }
+            // What is past its old length holds nothing, and is not touched.
+            BufOp::SetLen => {
+                let n = self.value(&args[1])?;
+                self.store_word(n, b, w);
+                Val::Unit
+            }
             BufOp::SetCapacity | BufOp::TrySetCapacity => {
                 let c = self.value(&args[1])?;
                 let small = self.cmp(Cmp::Slt, c, n);

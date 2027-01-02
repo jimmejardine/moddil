@@ -9,6 +9,11 @@ fn frees(b: &mut Buf<int>) {
     b.__free()  //~ E0114
 }
 
+// Nor is what makes places that hold nothing a buffer's elements.
+fn claims_room(b: &mut Buf<int>) {
+    b.__set_len(1)  //~ E0114
+}
+
 // Another of the prelude's reserved names is this mod's to name.
 fn at_once() -> bool {
     __parallel()

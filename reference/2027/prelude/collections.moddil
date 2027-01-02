@@ -25,6 +25,12 @@ impl<T> Buf<T> {
     // Changes its capacity: to its length if given less.
     #[intrinsic]
     fn set_capacity(&mut self, capacity: int);
+    // Says that its first `n` places are its elements, `n` no more than its capacity. Those past
+    // its old length hold nothing until one is written in place (`core::ptr::write`), and those
+    // past a shorter one are not dropped. Nothing checks either, so no mod names it
+    // (`names.reserved.2`).
+    #[intrinsic]
+    fn __set_len(&mut self, n: int);
     // Changes its capacity as `set_capacity` does, or says `false` and leaves it as it is where
     // the allocator has no room (`alloc.try.1`). One not made yet takes its storage from the
     // allocator in scope.

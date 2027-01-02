@@ -62,6 +62,7 @@ impl Natives<'_> {
                 Vec::new(),
             ),
             BufOp::SetCapacity
+            | BufOp::SetLen
             | BufOp::ExtendFromSlice
             | BufOp::ExtendRepeat
             | BufOp::Push
@@ -119,6 +120,13 @@ impl Natives<'_> {
         Ok(match op {
             BufOp::SetCapacity => {
                 cap.n = usize::try_from(args[1].as_int()).unwrap_or(0).max(xs.len());
+                Value::Unit
+            }
+            // Places that hold nothing yet, or places given up.
+            BufOp::SetLen => {
+                let n = usize::try_from(args[1].as_int()).unwrap_or(0);
+                debug_assert!(n <= cap.n, "a length the buffer has room for");
+                xs.resize(n, Value::Empty);
                 Value::Unit
             }
             BufOp::Push | BufOp::Insert if xs.len() >= cap.n => {

@@ -403,6 +403,7 @@ impl Machine<'_> {
             | BufOp::Pop
             | BufOp::Push
             | BufOp::Remove
+            | BufOp::SetLen
             | BufOp::Swap
             | BufOp::Unmade => false,
         }

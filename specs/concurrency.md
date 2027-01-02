@@ -169,8 +169,7 @@ let pages = urls.parallel_map(|u| primary.fetch(u)?, limit: 8)?;     // each, ei
 
 A worked example, in the prelude with `parallel_map_all`, `parallel_for_each_mut` and
 `parallel_reduce` (the items halved into tasks the runtime's workers take, each result written
-to its place, or `limit` tasks sharing the items out; the output's places are `Option`s until
-uninitialised slots are a type, and there is no grain size or `Split` yet). It
+to its place, or `limit` tasks sharing the items out; there is no `Split` yet). It
 needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)),
 shared borrows ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
 ([`closures.md`: Closure parameters: `Fn`, `FnMut`,
@@ -202,14 +201,21 @@ impl<T> [T] {
 
 **Implementation sketch** (`moddil/collections` or a `moddil/par` mod)
 
-- **Recursive splitting with work stealing** (Rayon's `join` model): the input is halved into two
-  children in a scope until a minimum grain size, which balances uneven per-element cost better than
-  fixed chunks.
-- **Output:** pre-allocated as uninitialised slots that must each be written exactly once (a linear
-  type, [`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear)).
-  It is split in step with the input, so each child writes its own disjoint range: no locks, no
-  copying, and the type system checks that every slot is filled. The one piece of `unsafe` lives in
-  an audited place in the standard library, never in user code.
+- **Recursive splitting with work stealing** (Rayon's `join` model): the input is halved into
+  tasks until a minimum grain size, 1,024 items (starting a task costs what some thousands of the
+  cheapest calls do).
+- **A run of calls below the grain is not one task's.** A call may suspend (a fetch), and all
+  such calls are to wait at once; and one may be long. The run's tasks take its items from a
+  count: each, before its first call, starts another that does the same with what is left. If no
+  call waits and no worker is idle, that one finds nothing left; otherwise it goes on with the
+  next item. So the grain need not be chosen by the caller, nor guessed from what the closure
+  does.
+- **Output:** the storage of the `Vec` it gives, its places uninitialised, with a mark beside each
+  set once its value is written. Each item's call writes its own place: no locks and no copying.
+  If a call fails, the marked places are dropped. The one piece of `unsafe` lives in the prelude,
+  never in user code. (Slots of a linear type, which the type system would check are each filled,
+  are not built: [`resources.md`: Resources: affine and
+  linear](resources.md#resources-affine-and-linear).)
 - When the scope ends, every child has finished, so the borrows end and the output is complete.
 
 **Errors, cancellation and limits**
@@ -219,8 +225,9 @@ impl<T> [T] {
   concurrency](error-handling.md#tasks-and-concurrency), D15).
 - `parallel_map_all` returns `Vec<Result<U, E>>` instead: each item's failure is captured as a
   value, so nothing is cancelled and every item runs to completion, even when some fail.
-- `limit:` caps concurrency for I/O-bound work. Without it every item has a task, and the tasks
-  run on the executor's workers, so CPU-bound work is bounded by the runtime's worker count.
+- `limit:` caps concurrency for I/O-bound work. Without it every call that waits has a task,
+  and the tasks run on the executor's workers, so CPU-bound work is bounded by the runtime's
+  worker count.
 
 **What the compiler rejects**
 
