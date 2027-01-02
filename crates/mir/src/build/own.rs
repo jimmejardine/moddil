@@ -162,7 +162,7 @@ impl Builder<'_> {
         let uses = uses(self.cfg.body());
         // A local's own value came holding its invariants: only one changed here is asked.
         let held: Vec<OwnHeld> = (held.into_iter())
-            .filter(|h| h.borrow.is_some() || changed(self.cfg.body(), h.local))
+            .filter(|h| h.borrow.is_some() || changed(self.cfg.body(), h.local, &uses))
             .collect();
         let mut asked = Vec::new();
         for b in 0..self.cfg.body().blocks.len() {
@@ -390,13 +390,37 @@ fn uses(body: &Body) -> Uses {
 }
 
 /// Whether the body changes a part of the value of `local` where it is, itself or through a
-/// borrow of the part.
-fn changed(body: &Body, local: Local) -> bool {
+/// borrow of the part, or of the value to reach the part by (`let Span { lo, .. } = &mut s;`).
+fn changed(body: &Body, local: Local, uses: &Uses) -> bool {
     let part = |p: &Place| p.local == local && !p.projection.is_empty();
+    let taken_apart = |t: Local| {
+        let mut todo = vec![t];
+        let mut seen = Vec::new();
+        while let Some(t) = todo.pop() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            for u in uses.get(&t).into_iter().flatten() {
+                match u {
+                    Use::Part => return true,
+                    Use::Given(to) => todo.push(*to),
+                    Use::Argument(..) | Use::Other => {}
+                }
+            }
+        }
+        false
+    };
     body.blocks.iter().any(|b| {
         b.statements.iter().any(|s| match s {
             Statement::Assign(to, value) => {
-                part(to) || matches!(value, Rvalue::Ref(true, p) if part(p))
+                let lent = match value {
+                    Rvalue::Ref(true, p) => {
+                        part(p) || (*p == Place::local(local) && taken_apart(to.local))
+                    }
+                    _ => false,
+                };
+                part(to) || lent
             }
             _ => false,
         }) || match &b.terminator {

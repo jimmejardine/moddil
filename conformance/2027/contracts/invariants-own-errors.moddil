@@ -58,6 +58,26 @@ impl Span {
         swap(lo, hi);
     }
 
+    fn apart(mut self) -> Span {
+        let Span { lo, hi } = &mut self;
+        swap(lo, hi);
+        self
+    }
+
+    // Not through a borrow of one it does not hold, nor in a closure.
+    fn apart_element(v: &mut Vec<Span>) {
+        let Span { lo, .. } = &mut v[0];  //~ E0322
+        *lo = 99;
+    }
+
+    fn apart_captured(mut self) {
+        let mut g = || {
+            let Span { lo, .. } = &mut self;  //~ E0322
+            *lo = 99;
+        };
+        g();
+    }
+
     fn given(&mut self) -> Option<&mut int> {  //~ E0322
         Some(&mut self.lo)
     }

@@ -571,26 +571,31 @@ impl Lent<'_, '_> {
             && !self.in_closures.contains(&e)
     }
 
-    /// The patterns that match a struct the body's function holds, itself.
+    /// The patterns that match a struct the body's function holds, itself or through a borrow of
+    /// it made there (`let Span { lo, .. } = &mut self;`).
     fn held_pats(&self) -> HashSet<PatId> {
         let body = self.body;
+        let matched = |e: ExprId| match body.exprs[e].kind {
+            ExprKind::Ref { expr, .. } => self.held(expr),
+            _ => self.held(e),
+        };
         let mut todo: Vec<PatId> = (body.param_pats.iter())
             .filter(|(l, _)| self.own.contains(l))
             .map(|&(_, p)| p)
             .collect();
         for (_, x) in body.exprs.iter() {
             match &x.kind {
-                ExprKind::Match { scrutinee, arms } if self.held(*scrutinee) => {
+                ExprKind::Match { scrutinee, arms } if matched(*scrutinee) => {
                     todo.extend(arms.iter().map(|a| a.pat));
                 }
-                &ExprKind::Let { pat, init } if self.held(init) => todo.push(pat),
+                &ExprKind::Let { pat, init } if matched(init) => todo.push(pat),
                 ExprKind::Block { stmts, .. } => {
                     todo.extend(stmts.iter().filter_map(|s| match *s {
                         Stmt::Let {
                             pat,
                             init: Some(init),
                             ..
-                        } if self.held(init) => Some(pat),
+                        } if matched(init) => Some(pat),
                         _ => None,
                     }));
                 }

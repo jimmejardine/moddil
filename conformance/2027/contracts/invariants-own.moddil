@@ -549,3 +549,100 @@ test "the next of a list" {
     n.raise_next(1);
     n.raise_next(1);
 }
+
+// One it holds taken apart through a borrow of it: what its names change is asked before the
+// struct is used whole.
+impl Span {
+    fn apart(mut self) -> Span {
+        {
+            let Span { lo, hi } = &mut self;
+            *lo = 99;
+            swap(lo, hi);
+        }
+        self
+    }
+
+    fn apart_broken(mut self) -> Span {
+        let Span { lo, .. } = &mut self;
+        *lo = 99;
+        self  //~ trap
+    }
+
+    fn apart_seen(mut self) -> int {
+        let Span { lo, .. } = &mut self;
+        set(lo, 99);
+        seen(&self)  //~ trap
+    }
+
+    fn apart_matched(mut self) -> Span {
+        match &mut self {
+            Span { lo, .. } => {
+                *lo = 99;
+            }
+        }
+        self  //~ trap
+    }
+
+    fn apart_if(mut self) -> Option<Span> {
+        if let Span { lo, .. } = &mut self {
+            *lo = 99;
+        }
+        Some(self)  //~ trap
+    }
+
+    fn apart_local() -> Span {
+        let mut s = sp();
+        let Span { lo, .. } = &mut s;
+        *lo = 99;
+        s  //~ trap
+    }
+
+    fn apart_lent(&mut self) -> int {
+        let Span { lo, .. } = &mut *self;
+        *lo = 99;
+        seen(self)  //~ trap
+    }
+
+    fn apart_left(&mut self) {  //~ trap
+        let Span { lo, .. } = &mut *self;
+        *lo = 99;
+    }
+}
+
+fn set(x: &mut int, n: int) {
+    *x = n;
+}
+
+test "taken apart through a borrow" {
+    sp().apart().hi  // => 99
+}
+
+test "taken apart and given back broken" {
+    sp().apart_broken();
+}
+
+test "taken apart and seen" {
+    sp().apart_seen();
+}
+
+test "taken apart by a `match`" {
+    sp().apart_matched();
+}
+
+test "taken apart by an `if let`" {
+    sp().apart_if();
+}
+
+test "a local taken apart" {
+    Span::apart_local();
+}
+
+test "what it was lent taken apart" {
+    let mut s = sp();
+    s.apart_lent();
+}
+
+test "what it was lent taken apart and left" {
+    let mut s = sp();
+    s.apart_left();
+}

@@ -98,8 +98,9 @@ be left with its invariant broken.
 And no function of its impls gives back a `&mut` borrow of a struct of that type it was lent
 (`fn lo_mut(&mut self) -> &mut int`, or a view that holds one; E0322, at its result type): it
 gives a value back, or takes a closure that changes the field. Inside the function such a borrow of
-a struct it holds is free (`let lo = &mut self.lo;`): the struct is checked before it is used whole
-and where the function is left, and no borrow of a field may be in use there (E0305).
+a struct it holds is free (`let lo = &mut self.lo;`, and by a pattern, `let Span { lo, .. } = &mut
+self;`): the struct is checked before it is used whole and where the function is left, and no
+borrow of a field may be in use there (E0305).
 
 **contract.invariant.3** An invariant gives the same answer for the same struct, whenever and
 wherever it is asked, as a refinement's predicate does (**refine.pure.1**): what its calls may
