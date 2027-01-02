@@ -237,7 +237,7 @@ def step_verify():
 
 # The crates every program goes through: a change to the sources of one reaches every
 # conformance area, unless `REACH` says which.
-COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-lower",
+COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-ownership", "moddil-layout", "moddil-lower",
             "moddil-interp", "moddil-check", "moddil-backend", "moddil-cranelift", "moddil-wasm",
             "moddil-llvm", "moddil-num", "moddil-rt"}
 EVERY_AREA = "*"
@@ -250,9 +250,9 @@ EVERY_AREA = "*"
 # about what the file does, whose lines many programs run.
 MEASURED = json.loads((ROOT / "tools" / "reach.json").read_text(encoding="utf-8"))
 REACH = {
-    "crates/mir/src/ownership": "borrows boxes closures iteration linear "
+    "crates/ownership/src/borrowck": "borrows boxes closures iteration linear "
                                 "ownership rc refinements slices views",
-    "crates/mir/src/linear.rs": "linear ownership",
+    "crates/ownership/src/linear.rs": "linear ownership",
     "crates/mir/src/effects.rs": "alloc concurrency effects",
     "crates/sema/src/exhaust.rs": "enums match patterns",
     "crates/sema/src/units.rs": "numbers units",

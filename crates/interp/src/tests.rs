@@ -18,7 +18,7 @@ fn eval(text: &str, args: &[Value]) -> Result<Value, Trap> {
 /// `f`.
 fn run_main(text: &str, args: &[Value]) -> Result<Value, Stop> {
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items
         .fns
@@ -172,7 +172,7 @@ fn tests_report_observed_values() {
 /// Runs `main` in `text` and renders its value.
 fn shown(text: &str) -> String {
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     call_fn(&db, file, main, &[], &mut |_, _, _| {})

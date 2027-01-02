@@ -10,7 +10,7 @@ use moddil_sema::{
     Callee, Code, Db, Diagnostic, FnId, Item, ItemTree, LangType, Owner, ParamId, Program, Ty,
 };
 
-use crate::{Terminator, mir};
+use moddil_mir::{Terminator, mir};
 
 /// The calls in `owner`'s body that give a function a `dyn` type where it uses that type
 /// parameter by value (E0605).

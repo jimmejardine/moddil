@@ -1,6 +1,6 @@
 [package]
 name = "moddil-llvm"
-description = "The LLVM release backend: so far, how its code unwinds (the runtime's table of frames, made from an object LLVM wrote)."
+description = "The LLVM backend, for release builds: MIR to LLVM IR, and its objects linked or run"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -33,6 +33,7 @@ moddil-env.workspace = true
 object.workspace = true
 
 [dev-dependencies]
+moddil-ownership.workspace = true
 # Cranelift's code, which its tests hold LLVM's to.
 moddil-cranelift.workspace = true
 moddil-rt.workspace = true

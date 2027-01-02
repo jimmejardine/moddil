@@ -3,21 +3,20 @@
 ## What it is for
 
 Moddil's mid-level IR: a control-flow graph of places, statements and terminators for each function.
-The crate builds it from the typed HIR, checks ownership and borrows on it, and prepares it for the
-runners: drops elaborated, instances made, checks a condition proves removed.
+The crate builds it from the typed HIR and prepares it for the runners: drops elaborated, instances made, checks a condition proves removed.
 
 ## What it does not do
 
 - It does not emit code: `moddil-cranelift`, `moddil-llvm`, `moddil-wasm` and `moddil-gpu` lower what
   it gives, and `moddil-interp` runs it.
 - It does not infer types: it reads `moddil-sema`'s.
+- It does not check ownership or borrows: `moddil-ownership` does, on the bodies it builds.
 - It is not SSA: a local is assigned any number of times.
 
 ## Where to start reading
 
 - `Body`, `Statement`, `Rvalue`, `Terminator` and `Place` in `src/lib.rs`.
 - `src/build/`: the `mir` query, HIR to MIR.
-- `src/ownership.rs`: the ownership and borrow checker.
 - `src/elaborate.rs`, `src/instance.rs`, `src/inline.rs`, `src/proven.rs`: drops, instances,
   inlining, and the checks removed.
 - `src/validate.rs`: what a body must satisfy at each phase.
@@ -52,11 +51,6 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   (`Builder::leave_scopes_as`, `Scopes::unwind`), what leaves with the scope is held by
   `ScopeItem::Returned` or `ScopeItem::Raised`, and an assignment's place by `ScopeItem::Refill`
   (`conformance/2027/ownership/assign-traps`, `conformance/2027/ownership/drop-traps`).
-- The ownership checker follows cleanup code from each point unwinding can begin at, as it does any
-  other code (`src/ownership/unwind.rs`): cleanup code uses only what holds a value there
-  (`conformance/2027/statements/defer-unwind-errors.moddil`).
-- What the ownership checker accepts and refuses is `conformance/2027/borrows` and
-  `conformance/2027/ownership`.
 
 ## How to check a change
 

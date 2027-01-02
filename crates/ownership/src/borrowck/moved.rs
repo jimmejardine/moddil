@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator};
 
 /// The places that may have been moved out of, or have no value yet.
 #[derive(Clone, Default)]
@@ -148,7 +148,11 @@ impl PlaceKey {
 /// What may have been moved, on the edge from `block` to `succ`: past a test that a place still
 /// holds its value (`Rvalue::Holds`, which guards an `errdefer` that consumes a linear value),
 /// on the edge it holds it, so the place and its parts have their values (`lin.errdefer.1`).
-pub(super) fn held_on(block: &crate::BasicBlock, succ: crate::BlockId, m: &Moved) -> Moved {
+pub(super) fn held_on(
+    block: &moddil_mir::BasicBlock,
+    succ: moddil_mir::BlockId,
+    m: &Moved,
+) -> Moved {
     let Terminator::SwitchBool {
         cond: Operand::Copy(t),
         then,

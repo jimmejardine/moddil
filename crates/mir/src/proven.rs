@@ -74,7 +74,7 @@ use crate::{
     Place, Projection, Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
 };
 
-pub(crate) use certain::certain_checks;
+pub use certain::certain_checks;
 
 /// The least and the greatest `int`.
 const MIN: i128 = i64::MIN as i128;

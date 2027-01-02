@@ -6,7 +6,7 @@ use super::*;
 /// Runs `main` in `text` natively: its result, or why there is none.
 fn run(text: &str) -> Result<String, Native> {
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     run_main(&db, file, main, Vec::new(), Options::default()).map(|(shown, _)| shown)
@@ -406,7 +406,7 @@ fn everything_allocated_is_freed() {
 /// Runs `text`'s one test natively: what it observed, and how it ended.
 fn run_one_test(text: &str) -> (Vec<String>, Result<(), Native>) {
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let (observed, result) = run_test(&db, file, TestId::new(0), Options::default());
     (observed.into_iter().map(|(_, _, v)| v).collect(), result)
 }
@@ -1118,7 +1118,7 @@ mod arena {
     /// it.
     fn run_in(text: &str, part: usize) -> Result<String, String> {
         let db = Database::default();
-        let file = moddil_mir::checked(&db, text);
+        let file = moddil_ownership::checked(&db, text);
         let main = moddil_sema::item_tree(&db, file).main_fn().expect("a main");
         let compiled = crate::lower::compile_in(
             &db,

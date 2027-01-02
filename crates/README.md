@@ -35,7 +35,8 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`fmt/`](fmt/README.md) | `moddil-fmt` | The canonical formatter: no line width, no settings |
 | [`sources/`](sources/README.md) | `moddil-sources` | The prelude's and the `core` mod's sources, as text: the one list of them, which the compiler and the tools read |
 | [`sema/`](sema/README.md) | `moddil-sema` | Names, types and effects; produces the typed HIR |
-| [`mir/`](mir/README.md) | `moddil-mir` | The MIR, its phases, and ownership checking ([`specs/mir.md`](../specs/mir.md)) |
+| [`mir/`](mir/README.md) | `moddil-mir` | The MIR and its phases ([`specs/mir.md`](../specs/mir.md)) |
+| [`ownership/`](ownership/README.md) | `moddil-ownership` | The ownership and borrow checks, on the MIR, and the program's diagnostics with them |
 | [`layout/`](layout/README.md) | `moddil-layout` | How values sit in memory and cross calls: layouts, the Moddil and C ABIs' classification and a vtable's order, in no backend's types |
 | [`interp/`](interp/README.md) | `moddil-interp` | The MIR interpreter |
 | [`check/`](check/README.md) | `moddil-check` | Checks a program whole: every diagnostic, those of evaluating its consts too, and the cache of what this compiler checked and made |
@@ -97,14 +98,15 @@ moddil-rt-wasm       cast, rt
 moddil-ffi           cast, layout
 moddil-mir           cast, env, layout, num, sema, syntax
 moddil-gpu           cast, layout, mir, sema, syntax
-moddil-interp        cast, ffi, host, layout, mir, sched, sema, syntax
-moddil-check         env, ffi, gpu, interp, layout, mir, project, sema, syntax
+moddil-ownership     cast, mir, sema, syntax
+moddil-interp        cast, ffi, host, layout, mir, ownership, sched, sema, syntax
 moddil-lower         cast, gpu, layout, mir, num, rt, sema, syntax
 moddil-backend       cast, env, ffi, host, layout, lower, mir, project, rt, sema, show, syntax
-moddil-lsp           cast, check, fmt, project, sema, sources, syntax
+moddil-check         env, ffi, gpu, interp, layout, mir, ownership, project, sema, syntax
 moddil-bench         backend, check, project, sema, syntax
 moddil-cranelift     backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
 moddil-llvm          backend, cast, check, env, layout, lower, mir, rt, sema, syntax
+moddil-lsp           cast, check, fmt, project, sema, sources, syntax
 moddil-wasm          backend, cast, check, cranelift, env, host, layout, mir, rt, sema, syntax
 moddil-cli           backend, cast, check, cranelift, env, ffi, fmt, gpu, host, interp, llvm, lsp, mir, project, py, sema, syntax, wasm
 moddil-conformance   backend, cast, check, cranelift, ffi, interp, llvm, mir, project, sema, syntax, wasm

@@ -92,7 +92,7 @@ impl Body {
 
     /// The statement of block `b` that makes the borrow a mark's call is given, if the block
     /// ends in one ([`Body::mark_call`]).
-    pub(crate) fn mark_borrow(&self, b: usize) -> Option<usize> {
+    pub fn mark_borrow(&self, b: usize) -> Option<usize> {
         if !self.mark_call(b) {
             return None;
         }

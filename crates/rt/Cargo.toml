@@ -1,6 +1,6 @@
 [package]
 name = "moddil-rt"
-description = "The runtime native Moddil code calls into: traps and test observations, for now"
+description = "The runtime compiled Moddil code calls into: traps and unwinding, the heap, tasks and channels, numbers and text, and the OS"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

@@ -127,8 +127,8 @@ pub type Observer<'a> = &'a mut dyn FnMut(FileId, TextRange, Value);
 ///
 /// # Panics
 ///
-/// If the file has errors (check `moddil_mir::has_errors` first), or `args` does not match the
-/// function's parameters.
+/// If the file has errors (check `moddil_ownership::has_errors` first), or `args` does not match
+/// the function's parameters.
 ///
 /// # Errors
 ///

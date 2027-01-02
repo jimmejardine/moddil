@@ -6,7 +6,7 @@ use super::*;
 /// `main` compiled, its module validated, and run in Node if there is one: its result.
 fn run(text: &str) -> Option<Result<String, Wasm>> {
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
@@ -207,7 +207,7 @@ fn tests_observe_values() {
             let v = Vec::from_array([1, 2]);
             v                                       // => [1, 2]
         }\n";
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     if !host_available() {
         return;
     }
@@ -319,7 +319,7 @@ fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
     }
     let db = Database::default();
     // More memory than there is: the engine stops the run.
-    let file = moddil_mir::checked(
+    let file = moddil_ownership::checked(
         &db,
         "use core::collections::hash_of;
         test \"hashes\" {
@@ -436,7 +436,7 @@ fn traps_and_unwinding_are_exceptions() {
     }
     fn main() -> int { let mut count = 0; deep(3, &mut count) }";
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
@@ -674,7 +674,7 @@ fn simd_lanes_are_v128_vectors() {
         (a + a).sum()
     }";
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
@@ -706,7 +706,7 @@ fn a_mask_between_a_comparison_and_a_blend_stays_in_a_vector() {
         m.blend(a, Simd::splat(0)).sum() * 10 + m.blend(Simd::splat(1), Simd::splat(0)).sum()
     }";
     let db = Database::default();
-    let file = moddil_mir::checked(&db, text);
+    let file = moddil_ownership::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
@@ -758,7 +758,7 @@ fn digests() -> Vec<u64> {
             let text = std::fs::read_to_string(suite.join(format!("{name}.moddil")))
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let db = Database::default();
-            let file = moddil_mir::checked(&db, &text);
+            let file = moddil_ownership::checked(&db, &text);
             let tests = moddil_sema::item_tree(&db, file).tests.ids();
             let items: Vec<Item> = tests.map(Item::Test).collect();
             let compiled = compile(&db, file, &items).expect("compiled to WASM");

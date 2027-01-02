@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use crate::{Body, Local, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Local, Rvalue, Statement, Terminator};
 
 /// The points of a body unwinding can begin at that run cleanup code the check follows.
 pub(super) struct Unwinds {
@@ -19,7 +19,7 @@ impl Unwinds {
     /// Those of `body`, where the drop of a whole local in `quiet` reads nothing of it.
     pub(super) fn of_body(body: &Body, quiet: &HashSet<Local>) -> Unwinds {
         let n = body.blocks.len();
-        let acts = |b: &crate::BasicBlock| {
+        let acts = |b: &moddil_mir::BasicBlock| {
             (b.statements.iter()).any(|s| !matches!(s, Statement::StorageDead(_)))
                 || match &b.terminator {
                     Terminator::Goto(_) | Terminator::Resume | Terminator::Unreachable => false,

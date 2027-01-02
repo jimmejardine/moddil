@@ -2,7 +2,7 @@
 
 ## What it is for
 
-Reads a Moddil program from disk: one file, or a mod's directory with its manifest (`moddil.toml`),
+Reads mods from disk. A program is one file, or a mod's directory with its manifest (`moddil.toml`),
 its module tree and the mods it depends on by path. The result is plain data (`Project`) that the
 compiler takes.
 

@@ -7,7 +7,7 @@ use moddil_sema::{ItemTree, Ty};
 
 use super::loans::Point;
 use super::unwind::Unwinds;
-use crate::{Body, Local, Operand, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Local, Operand, Rvalue, Statement, Terminator};
 
 /// Which locals of a body are used later, at each of its points.
 pub(super) struct Live {
@@ -201,7 +201,7 @@ fn uses_defs_but(
 /// again. The drop of a local in `quiet` is no use of it.
 fn live_at_entry(body: &Body, quiet: &HashSet<Local>, unwinds: &Unwinds) -> Vec<Locals> {
     let n = body.blocks.len();
-    let succs: Vec<Vec<crate::BlockId>> = (body.blocks.iter())
+    let succs: Vec<Vec<moddil_mir::BlockId>> = (body.blocks.iter())
         .map(|b| b.terminator.successors())
         .collect();
     let next = |b: usize, k: usize| match succs[b].get(k) {

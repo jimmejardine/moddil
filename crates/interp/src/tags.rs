@@ -135,10 +135,13 @@ impl TagEvaluator {
         }
         let db = &probe.db;
         let (last, offset) = at;
-        if let Some(d) = moddil_mir::diagnostics(db, probe.program).iter().find(|d| {
-            d.severity == moddil_sema::Severity::Error
-                && (!request.own || (d.file == last && d.range.start >= offset))
-        }) {
+        if let Some(d) = moddil_ownership::diagnostics(db, probe.program)
+            .iter()
+            .find(|d| {
+                d.severity == moddil_sema::Severity::Error
+                    && (!request.own || (d.file == last && d.range.start >= offset))
+            })
+        {
             return TagAnswer::Failed(format!("its mod does not compile here: {}", d.message));
         }
         let tree = moddil_sema::item_tree(db, probe.program);

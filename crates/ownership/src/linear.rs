@@ -16,7 +16,7 @@ use moddil_sema::{
 };
 use moddil_syntax::TextRange;
 
-use crate::{Body, Operand, Place, Projection, Rvalue, Statement, Terminator, mir};
+use moddil_mir::{Body, Operand, Place, Projection, Rvalue, Statement, Terminator, mir};
 
 /// A place without dereferences or indexing: a local and the fields and variants it is reached
 /// through, which this analysis tracks.
@@ -115,7 +115,7 @@ impl Linear<'_> {
     }
 
     fn place_of(k: &Key) -> Place {
-        let mut p = Place::local(crate::Local(k.0));
+        let mut p = Place::local(moddil_mir::Local(k.0));
         for &(variant, i) in &k.1 {
             p.projection.push(if variant {
                 Projection::Downcast(i)
@@ -381,7 +381,7 @@ impl Linear<'_> {
         held: &mut Held,
         check: bool,
         cancel: Option<TextRange>,
-    ) -> Vec<(crate::BlockId, Held)> {
+    ) -> Vec<(moddil_mir::BlockId, Held)> {
         let block = &self.body.blocks[b];
         for st in &block.statements {
             match st {

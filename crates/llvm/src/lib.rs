@@ -266,7 +266,7 @@ mod tests {
     /// Runs `main` in `text` as LLVM compiles it: its result, or why there is none.
     fn run(text: &str, opt: Opt) -> Result<String, Native> {
         let db = moddil_sema::Database::default();
-        let file = moddil_mir::checked(&db, text);
+        let file = moddil_ownership::checked(&db, text);
         let items = moddil_sema::item_tree(&db, file);
         let main = items.main_fn().expect("a main");
         run_main(&db, file, main, Vec::new(), Options::default(), opt).map(|(shown, _)| shown)
@@ -275,7 +275,7 @@ mod tests {
     /// The same by Cranelift's code.
     fn by_cranelift(text: &str) -> Result<String, Native> {
         let db = moddil_sema::Database::default();
-        let file = moddil_mir::checked(&db, text);
+        let file = moddil_ownership::checked(&db, text);
         let items = moddil_sema::item_tree(&db, file);
         let main = items.main_fn().expect("a main");
         moddil_cranelift::run_main(&db, file, main, Vec::new(), Options::default())
@@ -362,7 +362,7 @@ fn main() -> (bool, bool, int) {
             return;
         }
         let db = moddil_sema::Database::default();
-        let file = moddil_mir::checked(&db, "fn main() -> int { 6 * 7 }");
+        let file = moddil_ownership::checked(&db, "fn main() -> int { 6 * 7 }");
         let main = moddil_sema::item_tree(&db, file).main_fn().expect("a main");
         let how = moddil_backend::Build {
             release: true,

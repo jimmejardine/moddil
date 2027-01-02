@@ -31,12 +31,10 @@ use moddil_cast::Fit;
 use moddil_sema::{FnId, LangTrait, LangType, Seen};
 use std::collections::{BTreeSet, HashSet};
 
-use moddil_sema::{
-    Code, Container, Db, Diagnostic, Item, ItemTree, Owner, Program, Severity, Src, Ty,
-};
+use moddil_sema::{Code, Container, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty};
 use moddil_syntax::TextRange;
 
-use crate::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator, mir};
+use moddil_mir::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator, mir};
 
 mod holders;
 mod live;
@@ -50,82 +48,6 @@ use live::Live;
 use loans::{Keeps, Loans, Part, Point};
 use moved::{Moved, PlaceKey, held_on};
 use permits::{Flow, Permits, Reach};
-
-/// Every diagnostic for `program`: the front end's, then, if it found no errors, the ownership
-/// and borrow errors of each function and test.
-#[salsa::tracked(returns(ref))]
-pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    let mut out = moddil_sema::diagnostics(db, program).clone();
-    if !moddil_sema::has_errors(db, program) {
-        let items = moddil_sema::item_tree(db, program);
-        for owner in moddil_sema::reported_owners(db, program) {
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                borrowck(db, owner),
-            ));
-            // The calls that give a type without a size where it is used by value
-            // (`generic.dyn.1`).
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                crate::sized::dyn_args(db, owner),
-            ));
-            // The calls that give lengths for which a type has none (`generic.const.3`).
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                crate::lengths::bad_lengths(db, owner),
-            ));
-            // The linear values it may drop without consuming them (`lin.consume.1`), and those
-            // it gives code that may drop them (`lin.generic.1`).
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                crate::linear::unconsumed(db, owner),
-            ));
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                crate::linear::generic_drops(db, owner),
-            ));
-            // The checks that cannot pass (`contract.certain.1`).
-            out.extend(moddil_sema::in_file(
-                items,
-                owner.item(db),
-                crate::proven::certain_checks(db, owner),
-            ));
-            // Its closures' bodies too.
-            let hir = &moddil_sema::body(db, owner).body;
-            for (e, x) in hir.exprs.iter() {
-                if let moddil_sema::hir::ExprKind::Closure { .. } = x.kind {
-                    let item = Item::closure(owner.item(db), e.into_raw().into_u32());
-                    let closure = Owner::new(db, program, item);
-                    out.extend(moddil_sema::in_file(items, item, borrowck(db, closure)));
-                    out.extend(moddil_sema::in_file(
-                        items,
-                        item,
-                        crate::linear::unconsumed(db, closure),
-                    ));
-                    out.extend(moddil_sema::in_file(
-                        items,
-                        item,
-                        crate::linear::generic_drops(db, closure),
-                    ));
-                }
-            }
-        }
-        moddil_sema::settle(&mut out);
-    }
-    out
-}
-
-/// Whether `program` has any errors, including ownership and borrow errors.
-pub fn has_errors(db: &dyn Db, program: Program) -> bool {
-    diagnostics(db, program)
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-}
 
 /// The trait's method that function `f`, of an impl of the trait, defines.
 fn trait_method(items: &ItemTree, f: FnId) -> Option<FnId> {
@@ -1090,7 +1012,7 @@ impl<'a> Checker<'a> {
     fn alloc_run(
         &mut self,
         span: TextRange,
-        target: crate::BlockId,
+        target: moddil_mir::BlockId,
         (given, plain): (&[&Place], &[bool]),
         h: &mut Holders,
         check: bool,
@@ -1098,7 +1020,7 @@ impl<'a> Checker<'a> {
         let inside = match self.body.blocks[target.index()].statements.first() {
             Some(Statement::AllocTaint {
                 from,
-                how: crate::Taint::Ran,
+                how: moddil_mir::Taint::Ran,
                 ..
             }) => Some(*from),
             _ => None,
@@ -2145,7 +2067,7 @@ impl<'a> Checker<'a> {
         let kept = s + 1 == block.statements.len()
             && self.items.prelude_fn("__inherited") == Some(callee.func())
             && matches!(args.as_slice(), [Operand::Move(p)] if p == dest);
-        // A mark's predicate reads it the same way (`crate::marks`).
+        // A mark's predicate reads it the same way (`moddil_mir::marks`).
         kept || self.body.mark_borrow(b) == Some(s)
     }
 
@@ -2201,7 +2123,7 @@ impl<'a> Checker<'a> {
                     }
                     // A tuple, struct or view holds the loans of what it is built from.
                     Rvalue::Aggregate(kind, ops) => {
-                        if let crate::AggregateKind::Closure(Ty::Closure(c)) = kind {
+                        if let moddil_mir::AggregateKind::Closure(Ty::Closure(c)) = kind {
                             self.escaping_closure(span, c, ops, h, check);
                         }
                         for o in ops {
@@ -2289,10 +2211,10 @@ impl<'a> Checker<'a> {
                 self.operand(at, span, cond, h, m, check);
             }
             Statement::Observe { value, .. } => self.operand(at, span, value, h, m, check),
-            Statement::AllocTaint { how, .. } if *how == crate::Taint::Ran => {}
+            Statement::AllocTaint { how, .. } if *how == moddil_mir::Taint::Ran => {}
             Statement::AllocTaint { place, from, how } => {
                 let borrow = match how {
-                    crate::Taint::Borrow(m) => Some(*m),
+                    moddil_mir::Taint::Borrow(m) => Some(*m),
                     _ => None,
                 };
                 self.alloc_taint(span, place, *from, borrow, h, check);

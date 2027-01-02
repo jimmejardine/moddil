@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
 
-use crate::{Terminator, mir};
+use moddil_mir::{Terminator, mir};
 
 /// How many calls deep a length is followed: a function that calls itself with a longer length
 /// each time has no end.

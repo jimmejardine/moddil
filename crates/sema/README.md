@@ -8,7 +8,7 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
 
 ## What it does not do
 
-- Moves and borrows are not checked here: they are checked on MIR, in `moddil-mir`.
+- Moves and borrows are not checked here: they are checked on MIR, in `moddil-ownership`.
 - It does not run code. Compile-time evaluation is the interpreter's (`moddil-interp`), which this
   crate asks through what the database is given.
 - It does not know how a value sits in memory: `moddil-layout`.
@@ -105,7 +105,7 @@ followed by `// =>` on its line is marked as **observed**, so the test harness s
   R3 entry points ([`specs/effects-and-capabilities.md`](../../specs/effects-and-capabilities.md),
   [`specs/error-handling.md`](../../specs/error-handling.md)).
 - **Ownership rules** are specified in [`specs/memory.md`](../../specs/memory.md) and
-  [`specs/resources.md`](../../specs/resources.md), but checked on MIR (`moddil-mir`), where the
+  [`specs/resources.md`](../../specs/resources.md), but checked on MIR (`moddil-ownership`), where the
   control-flow graph makes moves and drops precise.
 - **Capabilities:** mod ceilings and root capabilities.
 - **Derived source:** the code the compiler writes for a program (derived impls, a wrapped

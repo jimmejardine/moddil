@@ -8,7 +8,7 @@ use moddil_syntax::TextRange;
 
 use super::live::operand_local;
 use super::moved::PlaceKey;
-use crate::{Body, Local, Operand, Place, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Local, Operand, Place, Rvalue, Statement, Terminator};
 
 /// A point in the body: a block and a statement index (the terminator is at `statements.len()`).
 pub(super) type Point = (usize, usize);

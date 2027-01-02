@@ -40,5 +40,8 @@ object.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 
+[dev-dependencies]
+moddil-ownership.workspace = true
+
 [lints]
 workspace = true

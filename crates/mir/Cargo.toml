@@ -1,6 +1,6 @@
 [package]
 name = "moddil-mir"
-description = "Moddil's mid-level IR, its phases, and ownership checking"
+description = "Moddil's mid-level IR: built from the typed HIR, and prepared for the runners"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

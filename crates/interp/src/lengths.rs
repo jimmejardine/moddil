@@ -238,7 +238,7 @@ fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
         }
     }
     let (db, program) = (&probe.db, probe.program);
-    let errors = moddil_mir::diagnostics(db, program);
+    let errors = moddil_ownership::diagnostics(db, program);
     let tree = moddil_sema::item_tree(db, program);
     let mut more = false;
     for (k, f, start, end) in ranges {

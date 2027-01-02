@@ -30,5 +30,8 @@ wasmparser.workspace = true
 serde.workspace = true
 postcard.workspace = true
 
+[dev-dependencies]
+moddil-ownership.workspace = true
+
 [lints]
 workspace = true

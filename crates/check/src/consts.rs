@@ -29,8 +29,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 
 /// [`diagnostics`], with at most `limit` instances of the program's code walked.
 pub(crate) fn within(db: &dyn Db, program: Program, limit: usize) -> Vec<Diagnostic> {
-    let mut out = moddil_mir::diagnostics(db, program).clone();
-    if moddil_mir::has_errors(db, program) {
+    let mut out = moddil_ownership::diagnostics(db, program).clone();
+    if moddil_ownership::has_errors(db, program) {
         return out;
     }
     // A kernel that cannot run on a GPU (`gpu.kernel.2`).

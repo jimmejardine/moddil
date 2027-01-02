@@ -9,8 +9,8 @@ this compiler.
 
 ## What it does not do
 
-- It infers no type and builds no MIR: `moddil-sema` and `moddil-mir` do, and their diagnostics
-  are the first of a program's.
+- It infers no type and builds no MIR: `moddil-sema` and `moddil-mir` do, and the front end's
+  diagnostics and `moddil-ownership`'s are the first of a program's.
 - It does not evaluate: `moddil-interp` does, which knows nothing of diagnostics or the cache.
 - It does not run or compile a program. The backends, the language server and the CLI are above it.
 

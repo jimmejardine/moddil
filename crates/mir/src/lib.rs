@@ -23,18 +23,14 @@ mod instance;
 mod intrinsic;
 mod joined;
 mod lanes;
-mod lengths;
-mod linear;
 mod marks;
 mod masks;
-mod ownership;
 mod pretty;
 mod proven;
 mod reuse;
 mod runtime_op;
 mod shim;
 mod site;
-mod sized;
 mod trap;
 mod validate;
 
@@ -58,19 +54,18 @@ pub use intrinsic::{
 };
 pub use lanes::{LanePair, Lanewise, tree};
 pub use moddil_num::{MathFn, half};
-pub use ownership::{borrowck, diagnostics, has_errors};
-pub use proven::{Elided, Ensured, Left, Why, verifying};
+pub use proven::{Elided, Ensured, Left, Why, certain_checks, verifying};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use shim::{Does, OnTrap, Shim};
 pub use site::{Site, tables as site_tables};
 pub use trap::TrapClass;
 pub use validate::{Phase, Rule, Violation, report, validate, validate_all};
 
-/// For tests: the program of one file, `t.moddil`, of `text`, which checks: the front end and
-/// the ownership and borrow checks find nothing wrong with it. It panics with the diagnostics
-/// otherwise.
-pub fn checked(db: &dyn moddil_sema::Db, text: &str) -> moddil_sema::Program {
-    moddil_sema::Program::checked(db, text, diagnostics)
+/// For this crate's tests: the program of one file of `text`, in which the front end finds
+/// nothing wrong. It panics with the diagnostics otherwise.
+#[cfg(test)]
+fn checked(db: &dyn moddil_sema::Db, text: &str) -> moddil_sema::Program {
+    moddil_sema::Program::checked(db, text, moddil_sema::diagnostics)
 }
 
 /// A local: `_0` is the return value, `_1` to `_n` the arguments, then named locals and
@@ -197,7 +192,7 @@ impl Inlined {
 
 impl Body {
     /// Each operand of its statements and terminators, in the order of the blocks.
-    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         for block in &self.blocks {
             block.statements.iter().for_each(|s| s.each_operand(f));
             block.terminator.each_operand(f);
@@ -205,7 +200,7 @@ impl Body {
     }
 
     /// Each of its calls: what it calls, the name it is written by, and where.
-    pub(crate) fn calls(&self) -> impl Iterator<Item = (&Callee, &str, TextRange)> {
+    pub fn calls(&self) -> impl Iterator<Item = (&Callee, &str, TextRange)> {
         self.blocks.iter().filter_map(|b| match &b.terminator {
             Terminator::Call {
                 callee,
@@ -1251,7 +1246,7 @@ pub struct SelectArm {
 
 impl Rvalue {
     /// Each operand of the value, in order.
-    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Rvalue::Use(a)
             | Rvalue::Unary(_, a)
@@ -1280,7 +1275,7 @@ impl Rvalue {
 
 impl Statement {
     /// Each operand the statement evaluates, in order.
-    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Statement::Assign(_, r) => r.each_operand(f),
             Statement::Assert { cond: o, .. }
@@ -1298,7 +1293,7 @@ impl Statement {
 
 impl Terminator {
     /// Each operand the terminator evaluates, in order.
-    fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Terminator::Call { args, .. } => args.iter().for_each(f),
             Terminator::Select { arms, .. } => arms.iter().for_each(|a| f(&a.handle)),

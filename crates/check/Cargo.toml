@@ -17,6 +17,7 @@ moddil-gpu.workspace = true
 moddil-interp.workspace = true
 moddil-layout.workspace = true
 moddil-mir.workspace = true
+moddil-ownership.workspace = true
 moddil-project.workspace = true
 moddil-sema.workspace = true
 moddil-syntax.workspace = true

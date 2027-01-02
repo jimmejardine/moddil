@@ -1,6 +1,6 @@
 [package]
 name = "moddil-project"
-description = "Reads a Moddil mod from disk: its manifest, module tree and path dependencies"
+description = "Reads mods from disk: a program's manifest, its module tree and the mods it depends on by path"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

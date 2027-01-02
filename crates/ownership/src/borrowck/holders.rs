@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::live::Locals;
 use super::loans::Loans;
-use crate::Local;
+use moddil_mir::Local;
 
 /// The loans each local may hold: who holds each loan, by local, and ([`Holders::KEPT`]) the
 /// loans kept in a view the caller lent, which live until the body ends. Only the locals that

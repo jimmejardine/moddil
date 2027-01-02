@@ -1210,6 +1210,7 @@ dependencies = [
  "moddil-interp",
  "moddil-layout",
  "moddil-mir",
+ "moddil-ownership",
  "moddil-project",
  "moddil-sema",
  "moddil-syntax",
@@ -1288,6 +1289,7 @@ dependencies = [
  "moddil-layout",
  "moddil-lower",
  "moddil-mir",
+ "moddil-ownership",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",
@@ -1378,6 +1380,7 @@ dependencies = [
  "moddil-host",
  "moddil-layout",
  "moddil-mir",
+ "moddil-ownership",
  "moddil-sched",
  "moddil-sema",
  "moddil-syntax",
@@ -1409,6 +1412,7 @@ dependencies = [
  "moddil-layout",
  "moddil-lower",
  "moddil-mir",
+ "moddil-ownership",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",
@@ -1473,6 +1477,17 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "moddil-cast",
+]
+
+[[package]]
+name = "moddil-ownership"
+version = "0.0.0"
+dependencies = [
+ "moddil-cast",
+ "moddil-mir",
+ "moddil-sema",
+ "moddil-syntax",
+ "salsa",
 ]
 
 [[package]]
@@ -1603,6 +1618,7 @@ dependencies = [
  "moddil-host",
  "moddil-layout",
  "moddil-mir",
+ "moddil-ownership",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",

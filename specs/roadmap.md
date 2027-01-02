@@ -456,8 +456,8 @@ not trust a refined place by its type. What is left, in this order:
 - **The bugs the second review and its fixes left**: P207 first, then P208 to P211, P199 and P206.
 - **A third review**, by one who wrote none of it, until one finds no hole. It attacks the newest
   changes first: an assignment whose old value's destructor traps, and what a `defer` reads
-  (`expr.assign.2`, `stmt.defer.2`; `build/scopes.rs`, `ownership/unwind.rs`), the counting of
-  `Rc` (`rc.task.1`, `crates/rt/src/rc_model.rs`), the destructors of refinements
+  (`expr.assign.2`, `stmt.defer.2`; `build/scopes.rs`, `crates/ownership` `borrowck/unwind.rs`), the
+  counting of `Rc` (`rc.task.1`, `crates/rt/src/rc_model.rs`), the destructors of refinements
   (`refine.drop.1`), and a struct's own functions (`build/own.rs`). Then what neither review
   covered:
   - built executables and `--release` code by LLVM and by Cranelift, and the tests that run with
@@ -465,7 +465,8 @@ not trust a refined place by its type. What is left, in this order:
   - the thread sanitizer, and `Rc` on ARM, where a release store is not a plain one;
   - kernels; `mods/remote`, `mods/config` and `mods/cli` as they run; units with refinements;
     `pkey` and `tls` in `mods/aws-lc`;
-  - `ownership.rs` read through, not only attacked from outside; Linux, macOS and a real browser.
+  - `borrowck.rs` (`crates/ownership`) read through, not only attacked from outside; Linux, macOS
+    and a real browser.
 - **Trusting a refined place by its type**, and a struct's invariant, in the pass that removes
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
@@ -520,8 +521,8 @@ needs one yet: build it when one does.
   success in the answer). A span does not say its task, and the spans of no trace are sent as
   one trace for the whole run.
 
-**P147. Sound programs the borrow checker refuses** (`crates/mir` `ownership.rs`,
-`ownership/permits.rs`, `crates/sema` `items.rs`, `traits.rs`, `held.rs`; each M;
+**P147. Sound programs the borrow checker refuses** (`crates/ownership` `borrowck.rs`,
+`borrowck/permits.rs`, `crates/sema` `items.rs`, `traits.rs`, `held.rs`; each M;
 [`views.md`](../reference/2027/views.md) `view.borrow.3` to `view.borrow.9`). A call is taken
 to do all its signature permits, and a body is held to that.
 - A stored closure gives back no borrow of what it owns: `Box<dyn Fn() -> &Vec<int>>` of
@@ -700,7 +701,7 @@ again. Left, in the order of what each gives:
   need more there.
 
 **P155. A program too large for the compiler** (`crates/sema` `check`, `crates/mir` `build`,
-`ownership.rs`, `crates/cranelift`; each S or M)
+`borrowck.rs`, `crates/cranelift`; each S or M)
 - Time that grows faster than the nesting, measured with `moddil check` on a debug build: 80
   `for` loops each in the last take 14 s and 200 more than 90 s; a chain of 80 iterator
   adaptors of three kinds more than 60 s; an `Option` or a pattern 200 deep more than a minute.
@@ -768,7 +769,7 @@ backend; WASM ends with `unreachable`. The system allocator's failure becomes a 
 class with the call's site, on every runner; the `try_` forms go on failing with `OutOfMemory`.
 Tests: the trap's text and exit code on each runner, and a `try_with_capacity` beside it.
 
-**P161. An allocator's loan** (`crates/mir` `ownership.rs`, `crates/sema` `held.rs`; the first
+**P161. An allocator's loan** (`crates/ownership` `borrowck.rs`, `crates/sema` `held.rs`; the first
 L, the others M; `alloc.view.1`)
 - **Memory that outlives its arena in generic code** (L). A type parameter with no `Alloc`
   bound is not taken to be an allocator. `fn h<T>(t: T, f: impl Fn(&T) -> Out) -> String { let
@@ -809,7 +810,7 @@ not into files of the same `impl`.
   result, `Inference`, has 40: what it says of quantities (`unit_convs`, `unit_passthrough`,
   `unit_rescales`, `unit_parses`, `pat_values`, `fmt_units`) and of values reached through
   `Deref` (`method_derefs`, `deref_coercions`, `field_through`) are a component each.
-- The ownership checker's `Checker` (`crates/mir` `ownership.rs`, 22 fields) has its loans, its
+- The ownership checker's `Checker` (`crates/ownership` `borrowck.rs`, 22 fields) has its loans, its
   liveness and its states apart, and its rules are still one `impl` of 2,500 lines: what a
   call lends and keeps, and what leaves the body, each ask only some of it.
 - `impl Builder` (`crates/mir` `build/`, 29 fields): what a refined value was lent as its base
@@ -828,21 +829,6 @@ JIT, and the crates above it (`moddil-interp`, `moddil-check`, `moddil-backend`)
 calls move to a crate only the interpreter's runs with the OS need, or are handed to it, and
 what is left of `moddil-ffi` (a mod's C code built, the classes of its types) has no code
 generator.
-
-**P177. Crate names that no longer say what the crate is** (`crates/`, `Cargo.toml`, every
-document that names a crate; L as one change, by a script; the choice of each name is the
-user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its
-directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
-- `moddil-sema` (46,000 lines) and `moddil-mir` (34,000) are each several crates under one
-  name: `sema` is names, types, traits, effects, units and the derives' templates; `mir` is
-  the IR, the ownership checker, the removal of proved checks and the making of instances.
-  The ownership checker (`moddil-ownership`) and the templates are the two that stand alone,
-  and a change to one no longer rebuilds the other.
-- Three descriptions in the manifests are of an earlier crate: `moddil-rt` ("traps and test
-  observations, for now"), `moddil-llvm` ("so far, how its code unwinds") and `moddil-wasm`'s
-  crate documentation ("(M1)"). `moddil-host` is the host's side of `core::os`, not an operating
-  system's interface in general, and `moddil-project` reads mods: both are named again or
-  keep their names with that said first in their documentation.
 
 **P179. Practices the repository does not have yet** (`tools/ci.py`, `.github/workflows`,
 `crates/rt`, `crates/sema`, `crates/syntax`; each M). Found by the codebase review of

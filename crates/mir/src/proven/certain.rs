@@ -165,7 +165,7 @@ impl Clause {
 /// The checks of `owner`'s body that cannot pass (E1104): of a function of the program's
 /// files, as written.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
+pub fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
     let program = owner.program(db);
     let items = moddil_sema::item_tree(db, program);
     // Not a test, whose traps may be what it is there for, nor a closure, which an isolated
