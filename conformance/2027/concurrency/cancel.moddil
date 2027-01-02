@@ -96,13 +96,15 @@ test "cleanup runs to its end, even when it waits" {
 
 // Not even an isolated scope catches a trap while unwinding: it ends the program.
 test "a trap while unwinding ends the program" {
+    // Nothing is sent: the task waits until it is cancelled.
+    let (tx, rx) = channel::<int>(1);
     let r = try {
         scope(|s| {
             s.spawn(|| {
                 defer {
                     assert(false);  //~ trap
                 }
-                yield_now();
+                rx.recv();
             });
             yield_now();
             risky(1)?

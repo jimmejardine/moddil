@@ -80,10 +80,6 @@ fail(E) { fail(e); }` and `fn f<E: Debug>(e: E) -> bool { let r = try { fl(e)? }
 the interpreter. A set's members are found by `adt()`, which a refinement has none of. To settle:
 a set of a type and its refinement, which would have one id. See P199 and P206.
 
-**P211. A test of cancelling fails now and then** (`conformance/2027/concurrency/cancel.moddil`;
-S). "a trap while unwinding ends the program" failed 2 of 600 runs under the parallel runtime: its
-task can end before it is cancelled. It should wait for what only its cancelling ends.
-
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
