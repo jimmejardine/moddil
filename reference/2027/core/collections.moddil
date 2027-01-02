@@ -259,6 +259,26 @@ pub view MapIter<K, V> {
     at: int,
 }
 
+impl<K, V> MapIter<K, V> {
+    // The walk in two (`coll.map.3`): over the first half of the buckets left and over the rest,
+    // or as it is, with `None`, if one is left at most.
+    pub fn split(self) -> (MapIter<K, V>, Option<MapIter<K, V>>) {
+        let MapIter { buckets, bucket, at } = self;
+        let left = buckets.len() - bucket;
+        if left < 2 {
+            return (MapIter { buckets, bucket, at }, None);
+        }
+        let mid = bucket + left / 2;
+        (MapIter { buckets: &buckets[..mid], bucket, at }, Some(MapIter { buckets: &buckets[mid..], bucket: 0, at: 0 }))
+    }
+
+    // About how many entries are left: half as many as there are buckets, which are between three
+    // eighths and three quarters full in a map that has grown.
+    pub fn about(&self) -> int {
+        (self.buckets.len() - self.bucket) / 2
+    }
+}
+
 impl<K, V> Iterator for MapIter<K, V> {
     type Item = (&K, &V);
     fn next(&mut self) -> Option<(&K, &V)> {
@@ -376,6 +396,21 @@ impl<T> HashSet<T> {
 // A set's members, borrowed, in hash order.
 pub view SetIter<T> {
     inner: MapIter<T, ()>,
+}
+
+impl<T> SetIter<T> {
+    // The walk in two, as a map's is (`coll.map.3`).
+    pub fn split(self) -> (SetIter<T>, Option<SetIter<T>>) {
+        match self.inner.split() {
+            (a, Some(b)) => (SetIter { inner: a }, Some(SetIter { inner: b })),
+            (a, None)    => (SetIter { inner: a }, None),
+        }
+    }
+
+    // About how many members are left.
+    pub fn about(&self) -> int {
+        self.inner.about()
+    }
 }
 
 impl<T> Iterator for SetIter<T> {

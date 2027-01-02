@@ -4,9 +4,11 @@
 //! and `TreeSet`, the insertion-ordered `OrderedMap` and `OrderedSet`, `Interner` with its
 //! `Symbol`s, and the persistent `PersistentList`, `PersistentVec`, `PersistentMap` and
 //! `PersistentSet`, and the sorted `PersistentTreeMap` and `PersistentTreeSet`, whose updates give
-//! a new collection and leave the old one as it was, sharing what did not change.
+//! a new collection and leave the old one as it was, sharing what did not change. What walks a
+//! hash map or a tree, or a set of either, can be halved (`Split`), so its entries are taken by
+//! tasks that run together: `m.iter().parallel_map(|(k, v)| …)`.
 
-use core::collections::{HashMap, HashSet, SetIter};
+use core::collections::{HashMap, HashSet, MapIter, SetIter};
 
 pub use mod::deque::{Deque, DequeIter, RingBuffer};
 pub use mod::enumset::{BitWord, EnumSet, EnumSetIter, Variant, derive_variant};
@@ -17,6 +19,7 @@ pub use mod::persistent_list::{PersistentList, PersistentListIter};
 pub use mod::persistent_map::{PersistentMap, PersistentMapIter, PersistentSet, PersistentSetIter};
 pub use mod::persistent_tree::{PersistentTreeIter, PersistentTreeMap, PersistentTreeSet, PersistentTreeSetIter};
 pub use mod::persistent_vec::{PersistentVec, PersistentVecIter};
+pub use mod::split::Split;
 pub use mod::tree::{TreeIter, TreeMap, TreeSet, TreeSetIter};
 
 /// A map from keys to values, in no particular order.
@@ -68,6 +71,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
     /// and `value` are dropped.
     pub fn try_insert(&mut self, key: K, value: V) -> Option<V> with fail(OutOfMemory) {
         self.inner.try_insert(key, value)?
+    }
+}
+
+impl<K, V> Map<K, V> {
+    /// The entries, borrowed, in no particular order.
+    pub fn iter(&self) -> MapIter<K, V> {
+        self.inner.iter()
     }
 }
 

@@ -43,6 +43,13 @@ widened (`err.set.2`); so is `Kept { error: A }` for a generic `struct Kept<E> {
 also in a `let`. The type expected reaches what is built (`hints.built` in `check/mod.rs`) only
 where it is checked against it itself, and only if the type names a set, not its fields' types.
 
+**P198. Dropping a hundred thousand `Vec`s takes half a minute** (`crates/rt`; S). Natively on
+Windows: a `Vec<Vec<int>>` of 200,000, half of them empty, walked by value (`for v in a { }`)
+takes 83 s. A `HashMap` does so as it grows (`for bucket in old`), so the insert that takes one
+past 98,304 entries takes 30 s, and the next such insert as long or longer; 80,000 entries take
+2 s in all. The time grows much faster than the number freed. Not profiled: the system allocator
+is given them back first to last, the empty ones too, and no other OS was tried.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -376,14 +383,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
   context, generated from the reference
   ([`agent-interface.md`](agent-interface.md#solving-the-cold-start)).
 - Zed, Neovim and Sublime Text beside VS Code, on the tree-sitter grammar and `moddil lsp`.
-
-**P134. Tasks run together** (the prelude, `crates/sema`; each M;
-[`concurrency.md`](concurrency.md))
-- A grain for `parallel_for_each_mut` without a `limit` and for `parallel_reduce`, which start a
-  task for each item (10,000 take seconds). What `parallel_map` has (the prelude's `__share_out`)
-  does for the first as it is; the second must keep its tree of `combine` calls
-  (`task.reduce.1`).
-- `Split`, by which hash maps and trees take part.
 
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,

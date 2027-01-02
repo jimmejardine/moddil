@@ -12,6 +12,7 @@
 //! iterates in hash order, as `HashMap` does (`values.md`: Map iteration order).
 
 use core::collections::hash_of;
+use mod::split::Split;
 
 /// The bits of a hash each level takes.
 const BITS: int = 5;
@@ -311,13 +312,69 @@ fn remove_at<K: Eq + Clone, V: Clone>(node: Rc<MapNode<K, V>>, shift: int, h: in
 /// into a child or back up, so O(1) amortised.
 pub view PersistentMapIter<K, V> {
     /// The slots of each node on the way down to the next entry, with the position in them.
-    stack: Vec<(&Vec<Slot<K, V>>, int)>,
+    stack: Vec<(&[Slot<K, V>], int)>,
 }
 
 /// The slots of a node.
-fn slots_of<K, V>(node: &Rc<MapNode<K, V>>) -> &Vec<Slot<K, V>> from node {
+fn slots_of<K, V>(node: &Rc<MapNode<K, V>>) -> &[Slot<K, V>] from node {
     match &**node {
-        MapNode::Bitmap(_, slots) | MapNode::Collision(_, slots) => slots,
+        MapNode::Bitmap(_, slots) | MapNode::Collision(_, slots) => slots.as_slice(),
+    }
+}
+
+/// About how many entries `slots` lead to, each child taken to be as the first is: hashes spread
+/// a map's entries evenly.
+fn about<K, V>(slots: &[Slot<K, V>]) -> int {
+    let mut entries = 0;
+    let mut children = 0;
+    let mut each = 0;
+    for s in slots {
+        match s {
+            Slot::Entry(..) => entries += 1,
+            Slot::Child(c)  => {
+                children += 1;
+                if children == 1 {
+                    each = about(slots_of(c));
+                }
+            }
+        }
+    }
+    entries + children * each
+}
+
+// The walk is split in the node nearest the root that has slots left: the first half of those and
+// what is open below them, and the second half. Where one slot is left there, and nothing is
+// open below it, the walk is that of the child it holds.
+impl<K, V> Split for PersistentMapIter<K, V> {
+    fn split(self) -> (PersistentMapIter<K, V>, Option<PersistentMapIter<K, V>>) {
+        let PersistentMapIter { stack } = self;
+        let mut stack = stack;
+        while !stack.is_empty() {
+            let (slots, at) = stack[0];
+            let left = slots.len() - at;
+            if left == 0 {
+                stack.remove(0);
+                continue;
+            }
+            if stack.len() == 1 && left == 1 && let Slot::Child(c) = &slots[at] {
+                stack[0] = (slots_of(c), 0);
+                continue;
+            }
+            // All that is left here, if something is open below.
+            let mid = if stack.len() > 1 { at + (left - 1) / 2 } else { at + left / 2 };
+            if stack.len() == 1 && left == 1 {
+                break;
+            }
+            stack[0] = (&slots[..mid], at);
+            return (PersistentMapIter { stack }, Some(PersistentMapIter { stack: [(&slots[mid..], 0)] }));
+        }
+        (PersistentMapIter { stack }, None)
+    }
+    fn about(&self) -> int {
+        match self.stack.first() {
+            Some((slots, at)) => about(&(*slots)[*at..]),
+            None              => 0,
+        }
     }
 }
 
@@ -465,6 +522,19 @@ impl<T> Iterator for PersistentSetIter<T> {
             Some((x, _)) => Some(x),
             None         => None,
         }
+    }
+}
+
+impl<T> Split for PersistentSetIter<T> {
+    fn split(self) -> (PersistentSetIter<T>, Option<PersistentSetIter<T>>) {
+        match self.inner.split() {
+            (a, Some(b)) => (PersistentSetIter { inner: a }, Some(PersistentSetIter { inner: b })),
+            (a, None)    => (PersistentSetIter { inner: a }, None),
+        }
+    }
+
+    fn about(&self) -> int {
+        self.inner.about()
     }
 }
 

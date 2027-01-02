@@ -9,7 +9,8 @@
 //! and the update of one no one else holds (`insert_owned`, `remove_owned`) allocates only the
 //! entry it adds.
 
-use mod::tree::before;
+use mod::split::Split;
+use mod::tree::{about_level, before};
 
 /// A node: `pub` only because `PersistentTreeMap` holds them (`mod.expose.1`).
 pub struct TreeNode<K, V> {
@@ -410,6 +411,63 @@ impl<K: Ord, V> Iterator for PersistentTreeIter<K, V> {
     }
 }
 
+/// How many nodes at the bottom of `stack` are past the end, as what is after them is.
+fn past<K: Ord, V>(stack: &[&TreeNode<K, V>], until: Option<&K>) -> int {
+    let mut k = 0;
+    while k < stack.len() && !before(&stack[k].key, until) {
+        k += 1;
+    }
+    k
+}
+
+/// The node a walk is split at, as `TreeMap`'s is, if there is one: `last`, the last in order on
+/// its stack, or if it is `alone` there the root of its right subtree, or of what of that is
+/// before `until`.
+fn middle<K: Ord, V>(last: &TreeNode<K, V>, alone: bool, until: Option<&K>) -> Option<&TreeNode<K, V>> from last {
+    if !alone {
+        return Some(last);
+    }
+    let mut m = &last.right;
+    while let Some(n) = m && !before(&n.key, until) {
+        m = &n.left;
+    }
+    match m {
+        Some(n) => Some(&**n),
+        None    => None,
+    }
+}
+
+// Split where a `TreeMap`'s is.
+impl<K: Ord, V> Split for PersistentTreeIter<K, V> {
+    fn split(self) -> (PersistentTreeIter<K, V>, Option<PersistentTreeIter<K, V>>) {
+        let PersistentTreeIter { stack, until } = self;
+        let k = past(stack.as_slice(), until);
+        if k == stack.len() {
+            return (PersistentTreeIter { stack, until }, None);
+        }
+        let alone = k + 1 == stack.len();
+        let Some(m) = middle(stack[k], alone, until) else {
+            return (PersistentTreeIter { stack, until }, None);
+        };
+        let mut first: Vec<&TreeNode<K, V>> = [];
+        for i in (if alone { k } else { k + 1 })..stack.len() {
+            first.push(stack[i]);
+        }
+        (PersistentTreeIter { stack: first, until: Some(&m.key) }, Some(PersistentTreeIter { stack: [m], until }))
+    }
+
+    fn about(&self) -> int {
+        let k = past(self.stack.as_slice(), self.until);
+        if k == self.stack.len() {
+            return 0;
+        }
+        match middle(self.stack[k], k + 1 == self.stack.len(), self.until) {
+            Some(m) => about_level(m.level),
+            None    => 1,
+        }
+    }
+}
+
 impl<K: Ord, V> IntoIterator for &PersistentTreeMap<K, V> {
     type Item = (&K, &V);
     type IntoIter = PersistentTreeIter<K, V>;
@@ -556,6 +614,19 @@ impl<T: Ord> Iterator for PersistentTreeSetIter<T> {
             Some((x, _)) => Some(x),
             None         => None,
         }
+    }
+}
+
+impl<T: Ord> Split for PersistentTreeSetIter<T> {
+    fn split(self) -> (PersistentTreeSetIter<T>, Option<PersistentTreeSetIter<T>>) {
+        match self.inner.split() {
+            (a, Some(b)) => (PersistentTreeSetIter { inner: a }, Some(PersistentTreeSetIter { inner: b })),
+            (a, None)    => (PersistentTreeSetIter { inner: a }, None),
+        }
+    }
+
+    fn about(&self) -> int {
+        self.inner.about()
     }
 }
 

@@ -1,0 +1,249 @@
+//! `Split`: what walks a hash map or a tree is halved, and its items taken by tasks.
+
+use collections::{Map, PersistentMap, PersistentSet, PersistentTreeMap, PersistentTreeSet, Set, Split, TreeMap, TreeSet};
+
+/// Split down to single buckets and nodes, whatever its size: `parallel_collect` starts no task
+/// for one so small.
+const FEW: int = 400;
+
+/// The keys `0..FEW`, each once, in an order of no use to a tree.
+fn key(i: int) -> int {
+    i * 137 % FEW
+}
+
+/// The items of `walk`, each part it splits into read in turn, and how many parts there are.
+fn parts<I: Split>(walk: I, out: &mut Vec<I::Item>) -> int with fail(I::Fails) {
+    match walk.split() {
+        (whole, None) => {
+            for x in whole {
+                out.push(x);
+            }
+            1
+        }
+        (a, Some(b)) => {
+            let n = parts(a, out)?;
+            n + parts(b, out)?
+        }
+    }
+}
+
+/// An item as one number.
+trait Coded {
+    fn code(&self) -> int;
+}
+
+impl Coded for &int {
+    fn code(&self) -> int {
+        **self
+    }
+}
+
+impl Coded for (&int, &int) {
+    fn code(&self) -> int {
+        *self.0 * 100000 + *self.1
+    }
+}
+
+fn codes<T: Coded>(items: &Vec<T>) -> Vec<int> {
+    let mut out: Vec<int> = [];
+    for x in items {
+        out.push(x.code());
+    }
+    out
+}
+
+/// How many parts `walk` splits into, if they hold what `again`, the same walk, gives, in its
+/// order; or -1. So with the items `parallel_collect` gives.
+fn sound<I: Split>(walk: I, again: I, tasks: I) -> int with fail(I::Fails)
+    where I::Item: Copy + Coded
+{
+    let mut split: Vec<I::Item> = [];
+    let n = parts(walk, &mut split)?;
+    let mut whole: Vec<int> = [];
+    for x in again {
+        whole.push(x.code());
+    }
+    if codes(&split) == whole && codes(&tasks.parallel_collect()?) == whole { n } else { -1 }
+}
+
+test "a hash map's entries" {
+    let mut m: Map<int, int> = Map::new();
+    sound(m.iter(), m.iter(), m.iter())  // => 1
+    ;
+    for i in 0..FEW {
+        m.insert(key(i), i);
+    }
+    // A part for each of the 1,024 buckets.
+    sound(m.iter(), m.iter(), m.iter())  // => 1024
+    ;
+    let mut begun = m.iter();
+    let mut again = m.iter();
+    let mut tasks = m.iter();
+    for _ in 0..123 {
+        begun.next();
+        again.next();
+        tasks.next();
+    }
+    sound(begun, again, tasks) > 1  // => true
+    ;
+    let mut s: Set<int> = Set::new();
+    for i in 0..FEW {
+        s.insert(i);
+    }
+    sound(s.iter(), s.iter(), s.iter())  // => 1024
+}
+
+test "a tree's entries, in key order, a part for each" {
+    let none: TreeMap<int, int> = TreeMap::new();
+    sound(none.iter(), none.iter(), none.iter())  // => 1
+    ;
+    let mut m: TreeMap<int, int> = TreeMap::new();
+    let mut s: TreeSet<int> = TreeSet::new();
+    let mut p: PersistentTreeMap<int, int> = PersistentTreeMap::new();
+    let mut t: PersistentTreeSet<int> = PersistentTreeSet::new();
+    for i in 0..FEW {
+        m.insert(key(i), i);
+        s.insert(key(i));
+        p = p.insert_owned(key(i), i);
+        t = t.insert_owned(key(i));
+    }
+    sound(m.iter(), m.iter(), m.iter())  // => 400
+    ;
+    sound(s.iter(), s.iter(), s.iter())  // => 400
+    ;
+    sound(p.iter(), p.iter(), p.iter())  // => 400
+    ;
+    sound(t.iter(), t.iter(), t.iter())  // => 400
+}
+
+test "a range of a tree's entries, and what is left of a walk begun" {
+    let mut m: TreeMap<int, int> = TreeMap::new();
+    let mut p: PersistentTreeMap<int, int> = PersistentTreeMap::new();
+    for i in 0..60 {
+        m.insert(i * 37 % 60, i);
+        p = p.insert_owned(i * 37 % 60, i);
+    }
+    let mut wrong = 0;
+    // Within the keys, before them, past them, empty and backwards.
+    for a in 0..16 {
+        for b in 0..16 {
+            let (lo, hi) = (a * 5 - 7, b * 5 - 6);
+            let first = if lo < 0 { 0 } else { lo };
+            let end = if hi > 60 { 60 } else { hi };
+            let parts = if end - first < 1 { 1 } else { end - first };
+            if sound(m.range(&lo, &hi), m.range(&lo, &hi), m.range(&lo, &hi)) != parts {
+                wrong += 1;
+            }
+            if sound(p.range(&lo, &hi), p.range(&lo, &hi), p.range(&lo, &hi)) != parts {
+                wrong += 1;
+            }
+        }
+    }
+    wrong  // => 0
+    ;
+    for n in 0..60 {
+        let (mut x, mut y, mut z) = (m.iter(), m.iter(), m.iter());
+        let (mut u, mut v, mut w) = (p.iter(), p.iter(), p.iter());
+        for _ in 0..n {
+            x.next();
+            y.next();
+            z.next();
+            u.next();
+            v.next();
+            w.next();
+        }
+        if sound(x, y, z) != 60 - n || sound(u, v, w) != 60 - n {
+            wrong += 1;
+        }
+    }
+    wrong  // => 0
+}
+
+test "a persistent map's entries, and a set's, a part for each" {
+    let mut m: PersistentMap<int, int> = PersistentMap::new();
+    sound(m.iter(), m.iter(), m.iter())  // => 1
+    ;
+    let mut s: PersistentSet<int> = PersistentSet::new();
+    let mut wrong = 0;
+    for i in 0..FEW {
+        m = m.insert_owned(key(i), i);
+        s = s.insert_owned(i);
+        if i < 50 && sound(m.iter(), m.iter(), m.iter()) != i + 1 {
+            wrong += 1;
+        }
+    }
+    sound(m.iter(), m.iter(), m.iter())  // => 400
+    ;
+    sound(s.iter(), s.iter(), s.iter())  // => 400
+    ;
+    for n in 0..40 {
+        let (mut x, mut y, mut z) = (m.iter(), m.iter(), m.iter());
+        for _ in 0..n * 10 {
+            x.next();
+            y.next();
+            z.next();
+        }
+        // A node whose slots are all walked is a part with nothing.
+        if sound(x, y, z) < 1 {
+            wrong += 1;
+        }
+    }
+    wrong  // => 0
+}
+
+test "about how many items are left" {
+    let mut h: Map<int, int> = Map::new();
+    let mut t: TreeMap<int, int> = TreeMap::new();
+    let mut p: PersistentMap<int, int> = PersistentMap::new();
+    for i in 0..FEW {
+        h.insert(i, i);
+        t.insert(key(i), i);
+        p = p.insert_owned(i, i);
+    }
+    let near = |n: int| n >= FEW / 4 && n <= FEW * 4;
+    (near(h.iter().about()), near(t.iter().about()), near(p.iter().about()))  // => (true, true, true)
+}
+
+struct Odd {
+    key: int,
+}
+
+test "the calls are a slice's" {
+    let mut m: TreeMap<int, int> = TreeMap::new();
+    // Enough to be read by more tasks than one.
+    for i in 0..10000 {
+        m.insert(i, i * 3);
+    }
+    m.iter().about() >= 16384  // => true
+    ;
+    let sums = m.iter().parallel_map(|(k, v)| *k + *v);
+    (sums.len(), sums[0], sums[1], sums[9999])  // => (10000, 0, 4, 39996)
+    ;
+    m.iter().parallel_reduce(0, |(k, _)| *k, |a, b| a + b)  // => 49995000
+    ;
+    let few = m
+        .range(&10, &14)
+        .parallel_map_all(|(k, _)| {
+            if *k % 2 == 1 { fail(Odd { key: *k }) }
+            *k
+        }, limit: 2);
+    let mut shown = 0;
+    for r in few {
+        shown = shown * 100 + match r {
+            Ok(k)  => k,
+            Err(e) => -e.key,
+        };
+    }
+    shown  // => 9891187
+    ;
+    let r = try {
+        m.iter().parallel_map(|(k, _)| {
+            if *k == 4000 { fail(Odd { key: *k }) }
+            *k
+        })?
+    };
+    match r {
+        Ok(_)  => -1,
+        Err(e) => e.key,
+    }  // => 4000
+}

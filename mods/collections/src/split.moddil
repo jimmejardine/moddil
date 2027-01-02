@@ -1,0 +1,94 @@
+//! `Split`: what lets hash maps and trees take part in data parallelism (`concurrency.md`: Data
+//! parallelism).
+
+use core::collections::{MapIter, SetIter};
+
+/// How many items a walk has about, at least, if it is split for a task to read each half:
+/// reading fewer takes less time than starting the tasks does.
+const WORTH: int = 16384;
+
+/// A walk over a collection that can be halved without being walked: of a hash map's buckets, of
+/// a tree's subtrees. Its items are then read by tasks that run together, and taken as a slice's
+/// are, by the methods here. They need `spawn` and `suspend`.
+///
+/// The results are in the walk's order, and the calls are `parallel_map`'s of a slice: those that
+/// wait do so at once, the first to fail cancels the rest, and `limit` lets no more than that
+/// many run at once. If the walk itself can fail (`Iterator::Fails`), so can they.
+pub trait Split: Iterator {
+    /// The walk in two, the items of the first before those of the second, which together are all
+    /// that were left; or the walk as it is, with `None`, if it is not to be halved: it has an
+    /// item or none left, or few.
+    fn split(self) -> (Self, Option<Self>);
+
+    /// About how many items are left, found without walking: what says whether tasks of their own
+    /// for its halves would pay.
+    fn about(&self) -> int;
+
+    /// The items, in the walk's order, read by a task for each part it is split into.
+    fn parallel_collect(self) -> Vec<Self::Item> with spawn, suspend, fail(Self::Fails)
+        where Self::Item: Copy
+    {
+        let (a, b) = if self.about() < WORTH { (self, None) } else { self.split() };
+        match b {
+            None => {
+                let mut items = Vec::new();
+                for x in a {
+                    items.push(x);
+                }
+                items
+            }
+            Some(b) => {
+                let (mut items, rest) = all(|| a.parallel_collect()?, || b.parallel_collect()?)?;
+                items.extend_from_slice(rest.as_slice());
+                items
+            }
+        }
+    }
+
+    /// `f` of each item, in tasks, the results in the walk's order.
+    fn parallel_map<U, E>(self, f: impl Fn(Self::Item) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, fail(Self::Fails), E
+        where Self::Item: Copy
+        requires limit >= 0
+    {
+        self.parallel_collect()?.parallel_map(|x| f(*x)?, limit: limit)?
+    }
+
+    /// As `parallel_map`, each call's result kept as a value, its error too: no call cancels
+    /// another.
+    fn parallel_map_all<U, E>(self, f: impl Fn(Self::Item) -> U with E, limit: int = 0) -> Vec<Result<U, E>> with spawn, suspend, fail(Self::Fails)
+        where Self::Item: Copy
+        requires limit >= 0
+    {
+        self.parallel_collect()?.parallel_map_all(|x| f(*x)?, limit: limit)
+    }
+
+    /// `f` of each item, in tasks, the results joined by `combine`, or `identity` if there are no
+    /// items. What is joined with what depends on how many items there are alone, not on how the
+    /// walk was split, so two trees of the same entries give the same result, though `combine`
+    /// is not exact (a sum of floats).
+    fn parallel_reduce<A, E>(self, identity: A, f: impl Fn(Self::Item) -> A with E, combine: impl Fn(A, A) -> A) -> A with spawn, suspend, fail(Self::Fails), E
+        where Self::Item: Copy
+    {
+        self.parallel_collect()?.parallel_reduce(identity, |x| f(*x)?, combine)?
+    }
+}
+
+impl<K, V> Split for MapIter<K, V> {
+    fn split(self) -> (MapIter<K, V>, Option<MapIter<K, V>>) {
+        MapIter::split(self)
+    }
+
+    fn about(&self) -> int {
+        MapIter::about(self)
+    }
+}
+
+impl<T> Split for SetIter<T> {
+    fn split(self) -> (SetIter<T>, Option<SetIter<T>>) {
+        SetIter::split(self)
+    }
+
+    fn about(&self) -> int {
+        SetIter::about(self)
+    }
+}

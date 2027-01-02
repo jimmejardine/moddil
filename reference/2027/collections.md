@@ -156,6 +156,13 @@ clone iterates in the same order.
 default, with each pair inserted in order, so later pairs win; such a type writes no impl of its
 own (**item.impl.coherence.1**).
 
+**coll.map.3** What walks a `HashMap` or a `HashSet` (`m.iter()`, a `MapIter` or a `SetIter`) can
+be halved: `split` takes it and gives a pair, a walk over the first half of what is left and
+`Some` walk over the rest, which together give what it would have given, in its order; or itself
+and `None`, if one of the map's buckets is left at most. `about` says about how many entries are
+left, from the buckets. They are how a map's entries are taken by tasks that run together
+(`moddil/collections`' `Split`).
+
 **coll.set.1** `HashSet<T>` is a set of values: `insert` (saying whether the value was new),
 `contains`, `remove`, `len`, `is_empty` and `iter` are its methods. It is `Clone` if `T` is, and its
 clone iterates in the same order.

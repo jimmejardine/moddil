@@ -1,0 +1,76 @@
+// covers: coll.map.3
+
+use core::collections::{HashMap, HashSet, MapIter};
+
+/// The entries of `walk`, each part it is halved into in turn, and how many parts there are.
+fn parts(walk: MapIter<int, int>, out: &mut Vec<int>) -> int {
+    match walk.split() {
+        (whole, None) => {
+            for (k, v) in whole {
+                out.push(*k * 10000 + *v);
+            }
+            1
+        }
+        (a, Some(b)) => parts(a, out) + parts(b, out),
+    }
+}
+
+fn squares(n: int) -> HashMap<int, int> {
+    let mut m: HashMap<int, int> = HashMap::new();
+    for i in 0..n {
+        m.insert(i, i * i % 1000);
+    }
+    m
+}
+
+test "a map's walk is halved, and its parts give its entries in its order" {
+    let m = squares(500);
+    let mut whole: Vec<int> = [];
+    for (k, v) in m.iter() {
+        whole.push(*k * 10000 + *v);
+    }
+    let mut halved: Vec<int> = [];
+    // Of 1,024 buckets.
+    parts(m.iter(), &mut halved)  // => 1024
+    ;
+    (halved.len(), halved == whole)  // => (500, true)
+    ;
+    // What is left of one begun.
+    let mut walk = m.iter();
+    for _ in 0..200 {
+        walk.next();
+    }
+    let mut rest: Vec<int> = [];
+    parts(walk, &mut rest) > 1  // => true
+    ;
+    rest.as_slice() == &whole[200..]  // => true
+}
+
+test "one with no more than a bucket is whole" {
+    let mut out: Vec<int> = [];
+    parts(squares(0).iter(), &mut out)  // => 1
+    ;
+    out.len()  // => 0
+}
+
+test "about how many entries are left" {
+    let m = squares(500);
+    let mut walk = m.iter();
+    let all = walk.about();
+    for _ in 0..400 {
+        walk.next();
+    }
+    (all, walk.about() < 200)  // => (512, true)
+}
+
+test "a set's" {
+    let mut s: HashSet<int> = HashSet::new();
+    for i in 0..300 {
+        s.insert(i);
+    }
+    let n = match s.iter().split() {
+        (a, Some(b)) => a.count() + b.count(),
+        (_, None)    => -1,
+    };
+    n  // => 300
+}

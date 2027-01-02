@@ -169,10 +169,10 @@ let pages = urls.parallel_map(|u| primary.fetch(u)?, limit: 8)?;     // each, ei
 
 A worked example, in the prelude with `parallel_map_all`, `parallel_for_each_mut` and
 `parallel_reduce` (the items halved into tasks the runtime's workers take, each result written
-to its place, or `limit` tasks sharing the items out; there is no `Split` yet). It
-needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)),
-shared borrows ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
-([`closures.md`: Closure parameters: `Fn`, `FnMut`,
+to its place, or `limit` tasks sharing the items out), and for hash maps and trees in
+`moddil/collections`. It needs no new language features: structured scopes ([Tasks and
+borrowing](#tasks-and-borrowing)), shared borrows ([`memory.md`: Borrowing](memory.md#borrowing)),
+closure parameter modes ([`closures.md`: Closure parameters: `Fn`, `FnMut`,
 `FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism
 ([`error-handling.md`: Results and effects](error-handling.md#results-and-effects)) are enough.
 `parallel_map` runs on the CPU's workers only: a lambda that would be safe as a GPU kernel does not
@@ -199,7 +199,7 @@ impl<T> [T] {
 - `f: impl Fn…` means the closure may be called concurrently, so its captures are read-only.
 - Elements arrive as `&T` borrows; to own part of an element, the lambda copies it or takes an rc.
 
-**Implementation sketch** (`moddil/collections` or a `moddil/par` mod)
+**How it runs** (the prelude's `__share_out`)
 
 - **Recursive splitting with work stealing** (Rayon's `join` model): the input is halved into
   tasks until a minimum grain size, 1,024 items (starting a task costs what some thousands of the
@@ -247,8 +247,13 @@ on the result.
 - `parallel_reduce(items, identity, f, combine)`: `combine` must be associative. For floating point,
   a **fixed split tree** gives the same result regardless of thread count
   ([`determinism.md`: Sources of nondeterminism](determinism.md#sources-of-nondeterminism)).
-- Hash maps and trees take part through a `Split` trait in `moddil/collections` (Rayon's producers).
-  Linked lists split badly and should be collected first.
+- Hash maps and trees take part through a `Split` trait in `moddil/collections` (Rayon's
+  producers): an iterator that can be halved without being walked, a hash map's at its buckets and
+  a tree's at a node, so a range of a tree too. `tree.iter().parallel_map(|(k, v)| …)`,
+  `parallel_map_all` and `parallel_reduce` read the entries (borrows) in parallel into a `Vec` and
+  then are a slice's, so errors, `limit` and what waits are as above, and a reduction depends on
+  the entries alone, not on a tree's shape. Linked lists split badly and should be collected
+  first.
 
 **Runtime behaviour**
 

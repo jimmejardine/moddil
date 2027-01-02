@@ -5,6 +5,8 @@
 //! `Vec` and link to each other by index, `NIL` for none; removing a node moves the last one into
 //! its place, so the `Vec` has no holes.
 
+use mod::split::Split;
+
 /// No node.
 const NIL: int = -1;
 
@@ -388,6 +390,61 @@ impl<K: Ord, V> Iterator for TreeIter<K, V> {
     }
 }
 
+/// About how many entries a walk has that is split at a node of level `level`: two to that power
+/// on each side.
+pub(mod) fn about_level(level: int) -> int {
+    2 << level
+}
+
+impl<K: Ord, V> TreeIter<K, V> {
+    /// How many nodes at the bottom of the stack are past the end, as what is after them is, and
+    /// the node the walk is split at, or `NIL`: the last in order of the others, if there are
+    /// two at least, or the root of the right subtree of the one, or of what of that is before
+    /// `until`.
+    fn middle(&self) -> (int, int) {
+        let n = self.stack.len();
+        let mut past = 0;
+        while past < n && !before(&self.map.nodes[self.stack[past]].key, self.until) {
+            past += 1;
+        }
+        if past == n {
+            return (past, NIL);
+        }
+        if past + 1 < n {
+            return (past, self.stack[past]);
+        }
+        let mut m = self.map.nodes[self.stack[past]].right;
+        while m != NIL && !before(&self.map.nodes[m].key, self.until) {
+            m = self.map.nodes[m].left;
+        }
+        (past, m)
+    }
+}
+
+// The walk is split at a node: the nodes before it, in a walk that ends at its key, and the node
+// with those after it.
+impl<K: Ord, V> Split for TreeIter<K, V> {
+    fn split(self) -> (TreeIter<K, V>, Option<TreeIter<K, V>>) {
+        let (past, m) = self.middle();
+        if m == NIL {
+            return (self, None);
+        }
+        let TreeIter { map, stack, until } = self;
+        let mut first: Vec<int> = [];
+        for t in &stack[past..] {
+            if *t != m {
+                first.push(*t);
+            }
+        }
+        (TreeIter { map, stack: first, until: Some(&map.nodes[m].key) }, Some(TreeIter { map, stack: [m], until }))
+    }
+
+    fn about(&self) -> int {
+        let (_, m) = self.middle();
+        if m == NIL { 1 } else { about_level(self.map.nodes[m].level) }
+    }
+}
+
 impl<K: Ord, V> IntoIterator for &TreeMap<K, V> {
     type Item = (&K, &V);
     type IntoIter = TreeIter<K, V>;
@@ -506,6 +563,19 @@ impl<T: Ord> Iterator for TreeSetIter<T> {
             Some((x, _)) => Some(x),
             None         => None,
         }
+    }
+}
+
+impl<T: Ord> Split for TreeSetIter<T> {
+    fn split(self) -> (TreeSetIter<T>, Option<TreeSetIter<T>>) {
+        match self.inner.split() {
+            (a, Some(b)) => (TreeSetIter { inner: a }, Some(TreeSetIter { inner: b })),
+            (a, None)    => (TreeSetIter { inner: a }, None),
+        }
+    }
+
+    fn about(&self) -> int {
+        self.inner.about()
     }
 }
 
