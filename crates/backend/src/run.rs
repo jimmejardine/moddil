@@ -256,13 +256,13 @@ impl Loaded<'_> {
             _ => match record.trap {
                 // A failed `assert`'s parts, if it is reported where it is (not in its caller).
                 Some(t) => Err(match crate::report::reported(self.sites, &t) {
-                    Native::Trap(class, file, range, _, _)
+                    Native::Trap(class, file, range, _, _, reason)
                         if t.reported_at(|_| false) == t.site && !t.tracked =>
                     {
-                        Native::Trap(class, file, range, parts, record.waits)
+                        Native::Trap(class, file, range, parts, record.waits, reason)
                     }
-                    Native::Trap(class, file, range, parts, _) => {
-                        Native::Trap(class, file, range, parts, record.waits)
+                    Native::Trap(class, file, range, parts, _, reason) => {
+                        Native::Trap(class, file, range, parts, record.waits, reason)
                     }
                     other => other,
                 }),

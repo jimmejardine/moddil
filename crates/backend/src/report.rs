@@ -53,11 +53,12 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
                 TextRange::default(),
                 Vec::new(),
                 None,
+                None,
             );
         };
-        let (class, file, range) = match site {
-            Site::Trap(class, file, range) => (*class, *file, *range),
-            Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range),
+        let (class, file, range, reason) = match site {
+            Site::Trap(class, file, range, reason) => (*class, *file, *range, reason.clone()),
+            Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range, None),
             Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
                 return Native::Unsupported(CompileError::internal("a trap at an observation"));
             }
@@ -67,6 +68,6 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
             Some(Site::Call(file, range, false)) if at != t.site => (*file, *range),
             _ => (file, range),
         };
-        Native::Trap(class, file, range, Vec::new(), None)
+        Native::Trap(class, file, range, Vec::new(), None, reason)
     }
 }

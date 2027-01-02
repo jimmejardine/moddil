@@ -13,8 +13,9 @@ use crate::TrapClass;
 /// What a site is.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Site {
-    /// A check: its class, the file and where.
-    Trap(TrapClass, FileId, TextRange),
+    /// A check: its class, the file and where, and the reason the trap is written with
+    /// (`?! "reason"`, `unreachable("reason")`, `todo("reason")`), if it is.
+    Trap(TrapClass, FileId, TextRange, Option<String>),
     /// A call: the file, where, and whether the code that makes it is tracked
     /// (`#[track_caller]`, the prelude's or derived code). Too deep a call traps here, and a
     /// trap in tracked code is reported at the innermost call untracked code makes.
@@ -34,9 +35,10 @@ pub enum Site {
 /// The tables a built program reports a trap from, for `sites` in `files` (each one's path
 /// and text), exported under the names its entry reads them by: `moddil_site_count` (a
 /// `u64`); `moddil_sites`, eight `u32`s a site (its kind: 0 a check, 1 a call, 2 an
-/// observation or a part, 3 a `fail`, 4 a trace's step; whether it is tracked; its class's
-/// text, or a trace's note, and its file's path, each an offset and a length in the strings;
-/// its line and column); and `moddil_strings`. Each is aligned to 8 and ends with a 0.
+/// observation or a part, 3 a `fail`, 4 a trace's step; of a call, whether it is tracked, and of
+/// a check, the length of what its reason adds to its class's text, which it follows; its
+/// class's text, or a trace's note, and its file's path, each an offset and a length in the
+/// strings; its line and column); and `moddil_strings`. Each is aligned to 8 and ends with a 0.
 pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
     let mut strings: Vec<u8> = Vec::new();
     let mut intern = |s: &str| -> (u32, u32) {
@@ -47,7 +49,7 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
     let mut table: Vec<u8> = Vec::new();
     for site in sites {
         let (kind, tracked, class, file, range) = match site {
-            Site::Trap(class, file, range) => (0u32, false, class.to_string(), *file, *range),
+            Site::Trap(class, file, range, _) => (0u32, false, class.to_string(), *file, *range),
             Site::Call(file, range, tracked) => (
                 1,
                 *tracked,
@@ -68,8 +70,16 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
             .map_or(("", ""), |(p, t)| (p.as_str(), t.as_str()));
         let (line, col) = moddil_syntax::line_col(text, range.start);
         let (co, cl) = intern(&class);
+        // A written reason follows its class, where only a report of the trap reads on.
+        let second = match site {
+            Site::Trap(class, _, _, reason) => {
+                let whole = class.with_reason(reason.as_deref());
+                intern(&whole[cl as usize..]).1
+            }
+            _ => u32::from(tracked),
+        };
         let (po, pl) = intern(path);
-        for w in [kind, u32::from(tracked), co, cl, po, pl, line, col] {
+        for w in [kind, second, co, cl, po, pl, line, col] {
             table.extend_from_slice(&w.to_le_bytes());
         }
     }
@@ -99,8 +109,14 @@ mod tests {
         )];
         let at = TextRange { start: 13, end: 16 };
         let sites = [
-            Site::Trap(TrapClass::Overflow, FileId::new(0), at),
+            Site::Trap(TrapClass::Overflow, FileId::new(0), at, None),
             Site::Call(FileId::new(0), at, true),
+            Site::Trap(
+                TrapClass::Unreachable,
+                FileId::new(0),
+                at,
+                Some("never".to_string()),
+            ),
         ];
         let [count, table, strings]: [Data<()>; 3] = tables(&sites, &files);
         let bytes = |d: &Data<()>| match d.init() {
@@ -108,11 +124,11 @@ mod tests {
             Init::Zero(_) => panic!("bytes"),
         };
         assert_eq!(count.name(), Some("moddil_site_count"));
-        assert_eq!(bytes(&count)[..8], 2u64.to_le_bytes());
+        assert_eq!(bytes(&count)[..8], 3u64.to_le_bytes());
         let words: Vec<u32> = (bytes(&table).as_chunks::<4>().0.iter())
             .map(|w| u32::from_le_bytes(*w))
             .collect();
-        assert_eq!(words.len(), 16);
+        assert_eq!(words.len(), 24);
         let text = bytes(&strings);
         let of = |at: u32, n: u32| {
             String::from_utf8(text[at as usize..(at + n) as usize].to_vec()).expect("text")
@@ -128,6 +144,10 @@ mod tests {
             of(words[10], words[11]),
             TrapClass::StackOverflow.to_string()
         );
+        // The check with a reason: its class alone, and the reason after it.
+        assert_eq!(words[16], 0);
+        assert_eq!(of(words[18], words[19]), "unreachable");
+        assert_eq!(of(words[18], words[19] + words[17]), "unreachable: never");
         // Each ends with a 0, for a reader of C strings.
         assert_eq!(text.last(), Some(&0));
     }

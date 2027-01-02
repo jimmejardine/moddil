@@ -353,11 +353,18 @@ pub trait Emit<'a, 'db: 'a>: Ir {
     /// Ends the block with a trap of kind `class` at `range`.
     fn trap(&mut self, class: TrapClass, range: TextRange) {
         let file = self.cx().file;
-        self.trap_in(class, file, range);
+        self.trap_in(class, file, range, None);
     }
 
-    /// As [`Emit::trap`], at `range` of file `file`.
-    fn trap_in(&mut self, class: TrapClass, file: FileId, range: TextRange) {
+    /// As [`Emit::trap`], at `range` of file `file`, for the reason it is written with, if it
+    /// is with one.
+    fn trap_in(
+        &mut self,
+        class: TrapClass,
+        file: FileId,
+        range: TextRange,
+        reason: Option<String>,
+    ) {
         let cx = self.cx();
         let (file, range) = match cx.in_call {
             Some(call) => (cx.file, call),
@@ -366,20 +373,25 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         // A broken precondition is the caller's, wherever it is checked: but the code of a
         // call put in place has its caller's place already, the call's.
         let tracked = cx.tracked || (class == TrapClass::Precondition && cx.in_call.is_none());
-        self.trap_site(class, file, range, tracked);
+        self.trap_site(Site::Trap(class, file, range, reason), class, tracked);
     }
 
     /// A trap of kind `class` reported at `range` of file `file` and nowhere else, whatever
     /// code this is: a kernel's check that failed on the GPU, which is reported where the
     /// kernel's source makes it (`gpu.trap.1`), not where the code that learnt of it is.
-    fn trap_there(&mut self, class: TrapClass, file: FileId, range: TextRange) {
-        self.trap_site(class, file, range, false);
+    fn trap_there(
+        &mut self,
+        class: TrapClass,
+        file: FileId,
+        range: TextRange,
+        reason: Option<String>,
+    ) {
+        self.trap_site(Site::Trap(class, file, range, reason), class, false);
     }
 
-    /// Ends the block with a trap of kind `class` at `range` of file `file`, in tracked code
-    /// or not.
-    fn trap_site(&mut self, class: TrapClass, file: FileId, range: TextRange, tracked: bool) {
-        let mut n = self.number_site(Site::Trap(class, file, range));
+    /// Ends the block with the trap of kind `class` that `site` is, in tracked code or not.
+    fn trap_site(&mut self, site: Site, class: TrapClass, tracked: bool) {
+        let mut n = self.number_site(site);
         // A trap no isolated scope takes says so in its site's top bit, which the runtime
         // takes off.
         if class.ends_the_program() {

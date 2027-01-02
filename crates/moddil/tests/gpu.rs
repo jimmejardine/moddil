@@ -33,7 +33,7 @@ fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
     let mut layouts = Layouts::new(items, NATIVE_WORD);
     let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut layouts)
         .unwrap_or_else(|e| panic!("{e}"));
-    let own = sites.iter().filter(|(_, src, _)| src.is_file()).count();
+    let own = sites.iter().filter(|(_, src, ..)| src.is_file()).count();
     (text, sites.len(), own)
 }
 

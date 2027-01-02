@@ -193,7 +193,7 @@ impl FnLowering<'_, '_, '_> {
             expr: ok,
         });
         self.when(fails, |f| {
-            f.trap_here(class, range);
+            f.trap_here(class, range, None);
             f.return_value();
         });
     }

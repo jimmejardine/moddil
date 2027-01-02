@@ -81,6 +81,27 @@ fn a_built_program_reports_a_trap_in_node() {
     assert!(stderr.contains("boom.moddil:1:"), "{stderr}");
 }
 
+/// A program whose trap is written with a reason (`trap.1`).
+const REASON: &str = "fn main() -> int { let n: Option<int> = None; n ?! \"one is there\" }\n";
+
+/// A trap's written reason is printed by a built program, in the words `moddil run` uses.
+#[test]
+fn a_built_program_says_a_trap_s_reason_in_node() {
+    let glue = built("reason", REASON);
+    let Some(node) = node() else {
+        eprintln!("skipped: no Node");
+        return;
+    };
+    let out = Command::new(node).arg(&glue).ran();
+    let stderr = &out.stderr;
+    assert_eq!(out.code, Some(70), "{stderr}");
+    let mut lines = stderr.lines();
+    let first = lines.next();
+    assert_eq!(first, Some("trap: unexpected error: one is there"));
+    let at = lines.next().expect("where it was");
+    assert!(at.starts_with("  at ") && at.contains("reason.moddil:1:"));
+}
+
 /// Appended to the served `.html` page: once the program has set `data-exit`, it posts the page's
 /// DOM to `/done`, so the test waits for the program in real time rather than guessing.
 const REPORTER: &str = "<script>
@@ -356,10 +377,33 @@ fn a_browser_left_running_does_not_stop_the_next() {
 
 #[test]
 fn a_built_program_runs_in_a_browser() {
-    let glue = built("page", PROGRAM);
+    let Some(dom) = shown_by_a_page("page", PROGRAM) else {
+        return;
+    };
+    assert!(dom.contains("data-exit=\"3\""), "{dom}");
+    assert!(dom.contains("[info] fib(20) is 6765"), "{dom}");
+}
+
+/// A trap's written reason is on the page (`trap.1`).
+#[test]
+fn a_built_program_says_a_trap_s_reason_in_a_browser() {
+    let Some(dom) = shown_by_a_page("reason-page", REASON) else {
+        return;
+    };
+    assert!(dom.contains("data-exit=\"70\""), "{dom}");
+    assert!(
+        dom.contains("trap: unexpected error: one is there"),
+        "{dom}"
+    );
+}
+
+/// What the page of `text`, built as `name.moddil`, holds once the program has ended in a
+/// headless browser; `None` where there is none.
+fn shown_by_a_page(name: &str, text: &str) -> Option<String> {
+    let glue = built(name, text);
     let Some(chrome) = chrome() else {
         eprintln!("skipped: no Chrome to run the page in");
-        return;
+        return None;
     };
     let dir = glue.parent().expect("its directory");
     let (port, done) = serve(dir);
@@ -373,13 +417,12 @@ fn a_built_program_runs_in_a_browser() {
                 "--no-first-run",
                 "--no-sandbox",
             ])
-            .arg(format!("http://127.0.0.1:{port}/page.html")),
+            .arg(format!("http://127.0.0.1:{port}/{name}.html")),
     );
     let dom = done
         .recv_timeout(Duration::from_secs(120))
         .expect("the page finishes within 120 s");
-    assert!(dom.contains("data-exit=\"3\""), "{dom}");
-    assert!(dom.contains("[info] fib(20) is 6765"), "{dom}");
+    Some(dom)
 }
 
 /// The Mandelbulb example (`examples/mandelbulb/web`) in a browser: its first frame, drawn by

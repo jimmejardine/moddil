@@ -157,7 +157,10 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
                 self.branch(c, y, n);
             }
             Terminator::Return => self.ret()?,
-            Terminator::Trap(class, _) => self.trap(*class, span),
+            Terminator::Trap(class, reason) => {
+                let file = self.cx().file;
+                self.trap_in(*class, file, span, Some(reason.clone()));
+            }
             // Where a correct program never is: the run ends, which runs no cleanup, so it is
             // not unwinding as a caller's landing pad sees it.
             Terminator::Unreachable => self.raise_on(ABORT),

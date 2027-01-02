@@ -91,7 +91,7 @@ fn k(p: &P, out: &mut Tile) {
 ",
     );
     let bounds = (sites.iter())
-        .position(|(class, src, _)| *class == TrapClass::IndexOutOfBounds && src.is_file())
+        .position(|(class, src, ..)| *class == TrapClass::IndexOutOfBounds && src.is_file())
         .expect("the index is checked");
     assert!(text.contains(&format!("{}u", bounds + 1)), "{text}");
 }

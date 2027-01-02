@@ -141,7 +141,7 @@ pub(crate) fn test(
                             (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
                                 Stopped::Broken(timed_out(limit))
                             }
-                            (stop, _) => Stopped::wasm(&checked.db, program, stop),
+                            (stop, _) => Stopped::wasm(stop),
                         });
                         let mut run = judged(files, t, &observed, result, runner);
                         (run.out, run.said) = (out, said);
@@ -155,7 +155,7 @@ pub(crate) fn test(
                     },
                 )
             })
-            .map_err(|e| match Stopped::wasm(&checked.db, program, e) {
+            .map_err(|e| match Stopped::wasm(e) {
                 Stopped::Broken(why) => why,
                 refused @ Stopped::NotCompiled(_) => {
                     refused.report(&mut std::io::stderr(), files);

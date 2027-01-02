@@ -51,12 +51,13 @@ pub enum Native {
     Unsupported(CompileError),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
     /// `assert`, each part of its condition with its value if it was evaluated; and, for a
-    /// deadlock, what each task waits for.
+    /// deadlock, what each task waits for. Last, the reason the trap is written with.
     Trap(
         TrapClass,
         FileId,
         TextRange,
         Vec<(TextRange, Option<String>)>,
+        Option<String>,
         Option<String>,
     ),
     /// A run that returned left this many allocations unfreed: a bug in the backend's drops.

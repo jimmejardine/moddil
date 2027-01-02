@@ -14,8 +14,7 @@ unsafe extern "C" {
     /// The exit code for `main`'s result.
     fn moddil_exit_code(out: *const u8) -> i32;
     static moddil_site_count: u64;
-    /// Eight words a site: kind (0 a check, 1 a call), whether it is tracked, its class's text
-    /// and its file's (offsets and lengths in `moddil_strings`), its line and its column.
+    /// Eight words a site, as `moddil_rt::sites` reads them.
     static moddil_sites: [u32; 0];
     static moddil_strings: [u8; 0];
     /// Where each call's exception handlers are (`moddil_rt::unwind`).
@@ -151,8 +150,8 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let record = moddil_rt::take();
     match record.trap {
         Some(t) => {
-            let (class, at) = tables().trap_text(&t);
-            eprintln!("trap: {class}");
+            let (class, reason, at) = tables().trap_text(&t);
+            eprintln!("trap: {class}{reason}");
             eprintln!("  at {at}");
             // A deadlock: what each task waits for.
             for line in record.waits.iter().flat_map(|w| w.lines()) {

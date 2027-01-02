@@ -511,14 +511,14 @@ pub trait Hosted<'a, 'db: 'a>: Emit<'a, 'db> {
                 let (_, sites) = moddil_gpu::wgsl_sites(db, program, kernel()?, layouts)?;
                 let site = self.value(&args[1])?;
                 let (file, span) = (self.cx().file, self.cx().span);
-                for (i, (class, src, range)) in sites.iter().enumerate() {
+                for (i, (class, src, range, reason)) in sites.iter().enumerate() {
                     let (hit, next) = (self.new_block(), self.new_block());
                     let is = self.cmp_int(Cmp::Eq, site, i.fit::<i64>());
                     self.branch(is, hit, next);
                     self.begin(hit);
                     match src {
-                        Src::File(f) => self.trap_there(*class, *f, *range),
-                        _ => self.trap_there(*class, file, span),
+                        Src::File(f) => self.trap_there(*class, *f, *range, reason.clone()),
+                        _ => self.trap_there(*class, file, span, reason.clone()),
                     }
                     self.begin(next);
                 }

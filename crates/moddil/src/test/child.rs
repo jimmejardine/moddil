@@ -75,14 +75,14 @@ pub(crate) fn serve(
                             let ran = tests.run(k, Options { seed, ..options });
                             (ran, moddil_os::captured())
                         });
-                        let result = result.map_err(|stop| Stopped::native(db, program, stop));
+                        let result = result.map_err(Stopped::native);
                         let mut run = judged(files, t, &observed, result, runner);
                         (run.out, run.said) = (out, said);
                         run
                     }
                     Err(why) => {
                         say(&format!("start {index} {seed}"));
-                        let why = Stopped::native(db, program, why.clone());
+                        let why = Stopped::native(why.clone());
                         judged(files, t, &[], Err(why), runner)
                     }
                 });

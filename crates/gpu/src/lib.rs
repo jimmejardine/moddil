@@ -65,8 +65,9 @@ impl Layout for Layouts<'_> {
 /// The layouts a kernel's parameters are read by.
 pub type Offsets<'a> = &'a mut dyn Layout;
 
-/// A check the kernel makes on the GPU: its kind, and its source.
-pub type Site = (TrapClass, Src, TextRange);
+/// A check the kernel makes on the GPU: its kind, its source, and the reason its trap is written
+/// with, if it is with one.
+pub type Site = (TrapClass, Src, TextRange, Option<String>);
 
 /// Where an error is: a statement's source and range, if it is in one.
 type At = Option<(Src, TextRange)>;

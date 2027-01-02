@@ -429,8 +429,10 @@ nothing.
     does it all today (`type Full<T> = Vec<T> where self.len() > 0;`, `Full<Self>`).
 - No isolated scope takes a `refinement broken` or an `invariant broken` trap, even for a value
   made and dropped inside the scope. To try: telling a value that lives outside apart.
-- A trap's written reason (`?! "m"`, `unreachable("m")`) is printed by `moddil run` and
-  `moddil test` only, not by a built executable or by WASM outside the CLI.
+- What a built program does not say of a trap that `moddil run` does: the values of a failed
+  `assert`'s parts (their types' tables and source would have to be in the program); and a C
+  library (`moddil build --lib`) says only that a function called from C trapped, not which trap
+  it was, nor where.
 - To measure: every `clone` of a type parameter asks `__inherited<T>`; and the interpreter's
   rows of the benchmarks after this work.
 

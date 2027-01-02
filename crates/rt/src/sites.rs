@@ -1,8 +1,9 @@
 //! A program's site tables, as `moddil_native` writes them for a program run without the
 //! compiler (`moddil build`, and WASM modules): the text of a trap from them.
 //!
-//! Eight words a site: its kind (0 a check, 1 a call), whether it is tracked, its class's text
-//! and its file's (offsets and lengths in the strings), its line and its column.
+//! Eight words a site: its kind (0 a check, 1 a call); of a call, whether it is tracked, and of a
+//! check, the length of what its written reason adds to its class's text, which it follows; its
+//! class's text and its file's (offsets and lengths in the strings), its line and its column.
 
 #![allow(unsafe_code)]
 
@@ -40,26 +41,29 @@ impl Tables {
         String::from_utf8_lossy(bytes).into_owned()
     }
 
-    /// A trap's class and where it is reported, as `file:line:column`.
-    pub fn trap_text(&self, t: &Trapped) -> (String, String) {
+    /// A trap's class, what its written reason adds to that in a report (`: never here`, or
+    /// nothing), and where it is reported, as `file:line:column`.
+    pub fn trap_text(&self, t: &Trapped) -> (String, String, String) {
         let Some(own) = self.site(t.site) else {
             let class = match t.site {
                 Trapped::NO_ROOM => "stack overflow",
                 _ => "deadlock",
             };
-            return (class.to_string(), String::new());
+            return (class.to_string(), String::new(), String::new());
         };
         let at = t.reported_at(|s| self.site(s).is_some_and(|w| w[0] == 1 && w[1] == 0));
         let w = self.site(at).unwrap_or(own);
+        let reason = if own[0] == 0 { own[1] } else { 0 };
         (
             self.string(own[2], own[3]),
+            self.string(own[2] + own[3], reason),
             format!("{}:{}:{}", self.string(w[4], w[5]), w[6], w[7]),
         )
     }
 
     /// The text of a `Trapped` (`task.isolate.1`): its class (`which` 0), or where it was (1).
     pub fn trapped(&self, t: &Trapped, which: u32) -> String {
-        let (class, at) = self.trap_text(t);
+        let (class, _, at) = self.trap_text(t);
         if which == 0 { class } else { at }
     }
 }

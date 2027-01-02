@@ -84,7 +84,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
     fn task_site(&mut self, range: TextRange) -> (Self::V, Self::V) {
         let cx = self.cx();
         let (range, file, tracked) = (cx.in_call.unwrap_or(range), cx.file, cx.tracked);
-        let site = self.site(Site::Trap(TrapClass::Deadlock, file, range));
+        let site = self.site(Site::Trap(TrapClass::Deadlock, file, range, None));
         (site, self.byte(u8::from(tracked)))
     }
 

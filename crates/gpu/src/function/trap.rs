@@ -32,23 +32,24 @@ impl FnLowering<'_, '_, '_> {
             c
         };
         self.when(fails, |f| {
-            f.trap_here(class, range);
+            f.trap_here(class, range, None);
             f.return_value();
         });
         Ok(())
     }
 
-    /// A block that ends in a trap of kind `class`, where the statement being lowered is.
-    pub(super) fn abort(&mut self, class: TrapClass) -> Exit {
+    /// A block that ends in a trap of kind `class`, for the reason it is written with, if it is
+    /// with one, where the statement being lowered is.
+    pub(super) fn abort(&mut self, class: TrapClass, reason: Option<String>) -> Exit {
         let range = self.l.at.map_or_else(TextRange::default, |(_, r)| r);
-        self.trap_here(class, range);
+        self.trap_here(class, range, reason);
         Exit::Abort(self.var_value(0))
     }
 
     /// A trap of kind `class` at `range`, or, in tracked code and for a broken `requires`,
     /// where the function was called from: its site in the tile's trap word (the greatest, if
     /// several of the tile's threads trap), and this instance has trapped.
-    pub(super) fn trap_here(&mut self, class: TrapClass, range: TextRange) {
+    pub(super) fn trap_here(&mut self, class: TrapClass, range: TextRange, reason: Option<String>) {
         let g = self.l.bindings;
         let site = self.l.sites.len().fit::<u32>();
         let from = match class {
@@ -57,7 +58,7 @@ impl FnLowering<'_, '_, '_> {
         };
         let (src, range) = from.unwrap_or((self.body.src, range));
         self.sited |= from.is_some();
-        self.l.sites.push((class, src, range));
+        self.l.sites.push((class, src, range, reason));
         let base = self.w.global(g.trap);
         let tile = self.w.global_value(g.tile);
         let word = self.w.emit(Expression::Access { base, index: tile });

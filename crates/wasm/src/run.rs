@@ -42,12 +42,13 @@ pub enum Wasm {
     Unsupported(CompileError),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
     /// `assert`, each part of its condition with its value if it was evaluated; and, for a
-    /// deadlock, what each task waits for.
+    /// deadlock, what each task waits for. Last, the reason the trap is written with.
     Trap(
         TrapClass,
         FileId,
         TextRange,
         Vec<(TextRange, Option<String>)>,
+        Option<String>,
         Option<String>,
     ),
     /// A run that returned left this many allocations unfreed: a bug in the backend.
@@ -865,10 +866,10 @@ fn trap_of(
     waits: Option<String>,
 ) -> Wasm {
     match moddil_backend::reported(sites, t) {
-        moddil_backend::Native::Trap(class, file, range, ..) => {
+        moddil_backend::Native::Trap(class, file, range, _, _, reason) => {
             let here = t.reported_at(|_| false) == t.site && !t.tracked;
             let parts = if here { parts } else { Vec::new() };
-            Wasm::Trap(class, file, range, parts, waits)
+            Wasm::Trap(class, file, range, parts, waits, reason)
         }
         moddil_backend::Native::Unsupported(why) => Wasm::Unsupported(why),
         other => Wasm::Crash(format!("{other:?}")),

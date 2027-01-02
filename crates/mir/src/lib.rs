@@ -63,7 +63,7 @@ pub use proven::{Elided, Ensured, Left, Why, verifying};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use shim::{Does, OnTrap, Shim};
 pub use site::{Site, tables as site_tables};
-pub use trap::{TrapClass, reason as trap_reason};
+pub use trap::TrapClass;
 pub use validate::{Phase, Rule, Violation, report, validate, validate_all};
 
 /// For tests: the program of one file, `t.moddil`, of `text`, which checks: the front end and

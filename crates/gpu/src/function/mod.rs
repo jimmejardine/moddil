@@ -387,13 +387,13 @@ impl FnLowering<'_, '_, '_> {
                 self.leave_outs();
                 Exit::Return(self.var_value(0))
             }
-            Terminator::Trap(class, _) => self.abort(*class),
+            Terminator::Trap(class, reason) => self.abort(*class, Some(reason.clone())),
             Terminator::Fail(error) => {
                 self.leave_outs();
                 self.fail(error)?
             }
             Terminator::Unreachable | Terminator::Resume | Terminator::Escape { .. } => {
-                self.abort(TrapClass::Unreachable)
+                self.abort(TrapClass::Unreachable, None)
             }
             Terminator::Select { .. } => {
                 return Err(CompileError::unsupported("a `select` in a kernel"));

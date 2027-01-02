@@ -44,13 +44,13 @@ pub(crate) fn run(
     let result = match runner {
         Runner::Native | Runner::Parallel | Runner::OneThread => {
             moddil_native::run_main_kept(db, program, main, args, options, &ready_parts)
-                .map_err(|stop| Stopped::native(db, program, stop))
+                .map_err(Stopped::native)
         }
         Runner::Interp => interpreted(checked, main, args),
         Runner::Llvm => unreachable!("no flag asks for it: LLVM's code is built"),
         Runner::Wasm => moddil_wasm::Hosts::new()
             .run_main_kept(db, program, main, &args, &ready)
-            .map_err(|stop| Stopped::wasm(db, program, stop)),
+            .map_err(Stopped::wasm),
     };
     match result {
         // An `ExitCode` (`main.exit.1`): the number it stands for.

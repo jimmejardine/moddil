@@ -37,9 +37,9 @@ pub unsafe extern "C" fn sites(count: *const u64, sites: *const u32, strings: *c
 }
 
 /// Takes the trap the run recorded, and writes its class, where it is reported
-/// (`file:line:column`) and, for a deadlock, what each task waits for, a line apart, at `out`
-/// (as much as `cap` bytes): how many bytes that is. For a built program, which has no compiler
-/// to ask.
+/// (`file:line:column`), its note (for a deadlock, what each task waits for, a line each) and
+/// what its written reason adds to its class, a 0 byte between each, at `out` (as much as `cap`
+/// bytes): how many bytes that is. For a built program, which has no compiler to ask.
 ///
 /// # Safety
 ///
@@ -49,9 +49,9 @@ pub unsafe extern "C" fn trap_text(out: *mut u8, cap: u32) -> u32 {
     let record = moddil_rt::take();
     let text = match (record.trap, TABLES.with(Cell::get)) {
         (Some(t), Some(tables)) => {
-            let (class, at) = tables.trap_text(&t);
+            let (class, reason, at) = tables.trap_text(&t);
             let waits = record.waits.unwrap_or_default();
-            format!("{class}\n{at}\n{waits}")
+            format!("{class}\0{at}\0{waits}\0{reason}")
         }
         _ => String::new(),
     };

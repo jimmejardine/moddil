@@ -51,7 +51,9 @@ fn a_failed_assert_in_main_shows_its_parts_everywhere() {
 }
 
 /// A trap written with a reason reports it (`trap.1`, `err.bang.1`) on every runtime: an error
-/// `?!` said cannot happen, a reached `unreachable` and a `todo`, in a function and in a closure.
+/// `?!` said cannot happen, a reached `unreachable` and a `todo`, in a function, in a closure and
+/// in tracked code, whose trap is its caller's; and as a built program, debug and release, by each
+/// backend there is.
 #[test]
 fn a_trap_s_reason_is_reported_everywhere() {
     let cases = [
@@ -73,7 +75,17 @@ fn a_trap_s_reason_is_reported_everywhere() {
             "fn main() -> int { todo(\"later\") }\n",
             "trap: not implemented yet: later",
         ),
+        (
+            "#[track_caller]
+             fn held(v: Option<int>) -> int { v ?! \"one is held\" }
+             fn main() -> int { held(None) }\n",
+            "trap: unexpected error: one is held",
+        ),
     ];
+    let mut backends = vec![vec![], vec!["--release", "--backend", "cranelift"]];
+    if moddil_llvm::version().is_some() {
+        backends.push(vec!["--release", "--backend", "llvm"]);
+    }
     for (k, (text, expected)) in cases.iter().enumerate() {
         let path = file(&format!("reason{k}.moddil"), text);
         for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
@@ -83,6 +95,18 @@ fn a_trap_s_reason_is_reported_everywhere() {
             let stderr = &out.stderr;
             assert_eq!(out.code, Some(70), "{how:?}: {stderr}");
             assert!(stderr.contains(expected), "{how:?}: {stderr}");
+        }
+        let exe = path.with_extension(std::env::consts::EXE_EXTENSION);
+        for how in &backends {
+            let Some(out) = build(&path, &exe, how) else {
+                continue;
+            };
+            assert!(out.ok(), "{how:?}: {}", out.stderr);
+            let out = Command::new(&exe).ran();
+            let stderr = &out.stderr;
+            assert_eq!(out.code, Some(70), "{how:?}: {stderr}");
+            // Its first line, the trap's: then where it was.
+            assert_eq!(stderr.lines().next(), Some(*expected), "{how:?}: {stderr}");
         }
     }
 }
