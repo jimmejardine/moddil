@@ -1,0 +1,85 @@
+// covers: ffi.refine.2, type.fnptr.1, ffi.variadic.1
+
+type Pos = i32 where self > 0;
+
+#[repr(C)]
+pub struct Point {
+    pub x: Pos,
+    pub y: i32,
+}
+
+#[repr(C)]
+pub struct Span {
+    pub lo: i32,
+    pub hi: i32,
+    invariant lo <= hi,
+}
+
+/// A node that holds a pointer to its own type, and one to a refined value.
+#[repr(C)]
+pub struct Node {
+    pub next: *mut Node,
+    pub at: *const Pos,
+}
+
+/// Not `#[repr(C)]`: C holds a pointer to one and cannot see into it.
+pub struct Engine {
+    speed: Pos,
+}
+
+extern "C" {
+    // C writes through a `*mut`, and nothing asks what it wrote.
+    fn fill(p: *mut Pos);          //~ E0222
+    fn fill_point(p: *mut Point);  //~ E0222
+    fn fill_span(p: *mut Span);    //~ E0222
+    fn fill_all(
+        p: *mut [Pos; 4],  //~ E0222
+    );
+    fn behind(p: *const *mut Pos);  //~ E0222
+    // What C only reads holds already.
+    fn read(p: *const Pos, q: *const Point, s: *const Span);
+    // What C gives a pointer to was never asked.
+    fn find() -> *const Pos;        //~ E0222
+    fn find_span() -> *const Span;  //~ E0222
+    fn node() -> Node;              //~ E0222
+    fn give_node(n: Node);          //~ E0222
+    // What C cannot see into it only holds.
+    fn keep(e: *mut Engine) -> *mut Engine;
+    fn scan(format: *const u8, ...) -> i32;
+    fn each(f: fn(*const Pos));  //~ E0222
+}
+
+#[export]
+pub fn taken(p: *const Pos) {}  //~ E0222
+
+#[export]
+pub fn lent() -> *const Pos {
+    core::ptr::null()
+}
+
+#[export]
+pub fn lent_mut() -> *mut Span {  //~ E0222
+    core::ptr::null_mut()
+}
+
+fn scans(format: *const u8) {
+    let mut n: i32 = 0;
+    let mut p: Pos = 1;
+    unsafe("the format says what it is given") {
+        scan(format, &mut n);
+        scan(format, &p);
+        scan(format, &mut p);  //~ E0222
+    }
+}
+
+fn look(p: *const Pos) {}
+
+fn run(f: fn(*const Pos)) {
+    unsafe("`f` only looks") {
+        f(core::ptr::null())  //~ E0222
+    }
+}
+
+fn give() {
+    run(look)  //~ E0222
+}

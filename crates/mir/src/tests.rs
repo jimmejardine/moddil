@@ -434,6 +434,7 @@ fn drop_glue_is_a_body() {
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..)
+            | Code::FromC(_)
             | Code::CallOnce(_) => {
                 continue;
             }
@@ -1478,6 +1479,7 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
                 | Code::Shared(_)
                 | Code::AnonThunk(..)
                 | Code::KeptThunk(..)
+                | Code::FromC(_)
                 | Code::CallOnce(_) => None,
             })
             .collect();

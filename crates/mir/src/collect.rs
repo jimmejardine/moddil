@@ -138,6 +138,7 @@ impl Instances {
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..)
+            | Code::FromC(_)
             | Code::CallOnce(_) => None,
         })
     }
@@ -157,6 +158,11 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         Code::Rebias(ty) => return of_type("rebias", ty),
         Code::Shared(ty) => return of_type("shared", ty),
         Code::AnonThunk(ty, k) => return of_type(&format!("thunk{k}"), ty),
+        // Named after the function, which no two share.
+        Code::FromC(f) => {
+            let of = Code::Item(Instance::new(Item::Fn(*f), Vec::new()));
+            return format!("{}$from_c", symbol(items, &of));
+        }
         // Named after the closure's body, which no two closures share: two closures' types
         // can read alike.
         Code::CallOnce(Ty::Closure(c)) => {
@@ -773,6 +779,12 @@ fn collect_until<'a, 'db>(
     };
     for r in roots {
         c.instance(r);
+        // What C calls an export through (`ffi.refine.1`).
+        if let Item::Fn(f) = r.item
+            && mono.items().fns[f].export.is_some()
+        {
+            c.called(&mono.from_c(f));
+        }
     }
     for r in roots {
         if let Some(body) = mono.code(&Code::Item(r.clone())) {
@@ -819,6 +831,7 @@ fn collect_until<'a, 'db>(
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..)
+            | Code::FromC(_)
             | Code::CallOnce(_)) => {
                 if let Some(body) = mono.code(&glue) {
                     c.body(&body, &[]);
@@ -1136,10 +1149,14 @@ impl Collector<'_, '_> {
     /// Function `f`'s address as C takes one (`type.fnptr.1`): a C function's own, or the
     /// wrapper of one with a body.
     fn pointer(&mut self, f: FnId) {
-        if matches!(self.mono.kind(f), FnKind::Body(_)) {
-            self.shim(Shim::Callback(f));
+        if !matches!(self.mono.kind(f), FnKind::Body(_)) {
+            return self.function(f, Vec::new());
         }
-        self.function(f, Vec::new());
+        self.shim(Shim::Callback(f));
+        let i = self.held(&self.mono.from_c(f));
+        if let Some(g) = &mut self.graph {
+            g.named.push(i);
+        }
     }
 
     /// What `body` reaches as an instance with type arguments `targs`.

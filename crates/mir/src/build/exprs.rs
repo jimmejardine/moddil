@@ -2100,6 +2100,7 @@ impl Builder<'_> {
         let edge = self.error_edge(e, &fails);
         // With an error edge, the call's place is given a value of the function's result.
         let made = edge.is_some().then(|| self.made(&callee)).flatten();
+        let from_c = self.given_by_c(&callee);
         // A `scope` whose call is not marked is not isolated, the checker found
         // (`task.isolate.1`): the call says so itself, whatever gave `isolate` its value.
         if edge.is_none()
@@ -2167,6 +2168,10 @@ impl Builder<'_> {
             }
             self.on_error_block(err, action);
             self.cfg.continue_in(target);
+        }
+        // What C gives is asked what its type says of it (`ffi.refine.1`).
+        if let Some(ty) = from_c {
+            self.ask_given(&dest_taint, &ty, range);
         }
         // Where a refinement's `new` gives a value, its predicate held of it.
         if let Some(ty) = made {
@@ -2335,6 +2340,45 @@ impl Builder<'_> {
                 let this = args.first().filter(|_| is_refine)?;
                 Some(self.solver.deep(this))
             }
+        }
+    }
+
+    /// The type of what a call of `callee` gives, if C gives it and it is asked something
+    /// (`ffi.refine.1`): a C function's result, or a `fn` value's, which may be one.
+    fn given_by_c(&mut self, callee: &Callee) -> Option<Ty> {
+        let items = self.items;
+        let ret = match callee {
+            Callee::Fn { func, .. } => {
+                let sig = &items.fns[*func];
+                sig.is_c().then(|| sig.ret.clone())?
+            }
+            Callee::Trait { func, args } => {
+                let calls = [LangTrait::Fn, LangTrait::FnMut, LangTrait::FnOnce];
+                let of = items.trait_of(*func)?;
+                if !calls.iter().any(|&l| items.lang(l) == Some(of)) {
+                    return None;
+                }
+                match self.solver.deep(args.first()?) {
+                    Ty::FnPtr(_, ret) => (*ret).clone(),
+                    _ => return None,
+                }
+            }
+        };
+        items.asked_of_c(&ret).then_some(ret)
+    }
+
+    /// Asks the value of `ty` at `place`, which C gave, the predicate of each refined value in
+    /// it and the invariants of each struct, those inside first (`ffi.refine.1`).
+    fn ask_given(&mut self, place: &Place, ty: &Ty, range: TextRange) {
+        match ty {
+            Ty::Refined(..) => self.kept(ty, vec![place.clone()], range),
+            Ty::Adt(..) => {
+                for (i, t) in self.items.field_types(ty, 0).iter().enumerate() {
+                    self.ask_given(&place.field(i.fit::<u32>()), t, range);
+                }
+                self.invariant(place.clone(), ty, range);
+            }
+            _ => {}
         }
     }
 

@@ -531,7 +531,8 @@ impl<'a> Machine<'a> {
     }
 
     /// The body a vtable holds as `code`, which is no item's: an anonymous impl's method's
-    /// ([`moddil_mir::Code::AnonThunk`]) or a refinement's ([`moddil_mir::Code::KeptThunk`]).
+    /// ([`moddil_mir::Code::AnonThunk`]) or a refinement's ([`moddil_mir::Code::KeptThunk`]);
+    /// or what C calls a function through ([`moddil_mir::Code::FromC`]).
     fn vtable_body(&self, code: moddil_mir::Code) -> &'a Body {
         if let Some(found) = self.thunks.borrow().get(&code) {
             return found;

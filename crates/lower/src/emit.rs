@@ -81,7 +81,8 @@ impl<'a> Ctx<'a> {
             | Code::Rebias(_)
             | Code::Shared(_)
             | Code::AnonThunk(..)
-            | Code::KeptThunk(..) => (&[], false, true),
+            | Code::KeptThunk(..)
+            | Code::FromC(_) => (&[], false, true),
             Code::CallOnce(_) => (&[], true, true),
         };
         Ctx {

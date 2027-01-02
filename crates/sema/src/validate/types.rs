@@ -239,6 +239,43 @@ pub(crate) fn odd_width_fields(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     found
 }
 
+/// The pointers of C functions' and exports' signatures through which C could leave a value
+/// breaking its refinement's predicate or its struct's invariants, which nothing could ask
+/// (`ffi.refine.2`: E0222).
+pub(crate) fn c_pointers(tree: &ItemTree, from: &Counts) -> Vec<Found> {
+    let mut found = Vec::new();
+    for sig in tree.fns.since(from.fns) {
+        let foreign = sig.is_c();
+        if !foreign && sig.export.is_none() {
+            continue;
+        }
+        // C gives a C function's result and an export's arguments, and takes the others.
+        let params = sig.params.iter().map(|p| (&p.ty, p.range, !foreign));
+        let ret = (&sig.ret, sig.ret_range.unwrap_or(sig.name_range), foreign);
+        for (ty, range, gives) in params.chain([ret]) {
+            if let Some(t) = tree.unasked_of_c(ty, gives) {
+                let why = unasked_why(ty, &t);
+                found.push((sig.src, None, Diagnostic::error(Code::E0222, range, why)));
+            }
+        }
+    }
+    found
+}
+
+/// Why `ty` is not in a signature C has, as C could leave the `t` behind a pointer of it
+/// breaking what its type says ([`ItemTree::unasked_of_c`]).
+pub(crate) fn unasked_why(ty: &Ty, t: &Ty) -> String {
+    let what = match t {
+        Ty::Refined(..) => "predicate",
+        _ => "invariants",
+    };
+    format!(
+        "C could leave a `{t}` that its {what} do{} not hold of behind a pointer of `{ty}`, where \
+         nothing asks: give C a pointer to values of a type with none, and make the `{t}` of them",
+        if what == "predicate" { "es" } else { "" }
+    )
+}
+
 /// A `#[repr(packed)]` struct (`num.packed.1`): not generic, its fields integers, `bool`s and
 /// packed structs, of at most 128 bits together (E0231).
 pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
@@ -256,6 +293,12 @@ pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                 "a packed struct is not generic: its layout is its fields' widths".to_string(),
             );
             continue;
+        }
+        if tree.has_invariants(AdtId::new(k)) {
+            bad(
+                a.name_range,
+                "a packed struct has no invariants: `from_bits` makes one of any bits".to_string(),
+            );
         }
         let mut ok = true;
         for f in a.variants.iter().flat_map(|v| &v.fields) {

@@ -24,6 +24,8 @@ use moddil_layout::Shape;
 impl<M: Target> Compiler<'_, M> {
     /// `ty` as C takes or gives it (`ffi.types.1`, `ffi.types.2`).
     pub(super) fn c_type(&mut self, ty: &Ty) -> Result<CType, CompileError> {
+        // A refined value crosses as its base's.
+        let ty = &self.items.plain(ty);
         if matches!(ty, Ty::Adt(..)) {
             return Ok(CType::Struct(Arc::new(self.c_layout(ty)?)));
         }
@@ -140,13 +142,10 @@ impl<M: Target> Compiler<'_, M> {
         if let Some(&id) = self.callbacks.get(&f) {
             return Ok(id);
         }
-        let (target, params, ret) = self.declare_fn(f, &[])?;
         // One for the whole program, as C may compare what it is given: in a part of the
         // program's code, the wrapper is of the part that has the function.
-        let code = moddil_mir::Code::Item(moddil_mir::Instance::new(
-            moddil_sema::Item::Fn(f),
-            Vec::new(),
-        ));
+        let code = self.mono.from_c(f);
+        let (target, params, ret) = self.declare_body(&code)?;
         let id = if self.part.as_ref().is_some_and(|part| !part.has(&code)) {
             let name = Shim::Callback(f).symbol(self.items, self.declared.names());
             let sig = self.c_sig(&params, &ret)?;
@@ -188,6 +187,8 @@ impl<M: Target> Compiler<'_, M> {
                 "a shim that is no wrapper of C's",
             ));
         };
+        let params: &[Ty] = &(params.iter().map(|p| self.items.plain(p))).collect::<Vec<_>>();
+        let ret = &self.items.plain(ret);
         let name = &shim.symbol(self.items, self.declared.names());
         let shared = self.part.is_some() && matches!(shim, Shim::Callback(_));
         let linkage = if shim.exported() || shared {

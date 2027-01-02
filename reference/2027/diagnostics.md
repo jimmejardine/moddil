@@ -58,7 +58,7 @@ and a code never changes meaning.
 | E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given; `Alloc` implemented in one | [expr.unsafe.1](unsafe.md), [mod.caps.1](unsafe.md), [alloc.trait.1](alloc.md) |
 | E0220 | `core::os` or `core::gpu` named in a mod without the `os` capability | [os.cap.1](os.md), [gpu.cap.1](gpu.md) |
 | E0221 | A `#[kernel]` that is not `fn k(params: &P, out: &mut Tile)`, or that needs handlers, can fail, suspends or spawns, or holds what a GPU does not have | [gpu.kernel.1](gpu.md), [gpu.kernel.2](gpu.md) |
-| E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `on_trap` that is not one of the result's integers | [ffi.types.1](interop.md), [ffi.extern.1](interop.md), [ffi.export.1](interop.md), [ffi.export.3](interop.md) |
+| E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `on_trap` that is not one of the result's integers; a pointer through which C could leave or give a refined value, or a struct with invariants, that nothing asks | [ffi.refine.2](interop.md), [ffi.types.1](interop.md), [ffi.extern.1](interop.md), [ffi.export.1](interop.md), [ffi.export.3](interop.md) |
 | E0223 | A `unit` or `dimension` item, or a unit, that is malformed: a name that is no unit or dimension, a definition in terms of itself, an affine unit inside another | [unit.decl.2](units.md), [unit.decl.3](units.md) |
 | E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md), [unit.pat.1](units.md), [unit.param.3](units.md) |
 | E0225 | An integer quantity converted to a unit it is not a whole number of | [unit.conv.1](units.md), [unit.pat.1](units.md) |
@@ -67,7 +67,7 @@ and a code never changes meaning.
 | E0228 | A point of an affine unit added to a point, multiplied or divided | [unit.affine.1](units.md) |
 | E0229 | A unit on a type that is not a number | [unit.type.1](units.md) |
 | E0230 | A `Simd` or `Mask` of a lane type that is not a number of at most 64 bits, or with a lane count outside 1 to 64 | [simd.type.1](simd.md) |
-| E0231 | A `#[repr(packed)]` struct that is generic, has a field it cannot pack or more than 128 bits, or a `&mut` of its field | [num.packed.1](numbers.md) |
+| E0231 | A `#[repr(packed)]` struct that is generic, has invariants, a field it cannot pack or more than 128 bits, or a `&mut` of its field | [num.packed.1](numbers.md) |
 | E0232 | Foreign code in a mod without the `ffi` capability: a C function declared, `core::ffi` named, or `[[c]]` parts | [mod.caps.2](unsafe.md), [ffi.extern.1](interop.md), [ffi.core.1](interop.md) |
 | E0233 | A value of a type of 2^32 bytes or more, or of a type that holds more than 16,384 types | [type.size.1](types.md), [type.size.2](types.md) |
 | E0301 | Mutation of an immutable local (assigning, or borrowing with `&mut`; a `let x;` assigned again) | [expr.assign.1](expressions/assignment.md), [borrow.mut.1](borrows.md), [stmt.let.uninit.1](statements.md) |

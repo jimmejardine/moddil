@@ -306,6 +306,46 @@ pub(crate) fn kept_thunk(mono: &Mono<'_>, ty: &Ty, method: FnId, args: &[Ty]) ->
     Some(body)
 }
 
+/// What C calls function `f` through where what C gives it is asked something
+/// ([`crate::Code::FromC`], `ffi.refine.1`): a body of the function's parameters, which asks
+/// each argument the predicate of every refined value in it and the invariants of every
+/// struct, traps at the function's name if one does not hold, and then calls the function
+/// with them. `None` if the program has errors.
+pub(crate) fn from_c_thunk(mono: &Mono<'_>, f: FnId) -> Option<Body> {
+    let sig = &mono.items().fns[f];
+    let of = mono.code(&crate::Code::Item(crate::Instance::new(
+        moddil_sema::Item::Fn(f),
+        Vec::new(),
+    )))?;
+    let params: Vec<Ty> = (of.locals[1..=of.arg_count].iter())
+        .map(|l| l.ty.clone())
+        .collect();
+    let name = format!("`{}` called from C", sig.name);
+    let ret = of.locals[0].ty.clone();
+    let mut body = Body::new(name, sig.src, false, ret, params.len());
+    body.locals
+        .extend(params.iter().cloned().map(LocalDecl::temp));
+    let mut g = Glue::of(mono, body);
+    let arg = |i: usize| Place::local(Local((i + 1).fit::<u32>()));
+    for (i, ty) in params.iter().enumerate() {
+        g.ask_given(&arg(i), ty, sig.name_range)?;
+    }
+    let args = (0..params.len()).map(|i| Operand::Move(arg(i))).collect();
+    g.goes_on(|target| Terminator::Call {
+        callee: Callee::Fn {
+            func: f,
+            args: Vec::new(),
+        },
+        name: sig.name.clone(),
+        args,
+        dest: Place::local(Local::RETURN),
+        target,
+        on_error: None,
+        range: sig.name_range,
+    });
+    Some(g.finish())
+}
+
 /// What a call by value of a closure of type `ty` runs, where its body is the one a call
 /// through a borrow runs ([`crate::Code::CallOnce`], `expr.closure.capture.1`): a body of
 /// the closure and its arguments' tuple, as the closure's is, which calls the closure through
@@ -538,6 +578,60 @@ impl<'a, 'db> Glue<'a, 'db> {
         let l = self.temp(ty);
         self.assign(l, value);
         l
+    }
+
+    /// Asks the value of `ty` at `place`, which C gave, what its type says of it, and the
+    /// values in it first (`ffi.refine.1`); what does not hold traps at `range`. `None` if the
+    /// prelude has not what is asked.
+    fn ask_given(&mut self, place: &Place, ty: &Ty, range: TextRange) -> Option<()> {
+        let items = self.mono.items();
+        let (callee, name, trap) = match ty {
+            Ty::Refined(..) => {
+                let func = items.prelude_fn("__inherited")?;
+                let args = vec![ty.clone()];
+                let callee = Callee::Fn { func, args };
+                (callee, "__inherited", crate::TrapClass::Refinement)
+            }
+            Ty::Adt(a, ..) => {
+                for (i, t) in items.field_types(ty, 0).iter().enumerate() {
+                    self.ask_given(&place.field(i.fit::<u32>()), t, range)?;
+                }
+                if !items.has_invariants(*a) {
+                    return Some(());
+                }
+                let of = items.lang(moddil_sema::LangTrait::Invariant)?;
+                let func = items.traits[of].methods.first().copied()?;
+                let args = vec![ty.clone()];
+                let callee = Callee::Trait { func, args };
+                (callee, "__holds", crate::TrapClass::Invariant)
+            }
+            _ => return Some(()),
+        };
+        let read = self.value(
+            Ty::reference(false, ty.clone()),
+            Rvalue::Ref(false, place.clone()),
+        );
+        let ok = self.temp(Ty::Bool);
+        self.goes_on(|target| Terminator::Call {
+            callee,
+            name: name.to_string(),
+            args: vec![Operand::Move(Place::local(read))],
+            dest: Place::local(ok),
+            target,
+            on_error: None,
+            range,
+        });
+        let block = &mut self.body.blocks[self.cur];
+        block.statements.push(Statement::Assert {
+            cond: Operand::Copy(Place::local(ok)),
+            expected: true,
+            trap,
+            range,
+            parts: Vec::new(),
+        });
+        block.spans.push(range);
+        block.nodes.push(0);
+        Some(())
     }
 
     fn assign(&mut self, to: Local, value: Rvalue) {

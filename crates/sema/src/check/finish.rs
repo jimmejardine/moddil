@@ -163,6 +163,15 @@ impl DeferredChecks {
                             ),
                         ));
                     }
+                    // A borrow crosses as a pointer, which C writes through if it is `&mut`.
+                    let given = match &t {
+                        Ty::Ref(m, to) if pointer => Ty::Ptr(*m, to.clone()),
+                        t => t.clone(),
+                    };
+                    if let Some(to) = items.unasked_of_c(&given, false) {
+                        let why = crate::validate::unasked_why(&t, &to);
+                        ds.push(Diagnostic::error(Code::E0222, body.exprs[e].range, why));
+                    }
                 }
                 Deferred::CopyOut(local, at) => {
                     let t = out.local(local);

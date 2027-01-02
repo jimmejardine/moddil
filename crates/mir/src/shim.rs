@@ -9,7 +9,7 @@
 //! its roots', which the back end is given), and [`Mono::shim`].
 
 use moddil_sema::FnId;
-use moddil_sema::{CTrap, Item, Ty};
+use moddil_sema::{CTrap, Ty};
 
 use crate::collect::Instances;
 use crate::instance::{Code, Instance, Mono, Rebias};
@@ -60,10 +60,10 @@ pub enum Does {
     /// Calls the type's drop glue on the value, if the type has any: the status is 0, or
     /// what unwound out of it.
     Drop(Option<Code>),
-    /// Starts the runtime if C's call is the first into the program, calls the instance
-    /// with C's arguments as Moddil passes them, and gives its result as C takes it; if it
-    /// traps, does as said.
-    Wrap(Instance, OnTrap),
+    /// Starts the runtime if C's call is the first into the program, calls the function
+    /// ([`Mono::from_c`]) with C's arguments as Moddil passes them, and gives its result as C
+    /// takes it; if it traps, does as said.
+    Wrap(Code, OnTrap),
 }
 
 impl Shim {
@@ -115,7 +115,7 @@ impl Mono<'_> {
             Shim::EntryDrop(ty, _) | Shim::Drop(ty) => {
                 Does::Drop(self.needs_drop(ty).then(|| Code::Drop(ty.clone())))
             }
-            Shim::Callback(f) => Does::Wrap(Instance::new(Item::Fn(*f), Vec::new()), OnTrap::End),
+            Shim::Callback(f) => Does::Wrap(self.from_c(*f), OnTrap::End),
             Shim::Export(f) => {
                 let sig = &self.items().fns[*f];
                 let on_trap = match sig.export {
@@ -123,7 +123,7 @@ impl Mono<'_> {
                     Some(CTrap::Value(v)) => OnTrap::Give(Some(v)),
                     Some(CTrap::Zero) | None => OnTrap::Give(None),
                 };
-                Does::Wrap(Instance::new(Item::Fn(*f), Vec::new()), on_trap)
+                Does::Wrap(self.from_c(*f), on_trap)
             }
         }
     }

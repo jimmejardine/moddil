@@ -516,7 +516,14 @@ fn fn_ptr_type(node: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) ->
         .find_map(ast::Type::cast)
         .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
     let scalar = |t: &Ty| match t {
-        Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) | Ty::Adt(..) | Ty::Error => true,
+        // A struct, and a refinement's base, is asked where a value of the type is made or called.
+        Ty::Int
+        | Ty::Bool
+        | Ty::Ptr(..)
+        | Ty::FnPtr(..)
+        | Ty::Adt(..)
+        | Ty::Refined(..)
+        | Ty::Error => true,
         Ty::Num(n) => !matches!(
             n,
             crate::Num::I128

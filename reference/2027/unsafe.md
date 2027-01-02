@@ -14,6 +14,14 @@ value `p` points to, only in an `unsafe` block (E0218); through a `*const T` it 
 dereferenced. The text says why what it does is sound; it is required, and an empty one is an
 error (E0219). An `unsafe` block does not make the function it is in unsafe to call.
 
+**expr.unsafe.2** What an `unsafe` block reads, writes or makes through a raw pointer, or has C do
+so, is asked no predicate and no invariant. So among what its text says is sound is that each
+refined value safe code sees after it holds its predicate (**refine.1**), and each struct its
+invariants (**contract.invariant.1**): a value read through a pointer that was cast
+(`*core::ptr::cast(p)`, `ptr::read`), borrowed (`ffi::slice_mut`), or owned again
+(`ffi::from_raw`) as one. Code that cannot say so reads a value of the base's type, and makes the
+refined one of it (**refine.new.1**).
+
 **mod.caps.1** A mod's manifest may list the capabilities it uses under `[mod]`:
 `capabilities = ["unsafe"]`. `unsafe`, `os` (**os.cap.1**), `ffi` (**mod.caps.2**) and
 `runtime` (naming the prelude's `__` items, **names.reserved.1**) are checked yet: an `unsafe` block in a mod that does not list `unsafe`, or in a single file, is an error

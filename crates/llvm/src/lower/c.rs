@@ -13,7 +13,7 @@ use moddil_lower::{Emit, Ir, Operands, PlaceRef, Places, Threads, Val, signed};
 use moddil_mir::CompileError;
 use moddil_mir::{Does, FnKind, OnTrap, Operand, Shim};
 use moddil_rt::RtFn;
-use moddil_sema::{FnId, Item, Ty};
+use moddil_sema::{FnId, Ty};
 
 use super::body::Lower;
 use super::{Compiler, Func, scalar_type};
@@ -61,6 +61,8 @@ impl Compiler<'_> {
 
     /// `ty` as C takes or gives it.
     fn c_type(&mut self, ty: &Ty) -> Result<C, CompileError> {
+        // A refined value crosses as its base's.
+        let ty = &self.items.plain(ty);
         if matches!(ty, Ty::Adt(..)) {
             let l = self.layouts.of(ty)?;
             let flat = CLayout::flatten(l.size, l.align, ty, |t| {
@@ -207,10 +209,10 @@ impl Compiler<'_> {
         if let Some(&made) = self.callbacks.get(&f) {
             return Ok(made);
         }
-        let target = self.declare_fn(f, &[])?;
         // One for the whole program, as C may compare what it is given: in a part of the
         // program's code, the wrapper is of the part that has the function.
-        let code = moddil_mir::Code::Item(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
+        let code = self.mono.from_c(f);
+        let target = self.declare_body(&code)?;
         let theirs = (self.part.as_ref()).is_some_and(|part| {
             part.names
                 .index_of(&code)
@@ -418,7 +420,7 @@ impl Compiler<'_> {
                 } else if ir.type_of(v) == t {
                     v
                 } else {
-                    ir.resize(v, t, signed(&target.ret))
+                    ir.resize(v, t, signed(&self.items.plain(&target.ret)))
                 }));
             }
         }
@@ -441,8 +443,8 @@ impl Lower<'_, '_> {
         let sig = &self.c.items.fns[f];
         let blocking = sig.is_blocking() && self.c.threads == Threads::Many;
         let (params, ret): (Vec<Ty>, Ty) = (
-            sig.params.iter().map(|p| p.ty.clone()).collect(),
-            sig.ret.clone(),
+            (sig.params.iter().map(|p| self.c.items.plain(&p.ty))).collect(),
+            self.c.items.plain(&sig.ret),
         );
         // The arguments after a variadic function's parameters (`ffi.variadic.1`), of the
         // types they have.
@@ -603,6 +605,8 @@ impl Lower<'_, '_> {
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {
+        let params: &[Ty] = &(params.iter().map(|p| self.c.items.plain(p))).collect::<Vec<_>>();
+        let ret = &self.c.items.plain(ret);
         let f = self.value(&args[0])?;
         let f = self.as_ptr(f);
         // The arguments: the tuple's fields, or the one there is.

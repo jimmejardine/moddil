@@ -374,6 +374,10 @@ impl Checker<'_> {
                             ),
                         );
                     }
+                    if let Some(to) = self.items.unasked_of_c(&t, true) {
+                        let why = crate::validate::unasked_why(&t, &to);
+                        self.report(Code::E0222, range, why);
+                    }
                     let tuple = Ty::tuple(ps.to_vec());
                     (ps.to_vec(), (**r).clone(), Ty::Never, tuple)
                 }

@@ -598,7 +598,7 @@ fn lower<'db>(
         // And the wrapper C calls each of its functions through, where C is given one.
         for shim in &reached.shims {
             if let Shim::Callback(f) = shim {
-                let code = Code::Item(Instance::new(Item::Fn(*f), Vec::new()));
+                let code = c.mono.from_c(*f);
                 if unit_of(items, files, &code) == me {
                     c.callback_fn(*f)?;
                 }

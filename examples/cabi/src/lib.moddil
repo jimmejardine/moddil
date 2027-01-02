@@ -152,6 +152,16 @@ pub fn moddil_total(scale: f64, a: f64, b: f32, c: f64) -> f64 {
     }
 }
 
+/// The size of a grid's cells: what C gives is asked the rule before the function runs
+/// (`ffi.refine.1`).
+pub type Cell = i32 where self > 0;
+
+/// `n` moved down to its grid's line. No cell is 0 wide: C's 0 is a trap, as is a negative one.
+#[export]
+pub fn moddil_snap(n: i32, cell: Cell) -> i32 {
+    n - n % cell
+}
+
 extern "C" {
     fn shape_midpoint(a: Point, b: Point) -> Point;
     fn shape_swap(p: Pair) -> Pair;

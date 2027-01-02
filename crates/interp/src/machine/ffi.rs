@@ -309,7 +309,10 @@ impl Machine<'_> {
     /// result, or why it stopped (with the frames it pushed gone).
     fn run_callback(&mut self, f: FnId, values: Vec<Value>) -> Result<Value, Stop> {
         let depth = self.stack.depth();
-        let code = self.body(Item::Fn(f));
+        let code = match self.dispatch.mono().from_c(f) {
+            moddil_mir::Code::Item(_) => self.body(Item::Fn(f)),
+            code => self.vtable_body(code),
+        };
         self.stack
             .push(Frame::new(code, values, Vec::new(), Ret::Callback));
         let r = self.run_to_end(&mut |_, _, _| {});

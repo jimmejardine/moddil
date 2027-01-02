@@ -76,6 +76,10 @@ pub enum Code {
     /// arguments. Given what the method is, it calls the base's and then asks the
     /// refinement's predicate of what `self` points to, which the method may have changed.
     KeptThunk(Ty, FnId, Vec<Ty>),
+    /// What C calls function `f` through, one that is exported or given C as a function
+    /// pointer, where what C gives it is asked something ([`Mono::from_c`], `ffi.refine.1`):
+    /// it asks each argument what its type says of it, and calls the function.
+    FromC(FnId),
     /// What a call by value runs of a closure, by its type, whose body is the one a call
     /// through a borrow runs: a closure that moves no capture out, and owns something to drop
     /// ([`Mono::once`], `expr.closure.capture.1`). Given the closure and its arguments' tuple
@@ -328,6 +332,7 @@ impl<'db> Mono<'db> {
             Code::Shared(ty) => Some(crate::glue::shared_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
             Code::KeptThunk(ty, method, args) => crate::glue::kept_thunk(self, ty, *method, args),
+            Code::FromC(f) => crate::glue::from_c_thunk(self, *f),
             Code::CallOnce(ty) => crate::glue::once_thunk(self, ty),
         };
         if let Some(body) = &mut body {
@@ -1013,6 +1018,16 @@ impl<'db> Mono<'db> {
         } else {
             Code::CallOnce(ty)
         }
+    }
+
+    /// What C calls function `f` through: the function, or what asks the arguments C gives it
+    /// first ([`Code::FromC`], `ffi.refine.1`), where a parameter's type is one that is asked.
+    pub fn from_c(&self, f: FnId) -> Code {
+        let params = &self.items.fns[f].params;
+        if params.iter().any(|p| self.items.asked_of_c(&p.ty)) {
+            return Code::FromC(f);
+        }
+        Code::Item(Instance::new(Item::Fn(f), Vec::new()))
     }
 
     /// The thunk a `dyn` value of type `ty` calls trait method `method` through, the trait's

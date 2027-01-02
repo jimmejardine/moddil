@@ -47,6 +47,7 @@ fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
             };
             format!("{} (*)({ps})", c_type_name(items, r))
         }
+        Ty::Refined(..) => c_type_name(items, &items.plain(ty)),
         t => format!("/* {t} */ void"),
     }
 }

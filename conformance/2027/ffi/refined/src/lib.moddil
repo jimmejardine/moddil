@@ -1,0 +1,145 @@
+// covers: ffi.refine.1, ffi.types.1, type.fnptr.1, expr.unsafe.2
+// native
+
+/// What C gives by value is asked the predicate of its refinement where it is taken.
+type Pos = i32 where self > 0;
+
+type Small = Pos where self < 100;
+
+type Byte = i8 where self < 0;
+
+/// C's `div_t`, each part with its own rule.
+#[repr(C)]
+pub struct Div {
+    pub quot: Small,
+    pub rem: i32,
+}
+
+/// C's `lldiv_t`, whose parts have one together.
+#[repr(C)]
+pub struct LongDiv {
+    pub quot: int,
+    pub rem: int,
+    invariant quot > rem,
+}
+
+extern "C" {
+    fn abs(x: i32) -> Small;
+    fn div(numer: i32, denom: i32) -> Div;
+    fn lldiv(numer: int, denom: int) -> LongDiv;
+    fn toupper(c: Pos) -> i32;
+    fn signal(sig: i32, handler: fn(Pos)) -> *const ();
+    fn raise(sig: i32) -> i32;
+}
+
+fn size(x: i32) -> Small {
+    unsafe("reads nothing") {
+        abs(x)  //~ trap
+    }
+}
+
+test "a C function's refined result" {
+    size(-7)  // => 7
+}
+
+test "a result that breaks the predicate traps at the call" {
+    size(0);
+}
+
+test "a refinement of a refinement is asked each" {
+    size(-100);
+}
+
+fn parts(a: i32, b: i32) -> Div {
+    unsafe("`b` is not 0") {
+        div(a, b)  //~ trap
+    }
+}
+
+test "a refined field of a struct by value" {
+    let d = parts(17, 5);
+    d.quot  // => 3
+    ;
+    d.rem  // => 2
+}
+
+test "a field that breaks its predicate" {
+    parts(3, 5);
+}
+
+fn long_parts(a: int, b: int) -> LongDiv {
+    unsafe("`b` is not 0") {
+        lldiv(a, b)  //~ trap
+    }
+}
+
+test "the invariant of a struct by value" {
+    long_parts(17, 5).quot  // => 3
+}
+
+test "a struct that breaks its invariant" {
+    long_parts(3, 5);
+}
+
+test "a refined argument given to C" {
+    let c: Pos = 97;
+    unsafe("reads nothing") {
+        toupper(c)
+    }  // => 65
+}
+
+// C's own function, through a `fn` value: its result is asked too.
+fn through(f: fn(i32) -> Small, x: i32) -> Small {
+    unsafe("`f` is C's `abs`") {
+        f(x)  //~ trap
+    }
+}
+
+test "the result of a fn value" {
+    through(abs, -9)  // => 9
+    ;
+    through(abs, 0);
+}
+
+// A Moddil function that gives one cannot break it: its result is asked at no cost to what it is.
+fn low(x: Byte) -> Byte {
+    x
+}
+
+fn twice(f: fn(Byte) -> Byte, x: Byte) -> Byte {
+    unsafe("`f` is `low`") {
+        f(f(x))
+    }
+}
+
+test "a small signed refinement crosses by its sign" {
+    twice(low, -5)  // => -5
+}
+
+fn on_signal(sig: Pos) {
+    assert(sig == 15);
+}
+
+test "an argument C gives a callback holds the predicate" {
+    unsafe("the handler reads only what it is given") {
+        signal(15, on_signal);
+        raise(15)
+    }  // => 0
+}
+
+// Read through a pointer a value is the base's, and the refined one is made of it.
+fn read(p: *const i32) -> Option<Pos> {
+    let n = unsafe("the caller's pointer is to an `i32`") {
+        *p
+    };
+    try { Some(Pos::new(n)?) } catch {
+        _ => None,
+    }
+}
+
+test "what a pointer gives is made a refined value by asking" {
+    let (good, bad): (i32, i32) = (3, -3);
+    read(&good)  // => Some(3)
+    ;
+    read(&bad)  // => None
+}

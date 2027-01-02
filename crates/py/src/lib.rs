@@ -178,6 +178,21 @@ pub fn generate(items: &ItemTree, name: &str, root_mod: ModId) -> Result<Binding
         .ids()
         .filter(|&a| items.adts[a].py_export && in_mod(items.adts[a].module))
         .collect();
+    // An instance's value crosses by pointer, which the shims' signatures may not hold where C
+    // could write it unasked (`ffi.refine.2`).
+    for &a in &structs {
+        let ty = items.adts[a].ty_with(a, Vec::new());
+        if items
+            .unasked_of_c(&Ty::Ptr(true, ty.into()), true)
+            .is_some()
+        {
+            problems.push(format!(
+                "`{}` is `#[repr(C)]` and holds refined values or has invariants: it crosses to \
+                 Python without `#[repr(C)]`",
+                items.adts[a].name
+            ));
+        }
+    }
     let mut errors: Vec<AdtId> = Vec::new();
     let mut callable = |f: FnId,
                         receiver: Option<Recv>,

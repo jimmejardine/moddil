@@ -1069,6 +1069,73 @@ impl ItemTree {
                 .all(|f| self.is_c_scalar(&f.ty) || self.c_struct(&f.ty, depth + 1))
     }
 
+    /// Whether struct `a` has invariants (`contract.invariant.1`).
+    pub fn has_invariants(&self, a: AdtId) -> bool {
+        let Some(tr) = self.lang(LangTrait::Invariant) else {
+            return false;
+        };
+        (self.impls.iter()).any(|i| {
+            i.self_ty.adt() == Some(a) && i.trait_ref.as_ref().is_some_and(|t| t.trait_ == tr)
+        })
+    }
+
+    /// Whether a value of `ty`, one of C's types, that C gives by value is asked something
+    /// where it is taken (`ffi.refine.1`): it is of a refinement, or a struct that has
+    /// invariants or holds such a value.
+    pub fn asked_of_c(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Refined(..) => true,
+            Ty::Adt(a, ..) => {
+                self.has_invariants(*a)
+                    || (self.field_types(ty, 0).iter()).any(|f| self.asked_of_c(f))
+            }
+            _ => false,
+        }
+    }
+
+    /// The type of a value that C, given or giving a `ty`, could leave breaking a predicate or
+    /// an invariant with nothing asked (`ffi.refine.2`): one of a refinement, or a struct with
+    /// invariants, behind a pointer C can write through (a `*mut`), or any pointer if C
+    /// `gives` it. Only what C can see into counts: a number, an array or a `#[repr(C)]`
+    /// struct. What else a pointer points to C holds and does not write.
+    pub fn unasked_of_c(&self, ty: &Ty, gives: bool) -> Option<Ty> {
+        self.unasked_by_value(ty, gives, &mut Vec::new())
+    }
+
+    fn unasked_by_value(&self, ty: &Ty, gives: bool, seen: &mut Vec<(Ty, bool)>) -> Option<Ty> {
+        match ty {
+            Ty::Ptr(m, to) => self.unasked_behind(to, gives || *m, seen),
+            // C may call it, or be what it calls.
+            Ty::FnPtr(ps, r) => {
+                (ps.iter().chain([&**r])).find_map(|t| self.unasked_by_value(t, true, seen))
+            }
+            Ty::Adt(a, ..) if self.adts[*a].repr_c => {
+                (self.field_types(ty, 0).iter()).find_map(|f| self.unasked_by_value(f, gives, seen))
+            }
+            _ => None,
+        }
+    }
+
+    fn unasked_behind(&self, ty: &Ty, written: bool, seen: &mut Vec<(Ty, bool)>) -> Option<Ty> {
+        match ty {
+            Ty::Refined(..) if written => Some(ty.clone()),
+            Ty::Ptr(..) | Ty::FnPtr(..) => self.unasked_by_value(ty, written, seen),
+            Ty::Array(t, _) | Ty::Slice(t) => self.unasked_behind(t, written, seen),
+            Ty::Adt(a, ..) if self.adts[*a].repr_c => {
+                if written && self.has_invariants(*a) {
+                    return Some(ty.clone());
+                }
+                let at = (ty.clone(), written);
+                if seen.contains(&at) {
+                    return None;
+                }
+                seen.push(at);
+                (self.field_types(ty, 0).iter()).find_map(|f| self.unasked_behind(f, written, seen))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether values of `ty` are copied rather than moved, with no bounds in scope.
     pub fn is_copy(&self, ty: &Ty) -> bool {
         crate::traits::Solver::new(self, &[]).is_copy(ty)

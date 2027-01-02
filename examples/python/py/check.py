@@ -75,6 +75,30 @@ try:
 except ValueError:
     pass
 
+# A range's ends stay in order: a change that breaks that traps, and leaves no instance.
+r = stats.Range(1, 5)
+r.lo = 3
+r.shrink(1)
+assert (r.lo, r.hi) == (3, 4)
+
+
+def set_past(r):
+    r.lo = 9
+
+
+for change in (set_past, lambda r: r.shrink(2)):
+    r = stats.Range(3, 4)
+    try:
+        change(r)
+        raise AssertionError("a broken invariant traps")
+    except stats.Trap:
+        pass
+    try:
+        r.lo
+        raise AssertionError("a range left broken has no value")
+    except ValueError:
+        pass
+
 # An enum error: its variant's name and that variant's fields.
 assert stats.strict("123") == 123
 for text, variant, attrs in [

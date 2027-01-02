@@ -833,7 +833,10 @@ impl<'db> Compiler<'db> {
             DataRef::Code(Code::Drop(ty)) => self.glue(&ty)?.f,
             DataRef::Code(code @ (Code::Rebias(_) | Code::Shared(_))) => self.glue_fn(&code)?.f,
             DataRef::Code(
-                code @ (Code::AnonThunk(..) | Code::KeptThunk(..) | Code::CallOnce(_)),
+                code @ (Code::AnonThunk(..)
+                | Code::KeptThunk(..)
+                | Code::FromC(_)
+                | Code::CallOnce(_)),
             ) => self.declare_body(&code)?.f,
         })
     }

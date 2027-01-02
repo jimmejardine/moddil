@@ -275,7 +275,8 @@ pub(crate) fn compile_library(
     for &f in exports {
         c.roots
             .push(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
-        let (id, params, ret) = c.declare_fn(f, &[])?;
+        let code = c.mono.from_c(f);
+        let (id, params, ret) = c.declare_body(&code)?;
         targets.push((f, id, params, ret));
     }
     // The list again, from the exports, which are its roots now.

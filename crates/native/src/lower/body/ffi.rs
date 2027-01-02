@@ -31,8 +31,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let blocking = sig.is_blocking() && self.c.rt.preempt().is_some();
         let variadic = sig.is_variadic();
         let (params, ret): (Vec<Ty>, Ty) = (
-            sig.params.iter().map(|p| p.ty.clone()).collect(),
-            sig.ret.clone(),
+            (sig.params.iter().map(|p| self.c.items.plain(&p.ty))).collect(),
+            self.c.items.plain(&sig.ret),
         );
         let on = self.c.c_target()?;
         let cret = self.c.c_type(&ret)?;
@@ -207,6 +207,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         d: &PlaceRef<Self>,
     ) -> Result<(), CompileError> {
         let flags = ir::MemFlagsData::trusted();
+        let params: &[Ty] = &(params.iter().map(|p| self.c.items.plain(p))).collect::<Vec<_>>();
+        let ret = &self.c.items.plain(ret);
         let f = self.value(&args[0])?;
         let on = self.c.c_target()?;
         let cret = self.c.c_type(ret)?;

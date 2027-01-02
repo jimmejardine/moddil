@@ -1525,6 +1525,15 @@ impl Checker<'_> {
         let plain = sig.effects.is_empty() && sig.control == 0 && sig.fails == Ty::Never;
         // A struct in the pointer's type is one of C's (`ffi.types.2`).
         let c_types = self.items.is_c_scalar(&Ty::FnPtr(ps.clone(), r.clone()));
+        let unasked = self
+            .items
+            .unasked_of_c(&Ty::FnPtr(ps.clone(), r.clone()), true);
+        if let Some(t) = unasked.filter(|_| fits && plain && c_types) {
+            let (shown, range) = (Ty::FnPtr(ps, r), self.range(e));
+            let why = crate::validate::unasked_why(&shown, &t);
+            self.report(Code::E0222, range, why);
+            return true;
+        }
         if !fits || !plain || !c_types {
             let name = sig.name.clone();
             let why = if !c_types {

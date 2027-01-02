@@ -42,7 +42,8 @@ not a C type (E0222), nor a `Simd`'s lane (E0230).
 order declared from the lowest bit, takes its width (an integer's, odd widths included, `int`'s
 64, a `bool`'s 1, a packed struct's fields' together), with nothing between them, at most 128
 bits in all, and the struct is the unsigned integer of that width, stored as **num.types.3**
-says. It is not generic, and its fields are integers, `bool`s and packed structs (E0231). It
+says. It is not generic, its fields are integers, `bool`s and packed structs, and it has no
+invariants, as `from_bits` makes one of any bits (E0231). It
 implements the prelude's `Packed`: `s.to_bits()` is that integer, its `Bits` (`u9` for fields
 of 9 bits), and `S::from_bits(b)` the struct whose bits are `b`, so a register, a header or a
 packet reads and writes as one. A field is read and assigned as any struct's; it is some of the

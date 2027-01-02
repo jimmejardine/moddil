@@ -71,6 +71,11 @@ fn c_calls_the_library(static_lib: bool) {
         header.contains("ptrdiff_t moddil_back(size_t n, size_t end);"),
         "{header}"
     );
+    // A refined type is its base's in C.
+    assert!(
+        header.contains("int32_t moddil_snap(int32_t n, int32_t cell);"),
+        "{header}"
+    );
     // The C program, compiled and linked against the library.
     let t = target();
     let cc = cc::Build::new()
@@ -572,4 +577,34 @@ fn a_trap_in_a_callback_ends_the_process() {
         stderr.contains("it was in test \"the comparator traps\""),
         "{stderr}"
     );
+}
+
+/// What C gives a callback is asked the predicate of its type before the callback runs
+/// (`ffi.refine.1`): one that does not hold ends the process, as a trap in it does, though the
+/// callback here does nothing.
+#[test]
+fn a_callback_is_not_given_what_breaks_a_refinement() {
+    let dir = fresh("callback-refined");
+    write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"refined\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
+         [[exe]]\nmain = \"src/main.moddil\"\n",
+    );
+    write(
+        dir.join("src/main.moddil"),
+        "type Odd = i32 where self % 2 == 1;\n\nextern \"C\" {\n    fn signal(sig: i32, f: fn(Odd)) \
+         -> *const ();\n    fn raise(sig: i32) -> i32;\n}\n\nfn on_signal(sig: Odd) {}\n\nfn main() {\n    unsafe(\"the handler reads only what it is given\") {\n        \
+         signal(2, on_signal);\n        raise(2);\n    }\n}\n",
+    );
+    for runner in [None, Some("--interp")] {
+        let mut run = moddil();
+        run.arg("run").args(runner).arg(&dir);
+        let out = run.ran();
+        let stderr = &out.stderr;
+        assert_eq!(out.code, Some(70), "{runner:?}: {stderr}");
+        assert!(
+            stderr.contains("a Moddil function called from C; the process ends"),
+            "{runner:?}: {stderr}"
+        );
+    }
 }

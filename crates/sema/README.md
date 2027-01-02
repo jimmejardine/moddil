@@ -33,6 +33,9 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   which raises no second diagnostic.
 - An item is named by an id of its kind, never by a number: a table of items is an `IdVec`, which
   only its own kind's id indexes, so taking a function for a type does not compile.
+- No signature C sees lets it leave, or give, behind a pointer a refined value or a struct with
+  invariants, which nothing would ask (`unasked_of_c` in `src/items/questions.rs`,
+  `ffi.refine.2`): `conformance/2027/ffi/refined-errors`.
 - A diagnostic's code is one of `CODES`, and each has a test under `conformance/2027` that expects
   it.
 

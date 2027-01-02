@@ -1311,6 +1311,8 @@ impl Collector<'_> {
         self.report_found(found);
         let found = validate::packed_structs(&self.tree, from);
         self.report_found(found);
+        let found = validate::c_pointers(&self.tree, from);
+        self.report_found(found);
         let found = validate::overlap(&self.tree, from);
         self.report_found(found);
         let found = validate::entry_points(&self.tree, from);

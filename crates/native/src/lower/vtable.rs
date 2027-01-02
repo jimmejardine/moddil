@@ -95,7 +95,10 @@ impl<M: Target> Compiler<'_, M> {
             }
             // An anonymous impl's own method, through its thunk: a body like any other.
             DataRef::Code(
-                code @ (Code::AnonThunk(..) | Code::KeptThunk(..) | Code::CallOnce(_)),
+                code @ (Code::AnonThunk(..)
+                | Code::KeptThunk(..)
+                | Code::FromC(_)
+                | Code::CallOnce(_)),
             ) => Addr::Func(self.declare_body(&code)?.0),
         })
     }

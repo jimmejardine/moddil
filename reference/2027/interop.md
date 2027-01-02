@@ -20,8 +20,9 @@ run one at a time, the call is made as any other. On anything else it is E0222.
 **ffi.types.1** A C function's, and an `#[export]` function's, parameters and result have **C's
 types** (E0222 otherwise): the sized numbers but the 128-bit ones and `f16` and `bf16` (`i8` as `int8_t`, … `f64` as
 `double`), `usize` and `isize` (`size_t` and `ptrdiff_t`), `int` (`int64_t`), `bool` (C's `bool`), and raw pointers (`*const T` as `const T *`,
-`*mut T` as `T *`), to anything; a result may also be `()` (`void`). A struct crosses behind a
-pointer, or by value (**ffi.types.2**). Neither kind of function needs handlers, can fail, or
+`*mut T` as `T *`), to anything; a result may also be `()` (`void`). A refinement of a number is one
+too, as its base's type (**ffi.refine.1**). A struct crosses behind a pointer, or by value
+(**ffi.types.2**). Neither kind of function needs handlers, can fail, or
 suspends or spawns (E0222).
 
 **ffi.types.2** A `#[repr(C)]` struct that is not generic and whose fields are C's types (numbers,
@@ -30,12 +31,33 @@ suspends or spawns (E0222).
 registers, split into parts, or through a hidden pointer, by its size and its fields' types), and
 the header declares it so. `*const ()` and `*mut ()` are C's `const void *` and `void *`.
 
+**ffi.refine.1** A refinement (**refine.1**) that C gives by value is asked its predicate where
+Moddil takes it, as a conversion asks it, and so are those in the fields of a struct C gives by
+value, and then the struct's invariants (**contract.invariant.1**). One that does not hold traps,
+`refinement broken` or `invariant broken`: at the call, for the result of a C function and of a
+`fn` value (`fn abs(x: i32) -> Pos;` of 0); and for an argument C gives an `#[export]` function or
+a callback (**type.fnptr.1**), at the function's name, before any of it runs, as a trap in the
+function does.
+
+**ffi.refine.2** Nothing asks a value C reaches through a pointer, so a C function's, an
+`#[export]` function's or a `fn` type's signature is an error (E0222) where C could leave there,
+or give, a refined value its predicate does not hold of, or a struct its invariants do not. Such a
+signature has `*mut T` in a parameter of a C function or the result of an `#[export]` function, or
+a pointer of either kind in what C gives (a C function's result, an `#[export]` function's or a
+callback's parameter), where `T` is or has in its fields such a type, as C sees it: through
+`#[repr(C)]` structs, arrays and further pointers. A `*const T` given to C, which reads values
+that hold already, is allowed, and so is a pointer to a struct that is not `#[repr(C)]`, which C
+only holds. So is not a `&mut` borrow of such a value after a variadic function's parameters
+(**ffi.variadic.1**). C is given values of the base's type instead, and the refined one is made of
+them.
+
 **ffi.variadic.1** A C function whose last parameter is `...` is **variadic**, as C's
 `int printf(const char *format, ...)`: `fn printf(format: *const u8, ...) -> i32;`. Only a C
 function takes `...`, and only last (E0222). A call gives its parameters their arguments, by
 position (fewer is E0202, a named one E0215), and after them any number of further ones, each one
 of C's scalars (a sized number, `int`, `bool`, a raw pointer, a `fn` value) or a borrow of a sized
-value, which crosses as a pointer to it (E0222 otherwise: a struct is not passed so). Nothing says
+value, which crosses as a pointer to it (E0222 otherwise: a struct is not passed so, nor a
+`&mut` of a refined value, **ffi.refine.2**). Nothing says
 what types the function reads them as: each crosses as its own type after C's promotions, an
 integer narrower than 32 bits as an `int` of its value and an `f32` as a `double`, so an `int`
 (64 bits) is read as a `long long` and an `i32` as an `int`. They are passed as the platform's C
@@ -45,8 +67,8 @@ would be (Windows x64), or all on the stack (Apple's AArch64).
 
 **type.fnptr.1** `fn(A, B) -> R` is the type of a C function pointer: C's types only (sized
 numbers, `int`, `bool`, raw pointers, `fn` types, and structs by value, **ffi.types.2**; E0222
-otherwise, for a struct that is not one of C's where a value of the type is made or called), and
-no result for `void`.
+otherwise, for a struct that is not one of C's, or a pointer **ffi.refine.2** refuses, where a
+value of the type is made or called), and no result for `void`.
 Its values are C functions' addresses, and functions named where one is wanted: a free function,
 not generic, with the pointer's parameters and result, which needs no handlers, cannot fail and
 does not suspend or spawn (E0222 otherwise). C calls a Moddil function so given through a C-ABI
@@ -80,7 +102,10 @@ type's zero (0, `false`, a null pointer, a struct of zeros, or nothing), or, wit
 `#[export(on_trap = v)]`, the integer `v`, which is a value of the result's integer type (E0222
 otherwise). The library's `moddil_trapped()`, declared in its header, then gives 1 until the next
 call into the library on that thread, which sets it to 0 again; the trap's message goes to
-standard error. The library goes on working: a value the trap left behind is not dropped.
+standard error. The library goes on working: a value the trap left behind is not dropped, and
+what the call was lent through a pointer is as the trap left it, its refined values and its
+invariants not asked. So the `unsafe` block of a later call that reads it states that no call it
+was lent to trapped (**expr.unsafe.2**).
 
 **ffi.core.1** The `core` mod's `ffi` module ([source](core/ffi.moddil)), named only in a mod
 with the `ffi` capability (E0232), makes borrows of what C gives and hands boxes to C:
@@ -119,9 +144,12 @@ Calls release the GIL, and run one at a time.
 submodule of its module's path): an instance owns a value of it. Its inherent `pub fn`s are the
 class's: `new` (giving the struct) its constructor, the others taking `self` its methods, and
 those without `self` its static methods; its `pub` fields of the types above are properties,
-which can be set if they are numbers or `bool`. A method taking `self` by value takes the
-instance's value, as a move does: the instance has none after the call, and using it is
-`ValueError`. Structs cross to and from functions by `&`, `&mut`, or by value (cloned).
+which can be set if they are numbers or `bool`, its invariants then asked as of any change. A
+method taking `self` by value takes the instance's value, as a move does: the instance has none
+after the call, and using it is `ValueError`. So is one that a call could change, as its `&mut
+self` or a `&mut` argument, or whose property was being set, when that trapped: its refined values
+and invariants may not hold. A `#[repr(C)]` struct that has either is not exported (give Python
+one without `#[repr(C)]`). Structs cross to and from functions by `&`, `&mut`, or by value (cloned).
 
 **ffi.c.1** A mod's C code is a list of **parts**, each a `[[c]]` table in its manifest, built in
 order and linked in together: a run of the mod's code (native, or on the MIR interpreter) has it

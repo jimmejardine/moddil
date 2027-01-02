@@ -396,7 +396,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 `refine.pure.1`). Until the first group is closed, the pass that removes checks does not trust
 a refined place by its type.
 - Not shown closed:
-  - a refinement in an `extern` function's result or a callback's argument (FFI);
   - an `invariant`'s and a contract's calls are not asked what a predicate's are (what can
     differ for the same value over the program's instances, E1102): `invariant
     self.v.capacity() >= 8` is accepted, and a clone breaks it;

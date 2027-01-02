@@ -80,6 +80,8 @@ pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> ModId {
             tys(std::slice::from_ref(ty));
             None
         }
+        // Compiled with the function C calls through it.
+        Code::FromC(f) => mod_of_item(items, files, Item::Fn(*f)),
         Code::KeptThunk(ty, _, args) => {
             tys(std::slice::from_ref(ty));
             tys(args);

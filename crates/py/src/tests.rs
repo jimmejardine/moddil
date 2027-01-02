@@ -148,3 +148,34 @@ pub fn fine(x: int) -> int {
         ]
     );
 }
+
+/// A shim takes a pointer to an instance, which C could write through (`ffi.refine.2`).
+#[test]
+fn a_c_struct_with_invariants_is_not_a_class() {
+    let class = |repr: &str| {
+        bindings(&format!(
+            "
+#[export(python)]
+{repr}
+pub struct Span {{
+    pub lo: i32,
+    pub hi: i32,
+    invariant lo <= hi
+}}
+
+#[export(python)]
+pub fn fine(x: int) -> int {{
+    x
+}}
+"
+        ))
+    };
+    assert!(class("").is_ok());
+    let Err(problems) = class("#[repr(C)]") else {
+        panic!("C could write through a pointer to one")
+    };
+    assert!(
+        problems[0].starts_with("`Span` is `#[repr(C)]`"),
+        "{problems:?}"
+    );
+}

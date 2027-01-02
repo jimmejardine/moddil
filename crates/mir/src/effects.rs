@@ -85,6 +85,7 @@ impl Mono<'_> {
             | Code::Shared(_)
             | Code::AnonThunk(..)
             | Code::KeptThunk(..)
+            | Code::FromC(_)
             | Code::CallOnce(_) => false,
         }
     }

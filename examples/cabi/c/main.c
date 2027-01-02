@@ -38,6 +38,9 @@ int main(void) {
     if (moddil_back(n, 4) != -6) return 16;
     /* Moddil calls a variadic C function. */
     if (moddil_total(2.0, 1.0, 0.5f, 4.0) != 11.0) return 17;
+    /* A refined argument is an ordinary one to C, checked on the way in. */
+    if (moddil_snap(17, 5) != 15 || moddil_trapped()) return 18;
+    if (moddil_snap(17, 0) != 0 || !moddil_trapped()) return 19;
     puts("C called Moddil: every result is right");
     return 0;
 }

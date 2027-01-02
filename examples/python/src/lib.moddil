@@ -137,6 +137,28 @@ impl Counter {
     }
 }
 
+/// A range of numbers, whose ends are always in order: setting one past the other traps, and
+/// the instance is given up.
+#[export(python)]
+#[derive(Clone, Debug)]
+pub struct Range {
+    pub lo: int,
+    pub hi: int,
+    invariant lo <= hi,
+}
+
+impl Range {
+    /// `Range(lo, hi)` in Python.
+    pub fn new(lo: int, hi: int) -> Range {
+        Range { lo, hi }
+    }
+
+    /// Takes `n` off the top.
+    pub fn shrink(&mut self, n: int) {
+        self.hi -= n;
+    }
+}
+
 /// `n` values from `start`, by `step`: a `Vec<int>` as `stats.Array`.
 #[export(python)]
 pub fn steps(start: int, n: int, step: int) -> Vec<int> {

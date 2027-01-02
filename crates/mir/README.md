@@ -31,6 +31,10 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   (`src/validate.rs`).
 - A check is removed only where the pass proved it: `python tools/ci.py verify` runs compiled code
   with each removed check kept, and traps where the pass was wrong.
+- No value C gives by value is a refined one, or a struct with invariants, before it was asked
+  (`ffi.refine.1`): `given_by_c` in `src/build/exprs.rs` for a C function's result, and
+  `Code::FromC` in `src/glue.rs`, which is what each runner has C call, for an argument
+  (`conformance/2027/ffi/refined`).
 - What the ownership checker accepts and refuses is `conformance/2027/borrows` and
   `conformance/2027/ownership`.
 

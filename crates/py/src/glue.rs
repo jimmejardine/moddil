@@ -210,7 +210,10 @@ static PyType_Slot slots_Array[] = {
 
 /// The message for an instance whose value is gone, or was never made.
 fn no_value(s: &str) -> String {
-    format!("the {s} has no value: it was never made, or a method taking it by value took it")
+    format!(
+        "the {s} has no value: it was never made, a method taking it by value took it, or a call \
+         that could change it trapped"
+    )
 }
 
 /// The C type of a shim's parameter or out-parameter.
@@ -477,9 +480,20 @@ fn call_body(g: &Gen<'_>, c: &Callable, self_h: Option<&str>, fail_value: &str) 
             g.cname(e)
         );
     }
+    // What the call could change is left as the trap left it, where nothing asked its
+    // refined values and its invariants: the instance has no value now (`ffi.python.2`).
+    let mut gone = String::new();
+    if c.receiver == Some(Recv::Mut) {
+        gone.push_str("((Obj *)self)->h = NULL; ");
+    }
+    for (i, (_, t)) in c.params.iter().enumerate() {
+        if matches!(t, PyTy::Struct(_, Some(true))) {
+            let _ = write!(gone, "((Obj *)o{i})->h = NULL; ");
+        }
+    }
     let _ = writeln!(
         s,
-        "    if (st == 2) {{ PyErr_SetString(Trap, \"the Moddil code trapped\"); return {fail_value}; }}"
+        "    if (st == 2) {{ {gone}PyErr_SetString(Trap, \"the Moddil code trapped\"); return {fail_value}; }}"
     );
     s
 }
@@ -874,7 +888,7 @@ fn properties(g: &Gen<'_>, c: &mut String, a: AdtId) -> Vec<String> {
             let (code, args) = convert_in(g, "value", "x", &t, &f, "return -1;");
             let _ = writeln!(
                 c,
-                "\nstatic int {cs}_set_{f}(PyObject *self, PyObject *value, void *closure) {{\n    (void)closure;\n    void *h = ((Obj *)self)->h;\n    if (value == NULL || h == NULL) {{ PyErr_SetString(PyExc_TypeError, \"{f} cannot be deleted\"); return -1; }}\n{code}    int32_t st;\n    LOCKED(st, __py_{cs}_set_{f}(h, {}));\n    (void)st;\n    return 0;\n}}",
+                "\nstatic int {cs}_set_{f}(PyObject *self, PyObject *value, void *closure) {{\n    (void)closure;\n    void *h = ((Obj *)self)->h;\n    if (value == NULL || h == NULL) {{ PyErr_SetString(PyExc_TypeError, \"{f} cannot be deleted\"); return -1; }}\n{code}    int32_t st;\n    LOCKED(st, __py_{cs}_set_{f}(h, {}));\n    if (st == 2) {{ ((Obj *)self)->h = NULL; PyErr_SetString(Trap, \"the Moddil code trapped\"); return -1; }}\n    return 0;\n}}",
                 args.join(", ")
             );
             format!("(setter){cs}_set_{f}")

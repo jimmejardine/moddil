@@ -23,6 +23,8 @@ stubs.
   (`src/lib.rs`).
 - A type that does not cross is refused by name, with every other such problem, and nothing is
   written (`src/tests.rs`, which keeps the three texts of a small mod).
+- An instance that a trapped call could have changed is given up, so Python never sees a value its
+  refinements or invariants do not hold of (`call_body` in `src/glue.rs`, `ffi.python.2`).
 - A wheel built from the texts imports and runs: `crates/moddil/tests/python.rs`.
 
 ## How to check a change

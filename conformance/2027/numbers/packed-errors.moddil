@@ -24,3 +24,11 @@ struct Small {
 fn write(s: &mut Small) {
     let r = &mut s.a;  //~ E0231
 }
+
+// `from_bits` makes one of any bits, so nothing could be relied on.
+#[repr(packed)]
+struct Ordered {  //~ E0231
+    lo: u4,
+    hi: u4,
+    invariant lo <= hi,
+}
