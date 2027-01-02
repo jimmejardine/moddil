@@ -1,0 +1,22 @@
+// covers: comptime.template.field.6
+
+#[derive_by(defaults)]
+trait Defaults {
+    fn defaults() -> bool;
+}
+
+const fn defaults(t: type) -> Impl<Defaults> {
+    impl Defaults for t {
+        fn defaults() -> bool {
+            inline for f in fields(t) {
+                let made = try { f.inherited_default()? };  //~ E1007
+            }
+            true
+        }
+    }
+}
+
+#[derive(Defaults)]
+struct Plain {
+    n: int,
+}

@@ -5,7 +5,7 @@
 //! `if const c { … } else { … }` is the branch `c` chooses, `c` being such reflection. What
 //! comes out is ordinary HIR, checked like hand-written code.
 
-use crate::items::LangType;
+use crate::items::{LangTrait, LangType};
 use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
@@ -1293,6 +1293,46 @@ impl Lowerer<'_> {
             .and_then(|(_, func)| func)
     }
 
+    /// The default the refinement `ty` has from its base (`comptime.template.field.6`), made with
+    /// its `new`, a call that may fail: of its base's default, made so too, and its error passed
+    /// on, where that is a refinement that has it from its own base. `None` if `ty` has none from
+    /// it.
+    fn inherited_default(&mut self, ty: &Ty, range: TextRange) -> Option<ExprId> {
+        let trait_ref = self.items.lang_ref(LangTrait::Default)?;
+        let func = *self.items.traits[trait_ref.trait_].methods.first()?;
+        let mut solver = crate::traits::Solver::new(self.items, &[]);
+        let mut news = Vec::new();
+        let mut of = ty.clone();
+        while let Ty::Refined(t, _, given) = &of
+            && solver.inherits(&of, &trait_ref)
+            && let Some(r) = &self.items.types[*t].refinement
+        {
+            news.push((r.new, given.to_vec()));
+            of = self.items.base(&of);
+        }
+        if news.is_empty() {
+            return None;
+        }
+        let callee = ExprKind::TraitFn {
+            trait_: trait_ref.trait_,
+            func,
+            trait_args: Vec::new(),
+            args: None,
+        };
+        let callee = self.alloc(callee, range);
+        let args = Vec::new();
+        let mut made = self.alloc(ExprKind::Call { callee, args }, range);
+        for (k, (func, args)) in news.into_iter().rev().enumerate() {
+            if k > 0 {
+                made = self.alloc(ExprKind::Question(made), range);
+            }
+            let callee = self.alloc(ExprKind::Fn { func, args }, range);
+            let args = vec![made];
+            made = self.alloc(ExprKind::Call { callee, args }, range);
+        }
+        Some(made)
+    }
+
     /// `f.is_refined()` and `f.new(e)` of reflected field `k`, and its attributes
     /// (`comptime.template.field.4`).
     pub(super) fn reflected_call(
@@ -1390,13 +1430,23 @@ impl Lowerer<'_> {
                     self.missing(range)
                 }
             },
+            ("inherited_default", []) => self.inherited_default(&ty, range).unwrap_or_else(|| {
+                self.report(
+                    Code::E1007,
+                    range,
+                    "`f.inherited_default()` is the default a refined field's type has from its \
+                     base; this field's has none from it (ask `f.inherits(Default)` with \
+                     `if const`)",
+                );
+                self.missing(range)
+            }),
             _ => {
                 self.report(
                     Code::E1007,
                     range,
                     format!(
                         "a reflected field has `name`, `is_refined()`, `new(e)`, \
-                         `has_default()` and `default()`, not `{method}`"
+                         `inherited_default()`, `has_default()` and `default()`, not `{method}`"
                     ),
                 );
                 self.missing(range)

@@ -1,0 +1,73 @@
+// covers: comptime.template.field.6, refine.base.2
+
+/// Each field's default, where its type has one from its base, or why it has none.
+#[derive_by(defaults)]
+trait Defaults {
+    fn defaults() -> Vec<String>;
+}
+
+const fn defaults(t: type) -> Impl<Defaults> {
+    impl Defaults for t {
+        fn defaults() -> Vec<String> {
+            let mut out = Vec::new();
+            inline for f in fields(t) {
+                out.push(if const f.inherits(Default) {
+                    let made = try { f.inherited_default()? };
+                    match made {
+                        Ok(v)  => fmt"{f.name}: {v:?}",
+                        Err(e) => fmt"{f.name}: no {e.ty}",
+                    }
+                } else {
+                    fmt"{f.name} not"
+                });
+            }
+            out
+        }
+    }
+}
+
+type Small = int where self < 10;
+
+type Tiny = Small where self < 5;
+
+type Pos = int where self > 0;
+
+type Big = Pos where self > 100;
+
+type NotZero = Small where self != 0;
+
+type Own = int where self > 0;
+
+impl Default for Own {
+    fn default() -> Own {
+        7
+    }
+}
+
+type OfOwn = Own where self < 10;
+
+type OfOwnBig = Own where self > 10;
+
+#[derive(Defaults)]
+struct All {
+    plain: int,
+    small: Small,
+    tiny: Tiny,
+    big: Big,
+    not_zero: NotZero,
+    own: Own,
+    of_own: OfOwn,
+    of_own_big: OfOwnBig,
+}
+
+test "each refinement's `new` makes it, the innermost first" {
+    let all = All::defaults();
+    assert(all[0].as_str() == "plain not");
+    assert(all[1].as_str() == "small: 0");
+    assert(all[2].as_str() == "tiny: 0");
+    assert(all[3].as_str() == "big: no Pos");
+    assert(all[4].as_str() == "not_zero: no NotZero");
+    assert(all[5].as_str() == "own not");
+    assert(all[6].as_str() == "of_own: 7");
+    assert(all[7].as_str() == "of_own_big: no OfOwnBig");
+}

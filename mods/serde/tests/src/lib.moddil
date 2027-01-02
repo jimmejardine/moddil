@@ -619,3 +619,54 @@ test "a tuple of up to twelve elements is an array of as many" {
     };
     assert(short.is_err());
 }
+
+type AtLeastOne = int where self >= 1;
+
+type AtLeastTwo = AtLeastOne where self >= 2;
+
+type Countable = int where self >= 0;
+
+type Few = Countable where self < 5;
+
+type Chosen = int where self >= 1;
+
+impl Default for Chosen {
+    fn default() -> Chosen {
+        3
+    }
+}
+
+type ChosenOnce = Chosen where self < 9;
+
+#[derive(Deserialize)]
+struct Nested {
+    #[default]
+    few: Few,
+    #[default]
+    chosen: ChosenOnce,
+}
+
+#[derive(Deserialize, Debug)]
+struct Broken {
+    #[default]
+    level: AtLeastTwo,
+}
+
+#[derive(Deserialize, Debug)]
+struct Skipped {
+    #[serde(skip)]
+    level: AtLeastTwo,
+}
+
+test "a refinement of a refinement left out is its base's default, or refused" {
+    let n: Nested = json::decode("{}")?;
+    assert(n.few == 0 && n.chosen == 3);
+    let r: Result<Broken, serde::DecodeError> = try { json::decode("{}")? };
+    let why = match r {
+        Ok(_)  => String::new(),
+        Err(e) => e.reason().to_string(),
+    };
+    assert(why.as_str() == "`level`: 0 is not a AtLeastOne (self >= 1)");
+    let r: Result<Skipped, serde::DecodeError> = try { json::decode("{}")? };
+    assert(r.is_err());
+}

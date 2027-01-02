@@ -282,7 +282,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         f.default()
                                     } else {
                                         if const f.inherits(Default) {
-                                            try { f.new(Default::default())? } catch {
+                                            try { f.inherited_default()? } catch {
                                                 e => fail(DecodeError::refused(f.name, e)),
                                             }
                                         } else {
@@ -308,7 +308,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                                         if const f.inherits(Default) {
-                                            try { f.new(Default::default())? } catch {
+                                            try { f.inherited_default()? } catch {
                                                 e => fail(DecodeError::refused(key, e)),
                                             }
                                         } else {
@@ -358,7 +358,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         f.default()
                                     } else {
                                         if const f.inherits(Default) {
-                                            try { f.new(Default::default())? } catch {
+                                            try { f.inherited_default()? } catch {
                                                 e => fail(DecodeError::refused(f.name, e)),
                                             }
                                         } else {
@@ -384,7 +384,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                         f.default()
                                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                                         if const f.inherits(Default) {
-                                            try { f.new(Default::default())? } catch {
+                                            try { f.inherited_default()? } catch {
                                                 e => fail(DecodeError::refused(key, e)),
                                             }
                                         } else {
@@ -408,7 +408,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                         f.default()
                     } else {
                         if const f.inherits(Default) {
-                            try { f.new(Default::default())? } catch {
+                            try { f.inherited_default()? } catch {
                                 e => fail(DecodeError::refused(f.name, e)),
                             }
                         } else {
@@ -434,7 +434,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                         f.default()
                     } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
                         if const f.inherits(Default) {
-                            try { f.new(Default::default())? } catch {
+                            try { f.inherited_default()? } catch {
                                 e => fail(DecodeError::refused(key, e)),
                             }
                         } else {

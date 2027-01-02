@@ -237,6 +237,7 @@ way, it is an error (E1007).
   ([refine.trait.1](refinements.md)) what they are for that field;
 - `f.is_option()` and `f.is_default()` (**comptime.template.field.3**);
 - `f.has_default()` and `f.default()` (**comptime.template.field.5**);
+- `f.inherited_default()` (**comptime.template.field.6**);
 - `f.doc`, its doc comment (**comptime.template.doc.1**);
 - `f.has_attr("k")`, `f.attr("k")`, `f.attr_or("k", e)` and `f.error("why")`
   (**comptime.template.field.4**).
@@ -259,6 +260,12 @@ where the template's code is as a literal that leaves the field out computes it;
 without one it is an error (E1007). A derive that makes a value from less than all of its
 fields, as `moddil/serde`'s `Deserialize` and `moddil/cli`'s `Cli` do, gives such a field its
 default.
+
+**comptime.template.field.6** `f.inherited_default()`, of a field `f.inherits(Default)` holds of,
+is the default its type has from its base, made with the refinement's `new`: so it fails with a
+`RefinementError`, where `Default::default()` would trap, if the base's default breaks the
+refinement. Of a refinement of a refinement that has its `Default` from its own base too, it is
+made with each one's `new`, the innermost first. Of any other field it is an error (E1007).
 
 **comptime.template.field.4** A template reads the attributes its derive function declares
 (**comptime.derive.reads.1**) on a reflected field `f`, and the same way on a reflected variant

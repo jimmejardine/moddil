@@ -31,11 +31,6 @@ the first run after a while with none, and WSL said afterwards that it had been 
 WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
 to say.
 
-**P196. A left-out `#[default]` field traps in `serde`** (`mods/serde`; S). Where its refinement is
-of another refinement that has its `Default` from its base (`type A = int where self >= 1; type B
-= A where self >= 2;`), reading a text that leaves the field out traps: making the `A` breaks it,
-before the `B` is tried. It should be a `DecodeError`, as for a refinement of a plain type.
-
 **P198. Dropping a hundred thousand `Vec`s takes half a minute** (`crates/rt`; S). Natively on
 Windows: a `Vec<Vec<int>>` of 200,000, half of them empty, walked by value (`for v in a { }`)
 takes 83 s. A `HashMap` does so as it grows (`for bucket in old`), so the insert that takes one
