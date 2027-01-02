@@ -1,0 +1,16 @@
+[mod]
+name = "config_values"
+edition = "2027"
+
+[config]
+LIMIT = 4
+OFFSET = -2
+TRACING = false
+STORE = "disk"
+
+[configurations.large]
+LIMIT = 300
+STORE = "memory"
+
+[dependencies]
+dep = { path = "dep", configuration = "wide" }

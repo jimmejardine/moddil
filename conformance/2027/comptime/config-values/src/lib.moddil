@@ -1,0 +1,70 @@
+// covers: comptime.config.1, comptime.config.2, comptime.config.3
+
+const DOUBLE: int = config.LIMIT * 2;
+const STORE: &str = config.STORE;
+
+struct Table {
+    rows: [int; config.LIMIT],
+}
+
+struct Grid<const N: int> {}
+
+impl<const N: int> Grid<N> {
+    fn size(&self) -> int {
+        N
+    }
+}
+
+struct Named<const S: &str> {}
+
+impl<const S: &str> Named<S> {
+    fn name(&self) -> &str {
+        S
+    }
+}
+
+struct Settings {
+    LIMIT: int,
+}
+
+const fn half(n: int) -> int {
+    n / 2
+}
+
+test "a value is of its type" {
+    let n: int = config.LIMIT;
+    (n, config.OFFSET, config.TRACING, config.STORE)  // => (4, -2, false, "disk")
+}
+
+test "a number is an int, and takes part in arithmetic" {
+    config.LIMIT + config.OFFSET  // => 2
+}
+
+test "a const item and a const fn take one" {
+    (DOUBLE, STORE, const { half(config.LIMIT) })  // => (8, "disk", 2)
+}
+
+test "a length may be one, and arithmetic on it" {
+    let t = Table { rows: [7; config.LIMIT] };
+    let xs = [0; config.LIMIT + 1];
+    let g: Grid<{ config.LIMIT * 3 }> = Grid {};
+    (t.rows.len(), xs.len(), g.size())  // => (4, 5, 12)
+}
+
+test "a const argument of another type may be one" {
+    let n: Named<{ config.STORE }> = Named {};
+    n.name()  // => "disk"
+}
+
+test "text is compared in a condition" {
+    if const config.STORE == "disk" && config.STORE != "memory" { 1 } else { 2 }  // => 1
+}
+
+test "a local called `config` is itself" {
+    let config = Settings { LIMIT: 9 };
+    config.LIMIT  // => 9
+}
+
+test "each mod reads its own" {
+    (dep::width(), dep::WIDTH)  // => (16, 16)
+}

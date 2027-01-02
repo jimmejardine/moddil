@@ -1,0 +1,26 @@
+// covers: comptime.config.3, comptime.config.check.1
+
+fn undeclared() -> int {
+    config.LIMITS  //~ E1007
+}
+
+fn of_its_type() -> u8 {
+    config.LIMIT  //~ E0201
+}
+
+fn not_a_number() -> int {
+    config.STORE  //~ E0201
+}
+
+struct NotALength {
+    rows: [int; config.TRACING],  //~ E0201
+}
+
+fn text_has_no_order() -> int {
+    if const config.STORE < "e" { 1 } else { 2 }  //~ E1007
+}
+
+// As it is by default this is 60; in the configuration `negative` it divides by zero.
+struct InOneConfiguration {
+    rows: [int; 300 / (config.LIMIT + 1)],  //~ E0201
+}

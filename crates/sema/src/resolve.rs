@@ -8,6 +8,7 @@ use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
+use moddil_syntax::target::ConfigValue;
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::{Def, GenericParam, ItemTree, Pred};
@@ -852,6 +853,7 @@ pub(crate) fn const_name(
         crate::constfold::Name::Path(segs) => const_named(scope, segs),
         crate::constfold::Name::Call(_) if scope.derived => None,
         crate::constfold::Name::Call(range) => scope.tree.call_length(scope.module, range),
+        crate::constfold::Name::Config(name) => config_int(scope.tree, scope.module, name),
     }
 }
 
@@ -2209,6 +2211,44 @@ pub(crate) fn bounds(
     out
 }
 
+/// What `config.NAME` is as a value in `module` (`comptime.config.3`): its mod's, or why it has
+/// none. `None` where `config` is an item of the module's that has a value.
+pub(crate) fn config_value(
+    tree: &ItemTree,
+    module: ModuleId,
+    name: &str,
+) -> Option<Result<ConfigValue, String>> {
+    if let Ok((Def::Fn(_), _)) = tree.path(module, &["config"]) {
+        return None;
+    }
+    let config = tree
+        .mods
+        .get(tree.modules[module].mod_)
+        .map_or(&[][..], |m| &m.config[..]);
+    let found = config.iter().find(|(n, _)| n == name);
+    Some(found.map(|(_, v)| v.clone()).ok_or_else(|| {
+        format!(
+            "the mod's configuration has no `{name}`: its manifest's `[config]` declares its \
+             values"
+        )
+    }))
+}
+
+/// [`config_value`], of a number.
+pub(crate) fn config_int(
+    tree: &ItemTree,
+    module: ModuleId,
+    name: &str,
+) -> Option<Result<i64, String>> {
+    Some(config_value(tree, module, name)?.and_then(|v| match v {
+        ConfigValue::Int(n) => Ok(n),
+        v => Err(format!(
+            "`config.{name}` is of type `{}`, not `int`",
+            v.type_name()
+        )),
+    }))
+}
+
 /// Whether `cond`, an `if const` condition that chooses a type or items of `module` outside a
 /// template, holds for what `tree`'s program is checked for (`comptime.config.type.1`).
 fn setting_holds(
@@ -2231,7 +2271,7 @@ fn setting_holds(
 pub(crate) fn decide(
     cond: &ast::Expr,
     target: &moddil_syntax::target::Target,
-    config: &[(String, moddil_syntax::target::ConfigValue)],
+    config: &[(String, ConfigValue)],
 ) -> Result<bool, (TextRange, String)> {
     let at = cond.syntax().text_range();
     let pred = moddil_syntax::target::Pred::from_expr(cond)?;

@@ -8,6 +8,8 @@
 //! a length or a const argument, or say that a literal is of a refinement. Whether the build is a
 //! debug one (`target.debug`) is part of the target. The conditions are read from the files'
 //! syntax, before anything is collected, so a program with none is checked once, as it always was.
+//! A value of the configuration that is used as one (`config.LIMIT`) is another in each
+//! configuration that changes it, so it distinguishes them as a condition does.
 //! Code that names `usize` or `isize` is a condition too: compile-time code may find another value
 //! of one where a pointer is 32 bits wide (`num.types.2`).
 
@@ -15,8 +17,8 @@ use moddil_project::Project;
 
 use crate::{Db, Diagnostic, FileId, ModId, Program};
 use moddil_syntax::SyntaxKind as K;
-use moddil_syntax::ast;
-use moddil_syntax::target::{Arch, Field, Os, Pred, Target};
+use moddil_syntax::ast::{self, AstNode};
+use moddil_syntax::target::{Arch, ConfigValue, Field, Os, Pred, Target};
 
 /// What a program is checked for: a target, and a configuration of the mod being built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,12 +46,21 @@ const TARGETS: [(Os, Arch); 7] = [
 pub struct Settings {
     /// Each condition: the mod it is in, and the predicate.
     conditions: Vec<(ModId, Pred)>,
-    /// The settings that differ, the one the project is read for first, each with how its
-    /// conditions go.
-    distinct: Vec<(Setting, Vec<bool>)>,
+    /// The values of the configuration of the mod being built that its code uses as values.
+    used: Vec<String>,
+    /// The settings that differ, the one the project is read for first, each with what it
+    /// decides.
+    distinct: Vec<(Setting, Decided)>,
     /// A branch of the mod being built that no setting takes, which nothing checks: an error
     /// (`comptime.config.check.1`).
     untaken: Vec<Diagnostic>,
+}
+
+/// What a setting decides: how each condition goes, and each value of the configuration used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Decided {
+    conditions: Vec<bool>,
+    values: Vec<Option<ConfigValue>>,
 }
 
 impl Settings {
@@ -94,6 +105,7 @@ impl Settings {
         }
         let mut out = Settings {
             conditions,
+            used: used(project),
             distinct: Vec::new(),
             untaken: Vec::new(),
         };
@@ -153,8 +165,13 @@ impl Settings {
 
     /// How each condition goes under `setting`. One that is not of its mod's configuration
     /// is reported where it is checked, and goes neither way here.
-    fn goes(&self, project: &Project, setting: &Setting) -> Vec<bool> {
-        self.conditions
+    fn goes(&self, project: &Project, setting: &Setting) -> Decided {
+        let own = &project.mods[0].config;
+        let own = own.values_of(setting.configuration.as_deref());
+        let own = own.unwrap_or_default();
+        let value = |name: &String| own.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let conditions = self
+            .conditions
             .iter()
             .map(|(m, p)| {
                 let config = &project.mods[m.index()].config;
@@ -167,7 +184,11 @@ impl Settings {
                     .and_then(|v| p.configured(&v).ok())
                     .is_some_and(|p| p.eval(&setting.target))
             })
-            .collect()
+            .collect();
+        Decided {
+            conditions,
+            values: self.used.iter().map(value).collect(),
+        }
     }
 
     /// The settings that differ: the first is the one the project was read for.
@@ -252,6 +273,48 @@ impl Settings {
         }
         parts.join(", ")
     }
+}
+
+/// The values of the configuration of `project`'s own mod that its code uses as values
+/// (`comptime.config.3`), not in an `if const` condition: each once.
+fn used(project: &Project) -> Vec<String> {
+    let mut out = Vec::new();
+    let config = &project.mods[0].config;
+    if config.named.is_empty() {
+        return out;
+    }
+    for f in &project.files {
+        if f.mod_ != 0 || !f.text.contains("config") {
+            continue;
+        }
+        let root = moddil_syntax::parse(&f.text).syntax();
+        for node in root.descendants_of(|k| k == K::FIELD_EXPR) {
+            let Some(name) = ast::Expr::cast(node.clone())
+                .and_then(|e| moddil_syntax::target::config(&e))
+                .filter(|n| config.defaults.iter().any(|(d, _)| d == n))
+            else {
+                continue;
+            };
+            if !out.contains(&name) && !in_condition(&node) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `node` is in the condition of an `if const`.
+fn in_condition(node: &moddil_syntax::SyntaxNode) -> bool {
+    let up: Vec<_> = node.ancestors().collect();
+    up.windows(2).any(|w| {
+        let (of, parent) = (&w[0], &w[1]);
+        let chooses = match parent.kind() {
+            K::IF_TYPE | K::ITEM_IF => true,
+            K::IF_EXPR => parent.token(K::CONST_KW).is_some(),
+            _ => false,
+        };
+        chooses && (parent.children().find_map(ast::Expr::cast)).is_some_and(|c| c.syntax() == of)
+    })
 }
 
 /// The mods of `project` whose code names `usize` or `isize`, each once. What compile-time code

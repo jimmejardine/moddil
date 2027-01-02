@@ -193,6 +193,8 @@ pub enum ExprKind {
     /// An `if const` condition on the target (`comptime.target.1`): a `bool` known when the
     /// program is compiled for one, so only one branch is compiled; both are checked.
     TargetIs(moddil_syntax::target::Pred),
+    /// `config.NAME` (`comptime.config.3`): its value, a `bool`, an `int` or a `&str`.
+    Config(moddil_syntax::target::ConfigValue),
     /// `()`.
     Unit,
     /// A `char` literal.
@@ -553,6 +555,7 @@ impl ExprKind {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::TargetIs(_)
+            | ExprKind::Config(_)
             | ExprKind::Unit
             | ExprKind::Char(_)
             | ExprKind::Str(_)

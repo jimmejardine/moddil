@@ -3,6 +3,7 @@
 use crate::items::{LangTrait, LangType};
 use moddil_cast::Fit;
 use moddil_syntax::TextRange;
+use moddil_syntax::target::ConfigValue;
 
 use crate::hir::{Arm, ExprId, ExprKind};
 use crate::{AdtId, Callee, Code, Diagnostic, Home, Item, Ty};
@@ -117,6 +118,11 @@ impl Checker<'_> {
                 self.with_literal_unit(e, t)
             }
             ExprKind::Bool(_) | ExprKind::TargetIs(_) => Ty::Bool,
+            ExprKind::Config(v) => match v {
+                ConfigValue::Bool(_) => Ty::Bool,
+                ConfigValue::Int(_) => Ty::Int,
+                ConfigValue::Str(_) => Ty::reference(false, Ty::Str),
+            },
             ExprKind::Unit => Ty::Unit,
             ExprKind::Char(_) => Ty::Char,
             ExprKind::Str(_) => Ty::reference(false, Ty::Str),

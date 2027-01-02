@@ -316,7 +316,6 @@ and padding.
 **P100. Compile-time configuration** (`crates/syntax`, `crates/sema`; each M;
 `comptime.config.1` and after)
 - `if const` around a struct's fields, an enum's variants, and an impl's or a trait's members.
-- A configuration's value as an expression (`config.PRECISION` as an `int`), and text values.
 - The language server finds a program's settings only when it reads the program: a condition
   added while editing counts after the next reload.
 - Each setting is collected and checked whole. Sharing what the settings agree on (the mods no

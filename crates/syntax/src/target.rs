@@ -98,12 +98,25 @@ pub enum Field {
 }
 
 /// A value of a mod's configuration (`comptime.config.1`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ConfigValue {
     /// `true` or `false`.
     Bool(bool),
     /// A whole number.
     Int(i64),
+    /// Text.
+    Str(String),
+}
+
+impl ConfigValue {
+    /// The type `config.NAME` has (`comptime.config.3`).
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            ConfigValue::Bool(_) => "bool",
+            ConfigValue::Int(_) => "int",
+            ConfigValue::Str(_) => "&str",
+        }
+    }
 }
 
 impl std::fmt::Display for ConfigValue {
@@ -111,6 +124,7 @@ impl std::fmt::Display for ConfigValue {
         match self {
             ConfigValue::Bool(b) => write!(f, "{b}"),
             ConfigValue::Int(n) => write!(f, "{n}"),
+            ConfigValue::Str(s) => write!(f, "{s:?}"),
         }
     }
 }
@@ -157,11 +171,16 @@ impl Cmp {
         }
     }
 
-    /// Whether `a` compares so with `b`: `None` if they are not of one kind, or are `bool`s
+    /// Whether `a` compares so with `b`: `None` if they are not of one kind, or are `bool`s or text
     /// compared for order.
-    fn holds(self, a: ConfigValue, b: ConfigValue) -> Option<bool> {
+    fn holds(self, a: &ConfigValue, b: &ConfigValue) -> Option<bool> {
         match (a, b) {
             (ConfigValue::Bool(a), ConfigValue::Bool(b)) => match self {
+                Cmp::Eq => Some(a == b),
+                Cmp::Ne => Some(a != b),
+                _ => None,
+            },
+            (ConfigValue::Str(a), ConfigValue::Str(b)) => match self {
                 Cmp::Eq => Some(a == b),
                 Cmp::Ne => Some(a != b),
                 _ => None,
@@ -258,13 +277,14 @@ impl Pred {
                          declares its values"
                     ));
                 };
-                match cmp.holds(*value, *literal) {
+                match cmp.holds(value, literal) {
                     Some(b) => Pred::Bool(b),
                     None => {
                         return Err(format!(
                             "`config.{name}` is `{value}`, which is not compared so with \
                              `{literal}`: a `bool` is used as it is or compared with `==` \
-                             or `!=`, a number compared with a number"
+                             or `!=`, a number compared with a number, and text with text by \
+                             `==` or `!=`"
                         ));
                     }
                 }
@@ -345,8 +365,8 @@ impl Pred {
                     None => Err((
                         other.syntax().text_range(),
                         format!(
-                            "`config.{name}` is compared with a literal, `true`, `false` or a \
-                             whole number"
+                            "`config.{name}` is compared with a literal: `true`, `false`, a whole \
+                             number or a string"
                         ),
                     )),
                 }
@@ -407,7 +427,7 @@ fn field(e: &ast::Expr) -> Option<&'static str> {
 }
 
 /// The value of the configuration `e` names: `TRACING` for `config.TRACING`.
-fn config(e: &ast::Expr) -> Option<String> {
+pub fn config(e: &ast::Expr) -> Option<String> {
     let ast::Expr::Field(n) = e else {
         return None;
     };
@@ -418,8 +438,14 @@ fn config(e: &ast::Expr) -> Option<String> {
     Some(ast::member_name(n)?.text().to_string())
 }
 
-/// The literal `e` is: `true`, `false`, or a whole number, with a `-` if written.
+/// The literal `e` is: `true`, `false`, a string, or a whole number, with a `-` if written.
 fn literal(e: &ast::Expr) -> Option<ConfigValue> {
+    if let ast::Expr::Literal(n) = e
+        && let Some(t) = n.token(K::STRING).or_else(|| n.token(K::RAW_STRING))
+    {
+        let text = crate::literal::string_value(t.text()).ok()?;
+        return Some(ConfigValue::Str(text));
+    }
     let text: String = e
         .syntax()
         .text()
@@ -499,6 +525,10 @@ mod tests {
         let values = vec![
             ("TRACING".to_string(), ConfigValue::Bool(true)),
             ("PRECISION".to_string(), ConfigValue::Int(64)),
+            (
+                "STORE".to_string(),
+                ConfigValue::Str("disk a_b".to_string()),
+            ),
         ];
         let holds = |text: &str| {
             let p = Pred::parse(text).expect("a predicate");
@@ -515,11 +545,16 @@ mod tests {
         assert!(holds(
             "config.PRECISION >= 64 && target.arch == Arch::Wasm32"
         ));
+        assert!(holds(
+            "config.STORE == \"disk a_b\" && \"memory\" != config.STORE"
+        ));
         let wrong = |text: &str| Pred::parse(text).expect("read").configured(&values);
         assert!(wrong("config.OTHER").is_err());
         assert!(wrong("config.PRECISION").is_err());
         assert!(wrong("config.TRACING < true").is_err());
         assert!(wrong("config.TRACING == 1").is_err());
+        assert!(wrong("config.STORE < \"e\"").is_err());
+        assert!(wrong("config.STORE").is_err());
         assert!(Pred::parse("config.PRECISION == config.PRECISION").is_err());
         assert!(Pred::parse("config.PRECISION == x").is_err());
     }

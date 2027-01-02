@@ -8,6 +8,7 @@ use moddil_cast::Fit;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
+use moddil_syntax::target::ConfigValue;
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::constfold::Name;
@@ -22,6 +23,12 @@ pub(crate) trait Consts {
     fn item(&mut self, f: FnId) -> Option<Result<ConstValue, String>>;
     /// The value of the call at `range`, if it was evaluated before the program was collected.
     fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>>;
+}
+
+/// `config.NAME` as `e` names it at `at` (`comptime.config.3`), if it is that.
+fn configured(e: &ast::Expr, at: At<'_>) -> Option<Result<ConfigValue, String>> {
+    let name = moddil_syntax::target::config(e)?;
+    crate::resolve::config_value(at.tree, at.module, &name)
 }
 
 /// The type a call of function `f` gives, if it is a value's other than an `int`.
@@ -89,6 +96,9 @@ pub(crate) fn is_value(e: &ast::Expr, at: At<'_>, c: &mut dyn Consts) -> bool {
             .child_tokens()
             .any(|t| matches!(t.kind(), K::STRING | K::CHAR | K::TRUE_KW | K::FALSE_KW)),
         ast::Expr::StructLit(_) => true,
+        ast::Expr::Field(_) => {
+            matches!(configured(e, at), Some(Ok(v)) if !matches!(v, ConfigValue::Int(_)))
+        }
         ast::Expr::Call(_) => callee(node).is_some_and(|segs| match named(&segs, at) {
             Some(Named::Variant(..) | Named::Struct(_)) => true,
             // A function's call that was run for its value.
@@ -170,6 +180,11 @@ fn value_of(
                 )),
             }
         }
+        ast::Expr::Field(_) if let Some(v) = configured(e, at) => v.map(|v| match v {
+            ConfigValue::Bool(b) => ConstValue::Bool(b),
+            ConfigValue::Int(n) => ConstValue::Int(n),
+            ConfigValue::Str(s) => ConstValue::Str(s.as_str().into()),
+        }),
         ast::Expr::StructLit(_) => {
             let segs = node
                 .child(K::PATH)

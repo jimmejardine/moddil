@@ -130,6 +130,7 @@ impl IntConsts<'_> {
                 }
             }
             Name::Call(range) => self.tree.call_length(*module, range),
+            Name::Config(name) => crate::resolve::config_int(self.tree, *module, name),
         });
         self.seen.pop();
         self.done.insert(f, v.clone());
@@ -208,6 +209,7 @@ impl constvalue::Consts for ItemConsts<'_> {
                 }
             }
             Name::Call(range) => self.tree.call_length(self.module, range),
+            Name::Config(name) => crate::resolve::config_int(self.tree, self.module, name),
         }
     }
 

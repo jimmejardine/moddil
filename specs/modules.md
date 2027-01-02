@@ -176,9 +176,9 @@ fn open_socket() -> Socket with Net {
   - **capability ceilings stay per mod**: an optional networking extension is its own mod with its
     own `Net` ceiling.
 - A mod may have a **configuration** of its own (`reference/2027/comptime.md`,
-  `comptime.config.1`): values its manifest's `[config]` declares, read as `config.NAME` in
-  `if const`, and the named sets of them (`[configurations.<name>]`) it is checked and built
-  with. It is not a feature flag:
+  `comptime.config.1`): values its manifest's `[config]` declares, read as `config.NAME`, in
+  `if const` or as a value, and the named sets of them (`[configurations.<name>]`) it is checked and
+  built with. It is not a feature flag:
   - only the mod itself, and the manifest of the mod being built, choose one, by name: a mod
     others depend on cannot switch anything on in its dependencies;
   - only a configuration the mod declares can be built, and every one it declares is checked.

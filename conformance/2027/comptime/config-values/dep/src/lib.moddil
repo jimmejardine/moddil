@@ -1,0 +1,7 @@
+// A dependency's own configuration, as the mod being built chooses it (`comptime.config.3`).
+
+pub const WIDTH: int = config.WIDTH;
+
+pub fn width() -> int {
+    config.WIDTH
+}

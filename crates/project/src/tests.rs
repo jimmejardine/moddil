@@ -495,9 +495,15 @@ fn a_configuration_that_is_wrong_is_a_problem() {
     };
     one(
         "config-kind",
-        &app("[config]\nA = \"text\"\n"),
+        &app("[config]\nA = [\"text\"]\n"),
         lib,
         "whole",
+    );
+    one(
+        "config-text",
+        &app("[config]\nA = \"text\"\n\n[configurations.x]\nA = 2\n"),
+        lib,
+        "a string",
     );
     one(
         "config-undeclared",

@@ -272,6 +272,7 @@ impl Builder<'_> {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::TargetIs(_)
+            | ExprKind::Config(_)
             | ExprKind::Unit
             | ExprKind::Char(_)
             | ExprKind::Str(_)

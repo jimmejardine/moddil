@@ -4,6 +4,7 @@
 use moddil_sema::LangTrait;
 use moddil_sema::Ty;
 use moddil_sema::hir::{ExprId, ExprKind, FmtPiece, Stmt};
+use moddil_syntax::target::ConfigValue;
 
 use super::Builder;
 use crate::{Const, Local, Operand, Place, Rvalue};
@@ -29,6 +30,7 @@ impl Builder<'_> {
             | ExprKind::TargetIs(_)
             | ExprKind::Unit
             | ExprKind::Char(_)
+            | ExprKind::Config(_)
             | ExprKind::Str(_)
             | ExprKind::ConstParam(_)
             | ExprKind::Local(_)
@@ -612,6 +614,14 @@ impl Builder<'_> {
             ExprKind::TargetIs(ref p) => {
                 let p = p.clone();
                 return Found::Value(Operand::Const(self.cfg.target_const(&p)));
+            }
+            ExprKind::Config(ref v) => {
+                let v = match v {
+                    ConfigValue::Bool(b) => Const::Bool(*b),
+                    ConfigValue::Int(n) => Const::Int(*n),
+                    ConfigValue::Str(s) => self.cfg.str_const(s),
+                };
+                return Found::Value(Operand::Const(v));
             }
             ExprKind::Unit => return Found::Value(Operand::Const(Const::Unit)),
             ExprKind::Char(c) => return Found::Value(Operand::Const(Const::Char(c))),

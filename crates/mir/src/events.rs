@@ -81,7 +81,8 @@ pub fn mod_of(items: &ItemTree, item: Item) -> (String, i64) {
         .find(|(n, _)| n == "LOG_LEVEL")
         .map_or(0, |(_, v)| match v {
             moddil_syntax::target::ConfigValue::Int(n) => *n,
-            moddil_syntax::target::ConfigValue::Bool(_) => 0,
+            moddil_syntax::target::ConfigValue::Bool(_)
+            | moddil_syntax::target::ConfigValue::Str(_) => 0,
         });
     (m.name.clone(), floor)
 }

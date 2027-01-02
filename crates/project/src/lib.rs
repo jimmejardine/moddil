@@ -111,7 +111,7 @@ impl Config {
             let (_, changes) = self.named.iter().find(|(n, _)| n == name)?;
             for (k, v) in changes {
                 if let Some(slot) = out.iter_mut().find(|(n, _)| n == k) {
-                    slot.1 = *v;
+                    slot.1.clone_from(v);
                 }
             }
         }
@@ -453,7 +453,8 @@ impl Loader {
         let value = |v: &Value| match v {
             Value::Bool(b) => Some(ConfigValue::Bool(*b)),
             Value::Int(n) => Some(ConfigValue::Int(*n)),
-            Value::Str(_) | Value::Table(_) | Value::Array(_) => None,
+            Value::Str(s) => Some(ConfigValue::Str(s.clone())),
+            Value::Table(_) | Value::Array(_) => None,
         };
         if let Some(t) = m.table("config") {
             for p in &t.pairs {
@@ -464,8 +465,8 @@ impl Loader {
                         m.path,
                         m.text,
                         p.range.clone(),
-                        "a value of the configuration is a name and `true`, `false` or a whole \
-                         number: `TRACING = false`"
+                        "a value of the configuration is a name and `true`, `false`, a whole \
+                         number or a string: `TRACING = false`"
                             .to_string(),
                     ),
                 }
@@ -505,6 +506,7 @@ impl Loader {
                         match d {
                             ConfigValue::Bool(_) => "`true` or `false`",
                             ConfigValue::Int(_) => "a whole number",
+                            ConfigValue::Str(_) => "a string",
                         }
                     )),
                 };

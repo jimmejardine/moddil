@@ -8,6 +8,7 @@ mod doc;
 mod expected;
 mod grammar;
 mod lexer;
+pub mod literal;
 mod parser;
 mod runner;
 pub mod target;

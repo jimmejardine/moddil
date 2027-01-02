@@ -332,6 +332,15 @@ impl Lowerer<'_> {
         self.types.params[i].konst.then_some(ParamId::new(i))
     }
 
+    /// Whether `e` reads a field of a local called `config`, which is not the mod's
+    /// configuration (`comptime.config.3`).
+    fn names_local_config(&self, e: &ast::Expr) -> bool {
+        self.lookup("config").is_some()
+            && (e.syntax().descendants().into_iter())
+                .filter_map(ast::Expr::cast)
+                .any(|e| moddil_syntax::target::config(&e).is_some())
+    }
+
     /// `[a, b, c]` or `[x; n]` (`expr.array.1`).
     fn array(&mut self, node: &SyntaxNode) -> ExprId {
         let range = node.text_range();
@@ -346,6 +355,8 @@ impl Lowerer<'_> {
             let constant = match len {
                 ast::Expr::Literal(_) => true,
                 ast::Expr::Path(_) if self.const_param(len.syntax()).is_some() => true,
+                // One of a local called `config` is a value.
+                _ if self.names_local_config(len) => false,
                 // An `int` const item, or arithmetic on them and const parameters
                 // (`generic.const.3`).
                 _ => crate::constfold::fold_len(
@@ -747,6 +758,19 @@ impl Lowerer<'_> {
                 .and_then(|b| self.template_doc(b.syntax()))
         {
             return self.alloc(ExprKind::Str(doc), range);
+        }
+        // `config.NAME` (`comptime.config.3`), where no local is called `config`.
+        if let Some(name) = moddil_syntax::target::config(e)
+            && self.lookup("config").is_none()
+            && let Some(v) = crate::resolve::config_value(self.items, self.types.module, &name)
+        {
+            return match v {
+                Ok(v) => self.alloc(ExprKind::Config(v), range),
+                Err(why) => {
+                    self.report(Code::E1007, range, why);
+                    self.missing(range)
+                }
+            };
         }
         let base = e.sub_exprs().into_iter().next();
         let base = self.expr_or_missing(base, range);

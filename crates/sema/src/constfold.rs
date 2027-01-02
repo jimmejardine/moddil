@@ -6,13 +6,21 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
+use moddil_syntax::target::config;
+
 use crate::{LenOpKind, Ty};
+
+/// What folds, for a message about an expression that does not.
+const ONLY: &str = "only literals, `int` consts, `const fn` calls, the configuration's numbers \
+                    and arithmetic fold in a type";
 
 /// A name in a const expression, or a call, by its range in its file.
 #[derive(Clone, Copy)]
 pub(crate) enum Name<'a> {
     Path(&'a [String]),
     Call(moddil_syntax::TextRange),
+    /// `config.NAME` (`comptime.config.3`).
+    Config(&'a str),
 }
 
 /// What a name in a const expression stands for: a const item's value, if it is one whose
@@ -45,6 +53,9 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
             names(Name::Path(&segs))
                 .unwrap_or_else(|| Err(format!("`{}` is not an `int` const", segs.join("::"))))
         }
+        ast::Expr::Field(_) if let Some(name) = config(e) => {
+            names(Name::Config(&name)).unwrap_or_else(|| Err(ONLY.to_string()))
+        }
         // A call, evaluated before the program was collected (`generic.const.4`).
         ast::Expr::Call(_) | ast::Expr::MethodCall(_) => names(Name::Call(node.text_range()))
             .unwrap_or_else(|| Err("a call here is not evaluated when compiling".to_string()))
@@ -76,10 +87,7 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
             };
             v.ok_or_else(overflow)
         }
-        _ => Err(
-            "only literals, `int` consts, `const fn` calls and arithmetic fold in a type"
-                .to_string(),
-        ),
+        _ => Err(ONLY.to_string()),
     }
 }
 

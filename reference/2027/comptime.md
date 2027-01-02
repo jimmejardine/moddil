@@ -390,8 +390,8 @@ const's value, evaluated when compiling, is the target's and the build's
 runs finds, and a literal is of a refinement as the build's predicate says (**refine.lit.1**).
 
 **comptime.config.1** A mod's manifest may declare a configuration: `[config]` gives each of its
-values a name and a default, `true`, `false` or a whole number (`TRACING = false`,
-`PRECISION = 32`), and each `[configurations.<name>]` table names a configuration, the values it
+values a name and a default, `true`, `false`, a whole number or a string (`TRACING = false`,
+`PRECISION = 32`, `STORE = "disk"`), and each `[configurations.<name>]` table names a configuration, the values it
 gives otherwise, each of its default's kind (E0704). A mod is checked, run and built with its
 defaults, or with the configuration `--configuration <name>` names, for the mod being built
 (the command fails if it declares none of that name). That mod's manifest may choose one for a
@@ -401,9 +401,18 @@ dependency, `phys = { path = "../phys", configuration = "double" }`; another mod
 **comptime.config.2** An `if const` condition outside a template (**comptime.target.1**) may
 name a value of its own mod's configuration: `config.TRACING`, a `bool` value, as it is, or
 compared with `true` or `false` by `==` or `!=`; and a number compared with a whole-number
-literal by `==`, `!=`, `<`, `<=`, `>` or `>=` (`config.PRECISION >= 64`), on either side. A name
-the configuration does not have, a number used as a `bool`, or a comparison of another kind is
+literal by `==`, `!=`, `<`, `<=`, `>` or `>=` (`config.PRECISION >= 64`), and text with a
+string literal by `==` or `!=`, on either side. A name
+the configuration does not have, a number or text used as a `bool`, or a comparison of another kind is
 E1007. Such conditions join those on the target, and both branches are checked, as theirs are.
+
+**comptime.config.3** Elsewhere `config.NAME` is an expression, the value of the mod's own
+configuration: a `bool`, an `int` or a `&str`, by its kind. It is known when compiling, so it may
+be what a const item or a `const fn` is made of, a length (`[int; config.LIMIT]`) or a const
+argument (`Table<{ config.LIMIT }>`). It is a value of its type and no literal: a number of it is
+not a `u8`, nor of a refinement, where one is expected (E0201). A name the configuration does not
+have is E1007. Where a local, or a const item of the module's, is called `config`, that is what is
+named, but in an `if const` condition, which names no local.
 
 **comptime.config.type.1** Outside a template, `if const c { A } else { B }` is a type wherever
 a type is written, `else if const` continuing the chain: `A` if `c` holds for what the program
@@ -425,7 +434,8 @@ taken. It takes no attributes or `pub` of its own; its items have theirs.
 **comptime.config.check.1** A program whose types or items `if const` chooses, or whose
 compile-time code (a `const fn`, a const item, a `const { }` block, a refinement's predicate, an
 invariant, a parameter's or a field's default value) has an `if const`, whose
-value may be a length or a const argument, or say that a literal is of a refinement, is checked
+value may be a length or a const argument, or say that a literal is of a refinement, or whose own
+code uses a value of its configuration (**comptime.config.3**), is checked
 once for each *setting* that decides any
 of these differently: a target (Linux, Windows and macOS on
 x86-64 and on AArch64, and a JavaScript host on WASM), a debug build and, where such a condition

@@ -1,0 +1,9 @@
+[mod]
+name = "dep"
+edition = "2027"
+
+[config]
+WIDTH = 8
+
+[configurations.wide]
+WIDTH = 16

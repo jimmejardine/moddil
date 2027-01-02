@@ -1,0 +1,11 @@
+[mod]
+name = "config_values_errors"
+edition = "2027"
+
+[config]
+LIMIT = 4
+STORE = "disk"
+TRACING = true
+
+[configurations.negative]
+LIMIT = -1
