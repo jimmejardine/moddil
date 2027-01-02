@@ -254,6 +254,43 @@ impl Permits {
         }
     }
 
+    /// What a call permits of a closure of type `of` whose body is not seen, given `params`
+    /// (`view.borrow.6`): what its bound among `bounds` ([`ItemTree::closure_bounds`]) lets it
+    /// keep; or, of a stored one (a `dyn` value), what its type does. `shared` and `borrowed`
+    /// are [`Permits::of_closure`]'s.
+    ///
+    /// A stored closure was written for no bound, so its body is held to the types it was
+    /// written with and not to this function's (a `&mut Vec<&String>` for the `&mut T` here): it
+    /// may put what it is lent in a place of a type parameter's type, which may hold a borrow.
+    pub fn of_called(
+        items: &ItemTree,
+        bounds: &[(Ty, Vec<Seen>)],
+        of: Option<&Ty>,
+        params: &[Ty],
+        (shared, borrowed): (bool, bool),
+    ) -> Permits {
+        let bound = (bounds.iter())
+            .find(|(t, seen)| Some(t) == of && seen.len() == params.len())
+            .map(|(_, seen)| seen);
+        let seen: Vec<Seen> = (params.iter().enumerate())
+            .map(|(i, t)| {
+                let seen = items.seen_as(t);
+                match bound {
+                    Some(bound) => Seen {
+                        keep: seen.keep.max(bound[i].keep),
+                        ..seen
+                    },
+                    None => Seen {
+                        keeps_passed: seen.keeps_passed
+                            || matches!(t, Ty::Ref(true, to) if items.may_be_view_but(to, &[])),
+                        ..seen
+                    },
+                }
+            })
+            .collect();
+        Permits::of_closure(&seen, shared, borrowed)
+    }
+
     /// The strictest reading of a closure's own parameters, for one written for no bound
     /// (`view.borrow.6`): everything it is given is lent, and kept only where a parameter's
     /// own type says so.
@@ -621,6 +658,19 @@ impl<'a> Reach<'a> {
                 Ty::Tuple(ts) if closure => ts.iter().any(|p| !self.lent_only(p)),
                 t => self.written(t),
             };
+        }
+        // And one it is called with it may give back as a value of a type not known here, or
+        // put in a place of one it is called with too: it was written for no bound that says
+        // less ([`Permits::of_called`]).
+        if let Some(Ty::Tuple(ts)) = trait_ref.args.first()
+            && closure
+        {
+            let gives = assoc.iter().any(|t| !self.named(t).is_empty());
+            let place = |p: &Ty| matches!(p, Ty::Ref(true, to) if !self.named(to).is_empty());
+            written |= (ts.iter().enumerate()).any(|(i, p)| {
+                let beside = || ts.iter().enumerate().any(|(j, q)| i != j && place(q));
+                self.written(p) && !self.items.scope_handle(p) && (gives || beside())
+            });
         }
         for &t in assoc {
             named.extend(self.named(t));

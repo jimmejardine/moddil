@@ -159,9 +159,12 @@ follows, each for the reason it gives:
   `&mut Vec<Box<dyn Trait>>`) keeps what every other argument holds, and the borrow passed
   for it: but not a borrow that is only lent, of a type known to the signature that holds no
   borrow (`&str`), which it keeps only where the declaration of the value's trait lets a method
-  keep one (the body shows every other such borrow put there: E0308); and a bound whose trait has a method that takes or gives such a value, or gives an
-  `impl Trait`, ties it to the types the bound names. A struct that holds such a value in a
-  field is asked as the value is (**view.hold.1**), so no type hides one.
+  keep one (the body shows every other such borrow put there: E0308); and a bound whose trait has a
+  method that takes or gives such a value, or gives an `impl Trait`, ties it to the types the bound
+  names. A struct that holds such a value in a field is asked as the value is (**view.hold.1**), so
+  no type hides one. A stored closure was written for no bound of the function that calls it: what
+  it is lent may be in its result, and in a place it is lent too, where the type of that is not
+  known here (`f: &dyn Fn(&String, &mut T)` may put the first in the second).
 
 Reaching composes. Type parameters no bound relates do not reach each other:
 `fn pair<T, U>(a: &mut T, b: U)` cannot put `b` in `*a`.

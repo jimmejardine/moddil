@@ -1,0 +1,96 @@
+// covers: view.borrow.3, view.borrow.4, view.borrow.6
+
+// A closure puts what it is lent in a place it is given only where its bound says the place holds
+// borrows. One written for no bound may, where the function that calls it does not know the
+// place's type: so that function may not lend it a borrow of its own.
+
+fn given<T, F: Fn(&String, &mut T)>(f: F, t: &mut T) {
+    let n = "here".to_string();
+    f(&n, t);
+}
+
+fn given_in<T, F: Fn(&mut int, &mut Vec<T>)>(f: F, t: &mut Vec<T>) {
+    let mut n = 7;
+    f(&mut n, t);
+}
+
+fn push(q: &String, v: &mut Vec<&String>) {
+    v.push(q);
+}
+
+// By a call of the closure's.
+fn by_a_method() {
+    let mut v: Vec<&String> = [];
+    given(|q, v: &mut Vec<&String>| {
+        v.push(q);  //~ E0308
+    }, &mut v);
+    let mut w: Vec<&mut int> = [];
+    given_in(|q, w| {
+        w.push(q);  //~ E0308
+    }, &mut w);
+}
+
+fn by_a_function() {
+    let mut v: Vec<&String> = [];
+    given(|q, v: &mut Vec<&String>| {
+        push(q, v);  //~ E0308
+    }, &mut v);
+}
+
+fn through_a_borrow() {
+    let mut v: Vec<&String> = [];
+    given(|q, v: &mut Vec<&String>| {
+        let w = &mut *v;
+        w.push(q);  //~ E0308
+    }, &mut v);
+}
+
+// By a write.
+fn by_a_write() {
+    let mut v: Option<&String> = None;
+    given(|q, v: &mut Option<&String>| {
+        *v = Some(q);  //~ E0308
+    }, &mut v);
+}
+
+// A stored closure: in a place, in its result, in a struct's field.
+fn stored<T>(f: &dyn Fn(&String, &mut T), t: &mut T) {
+    let n = "here".to_string();
+    (*f)(&n, t);  //~ E0308
+}
+
+fn stored_result<T>(f: &dyn Fn(&String, T) -> T, t: T) -> T {
+    let n = "here".to_string();
+    (*f)(&n, t)  //~ E0308
+}
+
+fn stored_boxed<T>(f: &Box<dyn Fn(&mut int, &mut T)>, t: &mut T) {
+    let mut n = 7;
+    (*f)(&mut n, t);  //~ E0308
+}
+
+view Holds<T> {
+    f: &dyn Fn(&String, &mut T),
+}
+
+fn stored_in_a_field<T>(h: &Holds<T>, t: &mut T) {
+    let n = "here".to_string();
+    (*h.f)(&n, t);  //~ E0308
+}
+
+// And what its caller lent is borrowed after the call.
+fn lent<T>(s: &String, f: &dyn Fn(&String, &mut T), t: &mut T) {
+    (*f)(s, t);
+}
+
+fn kept_by_a_stored_one() -> int {
+    let mut v: Vec<&String> = [];
+    let put = |q: &String, v: &mut Vec<&String>| {
+        v.push(q);
+    };
+    {
+        let s = "here".to_string();
+        lent(&s, &put, &mut v);  //~ E0308
+    }
+    v[0].len()
+}

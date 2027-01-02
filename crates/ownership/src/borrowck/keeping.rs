@@ -80,7 +80,13 @@ impl Keeping {
             if written {
                 !(through_it && (into.part == Part::Held) == facts.through_held(&loan.place))
             } else {
-                !holder.contains(&t)
+                // A closure's arguments are parts of one local, which holds the loans of them
+                // all: another argument is no part of this one.
+                let another = facts.of.closure
+                    && loan.param.is_some()
+                    && into.param.is_some()
+                    && facts.slot(g) != facts.slot(t);
+                another || !holder.contains(&t)
             }
         };
         let entering = given.iter().copied().filter(enters).collect();

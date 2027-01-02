@@ -1,0 +1,70 @@
+// covers: view.borrow.4, view.borrow.6
+
+// A closure puts in a place it is given what another holds, what it makes, and what its bound
+// says the place may hold.
+
+fn moved<T, F: Fn(&mut Vec<T>, &mut Vec<T>)>(f: F, a: &mut Vec<T>, b: &mut Vec<T>) {
+    f(a, b);
+}
+
+fn lent<F: Fn(&String, &mut Vec<&String>)>(f: F, s: &String, to: &mut Vec<&String>) {
+    f(s, to);
+}
+
+fn made<T, F: Fn(&String, &mut T)>(f: F, to: &mut T) {
+    let n = "here".to_string();
+    f(&n, to);
+}
+
+test "a closure's places" {
+    let s = "hello".to_string();
+    let mut a: Vec<&String> = [&s];
+    let mut b: Vec<&String> = [];
+    moved(|a, b| {
+        if let Some(x) = a.pop() {
+            b.push(x);
+        }
+    }, &mut a, &mut b);
+    (a.len(), b.len())  // => (0, 1)
+    ;
+    lent(|q, to| {
+        to.push(q);
+    }, &s, &mut b);
+    b.len()  // => 2
+    ;
+    let mut c: Vec<String> = [];
+    made(|q, to: &mut Vec<String>| {
+        to.push(q.clone());
+    }, &mut c);
+    c  // => ["here"]
+}
+
+// A stored one, where the place can hold no borrow, or what it is lent outlives the place.
+fn counted<T: Owned>(f: &dyn Fn(&String, &mut T), to: &mut T) {
+    let n = "here".to_string();
+    (*f)(&n, to);
+}
+
+fn each<T>(xs: &Vec<int>, f: &dyn Fn(&int, &mut T), to: &mut T) {
+    for x in xs {
+        (*f)(x, to);
+    }
+}
+
+test "a stored closure's places" {
+    let mut n = 0;
+    let size = |q: &String, n: &mut int| {
+        *n += q.len();
+    };
+    counted(&size, &mut n);
+    n  // => 4
+    ;
+    let add = |x: &int, n: &mut int| {
+        *n += *x;
+    };
+    {
+        let xs: Vec<int> = [1, 2, 3];
+        each(&xs, &add, &mut n);
+    }
+    n  // => 10
+}

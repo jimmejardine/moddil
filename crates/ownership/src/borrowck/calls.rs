@@ -44,24 +44,13 @@ impl<'a> Callees<'a> {
         if let Some(kind) = closure {
             let sig = &items.fns[func];
             let by_ref = matches!(sig.params.first(), Some(p) if matches!(p.ty, Ty::Ref(..)));
-            let seen = match (callee.args().first(), callee.args().get(1)) {
-                (Some(Ty::Closure(c)), _) => (self.contract)(c),
-                (of, Some(Ty::Tuple(ts))) => {
-                    let seen = ts.iter().map(|t| items.seen_as(t));
-                    // A closure the function is given: what the bounds let it keep.
-                    match self.bounds.iter().find(|(t, _)| Some(t) == of) {
-                        Some((_, bound)) if bound.len() == ts.len() => (seen.zip(bound))
-                            .map(|(s, b)| Seen {
-                                keep: s.keep.max(b.keep),
-                                ..s
-                            })
-                            .collect(),
-                        _ => seen.collect(),
-                    }
-                }
-                _ => Vec::new(),
-            };
-            return Rc::new(Permits::of_closure(&seen, kind == LangTrait::Fn, by_ref));
+            let how = (kind == LangTrait::Fn, by_ref);
+            return Rc::new(match (callee.args().first(), callee.args().get(1)) {
+                (Some(Ty::Closure(c)), _) => Permits::of_closure(&(self.contract)(c), how.0, how.1),
+                // A closure the function is given: what the bounds let it keep.
+                (of, Some(Ty::Tuple(ts))) => Permits::of_called(items, &self.bounds, of, ts, how),
+                _ => Permits::of_closure(&[], how.0, how.1),
+            });
         }
         if let Some(p) = self.permits.get(&func) {
             return p.clone();
