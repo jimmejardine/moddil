@@ -87,4 +87,4 @@ end of the call ([Ownership](ownership.md)): it ends a value early.
 `FnMut<Args>: FnOnce<Args>` (`call_mut(&mut self, args)`) and `Fn<Args>: FnMut<Args>`
 (`call(&self, args)`) are the closure traits ([Closures](expressions/closures.md)): `Args` is the
 tuple of a closure's parameters' types, `Output` its result and `Fails` its errors. A closure
-implements them built in.
+implements them built in, and no other type does (**item.impl.closed.1**).

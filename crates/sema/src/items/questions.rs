@@ -139,6 +139,82 @@ lang! {
     ToRc = "ToRc",
 }
 
+impl LangTrait {
+    /// The traits no program implements (`item.impl.closed.1`): what the compiler or the prelude
+    /// says of a type, which is relied on.
+    const CLOSED: [LangTrait; 9] = [
+        LangTrait::Number,
+        LangTrait::SimdLane,
+        LangTrait::RadixText,
+        LangTrait::Packed,
+        LangTrait::Refined,
+        LangTrait::Owned,
+        LangTrait::Fn,
+        LangTrait::FnMut,
+        LangTrait::FnOnce,
+    ];
+
+    /// The trait `t` of `tree`, if it is one of those.
+    pub(crate) fn closed(tree: &ItemTree, t: TraitId) -> Option<LangTrait> {
+        (Self::CLOSED.into_iter()).find(|&l| tree.lang(l) == Some(t))
+    }
+
+    /// Why no program implements it, for one of those.
+    pub(crate) fn why_closed(self) -> &'static str {
+        match self {
+            LangTrait::Packed => {
+                "each `#[repr(packed)]` struct implements `Packed`, derived, and nothing else may"
+            }
+            LangTrait::Refined => {
+                "every refinement implements `Refined`, built in, and nothing else may"
+            }
+            LangTrait::Number => {
+                "the integers and the floats implement `Number`, and nothing else may: the \
+                 compiler converts between them (`num.convert.1`)"
+            }
+            LangTrait::SimdLane => {
+                "the prelude's numbers of at most 64 bits implement `SimdLane`, and nothing else \
+                 may: a `Simd`'s lanes are numbers the compiler has instructions for"
+            }
+            LangTrait::RadixText => {
+                "the integers implement `RadixText`, and nothing else may: `{n:x}` writes an \
+                 integer's digits; implement `Display` for the text of another type"
+            }
+            LangTrait::Owned => {
+                "every type that holds no borrow implements `Owned`, built in, and nothing else \
+                 may: no impl of it is written"
+            }
+            _ => {
+                "the closures implement `Fn`, `FnMut` and `FnOnce`, built in, and nothing else \
+                 may: give the type a method, and pass `|x| value.method(x)`"
+            }
+        }
+    }
+}
+
+impl ItemTree {
+    /// Why code of `module` may not implement the trait `t`, if that is unsafe code and its mod
+    /// has no `unsafe` capability: a handler's promise to keep nothing past a call is not checked
+    /// (`alloc.handler.2`), and an allocator gives memory compiled code writes to
+    /// (`alloc.trait.1`).
+    pub(crate) fn needs_unsafe(&self, t: TraitId, module: ModuleId) -> Option<String> {
+        let is = |l: LangTrait| self.lang(l) == Some(t);
+        let why = if is(LangTrait::KeepsNothing) {
+            "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
+             or allocates past a call, so it is implemented only in a mod whose manifest \
+             lists the `unsafe` capability"
+        } else if is(LangTrait::Alloc) {
+            "an allocator gives memory the program writes to, so `Alloc` is implemented \
+             only in a mod whose manifest lists the `unsafe` capability"
+        } else {
+            return None;
+        };
+        let caps = self.capabilities(module);
+        let needed = [moddil_project::Capability::Unsafe];
+        (!caps.has(needed[0])).then(|| format!("{why}: {}", caps.declaring(&needed)))
+    }
+}
+
 lang! {
     /// A struct or an enum of the prelude the language itself refers to ([`ItemTree::lang`]).
     LangType, Adt, AdtId, types:

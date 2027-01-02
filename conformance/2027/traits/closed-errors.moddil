@@ -1,0 +1,75 @@
+// covers: item.impl.closed.1, expr.anon-impl.1, num.convert.1, alloc.owned.1, prelude.fn.1
+
+// What the compiler or the prelude says of a type, and relies on, no program says.
+
+type Pos = int where self > 0;
+
+#[derive(Copy, Clone)]
+struct My {
+    a: int,
+    b: int,
+}
+
+impl Number for My {}  //~ E0406
+
+impl Number for Pos {}  //~ E0406
+
+trait Mine {}
+
+// Nor for each type that has a trait of its own.
+impl<T: Mine + Copy> Number for T {}  //~ E0406
+
+view Lent {
+    v: &Vec<int>,
+}
+
+impl Owned for Lent {}  //~ E0406
+
+impl<T> Owned for Vec<T> {}  //~ E0406
+
+impl RadixText for My {  //~ E0406
+    fn write_radix(&self, out: &mut dyn TextWrite, bits: int, upper: bool, prefix: bool) {}
+}
+
+impl Packed for My {  //~ E0406
+    type Bits = u8;
+}
+
+impl FnOnce<(int,)> for My {  //~ E0406
+    type Output = int;
+    type Fails = !;
+
+    fn call_once(self, args: (int,)) -> int {
+        1
+    }
+}
+
+impl FnMut<(int,)> for My {  //~ E0406
+    fn call_mut(&mut self, args: (int,)) -> int {
+        2
+    }
+}
+
+impl Fn<(int,)> for My {  //~ E0406
+    fn call(&self, args: (int,)) -> int {
+        3
+    }
+}
+
+// A trait of its own with one as a supertrait is for the types that have it.
+trait Whole: Number {}
+
+impl Whole for int {}
+
+impl Whole for bool {}  //~ E0402
+
+trait Digits: RadixText {}
+
+// An anonymous impl implements its trait's supertraits too.
+fn anonymous() {
+    let n = impl Number {};  //~ E0406
+    let d = impl Digits {    //~ E0406
+        fn write_radix(&self, out: &mut dyn TextWrite, bits: int, upper: bool, prefix: bool) {}
+    };
+    let o = impl Owned {};  //~ E0406
+}

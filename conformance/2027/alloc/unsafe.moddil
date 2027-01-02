@@ -15,3 +15,15 @@ impl Alloc for Bad {  //~ E0219
 struct Quiet;
 
 impl KeepsNothing for Quiet {}  //~ E0219
+
+trait Log: KeepsNothing {
+    fn log(&self, n: int);
+}
+
+// An anonymous impl implements the supertraits too, so it promises what they do.
+fn anonymous() {
+    let quiet = impl KeepsNothing {};  //~ E0219
+    let log = impl Log {               //~ E0219
+        fn log(&self, n: int) {}
+    };
+}

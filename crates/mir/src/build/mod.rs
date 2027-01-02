@@ -73,7 +73,7 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     let mut body = build(db, owner)?;
     copy_packed_borrows(items, &mut body);
     body.fails = body.raised(items);
-    crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::Built);
+    crate::validate::debug_validate_of(db, owner, &body, crate::Phase::Built);
     Some(body)
 }
 
@@ -142,7 +142,7 @@ pub fn mir_for<'db>(
     crate::reuse::reuse(items, &mut body, &mut || {
         *moddil_sema::installs_alloc(db, owner.program(db))
     });
-    crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
+    crate::validate::debug_validate_of(db, owner, &body, crate::Phase::ForTarget);
     Some(body)
 }
 

@@ -55,7 +55,7 @@ and a code never changes meaning.
 | E0216 | A default on a method of an impl of a trait | [expr.call.default.1](expressions/calls.md) |
 | E0217 | A `select` arm whose operation is not one a `select` waits on, `#[selectable]` on a function that does not suspend, or one that does not receive first or whose rest uses a handler, or an impl's method of a `#[selectable]` trait method not marked so | [task.select.1](concurrency.md), [task.select.3](concurrency.md), [task.select.4](concurrency.md), [task.select.5](concurrency.md) |
 | E0218 | A raw pointer dereferenced, or a C function, one marked `#[unsafe]`, `claim_memory` or `release_memory` called, outside an `unsafe` block; `#[unsafe]` on a method | [type.ptr.1](unsafe.md), [alloc.claim.1](alloc.md) |
-| E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given; `Alloc` implemented in one | [expr.unsafe.1](unsafe.md), [mod.caps.1](unsafe.md), [alloc.trait.1](alloc.md) |
+| E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given; `Alloc` or `KeepsNothing` implemented in one | [expr.unsafe.1](unsafe.md), [mod.caps.1](unsafe.md), [alloc.trait.1](alloc.md) |
 | E0220 | `core::os` or `core::gpu` named in a mod without the `os` capability | [os.cap.1](os.md), [gpu.cap.1](gpu.md) |
 | E0221 | A `#[kernel]` that is not `fn k(params: &P, out: &mut Tile)`, or that needs handlers, can fail, suspends or spawns, or holds what a GPU does not have | [gpu.kernel.1](gpu.md), [gpu.kernel.2](gpu.md) |
 | E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `on_trap` that is not one of the result's integers; a pointer through which C could leave or give a refined value, or a struct with invariants, that nothing asks | [ffi.refine.2](interop.md), [ffi.types.1](interop.md), [ffi.extern.1](interop.md), [ffi.export.1](interop.md), [ffi.export.3](interop.md) |
@@ -97,7 +97,7 @@ and a code never changes meaning.
 | E0403 | A method or function that the type does not have | [expr.method.1](expressions/methods.md), [expr.path.assoc.1](expressions/methods.md), [generic.bound.1](generics.md) |
 | E0404 | Wrong number of type arguments | [generic.1](generics.md) |
 | E0405 | A type that cannot be inferred | [generic.infer.1](generics.md) |
-| E0406 | Two impls of a trait for the same type (units erased), or an impl of `Refined` or `SimdLane` | [item.impl.coherence.1](items/impls.md), [refine.trait.1](refinements.md), [simd.lane.1](simd.md), [unit.impl.1](units.md) |
+| E0406 | Two impls of a trait for the same type (units erased), or an impl of a trait only the compiler or the prelude implements (`Number`, `Owned`, `Fn`, `Refined`, …) | [item.impl.coherence.1](items/impls.md), [item.impl.closed.1](items/impls.md), [refine.trait.1](refinements.md), [simd.lane.1](simd.md), [unit.impl.1](units.md) |
 | E0407 | An impl that leaves out a method, associated type or const of its trait | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md), [item.const.assoc.1](items/traits.md) |
 | E0408 | An impl that defines something its trait does not declare | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |
 | E0409 | An impl's method whose signature differs from the trait's | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |

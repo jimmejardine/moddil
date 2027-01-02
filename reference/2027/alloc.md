@@ -197,7 +197,7 @@ local out), and what is moved in is `Owned` itself; `|| n + 1`, which borrows `n
 `Owned` is among its trait's supertraits, and then every type made a `dyn` of it is asked (an anonymous impl that captures a borrow is refused, E0402); an
 `impl Trait + Owned` result is asked of what the function returns. A raw pointer holds none
 (nothing checks what it points to). A type that holds itself is asked once for each set of
-arguments, and one nested past a depth is not `Owned`. No impl of it is written; a type
+arguments, and one nested past a depth is not `Owned`. No impl of it is written (E0406); a type
 parameter bounded by it is `Owned`. `moddil/alloc`'s
 `Scratch::scope` gives back what its closure gives, which must be `Owned` (E0402): a count, or a
 `Vec<String>` made outside the arena, but not the arena, and not what it allocated (E0310, by
@@ -210,4 +210,5 @@ outside the block (E0613): the handler could keep what the block allocates past 
 KeepsNothing`) promises its handlers keep nothing past a call, neither what they are given nor
 what they allocate in it, so a handler of it installed outside a `with Alloc` block meets needs
 in it. The promise is not checked: `KeepsNothing` is implemented, by each handler's type, only in
-a mod with the `unsafe` capability (E0219).
+a mod with the `unsafe` capability (E0219), and so is an anonymous impl of a trait that has it as a
+supertrait (`impl Log { … }`) written.

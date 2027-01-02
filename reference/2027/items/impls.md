@@ -28,6 +28,16 @@ has the trait's signature, with `Self` replaced by `Type`: the same way of takin
 same parameter and result types (E0409). It asks no more of its callers than the trait's does: a
 bound of its own (`where Self: Shown`, or `T: Shown` where the trait's `T` has none) is E0409.
 
+**item.impl.closed.1** Some of the prelude's traits say of a type what the compiler relies on, so
+only the compiler or the prelude implements them, and a program's impl of one is an error (E0406),
+for whatever type: `Number` (**num.convert.1**), `SimdLane` (**simd.lane.1**), `RadixText`
+(**expr.fmt.spec.4**), `Packed` (**num.packed.1**), `Refined` (**refine.trait.1**), `Owned`
+(**alloc.owned.1**), and `Fn`, `FnMut` and `FnOnce` (**prelude.fn.1**). An anonymous impl of one, or
+of a trait that has one as a supertrait, is the same error; with `Owned` as a supertrait it is asked
+what it captures instead (**alloc.owned.1**). A program bounds by them and has them as supertraits:
+`trait Whole: Number {}`, implemented for the numbers it chooses. (`Alloc` and `KeepsNothing` are
+implemented in unsafe code only, **alloc.trait.1** and **alloc.handler.2**.)
+
 **item.impl.coherence.1** A program has at most one impl of a trait for a type (E0406): two impls
 of a trait may not apply to the same type, for any type arguments. This includes the prelude's
 impls ([Prelude](../prelude.md)). An impl applies only where its bounds hold, so one whose bound no

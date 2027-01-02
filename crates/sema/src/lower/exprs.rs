@@ -1764,6 +1764,28 @@ impl Lowerer<'_> {
         let Some((trait_ref, _)) = found else {
             return self.missing(range);
         };
+        // A trait only the compiler or the prelude implements (`item.impl.closed.1`), or one with
+        // such a supertrait: but for `Owned`, which is asked of what the impl captures.
+        let traits = crate::traits::with_supertraits(
+            self.items,
+            &Ty::Param(ParamId::SELF, "Self".into()),
+            &trait_ref,
+        );
+        let closed = traits.iter().find_map(|t| {
+            let closed = LangTrait::closed(self.items, t.trait_)?;
+            let asked = closed == LangTrait::Owned && t.trait_ != trait_ref.trait_;
+            (!asked).then_some(closed)
+        });
+        if let Some(closed) = closed {
+            self.error(Diagnostic::error(Code::E0406, range, closed.why_closed()));
+            return self.missing(range);
+        }
+        // One that promises what is not checked, its own or a supertrait's (`alloc.handler.2`).
+        let module = self.types.module;
+        if let Some(why) = (traits.iter()).find_map(|t| self.items.needs_unsafe(t.trait_, module)) {
+            self.error(Diagnostic::error(Code::E0219, range, why));
+            return self.missing(range);
+        }
         let def = &self.items.traits[trait_ref.trait_];
         if let Some(why) = self.items.not_dyn(trait_ref.trait_, false) {
             let name = def.name.clone();
@@ -1773,11 +1795,6 @@ impl Lowerer<'_> {
             ));
             return self.missing(range);
         }
-        let traits = crate::traits::with_supertraits(
-            self.items,
-            &Ty::Param(ParamId::SELF, "Self".into()),
-            &trait_ref,
-        );
         let mut methods = Vec::new();
         for f in node
             .child(K::IMPL_BODY)

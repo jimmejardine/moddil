@@ -270,7 +270,8 @@ Weekday`): its values then have that impl's methods, as well as the base's.
 
 **refine.trait.3** Generic code uses a value of a `T: Refined` as its base where that is expected,
 as code that names the refinement does (**refine.1**): a `T` as a `T::Base`, and a `&T`, or a
-`&mut T`, as a `&T::Base`.
+`&mut T`, as a `&T::Base`. Where a bound says what the base is, as that: a `T: Refined<Base = int>` as
+an `int`, and a `T: Refined<Base = B>` as a `B`.
 
 **refine.own.1** A refinement may have methods and functions of its own (`impl Port { fn
 is_dynamic(self) -> bool { … } }`, called `p.is_dynamic()` and `Port::f()`), and its own impl of

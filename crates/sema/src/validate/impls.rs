@@ -1,7 +1,6 @@
 //! Checks on the impls: each against its trait, and impls that could apply to the same type.
 
 use crate::items::LangTrait;
-use moddil_project::Capability;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -48,14 +47,6 @@ impl ImplCheck<'_, '_> {
             self.inherent();
             return;
         };
-        if tree.lang(LangTrait::Refined) == Some(tr.trait_) && imp.src != Src::Prelude {
-            self.report(Diagnostic::error(
-                Code::E0406,
-                imp.range,
-                "every refinement implements `Refined`, built in, and nothing else may",
-            ));
-            return;
-        }
         if let Some(why) = self.closed(tr) {
             self.report(Diagnostic::error(Code::E0406, imp.range, why));
             return;
@@ -134,42 +125,28 @@ impl ImplCheck<'_, '_> {
         true
     }
 
-    /// Why no program implements the trait `tr`, if none may: the compiler does with a value of
-    /// any type that has it what it can do with those the prelude gives it alone.
-    fn closed(&self, tr: &TraitRef) -> Option<String> {
-        if self.imp.written_in() == Src::Prelude {
+    /// Why no program implements the trait `tr`, if none may (`item.impl.closed.1`): it says what
+    /// the compiler knows of a type, and the compiler does with a value of any type that has it
+    /// what it can do with those it or the prelude gives it alone.
+    fn closed(&self, tr: &TraitRef) -> Option<&'static str> {
+        let (tree, imp) = (self.tree, self.imp);
+        // A `#[repr(packed)]` struct's `Packed` is derived beside it (`num.packed.1`).
+        let packed = imp.src == Src::Derived && tree.is_packed(&imp.self_ty);
+        if imp.written_in() == Src::Prelude {
             return None;
         }
-        let is = |l: LangTrait| self.tree.lang(l) == Some(tr.trait_);
-        if is(LangTrait::SimdLane) {
-            return Some(
-                "the prelude's numbers of at most 64 bits implement `SimdLane`, and nothing else \
-                 may: a `Simd`'s lanes are numbers the compiler has instructions for"
-                    .to_string(),
-            );
+        match LangTrait::closed(tree, tr.trait_)? {
+            LangTrait::Packed if packed => None,
+            closed => Some(closed.why_closed()),
         }
-        None
     }
 
-    /// A trait whose impls the compiler takes at their word is implemented in unsafe code only:
-    /// a handler's promise to keep nothing past a call is not checked (`alloc.handler.2`), and
-    /// an allocator gives memory compiled code writes to (`alloc.trait.1`).
+    /// A trait whose impls the compiler takes at their word is implemented in unsafe code only.
     fn unsafe_traits(&mut self, tr: &TraitRef) {
         let (tree, imp) = (self.tree, self.imp);
-        let is = |l: LangTrait| tree.lang(l) == Some(tr.trait_);
-        let why = if is(LangTrait::KeepsNothing) {
-            "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
-             or allocates past a call, so it is implemented only in a mod whose manifest \
-             lists the `unsafe` capability"
-        } else if is(LangTrait::Alloc) {
-            "an allocator gives memory the program writes to, so `Alloc` is implemented \
-             only in a mod whose manifest lists the `unsafe` capability"
-        } else {
-            return;
-        };
-        let caps = tree.capabilities(imp.module);
-        if imp.src != Src::Prelude && !caps.has(Capability::Unsafe) {
-            let why = format!("{why}: {}", caps.declaring(&[Capability::Unsafe]));
+        if imp.src != Src::Prelude
+            && let Some(why) = tree.needs_unsafe(tr.trait_, imp.module)
+        {
             self.report(Diagnostic::error(Code::E0219, imp.range, why));
         }
     }

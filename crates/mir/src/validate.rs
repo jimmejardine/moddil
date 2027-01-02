@@ -169,7 +169,20 @@ pub fn validate(
     body: &Body,
     phase: Phase,
 ) -> Result<(), Vec<Violation>> {
+    validate_under(db, program, body, phase, &[])
+}
+
+/// [`validate`], of the body of generic code whose bounds in scope are `bounds`: what they say of
+/// a type parameter that is a refinement ([`Validator::plain`]).
+fn validate_under(
+    db: &dyn Db,
+    program: Program,
+    body: &Body,
+    phase: Phase,
+    bounds: &[moddil_sema::Pred],
+) -> Result<(), Vec<Violation>> {
     let mut v = Validator {
+        bounds,
         items: moddil_sema::item_tree(db, program),
         fx: moddil_sema::effects(db, program),
         body,
@@ -195,11 +208,43 @@ pub fn report(body: &Body, violations: &[Violation]) -> String {
     s
 }
 
-/// In a debug build: panics if `body` is not valid for `phase`.
+/// The bounds in scope in the code of `owner`.
+fn bounds_of<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db [moddil_sema::Pred] {
+    match owner.item(db).owner() {
+        Item::Fn(f) => {
+            &moddil_sema::item_tree(db, owner.program(db)).fns[f]
+                .generics
+                .preds
+        }
+        _ => &[],
+    }
+}
+
+/// In a debug build: panics if `body`, that of `owner`, is not valid for `phase`.
+pub(crate) fn debug_validate_of<'db>(
+    db: &'db dyn Db,
+    owner: Owner<'db>,
+    body: &Body,
+    phase: Phase,
+) {
+    if cfg!(debug_assertions) {
+        debug_report(
+            body,
+            validate_under(db, owner.program(db), body, phase, bounds_of(db, owner)),
+        );
+    }
+}
+
+/// In a debug build: panics if `body`, an instance's or no item's, is not valid for `phase`.
 pub(crate) fn debug_validate(db: &dyn Db, program: Program, body: &Body, phase: Phase) {
-    if cfg!(debug_assertions)
-        && let Err(found) = validate(db, program, body, phase)
-    {
+    if cfg!(debug_assertions) {
+        debug_report(body, validate(db, program, body, phase));
+    }
+}
+
+/// Panics if there are violations of `body` `found`.
+fn debug_report(body: &Body, found: Result<(), Vec<Violation>>) {
+    if let Err(found) = found {
         panic!("{}\n{body:?}", report(body, &found));
     }
 }
@@ -229,14 +274,15 @@ pub fn validate_all<'db>(
         });
         for o in std::iter::once(owner).chain(closures) {
             let mut found = Vec::new();
+            let bounds = bounds_of(db, o);
             let Some(built) = crate::mir(db, o) else {
                 continue;
             };
-            if let Err(vs) = validate(db, program, built, Phase::Built) {
+            if let Err(vs) = validate_under(db, program, built, Phase::Built, bounds) {
                 found = vs;
             }
             if let Some(decided) = crate::mir_for(db, o, target)
-                && let Err(vs) = validate(db, program, decided, Phase::ForTarget)
+                && let Err(vs) = validate_under(db, program, decided, Phase::ForTarget, bounds)
             {
                 let more: Vec<Violation> = vs.into_iter().filter(|v| !found.contains(v)).collect();
                 found.extend(more);
@@ -249,26 +295,10 @@ pub fn validate_all<'db>(
     reports
 }
 
-/// `t` with each refined type in it as its base: in generic code, the base of a type
-/// parameter that is a refinement (`T::Base`) as the parameter, whose values are its.
-fn plain(items: &ItemTree, t: &Ty) -> Ty {
-    let mut t = t.clone();
-    loop {
-        t = match &t {
-            Ty::Refined(..) => items.base(&t),
-            Ty::Assoc(a)
-                if items.lang(moddil_sema::LangTrait::Refined) == Some(a.trait_ref.trait_) =>
-            {
-                a.self_ty.clone()
-            }
-            _ => break,
-        };
-    }
-    t.map(&mut |x| plain(items, x))
-}
-
 struct Validator<'a> {
     items: &'a ItemTree,
+    /// The bounds in scope, in generic code.
+    bounds: &'a [moddil_sema::Pred],
     fx: &'a Effects,
     body: &'a Body,
     phase: Phase,
@@ -280,6 +310,62 @@ struct Validator<'a> {
 }
 
 impl Validator<'_> {
+    /// `t` with each refined type in it as its base: in generic code, a type parameter that is a
+    /// refinement as the base its bounds give it (`T: Refined<Base = int>`, as an `int`), and one
+    /// they give none, whose base is only `T::Base`, as the parameter that is of.
+    fn plain(&self, t: &Ty) -> Ty {
+        self.plain_within(t, &[])
+    }
+
+    /// [`Validator::plain`], of a type inside the bases of the type parameters `within`: a bound
+    /// may say that a parameter's base holds itself, which no type's does, so there is no value of
+    /// it (`!`).
+    fn plain_within(&self, t: &Ty, within: &[Ty]) -> Ty {
+        let mut t = t.clone();
+        let mut within = within.to_vec();
+        loop {
+            t = match &t {
+                Ty::Refined(..) => self.items.base(&t),
+                Ty::Assoc(a) if self.is_refined(&a.trait_ref) => a.self_ty.clone(),
+                Ty::Param(..) if within.contains(&t) => return Ty::Never,
+                Ty::Param(..) => match self.given_base(&t) {
+                    Some(base) => {
+                        within.push(t);
+                        base
+                    }
+                    None => break,
+                },
+                _ => break,
+            };
+        }
+        t.map(&mut |x| self.plain_within(x, &within))
+    }
+
+    /// Whether `tr` is the prelude's `Refined`.
+    fn is_refined(&self, tr: &moddil_sema::TraitRef) -> bool {
+        self.items.lang(moddil_sema::LangTrait::Refined) == Some(tr.trait_)
+    }
+
+    /// What the bounds in scope say the base of type parameter `t` is, if they do: in one of it,
+    /// or through a trait whose supertrait says it.
+    fn given_base(&self, t: &Ty) -> Option<Ty> {
+        if self.bounds.is_empty() {
+            return None;
+        }
+        let refined = self.items.lang_ref(moddil_sema::LangTrait::Refined)?;
+        let mut solver = moddil_sema::Solver::new(self.items, self.bounds);
+        if !matches!(solver.implements(t, &refined), moddil_sema::Answer::Yes(_)) {
+            return None;
+        }
+        let base = solver.deep(&Ty::Assoc(std::sync::Arc::new(moddil_sema::AssocTy {
+            self_ty: t.clone(),
+            trait_ref: refined,
+            index: 0,
+            name: "Base".into(),
+        })));
+        (!matches!(&base, Ty::Assoc(a) if a.self_ty == *t)).then_some(base)
+    }
+
     fn fail(&mut self, rule: Rule, detail: impl Into<String>) {
         self.found.push(Violation {
             rule,
@@ -791,7 +877,10 @@ impl Validator<'_> {
             return true;
         }
         // A refined value is its base's (`refine.base.1`).
-        let (got, want) = (plain(self.items, got), plain(self.items, want));
+        let (got, want) = (self.plain(got), self.plain(want));
+        if open(&got) || open(&want) {
+            return true;
+        }
         // A `dyn Trait + Owned` where a `dyn Trait` is wanted (`type.box.dyn.owned.1`).
         if got == want || got.is_but_for_owned(&want) {
             return true;

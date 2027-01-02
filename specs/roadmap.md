@@ -57,13 +57,6 @@ interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a seco
 generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
 `collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
 
-**P204. Three programs that stop the compiler** (`crates/sema`; S)
-- `fn f<T: Refined<Base = B>, B: Sub<Output = B>>(a: T, b: T) -> B { let x: B = a; … }`: the MIR
-  is not valid (`validate.rs`, "the value assigned is a `T`, not a `B`").
-- `impl Number for My {}` of a program's own struct is accepted, and `5.truncate::<My>()` is then
-  I0001, or a panic of the interpreter: the trait is the compiler's to implement.
-- `impl Owned for V {}` of a view is accepted, and has no effect.
-
 **P205. What a supertrait fixes of an associated type is left out** (`crates/sema`
 `collect/traits.rs`; S). `trait Tr: Source<Out = Vec<int>> {}` is accepted and is `trait Tr:
 Source {}`: an impl for a type whose `Out` is `int` is no error, and a `T: Tr`'s `T::Out` is not

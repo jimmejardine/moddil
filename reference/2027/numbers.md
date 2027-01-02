@@ -138,7 +138,8 @@ integer to a wider unsigned or a strictly wider signed one, `f32` to `f64`, `f16
 `usize` to `int`, and either to the other or to a float are written. Every other conversion is
 written (**num.convert.1**); there is no `as`.
 
-**num.convert.1** On every number type, with `T` a number type: `x.to::<T>()` is `x` as a `T`,
+**num.convert.1** On every number type, with `T` a number type (the prelude's trait `Number`, which
+no other type implements, **item.impl.closed.1**): `x.to::<T>()` is `x` as a `T`,
 failing with the prelude's `RangeError` if `x` is not one exactly (an integer outside `T`'s range,
 a float that is not a whole number in it, or a value a float `T` cannot hold exactly);
 `x.checked_to::<T>()` gives it as an `Option`. On the integers, `x.truncate::<T>()` keeps `x`'s low

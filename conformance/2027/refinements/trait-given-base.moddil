@@ -1,0 +1,82 @@
+// covers: refine.trait.1, refine.trait.3
+
+// Generic code whose bounds say what a refinement's base is uses its values as that.
+
+type Pos = int where self > 0;
+
+type Small = Pos where self < 9;
+
+type Full = Vec<int> where self.len() > 0;
+
+fn less<T: Refined<Base = B>, B: Sub<Output = B>>(a: T, b: T) -> B {
+    let x: B = a;
+    let y: B = b;
+    x - y
+}
+
+fn next<T: Refined<Base = int>>(a: T) -> int {
+    let x: int = a;
+    x + 1
+}
+
+/// A base that is a refinement too.
+fn whole<T: Refined<Base = B>, B: Refined<Base = C>, C>(a: T) -> C {
+    let x: B = a;
+    let y: C = x;
+    y
+}
+
+/// In a closure, which has the bounds of the function it is in.
+fn kept<T: Refined<Base = B>, B>(a: T) -> Option<B> {
+    let c = || {
+        let x: B = a;
+        x
+    };
+    Some(c())
+}
+
+/// A base that names another parameter, and behind a borrow.
+fn first<T: Refined<Base = Vec<B>>, B: Copy>(a: &T) -> B {
+    let x: &Vec<B> = a;
+    x[0]
+}
+
+struct Held<T> {
+    t: T,
+}
+
+impl<T: Refined<Base = int>> Held<T> {
+    fn get(self) -> int {
+        let x: int = self.t;
+        x
+    }
+}
+
+// No type meets these bounds, so the functions are only checked.
+fn itself<T: Refined<Base = Vec<T>>>(a: T) -> int {
+    let x: Vec<T> = a;
+    x.len()
+}
+
+fn around<T: Refined<Base = U>, U: Refined<Base = T>>(a: T) -> int {
+    let x: U = a;
+    let y: T = x;
+    3
+}
+
+test "a refined value is used as the base its bound gives" {
+    let p: Pos = 7;
+    less(p, 3)  // => 4
+    ;
+    next(p)  // => 8
+    ;
+    kept(p)  // => Some(7)
+    ;
+    Held { t: p }.get()  // => 7
+    ;
+    let s: Small = 5;
+    whole(s)  // => 5
+    ;
+    let f = Full::new([8, 9]) ?! "not empty";
+    first(&f)  // => 8
+}
