@@ -196,7 +196,25 @@ is an error (E0322), since nothing would check a write through it:
   or not, is not such a one, nor one a `dyn` value the function is given names: `fn thru<T>(x:
   &mut int, g: impl FnOnce(&mut int) -> T) -> T` makes a `T` of the borrow.
 
+- a `&mut` borrow the value holds (a field `n: &mut int` of a view), taken out of it: in a
+  `let`, a field, a closure's result, by a pattern. Taking it lends it again and leaves the
+  value as it was, to be used after what it points to had changed. It is written through where
+  it is (`*c.n = 1`), and given to a call, as a part is.
+
 The changed value is made from its base with `X::new` instead.
+
+A guard that fails gives the matched value back what its pattern took out of it, which the guard
+may have changed where a name is bound `mut` (`Person { name: mut n, .. } if { n.clear(); false }`).
+Each refined value that was a part of is asked its predicate then, and the program traps at
+the guard, `refinement broken`, if it does not hold.
+
+**refine.field.1** The fields of a refined struct or tuple are its base's (`p.x`, for a `p` of
+`type Near = Point where self.x < 100;`), read where the base's may be (**mod.vis.2**). A field
+assigned, or lent to a call, is a part of the value changed (**refine.base.3**). A field that is
+not `Copy` may be moved out of a refined value as out of its base's. The value is then no value
+of the refinement: it is used again (E0303) once it has the field back, and giving the field back
+is a write to a part, so it is asked its predicate. All its other fields are there by then, or that
+is E0303.
 
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its
@@ -263,3 +281,10 @@ one with a guard: it covers nothing.
 `q: X` tests what the borrow points to, where it is: a copy of it if `T` is `Copy`, or else `p`
 of it through the borrow, so nothing is moved or cloned; `q` then binds as a borrow of an `X`
 (`match s { w: Word => w.len(), _ => 0 }` for `s: &String`).
+
+**refine.pat.3** Any other pattern that tests a value (**pat.mode.1**) matches a refined value
+as its base: `let Point { x, y } = p;`, a tuple's `(a, b)`, an array's `[a, .., z]`, an enum's
+variants, `true`. What it binds are values of the base's parts, moved or copied out, or, of a
+value matched through a `&`, shared borrows of them. One it would bind as a `&mut` borrow of a
+part, of a value matched through a `&mut`, is an error (E0322): nothing would ask the predicate
+after a write through it. A `match` covers a refined value's type when it covers its base.

@@ -1278,11 +1278,19 @@ impl Checker<'_> {
         let t = self.infer(base);
         self.solver.table.default_literal(&t);
         let mut bt = self.norm(&t);
+        // A refinement of a borrow is its base (`refine.view.1`).
+        if let b @ Ty::Ref(..) = self.items.plain(&bt) {
+            bt = b;
+        }
         // Field access looks through a borrow.
         if let Ty::Ref(_, inner) = &bt {
             self.out.field_derefs.insert(e);
             bt = self.norm(inner);
         }
+        // A refined value's fields are read as its base's (`refine.field.1`). One written, or
+        // lent by `&mut`, is a part of it changed: asked once that is done (`refine.base.3`).
+        let whole = std::mem::replace(&mut bt, Ty::Error);
+        bt = self.items.plain(&whole);
         let mut found = match &bt {
             Ty::Error => return Ty::Error,
             Ty::Infer(_) => return self.unknown(self.range(base), "to read a field of it"),
@@ -1317,7 +1325,7 @@ impl Checker<'_> {
                     Ty::Adt(..) => ": an enum's fields are reached by matching it",
                     _ => "",
                 };
-                let bt = self.show(&bt);
+                let bt = self.show(&whole);
                 self.report(
                     Code::E0107,
                     name_range,

@@ -47,7 +47,9 @@ call (`grow(&mut p.items)`, `p.items.push(x)`, `set(&mut p.items[0], 5)`), check
 the call returns. Each struct the field is reached through by the fields written is checked,
 innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
 (`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
-checked when the call it was lent to returns. A function of the struct's own impls may break them
+checked when the call it was lent to returns. A field a pattern took out and a guard that fails
+gives back is a field changed, where its name is bound `mut`: the struct is checked when it has
+all its fields again, at the guard. A function of the struct's own impls may break them
 while it runs: they are checked when it is left. It breaks them in place only: where it moves
 or copies a struct of that type whole, the struct is checked there first, so one it returns
 (itself, or in a tuple, an `Option` or any other value), fails with, or gives to a call, a

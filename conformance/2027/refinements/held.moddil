@@ -1,0 +1,38 @@
+// covers: refine.field.1, refine.base.3
+
+// A `&mut` borrow a refined value holds is written through, and lent to a call, where it is.
+
+view Counter {
+    n: &mut int,
+    step: int,
+}
+
+impl Debug for Counter {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Counter");
+    }
+}
+
+type Live = Counter where *self.n > 0;
+
+fn set(n: &mut int, v: int) {
+    *n = v;
+}
+
+test "what it borrows is asked about after a call it was lent to" {
+    let mut a = 3;
+    let mut c = Live::new(Counter { n: &mut a, step: 1 }) ?! "live";
+    set(c.n, 7);
+    *c.n += c.step;
+    c.step = 2;
+    let Counter { step, .. } = &c;
+    *c.n + *step  // => 10
+    ;
+    set(c.n, 0);  //~ trap
+}
+
+test "and after a write" {
+    let mut a = 3;
+    let mut c = Live::new(Counter { n: &mut a, step: 1 }) ?! "live";
+    *c.n = 0;  //~ trap
+}

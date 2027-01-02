@@ -97,6 +97,10 @@ pub trait Places<'a, 'db: 'a>: Emit<'a, 'db> {
         mut r: PlaceRef<Self>,
         proj: &Projection,
     ) -> Result<PlaceRef<Self>, CompileError> {
+        // A refined value's parts are its base's (`refine.base.1`).
+        if matches!(r.ty, Ty::Refined(..)) {
+            r.ty = self.items().plain(&r.ty);
+        }
         Ok(match proj {
             Projection::Deref => self.pointed_to(&r)?,
             // A member of an error set: the value after its id.

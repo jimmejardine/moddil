@@ -1,0 +1,137 @@
+// covers: refine.field.1, refine.pat.3, refine.base.3
+
+// Nothing takes a `&mut` borrow into a refined value but a call, which asks the predicate.
+
+#[derive(Debug)]
+struct Point {
+    x: int,
+    y: int,
+}
+
+#[derive(Debug)]
+struct Person {
+    name: String,
+    tags: Vec<String>,
+}
+
+view Counter {
+    n: &mut int,
+    step: int,
+}
+
+impl Debug for Counter {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Counter");
+    }
+}
+
+view Keep {
+    k: &mut int,
+}
+
+trait Slot {
+    fn slot(&mut self) -> &mut int;
+}
+
+impl Slot for int {
+    fn slot(&mut self) -> &mut int {
+        self
+    }
+}
+
+type Near = Point where self.x < 100;
+type Named = Person where self.name.len() > 0;
+type Pair = (int, int) where self.0 > 0;
+type Three = [int; 3] where self[0] > 0;
+type Cells = ([Point; 2], int) where self.0[0].x > 0;
+type Live = Counter where *self.n > 0;
+
+fn first(x: &mut int) -> &mut int {
+    x
+}
+
+fn borrowed(n: &mut Near) {
+    let r = &mut n.x;  //~ E0322
+    *r = 1000;
+    *first(&mut n.x) = 1000;  //~ E0322
+    *n.x.slot() = 1000;       //~ E0322
+    match &mut n.x {          //~ E0322
+        x => {
+            *x = 1000;
+        }
+    }
+}
+
+fn bound(n: &mut Near, p: &mut Pair, t: &mut Three) {
+    let Point { x, .. } = n;  //~ E0322
+    *x = 1000;
+    if let (a, _) = p {  //~ E0322
+        *a = 0;
+    }
+    match t {
+        [_, rest @ ..] => {  //~ E0322
+            rest[0] = 0;
+        }
+    }
+}
+
+fn bound_inside(n: &mut (int, Near), o: &mut Option<Near>) {
+    let (a, Point { x, .. }) = n;  //~ E0322
+    *a = 1;
+    *x = 1000;
+    if let Some(Point { x: y, .. }) = o {  //~ E0322
+        *y = 1000;
+    }
+}
+
+fn inside_an_array(c: &mut Cells) {
+    let r = &mut c.0[0].x;  //~ E0322
+    *r = 0;
+    let ([Point { x, .. }, ..], _) = c;  //~ E0322
+    *x = 0;
+    *first(&mut c.0[0].x) = 0;  //~ E0322
+}
+
+fn bound_in_a_loop(v: &mut Vec<Near>) {
+    for Point { x, .. } in v.iter_mut() {  //~ E0322
+        *x = 1000;
+    }
+}
+
+fn each(n: &mut Named) {
+    for t in &mut n.tags {  //~ E0322
+        t.clear();
+    }
+}
+
+// A `&mut` borrow the value holds is not taken out of it: it would be lent again, and the value
+// used after what it points to had changed.
+fn held(c: Live) {
+    let mut c = c;
+    let q = c.n;  //~ E0322
+    *q = 0;
+    let k = Keep { k: c.n };  //~ E0322
+    *k.k = 0;
+    *first(c.n) = 0;            //~ E0322
+    let Counter { n, .. } = c;  //~ E0322
+    *n = 0;
+}
+
+fn no_such_field(n: &Near) -> int {
+    n.z  //~ E0107
+}
+
+fn not_mutable(n: Near, m: &Near) {
+    n.x = 1;  //~ E0301
+    m.x = 1;  //~ E0302
+}
+
+fn of_another(n: Near) {
+    let Person { name, .. } = n;  //~ E0201
+}
+
+fn not_all(p: Pair) -> int {
+    match p {  //~ E0208
+        (1, x) => x,
+    }
+}

@@ -1,0 +1,34 @@
+// covers: refine.field.1
+
+// A refined value with a field moved out is used again once it has all its fields, and is then
+// asked the predicate.
+
+#[derive(Debug)]
+struct Person {
+    name: String,
+    tags: Vec<String>,
+}
+
+type Named = Person where self.name.len() > 0 && self.tags.len() > 0;
+
+fn used(p: Named) -> Named {
+    let n = p.name;
+    p  //~ E0303
+}
+
+fn half_given_back(p: Named) {
+    let mut p = p;
+    let n = p.name;
+    let t = p.tags;
+    p.name = "x".to_string();  //~ E0303
+}
+
+fn lent_without(p: Named) {
+    let mut p = p;
+    let n = p.name;
+    p.tags.clear();  //~ E0303
+}
+
+fn behind_a_borrow(p: &Named) -> String {
+    p.name  //~ E0304
+}

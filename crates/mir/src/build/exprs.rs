@@ -9,6 +9,7 @@ use moddil_sema::{AdtId, Callee, Container, Evidence, FnId, Home, Item, ItemTree
 use moddil_sema::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
+use super::patterns::inside;
 use super::places::Found;
 use super::scopes::{LoopCx, ScopeItem};
 use super::{Builder, fn_name};
@@ -693,7 +694,7 @@ impl Builder<'_> {
                 if let Some(f) = fake {
                     self.cfg.push(Statement::Read(Place::local(f)));
                 }
-                self.guard_branch(c, &moved, next);
+                self.guard_branch(c, &moved, next, self.range(g));
             }
             self.eval_into(dest, arm.body);
             self.cfg.terminate_into(Terminator::Goto(join), next);
@@ -1203,20 +1204,27 @@ impl Builder<'_> {
 
     /// The structs with invariants `place` is a field of, through the fields it ends in,
     /// innermost first, each with its type: not the struct whose own impl's function is
-    /// being built.
+    /// being built, which is asked when that is left, unless the place is a refined one of it
+    /// (`type Q = P where …`), which is not.
     fn structs_of(&mut self, place: &Place) -> Vec<(Ty, Place)> {
         let mut found = Vec::new();
+        // Whether `place` is reached from here by fields alone.
+        let mut fields = true;
         for k in (0..place.projection.len()).rev() {
-            if !matches!(place.projection[k], crate::Projection::Field(_)) {
-                break;
-            }
+            fields &= matches!(place.projection[k], crate::Projection::Field(_));
             let parent = Place {
                 local: place.local,
                 projection: place.projection[..k].to_vec(),
             };
-            let ty = self.cfg.place_ty(self.items, &parent);
+            let of = self.cfg.place_ty(self.items, &parent);
+            let ty = self.items.plain(&of);
             let Ty::Adt(adt, ..) = &ty else { continue };
-            if self.own_method_of(*adt) || !self.has_invariant(&ty) {
+            // A refined struct is asked whatever way the place is reached (`q.items[0].n`), as
+            // its predicate is.
+            if of == ty && (!fields || self.own_method_of(*adt)) {
+                continue;
+            }
+            if !self.has_invariant(&ty) {
                 continue;
             }
             found.push((ty, parent));
@@ -2311,6 +2319,43 @@ impl Builder<'_> {
             lent.extend(on.iter().cloned());
         }
         self.kept_each(lent, range);
+    }
+
+    /// The value at `place` has been moved back there, after a guard that may have changed it:
+    /// each refined value and each struct with invariants it is, or is a part of, is asked
+    /// again, innermost first, but one that a place of `missing` is still moved out of.
+    pub(super) fn put_back(&mut self, place: &Place, missing: &[&Place], range: TextRange) {
+        for n in (0..=place.projection.len()).rev() {
+            // A value seen as one of its variants is asked as what it is.
+            if n > 0 && matches!(place.projection[n - 1], crate::Projection::Downcast(_)) {
+                continue;
+            }
+            let whole = Place {
+                local: place.local,
+                projection: place.projection[..n].to_vec(),
+            };
+            if missing.iter().any(|p| inside(p, &whole)) {
+                return;
+            }
+            self.ask_again(whole, range);
+        }
+    }
+
+    /// Asks the value at `place`, which may have been changed, what its type says of it: its
+    /// predicate, and that of each refinement under it, or its invariants (but those of the
+    /// struct whose own impl's function is being built, where it is not a refined one).
+    fn ask_again(&mut self, place: Place, range: TextRange) {
+        let ty = self.solver.deep(&self.cfg.place_ty(self.items, &place));
+        let base = self.items.plain(&ty);
+        if let Ty::Adt(adt, ..) = &base
+            && !(ty == base && self.own_method_of(*adt))
+            && self.has_invariant(&base)
+        {
+            self.invariant(place.clone(), &base, range);
+        }
+        if matches!(ty, Ty::Refined(..)) {
+            self.kept(&ty, vec![place], range);
+        }
     }
 
     /// [`Builder::kept`] of each of `lent`, a place with its type.

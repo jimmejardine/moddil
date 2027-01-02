@@ -47,7 +47,7 @@ impl Checker<'_> {
     /// `mode` is `Some(mutable)` while matching through a borrow: names then bind borrows of the
     /// parts they match (`syntax.md`: binding modes).
     pub(super) fn check_pat(&mut self, p: PatId, expected: &Ty, mode: Option<bool>) {
-        let expected = self.norm(expected);
+        let mut expected = self.norm(expected);
         self.out.pat_types[index(p)] = expected.clone();
         let tests_value = matches!(
             self.body.pats[p].kind,
@@ -61,6 +61,13 @@ impl Checker<'_> {
                 | PatKind::Slice { .. }
                 | PatKind::Adt { .. }
         );
+        // A refined value is matched as its base, and its parts bound as the base's
+        // (`refine.pat.3`): what a name binds is a value moved or copied out, or a shared
+        // borrow. A `&mut` borrow of a part is refused once the body is checked (`lent.rs`).
+        let as_base = tests_value;
+        if as_base {
+            expected = self.items.plain(&expected);
+        }
         // A refinement of a base that is not a borrow tests, through a borrow, what it points to
         // (`refine.pat.2`).
         let tests_value = tests_value
@@ -76,7 +83,10 @@ impl Checker<'_> {
             // Matching through a borrow: test what it points to, and bind borrows.
             self.out.pat_derefs.insert(p);
             let mode = Some(mode.map_or(*m, |outer| outer && *m));
-            let inner = self.norm(inner);
+            let mut inner = self.norm(inner);
+            if as_base {
+                inner = self.items.plain(&inner);
+            }
             self.check_pat_kind(p, &inner, mode);
         } else {
             self.check_pat_kind(p, &expected, mode);

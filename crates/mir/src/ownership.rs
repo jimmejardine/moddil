@@ -499,6 +499,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let base = self.body.prefix_ty(self.items, p, k);
+            let base = self.items.plain(&base);
             if let Some(a) = base.adt()
                 && self.items.has_drop_impl(a)
                 && !(self.of.destructor && p.local == Local(1) && k == 0)
@@ -637,17 +638,9 @@ impl<'a> Checker<'a> {
         on.into_iter().collect()
     }
 
-    /// Checks one access of `place` against the moved places and the live loans.
-    fn access(
-        &mut self,
-        (at, span): (Point, TextRange),
-        place: &Place,
-        kind: Access,
-        h: &Holders,
-        m: &Moved,
-        except: Option<usize>,
-    ) {
-        // Use after move: anything touching a place that may have been moved out of.
+    /// Checks one access of `place` against the moved places: anything touching one that may
+    /// have been moved out of (E0303).
+    fn access_moved(&mut self, span: TextRange, place: &Place, kind: Access, m: &Moved) {
         let key = PlaceKey::of(&direct(place));
         if kind != Access::Write || !place.projection.is_empty() {
             let moved_part = m.on(key.local).find(|mv| {
@@ -672,6 +665,19 @@ impl<'a> Checker<'a> {
                 self.report(Diagnostic::error(Code::E0303, span, why));
             }
         }
+    }
+
+    /// Checks one access of `place` against the moved places and the live loans.
+    fn access(
+        &mut self,
+        (at, span): (Point, TextRange),
+        place: &Place,
+        kind: Access,
+        h: &Holders,
+        m: &Moved,
+        except: Option<usize>,
+    ) {
+        self.access_moved(span, place, kind, m);
         // A local declared without a value and not `mut` is given one once.
         if kind == Access::Write
             && place.projection.is_empty()
@@ -2128,7 +2134,13 @@ impl<'a> Checker<'a> {
                     }
                     Rvalue::Ref(mutable, p) => {
                         let loan = self.loans.made_at(at);
-                        if check && !self.is_kept_check(b, s, dest) {
+                        let kept = check && self.is_kept_check(b, s, dest);
+                        if kept {
+                            // It reads all of the value: `g.name = n;` with another field of
+                            // the refined `g` moved out is no value to ask.
+                            self.access_moved(span, p, Access::Borrow(false), m);
+                        }
+                        if check && !kept {
                             // A `&mut` borrow made here before, still used: this one
                             // conflicts with it as any other would (`view.borrow.7`).
                             let whole = dest.projection.is_empty().then_some(dest.local);

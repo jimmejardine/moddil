@@ -1696,7 +1696,7 @@ impl Checker<'_> {
             Ty::Ref(_, inner) => (*inner).clone(),
             t => t,
         };
-        self.items.is_packed(&t) || self.packed_field(base)
+        self.items.is_packed(&self.items.plain(&t)) || self.packed_field(base)
     }
 
     /// Reports E0405 for an expression whose type must be known here but is not.

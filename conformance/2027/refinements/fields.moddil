@@ -1,0 +1,339 @@
+// covers: refine.field.1, refine.pat.3, refine.base.3, contract.invariant.1
+
+// A refined value's fields are read, and it is taken apart, as its base's. What is written in it
+// is asked the predicate.
+
+#[derive(Debug)]
+struct Point {
+    x: int,
+    y: int,
+}
+
+#[derive(Debug)]
+struct Person {
+    name: String,
+    age: int,
+    tags: Vec<String>,
+}
+
+#[derive(Debug)]
+enum Shape {
+    Dot,
+    Circle(int),
+    Rect { w: int, h: int },
+}
+
+#[derive(Debug)]
+struct Stock {
+    n: int,
+    names: Vec<int>,
+    invariant n > 0,
+}
+
+#[derive(Debug)]
+struct Grid {
+    cells: [Point; 2],
+    row: [int; 2],
+    invariant cells[0].x > 0,
+    invariant row[0] > 0,
+}
+
+struct Full {
+    names: Vec<int>,
+    invariant names.len() > 0,
+}
+
+#[repr(packed)]
+#[derive(Debug)]
+struct Bits {
+    a: u4,
+    b: u12,
+}
+
+type Near = Point where self.x < 100 && self.y < 100;
+type Adult = Person where self.age >= 18 && self.name.len() > 0;
+type Old = Adult where self.age > 60;
+type Pair = (int, String) where self.0 > 0;
+type Three = [int; 3] where self[0] > 0;
+type Solid = Shape where match self {
+    Shape::Dot => false,
+    _          => true,
+};
+type Yes = bool where self;
+type Boxed = Box<Point> where self.x > 0;
+type At = &Point where (*self).x > 0;
+type Low = Bits where self.a < 8;
+type Some10 = Stock where self.n < 10 && self.names.len() > 0;
+
+type Small = Grid where self.cells[1].x < 10 && self.row[1] < 10;
+
+fn grid() -> Small {
+    let g = Grid { cells: [Point { x: 1, y: 1 }, Point { x: 1, y: 1 }], row: [1, 1] };
+    Small::new(g) ?! "small"
+}
+
+fn near() -> Near {
+    Near::new(Point { x: 1, y: 2 }) ?! "near"
+}
+
+fn ann(age: int) -> Adult {
+    let p = Person { name: "ann".to_string(), age, tags: ["a".to_string()] };
+    Adult::new(p) ?! "an adult"
+}
+
+fn stock() -> Some10 {
+    Some10::new(Stock { n: 1, names: [1] }) ?! "stock"
+}
+
+fn sum(n: &Near) -> int {
+    n.x + n.y
+}
+
+fn set(n: &mut int, v: int) {
+    *n = v;
+}
+
+impl Stock {
+    fn put(s: &mut Some10, v: int) {
+        s.n = v;  //~ trap
+    }
+}
+
+test "a field is read, through a borrow too" {
+    let n = near();
+    n.x + sum(&n)  // => 4
+    ;
+    let o = Old::new(ann(70)) ?! "old";
+    o.age + o.name.len()  // => 73
+    ;
+    let p = Pair::new((3, "abc".to_string())) ?! "a pair";
+    p.0 + p.1.len()  // => 6
+    ;
+    let b = Boxed::new(Box::new(Point { x: 1, y: 2 })) ?! "boxed";
+    b.y  // => 2
+    ;
+    let point = Point { x: 5, y: 6 };
+    let a = At::new(&point) ?! "at";
+    a.y  // => 6
+    ;
+    let f = || n.x + n.y;
+    f()  // => 3
+}
+
+test "a pattern of its base takes it apart" {
+    let Point { x, y } = near();
+    x + y  // => 3
+    ;
+    let Person { name, age, .. } = ann(30);
+    fmt"{name} {age}"  // => "ann 30"
+    ;
+    let a = ann(30);
+    let Person { name: n, .. } = &a;
+    n.len() + a.age  // => 33
+    ;
+    let (k, s) = Pair::new((3, "abc".to_string())) ?! "a pair";
+    k + s.len()  // => 6
+    ;
+    let [first, .., last] = Three::new([1, 2, 3]) ?! "three";
+    first + last  // => 4
+    ;
+    let Person { tags, .. } = Old::new(ann(61)) ?! "old";
+    tags.len()  // => 1
+}
+
+test "a refined enum is matched as its base" {
+    let s = Solid::new(Shape::Rect { w: 2, h: 3 }) ?! "solid";
+    let area = match &s {
+        Shape::Dot           => 0,
+        Shape::Circle(r)     => r * 3,
+        Shape::Rect { w, h } => w * h,
+    };
+    area  // => 6
+    ;
+    let wide = match s {
+        Shape::Circle(r)      => r,
+        Shape::Rect { w, .. } => w,
+        Shape::Dot            => 0,
+    };
+    wide  // => 2
+    ;
+    let y: Yes = true;
+    match y {
+        true  => 1,
+        false => 2,
+    }  // => 1
+}
+
+test "a field written is asked the predicate" {
+    let mut a = ann(30);
+    a.age = 20;
+    a.age += 1;
+    a.tags.push("b".to_string());
+    set(&mut a.age, 22);
+    a.age + a.tags.len()  // => 24
+    ;
+    a.age = 3;  //~ trap
+}
+
+test "one lent to a call is asked when it returns" {
+    let mut n = near();
+    set(&mut n.y, 99);
+    n.y  // => 99
+    ;
+    set(&mut n.y, 100);  //~ trap
+}
+
+test "one exchanged with another value" {
+    let mut n = near();
+    let mut z = 7;
+    swap(&mut n.x, &mut z);
+    n.x + z  // => 8
+    ;
+    z = 1000;
+    swap(&mut n.x, &mut z);  //~ trap
+}
+
+test "one changed by a closure" {
+    let mut n = near();
+    let mut f = |v: int| {
+        n.x = v;  //~ trap
+    };
+    f(5);
+    f(500);
+}
+
+test "one of an element, and one a box holds" {
+    let mut v: Vec<Near> = [near(), near()];
+    v[1].x = 7;
+    v[1].x  // => 7
+    ;
+    let mut b = Boxed::new(Box::new(Point { x: 1, y: 2 })) ?! "boxed";
+    b.y = 0;
+    b.y  // => 0
+    ;
+    b.x = 0;  //~ trap
+}
+
+test "a struct inside an array inside a field" {
+    let mut g = grid();
+    g.cells[1].x = 9;
+    g.cells[1].x  // => 9
+    ;
+    g.cells[1].x = 10;  //~ trap
+}
+
+test "an array inside a field" {
+    let mut g = grid();
+    g.row[1] = 10;  //~ trap
+}
+
+test "lent from inside an array" {
+    let mut g = grid();
+    set(&mut g.cells[1].x, 10);  //~ trap
+}
+
+test "its base's invariant, of a struct inside an array" {
+    let mut g = grid();
+    g.cells[0].x = 0;  //~ trap
+}
+
+test "its base's invariant, of an array" {
+    let mut g = grid();
+    g.row[0] = 0;  //~ trap
+}
+
+test "its base's invariant, lent from inside an array" {
+    let mut g = grid();
+    set(&mut g.row[0], 0);  //~ trap
+}
+
+test "and through a borrow of the value" {
+    let mut g = grid();
+    let b = &mut g;
+    b.cells[0].x = 0;  //~ trap
+}
+
+test "one of a packed struct" {
+    let mut b = Low::new(Bits { a: 3, b: 77 }) ?! "low";
+    b.b = 99;
+    b.a = 5;
+    fmt"{b.a} {b.b}"  // => "5 99"
+    ;
+    b.a = 9;  //~ trap
+}
+
+test "one written as the scope is left" {
+    let mut n = near();
+    {
+        defer {
+            n.x = 1000;  //~ trap
+        }
+        n.x = 3;
+    }
+}
+
+test "a field moved out, and one given back" {
+    let a = ann(30);
+    let n = a.name;
+    n  // => "ann"
+    ;
+    let mut b = ann(40);
+    let m = b.name;
+    b.name = "bo".to_string();
+    b.name.len() + m.len()  // => 5
+    ;
+    let k = b.name;
+    b.name = String::new();  //~ trap
+}
+
+test "its base's invariants are asked too" {
+    let mut s = stock();
+    s.n = 9;
+    s.n  // => 9
+    ;
+    s.n = 0;  //~ trap
+}
+
+test "and the predicate" {
+    let mut s = stock();
+    s.names.pop();  //~ trap
+}
+
+test "and in a function of the struct's own impls" {
+    let mut s = stock();
+    Stock::put(&mut s, 0);
+}
+
+// A guard may change what its pattern took out of the value. It is asked again when the guard
+// fails and the value has it back.
+test "what a guard that fails gives back" {
+    let n = match ann(30) {
+        Person { name: mut m, tags: mut t, .. } if {
+            t.clear();
+            m = "q".to_string();
+            false
+        } => 0,
+        q => q.name.len() + q.tags.len(),
+    };
+    n  // => 1
+}
+
+test "and does not hold of it" {
+    match ann(30) {
+        Person { name: mut m, tags: t, .. } if {  //~ trap
+            m = String::new();
+            t.len() > 1
+        } => 0,
+        q => q.name.len(),
+    };
+}
+
+test "a struct's invariants are asked there as well" {
+    match (Full { names: [1] }, 2) {
+        (Full { names: mut n }, k) if {  //~ trap
+            n.clear();
+            k > 2
+        }      => n.len(),
+        (f, _) => f.names.len(),
+    };
+}

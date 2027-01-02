@@ -458,7 +458,6 @@ that finds none.
 - What a refined value cannot be used as, though its base can:
   - a refined `Vec` or array is not iterated by borrow (`for x in &h`), and a `&Head` is no
     `&[int]` (E0201);
-  - a refined struct's fields are not read (`g.x` is E0107), and it is not destructured;
   - `swap(&mut p, &mut z)` is E0201 where `swap(&mut z, &mut p)` is accepted: the type
     parameter is taken from the first argument;
   - a literal is taken as a refinement in a `Vec` (`let v: Vec<Pos> = [1, 2];`) but not in an

@@ -22,9 +22,21 @@ enum Step {
         value: Rvalue,
         /// The place the value moves out of, if it does.
         from: Option<Place>,
+        /// Whether what follows may change it: the local is a name bound `mut`.
+        mutable: bool,
     },
     /// The value at a place is taken apart ([`Statement::Destructure`]).
     Apart(Place),
+}
+
+/// A value a pattern moved into a local.
+pub(super) struct Moved {
+    /// The local it is in.
+    local: Local,
+    /// Where it moved out of.
+    from: Place,
+    /// Whether a guard may have changed it there.
+    mutable: bool,
 }
 
 impl Bound {
@@ -66,7 +78,7 @@ impl Bound {
 }
 
 /// Whether `p` is `part` or a place inside it.
-fn inside(p: &Place, part: &Place) -> bool {
+pub(super) fn inside(p: &Place, part: &Place) -> bool {
     p.local == part.local && p.projection.starts_with(&part.projection)
 }
 
@@ -75,12 +87,7 @@ impl Builder<'_> {
     /// pattern that fails part way moves nothing; continues in the current block if it matches
     /// and goes to `fail` if not. Returns the locals bound by moving, and where from, so that a
     /// guard that fails can move them back.
-    pub(super) fn match_pat(
-        &mut self,
-        pat: PatId,
-        place: &Place,
-        fail: BlockId,
-    ) -> Vec<(Local, Place)> {
+    pub(super) fn match_pat(&mut self, pat: PatId, place: &Place, fail: BlockId) -> Vec<Moved> {
         let outer = std::mem::take(&mut self.binds);
         self.test_pat(pat, place, fail);
         let found = std::mem::replace(&mut self.binds, outer);
@@ -88,10 +95,19 @@ impl Builder<'_> {
         for b in found {
             let outer = self.cfg.set_span(b.span);
             match b.step {
-                Step::Bind { local, value, from } => {
+                Step::Bind {
+                    local,
+                    value,
+                    from,
+                    mutable,
+                } => {
                     self.cfg.assign(local, value);
-                    if let Some(p) = from {
-                        moved.push((local, p));
+                    if let Some(from) = from {
+                        moved.push(Moved {
+                            local,
+                            from,
+                            mutable,
+                        });
                     }
                 }
                 Step::Apart(p) => self.cfg.push(Statement::Destructure(p)),
@@ -101,9 +117,18 @@ impl Builder<'_> {
         moved
     }
 
-    /// Continues if `cond` (a guard) holds; if not, moves the values `moved` back where they
-    /// came from, the last moved first, and goes to `fail`.
-    pub(super) fn guard_branch(&mut self, cond: Operand, moved: &[(Local, Place)], fail: BlockId) {
+    /// Continues if `cond` (a guard, at `range`) holds; if not, moves the values `moved` back
+    /// where they came from, the last moved first, and goes to `fail`. A guard may have changed
+    /// one its pattern bound `mut` (`P { name: mut n } if { n.clear(); false }`), so each
+    /// refined value and each struct with invariants they were parts of is asked again, once
+    /// it has all its parts (`refine.base.3`, `contract.invariant.1`).
+    pub(super) fn guard_branch(
+        &mut self,
+        cond: Operand,
+        moved: &[Moved],
+        fail: BlockId,
+        range: TextRange,
+    ) {
         if moved.is_empty() {
             self.cfg.branch(cond, fail);
             return;
@@ -112,9 +137,16 @@ impl Builder<'_> {
         self.cfg.branch(cond, back);
         let matched = self.cfg.current();
         self.cfg.continue_in(back);
-        for (l, p) in moved.iter().rev() {
-            self.cfg
-                .assign(p.clone(), Rvalue::Use(Operand::Move(Place::local(*l))));
+        let changed = moved.iter().any(|m| m.mutable);
+        for (k, m) in moved.iter().enumerate().rev() {
+            self.cfg.assign(
+                m.from.clone(),
+                Rvalue::Use(Operand::Move(Place::local(m.local))),
+            );
+            if changed {
+                let missing: Vec<&Place> = moved[..k].iter().map(|m| &m.from).collect();
+                self.put_back(&m.from, &missing, range);
+            }
         }
         self.cfg.terminate_into(Terminator::Goto(fail), matched);
     }
@@ -214,7 +246,7 @@ impl Builder<'_> {
                 rest_pat,
             } => self.test_slice(pat, &pats, rest, rest_pat, place, fail),
             PatKind::Tuple { pats, rest } => {
-                let arity = match self.types.pat(pat).strip_ref() {
+                let arity = match self.items.plain(self.types.pat(pat).strip_ref()) {
                     Ty::Tuple(ts) => ts.len(),
                     _ => pats.len(),
                 };
@@ -352,6 +384,7 @@ impl Builder<'_> {
                 local: l,
                 value,
                 from,
+                mutable: self.hir.locals[local].mutable,
             },
             span: self.hir.pats[pat].range,
         });
@@ -417,7 +450,7 @@ impl Builder<'_> {
             );
             self.test_pat(r, &place.subslice(from, to), fail);
         }
-        let ty = self.cfg.place_ty(self.items, place);
+        let ty = self.items.plain(&self.cfg.place_ty(self.items, place));
         let Ty::Array(elem, len) = &ty else {
             return;
         };
@@ -444,6 +477,7 @@ impl Builder<'_> {
                     local: whole,
                     value: Rvalue::Use(Operand::Move(place.clone())),
                     from: Some(place.clone()),
+                    mutable: false,
                 },
                 span,
             },
@@ -464,6 +498,7 @@ impl Builder<'_> {
                     local: t,
                     value: Rvalue::Use(Operand::Move(from.clone())),
                     from: Some(from),
+                    mutable: false,
                 },
                 span,
             });
@@ -507,7 +542,7 @@ impl Builder<'_> {
         }
         // A linear value taken apart is consumed, once the pattern has matched
         // (`lin.consume.1`).
-        let ty = self.cfg.place_ty(self.items, place);
+        let ty = self.items.plain(&self.cfg.place_ty(self.items, place));
         if !self.solver.is_linear(&ty) {
             return;
         }
@@ -532,6 +567,7 @@ impl Builder<'_> {
                         local: l,
                         value: Rvalue::Use(Operand::Move(from.clone())),
                         from: Some(from),
+                        mutable: false,
                     },
                     span,
                 });

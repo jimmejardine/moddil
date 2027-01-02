@@ -377,7 +377,7 @@ impl CMem {
     /// Field `i` of the `#[repr(C)]` struct at C place `p`.
     pub(crate) fn field_of(&self, items: &ItemTree, p: &Pointer, i: u32) -> Pointer {
         let (addr, ty) = self.at(p);
-        let Ty::Adt(a, ..) = ty else {
+        let Ty::Adt(a, ..) = items.plain(&ty) else {
             unreachable!("a field of a `{ty}` in C's memory")
         };
         let (off, t) = field(items, a, i).unwrap_or_else(|e| unreachable!("{e}"));
@@ -387,7 +387,7 @@ impl CMem {
     /// Element `i` of the array at C place `p`.
     pub(crate) fn element_of(&self, items: &ItemTree, p: &Pointer, i: i64) -> Pointer {
         let (addr, ty) = self.at(p);
-        let Ty::Array(elem, _) = ty else {
+        let Ty::Array(elem, _) = items.plain(&ty) else {
             unreachable!("an element of a `{ty}` in C's memory")
         };
         let (s, al) = size_align(items, &elem).unwrap_or_else(|e| unreachable!("{e}"));
@@ -402,7 +402,7 @@ impl CMem {
     /// of part of one is.
     pub(crate) fn part_of(&self, items: &ItemTree, p: &Pointer, start: u32, n: u32) -> Pointer {
         let (_, ty) = self.at(p);
-        let Ty::Array(elem, _) = ty else {
+        let Ty::Array(elem, _) = items.plain(&ty) else {
             unreachable!("part of a `{ty}` in C's memory")
         };
         let (addr, _) = self.at(&self.element_of(items, p, i64::from(start)));

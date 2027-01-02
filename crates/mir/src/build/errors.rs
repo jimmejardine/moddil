@@ -345,7 +345,7 @@ impl Builder<'_> {
             let moved = self.match_pat(arm.pat, &matched, next);
             if let Some(g) = arm.guard {
                 let c = self.operand(g, &[]);
-                self.guard_branch(c, &moved, next);
+                self.guard_branch(c, &moved, next, self.range(g));
             }
             // The arm takes the error's suppressed errors, which go when it is left however it
             // is (`err.suppressed.1`); then the error is handled, and its trace goes.

@@ -117,10 +117,28 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// The types of the fields of constructor `c` of type `ty`.
+    /// `ty` as its values are matched: a borrow as what it points to, and a refined type as
+    /// its base (`refine.pat.3`).
+    fn matched(&self, ty: &Ty) -> Ty {
+        match ty {
+            Ty::Ref(_, t) => self.matched(t),
+            Ty::Refined(..) => self.matched(&self.items.plain(ty)),
+            t => t.clone(),
+        }
+    }
+
+    /// The types of the fields of constructor `c` of type `ty`, each as it is matched.
     fn field_types(&self, c: &Ctor, ty: &Ty) -> Vec<Ty> {
-        // A borrow has the constructors of what it points to.
-        match (c, ty.strip_ref()) {
+        let mut types = self.fields_declared(c, &self.matched(ty));
+        for t in &mut types {
+            *t = self.matched(t);
+        }
+        types
+    }
+
+    /// The types of the fields of constructor `c` of type `ty`, as declared.
+    fn fields_declared(&self, c: &Ctor, ty: &Ty) -> Vec<Ty> {
+        match (c, ty) {
             (Ctor::Single, Ty::Tuple(ts)) => ts.to_vec(),
             (Ctor::Single, t @ Ty::Adt(..)) => self.items.field_types(t, 0),
             (Ctor::Variant(v), t @ Ty::Adt(..)) => self.items.field_types(t, *v),
@@ -146,7 +164,7 @@ impl Cx<'_> {
                 &PatKind::OfType { pat, .. } => self.lower(pat),
                 // The member's own pattern (`Member { field, .. }`), of the member's type:
                 // the pattern's type is the set's.
-                _ => self.lower_as(p, ms.get(k).cloned().unwrap_or(Ty::Error)),
+                _ => self.lower_as(p, ms.get(k).unwrap_or(&Ty::Error)),
             };
             return DPat {
                 ctor: Ctor::Variant(k.fit::<u32>()),
@@ -159,11 +177,12 @@ impl Cx<'_> {
 
     /// `p` as it is: not as a member of an error set.
     fn lower_as_is(&self, p: PatId) -> DPat {
-        self.lower_as(p, self.types.pat(p))
+        self.lower_as(p, &self.types.pat(p))
     }
 
     /// `p` as a pattern of a value of type `ty`.
-    fn lower_as(&self, p: PatId, ty: Ty) -> DPat {
+    fn lower_as(&self, p: PatId, ty: &Ty) -> DPat {
+        let ty = self.matched(ty);
         match &self.body.pats[p].kind {
             PatKind::Missing | PatKind::Wild | PatKind::Bind { sub: None, .. } => DPat::wild(ty),
             &PatKind::Bind { sub: Some(s), .. }
@@ -270,8 +289,8 @@ impl Cx<'_> {
                 } else {
                     Ctor::Single
                 };
-                let types = match ty.strip_ref() {
-                    t @ Ty::Adt(..) => self.items.field_types(t, *variant),
+                let types = match &ty {
+                    Ty::Adt(..) => self.field_types(&Ctor::Variant(*variant), &ty),
                     _ => vec![Ty::Error; self.items.variant(*adt, *variant).fields.len()],
                 };
                 let mut fields: Vec<DPat> = types.into_iter().map(DPat::wild).collect();
@@ -640,7 +659,7 @@ pub(crate) fn check_match(
             rows.push(vec![p]);
         }
     }
-    if let Some(w) = cx.useful(&rows, &[DPat::wild(ty.clone())]) {
+    if let Some(w) = cx.useful(&rows, &[DPat::wild(cx.matched(ty))]) {
         let missing = w
             .first()
             .map_or_else(|| "_".to_string(), |w| w.render(items));
@@ -671,7 +690,7 @@ pub(crate) fn covers(
 ) -> bool {
     let cx = Cx { items, body, types };
     let rows: Vec<Vec<DPat>> = pats.iter().map(|&p| vec![cx.lower(p)]).collect();
-    cx.useful(&rows, &[DPat::wild(ty.clone())]).is_none()
+    cx.useful(&rows, &[DPat::wild(cx.matched(ty))]).is_none()
 }
 
 /// A value of `pat`'s type that `pat` does not match, if there is one, rendered as a pattern.
@@ -683,7 +702,7 @@ pub(crate) fn refutable(
 ) -> Option<String> {
     let cx = Cx { items, body, types };
     let rows = vec![vec![cx.lower(pat)]];
-    let w = cx.useful(&rows, &[DPat::wild(types.pat(pat))])?;
+    let w = cx.useful(&rows, &[DPat::wild(cx.matched(&types.pat(pat)))])?;
     Some(
         w.first()
             .map_or_else(|| "_".to_string(), |w| w.render(items)),

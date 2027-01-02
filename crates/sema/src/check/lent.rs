@@ -18,7 +18,7 @@
 use std::collections::HashSet;
 
 use super::Inference;
-use crate::hir::{Body, ExprId, ExprKind, PatId, PatKind};
+use crate::hir::{Body, ExprId, ExprKind, FmtPiece, PatId, PatKind, Stmt};
 use crate::items::{Container, ItemTree};
 use crate::traits::Solver;
 use crate::{AdtId, Callee, Code, Diagnostic, LangTrait, ParamId, Ty};
@@ -72,36 +72,8 @@ pub(super) fn check(
         }
     }
     cx.own_result(owner);
-    let mut bound = HashSet::new();
-    for (p, x) in body.pats.iter() {
-        let PatKind::Adt { fields, .. } = &x.kind else {
-            continue;
-        };
-        let of = match out.pat(p) {
-            Ty::Ref(_, t) => (*t).clone(),
-            t => t,
-        };
-        if !cx.guarded(&of) {
-            continue;
-        }
-        let mut binds = Vec::new();
-        for &(_, field) in fields {
-            cx.mut_binds(field, &mut binds);
-        }
-        for b in binds {
-            if bound.insert(b) {
-                cx.found.push(Diagnostic::error(
-                    Code::E0322,
-                    body.pats[b].range,
-                    format!(
-                        "this binds a `&mut` borrow of a field of a `{of}`, which could \
-                         change the field with none of the `{of}`'s invariants checked. \
-                         Assign to the field, or change it in a method of `{of}`"
-                    ),
-                ));
-            }
-        }
-    }
+    cx.read_out();
+    cx.bound_by_mut();
     cx.found
 }
 
@@ -238,7 +210,12 @@ impl Lent<'_, '_> {
                     expr,
                 } => (self.out.expr(expr), self.inside(expr)),
                 _ => match self.out.expr(a) {
-                    Ty::Ref(true, t) => ((*t).clone(), None),
+                    // A `&mut` borrow a refined value holds (`set(g.r, 1)`) lends what the
+                    // predicate may have read.
+                    Ty::Ref(true, t) => {
+                        let held = self.inside(a).filter(|t| matches!(t, Ty::Refined(..)));
+                        ((*t).clone(), held)
+                    }
                     // A value that reaches somewhere a borrow can be put: a view that
                     // holds a `&mut` view, a closure that captured one.
                     t => {
@@ -325,6 +302,156 @@ impl Lent<'_, '_> {
         ));
     }
 
+    /// Reports each `&mut` borrow a refined value holds that is read out of it (`let q =
+    /// g.r;`, `Keep { r: g.r }`): reading one lends it again and leaves it where it is, so
+    /// what it points to, which the predicate may have read, could be changed through the copy
+    /// with the refined value in use again after it. Given to a call it is lent as any part
+    /// is, and the call asks (`set(g.r, 1)`).
+    fn read_out(&mut self) {
+        let body = self.body;
+        // The expressions whose value is not used: a part of it is, what it points to is, it is
+        // written, or an operator or a hole of `fmt` reads it where it is.
+        let mut looked: HashSet<ExprId> = HashSet::new();
+        for (e, x) in body.exprs.iter() {
+            match &x.kind {
+                ExprKind::Field { base: x, .. }
+                | ExprKind::Index { base: x, .. }
+                | ExprKind::Slice { base: x, .. }
+                | ExprKind::Deref(x)
+                | ExprKind::Ref { expr: x, .. }
+                | ExprKind::MethodCall { receiver: x, .. }
+                | ExprKind::Assign { target: x, .. }
+                // What a pattern binds of it is `bound_by_mut`'s.
+                | ExprKind::Match { scrutinee: x, .. }
+                | ExprKind::Let { init: x, .. } => {
+                    looked.insert(*x);
+                }
+                ExprKind::Block { stmts, .. } => {
+                    looked.extend(stmts.iter().filter_map(|s| match s {
+                        Stmt::Let { init, .. } => *init,
+                        _ => None,
+                    }));
+                }
+                ExprKind::Binary(_, l, r) if self.out.callee(e).is_none() => {
+                    looked.extend([*l, *r]);
+                }
+                ExprKind::Compare { first, rest } => {
+                    looked.insert(*first);
+                    looked.extend(rest.iter().map(|&(_, x)| x));
+                }
+                ExprKind::Fmt(pieces) => looked.extend(pieces.iter().filter_map(|p| match p {
+                    FmtPiece::Hole(h, _) => Some(*h),
+                    FmtPiece::Lit(_) => None,
+                })),
+                _ => {}
+            }
+        }
+        for (e, x) in body.exprs.iter() {
+            if looked.contains(&e)
+                || self.args.contains(&e)
+                || !matches!(
+                    x.kind,
+                    ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Deref(_)
+                )
+                || !matches!(self.out.expr(e), Ty::Ref(true, _))
+            {
+                continue;
+            }
+            if let Some(of @ Ty::Refined(..)) = self.inside(e) {
+                self.found.push(Diagnostic::error(
+                    Code::E0322,
+                    x.range,
+                    format!(
+                        "this takes a `&mut` borrow out of a `{of}`, which still holds it: what \
+                         it points to could be changed with the `{of}` not checked. Give it to \
+                         a call, which checks the `{of}` when it returns, or assign through it \
+                         where it is"
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// Reports each name a pattern binds by which a part of a refined value, or a field of a
+    /// struct with invariants, could be changed with nothing checked: one that is a `&mut`
+    /// borrow of the part, or, in a refined value, a `&mut` borrow the value holds, which
+    /// binding it lends again and leaves where it is.
+    fn bound_by_mut(&mut self) {
+        let body = self.body;
+        // Each pattern of a part of such a value, with the value's type: those inside a
+        // pattern that matches one, and those that match a part of one where it is (`match g.r
+        // { … }`).
+        let mut parts: Vec<(PatId, Ty)> = Vec::new();
+        for (p, x) in body.pats.iter() {
+            let inner: Vec<PatId> = match &x.kind {
+                PatKind::Adt { fields, .. } => fields.iter().map(|&(_, q)| q).collect(),
+                PatKind::Tuple { pats, .. } => pats.clone(),
+                PatKind::Slice { pats, rest_pat, .. } => {
+                    pats.iter().chain(rest_pat).copied().collect()
+                }
+                _ => continue,
+            };
+            let of = match self.out.pat(p) {
+                Ty::Ref(_, t) => (*t).clone(),
+                t => t,
+            };
+            if matches!(of, Ty::Refined(..)) || self.guarded(&of) {
+                parts.extend(inner.into_iter().map(|q| (q, of.clone())));
+            }
+        }
+        for (_, x) in body.exprs.iter() {
+            let (value, pats): (ExprId, Vec<PatId>) = match &x.kind {
+                ExprKind::Match { scrutinee, arms } => {
+                    (*scrutinee, arms.iter().map(|a| a.pat).collect())
+                }
+                ExprKind::Let { pat, init } => (*init, vec![*pat]),
+                ExprKind::Block { stmts, .. } => {
+                    for s in stmts {
+                        if let Stmt::Let {
+                            pat,
+                            init: Some(init),
+                            ..
+                        } = s
+                            && let Some(of @ Ty::Refined(..)) = self.inside(*init)
+                        {
+                            parts.push((*pat, of));
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if let Some(of @ Ty::Refined(..)) = self.inside(value) {
+                parts.extend(pats.into_iter().map(|p| (p, of.clone())));
+            }
+        }
+        let mut seen = HashSet::new();
+        for (p, of) in parts {
+            let refined = matches!(of, Ty::Refined(..));
+            let mut binds = Vec::new();
+            self.mut_binds(p, refined, &mut binds);
+            for b in binds {
+                if !seen.insert(b) {
+                    continue;
+                }
+                let message = if refined {
+                    format!(
+                        "this binds a `&mut` borrow of a part of a `{of}`, or one it holds, which \
+                         could change it with the `{of}` not checked. Assign to the part, or \
+                         give the borrow to a call, which checks the `{of}` when it returns"
+                    )
+                } else {
+                    format!(
+                        "this binds a `&mut` borrow of a field of a `{of}`, which could \
+                         change the field with none of the `{of}`'s invariants checked. \
+                         Assign to the field, or change it in a method of `{of}`"
+                    )
+                };
+                (self.found).push(Diagnostic::error(Code::E0322, body.pats[b].range, message));
+            }
+        }
+    }
+
     /// Reports the body's function if it is one of the impls of a struct with invariants
     /// that gives back a `&mut` borrow of a struct it was lent: the borrow would outlive the
     /// check made where the function returns.
@@ -407,35 +534,40 @@ impl Lent<'_, '_> {
             .then(|| place.clone())
     }
 
-    /// The bindings in pattern `p` that bind a `&mut` borrow of what they match.
-    fn mut_binds(&self, p: PatId, found: &mut Vec<PatId>) {
+    /// The bindings in pattern `p` that bind a `&mut` borrow of what they match, and, if
+    /// `held`, those whose value is a `&mut` borrow.
+    fn mut_binds(&self, p: PatId, held: bool, found: &mut Vec<PatId>) {
         match &self.body.pats[p].kind {
             &PatKind::Bind { sub, .. } => {
-                if self.out.binds_borrow(p) == Some(true) {
+                if self.out.binds_borrow(p) == Some(true)
+                    || (held
+                        && self.out.binds_borrow(p).is_none()
+                        && matches!(self.out.pat(p), Ty::Ref(true, _)))
+                {
                     found.push(p);
                 }
                 if let Some(s) = sub {
-                    self.mut_binds(s, found);
+                    self.mut_binds(s, held, found);
                 }
             }
             PatKind::Tuple { pats, .. } | PatKind::Or(pats) => {
                 for &q in pats {
-                    self.mut_binds(q, found);
+                    self.mut_binds(q, held, found);
                 }
             }
             PatKind::Adt { fields, .. } => {
                 for &(_, q) in fields {
-                    self.mut_binds(q, found);
+                    self.mut_binds(q, held, found);
                 }
             }
             PatKind::Slice { pats, rest_pat, .. } => {
                 for &q in pats.iter().chain(rest_pat) {
-                    self.mut_binds(q, found);
+                    self.mut_binds(q, held, found);
                 }
             }
             &PatKind::Refined { pat, .. }
             | &PatKind::OfType { pat, .. }
-            | &PatKind::Ref { pat, .. } => self.mut_binds(pat, found),
+            | &PatKind::Ref { pat, .. } => self.mut_binds(pat, held, found),
             _ => {}
         }
     }
