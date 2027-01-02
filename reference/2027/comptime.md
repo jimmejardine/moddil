@@ -431,7 +431,38 @@ the `if const` stands, and those of the other branches are not there, so each br
 an item of one name, and a name only one branch declares is unknown (E0101) where another is
 taken. It takes no attributes or `pub` of its own; its items have theirs.
 
-**comptime.config.check.1** A program whose types or items `if const` chooses, or whose
+**comptime.config.member.1** An `if const` may stand in the same way among a struct's or a view's
+named fields, an enum's variants, a trait's or an impl's members, and the arms of a `match` or a
+`catch`, each branch holding more of them. The struct, the enum, the trait, the impl or the
+`match` is then as if written with only those of the branch taken: a derive is given the fields
+the build has, a value is made with them, and a `match` covers the variants the build has. An arm
+for a variant the build does not have is an error, so it is in an `if const` of its own:
+
+```moddil
+enum Event {
+    Start,
+    if const config.TRACING {
+        Step(int),
+    }
+}
+
+fn size(e: Event) -> int {
+    match e {
+        Event::Start => 1,
+        if const config.TRACING {
+            Event::Step(n) => n,
+        }
+    }
+}
+```
+
+Commas separate the fields, variants or arms of a branch as they do elsewhere, the one after the
+last being optional; one stands between a field or a variant and an `if const` after it, and none
+follows an `if const`. The condition is an item's
+(**comptime.config.item.1**), in a template too: what a template is given the type of does not
+choose its arms.
+
+**comptime.config.check.1** A program whose types, items, members or arms `if const` chooses, or whose
 compile-time code (a `const fn`, a const item, a `const { }` block, a refinement's predicate, an
 invariant, a parameter's or a field's default value) has an `if const`, whose
 value may be a length or a const argument, or say that a literal is of a refinement, or whose own

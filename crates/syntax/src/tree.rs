@@ -52,6 +52,27 @@ pub enum GreenElement {
 }
 
 impl GreenNode {
+    /// A node of `children`.
+    pub(crate) fn new(
+        kind: SyntaxKind,
+        children: impl IntoIterator<Item = GreenElement>,
+    ) -> GreenNode {
+        let mut text_len = 0;
+        let children = children
+            .into_iter()
+            .map(|element| {
+                let offset = text_len;
+                text_len += element.text_len();
+                GreenChild { offset, element }
+            })
+            .collect();
+        GreenNode {
+            kind,
+            text_len,
+            children,
+        }
+    }
+
     /// The node's kind.
     pub fn kind(&self) -> SyntaxKind {
         self.kind
@@ -92,6 +113,12 @@ impl GreenNode {
 }
 
 impl GreenToken {
+    /// A token of `text`.
+    pub(crate) fn new(kind: SyntaxKind, text: &str) -> GreenToken {
+        let text = text.into();
+        GreenToken(Arc::new(GreenTokenData { kind, text }))
+    }
+
     /// The token's kind.
     pub fn kind(&self) -> SyntaxKind {
         self.0.kind
@@ -164,10 +191,7 @@ impl GreenBuilder {
         let token = match of_kind.get(text) {
             Some(token) => token.clone(),
             None => {
-                let token = GreenToken(Arc::new(GreenTokenData {
-                    kind,
-                    text: text.into(),
-                }));
+                let token = GreenToken::new(kind, text);
                 of_kind.insert(text.into(), token.clone());
                 token
             }
@@ -178,21 +202,8 @@ impl GreenBuilder {
     /// Closes the open node.
     pub fn finish_node(&mut self) {
         let (kind, first) = self.open.pop().expect("an open node");
-        let mut text_len = 0;
-        let children = self
-            .children
-            .drain(first..)
-            .map(|element| {
-                let offset = text_len;
-                text_len += element.text_len();
-                GreenChild { offset, element }
-            })
-            .collect();
-        self.children.push(GreenElement::Node(GreenNode {
-            kind,
-            text_len,
-            children,
-        }));
+        let node = GreenNode::new(kind, self.children.drain(first..));
+        self.children.push(GreenElement::Node(node));
     }
 
     /// The finished tree: exactly one node must have been built at the top level.
@@ -527,6 +538,11 @@ impl SyntaxNode {
 }
 
 impl SyntaxToken {
+    /// The green token underneath.
+    pub(crate) fn green(&self) -> &GreenToken {
+        &self.green
+    }
+
     /// The token's kind.
     pub fn kind(&self) -> SyntaxKind {
         self.green.kind()

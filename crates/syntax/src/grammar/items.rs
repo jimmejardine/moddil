@@ -6,7 +6,8 @@ use super::types::{
     at_path_type, bounds, const_arg, exponent, path_type, pred_bounds, type_, type_ne,
 };
 use super::{
-    R, RECOVERY, at_member_name, at_name_colon, comma_list, name, simple_path, token_tree,
+    R, RECOVERY, at_member_name, at_name_colon, comma_list, member_list, name, simple_path,
+    token_tree,
 };
 use crate::SyntaxKind as K;
 use crate::parser::{CompletedMarker, Marker, Parser, TokenSet};
@@ -165,40 +166,53 @@ const ITEM_START: TokenSet = TokenSet::new(&[
     T![extern],
 ]);
 
+/// Whether an `if const` among items or members starts here.
+pub(super) fn at_item_if(p: &mut Parser) -> bool {
+    p.at(T![if]) && p.nth_at(1, T![const])
+}
+
 /// `item_if ::= 'if' 'const' expr+ns item_block ( 'else' ( item_if | item_block ) )?`: the
-/// items a build has (`comptime.config.item.1`).
-fn item_if(p: &mut Parser) {
+/// items, or the members of an item or the arms of a `match`, a build has
+/// (`comptime.config.item.1`, `comptime.config.member.1`). `branch` parses what is in the
+/// braces of each branch, up to the `}`.
+pub(super) fn item_if(p: &mut Parser, branch: fn(&mut Parser)) {
     let m = p.start();
     p.bump(T![if]);
     p.expect(T![const]);
     super::exprs::if_condition(p);
-    item_block(p);
+    item_block(p, branch);
     if p.eat(T![else]) {
         if p.at(T![if]) {
-            item_if(p);
+            item_if(p, branch);
         } else {
-            item_block(p);
+            item_block(p, branch);
         }
     }
     m.complete(p, K::ITEM_IF);
 }
 
-/// `item_block ::= '{' item* '}'`: a branch of an `if const` among items.
-fn item_block(p: &mut Parser) {
+/// `item_block ::= '{' item* '}'`: a branch of an `if const` among items, or of one among
+/// members or arms with those in its braces.
+fn item_block(p: &mut Parser, branch: fn(&mut Parser)) {
     let m = p.start();
     if p.expect(T!["{"]) {
-        while !p.at_eof() && !p.at(T!["}"]) {
-            item(p);
-        }
+        branch(p);
         p.expect(T!["}"]);
     }
     m.complete(p, K::ITEM_BLOCK);
 }
 
+/// `item*`, up to a `}`.
+fn items(p: &mut Parser) {
+    while !p.at_eof() && !p.at(T!["}"]) {
+        item(p);
+    }
+}
+
 /// `item ::= outer_attr* note* vis? item_kind | item_if`
 fn item(p: &mut Parser) {
-    if p.at(T![if]) && p.nth_at(1, T![const]) {
-        item_if(p);
+    if at_item_if(p) {
+        item_if(p, items);
         return;
     }
     let m = p.start();
@@ -589,16 +603,22 @@ fn view_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     m.complete(p, K::VIEW_ITEM)
 }
 
-/// `struct_body ::= '{' ( struct_member ( ',' struct_member )* ','? )? '}'`
+/// `struct_body ::= '{' struct_members '}'`
 fn struct_body(p: &mut Parser) {
     let m = p.start();
     if !p.expect(T!["{"]) {
         m.complete(p, K::STRUCT_BODY);
         return;
     }
-    comma_list(
+    struct_members(p);
+    p.expect(T!["}"]);
+    m.complete(p, K::STRUCT_BODY);
+}
+
+/// `struct_members ::= ( struct_member ( ',' struct_members )? | struct_if struct_members )?`
+fn struct_members(p: &mut Parser) {
+    member_list(
         p,
-        T!["}"],
         "a field",
         |p| at_outer_attr(p) || at_member_name(p),
         |p| {
@@ -623,9 +643,8 @@ fn struct_body(p: &mut Parser) {
             }
             f.complete(p, K::FIELD);
         },
+        struct_members,
     );
-    p.expect(T!["}"]);
-    m.complete(p, K::STRUCT_BODY);
 }
 
 /// `tuple_fields ::= '(' ( tuple_field ( ',' tuple_field )* ','? )? ')'`
@@ -650,8 +669,7 @@ fn tuple_fields(p: &mut Parser) {
     m.complete(p, K::TUPLE_FIELDS);
 }
 
-/// `enum_item ::= 'enum' IDENT generic_params? where_clause? '{' ( variant ( ',' variant )* ','? )?
-/// '}'`
+/// `enum_item ::= 'enum' IDENT generic_params? where_clause? '{' variants '}'`
 fn enum_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     p.bump(T![enum]);
     name(p, false);
@@ -663,31 +681,36 @@ fn enum_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     }
     let list = p.start();
     if p.expect(T!["{"]) {
-        comma_list(
-            p,
-            T!["}"],
-            "a variant",
-            |p| at_outer_attr(p) || p.at(K::IDENT),
-            |p| {
-                // variant ::= outer_attr* IDENT ( struct_body | tuple_fields )? ( '=' expr )?
-                let v = p.start();
-                outer_attrs(p);
-                name(p, false);
-                if p.at(T!["{"]) {
-                    struct_body(p);
-                } else if p.at(T!["("]) {
-                    tuple_fields(p);
-                }
-                if p.eat(T!["="]) {
-                    expr(p);
-                }
-                v.complete(p, K::VARIANT);
-            },
-        );
+        variants(p);
         p.expect(T!["}"]);
     }
     list.complete(p, K::VARIANT_LIST);
     m.complete(p, K::ENUM_ITEM)
+}
+
+/// `variants ::= ( variant ( ',' variants )? | variant_if variants )?`
+fn variants(p: &mut Parser) {
+    member_list(
+        p,
+        "a variant",
+        |p| at_outer_attr(p) || p.at(K::IDENT),
+        |p| {
+            // variant ::= outer_attr* IDENT ( struct_body | tuple_fields )? ( '=' expr )?
+            let v = p.start();
+            outer_attrs(p);
+            name(p, false);
+            if p.at(T!["{"]) {
+                struct_body(p);
+            } else if p.at(T!["("]) {
+                tuple_fields(p);
+            }
+            if p.eat(T!["="]) {
+                expr(p);
+            }
+            v.complete(p, K::VARIANT);
+        },
+        variants,
+    );
 }
 
 /// `trait_item ::= 'unsafe'? 'trait' IDENT generic_params? ( ':' bounds )? where_clause?
@@ -715,9 +738,18 @@ fn trait_item(p: &mut Parser, m: Marker) -> CompletedMarker {
 }
 
 /// `trait_member ::= outer_attr* note* ( fn_item | assoc_type | trait_const )`, and with `impl`:
-/// `impl_member ::= outer_attr* note* vis? 'default'? ( fn_item | assoc_type | const_item )`
+/// `impl_member ::= outer_attr* note* vis? 'default'? ( fn_item | assoc_type | const_item )`; or
+/// either is an `if const` with such members in its braces.
 fn members(p: &mut Parser, is_impl: bool) {
     while !p.at(T!["}"]) && !p.at_eof() {
+        if at_item_if(p) {
+            let branch: fn(&mut Parser) = match is_impl {
+                true => |p| members(p, true),
+                false => |p| members(p, false),
+            };
+            item_if(p, branch);
+            continue;
+        }
         let m = p.start();
         outer_attrs(p);
         notes(p);

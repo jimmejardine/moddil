@@ -18,7 +18,7 @@ IDENT       ::= XID_START XID_CONTINUE*        # UPPERCASE names are token rules
 | `a b` | sequence |
 | `a \| b` | choice |
 | `a?` `a*` `a+` | optional, zero or more, one or more |
-| `a??` | greedy optional: taken whenever it can start (Rust's longest reading; used in four places) |
+| `a??` | greedy optional: taken whenever it can start (Rust's longest reading) |
 | `( … )` | grouping |
 | `'…'` | a terminal |
 | `[a-z]`, `A - B` | character class, exclusion (Tokens section only) |

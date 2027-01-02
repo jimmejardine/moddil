@@ -982,7 +982,7 @@ fn if_expr(p: &mut Parser) -> CompletedMarker {
 }
 
 /// `'{' inner_attr* arms '}'` (match and catch) or `'{' select_arms '}'`, with
-/// `arms ::= ( outer_attr* arm_pattern ( 'if' expr )? '=>' arm_rest )?`,
+/// `arms ::= ( outer_attr* arm_pattern ( 'if' expr )? '=>' arm_rest | arm_if arms )?`,
 /// `arm_rest ::= block_like ','? arms | expr+stmt ( ',' arms )?`, and
 /// `select_arms ::= ( pattern '=' expr '=>' arm_select_rest )?`.
 fn arm_list(p: &mut Parser, select: bool) {
@@ -994,7 +994,19 @@ fn arm_list(p: &mut Parser, select: bool) {
     if !select {
         inner_attrs(p);
     }
+    arms(p, select);
+    p.expect(T!["}"]);
+    list.complete(p, K::MATCH_ARM_LIST);
+}
+
+/// The arms up to a `}`: a `match`'s or a `catch`'s may be in an `if const` among them
+/// (`comptime.config.member.1`).
+fn arms(p: &mut Parser, select: bool) {
     while !p.at(T!["}"]) && !p.at_eof() {
+        if !select && super::items::at_item_if(p) {
+            super::items::item_if(p, |p| arms(p, false));
+            continue;
+        }
         let before = p.position();
         let m = p.start();
         if select {
@@ -1036,6 +1048,4 @@ fn arm_list(p: &mut Parser, select: bool) {
             p.err_and_bump("expected an arm");
         }
     }
-    p.expect(T!["}"]);
-    list.complete(p, K::MATCH_ARM_LIST);
 }

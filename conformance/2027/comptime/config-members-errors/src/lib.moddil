@@ -1,0 +1,74 @@
+// covers: comptime.config.member.1, comptime.config.check.1
+
+struct Job {
+    id: int,
+    if const config.TRACING {
+        steps: int,
+    }
+}
+
+// What only one configuration has is not there in another.
+fn steps(j: &Job) -> int {
+    j.steps  //~ E0107
+}
+
+fn made() -> Job {
+    Job { id: 1 }  //~ E0207
+}
+
+enum Event {
+    Start,
+    if const config.TRACING {
+        Step(int),
+    }
+}
+
+// An arm for a variant one build has is an error in the others,
+fn size(e: Event) -> int {
+    match e {
+        Event::Start   => 1,
+        Event::Step(n) => n,  //~ E0101
+    }
+}
+
+// and a `match` with none is not exhaustive where there is one.
+fn start(e: Event) -> bool {
+    match e {  //~ E0208
+        Event::Start => true,
+    }
+}
+
+// Each configuration's members are checked.
+impl Job {
+    if const config.TRACING {
+        fn wrong_when_traced(&self) -> int {
+            "text"  //~ E0201
+        }
+    } else {
+        fn wrong_by_default(&self) -> int {
+            true  //~ E0201
+        }
+    }
+}
+
+// A condition is one on the target and the configuration.
+struct Odd {
+    if const config.VERBOSE {  //~ E1007
+        x: int,
+    }
+    if const target.debug {  //~ E1007
+        y: int,
+    }
+}
+
+// A branch no setting takes, which nothing would check.
+fn level() -> int {
+    match config.LEVEL {
+        if const config.LEVEL == 1 {
+            1 => 10,
+        } else {  //~ E1007
+            2 => 20,
+        }
+        _ => 0,
+    }
+}

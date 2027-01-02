@@ -1,0 +1,43 @@
+---
+source: crates/fmt/tests/rules.rs
+expression: "fmt(\"struct S { a: int, if const config.A { b: int, c: int } else { d: int, } e: int } \\\n         enum E { A, if const config.A { B(int), if const config.B { C } } else if const \\\n         config.B { D { x: int } } } impl S { fn f() {} if const config.A { fn g() {} \\\n         // why\\n fn h() {} } } fn m(e: E) { match e { E::A => 1, if const config.A { E::B(n) => n \\\n         } else { E::D { x } => { x } } _ => 2 } }\")"
+---
+struct S {
+    a: int,
+    if const config.A {
+        b: int,
+        c: int,
+    } else {
+        d: int,
+    }
+    e: int,
+}
+enum E {
+    A,
+    if const config.A {
+        B(int),
+        if const config.B {
+            C,
+        }
+    } else if const config.B {
+        D { x: int },
+    }
+}
+impl S {
+    fn f() {}
+    if const config.A {
+        fn g() {}  // why
+        fn h() {}
+    }
+}
+fn m(e: E) {
+    match e {
+        E::A => 1,
+        if const config.A {
+            E::B(n) => n,
+        } else {
+            E::D { x } => { x }
+        }
+        _ => 2,
+    }
+}

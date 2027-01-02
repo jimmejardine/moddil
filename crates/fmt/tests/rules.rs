@@ -113,3 +113,14 @@ fn a_keyword_used_as_a_name_is_called_without_a_space() {
     // A keyword that is not a name keeps its space: `if (a)`.
     assert!(fmt("fn g(a: bool) -> int { if (a) { 1 } else { 2 } }").contains("if (a)"));
 }
+
+#[test]
+fn members_in_an_if_const_are_laid_out_as_those_around_it() {
+    insta::assert_snapshot!(fmt(
+        "struct S { a: int, if const config.A { b: int, c: int } else { d: int, } e: int } \
+         enum E { A, if const config.A { B(int), if const config.B { C } } else if const \
+         config.B { D { x: int } } } impl S { fn f() {} if const config.A { fn g() {} \
+         // why\n fn h() {} } } fn m(e: E) { match e { E::A => 1, if const config.A { E::B(n) => n \
+         } else { E::D { x } => { x } } _ => 2 } }"
+    ));
+}

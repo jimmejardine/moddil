@@ -127,6 +127,27 @@ fn at_record(p: &mut Parser) -> bool {
     (k == K::IDENT || k.is_keyword()) && p.nth_at(2, T![":"])
 }
 
+/// A comma-separated list of members up to `}` (not consumed), with an optional trailing comma,
+/// among them `if const`s with `branch` as what is in their braces, after which no comma comes.
+fn member_list(
+    p: &mut Parser,
+    what: &str,
+    can_start: impl Fn(&mut Parser) -> bool,
+    mut member: impl FnMut(&mut Parser),
+    branch: fn(&mut Parser),
+) {
+    loop {
+        while items::at_item_if(p) {
+            items::item_if(p, branch);
+        }
+        let starts = |p: &mut Parser| !items::at_item_if(p) && can_start(p);
+        comma_list_until(p, T!["}"], what, starts, &mut member, items::at_item_if);
+        if !items::at_item_if(p) {
+            break;
+        }
+    }
+}
+
 /// A comma-separated list up to `close` (not consumed), with an optional trailing comma.
 /// `item` parses one element; `can_start` says whether one starts here.
 fn comma_list(
@@ -134,9 +155,21 @@ fn comma_list(
     close: K,
     what: &str,
     can_start: impl Fn(&mut Parser) -> bool,
-    mut item: impl FnMut(&mut Parser),
+    item: impl FnMut(&mut Parser),
 ) {
-    while !p.at(close) && !p.at_eof() {
+    comma_list_until(p, close, what, can_start, item, |_| false);
+}
+
+/// [`comma_list`], up to where `stop` says too.
+fn comma_list_until(
+    p: &mut Parser,
+    close: K,
+    what: &str,
+    can_start: impl Fn(&mut Parser) -> bool,
+    mut item: impl FnMut(&mut Parser),
+    stop: impl Fn(&mut Parser) -> bool,
+) {
+    while !p.at(close) && !p.at_eof() && !stop(p) {
         if can_start(p) {
             item(p);
         } else {

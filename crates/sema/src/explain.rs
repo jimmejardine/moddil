@@ -36,7 +36,7 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
         let Src::File(f) = *src else {
             continue;
         };
-        let root = crate::collect::parse(db, crate::collect::file_source(db, program, f)).syntax();
+        let root = crate::collect::root(db, program, f);
         let text = expansion.text[range.start as usize..range.end as usize].to_string();
         let template = template_of(tree, &text, *range);
         out.push(Explained {
@@ -47,8 +47,8 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
             template,
         });
     }
-    for (f, file) in program.files(db).iter().enumerate() {
-        let root = crate::collect::parse(db, file.source).syntax();
+    for f in 0..program.files(db).len() {
+        let root = crate::collect::root(db, program, FileId::new(f));
         for node in root.descendants_of(|k| k == K::FN_ITEM) {
             let attrs = crate::wrap::around_attrs(&node);
             let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&node)) else {

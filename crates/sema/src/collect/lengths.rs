@@ -15,7 +15,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
 use crate::db::{Db, LengthRequest, Program};
 
-use super::parse;
+use super::root;
 
 /// What was evaluated before `program` is collected.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -45,7 +45,8 @@ pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
     let mut whole = Vec::new();
     let roots: Vec<SyntaxNode> = files
         .iter()
-        .map(|file| parse(db, file.source).syntax())
+        .enumerate()
+        .map(|(f, _)| root(db, program, FileId::new(f)))
         .collect();
     for (f, root) in roots.iter().enumerate() {
         for (c, all) in calls(root) {
@@ -91,9 +92,9 @@ pub(super) fn valued_consts(db: &dyn Db, program: Program) -> BTreeSet<String> {
         return beneath.valued_consts.clone();
     }
     let mut names = BTreeSet::new();
-    for file in program.files(db) {
+    for f in 0..program.files(db).len() {
         names.extend(
-            valued(&parse(db, file.source).syntax())
+            valued(&root(db, program, FileId::new(f)))
                 .into_iter()
                 .map(|c| c.0),
         );
@@ -144,8 +145,9 @@ pub(crate) fn layers(db: &dyn Db, program: Program, under: Program) -> bool {
             K::CALL_EXPR | K::METHOD_CALL_EXPR | K::IF_EXPR | K::MATCH_EXPR
         )
     };
-    for file in program.files(db).iter().filter(|f| f.mod_ == ModId::ROOT) {
-        let root = parse(db, file.source).syntax();
+    let files = program.files(db).iter().enumerate();
+    for (f, _) in files.filter(|(_, f)| f.mod_ == ModId::ROOT) {
+        let root = root(db, program, FileId::new(f));
         if !calls(&root).is_empty() {
             return false;
         }

@@ -31,7 +31,6 @@ struct Component {
 /// depends on `remote`.
 fn components(db: &dyn Db, program: Program, items: &ItemTree) -> Vec<Component> {
     let mods = program.mods(db);
-    let files = program.files(db);
     let mut out = Vec::new();
     for (m, module) in items.modules.entries() {
         let (Some(placement), Some(file)) = (module.component, module.file) else {
@@ -43,7 +42,7 @@ fn components(db: &dyn Db, program: Program, items: &ItemTree) -> Vec<Component>
         if placement == Placement::Client || module.path.is_empty() || !remote {
             continue;
         }
-        let root = crate::parse(db, files[file.index()].source).syntax();
+        let root = crate::collect::root(db, program, file);
         let Some(code) = moddil_syntax::component_code(&root, &module.path) else {
             continue;
         };

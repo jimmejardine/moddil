@@ -2266,8 +2266,8 @@ fn setting_holds(
     decide(cond, &target, config)
 }
 
-/// Whether `cond`, an `if const` condition that chooses a type or items outside a template,
-/// holds for `target` and the values `config` of its mod's configuration.
+/// Whether `cond`, an `if const` condition that chooses a type, items, members or arms outside a
+/// template, holds for `target` and the values `config` of its mod's configuration.
 pub(crate) fn decide(
     cond: &ast::Expr,
     target: &moddil_syntax::target::Target,
@@ -2278,57 +2278,11 @@ pub(crate) fn decide(
     if pred.has_debug() {
         return Err((
             at,
-            "`target.debug` decides code, not a type or an item: a debug build has the types \
-             and the items a release build has"
+            "`target.debug` decides code, not a type, an item or an arm: a debug build has \
+             those a release build has"
                 .to_string(),
         ));
     }
     let pred = pred.configured(config).map_err(|why| (at, why))?;
     Ok(pred.eval(target))
-}
-
-/// The items among `parent`'s children that a build has (`comptime.config.item.1`): each as it
-/// is, but an `if const` among them, which is the items of the branch `holds` takes, if any.
-/// A condition `holds` cannot decide takes neither branch.
-pub(crate) fn chosen_items(
-    parent: &SyntaxNode,
-    holds: &mut dyn FnMut(&ast::Expr) -> Option<bool>,
-) -> Vec<SyntaxNode> {
-    let mut out = Vec::new();
-    for c in parent.children() {
-        if c.kind() == K::ITEM_IF {
-            chosen_branch(&c, holds, &mut out);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The items of the branch of `item_if` that `holds` takes, onto `out`.
-fn chosen_branch(
-    item_if: &SyntaxNode,
-    holds: &mut dyn FnMut(&ast::Expr) -> Option<bool>,
-    out: &mut Vec<SyntaxNode>,
-) {
-    let Some(taken) = item_if
-        .children()
-        .find_map(ast::Expr::cast)
-        .and_then(|c| holds(&c))
-    else {
-        return;
-    };
-    let mut branches = item_if
-        .children()
-        .filter(|c| matches!(c.kind(), K::ITEM_BLOCK | K::ITEM_IF));
-    let branch = if taken {
-        branches.next()
-    } else {
-        branches.nth(1)
-    };
-    match branch {
-        Some(b) if b.kind() == K::ITEM_IF => chosen_branch(&b, holds, out),
-        Some(b) => out.extend(chosen_items(&b, holds)),
-        None => {}
-    }
 }

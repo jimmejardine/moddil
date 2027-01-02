@@ -67,6 +67,43 @@ pub fn parse(db: &dyn Db, file: SourceFile) -> Parse {
     moddil_syntax::parse(file.text(db))
 }
 
+/// A file of a program as its build has it ([`chosen`]).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Chosen {
+    parse: Parse,
+    /// E1007: a condition that is not one on the target or the configuration. It takes
+    /// neither branch.
+    wrong: Vec<Diagnostic>,
+}
+
+/// File `f` of `program` parsed, with the branch its build takes of each `if const` among
+/// items, members and arms in its place (`comptime.config.item.1`,
+/// `comptime.config.member.1`): what every reader of a program's code reads.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn chosen(db: &dyn Db, program: Program, f: FileId) -> Chosen {
+    let file = &program.files(db)[f.index()];
+    let parse = parse(db, file.source);
+    let mut wrong = Vec::new();
+    // Most files have none.
+    if !file.source.text(db).contains("if const") {
+        let parse = parse.clone();
+        return Chosen { parse, wrong };
+    }
+    let mods = program.mods(db);
+    let config = mods.get(file.mod_.index()).map_or(&[][..], |m| &m.config);
+    let parse = parse.chosen(&mut |c| {
+        crate::resolve::decide(c, program.target(db), config)
+            .map_err(|(at, why)| wrong.push(Diagnostic::error(Code::E1007, at, why)))
+            .ok()
+    });
+    Chosen { parse, wrong }
+}
+
+/// The root of file `f` of `program` as its build has it ([`chosen`]).
+pub(crate) fn root(db: &dyn Db, program: Program, f: FileId) -> SyntaxNode {
+    chosen(db, program, f).parse.syntax()
+}
+
 /// The prelude parsed: the same for every program, so parsed once a process.
 pub(crate) fn prelude_parse() -> &'static Parse {
     static PARSED: std::sync::LazyLock<Parse> =
@@ -133,8 +170,8 @@ pub(crate) fn layer(db: &dyn Db, program: Program) -> Option<Program> {
     if under.files(db).len() != files.len() || under.mods(db).len() != program.mods(db).len() {
         return None;
     }
-    for file in files.iter().filter(|f| f.mod_ == ModId::ROOT) {
-        let root = parse(db, file.source).syntax();
+    for (f, _) in (files.iter().enumerate()).filter(|(_, f)| f.mod_ == ModId::ROOT) {
+        let root = root(db, program, FileId::new(f));
         for tok in root.tokens() {
             if tok.kind() == K::TAGGED_STRING && !tok.text().starts_with("fmt\"") {
                 return None;
@@ -156,16 +193,8 @@ fn odd_named(db: &dyn Db, program: Program) -> Vec<crate::ty::Num> {
         return beneath.odd.clone();
     }
     let mut items: Vec<(FileId, SyntaxNode)> = Vec::new();
-    for (f, file) in program.files(db).iter().enumerate() {
-        let root = parse(db, file.source).syntax();
-        let config = program
-            .mods(db)
-            .get(file.mod_.index())
-            .map_or(&[][..], |m| &m.config[..]);
-        let chosen = crate::resolve::chosen_items(&root, &mut |c| {
-            crate::resolve::decide(c, program.target(db), config).ok()
-        });
-        items.extend(chosen.into_iter().map(|n| (FileId::new(f), n)));
+    for f in (0..program.files(db).len()).map(FileId::new) {
+        items.extend(root(db, program, f).children().map(|n| (f, n)));
     }
     derive::odd_of(&items)
 }
@@ -183,17 +212,8 @@ fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
         if under.is_some() && file.mod_ != ModId::ROOT {
             continue;
         }
-        let root = parse(db, file.source).syntax();
-        // The items this build has (`comptime.config.item.1`); a condition that is not one is
-        // reported where they are collected.
-        let config = program
-            .mods(db)
-            .get(file.mod_.index())
-            .map_or(&[][..], |m| &m.config[..]);
-        let chosen = crate::resolve::chosen_items(&root, &mut |c| {
-            crate::resolve::decide(c, program.target(db), config).ok()
-        });
-        items.extend(chosen.into_iter().map(|n| (FileId::new(f), n)));
+        let root = root(db, program, FileId::new(f));
+        items.extend(root.children().map(|n| (FileId::new(f), n)));
         let remote = program
             .mods(db)
             .get(file.mod_.index())
@@ -260,7 +280,7 @@ pub(crate) fn derived(db: &dyn Db, program: Program) -> (Expansion, Parse) {
 }
 
 /// File `f` of `program`.
-pub(crate) fn file_source(db: &dyn Db, program: Program, f: FileId) -> SourceFile {
+fn file_source(db: &dyn Db, program: Program, f: FileId) -> SourceFile {
     program.files(db)[f.index()].source
 }
 
@@ -270,7 +290,7 @@ pub(crate) fn source(db: &dyn Db, program: Program, src: Src) -> (SyntaxNode, &s
         Src::Prelude => (prelude_parse().syntax(), PRELUDE),
         Src::File(f) => {
             let file = file_source(db, program, f);
-            (parse(db, file).syntax(), file.text(db).as_str())
+            (root(db, program, f), file.text(db).as_str())
         }
         Src::Derived => {
             let (e, p) = derived(db, program);
@@ -460,7 +480,7 @@ fn collected(db: &dyn Db, program: Program) -> Collected {
     if let (Some(kept), Some(beneath)) = (program.kept_read(db), kept_beneath(db, program)) {
         let base = base();
         let node = |file, range| {
-            let root = parse(db, file_source(db, program, file)).syntax();
+            let root = root(db, program, file);
             node_at(&root, K::FN_ITEM, range)
         };
         return Collected {
@@ -563,32 +583,10 @@ fn collect(
         if under.is_some() && file.mod_ != ModId::ROOT {
             continue;
         }
-        let root = parse(db, file.source).syntax();
-        // The items this build has: an `if const` among them is its branch taken
-        // (`comptime.config.item.1`).
-        let config = program
-            .mods(db)
-            .get(file.mod_.index())
-            .map_or(&[][..], |m| &m.config[..]);
-        let mut wrong = Vec::new();
-        let items = crate::resolve::chosen_items(&root, &mut |c| match crate::resolve::decide(
-            c,
-            program.target(db),
-            config,
-        ) {
-            Ok(b) => Some(b),
-            Err((at, why)) => {
-                wrong.push(Diagnostic::error(Code::E1007, at, why));
-                None
-            }
-        });
-        c.reporter.report(Src::File(FileId::new(f)), None, wrong);
-        sources.push(Source {
-            src: Src::File(FileId::new(f)),
-            root,
-            from: 0,
-            items: Some(items),
-        });
+        let (f, chosen) = (FileId::new(f), chosen(db, program, FileId::new(f)));
+        let wrong = chosen.wrong.clone();
+        c.reporter.report(Src::File(f), None, wrong);
+        sources.push(Source::whole(Src::File(f), chosen.parse.syntax()));
     }
     sources.push(Source {
         src: Src::Derived,
@@ -597,7 +595,6 @@ fn collect(
             Some(under) => derived(db, under).0.text.len().fit::<u32>(),
             None => derive::prelude().text.len().fit::<u32>(),
         },
-        items: None,
     });
     c.run(&sources);
     // The properties its manifest asks for of its functions' contracts (`test.property.8`).
@@ -639,32 +636,18 @@ struct Source {
     root: SyntaxNode,
     /// The derived source of a program starts with the prelude's, which the base holds.
     from: u32,
-    /// Its items to collect, if not every top-level node from `from`: a file's, the branches
-    /// `if const` takes among them in their place (`comptime.config.item.1`).
-    items: Option<Vec<SyntaxNode>>,
 }
 
 impl Source {
     /// A source all of whose items are collected.
     fn whole(src: Src, root: SyntaxNode) -> Source {
-        Source {
-            src,
-            root,
-            from: 0,
-            items: None,
-        }
+        Source { src, root, from: 0 }
     }
 
     /// Its nodes to collect.
     fn items(&self) -> Vec<SyntaxNode> {
-        match &self.items {
-            Some(items) => items.clone(),
-            None => self
-                .root
-                .children()
-                .filter(|n| n.text_range().start >= self.from)
-                .collect(),
-        }
+        let all = self.root.children();
+        all.filter(|n| n.text_range().start >= self.from).collect()
     }
 }
 

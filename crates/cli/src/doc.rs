@@ -139,8 +139,9 @@ fn page(title: &str, root: &SyntaxNode, tested: &[TextRange]) -> String {
     out
 }
 
-/// The items among `parent`'s children, those of every branch of an `if const` among them in
-/// its place (`comptime.config.item.1`): the page shows what any build has.
+/// The items, or an impl's members, among `parent`'s children, those of every branch of an
+/// `if const` among them in its place (`comptime.config.item.1`, `comptime.config.member.1`):
+/// the page shows what any build has.
 fn items(parent: &SyntaxNode) -> Vec<SyntaxNode> {
     let mut out = Vec::new();
     for c in parent.children() {
@@ -191,7 +192,7 @@ fn item_section(out: &mut String, item: &SyntaxNode, level: usize, tested: &[Tex
             let members: Vec<SyntaxNode> = item
                 .child(K::IMPL_BODY)
                 .into_iter()
-                .flat_map(|b| b.children().collect::<Vec<_>>())
+                .flat_map(|b| items(&b))
                 .filter(|m| m.kind() == K::FN_ITEM && (is_pub(m) || is_trait_impl(item)))
                 .collect();
             if members.is_empty() {
@@ -278,5 +279,13 @@ mod tests {
         );
         assert!(p.contains("## `Balance`"), "{p}");
         assert!(!p.contains("hidden"), "{p}");
+    }
+
+    #[test]
+    fn a_page_shows_what_any_build_has() {
+        let text = "impl S {\n    if const config.A {\n        /// One.\n        pub fn one() {}\n    } else {\n        pub fn two() {}\n    }\n}\n";
+        let p = page("m", &moddil_syntax::parse(text).syntax(), &[]);
+        assert!(p.contains("### `one`") && p.contains("One."), "{p}");
+        assert!(p.contains("### `two`"), "{p}");
     }
 }

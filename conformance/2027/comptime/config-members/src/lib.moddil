@@ -1,0 +1,150 @@
+// covers: comptime.config.member.1, comptime.config.check.1
+
+// Fields, among others and with a comma after each; a derive sees those the build has.
+#[derive(PartialEq)]
+struct Job {
+    id: int,
+    if const config.TRACING {
+        // Only a traced build counts.
+        steps: int,
+        started: int = 7,
+    }
+    done: bool,
+}
+
+fn job() -> Job {
+    if const config.LEVEL >= 1 { Job::new(3) } else { Job::new(4) }
+}
+
+impl Job {
+    // Members: what only one build can do, and what the other does in its place.
+    if const config.TRACING {
+        fn new(id: int) -> Job {
+            Job { id, steps: 1, done: false }
+        }
+
+        fn total(&self) -> int {
+            self.steps + self.started
+        }
+    } else {
+        fn new(id: int) -> Job {
+            Job { id, done: false }
+        }
+
+        fn total(&self) -> int {
+            0
+        }
+    }
+
+    fn twice(&self) -> int {
+        self.total() * 2
+    }
+}
+
+test "a struct has the fields its build has" {
+    let j = job();
+    assert(j == job());
+    assert(j.twice() == if const config.TRACING { 16 } else { 0 });
+    j.id  // => 3
+}
+
+// Variants, in a chain, one inside another.
+enum Event {
+    Start,
+    if const config.TRACING {
+        Step(int),
+        if const config.LEVEL >= 3 {
+            Detail { line: int },
+        }
+    } else if const target.arch == Arch::Wasm32 {
+        Frame,
+    }
+    Stop,
+}
+
+// A `match` covers the variants its build has: an arm for one of the others is in an `if const`.
+fn size(e: Event) -> int {
+    match e {
+        Event::Start => 1,
+        if const config.TRACING {
+            Event::Step(n) => n,
+            if const config.LEVEL >= 3 {
+                Event::Detail { line } => line,
+            }
+        } else if const target.arch == Arch::Wasm32 {
+            Event::Frame => 60,
+        }
+        Event::Stop => { 2 }
+    }
+}
+
+test "a match has the arms its build has" {
+    size(Event::Start) + size(Event::Stop)  // => 3
+}
+
+if const config.TRACING {
+    test "a variant only some builds have" {
+        size(Event::Step(5))  // => 5
+    }
+}
+
+// A trait asks for what its build has, and its impls have that.
+trait Sink {
+    type Item;
+
+    fn put(&mut self, n: int) -> int;
+
+    if const config.TRACING {
+        const NAME: &str;
+
+        fn trace(&self) -> int {
+            1
+        }
+    }
+}
+
+struct Sum {
+    n: int,
+}
+
+impl Sink for Sum {
+    type Item = int;
+
+    fn put(&mut self, n: int) -> int {
+        self.n += n;
+        self.n
+    }
+
+    if const config.TRACING {
+        const NAME: &str = "sum";
+    }
+}
+
+test "a trait has the members its build has" {
+    let mut s = Sum { n: 1 };
+    s.put(4)  // => 5
+}
+
+// An error's variants, in a `catch`.
+enum Fault {
+    Empty,
+    if const config.TRACING {
+        Lost,
+    }
+}
+
+fn read(n: int) -> int with fail(Fault) {
+    if n == 0 {
+        fail(Fault::Empty);
+    }
+    n
+}
+
+test "a catch has the arms its build has" {
+    try { read(0)? } catch {
+        Fault::Empty => 9,
+        if const config.TRACING {
+            Fault::Lost => 8,
+        }
+    }  // => 9
+}

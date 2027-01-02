@@ -65,9 +65,10 @@ impl Printer {
             K::STRUCT_BODY if owns_lines(n) => self.body(n, Commas::Between),
             K::VARIANT_LIST => self.body(n, Commas::Between),
             K::MATCH_ARM_LIST => self.body(n, Commas::Arms),
-            K::TRAIT_BODY | K::IMPL_BODY | K::EXTERN_BLOCK | K::MOD_ITEM | K::ITEM_BLOCK => {
+            K::TRAIT_BODY | K::IMPL_BODY | K::EXTERN_BLOCK | K::MOD_ITEM => {
                 self.body(n, Commas::None);
             }
+            K::ITEM_BLOCK => self.body(n, branch_commas(n)),
             K::MATCH_ARM => self.match_arm(n),
             k if is_list(k) => self.list(n),
             _ => self.plain(n),
@@ -166,7 +167,11 @@ impl Printer {
                 p.out.line();
                 p.node(c);
                 comma_seen = false;
-                if commas == Commas::Between && last.as_ref() == Some(c) && !followed_by_comma(c) {
+                if commas == Commas::Between
+                    && c.kind() != K::ITEM_IF
+                    && last.as_ref() == Some(c)
+                    && !followed_by_comma(c)
+                {
                     p.out.comma();
                     comma_seen = true;
                 }
@@ -297,6 +302,18 @@ enum Commas {
     Arms,
 }
 
+/// The commas in a branch of an `if const`: those of the list it is in.
+fn branch_commas(branch: &SyntaxNode) -> Commas {
+    let list = branch
+        .ancestors()
+        .find(|a| !matches!(a.kind(), K::ITEM_IF | K::ITEM_BLOCK));
+    match list.map(|l| l.kind()) {
+        Some(K::STRUCT_BODY | K::VARIANT_LIST) => Commas::Between,
+        Some(K::MATCH_ARM_LIST) => Commas::Arms,
+        _ => Commas::None,
+    }
+}
+
 /// Whether node `c` is followed by a comma among its siblings, trivia aside.
 fn followed_by_comma(c: &SyntaxNode) -> bool {
     let Some(parent) = c.parent() else {
@@ -320,10 +337,11 @@ fn followed_by_comma(c: &SyntaxNode) -> bool {
 }
 
 /// Whether a `STRUCT_BODY` is a struct's or a view's, whose fields are each on a line; a
-/// variant's fields stay on its line.
+/// variant's fields stay on its line, unless an `if const` is among them.
 fn owns_lines(n: &SyntaxNode) -> bool {
     n.parent()
         .is_some_and(|p| matches!(p.kind(), K::STRUCT_ITEM | K::VIEW_ITEM))
+        || n.children().any(|c| c.kind() == K::ITEM_IF)
 }
 
 /// The nodes on a line of their own, whose outer attributes go on lines before them.

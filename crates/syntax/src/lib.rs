@@ -3,6 +3,7 @@
 #[macro_use]
 mod kinds;
 pub mod ast;
+mod chosen;
 mod components;
 mod doc;
 mod expected;

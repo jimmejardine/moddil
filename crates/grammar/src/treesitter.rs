@@ -32,6 +32,7 @@ const CONFLICTS: &[&[&str]] = &[
     &["and_operand"],
     &["if_expr"],
     &["where_clause"],
+    &["struct_if"],
 ];
 
 /// How a nullable rule is emitted.

@@ -10,7 +10,7 @@ use moddil_cast::Fit;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{CORE_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
-use super::{item_tree_base, parse};
+use super::{item_tree_base, root};
 use crate::db::{Program, TagAnswer, TagRequest};
 use crate::items::{Def, Src};
 use crate::traits::{Answer, Solver};
@@ -54,8 +54,8 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
     let files = program.files(db);
     // The literals, found before anything is collected twice: most programs have none.
     let mut literals = Vec::new();
-    for (f, file) in files.iter().enumerate() {
-        for tok in parse(db, file.source).syntax().tokens() {
+    for f in 0..files.len() {
+        for tok in root(db, program, FileId::new(f)).tokens() {
             if tok.kind() == K::TAGGED_STRING && !tok.text().starts_with("fmt\"") {
                 literals.push((FileId::new(f), tok.text().to_string(), tok.text_range()));
             }

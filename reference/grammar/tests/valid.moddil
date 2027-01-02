@@ -107,12 +107,6 @@ enum x < x > { }
 // ---
 enum x where ! : Self { }
 // ---
-enum x { x }
-// ---
-enum x { x , x }
-// ---
-enum x { x , }
-// ---
 unsafe trait x { }
 // ---
 trait x < x > { }
@@ -122,6 +116,8 @@ trait x : Self { }
 trait x where ! : Self { }
 // ---
 trait x { type x ; }
+// ---
+trait x { if const escape { } }
 // ---
 unsafe impl ! { }
 // ---
@@ -364,26 +360,17 @@ view x where ! : Self , ! : Self { }
 // ---
 view x where ! : Self , { }
 // ---
-view x { invariant escape }
-// ---
-view x { invariant escape , invariant escape }
-// ---
-view x { invariant escape , }
-// ---
 struct x ( ! ) ;
 // ---
 struct x ( ! , ! ) ;
 // ---
 struct x ( ! , ) ;
 // ---
-enum x { /// doc
-x }
+enum x { x }
 // ---
-enum x { x { } }
+enum x { if const escape { } }
 // ---
-enum x { x ( ) }
-// ---
-enum x { x = escape }
+enum x { x , }
 // ---
 trait x : Self + Self { }
 // ---
@@ -401,6 +388,8 @@ impl ! | ! { }
 impl ! with suspend { }
 // ---
 impl ! { type x ; }
+// ---
+impl ! { if const escape { } }
 // ---
 const x : ! = yield ;
 // ---
@@ -573,15 +562,29 @@ test "s" { .. }
 // ---
 test "s" { escape ; }
 // ---
-view x { /// doc
-invariant escape }
+view x { invariant escape }
 // ---
-view x { x : ! }
+view x { if const escape { } }
+// ---
+view x { invariant escape , }
 // ---
 struct x ( /// doc
 ! ) ;
 // ---
 struct x ( pub ! ) ;
+// ---
+enum x { /// doc
+x }
+// ---
+enum x { x { } }
+// ---
+enum x { x ( ) }
+// ---
+enum x { x = escape }
+// ---
+enum x { if const escape { } else { } }
+// ---
+enum x { if const escape { } else if const escape { } }
 // ---
 trait x : Self ( ) { }
 // ---
@@ -592,6 +595,14 @@ trait x { type x = ! ; }
 trait x { type x = ! | ! ; }
 // ---
 trait x { const x : ! = escape ; }
+// ---
+trait x { if const escape { type x ; } }
+// ---
+trait x { if const escape { } else { } }
+// ---
+trait x { if const escape { } else if const escape { } }
+// ---
+trait x { if const escape { } else { type x ; } }
 // ---
 impl ! with ( suspend ) { }
 // ---
@@ -931,15 +942,28 @@ view x where ! | ! : Self { }
 // ---
 view x where ! with suspend : Self { }
 // ---
-view x { pub x : ! }
+view x { /// doc
+invariant escape }
 // ---
-view x { x : ! = escape }
+view x { x : ! }
+// ---
+view x { if const escape { } else { } }
+// ---
+view x { if const escape { } else if const escape { } }
 // ---
 trait x : Self ( ! ) { }
 // ---
 trait x : Self ( ) -> ! { }
 // ---
 fn x ( ) with & ! with suspend ;
+// ---
+impl ! { if const escape { type x ; } }
+// ---
+impl ! { if const escape { } else { } }
+// ---
+impl ! { if const escape { } else if const escape { } }
+// ---
+impl ! { if const escape { } else { type x ; } }
 // ---
 const x : ! = "s" .. ;
 // ---
@@ -1099,6 +1123,10 @@ view x where type : Self { }
 // ---
 view x where if const escape { ! } else { ! } : Self { }
 // ---
+view x { pub x : ! }
+// ---
+view x { x : ! = escape }
+// ---
 trait x : Self ( ! , ! ) { }
 // ---
 trait x : Self ( ! , ) { }
@@ -1234,6 +1262,8 @@ test "s" { while continue { } }
 // ---
 test "s" { match escape { _ => escape } }
 // ---
+test "s" { match escape { if const escape { } } }
+// ---
 test "s" { match escape { /// doc
 _ => escape } }
 // ---
@@ -1294,6 +1324,10 @@ test "s" { match escape { _ : ! => escape } }
 test "s" { match escape { _ => { } , } }
 // ---
 test "s" { match escape { _ => escape , } }
+// ---
+test "s" { match escape { if const escape { } else { } } }
+// ---
+test "s" { match escape { if const escape { } else if const escape { } } }
 // ---
 test "s" { select { _ = escape => { } , } }
 // ---

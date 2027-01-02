@@ -27,7 +27,7 @@ vis_2_opt: (vis_1_grp)?
 fn_item: fn_item_1_rep "fn" member_name fn_item_2_opt "(" fn_item_3_opt ")" signature_tail fn_item_4_grp
 struct_item: struct_item_1_opt "struct" IDENT struct_item_2_opt struct_item_3_grp
 view_item: "view" IDENT view_item_1_opt view_item_2_opt struct_body
-enum_item: "enum" IDENT enum_item_1_opt enum_item_2_opt "{" enum_item_7_opt "}"
+enum_item: "enum" IDENT enum_item_1_opt enum_item_2_opt "{" variants "}"
 trait_item: trait_item_1_opt "trait" IDENT trait_item_2_opt trait_item_4_opt trait_item_5_opt "{" trait_item_6_rep "}"
 impl_item: impl_item_1_opt "impl" impl_item_2_opt type impl_item_4_opt impl_item_5_opt impl_body
 type_item: "type" IDENT type_item_1_opt "=" type type_item_3_opt ";"
@@ -65,26 +65,21 @@ struct_item_3_grp: struct_item_4_opt struct_item_5_grp | tuple_fields struct_ite
 where_clause: "where" where_pred where_clause_2_rep where_clause_3_opt
 struct_item_4_opt: (where_clause)?
 struct_item_5_grp: struct_body | ";"
-struct_body: "{" struct_body_5_opt "}"
+struct_body: "{" struct_members "}"
 tuple_fields: "(" tuple_fields_5_opt ")"
 struct_item_6_opt: (where_clause)?
 view_item_1_opt: (generic_params)?
 view_item_2_opt: (where_clause)?
 enum_item_1_opt: (generic_params)?
 enum_item_2_opt: (where_clause)?
-enum_item_3_grp: variant enum_item_5_rep enum_item_6_opt
-variant: variant_1_rep IDENT variant_3_opt variant_5_opt
-enum_item_4_grp: "," variant
-enum_item_5_rep: (enum_item_4_grp enum_item_5_rep)?
-enum_item_6_opt: (",")?
-enum_item_7_opt: (enum_item_3_grp)?
+variants: variants_4_opt
 trait_item_1_opt: ("unsafe")?
 trait_item_2_opt: (generic_params)?
 trait_item_3_grp: ":" bounds
 bounds: bound bounds_2_rep
 trait_item_4_opt: (trait_item_3_grp)?
 trait_item_5_opt: (where_clause)?
-trait_member: trait_member_1_rep trait_member_2_rep trait_member_3_grp
+trait_member: trait_member_1_rep trait_member_2_rep trait_member_3_grp | trait_if
 trait_item_6_rep: (trait_member trait_item_6_rep)?
 impl_item_1_opt: ("unsafe")?
 impl_item_2_opt: (generic_params)?
@@ -157,23 +152,19 @@ where_pred: type_ns ":" pred_bounds
 where_clause_1_grp: "," where_pred
 where_clause_2_rep: (where_clause_1_grp where_clause_2_rep)?
 where_clause_3_opt: (",")?
-struct_body_1_grp: struct_member struct_body_3_rep struct_body_4_opt
-struct_member: struct_member_1_rep struct_member_2_grp
-struct_body_2_grp: "," struct_member
-struct_body_3_rep: (struct_body_2_grp struct_body_3_rep)?
-struct_body_4_opt: (",")?
-struct_body_5_opt: (struct_body_1_grp)?
+struct_members: struct_members_4_opt
 tuple_fields_1_grp: tuple_field tuple_fields_3_rep tuple_fields_4_opt
 tuple_field: tuple_field_1_rep tuple_field_2_opt type
 tuple_fields_2_grp: "," tuple_field
 tuple_fields_3_rep: (tuple_fields_2_grp tuple_fields_3_rep)?
 tuple_fields_4_opt: (",")?
 tuple_fields_5_opt: (tuple_fields_1_grp)?
-variant_1_rep: (outer_attr variant_1_rep)?
-variant_2_grp: struct_body | tuple_fields
-variant_3_opt: (variant_2_grp)?
-variant_4_grp: "=" expr
-variant_5_opt: (variant_4_grp)?
+variants_1_grp: variant variants_3_opt | variant_if variants
+variant: variant_1_rep IDENT variant_3_opt variant_5_opt
+variants_2_grp: "," variants
+variants_3_opt: (variants_2_grp)?
+variant_if: "if" "const" expr_ns "{" variants "}" variant_if_3_opt
+variants_4_opt: (variants_1_grp)?
 bound: type_path bound_1_opt
 bounds_1_grp: "+" bound
 bounds_2_rep: (bounds_1_grp bounds_2_rep)?
@@ -182,11 +173,12 @@ trait_member_2_rep: (note trait_member_2_rep)?
 trait_member_3_grp: fn_item | assoc_type | trait_const
 assoc_type: "type" IDENT assoc_type_2_opt assoc_type_6_opt ";"
 trait_const: "const" IDENT ":" type trait_const_2_opt ";"
+trait_if: "if" "const" expr_ns "{" trait_if_1_rep "}" trait_if_5_opt
 type_1_grp: "|" type_ne
 type_2_rep: (type_1_grp type_2_rep)?
 type_effects: "with" type_effects_1_grp
 type_3_opt: (type_effects)?
-impl_member: impl_member_1_rep impl_member_2_rep impl_member_3_opt impl_member_4_opt impl_member_5_grp
+impl_member: impl_member_1_rep impl_member_2_rep impl_member_3_opt impl_member_4_opt impl_member_5_grp | impl_if
 impl_body_1_rep: (impl_member impl_body_1_rep)?
 jump: "escape" jump_1_opt | "yield" jump_2_opt | "return" jump_3_opt | "break" jump_4_opt jump_5_opt | "continue" jump_6_opt
 closure: closure_1_grp closure_7_grp
@@ -269,11 +261,22 @@ statements_2_grp: ";" statements
 statements_3_opt: (statements_2_grp)?
 statements_4_opt: (statements_1_grp)?
 type_ns: type_ne_ns type_ns_2_rep type_ns_3_opt
-struct_member_1_rep: (outer_attr struct_member_1_rep)?
-struct_member_2_grp: field | "invariant" expr
-field: field_1_opt member_name ":" type field_3_opt
+struct_members_1_grp: struct_member struct_members_3_opt | struct_if struct_members
+struct_member: struct_member_1_rep struct_member_2_grp
+struct_members_2_grp: "," struct_members
+struct_members_3_opt: (struct_members_2_grp)?
+struct_if: "if" "const" expr_ns "{" struct_members "}" struct_if_3_opt_opt
+struct_members_4_opt: (struct_members_1_grp)?
 tuple_field_1_rep: (outer_attr tuple_field_1_rep)?
 tuple_field_2_opt: (vis)?
+variant_1_rep: (outer_attr variant_1_rep)?
+variant_2_grp: struct_body | tuple_fields
+variant_3_opt: (variant_2_grp)?
+variant_4_grp: "=" expr
+variant_5_opt: (variant_4_grp)?
+variant_if_1_grp: "else" variant_if_2_grp
+variant_if_2_grp: variant_if | "{" variants "}"
+variant_if_3_opt: (variant_if_1_grp)?
 fn_sugar: "(" fn_sugar_1_opt ")" fn_sugar_3_opt
 bound_1_opt: (fn_sugar)?
 assoc_type_1_grp: ":" bounds
@@ -285,6 +288,11 @@ assoc_type_5_rep: (assoc_type_4_grp assoc_type_5_rep)?
 assoc_type_6_opt: (assoc_type_3_grp)?
 trait_const_1_grp: "=" expr
 trait_const_2_opt: (trait_const_1_grp)?
+trait_if_1_rep: (trait_member trait_if_1_rep)?
+trait_if_2_grp: "else" trait_if_3_grp
+trait_if_3_grp: trait_if | "{" trait_if_4_rep "}"
+trait_if_4_rep: (trait_member trait_if_4_rep)?
+trait_if_5_opt: (trait_if_2_grp)?
 type_effects_1_grp: effect_atom | "(" effect_atom type_effects_3_rep type_effects_4_opt ")"
 effect_atom: "suspend" | "spawn" | "nondet" | "fail" "(" error_types ")" | "&" type_no_set | path_type
 type_effects_2_grp: "," effect_atom
@@ -295,6 +303,7 @@ impl_member_2_rep: (note impl_member_2_rep)?
 impl_member_3_opt: (vis)?
 impl_member_4_opt: ("default")?
 impl_member_5_grp: fn_item | assoc_type | const_item
+impl_if: "if" "const" expr_ns "{" impl_if_1_rep "}" impl_if_5_opt
 jump_1_opt: (expr)?
 jump_2_opt: (expr)?
 jump_3_opt: (expr)?
@@ -398,15 +407,23 @@ type_ne_ns: "impl" bounds | "dyn" bounds | type_core_ns
 type_ns_1_grp: "|" type_ne_ns
 type_ns_2_rep: (type_ns_1_grp type_ns_2_rep)?
 type_ns_3_opt: (type_effects)?
-field_1_opt: (vis)?
-field_2_grp: "=" expr
-field_3_opt: (field_2_grp)?
+struct_member_1_rep: (outer_attr struct_member_1_rep)?
+struct_member_2_grp: field | "invariant" expr
+field: field_1_opt member_name ":" type field_3_opt
+struct_if_1_grp: "else" struct_if_2_grp
+struct_if_2_grp: struct_if | "{" struct_members "}"
+struct_if_3_opt_opt: (struct_if_1_grp)?
 lent_types: lent_type lent_types_2_rep lent_types_3_opt
 fn_sugar_1_opt: (lent_types)?
 fn_sugar_2_grp: "->" type_nb
 fn_sugar_3_opt: (fn_sugar_2_grp)?
 type_no_set_1_opt: (type_effects)?
 error_types: type_no_set error_types_2_rep
+impl_if_1_rep: (impl_member impl_if_1_rep)?
+impl_if_2_grp: "else" impl_if_3_grp
+impl_if_3_grp: impl_if | "{" impl_if_4_rep "}"
+impl_if_4_rep: (impl_member impl_if_4_rep)?
+impl_if_5_opt: (impl_if_2_grp)?
 or: and or_2_rep
 range_1_grp: range_op range_2_opt
 range_2_opt: (or)?
@@ -487,6 +504,9 @@ range_stmt: or_stmt range_stmt_3_opt | range_op range_stmt_4_opt
 assign_stmt_1_grp: assign_op expr
 assign_stmt_2_opt: (assign_stmt_1_grp)?
 type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type" | if_type
+field_1_opt: (vis)?
+field_2_grp: "=" expr
+field_3_opt: (field_2_grp)?
 lent_type: type lent_type_1_opt
 lent_types_1_grp: "," lent_type
 lent_types_2_rep: (lent_types_1_grp lent_types_2_rep)?
@@ -584,12 +604,13 @@ compare_ns_4_opt: (compare_ns_1_grp)?
 jump_ns_cond: "escape" jump_ns_cond_1_opt | "yield" jump_ns_cond_2_opt | "return" jump_ns_cond_3_opt | "break" jump_ns_cond_4_opt jump_ns_cond_5_opt | "continue" jump_ns_cond_6_opt
 closure_ns_cond: closure_ns_cond_1_grp closure_ns_cond_7_grp
 assign_ns_cond: range_ns_cond assign_ns_cond_2_opt
-arms_1_grp: arms_2_rep arm_pattern arms_4_opt "=>" arm_rest
+arms_1_grp: arms_2_rep arm_pattern arms_4_opt "=>" arm_rest | arm_if arms
 arms_2_rep: (outer_attr arms_2_rep)?
 arm_pattern: pattern arm_pattern_2_opt
 arms_3_grp: "if" expr
 arms_4_opt: (arms_3_grp)?
 arm_rest: block_like arm_rest_1_opt arms | expr_stmt arm_rest_3_opt
+arm_if: "if" "const" expr_ns "{" arms "}" arm_if_3_opt
 arms_5_opt: (arms_1_grp)?
 select_arms_1_grp: pattern "=" expr "=>" arm_select_rest
 arm_select_rest: block_like arm_select_rest_1_opt select_arms | expr_stmt arm_select_rest_3_opt
@@ -631,6 +652,9 @@ arm_pattern_2_opt: (arm_pattern_1_grp)?
 arm_rest_1_opt: (",")?
 arm_rest_2_grp: "," arms
 arm_rest_3_opt: (arm_rest_2_grp)?
+arm_if_1_grp: "else" arm_if_2_grp
+arm_if_2_grp: arm_if | "{" arms "}"
+arm_if_3_opt: (arm_if_1_grp)?
 arm_select_rest_1_opt: (",")?
 arm_select_rest_2_grp: "," select_arms
 arm_select_rest_3_opt: (arm_select_rest_2_grp)?

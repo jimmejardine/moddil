@@ -29,9 +29,9 @@
 #   ?f alt        an alternative present only while f is set
 #
 # Flags expand to finite copies of the rules, so the grammar stays checkable as LL(k).
-# A greedy optional `a??` is the only other resolution: four places where Rust also takes the
-# longer reading (else after if, a method call's arguments, a unit after a number, `&mut` in a
-# pattern). The checker accepts a choice there only between taking `a` and skipping it.
+# A greedy optional `a??` is the only other resolution: where Rust also takes the longer
+# reading (else after if, a method call's arguments, a unit after a number, `&mut` in a pattern),
+# and where an `else` after a struct's `if const` could be a field called `else`. The checker accepts a choice there only between taking `a` and skipping it.
 # Lookahead needed: k = 3 (`{ IDENT ':'` starts a record; `& mut self`).
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -179,23 +179,33 @@ generic_param  ::= outer_attr* ( 'const' IDENT ':' type ( '=' const_arg )?
 struct_item    ::= 'linear'? 'struct' IDENT generic_params?
                    ( where_clause? ( struct_body | ';' ) | tuple_fields where_clause? ';' )
 view_item      ::= 'view' IDENT generic_params? where_clause? struct_body
-struct_body    ::= '{' ( struct_member ( ',' struct_member )* ','? )? '}'
+struct_body    ::= '{' struct_members '}'
+struct_members ::= ( struct_member ( ',' struct_members )? | struct_if struct_members )?
+struct_if      ::= 'if' 'const' expr+ns '{' struct_members '}'      # members the build chooses
+                   ( 'else' ( struct_if | '{' struct_members '}' ) )??   # no field called `else` comes first
 struct_member  ::= outer_attr* ( field | 'invariant' expr )
 field          ::= vis? member_name ':' type ( '=' expr )?           # a default value
 tuple_fields   ::= '(' ( tuple_field ( ',' tuple_field )* ','? )? ')'
 tuple_field    ::= outer_attr* vis? type
 
-enum_item      ::= 'enum' IDENT generic_params? where_clause? '{' ( variant ( ',' variant )* ','? )? '}'
+enum_item      ::= 'enum' IDENT generic_params? where_clause? '{' variants '}'
+variants       ::= ( variant ( ',' variants )? | variant_if variants )?
+variant_if     ::= 'if' 'const' expr+ns '{' variants '}'
+                   ( 'else' ( variant_if | '{' variants '}' ) )?
 variant        ::= outer_attr* IDENT ( struct_body | tuple_fields )? ( '=' expr )?
 
 trait_item     ::= 'unsafe'? 'trait' IDENT generic_params? ( ':' bounds )? where_clause?
                    '{' trait_member* '}'
-trait_member   ::= outer_attr* note* ( fn_item | assoc_type | trait_const )
+trait_member   ::= outer_attr* note* ( fn_item | assoc_type | trait_const ) | trait_if
+trait_if       ::= 'if' 'const' expr+ns '{' trait_member* '}'
+                   ( 'else' ( trait_if | '{' trait_member* '}' ) )?
 assoc_type     ::= 'type' IDENT ( ':' bounds )? ( '=' type_no_set ( '|' type_no_set )* )? ';'   # type Fails = I::Fails | F::Fails;
 
 impl_item      ::= 'unsafe'? 'impl' generic_params? type ( 'for' type )? where_clause? impl_body
 impl_body      ::= '{' impl_member* '}'
-impl_member    ::= outer_attr* note* vis? 'default'? ( fn_item | assoc_type | const_item )
+impl_member    ::= outer_attr* note* vis? 'default'? ( fn_item | assoc_type | const_item ) | impl_if
+impl_if        ::= 'if' 'const' expr+ns '{' impl_member* '}'
+                   ( 'else' ( impl_if | '{' impl_member* '}' ) )?
 
 type_item      ::= 'type' IDENT generic_params? '=' type ( 'where' expr )? ';'   # `where` here: a refinement
 const_item     ::= 'const' IDENT ':' type '=' expr ';'
@@ -422,7 +432,9 @@ if_expr        ::= 'if' ( 'const' expr+ns | expr+ns+cond ) block ( 'else' ( if_e
 # `if const`: a comptime conditional; every branch is checked, only the taken one compiled. Under ns a
 # const block cannot start an operand, so after `if` the keyword `const` is always this form.
 match_expr     ::= 'match' expr+ns '{' inner_attr* arms '}'
-arms           ::= ( outer_attr* arm_pattern ( 'if' expr )? '=>' arm_rest )?
+arms           ::= ( outer_attr* arm_pattern ( 'if' expr )? '=>' arm_rest | arm_if arms )?
+arm_if         ::= 'if' 'const' expr+ns '{' arms '}'                 # arms the build chooses
+                   ( 'else' ( arm_if | '{' arms '}' ) )?
 arm_rest       ::= block_like ','? arms
                  | expr+stmt ( ',' arms )?
 loop_expr      ::= 'loop' block

@@ -1,0 +1,13 @@
+[mod]
+name = "config_members"
+edition = "2027"
+
+[config]
+TRACING = true
+LEVEL = 1
+
+[configurations.quiet]
+TRACING = false
+
+[configurations.loud]
+LEVEL = 3
