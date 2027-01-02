@@ -2172,7 +2172,13 @@ impl Collector<'_> {
         for f in self.tree.fns.ids_from(first) {
             let sig = &self.tree.fns[f];
             let skip = usize::from(sig.self_kind.is_some());
-            if sig.is_const_item() || sig.is_default() || sig.params.len() <= skip {
+            // A contract's hidden function is given every argument: its method's defaults are
+            // the method's alone.
+            if sig.is_const_item()
+                || sig.is_default()
+                || sig.contract().is_some()
+                || sig.params.len() <= skip
+            {
                 continue;
             }
             let root = match sig.src {

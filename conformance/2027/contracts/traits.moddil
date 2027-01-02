@@ -254,3 +254,23 @@ test "an anonymous impl breaks its trait's ensures" {
     };
     give(&mut s, 2);
 }
+
+// Its defaults are its own: the clause is given every argument, whichever were left out.
+trait Steps {
+    fn step(&self, f: impl Fn(int) -> int, limit: int = 2) -> int
+        requires limit > 0
+        ensures result > limit
+    {
+        f(limit)
+    }
+}
+
+impl Steps for int {}
+
+test "a trait's method with a clause, a closure and a default" {
+    (1.step(|n| n + 1), 1.step(|n| n * n, limit: 5))  // => (3, 25)
+}
+
+test "its clause is asked of the argument given" {
+    1.step(|n| n + 1, limit: 0);  //~ trap
+}
