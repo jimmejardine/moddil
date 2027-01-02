@@ -50,6 +50,13 @@ past 98,304 entries takes 30 s, and the next such insert as long or longer; 80,0
 2 s in all. The time grows much faster than the number freed. Not profiled: the system allocator
 is given them back first to last, the empty ones too, and no other OS was tried.
 
+**P199. A call may put what is no error in a set** (`crates/sema`; S). Given
+`fn g<E>(e: E) -> int with fail(E | Low)`, whose body is `fail(e)`, the call `g("no")` passes the
+checks: `moddil run` then stops at I0001 ("an error of type `&str` is not supported yet"), and the
+interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a second instance of a
+generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
+`collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
