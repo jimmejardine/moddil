@@ -75,7 +75,15 @@ class Skip(Exception):
 def run(*args, env=None):
     print("$ " + " ".join(args), flush=True)
     full_env = dict(os.environ, **env) if env else None
-    return subprocess.call(list(args), cwd=str(ROOT), env=full_env) == 0
+    return succeeded(args[0], subprocess.call(list(args), cwd=str(ROOT), env=full_env))
+
+
+def succeeded(what, code):
+    """Whether exit code `code` is a success; if not, says what it was. A command that was
+    killed prints nothing itself: a negative code is the signal that ended it."""
+    if code != 0:
+        print("({} ended with exit code {})".format(what, code), flush=True)
+    return code == 0
 
 
 def captured(*args):
@@ -841,7 +849,8 @@ def run_in_wsl(steps, targets=()):
               "python3 tools/ci.py {}").format(wsl_path(ROOT), wsl_target_name(ROOT),
                                                " ".join(list(steps) + list(targets)))
     print("\n##### WSL ({}) #####".format(WSL_DISTRO), flush=True)
-    return subprocess.call(["wsl", "-d", WSL_DISTRO, "--", "bash", "-lc", script]) == 0
+    return succeeded(
+        "wsl", subprocess.call(["wsl", "-d", WSL_DISTRO, "--", "bash", "-lc", script]))
 
 
 def main(argv):

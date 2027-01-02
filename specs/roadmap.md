@@ -24,12 +24,14 @@ document ([index](README.md)); what was built is in the git history, the referen
 ## BUGS
 
 **P193. The Linux tests stop with no test named** (`tools/ci.py`, `--wsl`; S). Seen in 2 of 4 runs
-of `python tools/ci.py --wsl quick moddil-sched moddil-host concurrency`, January 2027: the
-`nextest` run ends unsuccessfully after none or 19 of its 52 tests, with no failure, signal or
-summary printed. The same `nextest` command run in WSL by itself passed 12 of 12. Each time it was
-the first run after a while with none, and WSL said afterwards that it had been up for minutes: that
-WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
-to say.
+of `python tools/ci.py --wsl quick moddil-sched moddil-host concurrency` on 1 January 2027: the
+`nextest` run ended unsuccessfully after none or 19 of its 52 tests, with no failure, signal or
+summary printed. Not seen in 7 runs the day after, each from a stopped WSL. The journal has no
+process killed for memory, and the last four starts before it was noted each ended in an orderly
+power-off.
+That WSL had been up for minutes says nothing of a restart: its uptime is the virtual machine's,
+which outlives the distribution. `ci.py` prints the exit code of a command that fails: should it
+happen again, that (a negative one is a signal) is where to go on.
 
 **P212. A generic body cannot hold an error set of a type and its refinement** (`crates/layout`
 `error_id`, `crates/interp` `value.rs`; S). Given `fn two<A, B>(a: A, b: B, k: bool) -> int with
