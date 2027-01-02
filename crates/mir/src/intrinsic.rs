@@ -430,6 +430,7 @@ ops! {
     AtomicOp {
         Load = "load",
         Store = "store",
+        StoreRelease = "__store_release",
         Swap = "swap",
         Cas = "cas",
     }

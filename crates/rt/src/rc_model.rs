@@ -3,7 +3,9 @@
 //! owner task, which counts plainly, and the others, which count atomically and hand it the
 //! allocation when they take the shared count below 0 (`__drop_in`, [`crate::deferred`]). In
 //! every order the tasks may run in, the value must be dropped, or taken by `try_unwrap`, once,
-//! and the allocation freed once. A change to the prelude's counting is made here too.
+//! and the allocation freed once; and each access of either must happen before that ([`Memory`]),
+//! so a step that gives up an owner is its task's last, and releases what the task did before. A
+//! change to the prelude's counting is made here too.
 //!
 //! The model is of the parallel runtime: tasks run at once, so no task rebiases when it shares
 //! (`rc.task.2`), only when it is moved an owner (`__rc_claim`). The owner's count is a plain
@@ -11,12 +13,49 @@
 
 use moddil_sched::Held as _;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 
-use crate::sync::{Arc, AtomicBool, AtomicI64, AtomicUsize, Mutex, thread};
+use crate::sync::{Arc, AtomicI64, AtomicUsize, Mutex, thread};
 
 const QUEUED: i64 = 1;
 const MERGED: i64 = 2;
+const CHECKING: i64 = 4;
+const DISTURBED: i64 = 8;
+const FLAGS: i64 = 15;
+const ONE: i64 = 16;
+
+/// Memory whose every access must have happened before it is given up, which `loom` checks: an
+/// access at once with that, or after it, fails the model, whatever the access is.
+#[cfg(moddil_loom)]
+#[derive(Default)]
+struct Memory(loom::cell::UnsafeCell<()>);
+
+#[cfg(moddil_loom)]
+impl Memory {
+    fn used(&self) {
+        self.0.with(|_| ());
+    }
+
+    fn given_up(&self) {
+        self.0.with_mut(|_| ());
+    }
+}
+
+/// The same, where nothing orders accesses but the order they ran in.
+#[cfg(not(moddil_loom))]
+#[derive(Default)]
+struct Memory(std::sync::atomic::AtomicBool);
+
+#[cfg(not(moddil_loom))]
+impl Memory {
+    fn used(&self) {
+        assert!(!self.0.load(Acquire), "memory used once given up");
+    }
+
+    fn given_up(&self) {
+        assert!(!self.0.swap(true, AcqRel), "memory given up twice");
+    }
+}
 
 /// An allocation, and what became of it.
 struct RcBox {
@@ -24,7 +63,9 @@ struct RcBox {
     count: AtomicI64,
     shared: AtomicI64,
     weak: AtomicI64,
-    alive: AtomicBool,
+    /// The value, given up as it is dropped or taken; and the allocation it is in.
+    value: Memory,
+    memory: Memory,
     /// How many times its value was dropped or taken, and its allocation freed.
     dropped: AtomicUsize,
     freed: AtomicUsize,
@@ -54,7 +95,8 @@ impl World {
                 count: AtomicI64::new(owners),
                 shared: AtomicI64::new(0),
                 weak: AtomicI64::new(1 + weak),
-                alive: AtomicBool::new(true),
+                value: Memory::default(),
+                memory: Memory::default(),
                 dropped: AtomicUsize::new(0),
                 freed: AtomicUsize::new(0),
             },
@@ -64,94 +106,121 @@ impl World {
 
     /// `share`, in task `me`.
     fn share(&self, me: i64) {
-        let b = &self.b;
-        self.live();
-        if b.owner.load(Relaxed) == me {
-            b.count.store(b.count.load(Relaxed) + 1, Relaxed);
+        self.b.value.used();
+        if self.b().owner.load(Relaxed) == me {
+            self.b()
+                .count
+                .store(self.b().count.load(Relaxed) + 1, Relaxed);
         } else {
-            b.shared.fetch_add(4, AcqRel);
+            self.b().shared.fetch_add(ONE, Relaxed);
         }
     }
 
     /// `__rc_claim`, in task `me`, moved an owner: it becomes the owner if that is the only one,
     /// counted by the owner's count, and no weak handle could make another.
     fn claim(&self, me: i64) {
-        let b = &self.b;
-        self.live();
-        if b.owner.load(Relaxed) != me
-            && b.shared.load(Relaxed) == 0
-            && b.count.load(Relaxed) == 1
-            && b.weak.load(Acquire) == 1
+        self.b.value.used();
+        if self.b().owner.load(Relaxed) != me
+            && self.b().shared.load(Relaxed) == 0
+            && self.b().count.load(Acquire) == 1
+            && self.b().weak.load(Acquire) == 1
         {
-            b.owner.store(me, Relaxed);
+            self.b().owner.store(me, Relaxed);
         }
     }
 
     /// `drop` of an owner, in task `me`.
     fn drop_owner(&self, me: i64) {
-        let b = &self.b;
-        self.live();
-        let (last, queued) = if b.owner.load(Relaxed) == me {
-            let c = b.count.load(Relaxed) - 1;
-            b.count.store(c, Relaxed);
+        self.b.value.used();
+        let last = if self.b().owner.load(Relaxed) == me {
+            let c = self.b().count.load(Relaxed) - 1;
             if c == 0 {
-                b.owner.store(-1, Relaxed);
-                let v = b.shared.fetch_add(MERGED, AcqRel);
-                (v >> 2 == 0, v & QUEUED != 0)
+                self.b().owner.store(-1, Relaxed);
+                self.b().shared.fetch_add(MERGED, AcqRel) >> 4 == 0
             } else {
                 loop {
-                    let v = b.shared.load(Acquire);
-                    if c + (v >> 2) != 0 {
+                    let v = self.b().shared.load(Acquire);
+                    if c + (v >> 4) != 0 {
+                        self.b().count.store(c, Release);
                         return;
                     }
-                    if b.shared
-                        .compare_exchange(v, (v & QUEUED) + MERGED, AcqRel, Acquire)
-                        .is_ok()
-                    {
-                        b.count.store(0, Relaxed);
-                        b.owner.store(-1, Relaxed);
-                        break (true, v & QUEUED != 0);
+                    if self.to(v, (v & QUEUED) + MERGED) {
+                        break true;
                     }
                 }
             }
         } else {
             loop {
-                let v = b.shared.load(Acquire);
-                let n = v - 4;
+                let v = self.b().shared.load(Acquire);
+                // A task checking that it holds the last owner is told that the count went down.
+                let n = if v & CHECKING != 0 {
+                    (v | DISTURBED) - ONE
+                } else {
+                    v - ONE
+                };
                 if v & MERGED != 0 {
-                    if b.shared.compare_exchange(v, n, AcqRel, Acquire).is_ok() {
-                        break (n >> 2 == 0, n & QUEUED != 0);
+                    if self.to(v, n) {
+                        break n >> 4 == 0;
                     }
-                } else if n >> 2 >= 0 {
-                    if b.shared.compare_exchange(v, n, AcqRel, Acquire).is_ok() {
+                } else if n >> 4 >= 0 {
+                    if self.to(v, n) {
                         return;
                     }
-                } else if b.count.load(Relaxed) + (n >> 2) == 0 {
-                    if b.shared
-                        .compare_exchange(v, (v & QUEUED) + MERGED, AcqRel, Acquire)
-                        .is_ok()
-                    {
-                        b.count.store(0, Relaxed);
-                        b.owner.store(-1, Relaxed);
-                        break (true, v & QUEUED != 0);
-                    }
+                } else if self.take_last(me) {
+                    break true;
                 } else if v & QUEUED != 0 {
-                    if b.shared.compare_exchange(v, n, AcqRel, Acquire).is_ok() {
+                    if self.to(v, n) {
                         return;
                     }
-                } else if b
-                    .shared
-                    .compare_exchange(v, n + QUEUED, AcqRel, Acquire)
-                    .is_ok()
-                {
-                    self.drop_in(b.owner.load(Relaxed), me);
-                    return;
+                } else {
+                    self.b().weak.fetch_add(1, Relaxed);
+                    if self.to(v, n + QUEUED) {
+                        self.drop_in(self.b().owner.load(Relaxed), me);
+                        return;
+                    }
+                    self.b().weak.fetch_sub(1, Relaxed);
                 }
             }
         };
         if last {
-            self.dispose_unless(queued);
+            self.dispose();
         }
+    }
+
+    /// `rc_take_last`, in task `me`: whether the caller's owner was the only one, the counts then
+    /// merged and that owner taken from them.
+    fn take_last(&self, me: i64) -> bool {
+        loop {
+            let v = self.b().shared.load(Acquire);
+            if self.owners(v) != 1 {
+                return false;
+            }
+            let taken = (v & QUEUED) + MERGED;
+            if v & MERGED != 0 || self.b().owner.load(Relaxed) == me {
+                if self.to(v, taken) {
+                    return true;
+                }
+            } else if v & CHECKING != 0 {
+                return false;
+            } else if self.to(v, v + CHECKING) {
+                if self.owners(v) == 1 && self.to(v + CHECKING, taken) {
+                    return true;
+                }
+                loop {
+                    let w = self.b().shared.load(Relaxed);
+                    if self.to(w, w & !(CHECKING + DISTURBED)) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// One step of the shared count from `v` to `n`: whether it was still `v`.
+    fn to(&self, v: i64, n: i64) -> bool {
+        (self.b().shared)
+            .compare_exchange(v, n, AcqRel, Acquire)
+            .is_ok()
     }
 
     /// `__drop_in(owner, RcMerge { p })`, in task `me`: queued to `owner` if it has not ended,
@@ -169,27 +238,22 @@ impl World {
 
     /// `RcMerge`'s `drop`.
     fn merge(&self) {
-        let b = &self.b;
-        self.live();
-        let none = loop {
-            let v = b.shared.load(Acquire);
-            let merged = if v & MERGED != 0 {
-                v - QUEUED
-            } else {
-                (v - (v & 3)) + b.count.load(Relaxed) * 4 + MERGED
-            };
-            if b.shared
-                .compare_exchange(v, merged, AcqRel, Acquire)
-                .is_ok()
-            {
-                break merged >> 2 == 0;
+        let last = loop {
+            let v = self.b().shared.load(Acquire);
+            if v & MERGED != 0 {
+                self.b().shared.fetch_sub(QUEUED, AcqRel);
+                break false;
+            }
+            let merged = (v - (v & FLAGS)) + self.b().count.load(Acquire) * ONE + MERGED;
+            if self.to(v, merged) {
+                self.b().owner.store(-1, Relaxed);
+                break merged >> 4 == 0;
             }
         };
-        b.count.store(0, Relaxed);
-        b.owner.store(-1, Relaxed);
-        if none {
-            self.dispose_unless(false);
+        if last {
+            self.dispose();
         }
+        self.release();
     }
 
     /// Task `t` resumes: what was queued to it is merged.
@@ -208,20 +272,23 @@ impl World {
         }
     }
 
-    /// `upgrade` of a weak handle, in a task not the owner: whether it gave an owner.
+    /// How many owners the counts say there are, the shared one read as `v`.
+    fn owners(&self, v: i64) -> i64 {
+        if v & MERGED != 0 {
+            v >> 4
+        } else {
+            self.b().count.load(Acquire) + (v >> 4)
+        }
+    }
+
+    /// `upgrade` of a weak handle: whether it gave an owner.
     fn upgrade(&self) -> bool {
-        let b = &self.b;
         loop {
-            let v = b.shared.load(Acquire);
-            let owners = if v & MERGED != 0 {
-                v >> 2
-            } else {
-                b.count.load(Relaxed) + (v >> 2)
-            };
-            if owners <= 0 {
+            let v = self.b().shared.load(Acquire);
+            if self.owners(v) <= 0 {
                 return false;
             }
-            if b.shared.compare_exchange(v, v + 4, AcqRel, Acquire).is_ok() {
+            if self.to(v, v + ONE) {
                 return true;
             }
         }
@@ -230,39 +297,12 @@ impl World {
     /// `Rc::try_unwrap` of an owner, in task `me`: whether it took the value. If it did not, the
     /// owner is still the caller's.
     fn try_unwrap(&self, me: i64) -> bool {
-        let b = &self.b;
-        self.live();
-        let v = b.shared.load(Acquire);
-        if b.owner.load(Relaxed) == me {
-            let c = b.count.load(Relaxed);
-            if c + (v >> 2) != 1 {
-                return false;
-            }
-            b.count.store(0, Relaxed);
-            b.owner.store(-1, Relaxed);
-            b.shared.fetch_add(c * 4 + MERGED, AcqRel);
-        } else if v & MERGED == 0 {
-            if v != 0 || b.count.load(Relaxed) != 1 {
-                return false;
-            }
-            if b.shared
-                .compare_exchange(0, 4 + MERGED, AcqRel, AcqRel)
-                .is_err()
-            {
-                return false;
-            }
-            b.count.store(0, Relaxed);
-            b.owner.store(-1, Relaxed);
-        }
-        let v = b.shared.load(Acquire);
-        if v >> 2 != 1 || b.shared.compare_exchange(v, v - 4, AcqRel, AcqRel).is_err() {
+        self.b.value.used();
+        if !self.take_last(me) {
             return false;
         }
-        assert!(b.alive.swap(false, AcqRel), "the value taken once dropped");
-        b.dropped.fetch_add(1, AcqRel);
-        if v & QUEUED == 0 {
-            self.release();
-        }
+        self.gone();
+        self.release();
         true
     }
 
@@ -273,32 +313,30 @@ impl World {
         }
     }
 
-    /// `rc_dispose_unless`.
-    fn dispose_unless(&self, queued: bool) {
-        let b = &self.b;
-        if b.alive.swap(false, AcqRel) {
-            b.dropped.fetch_add(1, AcqRel);
-        }
-        if !queued {
-            self.release();
-        }
+    /// `rc_dispose`.
+    fn dispose(&self) {
+        self.gone();
+        self.release();
     }
 
     /// `rc_release`.
     fn release(&self) {
-        self.live();
-        if self.b.weak.fetch_sub(1, AcqRel) == 1 {
-            self.b.freed.fetch_add(1, AcqRel);
+        if self.b().weak.fetch_sub(1, AcqRel) == 1 {
+            self.b.memory.given_up();
+            self.b.freed.fetch_add(1, Relaxed);
         }
     }
 
-    /// A step touches the allocation: it must not have been freed.
-    fn live(&self) {
-        assert_eq!(
-            self.b.freed.load(Acquire),
-            0,
-            "the allocation used once freed"
-        );
+    /// The value is dropped or taken.
+    fn gone(&self) {
+        self.b().value.given_up();
+        self.b.dropped.fetch_add(1, Relaxed);
+    }
+
+    /// The allocation, for one access of it: it must not have been freed.
+    fn b(&self) -> &RcBox {
+        self.b.memory.used();
+        &self.b
     }
 
     /// Once every task has ended: dropped and freed once each.
@@ -506,6 +544,118 @@ mod model {
         w.check();
     }
 
+    /// Task 0, whose count holds task 1's only owner, has a weak handle it upgrades while task 1
+    /// unwraps: what it then lets go of is counted as the owner's or not, as it finds the counts.
+    fn an_unwrap_races_the_owner_tasks_upgrade() {
+        let w = World::new(1, 1, 2);
+        let w1 = w.clone();
+        let t1 = thread::spawn(move || {
+            w1.unwrap_or_drop(1);
+            w1.end(1);
+        });
+        if w.upgrade() {
+            w.share(0);
+            w.drop_owner(0);
+            w.drop_owner(0);
+        }
+        w.release();
+        w.end(0);
+        t1.join().unwrap();
+        w.check();
+    }
+
+    /// Task 1 lets go of an owner task 0 counted while it has more, so a merge waits in its queue;
+    /// then tasks 0 and 2 let go of theirs, and a weak handle in task 1 upgrades.
+    fn an_upgrade_races_a_queued_merge() {
+        let w = World::new(3, 1, 3);
+        let (w1, w2) = (w.clone(), w.clone());
+        let t1 = thread::spawn(move || {
+            w1.drop_owner(1);
+            if w1.upgrade() {
+                w1.drop_owner(1);
+            }
+            w1.release();
+            w1.end(1);
+        });
+        let t2 = thread::spawn(move || {
+            w2.drop_owner(2);
+            w2.end(2);
+        });
+        w.drop_owner(0);
+        w.drain(0);
+        w.end(0);
+        t1.join().unwrap();
+        t2.join().unwrap();
+        w.check();
+    }
+
+    /// Task 1 lets go of (or unwraps) the only owner, which task 0 counted, while task 0 upgrades a
+    /// weak handle, shares what it gets and gives one of the two to task 2, which lets go of it:
+    /// the shared count is then what task 1 read, but task 0's is not.
+    fn the_shared_count_comes_back(unwrap: bool) {
+        let w = World::new(1, 1, 3);
+        let w1 = w.clone();
+        let t1 = thread::spawn(move || {
+            if unwrap {
+                w1.unwrap_or_drop(1);
+            } else {
+                w1.drop_owner(1);
+            }
+            w1.end(1);
+        });
+        if w.upgrade() {
+            w.share(0);
+            let w2 = w.clone();
+            let t2 = thread::spawn(move || {
+                w2.drop_owner(2);
+                w2.end(2);
+            });
+            t2.join().unwrap();
+            w.drain(0);
+            w.drop_owner(0);
+        } else {
+            w.end(2);
+        }
+        w.release();
+        w.end(0);
+        t1.join().unwrap();
+        w.check();
+    }
+
+    /// The same with no weak handle: task 1 lets go of one of the two owners task 0 counted, while
+    /// task 2 shares the other, lent to it, and task 0 lets go of that one, shares what task 2
+    /// made and gives one of the two to task 3.
+    fn the_shared_count_comes_back_by_a_loan(unwrap: bool) {
+        let w = World::new(2, 0, 4);
+        let (w1, w2) = (w.clone(), w.clone());
+        let t1 = thread::spawn(move || {
+            if unwrap {
+                w1.unwrap_or_drop(1);
+            } else {
+                w1.drop_owner(1);
+            }
+            w1.end(1);
+        });
+        let t2 = thread::spawn(move || {
+            w2.share(2);
+            w2.end(2);
+        });
+        t2.join().unwrap();
+        w.drop_owner(0);
+        w.share(0);
+        let w3 = w.clone();
+        let t3 = thread::spawn(move || {
+            w3.drop_owner(3);
+            w3.end(3);
+        });
+        t3.join().unwrap();
+        w.drain(0);
+        w.drop_owner(0);
+        w.end(0);
+        t1.join().unwrap();
+        w.check();
+    }
+
     /// An owner that is the only one, by either count, is unwrapped: by the task the counts are
     /// biased to, and by another.
     #[test]
@@ -531,6 +681,7 @@ mod model {
         crate::sync::check(3, the_owner_unwraps_while_another_shares_and_drops);
         crate::sync::check(2, an_unwrap_races_another_tasks_share);
         crate::sync::check(2, an_unwrap_races_an_upgrade);
+        crate::sync::check(3, an_unwrap_races_the_owner_tasks_upgrade);
     }
 
     #[test]
@@ -541,5 +692,10 @@ mod model {
         crate::sync::check(2, an_upgrade_races_the_last_owner);
         crate::sync::check(3, a_moved_owner_is_claimed);
         crate::sync::check(2, a_claim_races_a_merge);
+        crate::sync::check(2, an_upgrade_races_a_queued_merge);
+        crate::sync::check(3, || the_shared_count_comes_back(false));
+        crate::sync::check(3, || the_shared_count_comes_back(true));
+        crate::sync::check(3, || the_shared_count_comes_back_by_a_loan(false));
+        crate::sync::check(3, || the_shared_count_comes_back_by_a_loan(true));
     }
 }

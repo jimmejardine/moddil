@@ -278,6 +278,8 @@ pub trait Ir: Sized {
     fn atomic_load(&mut self, ty: &Ty, s: Scalar, at: Self::V) -> Self::V;
     /// Stores `v` at `at`, in one such store.
     fn atomic_store(&mut self, v: Self::V, at: Self::V);
+    /// Stores `v`, of 64 bits, at `at`, in one store that releases what came before it.
+    fn release_store(&mut self, v: Self::V, at: Self::V);
     /// Stores `v` at `at`, in one such step: what was there.
     fn atomic_swap(&mut self, v: Self::V, at: Self::V) -> Self::V;
     /// Stores `new` at `at` if `current` is there, in one such step: what was there.

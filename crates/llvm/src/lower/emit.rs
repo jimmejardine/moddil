@@ -438,6 +438,11 @@ impl Ir for Lower<'_, '_> {
         ir.atomic(ir.store(v, at, atomic_align(ir, ir.type_of(v))));
     }
 
+    fn release_store(&mut self, v: Value, at: Value) {
+        let ir = &self.c.ir;
+        ir.releasing(ir.store(v, at, atomic_align(ir, ir.type_of(v))));
+    }
+
     fn atomic_swap(&mut self, v: Value, at: Value) -> Value {
         self.c.ir.atomic_rmw(ffi::rmw::XCHG, at, v)
     }

@@ -51,8 +51,10 @@ cycle are never dropped: nothing collects them.
 when its last owner is, in whichever task that is. The counts are biased to the task that made
 the allocation ([`specs/memory.md`: Biased reference
 counting](../../specs/memory.md#biased-reference-counting)): that task counts plainly, and the
-others atomically. Under every runtime, the value is dropped by the task that drops its last
-owner, before that task goes on.
+others atomically. The value is dropped by the task that drops its last owner, before that task
+goes on. Under the parallel runtime alone, where that task and another let go of the last two
+owners at the same time, it may be dropped by the task the counts are biased to when it next
+resumes or ends. Everything the tasks did with the value is done before it is dropped.
 
 **rc.task.2** An `Rc` moved to another task while it is its value's only owner, with no `Weak`
 handle (sent on a channel, moved into a child task, given back by a task joined), takes the bias
@@ -74,8 +76,7 @@ whichever of the two types they see it as, and the last drops it as its own type
 value by type, `Rc::try_unwrap`, cannot be given an `Rc<dyn Trait>` (E0605,
 **generic.dyn.1**).
 
-An `Rc` that tasks swap is `moddil/sync`'s `AtomicRc`. Not yet: the merge queue a parallel
-runtime hands a last owner to its allocation's task through.
+An `Rc` that tasks swap is `moddil/sync`'s `AtomicRc`.
 
 ## Diagnostics
 

@@ -100,8 +100,8 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
 
     /// The `core` mod's `atomic` module's `load`, `store`, `swap` or `cas` (`op`), as one
     /// atomic instruction (`core.atomic.1`), into `d`: whether it is one, for a value of a
-    /// number type (not a float), `bool`, `char` or a pointer. Each is sequentially consistent,
-    /// as strong as any ordering asks. Other calls run the module's code.
+    /// number type (not a float), `bool`, `char` or a pointer. Each but `__store_release` is
+    /// sequentially consistent, as strong as any ordering asks. Other calls run the module's code.
     fn atomic(
         &mut self,
         op: AtomicOp,
@@ -109,6 +109,13 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
         args: &[Operand],
         d: &PlaceRef<Self>,
     ) -> Result<bool, CompileError> {
+        // (A store of an `int`, which takes no type.)
+        let int = [Ty::Int];
+        let targs = if op == AtomicOp::StoreRelease {
+            &int
+        } else {
+            targs
+        };
         let Some(s) = atomic_scalar(targs, self.layouts().word()) else {
             return Ok(false);
         };
@@ -123,6 +130,11 @@ pub trait Builtins<'a, 'db: 'a>: Emit<'a, 'db> {
             AtomicOp::Store => {
                 let v = arg(self, 1)?;
                 self.atomic_store(v, p);
+                return Ok(true);
+            }
+            AtomicOp::StoreRelease => {
+                let v = self.value(&args[1])?;
+                self.release_store(v, p);
                 return Ok(true);
             }
             AtomicOp::Swap => {

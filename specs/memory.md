@@ -249,11 +249,34 @@ free-threaded build), biased to the owner **task**:
   word, which also holds a *merged* and a *queued* flag. From then on the shared count alone
   decides, and the task that takes it to zero drops the value.
 - Only the owner writes its count. A task that drops a reference and so leaves none, by either
-  count, can rely on the owner's count staying as it read it, so it merges the counts itself and
-  drops the value at once. A task that takes the shared count below zero and leaves some
-  references cannot rely on that, so it queues the object to the owner, which merges the counts
-  when its queue is drained. Whoever later drops the last reference still drops the value at once.
-  Only the allocation then waits for the queue.
+  count, merges the counts itself and drops the value at once. A task that takes the shared count
+  below zero and leaves some references cannot tell when the last goes, so it queues the object to
+  the owner, which merges the counts when its queue is drained. The queue holds a weak count of the
+  allocation: whoever later drops the last reference still drops the value at once, and only the
+  allocation may wait for the queue.
+- **The step that gives a reference up is the last access of the allocation**, unless it took the
+  last reference: another task may free it from that step on. The others' step is a
+  compare-exchange of the shared count. The owner's is the store of its count, so it reads the
+  shared count *before* it: while its count still says its reference is there, no task finds none
+  left. If its own count and the shared one leave none, it merges them in one step, which fails if
+  a weak handle was upgraded meanwhile. Merged, nobody reads the owner's count, so nothing is
+  written to it after.
+- **Two words are not read at once.** A task other than the owner that finds one reference left, its
+  own, read the shared count and then the owner's, and both may have changed since: the shared one
+  can come back to what it was while the owner's went up (a reference lent to a third task, shared
+  there, and shared again by the owner). So it marks the shared word, reads the owner's count
+  again, and merges only if the word is as it marked it. A task that lowers a marked count marks it
+  too, so the word cannot come back unseen. This costs one more atomic step, and only where a task
+  lets go of the last reference and the owner had counted it.
+- **Order.** The owner's store releases, and a task that reads the count to decide whether any
+  reference is left acquires it, so what the owner did with the value happens before it is dropped.
+  On x86-64 both are plain moves. Reading the shared count first leaves one window: a task that
+  reads the owner's count just before that store finds a reference left, and queues the object to
+  the owner, whose drain then finds none and drops the value. That is the price of an owner's path
+  with no atomic step and no fence: closing it takes a store-load barrier in each drop.
+- The protocol is checked in every order, with the stale reads the orderings allow, by a model of it
+  in Rust (`crates/rt/src/rc_model.rs`, `ci.py loom`), which fails if memory is used after, or at
+  once with, the step that gives it up.
 
 **Bias to the owner task, not the owner thread.** *Why:* tasks migrate between worker threads
 ([`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors)), and with a
@@ -271,9 +294,9 @@ thread id in the header a migrated task would lose the fast path.
    when it resumes the task, and always at task exit. Once the owner has exited, a queuing task
    merges the counts in place, as the owner's count can no longer change. Under the deterministic
    runtime one task runs at a time, so every object is merged in place.
-   The value itself is dropped by whichever task drops its last reference, under every runtime. The
-   queue only merges the counts and frees the allocation, so when a destructor runs never depends
-   on when a queue is drained.
+   The value itself is dropped by whichever task drops its last reference. The queue only merges
+   the counts and lets go of the allocation, except where the last two references are dropped at the
+   same time under the parallel runtime (above): then the drain may drop the value.
 3. **Rebias on unique transfer.** When a uniquely held rc (owner count 1, shared count 0) moves to
    another task (a channel send, a move into a child), ownership passes to the receiver for free, so
    pipelines handing objects from stage to stage stay on the fast path. The receiver takes the bias

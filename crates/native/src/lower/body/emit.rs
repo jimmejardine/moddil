@@ -444,6 +444,16 @@ impl<M: Target> Ir for Lower<'_, '_, '_, M> {
         self.b.ins().atomic_store(flags, v, at);
     }
 
+    /// On x86-64 any store releases, and Cranelift moves none past another access. (The
+    /// sanitizer is told of it as the atomic it is.)
+    fn release_store(&mut self, v: ir::Value, at: ir::Value) {
+        if cfg!(all(target_arch = "x86_64", not(moddil_tsan))) {
+            self.store(v, at, 0);
+        } else {
+            self.atomic_store(v, at);
+        }
+    }
+
     fn atomic_swap(&mut self, v: ir::Value, at: ir::Value) -> ir::Value {
         let flags = ir::MemFlagsData::trusted();
         let (t, op) = (self.type_of(v), ir::AtomicRmwOp::Xchg);

@@ -89,6 +89,8 @@ pub(crate) mod real {
 }
 /// `LLVMAtomicOrdering`'s sequentially consistent.
 pub(crate) const SEQ_CST: c_int = 7;
+/// Its release.
+pub(crate) const RELEASE: c_int = 5;
 /// `LLVMAtomicRMWBinOp`.
 pub(crate) mod rmw {
     pub(crate) const XCHG: i32 = 0;

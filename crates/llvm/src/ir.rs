@@ -690,6 +690,12 @@ impl Ir {
         unsafe { (self.api.LLVMSetOrdering)(inst, ffi::SEQ_CST) }
     }
 
+    /// Makes the store `inst` an atomic one that releases what came before it.
+    pub(crate) fn releasing(&self, inst: Value) {
+        // SAFETY: a store of this context.
+        unsafe { (self.api.LLVMSetOrdering)(inst, ffi::RELEASE) }
+    }
+
     // ----- the module ------------------------------------------------------------------------
 
     /// The module as LLVM's text.

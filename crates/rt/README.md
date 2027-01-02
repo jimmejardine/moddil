@@ -34,6 +34,9 @@ JIT-compiled code is given these functions' addresses; a built program links the
   `moddil-sched`'s (`src/tests.rs`).
 - The workers' sleeping and waking has no lost wake-up: `python tools/ci.py loom` and `tsan` check
   it.
+- An allocation an `Rc` shares is not accessed after, or at once with, its being freed, nor its value
+  after it is dropped: `python tools/ci.py loom` checks the prelude's steps, as written again in
+  `src/rc_model.rs`, in every order.
 - A platform is chosen once, where its module is named (`sys` in `src/lib.rs`, `kept` in
   `src/frames.rs`): what is common calls the module's functions and asks for no platform. `ci.py
   clippy` checks the crate for `wasm32` too.

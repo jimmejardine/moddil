@@ -1,5 +1,6 @@
 // covers: rc.drop.1, rc.task.1, rc.task.2
 
+use core::atomic;
 use core::cell::UnsafeCell;
 
 /// Counts how many times it is dropped, in a cell outside it.
@@ -238,4 +239,127 @@ test "an rc lent to tasks running at once is shared and let go of in each" {
     unsafe("count outlives the rcs") {
         *count.get()
     }  // => 1
+}
+
+/// An allocator that hands each block out once and overwrites it as it is given back, so what is
+/// read of one after that is seen to be wrong.
+struct Scribbling {
+    at: UnsafeCell<int>,
+    block: *mut u8,
+    room: int,
+}
+
+impl Alloc for Scribbling {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        let n = (size + 127) / 64 * 64;
+        let at = unsafe("the cell is this allocator's own") {
+            atomic::fetch_add(self.at.get(), n, atomic::Ordering::SeqCst)
+        };
+        if at + n > self.room {
+            fail(OutOfMemory);
+        }
+        core::ptr::add_mut(self.block, at)
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        unsafe("the allocation is given back whole") {
+            let words: *mut int = core::ptr::cast_mut_to(p);
+            for i in 0..size / 8 {
+                *core::ptr::add_mut(words, i) = -1;
+            }
+        }
+    }
+
+    fn claims(&self) -> bool {
+        true
+    }
+}
+
+/// A value whose destructor counts it, and finds it whole.
+struct Whole {
+    seven: int,
+    n: int,
+    drops: *mut int,
+}
+
+impl Drop for Whole {
+    fn drop(self) {
+        assert(self.seven == 7 && self.n >= 0);
+        unsafe("drops points to a count that outlives the value") {
+            atomic::fetch_add(self.drops, 1, atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// One task makes `n` values at a time and lets go of an owner of each while another, given the
+/// others, does, and one with weak handles to them upgrades or unwraps.
+fn let_go_at_once(rounds: int, n: int, drops: *mut int) with spawn, suspend {
+    let (tx, rx) = channel::<Vec<Rc<Whole>>>(0);
+    let (weak_tx, weak_rx) = channel::<Vec<Weak<Whole>>>(0);
+    scope(|s| {
+        s.spawn(|| {
+            let (tx, weak_tx) = (tx, weak_tx);
+            for _ in 0..rounds {
+                let mut mine: Vec<Rc<Whole>> = Vec::with_capacity(n);
+                let mut given: Vec<Rc<Whole>> = Vec::with_capacity(n);
+                let mut weak: Vec<Weak<Whole>> = Vec::with_capacity(n);
+                for k in 0..n {
+                    let r = Whole { seven: 7, n: k, drops }.to_rc();
+                    given.push(r.share());
+                    if k % 3 == 0 {
+                        weak.push(r.weak());
+                    }
+                    mine.push(r);
+                }
+                weak_tx.send(weak) ?! "it receives until this ends";
+                tx.send(given) ?! "it receives until this ends";
+                for r in mine {
+                    drop(r);
+                }
+            }
+        });
+        s.spawn(|| {
+            while let Some(given) = rx.recv() {
+                for r in given {
+                    match Rc::try_unwrap(r) {
+                        Ok(v)  => drop(v),
+                        Err(r) => drop(r),
+                    }
+                }
+            }
+        });
+        s.spawn(|| {
+            while let Some(weak) = weak_rx.recv() {
+                for w in weak {
+                    if let Some(r) = w.upgrade() {
+                        assert(r.seven == 7);
+                    }
+                }
+            }
+        });
+    });
+}
+
+test "owners let go of at once, in tasks that run at once, drop each value once" {
+    let room = 8000000;
+    let memory = Scribbling { at: UnsafeCell::new(0), block: System.alloc(room, 64) ?! "room", room };
+    let count = UnsafeCell::new(0);
+    let drops = count.get();
+    unsafe("the block is the allocator's own") {
+        claim_memory(&memory, memory.block, room);
+    }
+    with Alloc = &memory {
+        scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| let_go_at_once(5, 300, drops));
+            }
+        });
+    }
+    unsafe("nothing uses the block now") {
+        release_memory(memory.block);
+        System.free(memory.block, room, 64);
+    }
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 6000
 }

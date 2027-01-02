@@ -31,6 +31,15 @@ pub fn store<T>(p: *mut T, v: T, order: Ordering) {
     }
 }
 
+// Puts `v` where `p` points, as `store` with `Release` does, but no stronger: a plain store on
+// x86-64. What the prelude's `Rc` counts with, and not for other code.
+#[unsafe]
+pub fn __store_release(p: *mut int, v: int) {
+    unsafe("the caller's pointer points to a value") {
+        *p = v;
+    }
+}
+
 // Puts `v` where `p` points, giving back what was there. `p` must point to a value.
 #[unsafe]
 pub fn swap<T>(p: *mut T, v: T, order: Ordering) -> T {
