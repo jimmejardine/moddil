@@ -1192,8 +1192,8 @@ fn a_refinement_inherits_only_what_can_be_checked() {
     inherited(
         "trait Tr { fn at(&self) -> &int; } impl Tr for int { fn at(&self) -> &int { self } }",
     );
-    // A view of what it was lent to change: a borrow, a view, an associated type, a type
-    // the trait does not know.
+    // A view of what it was lent to change: a borrow, a view, an associated type, a type a
+    // bound makes of a borrow.
     refused(
         "trait Tr { fn at(&mut self) -> &mut int; } impl Tr for int { fn at(&mut self) -> &mut int { self } }",
     );
@@ -1206,10 +1206,20 @@ fn a_refinement_inherits_only_what_can_be_checked() {
          impl Tr for int { type Out = int; fn at(&mut self) -> &mut int { self } }",
     );
     refused(
+        "trait Tr { type Out; fn at(&mut self) -> Self::Out from self; } \
+         impl Tr for int { type Out = &mut int; fn at(&mut self) -> &mut int from self { self } }",
+    );
+    refused(
+        "trait Mk<T> { fn mk(x: T) -> Self; } trait Tr { fn at<R: Mk<&mut int>>(&mut self) -> R; } \
+         impl Tr for int { fn at<R: Mk<&mut int>>(&mut self) -> R { R::mk(self) } }",
+    );
+    // An associated type that holds no `&mut` borrow here, and a type the trait does not
+    // know, that no bound makes of a borrow.
+    inherited(
         "trait Tr { type Out; fn at(&mut self) -> Self::Out; } \
          impl Tr for int { type Out = int; fn at(&mut self) -> int { 1 } }",
     );
-    refused(
+    inherited(
         "trait Tr { fn at<R: Default>(&mut self) -> R; } \
          impl Tr for int { fn at<R: Default>(&mut self) -> R { R::default() } }",
     );

@@ -60,14 +60,24 @@ impl<T: Slot> Other for T {
     }
 }
 
-// A result of a type the trait does not know.
+// A result of a type the trait does not know, which a bound makes of a borrow.
+trait Mk<T> {
+    fn mk(x: T) -> Self;
+}
+
+impl Mk<&mut int> for &mut int {
+    fn mk(x: &mut int) -> &mut int {
+        x
+    }
+}
+
 trait Made {
-    fn made<R: Default>(&mut self) -> R;
+    fn made<R: Mk<&mut int>>(&mut self) -> R;
 }
 
 impl Made for int {
-    fn made<R: Default>(&mut self) -> R {
-        R::default()
+    fn made<R: Mk<&mut int>>(&mut self) -> R {
+        R::mk(self)
     }
 }
 
@@ -149,8 +159,9 @@ fn other<T: Other>(x: &mut T) {
     *x.other() = 0;
 }
 
-fn made<T: Made>(x: &mut T) -> int {
-    x.made()
+fn made<T: Made>(x: &mut T) {
+    let r: &mut int = x.made();
+    *r = 0;
 }
 
 fn read<V: Index<int>>(v: &V) -> &V::Output {

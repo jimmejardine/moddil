@@ -1,0 +1,210 @@
+// covers: refine.base.1
+
+// A refinement does not have a trait from its base where a function of the trait that is lent the
+// value to change may leave a borrow of it where the caller can write through it: in its result,
+// its error or another argument, as its signature says.
+
+type Pos = int where self > 0;
+
+view Kept {
+    all: Vec<&mut int>,
+}
+
+// A value of a type parameter whose bound names the borrow.
+trait Sink<T> {
+    fn put(&mut self, x: T);
+}
+
+impl Sink<&mut int> for Kept {
+    fn put(&mut self, x: &mut int) {
+        self.all.push(x);
+    }
+}
+
+trait ToSink {
+    fn to_sink<S: Sink<&mut int>>(&mut self, s: &mut S);
+}
+
+impl ToSink for int {
+    fn to_sink<S: Sink<&mut int>>(&mut self, s: &mut S) {
+        s.put(self);
+    }
+}
+
+// One whose bound's declaration says it is kept, and a `dyn` value and an associated type of it.
+trait Visitor {
+    fn visit(&mut self from n, n: &mut int);
+}
+
+impl Visitor for Kept {
+    fn visit(&mut self from n, n: &mut int) {
+        self.all.push(n);
+    }
+}
+
+trait ToVisitor {
+    fn to_visitor<V: Visitor>(&mut self, v: &mut V);
+}
+
+impl ToVisitor for int {
+    fn to_visitor<V: Visitor>(&mut self, v: &mut V) {
+        v.visit(self);
+    }
+}
+
+trait ToDyn {
+    fn to_dyn(&mut self, v: &mut dyn Visitor);
+}
+
+impl ToDyn for int {
+    fn to_dyn(&mut self, v: &mut dyn Visitor) {
+        v.visit(self);
+    }
+}
+
+trait ToOwn {
+    type V: Visitor;
+    fn to_own(&mut self, v: &mut Self::V);
+}
+
+impl ToOwn for int {
+    type V = Kept;
+    fn to_own(&mut self, v: &mut Kept) {
+        v.visit(self);
+    }
+}
+
+// A place that holds borrows as it is written, and one a `from` clause names.
+trait ToPlace {
+    fn to_place(&mut self, out: &mut Vec<&mut int>);
+}
+
+impl ToPlace for int {
+    fn to_place(&mut self, out: &mut Vec<&mut int>) {
+        out.push(self);
+    }
+}
+
+trait ToNamed {
+    type Out;
+    fn to_named(&mut self, out: &mut Option<Self::Out> from self);
+}
+
+impl ToNamed for int {
+    type Out = &mut int;
+    fn to_named(&mut self, out: &mut Option<&mut int> from self) {
+        *out = Some(self);
+    }
+}
+
+// A closure that makes what is kept of the borrow.
+trait ToClosure {
+    fn to_closure<T>(&mut self, out: &mut Vec<T>, f: impl FnOnce(&mut int) -> T);
+}
+
+impl ToClosure for int {
+    fn to_closure<T>(&mut self, out: &mut Vec<T>, f: impl FnOnce(&mut int) -> T) {
+        out.push(f(self));
+    }
+}
+
+// Without `self`.
+trait Pair {
+    fn pair(a: &mut Self, b: &mut Kept from a);
+}
+
+impl Pair for int {
+    fn pair(a: &mut int, b: &mut Kept from a) {
+        b.all.push(a);
+    }
+}
+
+// An error that holds it.
+view Bad {
+    r: &mut int,
+}
+
+trait Fails {
+    fn go(&mut self) with fail(Bad);
+}
+
+impl Fails for int {
+    fn go(&mut self) with fail(Bad) {
+        fail(Bad { r: self })
+    }
+}
+
+// An item that is `from self`, and holds a `&mut` borrow.
+view Window {
+    of: &mut [int],
+    at: int,
+}
+
+impl Debug for Window {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Window");
+    }
+}
+
+impl Lender for Window {
+    type Item = &mut int;
+    fn next(&mut self) -> Option<&mut int> from self {
+        self.at += 1;
+        Some(&mut self.of[self.at - 1])
+    }
+}
+
+type Early = Window where self.at < 9;
+
+// A supertrait with such a function.
+trait Under: ToSink {
+    fn under(&self) -> int;
+}
+
+impl Under for int {
+    fn under(&self) -> int {
+        *self
+    }
+}
+
+fn sink<T: ToSink, S: Sink<&mut int>>(x: &mut T, s: &mut S) {
+    x.to_sink(s);
+}
+
+fn visitor<T: ToVisitor>(x: &mut T, k: &mut Kept) {}
+
+fn dynamic<T: ToDyn>(x: &mut T, k: &mut Kept) {}
+
+fn own<T: ToOwn>(x: &mut T) {}
+
+fn place<T: ToPlace>(x: &mut T) {}
+
+fn named<T: ToNamed>(x: &mut T) {}
+
+fn closure<T: ToClosure>(x: &mut T) {}
+
+fn pair<T: Pair>(x: &mut T) {}
+
+fn fails<T: Fails>(x: &mut T) {}
+
+fn lends<L: Lender>(l: &mut L) {}
+
+fn under<T: Under>(x: &mut T) {}
+
+fn main() {
+    let mut p: Pos = 3;
+    let mut k = Kept { all: [] };
+    sink(&mut p, &mut k);     //~ E0402
+    visitor(&mut p, &mut k);  //~ E0402
+    dynamic(&mut p, &mut k);  //~ E0402
+    own(&mut p);              //~ E0402
+    place(&mut p);            //~ E0402
+    named(&mut p);            //~ E0402
+    closure(&mut p);          //~ E0402
+    pair(&mut p);             //~ E0402
+    fails(&mut p);            //~ E0402
+    under(&mut p);            //~ E0402
+    let mut all = [1, 2];
+    let mut w = Early::new(Window { of: &mut all[..], at: 0 }) ?! "it starts at 0";
+    lends(&mut w);  //~ E0402
+}

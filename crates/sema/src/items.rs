@@ -466,9 +466,9 @@ impl Pred {
     }
 }
 
-/// Why a refinement does not have a trait from its base ([`ItemTree::not_inherited`]).
+/// Why a refinement does not have a trait from its base (`refine.base.1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotInherited {
+pub(crate) struct NotInherited {
     /// The trait the function is of: the trait asked about, or a supertrait of it.
     pub trait_: TraitId,
     /// The function.
@@ -480,13 +480,16 @@ pub struct NotInherited {
 /// What a function of a base's trait does with a value of a refinement that the predicate
 /// could not be asked of (`refine.base.1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unasked {
+pub(crate) enum Unasked {
     /// It takes a `&mut` borrow of one inside a value it is given whole
     /// (`x: Option<&mut Self>`), which is the function's own by the time it returns.
     Inside,
-    /// It is lent one to change and gives back what may borrow it still (a `&mut` borrow, a
-    /// view, an associated type): a write through that comes after the check.
+    /// It is lent one to change and gives back what may borrow it still, to change it (a `&mut`
+    /// borrow, a view of one): a write through that comes after the check.
     View,
+    /// It is lent one to change and given, beside it, what may keep such a borrow of it (an
+    /// `&mut Vec<&mut int>`, an `s: &mut S` for an `S: Sink<&mut int>`).
+    Kept,
     /// It makes or changes one where the check does not go: behind a raw pointer (an
     /// `Rc<Self>`), in a closure's or a `dyn` value's result, an `impl Trait`, or a type
     /// inside itself (a list's next node).
@@ -501,6 +504,13 @@ pub enum Unasked {
     Bound,
     /// It is an associated const that holds one: the base's value, which nothing asks.
     Const,
+    /// A type it is declared with is not the same for the refinement as for the base, whose
+    /// function it is: an associated type of a supertrait the refinement has an impl of its
+    /// own of, or of a type made of `Self` (`<Vec<Self> as Tr>::Out`).
+    Apart,
+    /// It is declared with a struct made of `Self` whose invariants may ask what traits `Self`
+    /// has (`invariant v > T::LOW`): the base's function asks them of the base's.
+    Invariant,
 }
 
 /// How a method takes `self`.

@@ -14,6 +14,8 @@ use crate::items::{COPY_CAP, Container, ItemTree, Pred, SelfKind};
 use crate::ty::{AssocTy, TraitRef};
 use crate::units::{Ratio, UnitAtom, UnitTy};
 
+mod inherited;
+
 /// The prelude's traits a quantity has whenever its base does (`unit.trait.1`): those that keep
 /// a value's unit.
 const UNIT_TRANSPARENT: &[LangTrait] = &[
@@ -419,8 +421,9 @@ impl<'a> Solver<'a> {
             return t.clone();
         }
         let t = self.normalize_assoc_inner(a);
-        // One left as it was may be so only for the depth it was asked at.
-        if closed && !open(&t) && (self.depth == 0 || !matches!(t, Ty::Assoc(_))) {
+        // One left as it was may be so only for the depth it was asked at, and one of a trait
+        // assumed meanwhile for that.
+        if closed && !self.assumed && !open(&t) && (self.depth == 0 || !matches!(t, Ty::Assoc(_))) {
             self.assoc.insert(key, t.clone());
         }
         t
@@ -484,6 +487,10 @@ impl<'a> Solver<'a> {
             {
                 return self.norm(t);
             }
+        }
+        // A refinement may have an impl of its own for some of its types.
+        if self.own_for_some(&self_ty, &trait_ref) {
+            return unchanged();
         }
         let chosen = match self.implements(&self_ty, &trait_ref) {
             Answer::Yes(Source::Impl(i, args)) => Some((i, args)),
@@ -807,122 +814,6 @@ impl<'a> Solver<'a> {
         a
     }
 
-    /// Why `ty`, a refinement, does not have the trait `t` its base has, said for a message:
-    /// "`Pos` does not inherit `Slot` from `int`: its `slot` gives …". `None` if `ty` is no
-    /// refinement, its base does not have the trait either, or it has it.
-    pub fn why_not_inherited(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
-        let ty = self.norm(ty);
-        let Ty::Refined(..) = ty else { return None };
-        // What a conversion is asked to give (`num.convert.1`).
-        if self.tree.lang(LangTrait::Number) == Some(trait_ref.trait_) {
-            let base = self.tree.plain(&ty);
-            if !matches!(base, Ty::Int | Ty::Num(_)) {
-                return None;
-            }
-            return Some(format!(
-                "only a number type does, and a conversion to one asks no predicate: \
-                 `{ty}::new(x.to::<{base}>()?)` converts to `{base}` and makes the `{ty}` of it"
-            ));
-        }
-        let base = self.tree.base(&ty);
-        let saved = self.table.clone();
-        let has = self.implements(&base, trait_ref) != Answer::No;
-        self.table = saved;
-        if !has {
-            return None;
-        }
-        let Some(no) = self.tree.not_inherited(trait_ref.trait_) else {
-            let unmet = self.unmet(&ty, trait_ref)?;
-            return Some(format!(
-                "`{ty}` does not inherit `{}` from `{base}`: `{}` asks for `{unmet}`, which \
-                 does not hold",
-                trait_ref.name, trait_ref.name
-            ));
-        };
-        let of = &self.tree.traits[no.trait_].name;
-        let func = &self.tree.fns[no.func].name;
-        let through = if no.trait_ == trait_ref.trait_ {
-            String::new()
-        } else {
-            format!(", through `{of}`")
-        };
-        let why = match no.why {
-            crate::items::Unasked::Inside => {
-                "takes a `&mut` borrow inside a value, so what it changes could not be checked"
-            }
-            crate::items::Unasked::View => {
-                "gives a view that could change the value after it is checked"
-            }
-            crate::items::Unasked::Unreached => {
-                "makes or changes a value where the check does not reach it"
-            }
-            crate::items::Unasked::Given => {
-                "is given what it could put a value in, or hand one to, where the check does \
-                 not reach it"
-            }
-            crate::items::Unasked::Bound => {
-                "has a bound that names `Self`, which the base's function would not run with"
-            }
-            crate::items::Unasked::Const => "is a const that holds a value, which is not checked",
-        };
-        Some(format!(
-            "`{ty}` does not inherit `{}` from `{base}`{through}: its `{func}` {why}",
-            trait_ref.name
-        ))
-    }
-
-    /// Whether the refinement `ty` has `trait_ref` from its base (`refine.base.1`), and not by
-    /// an impl of its own: what a function of the trait then makes of a `Self` is the base's
-    /// to make, and is checked (`refine.base.2`).
-    pub fn inherits(&mut self, ty: &Ty, trait_ref: &TraitRef) -> bool {
-        let ty = self.norm(ty);
-        matches!(ty, Ty::Refined(..))
-            && !self.is_lang(trait_ref.trait_, LangTrait::Refined)
-            && self.own_impl(&ty, trait_ref).is_none()
-    }
-
-    /// An impl of `trait_ref` written for the refinement `ty` itself (`refine.own.1`), or for
-    /// every refinement (`impl<T: Refined> Tr for T`), which comes before its base's.
-    fn own_impl(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
-        let Ty::Refined(k, ..) = ty else { return None };
-        let refined = self.tree.lang(LangTrait::Refined);
-        for &i in self.tree.impls.of_trait(trait_ref.trait_) {
-            let imp = &self.tree.impls[i];
-            let Some(itr) = &imp.trait_ref else { continue };
-            let every = matches!(&imp.self_ty, Ty::Param(..))
-                && (imp.generics.preds.iter())
-                    .any(|p| p.ty == imp.self_ty && Some(p.trait_ref.trait_) == refined);
-            if !every && !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k) {
-                continue;
-            }
-            let saved = self.table.clone();
-            let args = self.fresh_n(imp.generics.params.len());
-            let self_ty = imp.self_ty.subst(&args);
-            let itr = itr.subst(&args);
-            let preds = imp.generics.preds.clone();
-            let mut ok = self.unify(&self_ty, ty)
-                && itr
-                    .args
-                    .iter()
-                    .zip(trait_ref.args.iter())
-                    .all(|(x, y)| self.unify(x, y));
-            for p in &preds {
-                if !ok {
-                    break;
-                }
-                let pty = self.deep(&p.ty.subst(&args));
-                let ptr = p.trait_ref.subst(&args).map(&mut |t| self.deep(t));
-                ok = self.implements(&pty, &ptr) != Answer::No;
-            }
-            if ok {
-                let args: Vec<Ty> = args.iter().map(|a| self.table.resolve(a)).collect();
-                return Some(Answer::Yes(Source::Impl(i, args)));
-            }
-            self.table = saved;
-        }
-        None
-    }
-
     fn implements_inner(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Answer {
         let ty = &self.norm(ty);
         // Each says nothing of a type or a trait that is not its to answer for.
@@ -1012,33 +903,6 @@ impl<'a> Solver<'a> {
         })
     }
 
-    /// A refined type has the impls of its own (`refine.own.1`), and else its base's traits
-    /// (`refine.base.1`).
-    fn by_refinement(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
-        if let Some(own) = self.own_impl(ty, trait_ref) {
-            return Some(own);
-        }
-        // But a trait with a function whose values of the refinement could not all be asked the
-        // predicate.
-        if self.tree.not_inherited(trait_ref.trait_).is_some() {
-            return Some(Answer::No);
-        }
-        // But a number type, which a conversion gives (`num.convert.1`), it is not: a
-        // conversion's result is its base, of which the refinement is then made
-        // (`refine.base.1`).
-        if self.is_lang(trait_ref.trait_, LangTrait::Number) {
-            return Some(Answer::No);
-        }
-        let base = self.tree.base(ty);
-        match self.implements(&base, trait_ref) {
-            Answer::No => None,
-            // But a trait that asks of its types what the refinement does not have: one whose
-            // supertrait is `Make<Self>`, for a base that is `Make` of the base.
-            _ if self.unmet(ty, trait_ref).is_some() => Some(Answer::No),
-            a => Some(a),
-        }
-    }
-
     /// What a bound `ty: trait_ref` gives generic code besides itself that does not hold, as
     /// shown, for a `ty` that has the trait by the impls of other types (a refinement's base,
     /// an error set's members): those were asked it with `Self` their own. It is the trait's
@@ -1047,16 +911,36 @@ impl<'a> Solver<'a> {
     /// functions rely on. Every conclusion of that kind asks this, so no instance is made of
     /// generic code that calls a method no impl has.
     fn unmet(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
+        self.assuming(ty, trait_ref, |s| s.unmet_inside(ty, trait_ref))
+    }
+
+    /// What `fails` finds against `ty` having `trait_ref`, which holds of it where it is asked
+    /// meanwhile (`type Next: Tr`, of a `Next` that is the type): it does if the rest does, and
+    /// then `None`.
+    fn assuming<T>(
+        &mut self,
+        ty: &Ty,
+        trait_ref: &TraitRef,
+        fails: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
         let asked = (
             self.table.resolve(ty),
             trait_ref.map(&mut |t| self.table.resolve(t)),
         );
-        // Asked inside itself (`type Next: Tr`, of a `Next` that is the type): it holds if
-        // the rest does.
         if self.implied.contains(&asked) {
             self.assumed = true;
             return None;
         }
+        self.implied.push(asked);
+        let found = fails(self);
+        self.implied.pop();
+        if self.implied.is_empty() {
+            self.assumed = false;
+        }
+        found
+    }
+
+    fn unmet_inside(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
         let of = Pred {
             ty: ty.clone(),
             trait_ref: trait_ref.clone(),
@@ -1084,14 +968,9 @@ impl<'a> Solver<'a> {
         if preds.is_empty() {
             return None;
         }
-        self.implied.push(asked);
         let saved = self.table.clone();
         let unmet = preds.iter().find_map(|p| self.unheld(p));
         self.table = saved;
-        self.implied.pop();
-        if self.implied.is_empty() {
-            self.assumed = false;
-        }
         unmet
     }
 

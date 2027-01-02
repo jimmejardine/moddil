@@ -81,12 +81,24 @@ called with the refinement for a `T` bounded by the trait, and a `&mut X` is no 
 An impl of the refinement's own gives it the trait. They are
 
 - a trait with a function that is lent a value that holds `Self` to change (`&mut self`, a
-  `&mut Vec<Self>`) and gives back what may borrow it still: a `&mut` borrow, a type that
-  holds one, a closure, a `dyn` value, an `impl Trait`, an associated type, or a type
-  parameter other than `Self` (`fn slot(&mut self) -> &mut int`, the prelude's `IndexMut`,
-  `DerefMut`, `Iterator` and `Lender`). A write through the result would come after the check.
-  The refinement's elements are still written by index, as its base's (`v[0] = 1`,
+  `&mut Vec<Self>`) and may leave a borrow of it where the caller can write through it, which
+  would come after the check. Where the borrow may be is what the function's signature permits,
+  as the borrow checker reads it (**view.borrow.3**): in its result (`fn slot(&mut self) -> &mut
+  int`, the prelude's `IndexMut` and `DerefMut`), in its error, or in what another argument
+  reaches (`out: &mut Vec<&mut int>`, `s: &mut S` for an `S: Sink<&mut int>`, a parameter whose
+  `from` names it). It is no such trait if what may hold the borrow can hold no `&mut` borrow, of
+  the types it has for the refinement: the item of a `Lender` that is an `int`. So a refined
+  iterator is an `Iterator` and a refined map a `Map`: what they give back, they held
+  (**view.borrow.5**), and hold no more. A result of a type parameter of the function (`fn
+  made<R: Default>(&mut self) -> R`) is the borrow only where a bound can make it of one (`R:
+  Mk<&mut int>`). The refinement's elements are still written by index, as its base's (`v[0] = 1`,
   `set(&mut v[0], 1)`), checked as **refine.base.3** says, and read through `Index`;
+- a trait with a function declared with a type that is another for the refinement than for the
+  base, whose function would take or make the base's: an associated type of a supertrait the
+  refinement has an impl of its own of (`trait Sub: Has { fn get(&self) -> Self::Out; }`, where
+  `Pos` has its own `Has`), one of a type made of `Self` (`<Vec<Self> as Tr>::Out`), in its
+  signature or in a field of a struct there; or with a struct made of `Self` that has invariants
+  and a bound on its type parameters, as the invariants may ask what `Self` has;
 - a trait with a function that takes a `&mut` borrow of a type that holds `Self` inside a
   parameter given by value (`fn opt(x: Option<&mut Self>)`, `(&mut Self, int)`,
   `Vec<&mut Self>`): the value that held the borrow is the function's by the time it returns;
@@ -266,7 +278,10 @@ the program's code reaches it with.
 a refined type: `fn make<T: Refined>(v: T::Base) -> T with fail(RefinementError) { T::refine(v)? }`.
 Nothing else implements it, and an impl of it is an error (E0406). An impl of another trait for
 every refinement (`impl<T: Refined> Named for T`) is each refinement's own (`refine.own.1`): it
-comes before its base's.
+comes before its base's. Where a refinement with type parameters has an impl of its own for some
+of them only (`impl Tr for Full<int>`, where the base's is `impl<T> Tr for Vec<T>`), generic code
+does not know which an associated type of a `Full<T>` is of: it is no type but itself
+(`<Full<T> as Tr>::Out`) until `T` is known.
 
 **refine.trait.2** A refinement may implement a trait its base does not (`impl Named for
 Weekday`): its values then have that impl's methods, as well as the base's.

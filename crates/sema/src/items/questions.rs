@@ -791,88 +791,45 @@ impl ItemTree {
         })
     }
 
-    /// Why a refinement does not have trait `t` from its base (`refine.base.1`), if it does
-    /// not: the first function of the trait, or of one of its supertraits, whose values of
-    /// the refinement could not all be asked its predicate (`refine.base.2`).
-    pub fn not_inherited(&self, t: TraitId) -> Option<NotInherited> {
+    /// What function `m` of trait `t`, as it is declared, does with a value of `Self` that a
+    /// refinement's predicate could not be asked of where the function is its base's
+    /// (`refine.base.1`), whatever the refinement is. What may still borrow such a value once
+    /// the function returns is asked of the refinement ([`crate::Solver`]).
+    pub(crate) fn unasked(&self, t: TraitId, m: FnId) -> Option<Unasked> {
         let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _)));
         let inside = |t: &Ty| t.any(&|t| matches!(t, Ty::Ref(true, to) if holds(to)));
-        // What may borrow from a `&mut` argument, or hold what does: a `&mut` borrow, a
-        // closure, or a type not known in the trait (an associated type, a type parameter
-        // other than `Self`, a `dyn` value, an `impl Trait`).
-        let view = |t: &Ty| match t {
-            Ty::Param(i, _) => *i != ParamId::SELF,
-            other => matches!(
-                other,
-                Ty::Ref(true, _)
-                    | Ty::Closure(_)
-                    | Ty::Anon(_)
-                    | Ty::Dyn(..)
-                    | Ty::Opaque(_)
-                    | Ty::Assoc(_)
-            ),
-        };
-        for tr in self.supertraits_of(t) {
-            // The prelude's `ToRc` every type has by the prelude's one impl, whose `Rc` holds
-            // the value it was given: an `Rc<X>` of an `X`.
-            if self.lang(LangTrait::ToRc) == Some(tr) {
-                continue;
-            }
-            for &m in &self.traits[tr].methods {
-                let sig = &self.fns[m];
-                let found = |why| {
-                    Some(NotInherited {
-                        trait_: tr,
-                        func: m,
-                        why,
-                    })
-                };
-                // The borrows of what holds `Self` it is given to change.
-                let lent: Vec<&Ty> = (sig.params.iter())
-                    .filter_map(|p| match &p.ty {
-                        Ty::Ref(true, to) if holds(to) => Some(&**to),
-                        _ => None,
-                    })
-                    .collect();
-                if sig.is_const_item() {
-                    if holds(&sig.ret) {
-                        return found(Unasked::Const);
-                    }
-                    continue;
-                }
-                // Its own bounds, after the trait's: one that names `Self` is checked for the
-                // refinement, and the base's function runs with the base's.
-                let of_trait = &self.traits[tr].generics.preds;
-                let named = sig.generics.preds.iter().any(|p| {
-                    let own = !of_trait.contains(p)
-                        && !(p.trait_ref.trait_ == tr
-                            && matches!(p.ty, Ty::Param(ParamId::SELF, _)));
-                    own && (names_self(&p.ty)
-                        || p.trait_ref.args.iter().any(names_self)
-                        || p.assoc.iter().any(|(_, t)| names_self(t)))
-                });
-                if named {
-                    return found(Unasked::Bound);
-                }
-                if (sig.params.iter()).any(|p| !matches!(p.ty, Ty::Ref(..)) && inside(&p.ty)) {
-                    return found(Unasked::Inside);
-                }
-                if !lent.is_empty() && self.holds_where(&sig.ret, &view) {
-                    return found(Unasked::View);
-                }
-                let walked = (lent.into_iter().chain([&sig.ret, &sig.fails]))
-                    .all(|t| self.selfs_reached(t, &mut Vec::new()));
-                if !walked {
-                    return found(Unasked::Unreached);
-                }
-                // What it is given, however it is: a `Self` there the walk could not reach
-                // is one the function may put a base's value in, or be handed one through.
-                if !(sig.params.iter()).all(|p| self.selfs_reached(&p.ty, &mut Vec::new())) {
-                    return found(Unasked::Given);
-                }
-            }
+        let sig = &self.fns[m];
+        if sig.is_const_item() {
+            return holds(&sig.ret).then_some(Unasked::Const);
         }
-        None
+        // Its own bounds, after the trait's: one that names `Self` is checked for the
+        // refinement, and the base's function runs with the base's.
+        let of_trait = &self.traits[t].generics.preds;
+        let named = sig.generics.preds.iter().any(|p| {
+            let own = !of_trait.contains(p)
+                && !(p.trait_ref.trait_ == t && matches!(p.ty, Ty::Param(ParamId::SELF, _)));
+            own && (names_self(&p.ty)
+                || p.trait_ref.args.iter().any(names_self)
+                || p.assoc.iter().any(|(_, t)| names_self(t)))
+        });
+        if named {
+            return Some(Unasked::Bound);
+        }
+        if (sig.params.iter()).any(|p| !matches!(p.ty, Ty::Ref(..)) && inside(&p.ty)) {
+            return Some(Unasked::Inside);
+        }
+        // What it makes, and what it is lent to change.
+        let lent = sig.params.iter().filter_map(|p| match &p.ty {
+            Ty::Ref(true, to) => Some(&**to),
+            _ => None,
+        });
+        if !(lent.chain([&sig.ret, &sig.fails])).all(|t| self.selfs_reached(t, &mut Vec::new())) {
+            return Some(Unasked::Unreached);
+        }
+        // What it is given, however it is: a `Self` there the walk could not reach is one the
+        // function may put a base's value in, or be handed one through.
+        (!(sig.params.iter()).all(|p| self.selfs_reached(&p.ty, &mut Vec::new())))
+            .then_some(Unasked::Given)
     }
 
     /// Whether every `Self` a value of type `ty`, declared in a trait, holds is one the walk
@@ -882,7 +839,7 @@ impl ItemTree {
     /// pointer's types, an `impl Trait`, a packed struct, a type inside itself, a type
     /// argument no field holds (a channel's end, whose values the runtime keeps), or a cell
     /// changed through a shared borrow (a `Mutex<Self>`). (An associated type is its base's
-    /// for a refinement, and holds none.)
+    /// for a refinement, or the trait is not inherited, and holds none.)
     fn selfs_reached(&self, ty: &Ty, within: &mut Vec<Ty>) -> bool {
         if !ty.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
             return true;

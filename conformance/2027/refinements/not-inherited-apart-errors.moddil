@@ -1,0 +1,145 @@
+// covers: refine.base.1, refine.own.1
+
+// A refinement does not have a trait from its base where a function of the trait is declared with
+// a type that is another for the refinement than for the base, whose function would run: an
+// associated type of a supertrait the refinement has an impl of its own of, one of a type made of
+// `Self`, a field's; or with a struct whose invariants ask what `Self` has.
+
+type Pos = int where self > 0;
+
+trait Has {
+    type Out;
+    const LOW: int;
+}
+
+impl Has for int {
+    type Out = int;
+    const LOW: int = 0;
+}
+
+impl Has for Pos {
+    type Out = String;
+    const LOW: int = 10;
+}
+
+struct Wrap<T> {
+    v: T,
+}
+
+struct Held<T: Has> {
+    v: T::Out,
+}
+
+struct Above<T: Has> {
+    n: int,
+    of: Option<T>,
+    invariant n > T::LOW,
+}
+
+trait Given: Has {
+    fn given(&self) -> Self::Out;
+}
+
+impl Given for int {
+    fn given(&self) -> int {
+        *self
+    }
+}
+
+trait Taken: Has {
+    fn taken(&self, x: &Self::Out) -> int;
+}
+
+impl Taken for int {
+    fn taken(&self, x: &int) -> int {
+        *x
+    }
+}
+
+trait InField: Has {
+    fn in_field() -> Held<Self>;
+}
+
+impl InField for int {
+    fn in_field() -> Held<int> {
+        Held { v: 7 }
+    }
+}
+
+// What is made of `Self` by another type's impl is a value nothing asked.
+trait Item {
+    type Out;
+}
+
+impl<T> Item for Wrap<T> {
+    type Out = T;
+}
+
+trait OfWrap {
+    fn of_wrap() -> <Wrap<Self> as Item>::Out;
+}
+
+impl OfWrap for int {
+    fn of_wrap() -> int {
+        -5
+    }
+}
+
+trait Asks: Has {
+    fn asks() -> Above<Self>;
+}
+
+impl Asks for int {
+    fn asks() -> Above<int> {
+        Above { n: 3, of: None }
+    }
+}
+
+fn given<T: Given>() {}
+
+fn taken<T: Taken>() {}
+
+fn in_field<T: InField>() {}
+
+fn of_wrap<T: OfWrap>() {}
+
+fn asks<T: Asks>() {}
+
+// Not its base's for every `T`, where the refinement has an impl of its own for some.
+type Full<T> = Vec<T> where self.len() > 0;
+
+trait Measured {
+    type Out;
+    fn measured(&self) -> Self::Out;
+}
+
+impl<T> Measured for Vec<T> {
+    type Out = int;
+    fn measured(&self) -> int {
+        self.len()
+    }
+}
+
+impl Measured for Full<int> {
+    type Out = String;
+    fn measured(&self) -> String {
+        "some".to_string()
+    }
+}
+
+fn measured<T>(x: &Full<T>) -> int {
+    x.measured()  //~ E0201
+}
+
+fn main() {
+    given::<Pos>();     //~ E0402
+    taken::<Pos>();     //~ E0402
+    in_field::<Pos>();  //~ E0402
+    of_wrap::<Pos>();   //~ E0402
+    asks::<Pos>();      //~ E0402
+    given::<int>();
+    taken::<int>();
+    in_field::<int>();
+    of_wrap::<int>();
+    asks::<int>();
+}

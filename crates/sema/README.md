@@ -23,6 +23,7 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   what is asked of the tree.
 - `src/ids.rs`: the id of each kind of item (`FnId`, `AdtId`, `TraitId`, …), and `IdVec`, the
   table one indexes.
+- `src/permits.rs`: which borrows a signature lets a call keep and give back (`Permits`).
 - `src/diag.rs`: every diagnostic code (`CODES`).
 
 ## What must stay true
@@ -40,6 +41,10 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   members') only where all a bound on the trait says holds of it too: the supertraits, the
   associated types' bounds and what they fix (`Solver::unmet` in `src/traits.rs`):
   `conformance/2027/refinements/not-inherited-implied-errors.moddil`.
+- No borrow of a refined value outlives the check of a function its base's trait gives it: a trait
+  whose signatures permit one (`Permits` in `src/permits.rs`, the borrow checker's own reading) is
+  not inherited (`src/traits/inherited.rs`):
+  `conformance/2027/refinements/not-inherited-kept-errors.moddil`.
 - Which structs a function of a struct's own impls may leave broken is one answer, `own_structs` in
   `src/check/lent.rs`: the check of `&mut` borrows that could outlive a check
   (`contract.invariant.2`) and the builder of MIR, which asks them, both read it

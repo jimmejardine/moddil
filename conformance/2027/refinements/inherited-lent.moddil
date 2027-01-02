@@ -1,0 +1,377 @@
+// covers: refine.base.1, refine.base.2
+
+// A refinement has from its base a trait whose functions are lent the value to change and give
+// back what holds no borrow of it, whatever the type that is: it is asked as each returns.
+
+use core::collections::{HashMap, Map};
+
+type Pos = int where self > 0;
+
+// An iterator: its items hold what it held, and no borrow of it.
+#[derive(Debug)]
+struct Count {
+    n: int,
+}
+
+impl Iterator for Count {
+    type Item = int;
+    fn next(&mut self) -> Option<int> {
+        if self.n == 0 {
+            return None;
+        }
+        self.n -= 1;
+        Some(self.n)
+    }
+}
+
+type Few = Count where self.n < 4;
+type Going = Count where self.n > 0;
+
+fn total(it: impl Iterator<Item = int>) -> int {
+    let mut t = 0;
+    for x in it {
+        t += x;
+    }
+    t
+}
+
+fn few(n: int) -> Few {
+    Few::new(Count { n }) ?! "fewer than four"
+}
+
+test "an iterator" {
+    total(few(3))  // => 3
+    ;
+    few(3)
+        .map(|x| x * 2)
+        .filter(|x| *x > 0)
+        .count()  // => 2
+    ;
+    let both: Vec<(int, int)> = few(2).chain(few(1)).enumerate().collect();
+    both  // => [(0, 1), (1, 0), (2, 0)]
+}
+
+fn drain<I: Iterator<Item = int>>(mut it: I) with fail(I::Fails) {
+    while let Some(x) = it.next()? {}  //~ trap
+}
+
+test "an iterator that breaks it" {
+    drain(Going::new(Count { n: 2 }) ?! "going");
+}
+
+// One whose items are `&mut` borrows it held, which it holds no more.
+view Once {
+    of: Option<&mut int>,
+    n: int,
+}
+
+impl Debug for Once {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Once");
+    }
+}
+
+impl Iterator for Once {
+    type Item = &mut int;
+    fn next(&mut self) -> Option<&mut int> {
+        replace(&mut self.of, None)
+    }
+}
+
+type Named = Once where self.n > 0;
+
+fn zeroed(mut it: impl Iterator<Item = &mut int>) {
+    if let Some(r) = it.next() {
+        *r = 0;
+    }
+}
+
+test "an iterator of `&mut` borrows" {
+    let mut n = 5;
+    zeroed(Named::new(Once { of: Some(&mut n), n: 1 }) ?! "named");
+    n  // => 0
+}
+
+// Items that are `from self`, and hold no `&mut` borrow.
+#[derive(Debug)]
+struct Turns {
+    n: int,
+}
+
+type Brief = Turns where self.n < 4;
+
+impl Lender for Turns {
+    type Item = int;
+    fn next(&mut self) -> Option<int> {
+        if self.n == 0 {
+            return None;
+        }
+        self.n -= 1;
+        Some(self.n)
+    }
+}
+
+fn lent<L: Lender<Item = int>>(mut l: L) -> int with fail(L::Fails) {
+    let mut t = 0;
+    while let Some(x) = Lender::next(&mut l)? {
+        t += x;
+    }
+    t
+}
+
+test "a lender" {
+    lent(Brief::new(Turns { n: 3 }) ?! "brief")  // => 3
+}
+
+// A map, whose `insert` and `remove` give back a value it held.
+type Full<V> = HashMap<String, V> where self.len() > 0;
+
+fn full() -> Full<int> {
+    let mut m: HashMap<String, int> = HashMap::new();
+    m.insert("a".to_string(), 1);
+    Full::new(m) ?! "it has an entry"
+}
+
+fn put<M: Map<String, int>>(m: &mut M, k: &str, v: int) -> Option<int> {
+    m.insert(k.to_string(), v)
+}
+
+fn cut<V, M: Map<String, V>>(m: &mut M, k: &str) -> Option<V> {
+    m.remove(&k.to_string())  //~ trap
+}
+
+test "a map" {
+    let mut m = full();
+    put(&mut m, "a", 2)  // => Some(1)
+    ;
+    put(&mut m, "b", 3)  // => None
+    ;
+    cut(&mut m, "a")  // => Some(2)
+    ;
+    cut(&mut m, "b");
+}
+
+// A result of a type parameter of the function, which it can only be given or make of
+// nothing.
+trait Makes {
+    fn makes<R: Default>(&mut self) -> R;
+    fn chosen<T>(&mut self, a: T, b: T) -> T;
+}
+
+impl Makes for int {
+    fn makes<R: Default>(&mut self) -> R {
+        *self -= 1;
+        R::default()
+    }
+
+    fn chosen<T>(&mut self, a: T, b: T) -> T {
+        *self -= 1;
+        b
+    }
+}
+
+fn makes<T: Makes>(x: &mut T) -> int {
+    x.makes()  //~ trap
+}
+
+fn chosen<T: Makes>(x: &mut T, a: &mut int, b: &mut int) {
+    *x.chosen(a, b) = 9;  //~ trap
+}
+
+test "a result of a type parameter" {
+    let mut p: Pos = 3;
+    makes(&mut p)  // => 0
+    ;
+    let (mut a, mut b) = (1, 2);
+    chosen(&mut p, &mut a, &mut b);
+    (p, a, b)  // => (1, 1, 9)
+    ;
+    makes(&mut p);
+}
+
+test "a result it was given" {
+    let mut p: Pos = 1;
+    let (mut a, mut b) = (1, 2);
+    chosen(&mut p, &mut a, &mut b);
+}
+
+// A type parameter of the trait.
+trait Steps<T> {
+    fn step(&mut self, x: T) -> Option<T>;
+}
+
+impl Steps<int> for int {
+    fn step(&mut self, x: int) -> Option<int> {
+        *self -= x;
+        Some(x)
+    }
+}
+
+impl Steps<&mut int> for int {
+    fn step(&mut self, x: &mut int) -> Option<&mut int> {
+        *self -= 1;
+        Some(x)
+    }
+}
+
+fn stepped<T: Steps<&mut int>>(x: &mut T, n: &mut int) {
+    if let Some(r) = x.step(n) {  //~ trap
+        *r = 7;
+    }
+}
+
+test "a type parameter of the trait" {
+    let mut p: Pos = 2;
+    let mut n = 1;
+    stepped(&mut p, &mut n);
+    (p, n)  // => (1, 7)
+    ;
+    stepped(&mut p, &mut n);
+}
+
+test "through a `dyn` value" {
+    let mut p: Pos = 3;
+    let d: &mut dyn Steps<int> = &mut p;
+    d.step(2)  // => Some(2)
+    ;
+    d.step(1);  //~ trap
+}
+
+// Another argument that keeps nothing of it.
+trait Rng {
+    fn draw(&mut self) -> int;
+}
+
+struct Down {
+    n: int,
+}
+
+impl Rng for Down {
+    fn draw(&mut self) -> int {
+        self.n -= 1;
+        self.n
+    }
+}
+
+trait Roll {
+    fn roll<G: Rng>(&mut self, g: &mut G);
+}
+
+impl Roll for int {
+    fn roll<G: Rng>(&mut self, g: &mut G) {
+        *self = g.draw();
+    }
+}
+
+fn roll<T: Roll>(x: &mut T, g: &mut Down) {
+    x.roll(g);  //~ trap
+}
+
+test "given another value to change" {
+    let mut p: Pos = 3;
+    let mut g = Down { n: 2 };
+    roll(&mut p, &mut g);
+    p  // => 1
+    ;
+    roll(&mut p, &mut g);
+}
+
+// A supertrait the refinement has an impl of its own of.
+trait Slot {
+    fn slot(&mut self) -> &mut int;
+}
+
+trait Lowered: Slot {
+    fn lower(&mut self);
+}
+
+impl Slot for Count {
+    fn slot(&mut self) -> &mut int {
+        &mut self.n
+    }
+}
+
+impl Lowered for Count {
+    fn lower(&mut self) {
+        *self.slot() -= 1;
+    }
+}
+
+impl Slot for Going {
+    fn slot(&mut self) -> &mut int {
+        unreachable("the base's `lower` calls the base's")
+    }
+}
+
+fn lower<T: Lowered>(x: &mut T) {
+    x.lower();  //~ trap
+}
+
+test "a supertrait of its own" {
+    let mut c = Going::new(Count { n: 2 }) ?! "going";
+    lower(&mut c);
+    c.n  // => 1
+    ;
+    lower(&mut c);
+}
+
+// Associated types that are the same for the refinement and its base.
+trait Next {
+    type Out: Next;
+    fn after(&self) -> Self::Out;
+    fn least(&self, other: &<Self::Out as Next>::Out) -> int;
+}
+
+impl Next for int {
+    type Out = int;
+    fn after(&self) -> int {
+        *self - 5
+    }
+
+    fn least(&self, other: &int) -> int {
+        if *self < *other { *self } else { *other }
+    }
+}
+
+fn least<T: Next>(x: &T, other: &<T::Out as Next>::Out) -> int {
+    x.least(other)
+}
+
+test "associated types" {
+    let p: Pos = 3;
+    least(&p, &p.after())  // => -2
+}
+
+// An impl of the refinement's own for some of its types.
+type Some2<T> = Vec<T> where self.len() > 0;
+
+trait Measured {
+    type Out;
+    fn measured(&self) -> Self::Out;
+}
+
+impl<T> Measured for Vec<T> {
+    type Out = int;
+    fn measured(&self) -> int {
+        self.len()
+    }
+}
+
+impl Measured for Some2<int> {
+    type Out = String;
+    fn measured(&self) -> String {
+        "ints".to_string()
+    }
+}
+
+fn measured<T: Measured>(x: &T) -> T::Out {
+    x.measured()
+}
+
+test "an impl for some" {
+    let ints: Vec<int> = [1];
+    let bools: Vec<bool> = [true, false];
+    measured(&(Some2::new(ints) ?! "one"))  // => "ints"
+    ;
+    measured(&(Some2::new(bools) ?! "two"))  // => 2
+}

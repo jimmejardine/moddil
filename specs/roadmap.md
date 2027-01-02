@@ -392,10 +392,6 @@ not trust a refined place by its type. What is left, in this order:
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
 - **The rules that refuse a trait** are wider than they need be:
-  - a refined iterator is no `Iterator` (`fn total(it: impl Iterator<Item = int>)` refuses
-    one, though `for x in it` runs): it could be again for a base that holds no `&mut` borrow;
-  - a refined map is no `Map` (its `insert` gives an `Option<V>`), and a trait with a function
-    generic in its result is refused whatever its bounds;
   - a trait with a function one of whose bounds names `Self` is refused whole (`where Self:
     Default` too), though it is sound where the refinement has that trait from its base;
   - a trait with a const that holds `Self` is refused, where the const's value could be asked
