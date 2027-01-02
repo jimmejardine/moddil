@@ -153,6 +153,14 @@ impl Store {
         Some(kept)
     }
 
+    /// Whether a program is kept under `key`.
+    fn has_program(&self, key: &str) -> bool {
+        let row = self
+            .0
+            .query_row("SELECT 1 FROM programs WHERE key = ?1", [key], |_| Ok(()));
+        row.is_ok()
+    }
+
     /// Keeps `kept` of the program under `key`, one of those `named` names: with the
     /// [`PROGRAMS`] of them read last, the others going.
     fn keep_program(&mut self, key: &str, named: &str, kept: &[u8]) -> Option<()> {
@@ -1057,6 +1065,24 @@ fn trust_theirs(
     }
     program.trust(db, theirs.to_vec());
     Some(found)
+}
+
+/// Whether [`diagnostics`] of `checks` would check anything a process that keeps the project
+/// checked could spare it (`moddil`'s cache process): not if each of its programs is kept
+/// whole as it is now, nor if nothing of them is kept at all (the cache off, a program of one
+/// file), since what that process found reaches a command only through the cache.
+pub fn checks_anew(db: &Database, checks: &Checks) -> bool {
+    let Some(store) = dir().and_then(|dir| Store::open(&dir)) else {
+        return false;
+    };
+    let mut anew = false;
+    for &p in checks.programs() {
+        if p.files(db).len() <= 1 {
+            return false;
+        }
+        anew |= !store.has_program(&whole(db, p, &keys(db, p)).0);
+    }
+    anew
 }
 
 /// What a check found, with what was kept of the mods it trusted, in the order a check gives.

@@ -440,7 +440,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             args,
         } => topology::run(&file, &name, &on.flags(), &args),
         Command::Run { file, on, args, .. } => {
-            let checked = Checked::new(&file)?;
+            let checked = Checked::asking(&file, on.wasm)?;
             let (runner, options) = on.runner(&checked)?;
             let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
@@ -455,7 +455,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             cases,
             timeout,
         } => {
-            let checked = Checked::new(&file)?;
+            let checked = Checked::asking(&file, on.wasm)?;
             let (runner, options) = on.runner(&checked)?;
             let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
@@ -489,7 +489,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             let target = target.unwrap_or_else(TargetSpec::host);
             // Before anything is compiled for it: only this machine's is here.
             target.host_only("the runtime library")?;
-            let checked = Checked::new(&file)?;
+            let checked = Checked::asking(&file, wasm)?;
             // The manifest's `runtime` and `cores` too: what the executable runs on.
             let options = options(None, threads, &checked)?;
             if options.parallel && options.threads == Threads::One && !wasm {

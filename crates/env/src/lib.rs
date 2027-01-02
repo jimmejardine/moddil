@@ -90,7 +90,7 @@ vars! {
     CACHE: Users;
     /// `off`: nothing checked or compiled is read from the cache or kept in it.
     CACHE_CHECKED: Users;
-    /// `off`: `moddil check` does not ask the cache process, and checks the program itself.
+    /// `off`: no command asks the cache process: each checks the program itself.
     CACHE_DAEMON: Users;
     /// How many seconds the cache process waits for work before it ends.
     CACHE_DAEMON_IDLE: Users;

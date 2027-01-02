@@ -172,6 +172,13 @@ deploys with compiler-checked compatibility between versions
   body of those mods (code generated for it, a run on the interpreter): what is kept of the
   layer is then read, in place of its mods collected from their files (1.2 s of a run or a
   test on the umbrella mod). A second run whose code is kept never reads it.
+- The cache process hands a command what it found through the store, not over the pipe:
+  `run`, `build` and `test` ask it to check a program the store does not have whole, and
+  then read the program's row, and the row of the C functions it reaches, as they read any
+  program checked before. The program is loaded and run, or linked, by the command, so its
+  input and output, arguments, environment, directory and exit code are the command's. One
+  way to read what was checked, whoever checked it; a test's child processes read the same
+  rows and ask nothing.
 - A build's objects are kept under the program whole: a second build of a program is the
   common case a cache answers with one row.
 - A debug build's code is an object a mod too, linked: the same units under the same kind of

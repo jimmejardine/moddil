@@ -12,7 +12,7 @@ it: `cargo run -p moddil-env` writes it.
   compiled code. Without it: `%LOCALAPPDATA%\moddil\cache` on Windows,
   `$XDG_CACHE_HOME/moddil` or `~/.cache/moddil` elsewhere.
 - **`MODDIL_CACHE_CHECKED`**: `off`: nothing checked or compiled is read from the cache or kept in it.
-- **`MODDIL_CACHE_DAEMON`**: `off`: `moddil check` does not ask the cache process, and checks the program itself.
+- **`MODDIL_CACHE_DAEMON`**: `off`: no command asks the cache process: each checks the program itself.
 - **`MODDIL_CACHE_DAEMON_IDLE`**: How many seconds the cache process waits for work before it ends.
 - **`MODDIL_LLVM_DIR`**: The directory LLVM is installed in, for release builds, looked in before the usual
   places. `none`: no LLVM is used, though one is installed.

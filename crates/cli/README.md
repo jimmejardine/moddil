@@ -44,7 +44,7 @@ moddil audit dir                   # list them; fail on a new capability or C co
 moddil doc dir [-o out]            # its API pages, a Markdown file a module (target/doc)
 moddil explain file.moddil [item]  # what its derives, wrappers and tagged literals expand to
 moddil --timings check dir         # and how long it took, and what the cache of checked mods gave
-moddil cache start|stop|status    # a process that keeps checked programs, which `check` asks
+moddil cache start|stop|status    # a process that keeps checked programs, which check, run, build and test ask
 moddil cache show                  # what the per-user cache holds: entries, size, age
 moddil cache clean [checked|src|c] [--older-than DAYS]  # remove it, or parts of it
 moddil perf checks file.moddil [fn] # the checks left in its compiled functions, and why each
@@ -139,8 +139,20 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   `MODDIL_CACHE_DAEMON=off`, or a program the cache process cannot read): the cache process reads the program's
   files again, gives those that differ their new text, and answers with what the command
   would have shown. A command reaches it over a named pipe (Windows) or a Unix socket, named
-  for the user, the compiler and the cache directory. `run`, `build` and `test` check by
-  themselves.
+  for the user, the compiler and the cache directory.
+  - `run`, `build` and `test` ask it too, for a program the cache of checked mods does not
+    have whole as it is now (`moddil_check::cache::checks_anew`; an unchanged program, and
+    a command with no cache process, pay nothing). It checks, and on a program with no errors
+    also finds the C functions the program reaches for this machine or for WebAssembly; both
+    are then rows of the cache, which the command reads as it reads any program checked
+    before. So the command shows the warnings, generates the code, and loads, runs or links
+    the program itself: its input and output, arguments, environment, directory and exit code
+    are its own. Errors are shown as the cache process gave them, the command's own text.
+    `--timings` says `checked by the cache process`.
+  - Rows and not bytes over the pipe: the command reads the same rows by the same code
+    whether a cache process wrote them or an earlier command did, and the processes
+    `moddil test` runs its tests in, which ask nothing, find them there too.
+  - No command starts a cache process.
 - **`build`** links the program's object with the runtime library `moddil-rt-main`
   ([`link.rs`](src/link.rs)): with MSVC's `link.exe` on Windows, the system's `cc` elsewhere. The
   library is found beside the `moddil` executable (`cargo build -p moddil-rt-main` puts it

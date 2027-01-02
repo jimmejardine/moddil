@@ -5,7 +5,11 @@
 //! It runs only when asked for: `moddil cache start` starts one, `moddil cache stop` ends
 //! it, and it ends by itself after [`IDLE`] without a command, or when the `moddil` it was
 //! started from is another file than it was. `moddil check` asks a running one, and checks
-//! by itself where none runs (or with `MODDIL_CACHE_DAEMON=off`). It learns of an edit by reading
+//! by itself where none runs (or with `MODDIL_CACHE_DAEMON=off`). `moddil run`, `build` and `test`
+//! ask it the same when the program is not in the cache of checked mods as it is
+//! ([`checked`]): it checks, they read what it kept there and go on by themselves, so a
+//! program's input and output, its arguments, its environment, its directory and its exit
+//! code are the command's. It learns of an edit by reading
 //! the program's files again for each command: the files that differ get their new text in
 //! the database it kept, and the queries that depend on them run again.
 //!
@@ -23,6 +27,7 @@ use std::time::{Duration, Instant};
 use clap::Subcommand;
 use moddil_project::Project;
 use moddil_sema::{Checks, Database, FileId, Severity};
+use moddil_syntax::target::Target;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -36,7 +41,8 @@ const KEPT: usize = 4;
 /// `moddil cache`'s commands: the cache process's.
 #[derive(Subcommand)]
 pub(crate) enum What {
-    /// Starts the cache process, if none runs: `moddil check` asks it from then on.
+    /// Starts the cache process, if none runs: `moddil check`, `run`, `build` and `test` ask it
+    /// from then on.
     Start,
     /// Ends the cache process.
     Stop,
@@ -254,12 +260,37 @@ mod os {
 
 /// The cache process's answer to `request`, or `None` if none runs (or answers).
 fn ask(request: &Value) -> Option<Value> {
-    let mut stream = os::connect()?;
+    ask_on(os::connect()?, request)
+}
+
+/// The answer to `request` of the cache process at the other end of `stream`.
+fn ask_on(mut stream: Box<dyn Stream>, request: &Value) -> Option<Value> {
     stream.write_all(format!("{request}\n").as_bytes()).ok()?;
     stream.flush().ok()?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).ok()?;
     serde_json::from_str(&line).ok()
+}
+
+/// Whether this command asks a cache process: not with `MODDIL_CACHE_DAEMON=off`.
+fn asks() -> bool {
+    !moddil_env::CACHE_DAEMON.is("off")
+}
+
+/// What asks for a check of the program at `file`, as this command was told to read it, and
+/// for what a command that goes on to run or build it for `reach` reads of it besides
+/// (`"host"` for this machine, `"wasm"`), if any.
+fn check_request(file: &Path, reach: Option<&str>) -> Option<Value> {
+    let dir = std::env::current_dir().ok()?;
+    Some(json!({
+        "do": "check",
+        "reach": reach,
+        "dir": dir.to_str()?,
+        "file": file.to_str()?,
+        "configuration": program::CONFIGURATION.get().cloned().flatten(),
+        "timings": program::TIMINGS.get() == Some(&true),
+        "colour": std::io::stderr().is_terminal(),
+    }))
 }
 
 /// `moddil check file`, by the cache process: `None` if none runs, or if it leaves the check to
@@ -269,25 +300,67 @@ fn ask(request: &Value) -> Option<Value> {
 ///
 /// How many diagnostics the program has, each shown, if any is an error.
 pub(crate) fn check(file: &Path) -> Option<Result<ExitCode, String>> {
-    if moddil_env::CACHE_DAEMON.is("off") {
+    if !asks() {
         return None;
     }
-    let dir = std::env::current_dir().ok()?;
-    let request = json!({
-        "do": "check",
-        "dir": dir.to_str()?,
-        "file": file.to_str()?,
-        "configuration": program::CONFIGURATION.get().cloned().flatten(),
-        "timings": program::TIMINGS.get() == Some(&true),
-        "colour": std::io::stderr().is_terminal(),
-    });
-    let answer = ask(&request)?;
+    let answer = ask(&check_request(file, None)?)?;
     let shown = answer.get("shown")?.as_str()?;
     eprint!("{shown}");
     Some(match answer.get("error").and_then(Value::as_str) {
         Some(why) => Err(why.to_string()),
         None => Ok(ExitCode::SUCCESS),
     })
+}
+
+/// Has the cache process, if one runs, check the program at `file` for a command that goes
+/// on to run, build or test it, when `anew` says the command would have to check it: the
+/// process checks it in the database it kept, and what it found is in the cache of checked
+/// mods after, the program whole, where the command reads it as it reads any program checked
+/// before, and with it the C functions the program reaches as it is for this machine, or
+/// for WebAssembly if `wasm` ([`program::reached_c`]), which the command reads next. So the
+/// command shows the warnings itself, and loads and runs the program itself.
+/// Nothing is asked of a program the cache has already, and `anew` is not called with no
+/// cache process: a command pays for neither.
+///
+/// # Errors
+///
+/// How many diagnostics the program has, each shown as the command would show it, if any is
+/// an error: nothing is in the cache then.
+pub(crate) fn checked(file: &Path, wasm: bool, anew: impl FnOnce() -> bool) -> Result<(), String> {
+    if !asks() {
+        return Ok(());
+    }
+    let Some(stream) = os::connect() else {
+        return Ok(());
+    };
+    if !anew() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let reach = if wasm { "wasm" } else { "host" };
+    let answer = check_request(file, Some(reach)).and_then(|request| ask_on(stream, &request));
+    // No answer, or one that leaves the check to the command.
+    let Some(answer) = answer else { return Ok(()) };
+    let Some(shown) = answer.get("shown").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if let Some(why) = answer.get("error").and_then(Value::as_str) {
+        eprint!("{shown}");
+        return Err(why.to_string());
+    }
+    if program::TIMINGS.get() == Some(&true) {
+        eprintln!(
+            "timings: checked by the cache process, which {} the program, in {}",
+            knew(answer["knew"] == true),
+            program::took(started.elapsed())
+        );
+    }
+    Ok(())
+}
+
+/// What `--timings` says of a cache process that had the program already, or had not.
+fn knew(known: bool) -> &'static str {
+    if known { "knew" } else { "did not know" }
 }
 
 /// `moddil cache`.
@@ -531,7 +604,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         let _ = writeln!(
             shown,
             "timings: by the cache process, which {} the program",
-            if known { "knew" } else { "did not know" }
+            knew(known)
         );
     }
     let colour = request["colour"] == true;
@@ -543,5 +616,15 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         .iter()
         .any(|d| d.severity == Severity::Error)
         .then(|| report::errors(all.len()));
-    Some(json!({"shown": String::from_utf8_lossy(&shown), "error": error}))
+    // What a command that runs or builds the program reads next, found where its bodies are
+    // known already.
+    let target = match request["reach"].as_str() {
+        Some("host") => Some(Target::host()),
+        Some("wasm") => Some(Target::WASM),
+        _ => None,
+    };
+    if let Some(target) = target.filter(|_| error.is_none()) {
+        program::reached_c(&w.db, w.checks.program_for(&project, target), target);
+    }
+    Some(json!({"shown": String::from_utf8_lossy(&shown), "error": error, "knew": known}))
 }

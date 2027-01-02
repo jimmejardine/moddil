@@ -615,8 +615,21 @@ unchanged, and 0.45 s after a change to its own mod. Left:
   language server check it once if an owner of a mod beneath is the one beneath's.
 - A program kept whole holds its prelude's items too (1 MiB a program on the umbrella): keep
   the items after the base's alone, once the collector says which of the base's it changed.
-- `run`, `build` and `test` ask the cache process, as `check` does. Nothing lists the cache
-  processes of other compilers or cache directories that are running.
+- `run`, `build` and `test` have the cache process check a changed program and find the C it
+  reaches, and gain little by it: after a one-line edit to a small program on the umbrella
+  mod, `run` takes 0.54 s for 0.57 s and `test` 0.70 s for 0.80 s (the tests' build of the
+  compiler). What the command still does itself:
+  - reads the program's row back from the store (0.09 s, the 1 MiB above);
+  - infers and lowers its own mod's bodies again and generates their code (0.12 s). The cache
+    process generates the code too, as rows the command loads: that needs a program's objects
+    made without loading them (`moddil_cranelift`'s `compile_kept` loads what it makes), a
+    test's objects whatever the workers (P152), and the program's C code kept out of the
+    cache process;
+  - reads the project's files, as the cache process does for the same command (0.05 s each).
+- A cache process that knows a program as it is, whose row the store no longer has (a fifth
+  state of the same mods, `moddil cache clean`), writes no row again: the command that asked
+  then checks by itself.
+- Nothing lists the cache processes of other compilers or cache directories that are running.
 - `--timings`: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
