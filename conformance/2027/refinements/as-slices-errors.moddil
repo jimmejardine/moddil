@@ -1,0 +1,38 @@
+// covers: refine.base.1, refine.base.3
+
+// What could change a refined value after the check is refused.
+
+type Head = Vec<int> where self.len() > 0 && self[0] > 0;
+type Three = [int; 3] where self[0] > 0;
+
+fn zero(xs: &mut [int]) {
+    for x in xs {
+        *x = 0;
+    }
+}
+
+fn iterated(h: &mut Head, t: &mut Three) {
+    for x in &mut *h {  //~ E0322
+        *x = 0;
+    }
+    for x in t {  //~ E0322
+        *x = 0;
+    }
+}
+
+fn as_a_slice(t: &mut Three, u: &mut Three) {
+    zero(t);                //~ E0201
+    let s: &mut [int] = u;  //~ E0201
+    s[0] = 0;
+}
+
+fn through_a_shared_borrow(h: &Head, t: &Three) {
+    for x in h {
+        *x = 0;  //~ E0302
+    }
+    zero(t);  //~ E0201
+}
+
+fn of_other_elements(t: &Three) {
+    let s: &[bool] = t;  //~ E0201
+}

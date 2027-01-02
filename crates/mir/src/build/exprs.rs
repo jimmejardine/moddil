@@ -133,7 +133,11 @@ impl Builder<'_> {
             self.eval_dyn_part(t, e);
             self.uncoerced = outer;
             let op = self.use_place(Place::local(t), &ty);
+            let sliced = matches!(target.strip_ref(), Ty::Slice(_) | Ty::Str);
             let from = match ty {
+                // A refined array or text as its base's slice or `&str`; as a `dyn` value it
+                // is the refinement, whose methods ask its predicate (`refine.base.2`).
+                Ty::Ref(_, inner) if sliced => self.items.plain(&inner),
                 Ty::Ref(_, inner) => (*inner).clone(),
                 t => t,
             };

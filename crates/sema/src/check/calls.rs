@@ -542,6 +542,26 @@ impl Checker<'_> {
         iterates
     }
 
+    /// What a `for` over a value of type `t` takes it as: a borrow of a refined value as one of
+    /// its base, where the base's is what is iterated (`refine.base.1`). Over a `&` it gives
+    /// shared borrows. Over a `&mut` the iterator could change the value after the call that
+    /// makes it was checked, which `lent.rs` reports as of any such call (E0322).
+    fn iterated(&mut self, t: Ty) -> Ty {
+        let Ty::Ref(m, of) = &t else { return t };
+        let mut of = self.norm(of);
+        if !matches!(of, Ty::Refined(..)) || self.iterates(&t) {
+            return t;
+        }
+        while matches!(of, Ty::Refined(..)) {
+            of = self.norm(&self.items.base(&of));
+            let base = Ty::reference(*m, of.clone());
+            if self.iterates(&base) {
+                return base;
+            }
+        }
+        t
+    }
+
     /// The call that makes a `for` loop's iterator, of `arg`: `IntoIterator::into_iter`, or
     /// of a lender the lender itself, whose `Lender::next` call `next` is then
     /// (`expr.for.lend.1`). Which it is depends on `arg`'s type, so that is inferred first.
@@ -549,6 +569,7 @@ impl Checker<'_> {
         let range = self.range(e);
         let t = self.infer(arg);
         let t = self.norm(&t);
+        let t = self.iterated(t);
         let lend = self.items.prelude_fn("__lend");
         // A `&mut` borrow of a lender lends its items too, and leaves the lender to its
         // owner: the loop's `next` is then of what the borrow points to.

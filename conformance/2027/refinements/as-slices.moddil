@@ -1,0 +1,100 @@
+// covers: refine.base.1, refine.base.3
+
+// A borrow of a refined value is used where one of a slice or of text is, as its base's is, and
+// is iterated.
+
+type Head = Vec<int> where self.len() > 0;
+type Long = Head where self.len() > 2;
+type Three = [int; 3] where self[0] > 0;
+type Rising = Three where self[1] > self[0];
+type Name = String where self.len() > 0;
+type Boxed = Box<int> where *self > 0;
+
+fn sum(xs: &[int]) -> int {
+    let mut n = 0;
+    for x in xs {
+        n += x;
+    }
+    n
+}
+
+fn width(s: &str) -> int {
+    s.len()
+}
+
+fn read(n: &int) -> int {
+    *n
+}
+
+fn zero(xs: &mut [int]) {
+    for x in xs {
+        *x = 0;
+    }
+}
+
+fn through(t: &mut Three) -> int {
+    let n = sum(t);
+    n + t[0]
+}
+
+test "an array, and one refined twice" {
+    let t = Three::new([1, 2, 3]) ?! "three";
+    sum(&t)  // => 6
+    ;
+    let s: &[int] = &t;
+    s.len()  // => 3
+    ;
+    let r = Rising::new(t) ?! "rising";
+    sum(&r)  // => 6
+    ;
+    let mut m = Three::new([4, 5, 6]) ?! "three";
+    through(&mut m)  // => 19
+}
+
+test "text and a box" {
+    let n = Name::new("ann".to_string()) ?! "a name";
+    width(&n)  // => 3
+    ;
+    let b = Boxed::new(Box::new(7)) ?! "boxed";
+    read(&b)  // => 7
+}
+
+test "a vector's elements, written as its base's are" {
+    let h = Head::new([1, 2, 3]) ?! "a head";
+    sum(&h[..]) + sum(h.as_slice())  // => 12
+}
+
+test "iterated by borrow" {
+    let h = Head::new([1, 2, 3]) ?! "a head";
+    let mut n = 0;
+    for x in &h {
+        n += *x;
+    }
+    let r = &h;
+    for x in r {
+        n += *x;
+    }
+    n + h.len()  // => 15
+    ;
+    let l = Long::new(h) ?! "long";
+    for x in &l {
+        n += *x;
+    }
+    for x in &(Three::new([1, 2, 3]) ?! "three") {
+        n += *x;
+    }
+    n  // => 24
+    ;
+    for x in l {
+        n += x;
+    }
+    n  // => 30
+}
+
+test "a part of it is lent as a slice, and the value asked" {
+    let mut t = Three::new([1, 2, 3]) ?! "three";
+    zero(&mut t[1..]);
+    sum(&t)  // => 1
+    ;
+    zero(&mut t[..]);  //~ trap
+}

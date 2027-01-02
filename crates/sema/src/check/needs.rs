@@ -683,6 +683,18 @@ impl Checker<'_> {
         let (Ty::Ref(m1, a), Ty::Ref(m2, b)) = (&f, &x) else {
             return false;
         };
+        // A borrow of a refined value is used as one of its base (`refine.base.1`): a `&Head`
+        // as a `&[int]`. Shared only, so nothing is changed through it: what would be lent to
+        // change as a slice is written `&mut h[..]`, which the call it is given to checks.
+        let base;
+        let whole = a;
+        let a = match self.norm(a) {
+            r @ Ty::Refined(..) if !*m2 => {
+                base = std::sync::Arc::new(self.items.plain(&r));
+                &base
+            }
+            _ => a,
+        };
         if self.norm(a) == self.items.string_ty() && self.norm(b) == Ty::Str && (*m1 || !*m2) {
             self.out.dyn_coercions.insert(e, x.clone());
             return true;
@@ -699,7 +711,7 @@ impl Checker<'_> {
         let Ty::Dyn(tr, _) = &to else {
             return self.deref_coerce(e, a, b, *m1, *m2);
         };
-        let a = self.norm(a);
+        let a = self.norm(whole);
         if (*m1 || !*m2) && self.forgets_owned(&a, &to) {
             self.out.dyn_coercions.insert(e, x.clone());
             return true;

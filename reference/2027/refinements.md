@@ -62,7 +62,11 @@ and `v[1..]` are the base's, an array's too, and so is the `*b` of a refined `Bo
 unless the type is indexed by the refinement itself), and it has
 every trait its base has but those below, unless it has an impl of its own of it
 (**refine.own.1**). A compound assignment to a refined number (`p -= 1`) is an error (E0205):
-what the operator gives is the base's, and the new value is made with `X::new`. An `X` is
+what the operator gives is the base's, and the new value is made with `X::new`. A `&X` is a
+borrow of what a `&T` is converted to (a `&[int]`, for a refined `[int; 3]`; a `&str`, for refined
+text; what a refined `Box` holds), and a `for` over a `&X` iterates what one over a `&T` does. Not so
+a `&mut X`: it is no `&mut [int]` (E0201; a part lent is, `&mut x[..]`, **refine.base.3**), and a
+`for` over one would hold borrows of its elements that outlive the check (E0322). An `X` is
 not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&T`
 wherever a `&mut T` is (**borrow.coerce.1**), and a `&mut T` only where it is lent to a call
 (**refine.base.3**), nowhere else (E0201): not in a `let` with the base's type, a field, a
