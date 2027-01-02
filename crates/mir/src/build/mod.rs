@@ -779,6 +779,9 @@ impl Builder<'_> {
             let outer = self.scopes.set_base(left);
             self.cfg.node = left;
             match item {
+                // The escape slot holds nothing where control gets here: an `escape` unwinds. The
+                // last cleanup reads it, also where what is dropped after it unwinds.
+                ScopeItem::Local(l) if self.cfg.escape() == Some(l) => {}
                 ScopeItem::Local(l) => {
                     let ty = self.cfg.local_ty(l);
                     let glue = self.glue_only == Some(l);

@@ -1,0 +1,124 @@
+// covers: stmt.defer.2, stmt.defer.1
+
+// What runs as the task unwinds finds what it uses as it is there, not as it is where the block
+// ends.
+
+struct Name {
+    text: String,
+}
+
+fn next(n: Name) -> Name {
+    assert(n.text.len() > 0);
+    n
+}
+
+fn see(n: &Name) -> int {
+    n.text.len()
+}
+
+fn given_back(n: Name) -> Name {
+    let mut x = n;
+    defer {
+        see(&x);  //~ E0303
+    }
+    x = next(x);
+    Name { text: "".to_string() }
+}
+
+fn a_part_given_back(n: Name, m: Name) {
+    let mut x = (n, m);
+    defer {
+        see(&x.1);  //~ E0303
+    }
+    let y = x.1;
+    assert(see(&y) > 0);
+    x.1 = y;
+}
+
+// A part it does not use may go.
+fn another_part(n: Name, m: Name) {
+    let mut x = (n, m);
+    defer {
+        see(&x.0);
+    }
+    let y = x.1;
+    assert(see(&y) > 0);
+}
+
+fn never_ends(n: Name) with suspend {
+    let x = n;
+    defer {
+        see(&x);  //~ E0303
+    }
+    drop(x);
+    loop {
+        yield_now();
+    }
+}
+
+fn given_a_value_later(n: Name) {
+    let x: Name;
+    defer {
+        see(&x);  //~ E0303
+    }
+    assert(see(&n) > 0);
+    x = n;
+}
+
+fn with_an_error(n: Name) -> Name with fail(Name) {
+    let mut x = n;
+    errdefer {
+        see(&x);  //~ E0303
+    }
+    x = next(x);
+    fail(x);
+}
+
+fn borrowed(n: Name) with suspend {
+    let x = n;
+    let b = &x;
+    defer {
+        see(b);
+    }
+    drop(x);  //~ E0306
+    loop {
+        yield_now();
+    }
+}
+
+view Reader {
+    of: &Name,
+}
+
+impl Drop for Reader {
+    fn drop(self) {
+        see(self.of);
+    }
+}
+
+fn read_by_a_destructor(n: Name) with suspend {
+    let x = n;
+    let r = Reader { of: &x };
+    drop(x);  //~ E0306
+    loop {
+        yield_now();
+    }
+}
+
+fn changed_under_a_destructor(mut n: Name) with suspend {
+    let r = Reader { of: &n };     //~ E0308
+    n.text = "other".to_string();  //~ E0306
+    loop {
+        yield_now();
+    }
+}
+
+// Dropped first, it reads nothing more, though each time round makes one again.
+fn each_dropped(mut n: Name) with suspend {
+    loop {
+        let r = Reader { of: &n };
+        drop(r);
+        n = Name { text: "other".to_string() };
+        yield_now();
+    }
+}

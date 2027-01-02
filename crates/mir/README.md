@@ -52,6 +52,9 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   (`Builder::leave_scopes_as`, `Scopes::unwind`), what leaves with the scope is held by
   `ScopeItem::Returned` or `ScopeItem::Raised`, and an assignment's place by `ScopeItem::Refill`
   (`conformance/2027/ownership/assign-traps`, `conformance/2027/ownership/drop-traps`).
+- The ownership checker follows cleanup code from each point unwinding can begin at, as it does any
+  other code (`src/ownership/unwind.rs`): cleanup code uses only what holds a value there
+  (`conformance/2027/statements/defer-unwind-errors.moddil`).
 - What the ownership checker accepts and refuses is `conformance/2027/borrows` and
   `conformance/2027/ownership`.
 

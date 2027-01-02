@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use moddil_sema::{ItemTree, Ty};
 
 use super::loans::Point;
+use super::unwind::Unwinds;
 use crate::{Body, Local, Operand, Rvalue, Statement, Terminator};
 
 /// Which locals of a body are used later, at each of its points.
@@ -18,6 +19,8 @@ pub(super) struct Live {
     /// In a body that may hold an allocator's memory: as `after`, where the drop of a local
     /// that owns memory uses it (`alloc.view.1`).
     freed: Option<Vec<Vec<HashSet<Local>>>>,
+    /// Where unwinding runs cleanup code that uses what is live there.
+    unwinds: Unwinds,
 }
 
 impl Live {
@@ -31,17 +34,23 @@ impl Live {
             .filter(|(_, l)| !items.drop_reads(&l.ty, owned))
             .map(|(i, _)| Local(i.fit::<u32>()))
             .collect();
-        let freed = lends.then(|| {
-            let quiet = (quiet.iter().copied())
+        let keeps = lends.then(|| -> HashSet<Local> {
+            (quiet.iter().copied())
                 .filter(|l| !items.owns_heap(&body.locals[l.index()].ty))
-                .collect();
-            liveness(body, &quiet)
+                .collect()
         });
+        let unwinds = Unwinds::of_body(body, keeps.as_ref().unwrap_or(&quiet));
         Live {
-            after: liveness(body, &quiet),
-            named: live_at_entry(body, &HashSet::new()),
-            freed,
+            after: liveness(body, &quiet, &unwinds),
+            named: live_at_entry(body, &HashSet::new(), &unwinds),
+            freed: keeps.map(|quiet| liveness(body, &quiet, &unwinds)),
+            unwinds,
         }
+    }
+
+    /// Where unwinding runs cleanup code the check follows.
+    pub(super) fn unwinds(&self) -> &Unwinds {
+        &self.unwinds
     }
 
     /// The locals used later than `at`.
@@ -190,11 +199,15 @@ fn uses_defs_but(
 
 /// The locals live on entry to each block: used on some path from there before being defined
 /// again. The drop of a local in `quiet` is no use of it.
-fn live_at_entry(body: &Body, quiet: &HashSet<Local>) -> Vec<Locals> {
+fn live_at_entry(body: &Body, quiet: &HashSet<Local>, unwinds: &Unwinds) -> Vec<Locals> {
     let n = body.blocks.len();
     let succs: Vec<Vec<crate::BlockId>> = (body.blocks.iter())
         .map(|b| b.terminator.successors())
         .collect();
+    let next = |b: usize, k: usize| match succs[b].get(k) {
+        Some(s) => Some(s.index()),
+        None => unwinds.of(b).get(k - succs[b].len()).map(|&(_, c)| c),
+    };
     // The blocks, each after those it goes on at where no loop stands in the way: what is
     // live comes back from a body's end, and a body's blocks are a long line, so a pass in
     // this order is the only one a body with no loop needs.
@@ -206,11 +219,11 @@ fn live_at_entry(body: &Body, quiet: &HashSet<Local>) -> Vec<Locals> {
         }
         let mut stack = vec![(root, 0)];
         while let Some((b, k)) = stack.pop() {
-            match succs[b].get(k) {
+            match next(b, k) {
                 Some(s) => {
                     stack.push((b, k + 1));
-                    if !std::mem::replace(&mut seen[s.index()], true) {
-                        stack.push((s.index(), 0));
+                    if !std::mem::replace(&mut seen[s], true) {
+                        stack.push((s, 0));
                     }
                 }
                 None => order.push(b),
@@ -230,9 +243,15 @@ fn live_at_entry(body: &Body, quiet: &HashSet<Local>) -> Vec<Locals> {
             let term = uses_defs_but(quiet, None, Some(&block.terminator));
             let steps =
                 (block.statements.iter().rev()).map(|s| uses_defs_but(quiet, Some(s), None));
-            for (uses, def) in [term].into_iter().chain(steps) {
+            let mut unwinding = unwinds.of(b).iter().rev().peekable();
+            let points = (0..=block.statements.len()).rev();
+            for (at, (uses, def)) in points.zip([term].into_iter().chain(steps)) {
                 if let Some(d) = def {
                     live.remove(d);
+                }
+                // (What it defines has its old value still, where it unwinds.)
+                if let Some((_, c)) = unwinding.next_if(|(p, _)| *p == at) {
+                    live.join(&live_in[*c]);
                 }
                 uses.into_iter().for_each(|l| live.insert(l));
             }
@@ -291,12 +310,13 @@ impl Locals {
 ///
 /// The drop of a local in `quiet` is no use of it: it reads none of the borrows the local
 /// holds, so they need not last until then (`view.borrow.9`).
-fn liveness(body: &Body, quiet: &HashSet<Local>) -> Vec<Vec<HashSet<Local>>> {
-    let live_in = live_at_entry(body, quiet);
+fn liveness(body: &Body, quiet: &HashSet<Local>, unwinds: &Unwinds) -> Vec<Vec<HashSet<Local>>> {
+    let live_in = live_at_entry(body, quiet, unwinds);
     let uses_defs = |stmt, term| uses_defs_but(quiet, stmt, term);
     let n = body.blocks.len();
     let mut out = Vec::with_capacity(n);
-    for block in body.blocks.iter().take(n) {
+    for (b, block) in body.blocks.iter().enumerate() {
+        let unwound = |at: usize| (unwinds.at(b, at).into_iter()).flat_map(|c| live_in[c].iter());
         let mut points = vec![HashSet::new(); block.statements.len() + 1];
         let mut live: HashSet<Local> = block
             .terminator
@@ -304,18 +324,23 @@ fn liveness(body: &Body, quiet: &HashSet<Local>) -> Vec<Vec<HashSet<Local>>> {
             .iter()
             .flat_map(|s| live_in[s.index()].iter())
             .collect();
-        points[block.statements.len()] = live.clone();
+        let end = block.statements.len();
+        points[end] = live.clone();
+        points[end].extend(unwound(end));
         let (uses, def) = uses_defs(None, Some(&block.terminator));
         if let Some(d) = def {
             live.remove(&d);
         }
+        live.extend(unwound(end));
         live.extend(uses);
         for (i, s) in block.statements.iter().enumerate().rev() {
             points[i] = live.clone();
+            points[i].extend(unwound(i));
             let (uses, def) = uses_defs(Some(s), None);
             if let Some(d) = def {
                 live.remove(&d);
             }
+            live.extend(unwound(i));
             live.extend(uses);
         }
         out.push(points);

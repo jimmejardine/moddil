@@ -20,6 +20,9 @@
 //!   the loans of the allocator's borrow, so it lives no longer than the allocator and is not
 //!   alive when the allocator is changed (`alloc.view.1`). A place the caller lent cannot be given
 //!   such memory (E0317).
+//! - **Unwinding.** A trap and a cancellation leave a body wherever it calls, checks or waits, and
+//!   run its cleanup code, which the analyses follow from there as they do any other (`unwind.rs`,
+//!   `stmt.defer.2`).
 //! - **Drops.** Dropping a value is like moving it out, except that one that may have been moved
 //!   already is not an error (a drop flag decides at run time). A value whose type has a
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
@@ -40,6 +43,7 @@ mod live;
 mod loans;
 mod moved;
 mod permits;
+mod unwind;
 
 use holders::Holders;
 use live::Live;
@@ -340,6 +344,32 @@ impl Found {
     }
 }
 
+/// What holds at the entry of each block the check gets to, and the blocks to go on from.
+struct Entries {
+    at: Vec<Option<(Holders, Moved)>>,
+    work: Vec<usize>,
+}
+
+impl Entries {
+    /// Adds what holds where control gets to block `i`, which is gone on from again if that is
+    /// more.
+    fn join(&mut self, i: usize, h: Holders, m: Moved) {
+        let changed = match &mut self.at[i] {
+            Some((hi, mi)) => {
+                let changed = hi.join(&h);
+                changed | mi.join(&m)
+            }
+            none => {
+                *none = Some((h, m));
+                true
+            }
+        };
+        if changed {
+            self.work.push(i);
+        }
+    }
+}
+
 /// What the item a body is of says of it.
 #[derive(Default)]
 struct Of {
@@ -388,6 +418,8 @@ struct Checker<'a> {
     /// the callee does not know ([`Checker::unknown_to`]).
     unknown_to_callee: BTreeSet<usize>,
     live: Live,
+    /// Whether the block being checked is cleanup code, which runs as the task unwinds.
+    unwinding: bool,
     found: Found,
     /// The types a bound in scope says hold no borrow (`alloc.owned.1`).
     owned: &'a [Ty],
@@ -467,6 +499,7 @@ impl<'a> Checker<'a> {
             borrows_of: Default::default(),
             unknown_to_callee: BTreeSet::new(),
             live: Live::of_body(body, items, owned, lends),
+            unwinding: false,
             found: Found::default(),
             owned,
             allocators,
@@ -520,6 +553,12 @@ impl<'a> Checker<'a> {
     }
 
     fn report(&mut self, d: Diagnostic) {
+        // Cleanup code of no source (what a refinement or an invariant asks as the task unwinds)
+        // finds wrong what the code it is for does, which is told there.
+        let made = self.unwinding && d.range == TextRange::default();
+        if made && !self.found.diagnostics.is_empty() {
+            return;
+        }
         self.found.report(d);
     }
 
@@ -567,57 +606,89 @@ impl<'a> Checker<'a> {
             return;
         }
         // Forward analyses to a fixed point: loan holders and moved places at each block entry.
-        let mut holders_in: Vec<Option<Holders>> = vec![None; n];
-        let mut moved_in: Vec<Option<Moved>> = vec![None; n];
         let mut entry = Holders::default();
         for (i, l) in self.loans.iter() {
             if l.param.is_some() {
                 entry[l.place.local.index()].insert(i);
             }
         }
-        holders_in[0] = Some(entry);
-        moved_in[0] = Some(Moved::entry(self.body));
-        let mut work: Vec<usize> = vec![0];
-        while let Some(b) = work.pop() {
-            let (mut h, mut m) = (
-                holders_in[b].clone().expect("a state"),
-                moved_in[b].clone().expect("a state"),
-            );
+        let mut entries = Entries {
+            at: vec![None; n],
+            work: vec![0],
+        };
+        entries.at[0] = Some((entry, Moved::entry(self.body)));
+        while let Some(b) = entries.work.pop() {
+            let (mut h, mut m) = entries.at[b].clone().expect("a state");
+            self.step_block(b, &mut h, &mut m, Some(&mut entries));
             let block = &self.body.blocks[b];
-            for (s, stmt) in block.statements.iter().enumerate() {
-                self.step(b, s, stmt, &mut h, &mut m, false);
-            }
-            self.step_terminator(b, &mut h, &mut m, false);
             for succ in block.terminator.successors() {
-                let i = succ.index();
                 let m = held_on(block, succ, &m);
-                let h = h.carried(self.live.named_from(i), &self.loans);
-                let changed = match (&mut holders_in[i], &mut moved_in[i]) {
-                    (Some(hi), Some(mi)) => {
-                        let changed = hi.join(&h);
-                        changed | mi.join(&m)
-                    }
-                    (hi, mi) => {
-                        *hi = Some(h);
-                        *mi = Some(m);
-                        true
-                    }
-                };
-                if changed {
-                    work.push(i);
+                let h = h.carried(self.live.named_from(succ.index()), &self.loans);
+                entries.join(succ.index(), h, m);
+            }
+        }
+        // Check each reachable point against the fixed point: what runs as the task unwinds
+        // last, so that what is wrong wherever a block is left is told as such.
+        for cleanup in [false, true] {
+            self.unwinding = cleanup;
+            for (b, at) in entries.at.iter().enumerate() {
+                if self.body.blocks[b].cleanup == cleanup
+                    && let Some((h, m)) = at
+                {
+                    self.step_block(b, &mut h.clone(), &mut m.clone(), None);
                 }
             }
         }
-        // Check each reachable point against the fixed point.
-        for b in 0..n {
-            let (Some(mut h), Some(mut m)) = (holders_in[b].clone(), moved_in[b].clone()) else {
+    }
+
+    /// Takes the state at block `b`'s entry to its end: joining what holds where unwinding
+    /// begins to the cleanup code it runs, if `unwound` is given, and checking each point
+    /// otherwise.
+    fn step_block(
+        &mut self,
+        b: usize,
+        h: &mut Holders,
+        m: &mut Moved,
+        mut unwound: Option<&mut Entries>,
+    ) {
+        let block = &self.body.blocks[b];
+        let check = unwound.is_none();
+        for at in 0..=block.statements.len() {
+            let stmt = block.statements.get(at);
+            let before = match &unwound {
+                Some(_) => (self.live.unwinds().at(b, at)).map(|c| (c, h.clone(), m.clone())),
+                None => None,
+            };
+            match stmt {
+                Some(stmt) => self.step(b, at, stmt, h, m, check),
+                None => self.step_terminator(b, h, m, check),
+            }
+            let (Some(entries), Some((cleanup, mut held, mut gone))) = (&mut unwound, before)
+            else {
                 continue;
             };
-            let block = &self.body.blocks[b];
-            for (s, stmt) in block.statements.iter().enumerate() {
-                self.step(b, s, stmt, &mut h, &mut m, true);
+            // What it was to define has its old value still, and what it was given has gone: a
+            // call may have put what it was given where it was lent, before it trapped.
+            let mut moved = |o: &Operand| {
+                if let Operand::Move(p) = o
+                    && !p.is_indirect()
+                {
+                    gone.insert(PlaceKey::of(p));
+                    if p.projection.is_empty() {
+                        held.clear(p.local.index());
+                    }
+                }
+            };
+            match stmt {
+                Some(stmt) => stmt.each_operand(&mut moved),
+                None => block.terminator.each_operand(&mut moved),
             }
-            self.step_terminator(b, &mut h, &mut m, true);
+            held.join(h);
+            if let (None, Terminator::Drop { .. }) = (stmt, &block.terminator) {
+                gone = m.clone();
+            }
+            let held = held.carried(self.live.named_from(cleanup), &self.loans);
+            entries.join(cleanup, held, gone);
         }
     }
 
@@ -641,6 +712,11 @@ impl<'a> Checker<'a> {
     /// Checks one access of `place` against the moved places: anything touching one that may
     /// have been moved out of (E0303).
     fn access_moved(&mut self, span: TextRange, place: &Place, kind: Access, m: &Moved) {
+        // The escape slot is the cleanup code's own: what reads it after its value was taken to be
+        // asked about finds it put back (`expr.escape.1`), a trap in between ending the program.
+        if self.unwinding && self.body.escape == Some(place.local) {
+            return;
+        }
         let key = PlaceKey::of(&direct(place));
         if kind != Access::Write || !place.projection.is_empty() {
             let moved_part = m.on(key.local).find(|mv| {
@@ -659,6 +735,12 @@ impl<'a> Checker<'a> {
                     && !m.is_given(mv.local);
                 let why = if unset {
                     format!("{what} is used before it has a value: assign it first")
+                } else if self.unwinding {
+                    format!(
+                        "{what} may hold no value where the task unwinds from (a trap, or its \
+                         being cancelled), and this runs then too, as it does where the block \
+                         ends: so it cannot be used here"
+                    )
                 } else {
                     format!("{what} was moved out of earlier, so it cannot be used here")
                 };
@@ -2344,6 +2426,10 @@ impl<'a> Checker<'a> {
                 }
                 if !place.is_indirect() {
                     m.insert(PlaceKey::of(place));
+                }
+                // Dropped, or moved out of before, it holds no borrow.
+                if place.projection.is_empty() {
+                    h.clear(place.local.index());
                 }
             }
             Terminator::Call { .. } => self.step_call(b, h, m, check),

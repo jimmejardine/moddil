@@ -912,8 +912,10 @@ impl Builder<'_> {
             ty,
             range,
         } = self.refills[k as usize].clone();
+        let span = self.cfg.set_span(range);
         self.store(value, &place, &ty);
         self.written_in_place(&place, range);
+        self.cfg.set_span(span);
     }
 
     /// `target = value` or `target op= value` (expression `e`): the place is given its new

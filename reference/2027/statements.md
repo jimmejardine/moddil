@@ -40,6 +40,19 @@ among them ([Ownership](ownership.md)). A `return` value is evaluated before the
 type `()` (E0201), cannot fail (E0501), and cannot leave itself with `return`, or with `break` or
 `continue` out of it (E0313).
 
+**stmt.defer.2** A trap and a cancellation leave a block too, from any check, call, wait or drop in it. So
+what a `defer` or an `errdefer` block uses, and what the destructor of a value reads through the
+borrows it holds, must be there at each of them while the block is to run, and not only where
+control leaves it: a value moved out of meanwhile is an error, even if it is given back at once
+(E0303), and so is moving, changing or borrowing what such a destructor or block has borrowed
+(E0305, E0306, E0307, E0308), even if control never gets to the end of the block.
+
+```rust
+let mut x = make();
+defer { log(&x); }
+x = next(x);             // E0303, at the `defer`: if `next` traps, `x` holds no value
+```
+
 **stmt.errdefer.1** `errdefer block` is as `defer`, but runs only when the enclosing block is left
 with an error. Its own errors are suppressed (**err.suppressed.1**): an error raised in it ends it,
 and the error that left the block goes on.
