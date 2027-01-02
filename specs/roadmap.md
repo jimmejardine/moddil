@@ -453,8 +453,6 @@ that finds none.
   - E0322 (a borrow that could outlive the check) stays conservative for a call through a
     trait or with bounded type parameters.
 - What a refined value cannot be used as, though its base can:
-  - `swap(&mut p, &mut z)` is E0201 where `swap(&mut z, &mut p)` is accepted: the type
-    parameter is taken from the first argument;
   - a literal is taken as a refinement in a `Vec` (`let v: Vec<Pos> = [1, 2];`) but not in an
     array, an `Option`, a `Box` or a tuple (`Some(3)`, `Box::new(3)`, `(1, h)`: E0201);
   - a closure's call is not a lending call (`g(&mut p)` is E0201);

@@ -88,6 +88,12 @@ impl Table {
         }
     }
 
+    /// Whether `t` is a literal's variable, whose type will be a number's.
+    pub fn is_literal(&self, t: &Ty) -> bool {
+        matches!(self.shallow(t), Ty::Infer(v)
+            if matches!(self.kinds.get(v as usize), Some(Lit::Int | Lit::Float)))
+    }
+
     /// Gives literal variable `t`, if it is one, its default type now.
     pub fn default_literal(&mut self, t: &Ty) {
         if let Ty::Infer(v) = self.shallow(t) {

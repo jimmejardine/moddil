@@ -70,7 +70,9 @@ a `&mut X`: it is no `&mut [int]` (E0201; a part lent is, `&mut x[..]`, **refine
 not made from a `T` by conversion (E0201): only as the rules below say. A `&mut X` is a `&T`
 wherever a `&mut T` is (**borrow.coerce.1**), and a `&mut T` only where it is lent to a call
 (**refine.base.3**), nowhere else (E0201): not in a `let` with the base's type, a field, a
-tuple, a function's result or an argument of a closure's call.
+tuple, a function's result or an argument of a closure's call. Where two arguments borrow one
+type parameter (`swap<T>(a: &mut T, b: &mut T)`), one of them an `X` and the other a `T`, the type
+parameter is `T`, whichever is written first, and the `X` is lent as it.
 
 An `X` does not have a trait of its base where a function of the trait, or of one of its
 supertraits, makes or changes a value of the refinement that `p` could not be asked of

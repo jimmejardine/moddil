@@ -480,8 +480,10 @@ impl Checker<'_> {
             .with_label(sig.name_range, "defined here");
             self.out.diagnostics.push(d);
         }
+        let met = self.met_as_one(params, args);
         for (i, &a) in args.iter().enumerate() {
             match params.get(i) {
+                Some(_) if met.contains(&i) => {}
                 Some(t) => {
                     self.check_arg(a, t);
                 }
@@ -489,6 +491,59 @@ impl Checker<'_> {
                     self.infer(a);
                 }
             }
+        }
+    }
+
+    /// The arguments checked here, before the others, by index: borrows given for parameters
+    /// that borrow one type parameter (`swap`'s two `&mut T`), one of them of a refined value
+    /// and another of its base. The type parameter is then the base, whichever is written
+    /// first, and the refined value is lent as it (`refine.base.1`): the call asks its
+    /// predicate when it returns, as of any it is lent so (`refine.base.3`).
+    fn met_as_one(&mut self, params: &[Ty], args: &[ExprId]) -> Vec<usize> {
+        let mut of: Vec<(usize, u32)> = Vec::new();
+        for (i, (t, &a)) in params.iter().zip(args).enumerate() {
+            let borrows = matches!(
+                self.body.exprs[a].kind,
+                ExprKind::Ref { .. } | ExprKind::Local(_)
+            );
+            if borrows
+                && let Ty::Ref(_, to) = self.norm(t)
+                && let Ty::Infer(v) = self.norm(&to)
+            {
+                of.push((i, v));
+            }
+        }
+        of.retain({
+            let all = of.clone();
+            move |&(i, v)| all.iter().any(|&(j, w)| i != j && v == w)
+        });
+        let mut met: Vec<(usize, usize, Ty)> = Vec::new();
+        for (i, _) in of {
+            let t = self.infer(args[i]);
+            met.push((self.refined_times(&t), i, t));
+        }
+        met.sort_by_key(|&(times, i, _)| (times, i));
+        for (_, i, t) in &met {
+            self.meets(args[*i], t, &params[*i], true);
+        }
+        met.into_iter().map(|(_, i, _)| i).collect()
+    }
+
+    /// How many refinements deep what the borrow `t` points to is: 0 for a type that is none,
+    /// and the most for one not known yet.
+    fn refined_times(&mut self, t: &Ty) -> usize {
+        let Ty::Ref(_, to) = self.norm(t) else {
+            return 0;
+        };
+        let mut to = self.norm(&to);
+        let mut times = 0;
+        while matches!(to, Ty::Refined(..)) {
+            to = self.norm(&self.items.base(&to));
+            times += 1;
+        }
+        match to {
+            Ty::Infer(_) if !self.solver.table.is_literal(&to) => usize::MAX,
+            _ => times,
         }
     }
 

@@ -1476,21 +1476,27 @@ impl Checker<'_> {
             }
         }
         let t = self.infer(e);
+        self.meets(e, &t, expected, arg);
+        t
+    }
+
+    /// Whether `e`, of type `t`, can be used where an `expected` is, as it is or converted
+    /// (an argument of a call, if `arg`): E0201 if not.
+    fn meets(&mut self, e: ExprId, t: &Ty, expected: &Ty, arg: bool) {
         self.unsized_value(e);
         if self.fn_pointer(e, expected) {
-            return t;
+            return;
         }
         // A `&mut` borrow read out of a place to be given on is borrowed again there.
-        if let Ty::Ref(true, _) = self.norm(&t) {
+        if let Ty::Ref(true, _) = self.norm(t) {
             self.check_unique(e);
         }
-        if !self.unsize(e, &t, expected)
-            && !self.unit_coercion(e, &t, expected)
-            && !self.coerce_as(&t, expected, arg)
+        if !self.unsize(e, t, expected)
+            && !self.unit_coercion(e, t, expected)
+            && !self.coerce_as(t, expected, arg)
         {
-            self.unit_mismatch(e, expected, &t);
+            self.unit_mismatch(e, expected, t);
         }
-        t
     }
 
     /// Whether `e` names a function where a C function pointer of type `expected` is wanted

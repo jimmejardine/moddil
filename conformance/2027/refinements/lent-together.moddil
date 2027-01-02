@@ -1,0 +1,70 @@
+// covers: refine.base.1, refine.base.3
+
+// A type parameter that two borrows are given for is the base where one is of a refined value
+// and the other of its base, whichever is written first; the refined value is asked after.
+
+type Pos = int where self > 0;
+type Big = Pos where self > 10;
+type Head = Vec<int> where self.len() > 0;
+
+fn copied<T: Copy>(to: &mut T, of: &T) {
+    *to = *of;
+}
+
+fn both<T: Copy>(a: &mut T, n: int, b: &mut T) -> int {
+    let t = *a;
+    *a = *b;
+    *b = t;
+    n
+}
+
+test "in either order" {
+    let mut p = Pos::new(3) ?! "positive";
+    let mut z = 5;
+    swap(&mut p, &mut z);
+    p  // => 5
+    ;
+    swap(&mut z, &mut p);
+    p  // => 3
+    ;
+    both(&mut p, 1, &mut z)  // => 1
+    ;
+    p * 10 + z  // => 53
+    ;
+    copied(&mut p, &z);
+    p  // => 3
+    ;
+    let mut h = Head::new([1, 2]) ?! "a head";
+    let mut v: Vec<int> = [3];
+    swap(&mut h, &mut v);
+    h.len() * 10 + v.len()  // => 12
+}
+
+test "as the nearer refinement, and as what both are" {
+    let mut b = Big::new(20) ?! "big";
+    let mut p = Pos::new(30) ?! "positive";
+    swap(&mut b, &mut p);
+    b + 0  // => 30
+    ;
+    let mut q = Pos::new(4) ?! "positive";
+    swap(&mut p, &mut q);
+    p * 100 + q  // => 420
+}
+
+test "the first is asked" {
+    let mut p = Pos::new(3) ?! "positive";
+    let mut z = 0;
+    swap(&mut p, &mut z);  //~ trap
+}
+
+test "the nearer one's own predicate is asked" {
+    let mut b = Big::new(20) ?! "big";
+    let mut p = Pos::new(3) ?! "positive";
+    swap(&mut b, &mut p);  //~ trap
+}
+
+test "where the other is only read" {
+    let mut p = Pos::new(3) ?! "positive";
+    let z = -1;
+    copied(&mut p, &z);  //~ trap
+}

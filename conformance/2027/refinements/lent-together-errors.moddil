@@ -1,0 +1,19 @@
+// covers: refine.base.1, refine.base.3
+
+// What a function is lent with the refined value does not outlive its call.
+
+type Pos = int where self > 0;
+type Small = int where self < 10;
+
+fn either<T>(a: &mut T, b: &mut T, first: bool) -> &mut T {
+    if first { a } else { b }
+}
+
+fn given_back(p: &mut Pos, z: &mut int) {
+    *either(p, z, true) = 0;  //~ E0322
+}
+
+fn of_other_types(p: &mut Pos, s: &mut Small, b: &mut bool) {
+    swap(p, s);  //~ E0201
+    swap(p, b);  //~ E0201
+}
