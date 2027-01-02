@@ -441,7 +441,8 @@ fn a_program_kept_whole_tests_as_it_did() {
          atomic::fetch_add(self.n.get(), 1, Ordering::SeqCst);\n        }\n        \
          System.alloc(size, align)?\n    }\n\n    \
          fn free(&self, p: *mut u8, size: int, align: int) {\n        \
-         System.free(p, size, align)\n    }\n}\n\n\
+         unsafe(\"it came from the system\") {\n            \
+         System.free(p, size, align);\n        }\n    }\n}\n\n\
          pub fn one() -> int {\n    let c = Counting { n: UnsafeCell::new(0) };\n    \
          with Alloc = &c {\n        let mut v: Vec<int> = Vec::new();\n        v.push(1);\n    }\n    \
          if c.n.into_inner() > 0 { 1 } else { 0 }\n}\n",
