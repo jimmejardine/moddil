@@ -115,4 +115,27 @@ fn a_standard_mod_is_checked_once_and_a_test_each_time() {
             "{broken}"
         );
     }
+    // Several processes at once: one checks it, and each gives the same.
+    write(
+        "mods/std/src/lib.moddil",
+        &format!("// Changed.\npub fn one(b: bool) -> int {{\n{arms}}}\n"),
+    );
+    let said: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(check)).collect();
+        let all = all.into_iter().map(|t| t.join().expect("it checks"));
+        all.collect()
+    });
+    for one in &said {
+        assert!(
+            one == &said[0] && one.contains("W") && one.ends_with("kept [std 2]"),
+            "{said:?}"
+        );
+    }
+    // What they waited on is in the compiler's database, not a file each.
+    let files = std::fs::read_dir(root.join("cache/checked")).expect("the cache");
+    let files = files.flatten().map(|f| f.file_name().into_string());
+    let other: Vec<String> = (files.flatten())
+        .filter(|f| f != "pruned" && !f.contains(".db"))
+        .collect();
+    assert!(other.is_empty(), "{other:?}");
 }

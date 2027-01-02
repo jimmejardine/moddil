@@ -159,6 +159,9 @@ deploys with compiler-checked compatibility between versions
 - The checked mods are rows of one SQLite database a compiler, not a file each: commands
   that run at once read and write it together, and a compiler that is gone takes one file
   with it.
+- Processes that want the same mods checked at once (the conformance suite's) take turns in
+  that database, not by a lock file for each set of mods. A turn is a row its holder renews, so
+  one left by a process that was killed is over in five seconds.
 - A program checked whole with no errors is kept whole too (its items, its effects, its
   diagnostics), under the key of all its mods: the unit that is cheap to make and to find
   again, and what a test's child process and a second run of a command start from. The

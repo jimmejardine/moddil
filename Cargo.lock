@@ -1215,6 +1215,7 @@ dependencies = [
  "moddil-project",
  "moddil-sema",
  "moddil-syntax",
+ "moddil-test-support",
  "rusqlite",
  "serde_json",
  "sha2",

@@ -25,6 +25,8 @@
 //! What a build of a program generated is kept the same way ([`made`], [`keep_made`]):
 //! the objects, under the program whole, where its files are and how they were built.
 //!
+//! Processes that want the same mods checked at once take turns ([`turn`]), in the database too.
+//!
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for `KEPT_FOR` is removed,
@@ -37,17 +39,24 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use moddil_sema::{Checks, Code, Database, Diagnostic, FileId, ModId, Program, Severity};
 use moddil_syntax::TextRange;
 use sha2::{Digest, Sha256};
+
+use turn::Turn;
+
+mod turn;
 
 /// How long an entry nothing read is kept, and a database no command opened.
 const KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// How often a command that stores an entry looks for what to remove, and how often an
 /// entry read is marked as read.
 const PRUNED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long a command waits for another that writes the database.
+const BUSY_FOR: Duration = Duration::from_secs(5);
 
 /// How many programs of the same mods are kept whole: the states of a project a developer
 /// goes between (its worktrees, a change and its undoing), not each one it was ever in.
@@ -83,10 +92,10 @@ impl Store {
     fn open(dir: &std::path::Path) -> Option<Store> {
         std::fs::create_dir_all(dir).ok()?;
         let db = rusqlite::Connection::open(Store::path(dir)).ok()?;
-        db.busy_timeout(Duration::from_secs(5)).ok()?;
+        db.busy_timeout(BUSY_FOR).ok()?;
         // Readers do not wait for a writer, and a command that is killed loses at most
         // what it was writing.
-        db.pragma_update(None, "journal_mode", "WAL").ok()?;
+        Store::write_ahead(&db)?;
         db.pragma_update(None, "synchronous", "NORMAL").ok()?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS mods (
@@ -109,10 +118,31 @@ impl Store {
              CREATE TABLE IF NOT EXISTS units (
                  key TEXT PRIMARY KEY, name TEXT NOT NULL, parts BLOB NOT NULL,
                  used INTEGER NOT NULL
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS checking (
+                 key TEXT PRIMARY KEY, holder TEXT, until INTEGER NOT NULL
              ) WITHOUT ROWID;",
         )
         .ok()?;
         Some(Store(db))
+    }
+
+    /// Has the database keep a write-ahead log. SQLite does not wait for the others that open a
+    /// new database at the same time, whatever its timeout, but fails: this tries again.
+    fn write_ahead(db: &rusqlite::Connection) -> Option<()> {
+        let until = Instant::now() + BUSY_FOR;
+        loop {
+            match db.pragma_update(None, "journal_mode", "WAL") {
+                Ok(()) => return Some(()),
+                Err(e)
+                    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
     }
 
     /// The entry under `key`, and whether it was last marked as read long enough ago to be
@@ -748,6 +778,7 @@ fn prune(dir: &std::path::Path, store: &Store) {
         "DELETE FROM units WHERE used < ?1",
         [now() - KEPT_FOR.as_secs().cast_signed()],
     );
+    turn::prune(store);
     // This compiler ran now, whatever its database's file says.
     let own = Store::path(dir);
     if let Ok(f) = std::fs::File::options().write(true).open(&own) {
@@ -999,53 +1030,35 @@ fn trust_theirs(
         store.used(&long_ago);
         Some(all)
     };
-    let found = match entries(db, &store) {
-        Some(found) => found,
-        None => {
-            // One process checks them, and says in the file it holds locked if they get no
-            // entries: the others then check them with the program, side by side. The file is
-            // named for them and this compiler, whatever program depends on them. Without locks
-            // each does.
-            let mut of: Vec<&str> = theirs.iter().map(|m| keys[m.index()].0.as_str()).collect();
-            of.sort_unstable();
-            let of = hex(Sha256::new()
-                .chain_update(compiler())
-                .chain_update(of.concat()));
-            let at = dir.join(format!("{}.lock", &of[..16]));
-            // Windows locks no file opened only to append to.
-            let mut options = std::fs::File::options();
-            let lock = options.read(true).append(true).create(true).open(&at);
-            let held = lock.ok().filter(|f| f.lock().is_ok());
-            if std::fs::metadata(&at).is_ok_and(|m| m.len() > 0) {
+    // One process checks them, while the others wait for its entries. If they get none, the
+    // others check them with the program, side by side. The turn is named for the mods,
+    // whatever program depends on them.
+    let mut of: Vec<&str> = theirs.iter().map(|m| keys[m.index()].0.as_str()).collect();
+    of.sort_unstable();
+    let of = hex(Sha256::new().chain_update(of.concat()));
+    let found = match turn::wait(&dir, &store, &of, || entries(db, &store)) {
+        Turn::Made(found) => found,
+        Turn::Refused => return None,
+        Turn::Ours(held) => {
+            let found = crate::diagnostics(db, under);
+            let refused = |d: &Diagnostic| d.severity == Severity::Error || d.of_template();
+            if found.iter().any(refused) || !sound(db, program, under) {
+                held.refuse();
                 return None;
             }
-            match entries(db, &store) {
-                Some(found) => found,
-                None => {
-                    let found = crate::diagnostics(db, under);
-                    let refused = |d: &Diagnostic| d.severity == Severity::Error || d.of_template();
-                    if found.iter().any(refused) || !sound(db, program, under) {
-                        if let Some(mut held) = held.as_ref() {
-                            let _ = std::io::Write::write_all(&mut held, b"no entries");
-                        }
-                        return None;
-                    }
-                    let mut made = Vec::new();
-                    let mut all = Vec::new();
-                    for &m in theirs {
-                        let (key, parts) = &keys[m.index()];
-                        let own = files_of(db, program, m.index());
-                        let ds: Vec<&Diagnostic> =
-                            found.iter().filter(|d| own.contains(&d.file)).collect();
-                        all.extend(ds.iter().map(|d| (*d).clone()));
-                        let name = program.mods(db)[m.index()].name.as_str();
-                        let id = seen_at(db, program, m.index());
-                        made.push((key.as_str(), name, written(&ds, &own), id, parts));
-                    }
-                    store.keep(&made)?;
-                    all
-                }
+            let mut made = Vec::new();
+            let mut all = Vec::new();
+            for &m in theirs {
+                let (key, parts) = &keys[m.index()];
+                let own = files_of(db, program, m.index());
+                let ds: Vec<&Diagnostic> = found.iter().filter(|d| own.contains(&d.file)).collect();
+                all.extend(ds.iter().map(|d| (*d).clone()));
+                let name = program.mods(db)[m.index()].name.as_str();
+                let id = seen_at(db, program, m.index());
+                made.push((key.as_str(), name, written(&ds, &own), id, parts));
             }
+            store.keep(&made)?;
+            all
         }
     };
     // If all the program is collected on top of is theirs, as it was collected before.

@@ -25,7 +25,9 @@ this compiler.
 
 - A mod read from the cache gives the diagnostics that checking it would
   (`crates/conformance/tests/trust.rs`), and a key has all that an entry depends on.
-- Two commands at once may read and write the cache: an entry is whole or not there.
+- Two commands at once may read and write the cache: an entry is whole or not there. Where one
+  waits for another to check the same mods, the turn is a row of the database they share, and that of
+  a process that was killed is taken by the next (`src/cache/turn.rs`).
 - What generic code holds is checked for each instance, and where there are too many to walk, that
   is said (`src/tests.rs`). What a part of the program calls says all it may run only if none of it
   calls through a `dyn` or a `fn` value (`Walks::calls_of`).
