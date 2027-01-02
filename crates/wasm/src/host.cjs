@@ -71,11 +71,28 @@ if (isMainThread) {
   w.on('exit', (code) => process.exit(code));
   w.on('message', (m) => process.exit(m.exit ?? 0));
 } else {
+  // All of `text` to standard output. A pipe that does not block takes what it has room for, or
+  // nothing (`EAGAIN`) until its reader has read: a line cut short runs into the next, and
+  // both are lost.
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const whole = (text) => {
+    const b = Buffer.from(text, 'utf8');
+    let at = 0;
+    while (at < b.length) {
+      try {
+        at += fs.writeSync(1, b, at, b.length - at);
+      } catch (e) {
+        if (e.code !== 'EAGAIN') throw e;
+        Atomics.wait(pause, 0, 0, 1);
+      }
+    }
+  };
+
   // An answer nobody reads (the Rust side has ended) ends the host, quietly: the main thread
   // ends the process while this one waits.
   const say = (o) => {
     try {
-      fs.writeSync(1, JSON.stringify(o) + '\n');
+      whole(JSON.stringify(o) + '\n');
     } catch (e) {
       if (e.code !== 'EPIPE' && e.code !== 'EOF') throw e;
       parentPort.postMessage({ exit: 0 });
