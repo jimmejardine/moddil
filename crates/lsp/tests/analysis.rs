@@ -414,3 +414,49 @@ fn a_condition_added_while_editing_is_checked_in_each_configuration() {
     // And none of them, once they are gone.
     assert_eq!(problems(plain), []);
 }
+
+#[test]
+fn an_open_file_keeps_its_text_when_its_program_is_read_again() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp/unsaved");
+    let manifest = dir.join("moddil.toml");
+    let named = "[mod]\nname = \"unsaved\"\nedition = \"2027\"\n";
+    moddil_test_support::write(&manifest, named);
+    let (lib, more) = (dir.join("src/lib.moddil"), dir.join("src/more.moddil"));
+    let _ = std::fs::remove_file(&more);
+    let (saved, unsaved) = (
+        "fn f() -> int {\n    1\n}\n",
+        "fn f() -> int {\n    true\n}\n",
+    );
+    moddil_test_support::write(&lib, saved);
+    let codes = |a: &mut Analysis| {
+        let found = a.problems(&lib).into_iter().flat_map(|(_, ps)| ps);
+        found.map(|p| p.code).collect::<Vec<_>>()
+    };
+    let mut a = Analysis::new();
+    assert!(a.set_text(&lib, unsaved));
+    assert_eq!(codes(&mut a), ["E0201"]);
+
+    // A file new to the mod.
+    moddil_test_support::write(&more, saved);
+    assert!(a.set_text(&more, saved));
+    assert_eq!(a.text(&lib).as_deref(), Some(unsaved));
+    assert_eq!(codes(&mut a), ["E0201"]);
+
+    // A watched file changed.
+    a.reload();
+    assert_eq!(a.text(&lib).as_deref(), Some(unsaved));
+    assert_eq!(codes(&mut a), ["E0201"]);
+
+    // A manifest that cannot be read, and then can.
+    moddil_test_support::write(&manifest, "[mod\n");
+    a.reload();
+    assert_eq!(a.text(&lib).as_deref(), Some(unsaved));
+    moddil_test_support::write(&manifest, named);
+    a.reload();
+    assert_eq!(codes(&mut a), ["E0201"]);
+
+    // Closed without saving: what is on the disk is the file again.
+    assert!(a.close(&lib));
+    assert_eq!(a.text(&lib).as_deref(), Some(saved));
+    assert_eq!(codes(&mut a), Vec::<String>::new());
+}

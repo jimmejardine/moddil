@@ -220,7 +220,12 @@ impl Server {
                     return Ok(Some(path));
                 }
             }
-            DidSaveTextDocument::METHOD | DidCloseTextDocument::METHOD => {}
+            DidCloseTextDocument::METHOD => {
+                let p: lsp_types::DidCloseTextDocumentParams = from(n.params)?;
+                let path = path_of(&p.text_document.uri);
+                return Ok(path.filter(|path| self.analysis.close(path)));
+            }
+            DidSaveTextDocument::METHOD => {}
             // A manifest changed, or files came or went: read the programs again.
             DidChangeWatchedFiles::METHOD => self.analysis.reload(),
             _ => {}

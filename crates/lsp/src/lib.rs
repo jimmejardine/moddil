@@ -59,6 +59,9 @@ pub enum HintKind {
 pub struct Analysis {
     db: Database,
     roots: Vec<Root>,
+    /// The text of each file open in an editor, by its canonical path: a program read again has
+    /// it in place of what is on disk, which may not be saved yet.
+    open: HashMap<PathBuf, String>,
     /// The prelude's and `core`'s files a definition has been found in, by path, with their
     /// text: not part of any program.
     library: HashMap<PathBuf, String>,
@@ -130,6 +133,11 @@ impl Analysis {
             self.roots.remove(r);
         }
         let root = self.load(&at);
+        for (path, file) in root.paths.iter().zip(root.program.files(&self.db).clone()) {
+            if let Some(text) = self.open.get(path) {
+                set(&mut self.db, file.source, text);
+            }
+        }
         self.roots.push(root);
         self.find(&path)
     }
@@ -184,28 +192,49 @@ impl Analysis {
         }
     }
 
-    /// Sets the text of `path` (an open file, as its editor has it). Its program is loaded the
-    /// first time; a file new to its mod reloads it. Whether the file is part of a program.
+    /// Sets the text of `path`, a file open in an editor, as it has it until [`Analysis::close`].
+    /// Its program is loaded the first time; a file new to its mod reloads it. Whether the file
+    /// is part of a program.
     pub fn set_text(&mut self, path: &Path, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
+        self.open.insert(canonical(path), text.clone());
         let Some((r, f)) = self.locate(path) else {
             return false;
         };
         let source = self.roots[r].program.files(&self.db)[f.index()].source;
-        if source.text(&self.db) != &text {
-            source.set_text(&mut self.db).to(text);
-        }
+        set(&mut self.db, source, &text);
         true
     }
 
+    /// `path` is no longer open in an editor: its text is what is on disk. Whether that is
+    /// another than the editor had.
+    pub fn close(&mut self, path: &Path) -> bool {
+        let path = canonical(path);
+        let Some(had) = self.open.remove(&path) else {
+            return false;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return false;
+        };
+        let text = text.replace("\r\n", "\n");
+        if let Some((r, f)) = self.find(&path) {
+            let source = self.roots[r].program.files(&self.db)[f.index()].source;
+            set(&mut self.db, source, &text);
+        }
+        text != had
+    }
+
     /// Forgets the programs, so each is read from disk again when next needed (after a manifest
-    /// changes).
-    fn reload(&mut self) {
+    /// changes), but for the files that are open.
+    pub fn reload(&mut self) {
         self.roots.clear();
     }
 
-    /// The text of `path`, as the program has it (an open file's editor text).
+    /// The text of `path`: an open file's as its editor has it, another's as its program does.
     pub fn text(&mut self, path: &Path) -> Option<String> {
+        if let Some(text) = self.open.get(&canonical(path)) {
+            return Some(text.clone());
+        }
         if let Some(text) = self.library.get(path) {
             return Some(text.clone());
         }
@@ -307,6 +336,13 @@ impl Analysis {
         };
         let program = self.roots[r].program;
         complete::complete(&mut self.db, program, f, offset)
+    }
+}
+
+/// Sets `source`'s text, if it is another: what depends on it is then found again.
+fn set(db: &mut Database, source: moddil_sema::SourceFile, text: &str) {
+    if source.text(db) != text {
+        source.set_text(db).to(text.to_string());
     }
 }
 
