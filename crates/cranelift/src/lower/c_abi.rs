@@ -118,7 +118,7 @@ impl<M: Target> Compiler<'_, M> {
     /// (8- and 16-bit integers as 32, structs as [`moddil_ffi::abi`] says), the first time it is
     /// called.
     pub(super) fn foreign_fn(&mut self, f: FnId) -> Result<FuncId, CompileError> {
-        if let Some(&id) = self.foreigns.get(&f) {
+        if let Some(id) = self.made.foreign(f) {
             return Ok(id);
         }
         let sig = &self.items.fns[f];
@@ -132,14 +132,14 @@ impl<M: Target> Compiler<'_, M> {
             .module
             .declare_function(&name, Linkage::Import, &s)
             .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
-        self.foreigns.insert(f, id);
+        self.made.add_foreign(f, id);
         Ok(id)
     }
 
     /// The C-ABI wrapper of Moddil function `f`, through which C calls it when it is given C as
     /// a function pointer (`type.fnptr.1`): made the first time it is.
     pub(super) fn callback_fn(&mut self, f: FnId) -> Result<FuncId, CompileError> {
-        if let Some(&id) = self.callbacks.get(&f) {
+        if let Some(id) = self.made.shim(&Shim::Callback(f)) {
             return Ok(id);
         }
         // One for the whole program, as C may compare what it is given: in a part of the
@@ -155,7 +155,7 @@ impl<M: Target> Compiler<'_, M> {
         } else {
             self.c_wrapper(target, &params, &ret, &Shim::Callback(f))?
         };
-        self.callbacks.insert(f, id);
+        self.made.add_shim(Shim::Callback(f), id);
         Ok(id)
     }
 

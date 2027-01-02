@@ -14,6 +14,7 @@ use moddil_sema::{Db, Item, Program, Ty};
 use super::{Built, Compiler, Entry, Rt, Threads};
 use crate::backend::{Returns, Target};
 use moddil_layout::{Layouts, TargetSpec};
+use moddil_lower::Made;
 
 /// Compiles what `entries` reach into `module`, each an entry point (a test, or a function
 /// whose parameters are root capabilities), for target `spec`: its `if const` branches, its
@@ -116,16 +117,8 @@ impl<'db, M: Target> Compiler<'db, M> {
             declared: moddil_lower::Declared::default(),
             roots: Vec::new(),
             sites: Vec::new(),
-            strs: HashMap::new(),
-            vtables: HashMap::new(),
-            dyn_types: Vec::new(),
-            statics: HashMap::new(),
-            blocks: HashMap::new(),
-            tramps: HashMap::new(),
-            c_drops: HashMap::new(),
-            foreigns: HashMap::new(),
+            made: Made::default(),
             va_thunks: HashMap::new(),
-            callbacks: HashMap::new(),
             places: Vec::new(),
             place_ids: HashMap::new(),
             lines: lines.then(Vec::new),
@@ -294,10 +287,7 @@ impl<M: Target> Compiler<'_, M> {
         // And the shims made are those it lists: each task's code, each drop the runtime
         // is handed, each function C is given.
         let listed: std::collections::HashSet<&Shim> = reached.shims.iter().collect();
-        let made: std::collections::HashSet<Shim> = (self.tramps.keys().cloned().map(Shim::Task))
-            .chain(self.c_drops.keys().cloned().map(Shim::Drop))
-            .chain(self.callbacks.keys().copied().map(Shim::Callback))
-            .collect();
+        let made: std::collections::HashSet<Shim> = self.made.shims().cloned().collect();
         let name = |s: &Shim| s.symbol(self.items, self.declared.names());
         let unused: Vec<String> = (listed.iter().filter(|s| !made.contains(s)))
             .map(|s| name(s))

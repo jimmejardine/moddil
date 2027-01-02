@@ -27,6 +27,8 @@ moddil-syntax.workspace = true
 libloading.workspace = true
 object.workspace = true
 region.workspace = true
+# What is kept of a program built from parts (`parts`).
+serde.workspace = true
 # A part's name, as a symbol has it (`parts`).
 sha2.workspace = true
 

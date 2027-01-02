@@ -39,16 +39,14 @@ impl<M: Target> Compiler<'_, M> {
     /// ([`moddil_mir::Mono::vtable`]): declared, with what its words are the addresses of,
     /// the first time it is asked for. Its number is its place in [`Compiled::dyn_types`].
     pub(super) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<DataId, CompileError> {
-        let key = (ty.clone(), tr.clone());
-        if let Some(d) = self.vtables.get(&key) {
-            return Ok(*d);
+        if let Some(d) = self.made.vtable(ty, tr) {
+            return Ok(d);
         }
         // Declared (and kept) before it is filled, so that a supertrait's vtable naming it
         // cannot loop.
         let id = data::declare(&mut self.module, None, false)?;
-        self.vtables.insert(key, id);
-        let n = self.dyn_types.len() as u64;
-        self.dyn_types.push(ty.clone());
+        self.made.add_vtable(ty, tr, id);
+        let n = self.made.number(ty);
         // A slot's code returns a status if a call through the slot expects one
         // ([`Compiler::slot_fails`], [`Compiler::declare_for_slot`]).
         let mut slots = HashMap::new();

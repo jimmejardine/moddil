@@ -33,7 +33,7 @@ enum C {
 /// A C function's type: LLVM's, and what a declaration or a call of it says of its
 /// parameters.
 #[derive(Clone)]
-pub(super) struct CSig {
+pub(crate) struct CSig {
     ty: Type,
     /// The first parameter is where the result is written: bytes of this type.
     sret: Option<Type>,
@@ -182,8 +182,8 @@ impl Compiler<'_> {
     /// C function `f` (`ffi.extern.1`), declared by its symbol with the platform's C
     /// signature the first time it is named.
     fn foreign_fn(&mut self, f: FnId) -> Result<(Value, CSig), CompileError> {
-        if let Some(known) = self.foreigns.get(&f) {
-            return Ok(known.clone());
+        if let Some(known) = self.made.foreign(f) {
+            return Ok(known);
         }
         let sig = &self.items.fns[f];
         let (name, variadic, params, ret) = (
@@ -195,7 +195,7 @@ impl Compiler<'_> {
         let cs = self.c_sig(&params, &ret, variadic)?;
         let v = self.ir.function(&name, cs.ty);
         self.c_attributes(v, &cs, false);
-        self.foreigns.insert(f, (v, cs.clone()));
+        self.made.add_foreign(f, (v, cs.clone()));
         Ok((v, cs))
     }
 
@@ -206,18 +206,14 @@ impl Compiler<'_> {
         if self.mono.kind(f) == FnKind::Foreign {
             return Ok(self.foreign_fn(f)?.0);
         }
-        if let Some(&made) = self.callbacks.get(&f) {
+        if let Some(made) = self.made.shim(&Shim::Callback(f)) {
             return Ok(made);
         }
         // One for the whole program, as C may compare what it is given: in a part of the
         // program's code, the wrapper is of the part that has the function.
         let code = self.mono.from_c(f);
         let target = self.declare_body(&code)?;
-        let theirs = (self.part.as_ref()).is_some_and(|part| {
-            part.names
-                .index_of(&code)
-                .is_some_and(|i| part.units[i] != part.me)
-        });
+        let theirs = (self.part.as_ref()).is_some_and(|part| !part.of.has(&code));
         let made = if theirs {
             let cs = self.c_sig(&target.params, &target.ret, false)?;
             let name = Shim::Callback(f).symbol(self.items, self.declared.names());
@@ -228,7 +224,7 @@ impl Compiler<'_> {
         } else {
             self.c_wrapper(&target, &Shim::Callback(f))?
         };
-        self.callbacks.insert(f, made);
+        self.made.add_shim(Shim::Callback(f), made);
         Ok(made)
     }
 

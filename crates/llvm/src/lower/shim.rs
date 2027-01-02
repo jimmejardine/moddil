@@ -148,18 +148,19 @@ impl Compiler<'_> {
     /// to `out` and an error to `err`.
     pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<Value, CompileError> {
         let key = Ty::Closure(Arc::new(c.clone()));
-        if let Some(f) = self.tramps.get(&key) {
-            return Ok(*f);
+        let shim = Shim::Task(key.clone());
+        if let Some(f) = self.made.shim(&shim) {
+            return Ok(f);
         }
         // Named after its closure's body, which is declared first.
         let body = self.declare_once(c)?;
-        let name = Shim::Task(key.clone()).symbol(self.items, self.declared.names());
+        let name = shim.symbol(self.items, self.declared.names());
         let name = self.fresh(&name);
         let ir = &self.ir;
         let ty = ir.fn_type(ir.i8, &[ir.ptr, ir.i64, ir.ptr, ir.ptr]);
         let back = ir.current();
         let f = self.c_fn(&name, ty, false);
-        self.tramps.insert(key.clone(), f);
+        self.made.add_shim(shim, f);
         // A child task's captures, moved to it, take their `Rc`s' bias as it starts
         // (`rc.task.2`). And a channel's end among them is the task's from then on, and
         // its spawner's no more.
@@ -316,16 +317,17 @@ impl Compiler<'_> {
 
     /// `fn(*mut T) -> i8` in the platform's C convention, for the runtime: `ty`'s drop glue.
     pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<Value, CompileError> {
-        if let Some(f) = self.c_drops.get(ty) {
-            return Ok(*f);
+        let shim = Shim::Drop(ty.clone());
+        if let Some(f) = self.made.shim(&shim) {
+            return Ok(f);
         }
         // Named after the type's glue, which is declared first.
         let glue = self.glue(ty)?;
-        let name = Shim::Drop(ty.clone()).symbol(self.items, self.declared.names());
+        let name = shim.symbol(self.items, self.declared.names());
         let name = self.fresh(&name);
         let back = self.ir.current();
         let f = self.c_fn(&name, self.status_fn(1), false);
-        self.c_drops.insert(ty.clone(), f);
+        self.made.add_shim(shim, f);
         self.define_drop(f, Some(&glue))?;
         self.ir.at(back);
         Ok(f)
@@ -402,9 +404,12 @@ impl Compiler<'_> {
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();
         if shown {
-            let (table, root) =
-                moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word())
-                    .table(ret);
+            let (table, root) = moddil_backend::show::Show::new(
+                self.items,
+                self.made.dyn_types(),
+                self.layouts.word(),
+            )
+            .table(ret);
             let bytes = table.encode();
             types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             types.extend_from_slice(&u64::from(root).to_le_bytes());

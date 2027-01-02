@@ -94,7 +94,7 @@ impl<'db> Compiled<'db> {
             entries,
             sites: c.sites,
             items: c.items,
-            dyn_types: c.dyn_types,
+            dyn_types: c.made.take_dyn_types(),
             files: files_of(db, program),
         })
     }

@@ -112,19 +112,20 @@ impl<M: Target> Compiler<'_, M> {
     /// `out` and an error to `err`.
     pub(super) fn task_tramp(&mut self, c: &ClosureTy) -> Result<FuncId, CompileError> {
         let key = Ty::Closure(Arc::new(c.clone()));
-        if let Some(f) = self.tramps.get(&key) {
-            return Ok(*f);
+        let shim = Shim::Task(key.clone());
+        if let Some(f) = self.made.shim(&shim) {
+            return Ok(f);
         }
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr, types::I64, ptr, ptr]);
         // Named after its closure's body, which is declared first.
         let (body, params, ret) = self.declare_once(c)?;
-        let name = Shim::Task(key.clone()).symbol(self.items, self.declared.names());
+        let name = shim.symbol(self.items, self.declared.names());
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
             .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
-        self.tramps.insert(key.clone(), id);
+        self.made.add_shim(shim, id);
         let arg_pass = self.pass(&params[1])?;
         let pass = self.pass(&ret)?;
         // A child task's captures, moved to it, take their `Rc`s' bias as it starts
@@ -190,19 +191,20 @@ impl<M: Target> Compiler<'_, M> {
 
     /// `fn(*mut T) -> i8` in the platform's C convention, for the runtime: `ty`'s drop glue.
     pub(super) fn c_drop(&mut self, ty: &Ty) -> Result<FuncId, CompileError> {
-        if let Some(f) = self.c_drops.get(ty) {
-            return Ok(*f);
+        let shim = Shim::Drop(ty.clone());
+        if let Some(f) = self.made.shim(&shim) {
+            return Ok(f);
         }
         let ptr = self.module.target_config().pointer_type();
         let sig = self.status_sig(&[ptr]);
         // Named after the type's glue, which is declared first.
         let glue = self.glue(ty)?;
-        let name = Shim::Drop(ty.clone()).symbol(self.items, self.declared.names());
+        let name = shim.symbol(self.items, self.declared.names());
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &sig)
             .map_err(|e| CompileError::internal(format!("{name}: {e}")))?;
-        self.c_drops.insert(ty.clone(), id);
+        self.made.add_shim(shim, id);
         self.define_drop(id, sig, Some(glue))?;
         Ok(id)
     }

@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
 use moddil_mir::Mono;
-use moddil_sema::{Db, FileId, FnId, Item, ItemTree, Program, TraitRef, Ty};
+use moddil_sema::{Db, FileId, FnId, ItemTree, Program, Ty};
 
 use crate::backend::Target;
 use moddil_layout::Layouts;
@@ -103,6 +103,7 @@ pub(crate) struct Ready {
 
 pub use moddil_layout::ERROR_VALUE;
 use moddil_lower::Declared;
+use moddil_lower::Made;
 pub(crate) use moddil_lower::Threads;
 pub use moddil_mir::Site;
 
@@ -125,26 +126,10 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// reaches from.
     roots: Vec<moddil_mir::Instance>,
     pub(crate) sites: Vec<Site>,
-    /// Each text constant's data.
-    strs: HashMap<String, DataId>,
-    /// Each vtable: for a type and a trait (with its arguments).
-    vtables: HashMap<(Ty, TraitRef), DataId>,
-    pub(crate) dyn_types: Vec<Ty>,
-    /// Each `const` item's slot: a flag (whether it is computed yet), then its value; or, for
-    /// one computed when compiling, its value.
-    statics: HashMap<(FnId, Vec<Ty>), DataId>,
-    /// Each `const { }` block's value computed when compiling, by its item.
-    blocks: HashMap<(Item, Vec<Ty>), DataId>,
-    /// Each task closure's trampoline, by its type.
-    tramps: HashMap<Ty, FuncId>,
-    /// Each type's drop glue in the platform's C convention, for the runtime.
-    c_drops: HashMap<Ty, FuncId>,
-    /// Each C function called (`ffi.extern.1`), imported by its symbol.
-    foreigns: HashMap<FnId, FuncId>,
+    /// What it has made once for all the code that names it.
+    pub(crate) made: Made<DataId, FuncId, FuncId>,
     /// The thunks variadic C functions are called through where a call must set `al`.
     va_thunks: HashMap<FnId, FuncId>,
-    /// Each Moddil function given C as a function pointer (`type.fnptr.1`): its C-ABI wrapper.
-    callbacks: HashMap<FnId, FuncId>,
     /// The places code comes from: a file and an offset in it, numbered by the source location
     /// (less one) the lowering gives that code.
     places: Vec<(FileId, u32)>,

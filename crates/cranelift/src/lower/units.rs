@@ -54,15 +54,15 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use moddil_layout::TargetSpec;
-use moddil_mir::{Code, Instance, Instances, Shim};
-use moddil_sema::{Database, Item, ItemTree, ModId, Program, Ty};
+use moddil_mir::{Code, Instance, Shim};
+use moddil_sema::{Database, Item, Program, Ty};
 use sha2::{Digest, Sha256};
 
 use super::build::LISTED;
 use super::frozen::{Does, Values};
 use super::{Code as Held, Compiled, Compiler, Ready, Site, Threads, files_of};
 use crate::backend::Target;
-use moddil_backend::parts::{OWN, name_of, tag, unit_of};
+use moddil_backend::parts::{self, Division, Linked, OWN, Whose, name_of, tag, unit_of};
 use moddil_backend::{CodePart, Image};
 
 /// The symbol whose value is where an object's sites begin among the program's.
@@ -72,14 +72,9 @@ const SITE_BASE: &str = "moddil_site_base";
 /// program's.
 const DYN_BASE: &str = "moddil_dyn_base";
 
-/// Which part of a program's code a module is.
+/// Which part of a program's code a module is, and what its numbers are counted from.
 pub(super) struct Part {
-    /// Every function the program compiles to, with the name its symbol has in every part.
-    names: Rc<Instances>,
-    /// The unit of each of them.
-    units: Rc<Vec<ModId>>,
-    /// The unit this module is.
-    me: ModId,
+    of: parts::Part,
     site_base: DataId,
     /// Where the parts are loaded together. Linked together, a vtable's type number is
     /// the part's own, which nothing reads ([`build`]).
@@ -89,46 +84,24 @@ pub(super) struct Part {
     linked: Option<String>,
 }
 
+impl std::ops::Deref for Part {
+    type Target = parts::Part;
+
+    fn deref(&self) -> &parts::Part {
+        &self.of
+    }
+}
+
+/// How `code`'s function is declared in `part`.
+pub(super) fn linkage(part: &Part, code: &Code) -> Linkage {
+    match part.whose(code) {
+        Whose::Mine => Linkage::Export,
+        Whose::Theirs => Linkage::Import,
+        Whose::Local => Linkage::Local,
+    }
+}
+
 impl Part {
-    /// The program's functions, by name.
-    pub(super) fn names(&self) -> &Instances {
-        &self.names
-    }
-
-    /// Whether this part defines `code`'s function. One the program's list does not have is
-    /// defined where it is named.
-    pub(super) fn has(&self, code: &Code) -> bool {
-        (self.names.index_of(code)).is_none_or(|i| self.units[i] == self.me)
-    }
-
-    /// The name of `code`'s symbol.
-    pub(super) fn symbol(&self, items: &ItemTree, code: &Code) -> String {
-        match self.names.index_of(code) {
-            Some(i) => self.names.symbol(i).to_string(),
-            None => {
-                let mut own = Instances::default();
-                let (i, _) = own.reach(items, code);
-                own.symbol(i).to_string()
-            }
-        }
-    }
-
-    /// The name of the second form of `code`'s function, which a vtable's slot holds
-    /// ([`Compiler::declare_for_slot`]).
-    pub(super) fn in_slot(&self, items: &ItemTree, code: &Code) -> String {
-        format!("{}$status", self.symbol(items, code))
-    }
-
-    /// How `code`'s function is declared here: defined for the others, another's, or,
-    /// one the program's list does not have, this part's alone.
-    pub(super) fn linkage(&self, code: &Code) -> Linkage {
-        match self.names.index_of(code) {
-            Some(i) if self.units[i] == self.me => Linkage::Export,
-            Some(_) => Linkage::Import,
-            None => Linkage::Local,
-        }
-    }
-
     /// What a site's number is counted from: a symbol whose value it is, where the parts
     /// are loaded, or a word that holds it, where they are linked.
     pub(super) fn site_base(&self) -> (DataId, bool) {
@@ -509,16 +482,10 @@ fn lower<'db>(
     };
     let items = moddil_sema::item_tree(db, program);
     let files = program.files(db);
-    let units: Vec<ModId> = (reached.instances.iter())
-        .map(|(code, _)| unit_of(items, files, code))
-        .collect();
-    let units = Rc::new(units);
-    let names = Rc::new(reached.instances);
+    let all = Division::new(reached.instances, items, files);
     let flag = |flags: &[bool], i: usize| flags.get(i).copied().unwrap_or(false);
     // The program's own first, which has the entries; then the others, in their order.
-    let mut order: Vec<ModId> = units.iter().copied().filter(|u| *u != OWN).collect();
-    order.sort_unstable();
-    order.dedup();
+    let mut order = all.others();
     order.insert(0, OWN);
     let made = format!(
         "a part {threads:?} {} linked {linked}",
@@ -537,9 +504,7 @@ fn lower<'db>(
                 .map_err(CompileError::internal)
         };
         let part = Part {
-            names: names.clone(),
-            units: units.clone(),
-            me,
+            of: parts::Part::new(all.clone(), me),
             site_base: match &linked {
                 Some(tag) => import(&format!("{SITE_BASE}${tag}"))?,
                 None => import(SITE_BASE)?,
@@ -569,13 +534,9 @@ fn lower<'db>(
         } else {
             None
         };
-        // Its functions, in the order of their names: the same object whatever order the
-        // program reaches them in.
-        let mut mine: Vec<usize> = (0..names.len()).filter(|&i| units[i] == me).collect();
-        mine.sort_unstable_by_key(|&i| names.symbol(i));
         let mut functions = 0;
-        for i in mine {
-            let code = names.code(i);
+        for i in all.of_unit(me) {
+            let code = all.names().code(i);
             if flag(&reached.own, i) {
                 let (_, _, ret) = c.declare_body(code)?;
                 functions += 1;
@@ -629,7 +590,7 @@ fn lower<'db>(
     let (mut objects, mut kept) = (Vec::new(), Vec::new());
     for ((key, name, functions, mut c), before) in lowered.into_iter().zip(before) {
         let sites = std::mem::take(&mut c.sites);
-        let dyn_types = std::mem::take(&mut c.dyn_types);
+        let dyn_types = c.made.take_dyn_types();
         whole.parts.push((
             key.clone(),
             name.clone(),
@@ -702,15 +663,6 @@ pub(super) fn compile<'db>(
     Ok(Some(compiled))
 }
 
-/// What is kept of a built program whose objects are a mod's code each, under the key of
-/// the program whole: the parts (each one's key, its name and how many functions it has),
-/// and the object of what is the program's alone ([`build`]).
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Linked {
-    parts: Vec<(String, String, usize)>,
-    tables: Vec<u8>,
-}
-
 /// The objects a debug build of `main` links, a mod's code each ([`lower`], for target
 /// `how.target`, position independent), and last the object of what is the program's alone,
 /// made on every build that is not of the program as it was: the tables a trap is reported
@@ -733,7 +685,7 @@ pub(crate) fn build(
     let made_as = format!("parts {made_as}");
     let keys = |whole: &[u8]| {
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
-        Some(whole.parts.into_iter().map(|p| p.0).collect())
+        Some(whole.keys())
     };
     if let Some((whole, mut objects)) =
         moddil_check::cache::made_of_units(db, program, &made_as, &keys)
@@ -767,7 +719,7 @@ pub(crate) fn build(
         },
     )?;
     let ret = &l.rets[0];
-    c.dyn_types = l.whole.dyn_types;
+    c.made.set_dyn_types(l.whole.dyn_types);
     if c.shows_dyn(ret)? {
         return Ok(None);
     }

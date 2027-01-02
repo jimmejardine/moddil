@@ -21,6 +21,7 @@ that differs is a backend's.
   body being lowered.
 - `src/step.rs`: `Steps`, the statements and terminators, from which all the rest is called.
 - `src/declared.rs`: `Declared`, the functions a backend has declared and those still to compile.
+- `src/made.rs`: `Made`, the data and the shims it has made once for all the code that names them.
 
 ## What must stay true
 

@@ -34,13 +34,13 @@ pub(crate) mod shim;
 use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
+use moddil_backend::parts::Whose;
 use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
-use moddil_lower::{Declared, Form, Threads, is_closure, types_of};
-use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Site, Slot};
+use moddil_lower::{Declared, Form, Made, Threads, is_closure, types_of};
+use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Shim, Site, Slot};
 use moddil_rt::{Abi, RtData, RtFn};
-use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, LangType, ModId, Program, TraitRef, Ty};
+use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, LangType, Program, TraitRef, Ty};
 
 use crate::ffi::{self, Type, Value};
 use crate::ir::Ir;
@@ -57,49 +57,13 @@ pub(crate) enum Link {
 
 /// Which part of a program's code a module is, where a release build's code is an object
 /// for each mod that has some of it (`crate::parts`, as `moddil_cranelift`'s `lower/units.rs`
-/// has a debug build's): every function the program compiles to, with the name its symbol
-/// has in every part and the unit it is of, and the unit this module is.
+/// has a debug build's).
 pub(crate) struct Part {
-    pub(crate) names: Rc<Instances>,
-    pub(crate) units: Rc<Vec<ModId>>,
-    pub(crate) me: ModId,
+    pub(crate) of: moddil_backend::parts::Part,
     /// The part's name among those linked, which its symbols of the program's tables have.
     pub(crate) tag: String,
     /// Where the part's sites begin among the program's.
     pub(crate) site_base: u32,
-}
-
-/// Whose a function is, in a part of a program's code.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Whose {
-    /// This part's, which the others call by its name.
-    Mine,
-    /// Another part's.
-    Theirs,
-    /// One the program's list does not have: this part's alone.
-    Local,
-}
-
-impl Part {
-    fn whose(&self, code: &Code) -> Whose {
-        match self.names.index_of(code) {
-            Some(i) if self.units[i] == self.me => Whose::Mine,
-            Some(_) => Whose::Theirs,
-            None => Whose::Local,
-        }
-    }
-
-    /// The name of `code`'s symbol, in every part.
-    fn symbol(&self, items: &ItemTree, code: &Code) -> String {
-        match self.names.index_of(code) {
-            Some(i) => self.names.symbol(i).to_string(),
-            None => {
-                let mut own = Instances::default();
-                let (i, _) = own.reach(items, code);
-                own.symbol(i).to_string()
-            }
-        }
-    }
 }
 
 /// How deep the copies of other parts' functions go, each there for LLVM to inline: a
@@ -147,19 +111,8 @@ pub(crate) struct Compiler<'db> {
     declared: Declared<Func>,
     pub(crate) roots: Vec<Instance>,
     pub(crate) sites: Vec<Site>,
-    strs: HashMap<String, Value>,
-    vtables: HashMap<(Ty, TraitRef), Value>,
-    pub(crate) dyn_types: Vec<Ty>,
-    /// Each `const` item's slot: its state, then its value.
-    statics: HashMap<(FnId, Vec<Ty>), Value>,
-    /// Each value computed when compiling, written as data: a const item's, or a
-    /// `const { }` block's.
-    frozen: HashMap<(Item, Vec<Ty>), Value>,
-    tramps: HashMap<Ty, Value>,
-    c_drops: HashMap<Ty, Value>,
-    /// The C functions declared, and the wrappers C calls Moddil functions through.
-    foreigns: HashMap<FnId, (Value, c::CSig)>,
-    callbacks: HashMap<FnId, Value>,
+    /// What it has made once for all the code that names it.
+    pub(crate) made: Made<Value, Value, (Value, c::CSig)>,
     /// In an object a linker links: its frames' table, and what registers it.
     frames_table: Option<Value>,
     register: Option<Value>,
@@ -224,15 +177,7 @@ impl<'db> Compiler<'db> {
             declared: Declared::default(),
             roots: Vec::new(),
             sites: Vec::new(),
-            strs: HashMap::new(),
-            vtables: HashMap::new(),
-            dyn_types: Vec::new(),
-            statics: HashMap::new(),
-            frozen: HashMap::new(),
-            tramps: HashMap::new(),
-            c_drops: HashMap::new(),
-            foreigns: HashMap::new(),
-            callbacks: HashMap::new(),
+            made: Made::default(),
             frames_table: None,
             register: None,
             rt: HashMap::new(),
@@ -537,9 +482,9 @@ impl<'db> Compiler<'db> {
         let ty = self.signature(&params, &ret, is_closure(code), status)?;
         // In a part of the program's code it is the part's if the part has it, and
         // another's to define if not, under the name every part calls it by.
-        let names = self.part.as_ref().map(|part| &*part.names);
+        let names = self.part.as_ref().map(|part| part.of.names());
         let name = self.declared.name(self.items, code, names);
-        let whose = (self.part.as_ref()).map_or(Whose::Mine, |part| part.whose(code));
+        let whose = (self.part.as_ref()).map_or(Whose::Mine, |part| part.of.whose(code));
         let name = match whose {
             Whose::Local => self.alone(&name),
             _ => name,
@@ -602,10 +547,7 @@ impl<'db> Compiler<'db> {
         let (params, ret) = types_of(&body);
         let ty = self.signature(&params, &ret, is_closure(code), true)?;
         let (name, whose) = match &self.part {
-            Some(part) => (
-                format!("{}$status", part.symbol(self.items, code)),
-                part.whose(code),
-            ),
+            Some(part) => (part.of.in_slot(self.items, code), part.of.whose(code)),
             None => (self.declared.name_in_slot(self.items, code), Whose::Mine),
         };
         let name = match whose {
@@ -728,14 +670,14 @@ impl<'db> Compiler<'db> {
 
     /// The data holding text `t`'s bytes.
     pub(crate) fn text_data(&mut self, t: &str) -> Value {
-        if let Some(d) = self.strs.get(t) {
-            return *d;
+        if let Some(d) = self.made.text(t) {
+            return d;
         }
         // At least a byte, so that the text has an address of its own.
         let mut bytes = t.as_bytes().to_vec();
         bytes.push(0);
         let g = self.emit(&Data::new(bytes, 1));
-        self.strs.insert(t.to_string(), g);
+        self.made.add_text(t, g);
         g
     }
 
@@ -746,29 +688,30 @@ impl<'db> Compiler<'db> {
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Value, CompileError> {
-        let key = (f, targs.to_vec());
-        if let Some(g) = self.statics.get(&key) {
-            return Ok(*g);
+        if let Some(g) = self.made.slot(f, targs) {
+            return Ok(g);
         }
         let l = self.layouts.of(ty)?;
         let slot = moddil_layout::statics::slot(&l);
         // One for the whole program: in a part of its code, the slot is of the part that
         // has the const's function, under its name with `$slot`, and the others name it.
         let code = Code::Item(Instance::new(Item::Fn(f), targs.to_vec()));
-        let g = match (self.part.as_ref()).map(|p| (p.whose(&code), p.symbol(self.items, &code))) {
+        let g = match (self.part.as_ref())
+            .map(|p| (p.of.whose(&code), p.of.const_slot(self.items, &code)))
+        {
             None | Some((Whose::Local, _)) => self.emit(&slot),
             Some((Whose::Mine, name)) => {
-                let g = self.emit(&slot.named(&format!("{name}$slot")));
+                let g = self.emit(&slot.named(&name));
                 self.ir.set_hidden(g);
                 g
             }
             Some((Whose::Theirs, name)) => {
-                let g = self.ir.extern_global(&format!("{name}$slot"));
+                let g = self.ir.extern_global(&name);
                 self.ir.set_hidden(g);
                 g
             }
         };
-        self.statics.insert(key, g);
+        self.made.add_slot(f, targs, g);
         Ok(g)
     }
 
@@ -788,14 +731,12 @@ impl<'db> Compiler<'db> {
     }
 
     /// The vtable of `ty` for `tr` ([`Mono::vtable`]): declared the first time it is asked
-    /// for. Its number is its place in [`Compiler::dyn_types`].
+    /// for. Its number is its place in [`Made::dyn_types`].
     pub(crate) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<Value, CompileError> {
-        let key = (ty.clone(), tr.clone());
-        if let Some(d) = self.vtables.get(&key) {
-            return Ok(*d);
+        if let Some(d) = self.made.vtable(ty, tr) {
+            return Ok(d);
         }
-        let n = self.dyn_types.len() as u64;
-        self.dyn_types.push(ty.clone());
+        let n = self.made.number(ty);
         let l = self.layouts.of(ty)?;
         let described = self.mono.vtable(ty, tr, n, &l, self.layouts.word_bytes());
         // Declared (and kept) before it is filled, so that a supertrait's vtable naming it
@@ -803,7 +744,7 @@ impl<'db> Compiler<'db> {
         let g = self
             .ir
             .declare_global(self.datum_type(&described), 8, false);
-        self.vtables.insert(key, g);
+        self.made.add_vtable(ty, tr, g);
         let mut slots = HashMap::new();
         let methods = self.dyn_methods(ty, tr);
         for ((m, _), slot) in methods.iter().zip(self.mono.slots(ty, tr)) {
@@ -880,7 +821,12 @@ impl<'db> Compiler<'db> {
     pub(crate) fn listed(self) -> (Instances, Vec<Code>, Vec<FnId>) {
         let (names, mut in_slots) = self.declared.into_parts();
         in_slots.sort_by_cached_key(|c| moddil_mir::symbol(self.items, c));
-        let mut callbacks: Vec<FnId> = self.callbacks.into_keys().collect();
+        let mut callbacks: Vec<FnId> = (self.made.shims())
+            .filter_map(|shim| match shim {
+                Shim::Callback(f) => Some(*f),
+                _ => None,
+            })
+            .collect();
         callbacks.sort_unstable();
         (names, in_slots, callbacks)
     }

@@ -179,7 +179,7 @@ pub(crate) fn compile_in<'db>(
         entries,
         sites: c.sites,
         items: c.items,
-        dyn_types: c.dyn_types,
+        dyn_types: c.made.take_dyn_types(),
         files: files_of(db, program),
         _unwinding: vec![unwinding],
         kept: false,
@@ -317,11 +317,11 @@ impl<M: Target> Compiler<'_, M> {
     /// Whether showing `main`'s result `ret` reads a vtable's type number: a result that is
     /// shown, with a `dyn` value in it.
     pub(crate) fn shows_dyn(&mut self, ret: &Ty) -> Result<bool, CompileError> {
-        if !self.shows(ret)? || self.dyn_types.is_empty() {
+        if !self.shows(ret)? || self.made.dyn_types().is_empty() {
             return Ok(false);
         }
         let show =
-            moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word());
+            moddil_backend::show::Show::new(self.items, self.made.dyn_types(), self.layouts.word());
         Ok(!show.table(ret).0.dyns.is_empty())
     }
 
@@ -331,9 +331,12 @@ impl<M: Target> Compiler<'_, M> {
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();
         if shown {
-            let (table, root) =
-                moddil_backend::show::Show::new(self.items, &self.dyn_types, self.layouts.word())
-                    .table(ret);
+            let (table, root) = moddil_backend::show::Show::new(
+                self.items,
+                self.made.dyn_types(),
+                self.layouts.word(),
+            )
+            .table(ret);
             let bytes = table.encode();
             types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             types.extend_from_slice(&u64::from(root).to_le_bytes());

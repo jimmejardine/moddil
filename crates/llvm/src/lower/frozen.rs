@@ -56,9 +56,8 @@ impl Compiler<'_> {
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Option<Value>, CompileError> {
-        let key = (Item::Fn(f), targs.to_vec());
-        if let Some(d) = self.frozen.get(&key) {
-            return Ok(Some(*d));
+        if let Some(d) = self.made.value(Item::Fn(f), targs) {
+            return Ok(Some(d));
         }
         let name = self.items.fns[f].name.clone();
         let made = if targs.is_empty() {
@@ -74,7 +73,7 @@ impl Compiler<'_> {
                 Err(_) => return Ok(None),
             }
         };
-        self.frozen.insert(key, made);
+        self.made.add_value(Item::Fn(f), targs, made);
         Ok(Some(made))
     }
 
@@ -87,12 +86,11 @@ impl Compiler<'_> {
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<Value, CompileError> {
-        let key = (item, targs.to_vec());
-        if let Some(d) = self.frozen.get(&key) {
-            return Ok(*d);
+        if let Some(d) = self.made.value(item, targs) {
+            return Ok(d);
         }
         let made = self.freeze(item, "a `const { }` block", targs, ty)?;
-        self.frozen.insert(key, made);
+        self.made.add_value(item, targs, made);
         Ok(made)
     }
 }

@@ -156,7 +156,7 @@ fn lower_with<'db, M: Target>(
         entries: b.entries,
         sites: b.c.sites,
         items: b.c.items,
-        dyn_types: b.c.dyn_types,
+        dyn_types: b.c.made.take_dyn_types(),
         files,
     })
 }

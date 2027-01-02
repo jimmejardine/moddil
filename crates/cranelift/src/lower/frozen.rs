@@ -121,13 +121,12 @@ impl<M: Target> Compiler<'_, M> {
         if !targs.is_empty() {
             // A generic or trait's const, for this instance (`comptime.static.1`): one whose
             // value static data cannot hold is computed when it is first used.
-            let key = (Item::Fn(f), targs.to_vec());
-            if let Some(d) = self.blocks.get(&key) {
-                return Ok(Some(*d));
+            if let Some(d) = self.made.value(Item::Fn(f), targs) {
+                return Ok(Some(d));
             }
             return Ok(match self.freeze(Item::Fn(f), &name, targs, ty) {
                 Ok(id) => {
-                    self.blocks.insert(key, id);
+                    self.made.add_value(Item::Fn(f), targs, id);
                     Some(id)
                 }
                 Err(_) => None,
@@ -136,11 +135,11 @@ impl<M: Target> Compiler<'_, M> {
         if !self.items.is_frozen_const(f) {
             return Ok(None);
         }
-        if let Some(d) = self.statics.get(&(f, Vec::new())) {
-            return Ok(Some(*d));
+        if let Some(d) = self.made.value(Item::Fn(f), &[]) {
+            return Ok(Some(d));
         }
         let id = self.freeze(Item::Fn(f), &name, &[], ty)?;
-        self.statics.insert((f, Vec::new()), id);
+        self.made.add_value(Item::Fn(f), &[], id);
         Ok(Some(id))
     }
 
@@ -152,12 +151,11 @@ impl<M: Target> Compiler<'_, M> {
         targs: &[Ty],
         ty: &Ty,
     ) -> Result<DataId, CompileError> {
-        let key = (item, targs.to_vec());
-        if let Some(d) = self.blocks.get(&key) {
-            return Ok(*d);
+        if let Some(d) = self.made.value(item, targs) {
+            return Ok(d);
         }
         let id = self.freeze(item, "a `const { }` block", targs, ty)?;
-        self.blocks.insert(key, id);
+        self.made.add_value(item, targs, id);
         Ok(id)
     }
 

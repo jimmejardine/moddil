@@ -15,6 +15,7 @@ use super::Compiler;
 use super::data;
 use super::units;
 use crate::backend::Target;
+use moddil_backend::parts::Whose;
 
 impl<'db, M: Target> Compiler<'db, M> {
     /// The types of the errors entry point `item` can fail with: its body's error set
@@ -112,7 +113,11 @@ impl<'db, M: Target> Compiler<'db, M> {
         let (name, linkage, mine) = match &self.part {
             Some(part) => {
                 let mine = part.has(code);
-                (part.in_slot(self.items, code), part.linkage(code), mine)
+                (
+                    part.in_slot(self.items, code),
+                    units::linkage(part, code),
+                    mine,
+                )
             }
             None => (
                 self.declared.name_in_slot(self.items, code),
@@ -189,10 +194,10 @@ impl<'db, M: Target> Compiler<'db, M> {
         // Under its own name, which a profile, a debugger and a linker's map show: it is this
         // module's alone. In a part of the program's code it is the part's if the part has
         // it, and another's to define if not, under the name every part calls it by.
-        let names = self.part.as_ref().map(units::Part::names);
+        let names = self.part.as_ref().map(|part| part.names());
         let name = self.declared.name(self.items, code, names);
         let (linkage, mine) = match &self.part {
-            Some(part) => (part.linkage(code), part.has(code)),
+            Some(part) => (units::linkage(part, code), part.has(code)),
             None => (Linkage::Local, true),
         };
         let id = self
@@ -219,41 +224,39 @@ impl<'db, M: Target> Compiler<'db, M> {
         targs: &[Ty],
         layout: &moddil_layout::Layout,
     ) -> Result<DataId, CompileError> {
-        let key = (f, targs.to_vec());
-        if let Some(d) = self.statics.get(&key) {
-            return Ok(*d);
+        if let Some(d) = self.made.slot(f, targs) {
+            return Ok(d);
         }
         let slot = moddil_layout::statics::slot(layout);
         let d = match &self.part {
             None => data::emit(&mut self.module, &slot)?,
             Some(part) => {
                 let code = Code::Item(Instance::new(Item::Fn(f), targs.to_vec()));
-                let name = format!("{}$slot", part.symbol(self.items, &code));
-                if part.linkage(&code) == Linkage::Local {
-                    data::emit(&mut self.module, &slot)?
-                } else if part.has(&code) {
-                    data::emit(&mut self.module, &slot.named(&name))?
-                } else {
-                    self.module
+                let name = part.const_slot(self.items, &code);
+                match part.whose(&code) {
+                    Whose::Local => data::emit(&mut self.module, &slot)?,
+                    Whose::Mine => data::emit(&mut self.module, &slot.named(&name))?,
+                    Whose::Theirs => self
+                        .module
                         .declare_data(&name, Linkage::Import, true, false)
-                        .map_err(|e| CompileError::internal(format!("{name}: {e}")))?
+                        .map_err(|e| CompileError::internal(format!("{name}: {e}")))?,
                 }
             }
         };
-        self.statics.insert(key, d);
+        self.made.add_slot(f, targs, d);
         Ok(d)
     }
 
     /// The data holding text `t`'s bytes.
     pub(super) fn text_data(&mut self, t: &str) -> Result<DataId, CompileError> {
-        if let Some(d) = self.strs.get(t) {
-            return Ok(*d);
+        if let Some(d) = self.made.text(t) {
+            return Ok(d);
         }
         // At least a byte, so that the text has an address of its own.
         let mut bytes = t.as_bytes().to_vec();
         bytes.push(0);
         let id = data::emit(&mut self.module, &Data::new(bytes, 1))?;
-        self.strs.insert(t.to_string(), id);
+        self.made.add_text(t, id);
         Ok(id)
     }
 

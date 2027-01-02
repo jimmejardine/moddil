@@ -1,7 +1,9 @@
 //! Which part of a program's code a function is compiled in, where the code is an object for each
 //! mod that has some of it.
 
-use moddil_mir::{Code, Instance};
+use std::rc::Rc;
+
+use moddil_mir::{Code, Instance, Instances};
 use moddil_sema::{FileId, Item, ItemTree, ModId, ProgramFile, Src, Ty};
 use sha2::{Digest, Sha256};
 
@@ -92,6 +94,135 @@ pub fn unit_of(items: &ItemTree, files: &[ProgramFile], code: &Code) -> ModId {
         return OWN;
     }
     home.or_else(|| named.into_iter().max()).unwrap_or(PRELUDE)
+}
+
+/// Every function a program compiles to, with the name its symbol has in every part, and the unit
+/// each is of.
+pub struct Division {
+    names: Instances,
+    /// The unit of each of `names`.
+    units: Vec<ModId>,
+}
+
+impl Division {
+    /// The functions `names` lists, each in its unit ([`unit_of`]).
+    pub fn new(names: Instances, items: &ItemTree, files: &[ProgramFile]) -> Rc<Division> {
+        let units = (names.iter())
+            .map(|(code, _)| unit_of(items, files, code))
+            .collect();
+        Rc::new(Division { names, units })
+    }
+
+    /// The functions, by name.
+    pub fn names(&self) -> &Instances {
+        &self.names
+    }
+
+    /// The units that have some of the code but the program's own, in their order.
+    pub fn others(&self) -> Vec<ModId> {
+        let mut units: Vec<ModId> = self.units.iter().copied().filter(|u| *u != OWN).collect();
+        units.sort_unstable();
+        units.dedup();
+        units
+    }
+
+    /// The unit of `code`'s function: the program's own for one that is not listed.
+    pub fn unit(&self, code: &Code) -> ModId {
+        self.names.index_of(code).map_or(OWN, |i| self.units[i])
+    }
+
+    /// The functions of unit `unit`, each by its index in [`Division::names`], in the order of
+    /// their names: a part is the same whatever order the program reaches them in.
+    pub fn of_unit(&self, unit: ModId) -> Vec<usize> {
+        let mut mine: Vec<usize> = (0..self.names.len())
+            .filter(|&i| self.units[i] == unit)
+            .collect();
+        mine.sort_unstable_by_key(|&i| self.names.symbol(i));
+        mine
+    }
+}
+
+/// Whose a function is, in a part of a program's code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Whose {
+    /// This part's, which the others call by its name.
+    Mine,
+    /// Another part's.
+    Theirs,
+    /// One the program's list does not have: this part's alone, defined where it is named.
+    Local,
+}
+
+/// Which part of a program's code a module is.
+pub struct Part {
+    all: Rc<Division>,
+    /// The unit this module is.
+    me: ModId,
+}
+
+impl Part {
+    /// Unit `me`'s, of the code `all`.
+    pub fn new(all: Rc<Division>, me: ModId) -> Part {
+        Part { all, me }
+    }
+
+    /// The program's functions, by name.
+    pub fn names(&self) -> &Instances {
+        &self.all.names
+    }
+
+    /// Whose `code`'s function is.
+    pub fn whose(&self, code: &Code) -> Whose {
+        match self.all.names.index_of(code) {
+            Some(i) if self.all.units[i] == self.me => Whose::Mine,
+            Some(_) => Whose::Theirs,
+            None => Whose::Local,
+        }
+    }
+
+    /// Whether this part defines `code`'s function.
+    pub fn has(&self, code: &Code) -> bool {
+        self.whose(code) != Whose::Theirs
+    }
+
+    /// The name of `code`'s symbol, in every part.
+    pub fn symbol(&self, items: &ItemTree, code: &Code) -> String {
+        match self.all.names.index_of(code) {
+            Some(i) => self.all.names.symbol(i).to_string(),
+            None => {
+                let mut own = Instances::default();
+                let (i, _) = own.reach(items, code);
+                own.symbol(i).to_string()
+            }
+        }
+    }
+
+    /// The name of the second form of `code`'s function, which a vtable's slot holds.
+    pub fn in_slot(&self, items: &ItemTree, code: &Code) -> String {
+        format!("{}$status", self.symbol(items, code))
+    }
+
+    /// The name of the slot of the const item whose function is `code`'s, which is of the part
+    /// that has the function.
+    pub fn const_slot(&self, items: &ItemTree, code: &Code) -> String {
+        format!("{}$slot", self.symbol(items, code))
+    }
+}
+
+/// What is kept of a program built from parts, under the key of the program whole.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Linked {
+    /// Each part's key, its name and how many functions it has.
+    pub parts: Vec<(String, String, usize)>,
+    /// The object of what is the program's alone.
+    pub tables: Vec<u8>,
+}
+
+impl Linked {
+    /// The keys of its parts.
+    pub fn keys(self) -> Vec<String> {
+        self.parts.into_iter().map(|p| p.0).collect()
+    }
 }
 
 /// The name of unit `unit`'s part: its mod's, or the prelude's.

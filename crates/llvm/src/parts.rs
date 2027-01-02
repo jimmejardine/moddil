@@ -24,10 +24,9 @@
 
 use moddil_cast::Fit;
 use moddil_mir::CompileError;
-use moddil_sema::{FileId, FnId, ModId};
-use std::rc::Rc;
+use moddil_sema::{FileId, FnId};
 
-use moddil_backend::parts::{OWN, PRELUDE, name_of, tag, unit_of};
+use moddil_backend::parts::{self, Division, Linked, OWN, PRELUDE, name_of, tag};
 use moddil_backend::{Build, BuiltParts, CodePart, Native};
 use moddil_mir::Site;
 use moddil_sema::{Database, Item, LangType, Program, Ty};
@@ -48,15 +47,6 @@ fn room(sites: usize) -> u32 {
 
 /// The function that registers every part's table of frames.
 pub(crate) const REGISTER: &str = "moddil_register_frames_all";
-
-/// What is kept of a program built from parts, under the key of the program whole: each
-/// part's key, its name and how many functions it has, and the object of the program's
-/// tables.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Linked {
-    parts: Vec<(String, String, usize)>,
-    tables: Vec<u8>,
-}
 
 /// A part's object and the object of its table of frames, as one entry of the cache.
 fn packed(object: &[u8], frames: &[u8]) -> Vec<u8> {
@@ -90,7 +80,7 @@ pub fn build_parts(
     how: Build,
     made_as: &str,
 ) -> Result<Option<BuiltParts>, Native> {
-    if moddil_backend::parts::whole() || !moddil_check::cache::keeps() {
+    if parts::whole() || !moddil_check::cache::keeps() {
         return Ok(None);
     }
     built(db, program, index, how, made_as).map_err(Native::Unsupported)
@@ -106,7 +96,7 @@ fn built(
     let made_as = format!("parts {made_as}");
     let keys = |whole: &[u8]| {
         let whole = postcard::from_bytes::<Linked>(whole).ok()?;
-        Some(whole.parts.into_iter().map(|p| p.0).collect())
+        Some(whole.keys())
     };
     if let Some((whole, units)) = moddil_check::cache::made_of_units(db, program, &made_as, &keys)
         && let Ok(whole) = postcard::from_bytes::<Linked>(&whole)
@@ -138,51 +128,39 @@ fn built(
         let mut c = compiler(None)?;
         let ret = c.build(&[main])?[0].ret.clone();
         let (names, in_slots, callbacks) = c.listed();
-        (Rc::new(names), in_slots, callbacks, ret)
+        (names, in_slots, callbacks, ret)
     };
     let items = moddil_sema::item_tree(db, program);
     let files = program.files(db);
-    let units: Vec<ModId> = (names.iter())
-        .map(|(code, _)| unit_of(items, files, code))
-        .collect();
-    let units = Rc::new(units);
-    let unit_of_code = |code: &moddil_mir::Code| names.index_of(code).map_or(OWN, |i| units[i]);
+    let all = Division::new(names, items, files);
     // The program's own last: a part's sites begin after the room of those before it, and
     // the program's own is the one that changes. The prelude's first, then each mod's.
-    let mut order: Vec<ModId> = units.iter().copied().filter(|u| *u != OWN).collect();
-    order.sort_unstable_by(|a, b| b.cmp(a));
-    order.dedup();
-    let prelude = order.iter().take_while(|u| **u == PRELUDE).count();
-    order[prelude..].reverse();
+    let mut order = all.others();
+    order.sort_by_key(|u| *u != PRELUDE);
     order.push(OWN);
     let mut lowered = Vec::new();
     let mut site_base = 0u32;
     for &me in &order {
         let name = name_of(items, me);
         let part = Part {
-            names: names.clone(),
-            units: units.clone(),
-            me,
+            of: parts::Part::new(all.clone(), me),
             tag: tag(&name),
             site_base,
         };
         let mut c = compiler(Some(part))?;
         c.begin();
-        // Its functions, in the order of their names: the same module whatever order the
-        // program reaches them in.
-        let mut mine: Vec<usize> = (0..names.len()).filter(|&i| units[i] == me).collect();
-        mine.sort_unstable_by_key(|&i| names.symbol(i));
+        let mine = all.of_unit(me);
         let mut functions = mine.len();
         for i in mine {
-            c.declare_body(names.code(i))?;
+            c.declare_body(all.names().code(i))?;
         }
-        for code in in_slots.iter().filter(|code| unit_of_code(code) == me) {
+        for code in in_slots.iter().filter(|code| all.unit(code) == me) {
             c.declare_for_slot(code, true)?;
             functions += 1;
         }
         for &f in &callbacks {
             let code = moddil_mir::Code::Item(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
-            if unit_of_code(&code) == me {
+            if all.unit(&code) == me {
                 c.fn_pointer(f)?;
             }
         }
@@ -213,7 +191,7 @@ fn built(
         tags.push(tag(&name));
         sites.resize(base as usize, unused.clone());
         sites.append(&mut c.sites);
-        dyn_types.append(&mut c.dyn_types);
+        dyn_types.append(&mut c.made.take_dyn_types());
         let before = before
             .and_then(|mut parts| parts.pop())
             .and_then(|bytes| unpacked(&bytes));
@@ -247,7 +225,7 @@ fn built(
         }
     }
     c.sites = sites;
-    c.dyn_types = dyn_types;
+    c.made.set_dyn_types(dyn_types);
     c.exit_code(&ret)?;
     c.site_tables(&files_of(db, program));
     c.run_options(how.parallel, how.workers);

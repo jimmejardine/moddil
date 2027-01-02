@@ -1177,6 +1177,7 @@ dependencies = [
  "moddil-syntax",
  "object",
  "region",
+ "serde",
  "sha2",
 ]
 
@@ -1418,7 +1419,6 @@ dependencies = [
  "moddil-syntax",
  "object",
  "postcard",
- "serde",
  "sha2",
 ]
 

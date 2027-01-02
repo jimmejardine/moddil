@@ -87,7 +87,7 @@ pub(crate) fn compile_kept<'db>(
     let beside = Beside {
         entries,
         sites: c.sites,
-        dyn_types: c.dyn_types,
+        dyn_types: c.made.take_dyn_types(),
     };
     let object = c.module.finish().emit().map_err(CompileError::internal)?;
     let written = postcard::to_stdvec(&beside).map_err(CompileError::internal)?;
