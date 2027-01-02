@@ -566,26 +566,69 @@ const KERNEL_PAGES: [KernelPage; 9] = [
 
 /// The kernel test's page `name` on the machine's own GPU, where Chrome gives a page one: it
 /// says what it says on the software adapter, which is what the CPU simulator draws. Skipped,
-/// saying so, on a machine without one.
+/// saying so, on a machine without one, which is asked first: a page need not end soon on what
+/// Chrome gives it there instead (three did not in 300 s, on a CI runner).
 fn on_a_hardware_gpu(name: &str) {
     let Some(chrome) = chrome() else {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let page = KERNEL_PAGES.iter().find(|(_, page, _)| *page == name);
-    let (project, name, holds) = page.expect("a kernel test's page");
-    let dom = on_webgpu(chrome, project, name, Adapter::Hardware);
-    let Some((_, adapter)) = dom.split_once("data-gpu-adapter=\"") else {
-        eprintln!("skipped: Chrome gives a page no WebGPU adapter here");
-        return;
-    };
-    let adapter = adapter.split('"').next().unwrap_or_default();
+    let adapter = adapter_given(chrome, Adapter::Hardware, name);
     if !adapter.starts_with("hardware") {
         eprintln!("skipped: no hardware GPU, the adapter is `{adapter}`");
         return;
     }
+    let page = KERNEL_PAGES.iter().find(|(_, page, _)| *page == name);
+    let (project, name, holds) = page.expect("a kernel test's page");
+    let dom = on_webgpu(chrome, project, name, Adapter::Hardware);
     eprintln!("{project} on `{adapter}`");
     holds(&dom);
+}
+
+/// A page that asks for a WebGPU adapter and says which it is given, as the glue does
+/// (`crates/wasm/src/js/gpu.mjs`), or that it is given none, or none within half a minute.
+const ASKS_FOR_AN_ADAPTER: &str = "<!doctype html><body><script type=\"module\">
+const late = new Promise((r) => setTimeout(() => r('late'), 30000));
+let said = 'none';
+try {
+  const adapter = await Promise.race([navigator.gpu?.requestAdapter(), late]);
+  if (adapter === 'late') {
+    said = 'none within 30 s';
+  } else if (adapter) {
+    const info = adapter.info ?? {};
+    const software = info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false;
+    const named = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ');
+    said = `${software ? 'software' : 'hardware'}: ${named}`;
+  }
+} catch (e) {
+  said = `none: ${e.message}`;
+}
+document.body.dataset.adapter = said;
+document.body.dataset.exit = '0';
+</script>
+";
+
+/// The WebGPU adapter `chrome` gives a page that is to have `adapter`: `hardware: …`,
+/// `software: …` or `none…`. `test` names the directory it is asked in.
+fn adapter_given(chrome: &Path, adapter: Adapter, test: &str) -> String {
+    let dir = fresh(Path::new("web-adapter").join(test));
+    write(dir.join("adapter.html"), ASKS_FOR_AN_ADAPTER);
+    let dom = page_on_webgpu(chrome, &dir, "adapter", adapter);
+    let (_, said) = dom.split_once("data-adapter=\"").expect("what it is given");
+    said.split('"').next().unwrap_or_default().to_string()
+}
+
+/// The software adapter is known for one: a test that wants a GPU is skipped on it.
+#[test]
+fn a_page_says_the_software_adapter_is_software() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let said = adapter_given(chrome, Adapter::Software, "software");
+    let none = cfg!(target_os = "macos") && said.starts_with("none");
+    eprintln!("{said}");
+    assert!(none || said.starts_with("software"), "{said}");
 }
 
 /// A test for each of the kernel tests' pages on the machine's own GPU, named for the page:
@@ -636,9 +679,15 @@ fn on_webgpu(chrome: &Path, project: &str, name: &str, adapter: Adapter) -> Stri
         .arg(dir.join(format!("{name}.mjs")))
         .ran();
     assert!(out.ok(), "{}", out.stderr);
-    let (port, done) = serve(&dir);
+    page_on_webgpu(chrome, &dir, name, adapter)
+}
+
+/// `dir`'s page `<name>.html`, once it has run in `chrome`, headless, with `adapter`'s WebGPU:
+/// its DOM.
+fn page_on_webgpu(chrome: &Path, dir: &Path, name: &str, adapter: Adapter) -> String {
+    let (port, done) = serve(dir);
     let _browser = Browser::open(
-        &dir,
+        dir,
         Command::new(chrome)
             .args([
                 "--headless=new",
