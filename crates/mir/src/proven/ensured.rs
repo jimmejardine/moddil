@@ -42,7 +42,9 @@ use std::collections::{BTreeSet, HashMap};
 use moddil_sema::{Callee, Db, Item, Owner};
 use moddil_syntax::TextRange;
 
-use super::{Cond, InBlock, Kind, Known, Le, Lin, Pass, State, ZERO, order};
+use super::facts::{Kind, Le, Lin, State, ZERO};
+use super::places::{Known, Places};
+use super::{Cond, Goal, InBlock, Pass, order};
 use crate::{
     BinOp, Call, Const, Local, Mono, Operand, Place, Projection, Rvalue, Statement, Terminator,
     TrapClass, mir,
@@ -148,7 +150,9 @@ fn ensures<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Ensures {
         return Ensures::default();
     };
     let mono = Mono::new(db, program, *program.target(db));
-    let mut found = Pass::new(&mono, body).ensures();
+    let places = Places::new(&mono, body, false);
+    let goal = Goal::Ensure(Ensuring::of(&places));
+    let mut found = Pass::over(places, goal).ensures();
     // Each clause as it is written, if a file of the program's has it.
     if let Some(file) = body.src.file()
         && let Some(file) = program.files(db).get(file.index())
@@ -193,16 +197,32 @@ pub(super) struct Pending<'db> {
     before: Vec<[Option<Value>; 2]>,
 }
 
-impl<'db> Pass<'_, 'db> {
-    /// Whether a write to `to` writes memory: through a borrow, or to a local whose address
-    /// is taken (`taken`, by anything: [`crate::Body::address_taken`]).
-    fn in_memory(taken: &[bool], to: &Place) -> bool {
-        to.is_indirect() || taken[to.local.index()]
-    }
+/// Whether a write to `to` writes memory: through a borrow, or to a local whose address
+/// is taken (`taken`, by anything: [`crate::Body::address_taken`]).
+fn in_memory(taken: &[bool], to: &Place) -> bool {
+    to.is_indirect() || taken[to.local.index()]
+}
 
+/// The local `to = r` moves the result into, if it does that: the whole of it, to be
+/// named by the clauses.
+fn takes_result(to: &Place, r: &Rvalue) -> Option<Local> {
+    match r {
+        Rvalue::Use(Operand::Move(from))
+            if from.local == Local::RETURN
+                && from.projection.is_empty()
+                && to.projection.is_empty()
+                && to.local != Local::RETURN =>
+        {
+            Some(to.local)
+        }
+        _ => None,
+    }
+}
+
+impl<'a> Places<'a, '_> {
     /// What block `b`'s terminator writes: whether anything in memory, and the places.
-    fn ends_writing(&self, b: usize) -> (bool, Vec<&Place>) {
-        match &self.body.blocks[b].terminator {
+    fn ends_writing(&self, b: usize) -> (bool, Vec<&'a Place>) {
+        match &self.body().blocks[b].terminator {
             Terminator::Call {
                 callee,
                 args,
@@ -214,7 +234,7 @@ impl<'db> Pass<'_, 'db> {
                 let reads = matches!(
                     self.known(callee, args),
                     Some(Known::SliceLen | Known::BufLen | Known::BufSlice)
-                ) || self.body.mark_call(b);
+                ) || self.body().mark_call(b);
                 let places = [dest].into_iter().chain(on_error.iter().map(|(p, _)| p));
                 (!reads, places.collect())
             }
@@ -237,10 +257,12 @@ impl<'db> Pass<'_, 'db> {
             | Terminator::Unreachable => (false, Vec::new()),
         }
     }
+}
 
+impl Ensuring {
     /// What the body's own statements say of its locals, before it is followed.
-    fn scan(&self) -> Ensuring {
-        let body = self.body;
+    fn of(places: &Places<'_, '_>) -> Ensuring {
+        let body = places.body();
         let n = body.locals.len();
         // A local a call the pass knows borrows is written by it, and is not the body's own
         // here.
@@ -257,12 +279,12 @@ impl<'db> Pass<'_, 'db> {
                     continue;
                 }
                 writes[to.local.index()] += 1;
-                if let Some(result) = Self::takes_result(to, r) {
+                if let Some(result) = takes_result(to, r) {
                     results.push(result);
                     in_cleanup += u32::from(block.cleanup);
                 }
             }
-            for place in self.ends_writing(b).1 {
+            for place in places.ends_writing(b).1 {
                 if !place.is_indirect() {
                     writes[place.local.index()] += 1;
                 }
@@ -286,14 +308,14 @@ impl<'db> Pass<'_, 'db> {
         };
         // Whether a way to each block's start may have written a parameter or memory.
         let early = |to: &Place| {
-            !(Self::in_memory(&taken, to) || (1..=body.arg_count).contains(&to.local.index()))
+            !(in_memory(&taken, to) || (1..=body.arg_count).contains(&to.local.index()))
         };
         let mut late = vec![false; body.blocks.len()];
         let mut todo: Vec<usize> = Vec::new();
         for (b, block) in body.blocks.iter().enumerate() {
-            let (memory, places) = self.ends_writing(b);
+            let (memory, written) = places.ends_writing(b);
             let quiet = !memory
-                && places.into_iter().all(early)
+                && written.into_iter().all(early)
                 && (block.statements.iter())
                     .all(|s| !matches!(s, Statement::Assign(to, _) if !early(to)));
             if !quiet {
@@ -318,35 +340,19 @@ impl<'db> Pass<'_, 'db> {
         }
     }
 
-    /// The local `to = r` moves the result into, if it does that: the whole of it, to be
-    /// named by the clauses.
-    fn takes_result(to: &Place, r: &Rvalue) -> Option<Local> {
-        match r {
-            Rvalue::Use(Operand::Move(from))
-                if from.local == Local::RETURN
-                    && from.projection.is_empty()
-                    && to.projection.is_empty()
-                    && to.local != Local::RETURN =>
-            {
-                Some(to.local)
-            }
-            _ => None,
-        }
+    /// The checks read so far were of facts that had not settled: they are read again.
+    pub(super) fn forget(&mut self) {
+        self.read.clear();
+        self.olds.clear();
     }
+}
 
+impl<'db> Pass<'_, 'db> {
     /// Whether `to = r`, in the body being read, gives the result to the local its clauses
     /// name it by: that local is then spoken of by itself, not as what the result was made of.
     pub(super) fn names_result(&self, to: &Place, r: &Rvalue) -> bool {
-        (self.ensuring.as_ref())
-            .is_some_and(|e| e.result.is_some() && Self::takes_result(to, r) == e.result)
-    }
-
-    /// The checks read so far were of facts that had not settled: they are read again.
-    pub(super) fn forget_read(&mut self) {
-        if let Some(e) = &mut self.ensuring {
-            e.read.clear();
-            e.olds.clear();
-        }
+        (self.goal.ensuring())
+            .is_some_and(|e| e.result.is_some() && takes_result(to, r) == e.result)
     }
 
     /// One side of a comparison in the body being read, if the caller can name its value.
@@ -357,8 +363,8 @@ impl<'db> Pass<'_, 'db> {
                 add: lin.add,
             });
         }
-        let e = self.ensuring.as_ref()?;
-        let d = &self.terms.data[lin.term.0 as usize];
+        let e = self.goal.ensuring()?;
+        let d = self.terms.of(lin.term);
         if d.kind == Kind::BufLen {
             return None;
         }
@@ -396,12 +402,12 @@ impl<'db> Pass<'_, 'db> {
     /// given (`old(e)`), and has no other wherever it is read. It is spoken of by itself from
     /// here, and read as that value where a clause names it.
     pub(super) fn kept_on_entry(&mut self, st: &mut State, b: usize, at: usize, to: &Place) {
-        let Some(e) = &self.ensuring else {
+        let Goal::Ensure(e) = &self.goal else {
             return;
         };
         let body = self.body;
         let quiet = |to: &Place| {
-            !(Self::in_memory(&e.taken, to) || (1..=body.arg_count).contains(&to.local.index()))
+            !(in_memory(&e.taken, to) || (1..=body.arg_count).contains(&to.local.index()))
         };
         // Not a parameter: it has the argument before its one write, which a way to a
         // clause may not pass.
@@ -418,18 +424,18 @@ impl<'db> Pass<'_, 'db> {
             let Some(t) = self.term(kind, to) else {
                 continue;
             };
-            let Some(value) = st.same.remove(&t) else {
+            let Some(value) = st.part(t) else {
                 continue;
             };
             let of = if value.term == ZERO {
                 None
             } else {
-                let d = &self.terms.data[value.term.0 as usize];
+                let d = self.terms.of(value.term);
                 let param = d.place.local.index();
                 if d.kind == Kind::BufLen || !(1..=body.arg_count).contains(&param) {
                     continue;
                 }
-                let fixed = self.ensuring.as_ref().is_some_and(|e| e.fixed[param]);
+                let fixed = self.goal.ensuring().is_some_and(|e| e.fixed[param]);
                 Some(Of {
                     base: Base::Param((param - 1).fit::<u32>()),
                     kind: d.kind,
@@ -440,7 +446,7 @@ impl<'db> Pass<'_, 'db> {
                 })
             };
             let side = Side { of, add: value.add };
-            if let Some(e) = &mut self.ensuring {
+            if let Goal::Ensure(e) = &mut self.goal {
                 e.olds.insert((kind, to.local), side);
             }
         }
@@ -457,7 +463,7 @@ impl<'db> Pass<'_, 'db> {
         cond: Result<&Cond, &Operand>,
         (class, expected, range): (TrapClass, bool, TextRange),
     ) {
-        if self.ensuring.is_none() || class != TrapClass::Postcondition {
+        if self.goal.ensuring().is_none() || class != TrapClass::Postcondition {
             return;
         }
         let mut clauses = Vec::new();
@@ -477,7 +483,7 @@ impl<'db> Pass<'_, 'db> {
             _ if !expected => {}
             Ok(Cond::Compare(op, x, y)) => clause(self, *op, *x, *y),
             Err(Operand::Copy(p) | Operand::Move(p)) if p.projection.is_empty() => {
-                let facts: Vec<Le> = (st.flags.get(&p.local))
+                let facts: Vec<Le> = (st.flag(p.local))
                     .and_then(|flag| flag.yes.clone())
                     .unwrap_or_default();
                 for (x, y, c) in facts {
@@ -487,7 +493,7 @@ impl<'db> Pass<'_, 'db> {
             }
             Ok(_) | Err(_) => {}
         }
-        if let Some(e) = &mut self.ensuring {
+        if let Goal::Ensure(e) = &mut self.goal {
             e.read.push((b, at, clauses));
         }
     }
@@ -495,9 +501,8 @@ impl<'db> Pass<'_, 'db> {
     /// What the body ensures: each clause read that every way to a `return` checks, and
     /// writes nothing of afterwards.
     pub(super) fn ensures(mut self) -> Ensures {
-        self.ensuring = Some(self.scan());
         self.run();
-        let Some(e) = self.ensuring.take() else {
+        let Some(e) = self.goal.ensuring() else {
             return Ensures::default();
         };
         let mut clauses: Vec<Clause> = Vec::new();
@@ -508,7 +513,7 @@ impl<'db> Pass<'_, 'db> {
                 }
             }
         }
-        clauses.retain(|c| self.returns_with(&e, c));
+        clauses.retain(|c| self.returns_with(e, c));
         Ensures {
             args: self.body.arg_count,
             clauses,
@@ -525,7 +530,7 @@ impl<'db> Pass<'_, 'db> {
         // Whether a write to `to` by the statement `s`, if it is one, may change what the
         // clause read.
         let writes = |to: &Place, s: Option<&Statement>| {
-            if memory && Self::in_memory(&e.taken, to) {
+            if memory && in_memory(&e.taken, to) {
                 return true;
             }
             if !result || to.is_indirect() {
@@ -556,7 +561,7 @@ impl<'db> Pass<'_, 'db> {
                     _ => {}
                 }
             }
-            let (all, places) = self.ends_writing(b);
+            let (all, places) = self.places.ends_writing(b);
             holds && !(memory && all) && !places.into_iter().any(|p| writes(p, None))
         };
         // It holds at a block's start if it does where every block that goes there ends:
@@ -595,10 +600,13 @@ impl<'db> Pass<'_, 'db> {
     /// notes that: it is the one that removes checks, and the call names an instance of a
     /// function with a body that no runner does itself, which has clauses the pass reads.
     fn ensured_of(&mut self, b: usize, callee: &Callee) -> Option<(FnId, &'db Ensures)> {
-        if self.asks() || self.ensuring.is_some() || self.noted.none {
+        let Goal::Remove(removing) = &self.goal else {
+            return None;
+        };
+        if removing.noted.none {
             return None;
         }
-        if let Some(known) = self.noted.calls.get(&b) {
+        if let Some(known) = removing.noted.calls.get(&b) {
             return *known;
         }
         let found = (|| {
@@ -616,7 +624,9 @@ impl<'db> Pass<'_, 'db> {
             let all = ensures(db, owner);
             (!all.clauses.is_empty()).then_some((f, all))
         })();
-        self.noted.calls.insert(b, found);
+        if let Goal::Remove(removing) = &mut self.goal {
+            removing.noted.calls.insert(b, found);
+        }
         found
     }
 
@@ -690,8 +700,7 @@ impl<'db> Pass<'_, 'db> {
                     continue;
                 };
                 let stays = lin.term == ZERO
-                    || (!self.terms.data[lin.term.0 as usize].memory
-                        && !self.changes(dest, lin.term));
+                    || (!self.terms.of(lin.term).memory && !self.changes(dest, lin.term));
                 *value = Some(if stays {
                     Value::Lin(lin)
                 } else {
@@ -718,7 +727,7 @@ impl<'db> Pass<'_, 'db> {
             return;
         };
         for (k, (clause, before)) in all.clauses.iter().zip(before).enumerate() {
-            if self.noted.without.contains(&(func, k)) {
+            if (self.goal.removing()).is_some_and(|r| r.noted.without.contains(&(func, k))) {
                 continue;
             }
             let mut sides = [None, None];
@@ -732,7 +741,7 @@ impl<'db> Pass<'_, 'db> {
                         .and_then(|place| self.term(of.kind, &place))
                         .filter(|&t| {
                             of.base == Base::Result
-                                || (self.terms.data[t.0 as usize].memory && !self.changes(dest, t))
+                                || (self.terms.of(t).memory && !self.changes(dest, t))
                         })
                         .map(|t| Value::Lin(st.canon(t).plus(side.add))),
                 };
@@ -770,15 +779,19 @@ impl<'db> Pass<'_, 'db> {
                 },
                 (Value::Within(..), Value::Within(..)) => continue,
             }
-            self.noted.used.insert((func, k));
+            if let Goal::Remove(removing) = &mut self.goal {
+                removing.noted.used.insert((func, k));
+            }
         }
     }
 
     /// The clause `k` of function `func`, as a message names it: `` `ensures result >= 0`
     /// of `abs` ``.
-    pub(super) fn ensured_name(&mut self, func: FnId, k: usize) -> String {
+    pub(super) fn ensured_name(&self, func: FnId, k: usize) -> String {
         let name = &self.items.fns[func].name;
-        let found = (self.noted.calls.values().flatten()).find(|(f, _)| *f == func);
+        let found = (self.goal.removing()).and_then(|removing| {
+            (removing.noted.calls.values().flatten()).find(|(f, _)| *f == func)
+        });
         match found.and_then(|(_, all)| all.clauses.get(k)?.text.as_ref()) {
             Some(text) => format!("`ensures {text}` of `{name}`"),
             None => format!("an `ensures` of `{name}`"),

@@ -230,6 +230,12 @@ It removes each `Assert` whose condition must hold wherever control reaches it, 
 statement that computed the condition if nothing else reads it. The body `mir_for` gives, which
 the interpreter runs, keeps every check.
 
+What the pass knows at a point is in [`src/proven/facts.rs`](src/proven/facts.rs) (`State`, of
+`Terms`), which alone reads and writes how it is kept; what it asks of the body's places, which
+does not change as the body is followed, in [`src/proven/places.rs`](src/proven/places.rs)
+(`Places`). The same pass is run for four purposes, one `Goal` each: to remove checks, to report
+those that cannot pass, and to read what a function requires and what it ensures.
+
 It follows **facts** through the blocks that are not cleanup code, each holding on every path
 to a point:
 

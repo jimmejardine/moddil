@@ -35,7 +35,9 @@ use std::collections::{HashMap, HashSet};
 use moddil_sema::{Callee, Code, Db, Diagnostic, FnId, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
-use super::{Cond, Flag, InBlock, Kind, Known, Lin, MAX, MIN, Pass, State, ZERO};
+use super::facts::{Flag, Kind, Lin, MAX, MIN, State, ZERO};
+use super::places::Known;
+use super::{Cond, Goal, InBlock, Pass};
 use crate::{
     BinOp, Body, Call, Const, FnKind, Local, Mono, Operand, Place, Projection, Rvalue, Statement,
     Terminator, TrapClass, mir,
@@ -189,8 +191,7 @@ pub fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic
         return Vec::new();
     }
     let mono = Mono::new(db, program, *program.target(db));
-    let mut pass = Pass::new(&mono, body);
-    pass.report = Some(Report {
+    let goal = Goal::Report(Report {
         db,
         program,
         loud: loud(body),
@@ -199,9 +200,9 @@ pub fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic
         clauses: HashMap::new(),
         told: HashMap::new(),
     });
+    let mut pass = Pass::new(&mono, body, goal);
     pass.run();
-    let report = pass.report.take();
-    report
+    (pass.goal.report())
         .map(|r| reports(&r.seen, &r.unwinding, &r.clauses))
         .unwrap_or_default()
 }
@@ -304,7 +305,7 @@ fn summary<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Summary {
         return Summary::default();
     };
     let mono = Mono::new(db, program, *program.target(db));
-    let mut summary = Pass::new(&mono, body).summarise();
+    let mut summary = Pass::new(&mono, body, Goal::Read(Reading::default())).summarise();
     // Each clause as it is written, if a file of the program's has it.
     if let Some(file) = body.src.file()
         && let Some(file) = program.files(db).get(file.index())
@@ -406,15 +407,14 @@ fn say((least, greatest): (i128, i128), floor: i128) -> Option<String> {
     }
 }
 
-impl<'db> Pass<'_, 'db> {
+impl Report<'_> {
     /// The checks seen so far were of facts that had not settled: they are seen again.
-    pub(super) fn forget_found(&mut self) {
-        if let Some(report) = &mut self.report {
-            report.seen.clear();
-        }
-        self.forget_read();
+    pub(super) fn forget(&mut self) {
+        self.seen.clear();
     }
+}
 
+impl<'db> Pass<'_, 'db> {
     /// A check in block `b` that a path comes to: one that cannot pass, with what the
     /// message says and what is known, or one that may.
     fn see(
@@ -423,7 +423,7 @@ impl<'db> Pass<'_, 'db> {
         (range, class, callee): (TextRange, TrapClass, Option<FnId>),
         refuted: Option<(String, String)>,
     ) {
-        if let Some(report) = &mut self.report {
+        if let Goal::Report(report) = &mut self.goal {
             report.seen.push(Seen {
                 range,
                 class,
@@ -478,51 +478,6 @@ impl<'db> Pass<'_, 'db> {
         }
     }
 
-    /// Whether the facts `st` can all hold: no two contradict each other. Where they cannot,
-    /// no path comes to the point they are of.
-    fn consistent(&self, st: &State) -> bool {
-        if st.cases.values().any(|c| c.is_empty()) {
-            return false;
-        }
-        let exact = |x: super::Term, c: i128| {
-            let x = st.canon(x);
-            st.range(&self.terms, x) == (c, c)
-        };
-        if st.not.iter().any(|&(x, c)| exact(x, c)) {
-            return false;
-        }
-        if st.le.is_empty() {
-            return true;
-        }
-        // No way round the facts' steps, and what each term is between, is shorter than
-        // nothing.
-        let reach = st.le.reach(&self.terms);
-        let steps = &reach.steps;
-        let mut far = vec![0i128; steps.nodes.len()];
-        for _ in 0..=steps.nodes.len() {
-            let mut changed = false;
-            let mut step = |far: &mut Vec<i128>, from: usize, to: usize, c: i128| {
-                if far[from] + c < far[to] {
-                    far[to] = far[from] + c;
-                    changed = true;
-                }
-            };
-            for &(a, b, c) in &steps.steps {
-                step(&mut far, a as usize, b as usize, c);
-            }
-            for (i, &(greatest, least)) in steps.bounds.iter().enumerate() {
-                if i != steps.zero {
-                    step(&mut far, i, steps.zero, greatest);
-                    step(&mut far, steps.zero, i, least);
-                }
-            }
-            if !changed {
-                return true;
-            }
-        }
-        false
-    }
-
     /// An `Assert` of `cond`, which the facts do not prove: one that cannot pass if they
     /// refute it, and nothing after it is reached then.
     pub(super) fn cannot_pass(
@@ -533,7 +488,7 @@ impl<'db> Pass<'_, 'db> {
         expected: bool,
         (class, range, computed): (TrapClass, TextRange, &Statement),
     ) {
-        if self.report.is_none() || st.dead {
+        if self.goal.report().is_none() || st.is_dead() {
             return;
         }
         if !self.certainly(st, cond, !expected) {
@@ -542,11 +497,11 @@ impl<'db> Pass<'_, 'db> {
             }
             return;
         }
-        if reported(class) && self.consistent(st) {
+        if reported(class) && st.consistent(&self.terms) {
             let known = self.values(st, cond, computed, class);
             self.see(b, (range, class, None), Some((Self::traps(class), known)));
         }
-        st.dead = true;
+        st.end();
     }
 
     /// An `Assert` the facts prove: if they refute it too, they contradict each other, and
@@ -559,11 +514,11 @@ impl<'db> Pass<'_, 'db> {
         expected: bool,
         (class, range): (TrapClass, TextRange),
     ) {
-        if self.report.is_none() || st.dead {
+        if self.goal.report().is_none() || st.is_dead() {
             return;
         }
         if self.certainly(st, cond, !expected) {
-            st.dead = true;
+            st.end();
         } else if reported(class) {
             self.see(b, (range, class, None), None);
         }
@@ -581,10 +536,10 @@ impl<'db> Pass<'_, 'db> {
         expected: bool,
         (class, range): (TrapClass, TextRange),
     ) {
-        let Some(report) = &self.report else {
+        let Goal::Report(report) = &self.goal else {
             return;
         };
-        if st.dead {
+        if st.is_dead() {
             return;
         }
         let (never_true, never_false) = Self::constant(st, here, cond);
@@ -601,24 +556,24 @@ impl<'db> Pass<'_, 'db> {
         // Only what a call told of is reported: its callee's condition, refuted at the call.
         if let Some(known) = report.told.get(&local).cloned()
             && reported(class)
-            && self.consistent(st)
+            && st.consistent(&self.terms)
         {
             self.see(b, (range, class, None), Some((Self::traps(class), known)));
         }
-        st.dead = true;
+        st.end();
     }
 
     /// A branch on `cond`: the side its condition never takes is not reached. `yes` and `no`
     /// are the facts before it, for each side.
     pub(super) fn taken_by(&mut self, yes: &mut State, no: &mut State, cond: &Cond) {
-        if self.report.is_none() {
+        if self.goal.report().is_none() {
             return;
         }
         if self.certainly(no, cond, false) {
-            yes.dead = true;
+            yes.end();
         }
         if self.certainly(no, cond, true) {
-            no.dead = true;
+            no.end();
         }
     }
 
@@ -631,12 +586,12 @@ impl<'db> Pass<'_, 'db> {
         here: &InBlock,
         cond: &Operand,
     ) {
-        if self.report.is_none() {
+        if self.goal.report().is_none() {
             return;
         }
         match Self::constant(no, here, cond) {
-            (true, _) => yes.dead = true,
-            (_, true) => no.dead = true,
+            (true, _) => yes.end(),
+            (_, true) => no.end(),
             _ => {}
         }
     }
@@ -646,7 +601,7 @@ impl<'db> Pass<'_, 'db> {
         match o {
             Operand::Const(Const::Bool(v)) => (!v, *v),
             Operand::Copy(p) | Operand::Move(p) if p.projection.is_empty() => {
-                match (here.bools.get(&p.local), st.flags.get(&p.local)) {
+                match (here.bools.get(&p.local), st.flag(p.local)) {
                     (Some(v), _) => (!v, *v),
                     (None, Some(flag)) => (flag.yes.is_none(), flag.no.is_none()),
                     (None, None) => (false, false),
@@ -660,7 +615,7 @@ impl<'db> Pass<'_, 'db> {
     /// reports, or one that reads a callee's conditions. Such a pass follows a little more
     /// than the one that removes checks does ([`Pass::lent`], a `bool` copied).
     pub(super) fn asks(&self) -> bool {
-        self.report.is_some() || self.reading.is_some()
+        matches!(self.goal, Goal::Report(_) | Goal::Read(_))
     }
 
     /// `p` as the place it is, where it reads through a borrow this block made of a place
@@ -777,7 +732,7 @@ impl<'db> Pass<'_, 'db> {
     /// one function with a body whose conditions are worth reading: one with a `requires`, or
     /// a struct's invariants.
     fn summary_of(&self, callee: &Callee) -> Option<(FnId, &'db Summary)> {
-        let report = self.report.as_ref()?;
+        let report = self.goal.report()?;
         let f = match callee {
             Callee::Fn { func, .. } => *func,
             Callee::Trait { .. } => {
@@ -881,9 +836,9 @@ impl<'db> Pass<'_, 'db> {
             range,
         }: Called<'_>,
     ) -> Option<bool> {
-        let report = self.report.as_mut()?;
+        let report = self.goal.report_mut()?;
         report.told.remove(&dest.local);
-        if st.dead {
+        if st.is_dead() {
             return None;
         }
         let (f, summary) = self.summary_of(callee)?;
@@ -898,7 +853,7 @@ impl<'db> Pass<'_, 'db> {
             };
             if self.certainly(st, &cond, false)
                 && !self.certainly(st, &cond, true)
-                && self.consistent(st)
+                && st.consistent(&self.terms)
             {
                 // The values are of the callee's names, not of any the caller has.
                 let name = &self.items.fns[f].name;
@@ -918,10 +873,10 @@ impl<'db> Pass<'_, 'db> {
                 );
                 // A second label at the clause, where the one file has both.
                 let same_file = self.items.fns[f].src == self.body.src;
-                if let Some(report) = self.report.as_mut().filter(|_| same_file) {
+                if let Some(report) = self.goal.report_mut().filter(|_| same_file) {
                     report.clauses.insert((range, f), clause.range);
                 }
-                st.dead = true;
+                st.end();
                 may_pass = false;
                 break;
             }
@@ -929,17 +884,17 @@ impl<'db> Pass<'_, 'db> {
         if may_pass {
             self.see(b, (range, TrapClass::Precondition, Some(f)), None);
         }
-        if st.dead {
+        if st.is_dead() {
             return None;
         }
         let clause = summary.result.as_ref()?;
-        if !dest.projection.is_empty() || self.taken[dest.local.index()] {
+        if !dest.projection.is_empty() || self.places.taken(dest.local) {
             return None;
         }
         let (cond, known) = self.clause_here(st, here, clause, args)?;
         let refuted = self.certainly(st, &cond, false)
             && !self.certainly(st, &cond, true)
-            && self.consistent(st);
+            && st.consistent(&self.terms);
         if !refuted {
             return None;
         }
@@ -952,18 +907,18 @@ impl<'db> Pass<'_, 'db> {
                 known.join(" and ")
             )
         };
-        (self.report.as_mut()?).told.insert(dest.local, known);
+        (self.goal.report_mut()?).told.insert(dest.local, known);
         Some(false)
     }
 
     /// A call of `callee` returned, into `dest`: no path comes there if it is a function that
     /// never returns.
     pub(super) fn came_back(&self, st: &mut State, callee: &Callee, dest: &Place) {
-        if self.report.is_some()
+        if self.goal.report().is_some()
             && ((self.items.fns.get(callee.func())).is_some_and(|f| f.ret == Ty::Never)
                 || self.body.place_ty(self.items, dest) == Ty::Never)
         {
-            st.dead = true;
+            st.end();
         }
     }
 
@@ -980,7 +935,6 @@ impl<'db> Pass<'_, 'db> {
     /// it does nothing else: those of the blocks from its entry that one way alone leads
     /// through, over its parameters as they were given.
     fn summarise(mut self) -> Summary {
-        self.reading = Some(Reading::default());
         let (mut st, mut b) = (State::default(), 0);
         let mut seen = vec![false; self.body.blocks.len()];
         while !std::mem::replace(&mut seen[b], true) {
@@ -995,7 +949,9 @@ impl<'db> Pass<'_, 'db> {
                 _ => break,
             }
         }
-        let mut summary = self.reading.take().map(|r| r.summary).unwrap_or_default();
+        let Goal::Read(Reading { mut summary, .. }) = self.goal else {
+            return Summary::default();
+        };
         summary.args = self.body.arg_count;
         summary
     }
@@ -1009,8 +965,10 @@ impl<'db> Pass<'_, 'db> {
                 shown: String::new(),
             });
         }
-        let reading = self.reading.as_ref()?;
-        let d = &self.terms.data[lin.term.0 as usize];
+        let Goal::Read(reading) = &self.goal else {
+            return None;
+        };
+        let d = self.terms.of(lin.term);
         let param = d.place.local.index();
         if reading.params
             || (d.memory && reading.memory)
@@ -1025,16 +983,11 @@ impl<'db> Pass<'_, 'db> {
         let named =
             (self.body.locals[param].name.clone()).filter(|n| !n.starts_with('{') && n != "_");
         let bound = || {
-            let (same, locals) = (&st?.same, &self.body.locals);
-            same.iter().find_map(|(t, of)| {
-                let place = &self.terms.data[t.0 as usize].place;
-                let is =
-                    *of == Lin {
-                        term: lin.term,
-                        add: 0,
-                    } && place.projection.is_empty();
+            let locals = &self.body.locals;
+            st?.same_as(lin.term).find_map(|t| {
+                let place = &self.terms.of(t).place;
                 (locals[place.local.index()].name.clone())
-                    .filter(|n| is && !n.starts_with('{') && n != "_")
+                    .filter(|n| place.projection.is_empty() && !n.starts_with('{') && n != "_")
             })
         };
         if named.is_none()
@@ -1099,7 +1052,7 @@ impl<'db> Pass<'_, 'db> {
     /// a call would be said to break one of them where it traps otherwise.
     pub(super) fn asserted(&mut self, class: TrapClass) {
         if class != TrapClass::Precondition
-            && let Some(reading) = &mut self.reading
+            && let Goal::Read(reading) = &mut self.goal
         {
             reading.params = true;
         }
@@ -1108,11 +1061,11 @@ impl<'db> Pass<'_, 'db> {
     /// An `Assert` of `cond` in the body being read, where the facts are `st`: a `requires`,
     /// if it is of that class.
     pub(super) fn read(&mut self, st: &State, cond: &Cond, class: TrapClass, range: TextRange) {
-        if self.reading.is_none() || class != TrapClass::Precondition {
+        if !matches!(self.goal, Goal::Read(_)) || class != TrapClass::Precondition {
             return;
         }
         if let Some(clause) = self.clause(Some(st), cond, range)
-            && let Some(reading) = &mut self.reading
+            && let Goal::Read(reading) = &mut self.goal
         {
             reading.summary.requires.push(clause);
         }
@@ -1120,21 +1073,21 @@ impl<'db> Pass<'_, 'db> {
 
     /// The body being read returns, from a block that knows these conditions.
     pub(super) fn returned(&mut self, here: &InBlock) {
-        if self.reading.is_none() {
+        if !matches!(self.goal, Goal::Read(_)) {
             return;
         }
         let result = (here.conds.get(&Local::RETURN))
             .and_then(|(cond, _)| self.clause(None, cond, TextRange::default()));
-        if let Some(reading) = &mut self.reading {
+        if let Goal::Read(reading) = &mut self.goal {
             reading.summary.result = result;
         }
     }
 
     /// The body being read writes `to`.
     pub(super) fn wrote(&mut self, to: &Place) {
-        let memory = to.is_indirect() || self.taken[to.local.index()];
+        let memory = self.places.in_memory(to);
         let param = (1..=self.body.arg_count).contains(&to.local.index());
-        if let Some(reading) = &mut self.reading {
+        if let Goal::Read(reading) = &mut self.goal {
             reading.memory |= memory;
             reading.params |= param;
         }
@@ -1155,7 +1108,7 @@ impl<'db> Pass<'_, 'db> {
 
     /// The body being read does what may write anything.
     pub(super) fn wrote_all(&mut self) {
-        if let Some(reading) = &mut self.reading {
+        if let Goal::Read(reading) = &mut self.goal {
             reading.memory = true;
             reading.params = true;
         }
