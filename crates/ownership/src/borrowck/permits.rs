@@ -659,8 +659,13 @@ impl<'a> Reach<'a> {
         let decl = &self.items.traits[trait_ref.trait_];
         // Its supertraits, with the bound's types for the trait's parameters.
         for s in &decl.supertraits {
-            let s = s.subst(&args);
-            self.trait_bound(of, &s, &[], depth + 1);
+            let fixed: Vec<Ty> = s.assoc.iter().map(|(_, t)| t.subst(&args)).collect();
+            self.trait_bound(
+                of,
+                &s.trait_ref.subst(&args),
+                &fixed.iter().collect::<Vec<_>>(),
+                depth + 1,
+            );
         }
         // The bounds of its associated types: its impl's types meet them, and the function
         // may use them (`item.trait.assoc.bound.1`).

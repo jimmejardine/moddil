@@ -47,4 +47,6 @@ implementing type, when compiling, for each type it is used for (**comptime.stat
 
 **item.trait.super.1** `trait Name: A + B` declares **supertraits**: a type implements `Name`
 only if it also implements `A` and `B` (E0402, at the impl), so code bounded by `T: Name` may also
-use `A`'s and `B`'s methods.
+use `A`'s and `B`'s methods. What the trait
+fixes a supertrait's associated types to (`trait Lists: Source<Out = Vec<int>>`) is asked of the
+type too, and known of a `T: Lists`, as where a bound fixes them.

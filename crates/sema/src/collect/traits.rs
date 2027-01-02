@@ -109,10 +109,7 @@ impl Collector<'_> {
             ..self.scope()
         };
         let mut ds = Vec::new();
-        let supers: Vec<TraitRef> = bounds(node, &self_ty, &scope, &mut ds)
-            .into_iter()
-            .map(|p| p.trait_ref)
-            .collect();
+        let supers = bounds(node, &self_ty, &scope, &mut ds);
         let preds = preds_of(
             node,
             &bounded,

@@ -576,7 +576,7 @@ impl crate::items::ItemTree {
         }
         for t in &mut out.traits {
             t.generics = generics(&t.generics);
-            t.supertraits = t.supertraits.iter().map(tr).collect();
+            t.supertraits = t.supertraits.iter().map(pred).collect();
             t.assoc_defaults = t.assoc_defaults.iter().map(|x| x.as_ref().map(e)).collect();
         }
         for i in &mut out.impls {

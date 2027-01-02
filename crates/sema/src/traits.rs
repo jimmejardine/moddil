@@ -252,10 +252,16 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
     let mut out: Vec<Pred> = Vec::new();
     let mut work: Vec<Pred> = preds.to_vec();
     while let Some(p) = work.pop() {
-        if out
-            .iter()
-            .any(|q| q.ty == p.ty && q.trait_ref == p.trait_ref)
+        // The same bound again may fix more of its associated types.
+        if let Some(q) = out
+            .iter_mut()
+            .find(|q| q.ty == p.ty && q.trait_ref == p.trait_ref)
         {
+            for (k, t) in p.assoc {
+                if q.assoc.iter().all(|(x, _)| *x != k) {
+                    q.assoc.push((k, t));
+                }
+            }
             continue;
         }
         let def = &tree.traits[p.trait_ref.trait_];
@@ -269,8 +275,8 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
             work.push(Pred {
                 from: if closure { p.from.clone() } else { Vec::new() },
                 ty: p.ty.clone(),
-                trait_ref: s.subst(&args),
-                assoc: Vec::new(),
+                trait_ref: s.trait_ref.subst(&args),
+                assoc: s.assoc.iter().map(|(k, t)| (*k, t.subst(&args))).collect(),
                 control: 0,
                 range: p.range,
             });

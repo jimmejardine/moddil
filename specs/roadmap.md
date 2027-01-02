@@ -43,11 +43,6 @@ past 98,304 entries takes 30 s, and the next such insert as long or longer; 80,0
 2 s in all. The time grows much faster than the number freed. Not profiled: the system allocator
 is given them back first to last, the empty ones too, and no other OS was tried.
 
-**P205. What a supertrait fixes of an associated type is left out** (`crates/sema`
-`collect/traits.rs`; S). `trait Tr: Source<Out = Vec<int>> {}` is accepted and is `trait Tr:
-Source {}`: an impl for a type whose `Out` is `int` is no error, and a `T: Tr`'s `T::Out` is not
-known to be `Vec<int>`. `trait_header` keeps the `TraitRef` of each bound and not its `assoc`.
-
 **P212. A generic body cannot hold an error set of a type and its refinement** (`crates/layout`
 `error_id`, `crates/interp` `value.rs`; S). Given `fn two<A, B>(a: A, b: B, k: bool) -> int with
 fail(A | B)`, a generic body that calls it and handles its errors, of a `Pos` (`type Pos = int

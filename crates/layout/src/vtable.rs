@@ -70,7 +70,7 @@ fn methods_into(
     let mut args = vec![self_ty.clone()];
     args.extend(tr.args.iter().cloned());
     for sup in &def.supertraits {
-        methods_into(items, self_ty, &sup.subst(&args), out, seen);
+        methods_into(items, self_ty, &sup.trait_ref.subst(&args), out, seen);
     }
     for &m in &def.methods {
         out.push((m, tr.clone()));
@@ -96,7 +96,7 @@ pub fn supertraits(items: &ItemTree, self_ty: &Ty, tr: &TraitRef) -> Vec<TraitRe
         let mut args = vec![self_ty.clone()];
         args.extend(tr.args.iter().cloned());
         for sup in &items.traits[tr.trait_].supertraits {
-            let sup = sup.subst(&args);
+            let sup = sup.trait_ref.subst(&args);
             walk(items, self_ty, &sup, out, seen);
             if !out.contains(&sup) {
                 out.push(sup);

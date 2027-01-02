@@ -1,0 +1,35 @@
+// covers: item.trait.super.1
+
+// An impl of a trait is for a type that has what its supertrait fixes.
+
+trait Source {
+    type Out;
+}
+
+trait Lists: Source<Out = Vec<int>> {}
+
+trait Of<T>: Source<Out = T> {}
+
+struct Good;
+
+impl Source for Good {
+    type Out = Vec<int>;
+}
+
+impl Lists for Good {}
+
+impl Of<Vec<int>> for Good {}
+
+impl Of<int> for Good {}  //~ E0402
+
+struct Bad;
+
+impl Source for Bad {
+    type Out = int;
+}
+
+impl Lists for Bad {}  //~ E0402
+
+struct None;
+
+impl Lists for None {}  //~ E0402

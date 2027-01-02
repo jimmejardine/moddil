@@ -10,7 +10,7 @@ use crate::items::{Counts, FnSig, ImplDef, ItemTree, Src};
 use crate::traits::{Answer, Solver, Table};
 use crate::ty::Num;
 use crate::ty::TraitRef;
-use crate::{AdtId, Code, Diagnostic, ImplId, ParamId, TraitId, Ty, TypeId};
+use crate::{AdtId, Code, Diagnostic, ImplId, ParamId, Pred, TraitId, Ty, TypeId};
 
 /// Checks each impl of a trait against the trait: it defines every required method and
 /// associated type and nothing else, its methods have the trait's signatures, and the type
@@ -276,17 +276,24 @@ impl ImplCheck<'_, '_> {
         let tdef = &tree.traits[tr.trait_];
         let mut solver = Solver::new(tree, &imp.generics.preds);
         for s in &tdef.supertraits {
-            let s = s.subst(args);
-            if solver.implements(&imp.self_ty, &s) == Answer::No {
-                self.report(Diagnostic::error(
-                    Code::E0402,
-                    imp.range,
-                    format!(
-                        "`{}` must implement `{s}` to implement `{tr}`, and it does not",
-                        imp.self_ty
-                    ),
-                ));
-            }
+            let fixed = Pred {
+                ty: imp.self_ty.clone(),
+                trait_ref: s.trait_ref.subst(args),
+                assoc: s.assoc.iter().map(|(k, t)| (*k, t.subst(args))).collect(),
+                ..s.clone()
+            };
+            let why = if solver.implements(&imp.self_ty, &fixed.trait_ref) == Answer::No {
+                format!("`{}` must implement `{}`", imp.self_ty, fixed.trait_ref)
+            } else if let Some(unmet) = solver.unheld(&fixed) {
+                format!("`{unmet}` must hold")
+            } else {
+                continue;
+            };
+            self.report(Diagnostic::error(
+                Code::E0402,
+                imp.range,
+                format!("{why} to implement `{tr}`, and it does not"),
+            ));
         }
     }
 
@@ -575,7 +582,7 @@ fn reported_last<'a>(earlier: &'a ImplDef, later: &'a ImplDef) -> (&'a ImplDef, 
 /// `args` are `Self` and the trait's arguments.
 fn signature_mismatch(
     tree: &ItemTree,
-    of_impl: &[crate::items::Pred],
+    of_impl: &[Pred],
     args: &[Ty],
     tsig: &FnSig,
     isig: &FnSig,
@@ -624,13 +631,13 @@ fn signature_mismatch(
     }
     // It asks of its callers no more than the trait's does, whose bounds are all a call through
     // the trait meets.
-    let own: Vec<&crate::items::Pred> = (isig.generics.preds.iter())
+    let own: Vec<&Pred> = (isig.generics.preds.iter())
         .filter(|p| !of_impl.contains(p))
         .collect();
     if !own.is_empty() {
         let mut given = of_impl.to_vec();
         given.extend(tsig.generics.preds.iter().map(|p| {
-            crate::items::Pred {
+            Pred {
                 ty: p.ty.subst(&subst),
                 trait_ref: p.trait_ref.subst(&subst),
                 assoc: (p.assoc.iter())

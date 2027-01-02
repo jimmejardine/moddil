@@ -1,0 +1,45 @@
+// covers: item.trait.super.1
+
+// What a supertrait fixes of its associated types is known of what has the trait.
+
+trait Source {
+    type Out;
+    fn get(&self) -> Self::Out;
+}
+trait Lists: Source<Out = Vec<int>> {
+    fn total(&self) -> int {
+        let mut n = 0;
+        for x in self.get() {
+            n += x;
+        }
+        n
+    }
+}
+struct Good;
+impl Source for Good {
+    type Out = Vec<int>;
+    fn get(&self) -> Vec<int> {
+        [1, 2]
+    }
+}
+impl Lists for Good {}
+fn len<T: Lists>(t: &T) -> int {
+    t.get().len()
+}
+fn both<T: Source + Lists>(t: &T) -> int {
+    t.get().len()
+}
+trait Of<T>: Source<Out = T> {}
+impl Of<Vec<int>> for Good {}
+fn first<X, T: Of<X>>(t: &T) -> X {
+    t.get()
+}
+trait More: Lists {}
+impl More for Good {}
+fn deep<T: More>(t: &T) -> int {
+    t.get().len() + t.total()
+}
+
+test "what a supertrait fixes is known of a type parameter, and in the trait's own functions" {
+    (len(&Good), both(&Good), first(&Good), deep(&Good))  // => (2, 2, [1, 2], 5)
+}

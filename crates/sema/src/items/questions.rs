@@ -447,8 +447,8 @@ impl ItemTree {
         let mut i = 0;
         while i < out.len() {
             for s in &self.traits[out[i]].supertraits {
-                if !out.contains(&s.trait_) {
-                    out.push(s.trait_);
+                if !out.contains(&s.trait_ref.trait_) {
+                    out.push(s.trait_ref.trait_);
                 }
             }
             i += 1;

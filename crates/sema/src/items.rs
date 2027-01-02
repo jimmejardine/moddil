@@ -1399,8 +1399,9 @@ pub struct TraitDef {
     pub src: Src,
     /// `Self` (parameter 0) and the trait's own parameters, with its bounds.
     pub generics: Generics,
-    /// The supertraits, in terms of the trait's parameters (`Self` is parameter 0).
-    pub supertraits: Vec<TraitRef>,
+    /// The supertraits, as bounds of `Self`, in terms of the trait's parameters (`Self` is
+    /// parameter 0): with what each fixes of its associated types (`trait Name: Source<Out = T>`).
+    pub supertraits: Vec<Pred>,
     /// The associated types' names and where they are declared.
     pub assoc: Vec<(String, TextRange)>,
     /// Each associated type's default, which an impl that does not define it takes
