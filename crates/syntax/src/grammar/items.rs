@@ -969,6 +969,9 @@ fn test_item(p: &mut Parser, m: Marker) -> CompletedMarker {
             name(p, false);
             p.bump(T![in]);
             p.expect(T!["["]);
+            if p.at(T!["]"]) {
+                p.error("expected a type to run the test for, found `]`".to_string());
+            }
             comma_list(p, T!["]"], "a type", super::types::at_type, type_);
             p.expect(T!["]"]);
             w.complete(p, K::TEST_INSTANCES);

@@ -117,3 +117,10 @@ fn samples() {
     insta::assert_snapshot!("sample_tour", tree(cases[0]));
     insta::assert_snapshot!("sample_edge_cases", tree(cases[1]));
 }
+
+#[test]
+fn a_test_for_types_names_one() {
+    let errors = |text: &str| moddil_syntax::parse(text).errors().len();
+    assert_eq!(errors("test \"t\" for f with T in [int] {}"), 0);
+    assert_eq!(errors("test \"t\" for f with T in [] {}"), 1);
+}
