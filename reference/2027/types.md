@@ -9,7 +9,9 @@ target; `i64` names it too. The other integer types and the floats are in [Numbe
 expression, of assignments, and the result type of functions that do not declare one.
 
 **type.never.1** `!` is the type of expressions that never produce a value, such as `return`. An
-expression of type `!` fits where any type is expected.
+expression of type `!` fits where any type is expected. `!` meets a bound on a trait each of whose
+functions, its supertraits' included, is a method, as it has no value to call one on. One on a
+trait with a const, or a function without `self`, it does not meet (E0402).
 
 **type.tuple.1** A tuple type `(T₁, …, Tₙ)` with `n ≥ 2`, or `(T,)` with one element, holds one
 value of each element type, in order. `()` is the tuple with no elements, and `(T)` is `T`.
@@ -67,7 +69,9 @@ or where the type expected is still being inferred: given `fn f<T>(x: &T)`, `f(&
 through it. It has no size of its own, so it is written behind a borrow, `&dyn Trait` or
 `&mut dyn Trait`, and names one trait (E0605). The trait must be able to be used as `dyn`: it has
 no associated types, and each of its methods, its supertraits' included, takes `&self` or
-`&mut self`, has no type parameters of its own, and names `Self` only as `self` (E0605). A method of
+`&mut self`, has no type parameters of its own, and names `Self` only as `self` (E0605). None of its
+supertraits is of `Self` (`trait Alike: Same<Self>`), which each value has its own of (E0605). A
+method of
 the trait, or of a supertrait, called on a `dyn` borrow runs the method of the type of the value it
 points to.
 

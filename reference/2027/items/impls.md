@@ -25,7 +25,8 @@ value, name the function; `e.name(…)` the method ([Methods](../expressions/met
 the trait's methods without a default, may define the others, and defines each associated type
 (`type Item = int;`) (E0407). It defines nothing the trait does not declare (E0408). Each method
 has the trait's signature, with `Self` replaced by `Type`: the same way of taking `self`, and the
-same parameter and result types (E0409).
+same parameter and result types (E0409). It asks no more of its callers than the trait's does: a
+bound of its own (`where Self: Shown`, or `T: Shown` where the trait's `T` has none) is E0409.
 
 **item.impl.coherence.1** A program has at most one impl of a trait for a type (E0406): two impls
 of a trait may not apply to the same type, for any type arguments. This includes the prelude's

@@ -377,6 +377,37 @@ fn an_instance_drops_what_its_types_need() {
     assert_eq!(shared.flags.len(), 1);
 }
 
+/// A call of a method no impl has for the type an instance calls it for is named by the walk
+/// that every program gets before a back end does, and is no copy of the value, which only a
+/// borrow's or a tuple's `Clone` is.
+#[test]
+fn a_method_no_impl_has_is_missing() {
+    let db = Database::default();
+    let text = "trait Made { fn made(&self) -> Vec<int>; }\n\
+         impl Made for bool { fn made(&self) -> Vec<int> { [] } }\n\
+         fn of<T: Made + Clone>(t: T) -> Vec<int> { t.clone().made() }\n\
+         fn main() { of(true); }";
+    let program = Program::checked(&db, text, moddil_sema::diagnostics);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let of = (mono.items().fns.iter())
+        .position(|f| f.name == "of" && f.src == Src::File(FileId::new(0)))
+        .expect("it");
+    let missing = |t: Ty| {
+        let of = Instance::new(Item::Fn(FnId::new(of)), vec![t]);
+        let reached = collect(&mono, &[of], 10_000).expect("few instances");
+        let of = |m: &Missing| {
+            let name = &mono.items().fns[m.method].name;
+            format!("{name} of {}", m.ty)
+        };
+        reached.missing.iter().map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(missing(Ty::Bool), Vec::<String>::new());
+    assert_eq!(missing(Ty::Int), ["made of int"]);
+    assert_eq!(missing(Ty::reference(false, Ty::Int)), ["made of &int"]);
+    // There is no value of `!` to call either on.
+    assert_eq!(missing(Ty::Never), Vec::<String>::new());
+}
+
 /// The drop glue of the types a program drops (`Mono::code`, each reached by `collect`
 /// as a `Code::Drop`): a destructor's call, the fields last first, an enum's by its variant, an
 /// array's and a `Buf`'s elements in a loop and the `Buf`'s storage after, a `Box<dyn Trait>`'s

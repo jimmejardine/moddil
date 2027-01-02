@@ -197,7 +197,9 @@ impl FnLowering<'_, '_, '_> {
             | Call::AnonMethod(_)
             | Call::ErrorSet(_)
             | Call::Borrowed(_)
-            | Call::Copy { .. } => {
+            | Call::Copy
+            | Call::Never
+            | Call::Missing { .. } => {
                 let self_ty = &callee.args()[0];
                 return Err(CompileError::unsupported(format!(
                     "a trait call on `{self_ty}` in a kernel"

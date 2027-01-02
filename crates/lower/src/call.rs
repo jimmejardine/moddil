@@ -263,7 +263,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 }
             }
             // The built-in `Clone` of a borrow or tuple: a copy.
-            Call::Copy { .. } => {
+            Call::Copy => {
                 let Val::Scalar(p) = self.operand(&args[0])? else {
                     return Err(CompileError::internal("`clone` of a value without bytes"));
                 };
@@ -272,7 +272,16 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 self.write(d, v)?;
                 Resolved::Done
             }
+            // No control comes here.
+            Call::Never => Resolved::Done,
+            Call::Missing { method, ty } => return Err(self.missing(*method, ty)),
         })
+    }
+
+    /// The error of a call of `method` for `ty`, which no impl has it for.
+    fn missing(&self, method: FnId, ty: &Ty) -> CompileError {
+        let name = &self.items().fns[method].name;
+        CompileError::internal(format!("no impl has `{name}` for `{ty}`"))
     }
 
     /// A call of `method`, the vtable's method `slot`, on the `dyn` value `args[0]` borrows or
@@ -449,8 +458,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
             let Some(adt) = m.adt() else { continue };
             let instance = match &**what {
                 Call::Direct(instance, _) => instance,
-                // No impl of the member's has it.
-                Call::Copy { .. } => continue,
+                Call::Missing { method, ty } => return Err(self.missing(*method, ty)),
                 Call::Intrinsic(which, _) => {
                     return Err(CompileError::unsupported(format!(
                         "the built-in function `{}`",

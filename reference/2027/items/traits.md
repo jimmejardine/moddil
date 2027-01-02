@@ -33,7 +33,8 @@ through other impls' (`type X = <T as A>::X;` where `T`'s is `<S as A>::X`), nam
 (E0211).
 
 **item.trait.assoc.bound.1** `type Name: A + B;` **bounds** an associated type: each impl's type
-for it, its own or the default, implements `A` and `B` (E0402, at the impl). So where `T: Name`'s
+for it, its own or the default, implements `A` and `B`, with the associated types they fix
+(`type Name: Source<Out = int>;`) (E0402, at the impl). So where `T: Name`'s
 trait is a bound, `T::Name` has `A` and `B` too (a bound that fixes it, `T: Tr<Name = X>`, gives
 them to `X`), and code may use their methods: through `T: Variant`, `T::Bits: BitWord`.
 

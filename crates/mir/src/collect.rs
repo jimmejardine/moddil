@@ -326,6 +326,21 @@ pub struct Reached {
     /// runtime is handed and each function C is given as a pointer. Its entry points' and
     /// its exports' are its roots', which are not listed.
     pub shims: Vec<Shim>,
+    /// The calls of a method no impl has for the type it is called for: none, of a program the
+    /// checker was right to accept, and an error of moddil's own before a back end runs.
+    pub missing: Vec<Missing>,
+}
+
+/// A call of a method that no impl has ([`Call::Missing`]).
+pub struct Missing {
+    /// The instance that calls, by its index in [`Reached::instances`].
+    pub at: usize,
+    /// The trait's method.
+    pub method: FnId,
+    /// The type it is called for.
+    pub ty: Ty,
+    /// Where the call is written, in the caller's file.
+    pub range: TextRange,
 }
 
 /// Sets flag `i` of `flags`, which is as long as it need be.
@@ -825,6 +840,7 @@ fn collect_until<'a, 'db>(
             own: Vec::new(),
             in_slot: Vec::new(),
             shims: Vec::new(),
+            missing: Vec::new(),
         },
         foreign: HashSet::new(),
         shims: HashSet::new(),
@@ -1303,6 +1319,7 @@ impl Collector<'_, '_> {
                         g.at = (*range, name.clone());
                     }
                     let what = self.mono.call(callee, targs);
+                    self.missing(&what, *range);
                     let handed = match &*what {
                         Call::Intrinsic(which, of) if self.lowering.is_some() => {
                             let to = self.mono.concrete(&body.place_ty(items, dest), targs);
@@ -1355,6 +1372,29 @@ impl Collector<'_, '_> {
                 // made a `dyn`.
                 _ => {}
             }
+        }
+    }
+
+    /// Notes `what`, a call at `range` of the code walked, if no impl has the method called.
+    fn missing(&mut self, what: &Call, range: TextRange) {
+        match what {
+            Call::Missing { method, ty } => {
+                if let Some(at) = self.at {
+                    self.out.missing.push(Missing {
+                        at,
+                        method: *method,
+                        ty: ty.clone(),
+                        range,
+                    });
+                }
+            }
+            Call::ErrorSet(members) => {
+                for (_, of) in members {
+                    self.missing(of, range);
+                }
+            }
+            Call::Borrowed(inner) => self.missing(inner, range),
+            _ => {}
         }
     }
 
@@ -1510,7 +1550,7 @@ impl Collector<'_, '_> {
             }
             // A `fn` value's function is reached where its address was taken.
             Call::FnPtr(..) => self.unknown(Unknown::FnValue),
-            Call::Stub(_) | Call::Copy { .. } => {}
+            Call::Stub(_) | Call::Copy | Call::Never | Call::Missing { .. } => {}
         }
     }
 

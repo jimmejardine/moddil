@@ -36,6 +36,10 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
 - No signature C sees lets it leave, or give, behind a pointer a refined value or a struct with
   invariants, which nothing would ask (`unasked_of_c` in `src/items/questions.rs`,
   `ffi.refine.2`): `conformance/2027/ffi/refined-errors`.
+- A type has a trait by another type's impl (a refinement by its base's, an error set by its
+  members') only where all a bound on the trait says holds of it too: the supertraits, the
+  associated types' bounds and what they fix (`Solver::unmet` in `src/traits.rs`):
+  `conformance/2027/refinements/not-inherited-implied-errors.moddil`.
 - A diagnostic's code is one of `CODES`, and each has a test under `conformance/2027` that expects
   it.
 

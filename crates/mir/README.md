@@ -29,6 +29,10 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   range, so no runner can forget one.
 - A body is valid at each phase: `validate` runs after every pass in a debug build
   (`src/validate.rs`).
+- No back end is given a call of a method no impl has for the type it is called for
+  (`Call::Missing`): the walk of a program's instances names each (`Reached::missing`), and
+  `moddil-check` makes it an error (I0002), as the checker is what was wrong
+  (`a_method_no_impl_has_is_missing` in `src/tests.rs`).
 - A check is removed only where the pass proved it: `python tools/ci.py verify` runs compiled code
   with each removed check kept, and traps where the pass was wrong.
 - No value C gives by value is a refined one, or a struct with invariants, before it was asked

@@ -1,0 +1,96 @@
+// covers: refine.base.1, refine.own.1
+
+// A refinement has a trait whose supertrait is of `Self` where it has that supertrait: by an
+// impl of its own, or by one for every type.
+
+type Pos = int where self > 0;
+type Low = int where self < 10;
+
+trait Make<T> {
+    fn make(&self) -> Vec<T>;
+}
+
+impl Make<int> for int {
+    fn make(&self) -> Vec<int> {
+        [*self - 7]
+    }
+}
+
+impl Make<Pos> for Pos {
+    fn make(&self) -> Vec<Pos> {
+        [1, *self]
+    }
+}
+
+trait Sub: Make<Self> {}
+
+impl Sub for int {}
+
+fn made<T: Sub>(t: T) -> Vec<T> {
+    t.make()
+}
+
+test "by an impl of its own" {
+    let p: Pos = 3;
+    made(p)  // => [1, 3]
+    ;
+    made(3)  // => [-4]
+}
+
+trait Same<T> {
+    fn same(&self, other: &T) -> bool;
+}
+
+impl<T: PartialEq> Same<T> for T {
+    fn same(&self, other: &T) -> bool {
+        *self == *other
+    }
+}
+
+trait Alike: Same<Self> {}
+
+impl Alike for int {}
+
+fn alike<T: Alike>(a: T, b: T) -> bool {
+    a.same(&b)
+}
+
+test "by an impl for every type" {
+    let (p, q): (Pos, Pos) = (3, 4);
+    alike(p, p)  // => true
+    ;
+    alike(p, q)  // => false
+    ;
+    let (l, m): (Low, Low) = (3, 4);
+    alike(l, m)  // => false
+}
+
+// A supertrait and an associated type's bound that are not of `Self` hold as the base's do, and
+// so does a trait of itself.
+trait Next: Copy {
+    type After: Next;
+
+    fn after(&self) -> Self::After;
+    fn value(&self) -> int;
+}
+
+impl Next for int {
+    type After = int;
+
+    fn after(&self) -> int {
+        *self - 5
+    }
+
+    fn value(&self) -> int {
+        *self
+    }
+}
+
+fn twice<T: Next>(t: T) -> int {
+    t.after().after().value()
+}
+
+test "of itself" {
+    let p: Pos = 3;
+    twice(p)  // => -7
+}

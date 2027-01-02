@@ -220,6 +220,16 @@ impl ImplCheck<'_, '_> {
                             tdef.assoc[k].0
                         ),
                     ));
+                } else if let Some(unmet) = solver.unmet_bound(args, &t, b) {
+                    // What the bound fixes of it (`type B: Make<Out = int>`).
+                    self.report(Diagnostic::error(
+                        Code::E0402,
+                        imp.range,
+                        format!(
+                            "`{tr}` asks of its `{}` that `{unmet}`, which does not hold",
+                            tdef.assoc[k].0
+                        ),
+                    ));
                 }
             }
         }
@@ -242,7 +252,7 @@ impl ImplCheck<'_, '_> {
                 continue;
             };
             let isig = &tree.fns[im];
-            if let Some(d) = signature_mismatch(tree, args, tsig, isig) {
+            if let Some(d) = signature_mismatch(tree, &imp.generics.preds, args, tsig, isig) {
                 self.found.push((isig.src, isig.origin, d));
             }
         }
@@ -567,6 +577,7 @@ fn reported_last<'a>(earlier: &'a ImplDef, later: &'a ImplDef) -> (&'a ImplDef, 
 /// `args` are `Self` and the trait's arguments.
 fn signature_mismatch(
     tree: &ItemTree,
+    of_impl: &[crate::items::Pred],
     args: &[Ty],
     tsig: &FnSig,
     isig: &FnSig,
@@ -612,6 +623,28 @@ fn signature_mismatch(
             ParamId::new(isig.generics.parent as usize + k),
             p.name.as_str().into(),
         ));
+    }
+    // It asks of its callers no more than the trait's does, whose bounds are all a call through
+    // the trait meets.
+    let own: Vec<&crate::items::Pred> = (isig.generics.preds.iter())
+        .filter(|p| !of_impl.contains(p))
+        .collect();
+    if !own.is_empty() {
+        let mut given = of_impl.to_vec();
+        given.extend(tsig.generics.preds.iter().map(|p| {
+            crate::items::Pred {
+                ty: p.ty.subst(&subst),
+                trait_ref: p.trait_ref.subst(&subst),
+                assoc: (p.assoc.iter())
+                    .map(|(k, t)| (*k, t.subst(&subst)))
+                    .collect(),
+                ..p.clone()
+            }
+        }));
+        let mut solver = Solver::new(tree, &given);
+        if let Some(asked) = own.iter().find_map(|p| solver.unheld(p)) {
+            return mismatch(format!("it asks for `{asked}`, which the trait's does not"));
+        }
     }
     // Most are the same as written; the others may be once their associated types are
     // worked out.

@@ -143,6 +143,7 @@ pub(crate) fn within(db: &dyn Db, program: Program, limit: usize) -> Vec<Diagnos
     match walks.growth() {
         Some(grows) => out.extend(grows),
         None => {
+            out.extend(check_calls(&walks));
             out.extend(check_instances(&walks, &generic, &mut sizes));
             out.extend(check_allocation(&walks));
             out.extend(check_predicates(&walks));
@@ -509,6 +510,28 @@ fn check_instances(walks: &Walks<'_>, generic: &Generic, sizes: &mut Sizes<'_>) 
             let ds = sizes.check(&types, Some(&instance));
             out.extend(moddil_sema::in_file(items, *item, &ds));
         }
+    }
+    out
+}
+
+/// That each method called has an impl for the type it is called for, in each instance the
+/// program reaches: the checker asks it of a generic function's callers, for their type
+/// arguments, so one without an impl is the checker's own fault (I0002), and no back end is
+/// given the program.
+fn check_calls(walks: &Walks<'_>) -> Vec<Diagnostic> {
+    let Some(all) = &walks.reached else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in &all.missing {
+        let moddil_mir::Code::Item(of) = all.instances.code(m.at) else {
+            continue;
+        };
+        let instance = instance_name(walks.items, of.item, &of.targs);
+        let name = &walks.items.fns[m.method].name;
+        let why = format!("no impl has `{name}` for `{}`, in `{instance}`", m.ty);
+        let d = Diagnostic::error(Code::I0002, m.range, format!("{why} (a bug in moddil)"));
+        out.extend(moddil_sema::in_file(walks.items, of.item, &[d]));
     }
     out
 }

@@ -4,7 +4,7 @@
 //! errors of a set and `fn` values.
 
 use moddil_mir::{Call, Instance, Intrinsic, Mono};
-use moddil_sema::{FnId, LangTrait, Ty};
+use moddil_sema::{FnId, Ty};
 
 use crate::stack::Stack;
 use crate::value::Value;
@@ -162,18 +162,12 @@ pub(crate) fn plan(
             values[0] = stack.deref(&values[0]);
             CallPlan::Kept(code.clone(), values)
         }
-        // Only `Clone` is built in with a method; any other method found nowhere is a bug, not
-        // a copy to make quietly.
-        Call::Copy { method } => {
-            let items = mono.items();
-            assert_eq!(
-                items.trait_of(*method),
-                items.lang(LangTrait::Clone),
-                "no impl runs `{}`",
-                items.fns[*method].name
-            );
-            CallPlan::Copy(stack.deref(&values[0]))
-        }
+        Call::Copy => CallPlan::Copy(stack.deref(&values[0])),
+        Call::Never => unreachable!("there is no value of `!` to call a method on"),
+        Call::Missing { method, ty } => unreachable!(
+            "no impl has `{}` for `{ty}`: an error before the program runs",
+            mono.items().fns[*method].name
+        ),
     }
 }
 

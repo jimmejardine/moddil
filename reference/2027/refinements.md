@@ -111,6 +111,12 @@ An impl of the refinement's own gives it the trait. They are
 - a trait with an associated const whose type holds `Self` (`const ZERO: Self;`): its value is
   the base's, which nothing asks `p` of. The refinement declares its own, in an impl of the
   trait for it;
+- a trait a bound on which says of its types what does not hold of the refinement: a supertrait
+  of `Self` (`trait Sub: Make<Self>`, for a base that is `Make` of the base and so a refinement
+  that is not `Make` of itself), at any depth, or an associated type's bound that names `Self`
+  (`type In: Make<Self>;`) or fixes a type to it (`type In: Source<Out = Self>;`). Where the
+  refinement does have what is asked, by an impl of its own or by one for every type, it has the
+  trait;
 - the prelude's `Number`, so a conversion gives no refinement (**num.convert.1**):
   `x.truncate::<X>()` and `let p: X = x.wrap();` are errors, and the base is converted to and
   the refinement made of it (`X::new(x.wrap::<int>())`).

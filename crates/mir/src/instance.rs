@@ -165,11 +165,19 @@ pub enum Call {
     /// A comparison of borrows, which compare as what they point to (`trait.borrow.eq.1`):
     /// this call, with each argument (a borrow of a borrow) read once.
     Borrowed(Rc<Call>),
-    /// No impl has the method: the built-in `Clone` of a borrow or tuple, whose copy is the
-    /// result. (Of another trait's method it would be a bug.)
-    Copy {
+    /// The built-in `Clone` of a borrow or a tuple, which no impl has: its copy is the result.
+    Copy,
+    /// A method called on a value of `!`, which has every trait: no such call is made, as
+    /// there is no such value.
+    Never,
+    /// No impl has the method for the type: the checker let by code that no instance of can
+    /// be made. It is an error before a back end runs ([`crate::Reached::missing`]), and in
+    /// each of them.
+    Missing {
         /// The trait's method.
         method: FnId,
+        /// The type it is called for.
+        ty: Ty,
     },
 }
 
@@ -925,7 +933,16 @@ impl<'db> Mono<'db> {
     pub fn of_impl(&self, method: FnId, targs: &[Ty]) -> Call {
         match self.items.impl_call(method, &targs[0], targs) {
             Some((f, all)) => self.function(f, all),
-            None => Call::Copy { method },
+            None if matches!(targs[0], Ty::Never) => Call::Never,
+            None if self.items.trait_of(method) == self.items.lang(LangTrait::Clone)
+                && Solver::new(self.items, &[]).is_copy(&targs[0]) =>
+            {
+                Call::Copy
+            }
+            None => Call::Missing {
+                method,
+                ty: targs[0].clone(),
+            },
         }
     }
 

@@ -1,0 +1,191 @@
+// covers: refine.base.1, item.trait.super.1, item.trait.assoc.bound.1
+
+// A refinement does not have a trait from its base where a bound on the trait says more of the
+// type than holds of the refinement: a supertrait, or an associated type's bound, of `Self`.
+
+type Pos = int where self > 0;
+type Full = Vec<int> where self.len() > 0;
+
+trait Make<T> {
+    fn make(&self) -> Vec<T>;
+    fn with(&self, k: int) -> int;
+    fn take(&self, other: T) -> int;
+}
+
+impl Make<int> for int {
+    fn make(&self) -> Vec<int> {
+        [*self - 7]
+    }
+
+    fn with(&self, k: int) -> int {
+        *self + k
+    }
+
+    fn take(&self, other: int) -> int {
+        other
+    }
+}
+
+impl Make<Vec<int>> for Vec<int> {
+    fn make(&self) -> Vec<Vec<int>> {
+        []
+    }
+
+    fn with(&self, k: int) -> int {
+        k
+    }
+
+    fn take(&self, other: Vec<int>) -> int {
+        other[0]
+    }
+}
+
+trait Sub: Make<Self> + Clone {}
+
+impl Sub for int {}
+
+impl Sub for Vec<int> {}
+
+fn made<T: Sub>(t: T) -> Vec<T> {
+    t.make()
+}
+
+fn shown<T: Sub>(t: T) -> int {
+    t.with(10)
+}
+
+fn taken<T: Sub>(t: T) -> int {
+    t.take(t.clone())
+}
+
+// At any depth.
+trait Deep: Mid {}
+
+trait Mid: Sub {}
+
+impl Mid for int {}
+
+impl Deep for int {}
+
+fn deep<T: Deep>(t: T) -> Vec<T> {
+    t.make()
+}
+
+// Through an argument of another supertrait.
+trait Pair<A, B> {
+    fn pair(&self, a: A, b: B) -> Vec<int>;
+}
+
+impl Pair<int, Option<int>> for int {
+    fn pair(&self, a: int, b: Option<int>) -> Vec<int> {
+        [a]
+    }
+}
+
+trait Paired: Pair<int, Option<Self>> {}
+
+impl Paired for int {}
+
+fn paired<T: Paired>(t: T) -> Vec<int> {
+    t.pair(1, None)
+}
+
+// An associated type's bound names `Self`, or fixes another type to it.
+struct Bits {
+    n: int,
+}
+
+impl Make<int> for Bits {
+    fn make(&self) -> Vec<int> {
+        [-1]
+    }
+
+    fn with(&self, k: int) -> int {
+        k
+    }
+
+    fn take(&self, other: int) -> int {
+        other
+    }
+}
+
+trait Source {
+    type Out;
+
+    fn next(&self) -> Self::Out;
+}
+
+impl Source for Bits {
+    type Out = int;
+
+    fn next(&self) -> int {
+        -1
+    }
+}
+
+trait Held {
+    type In: Make<Self>;
+
+    fn held(&self) -> Self::In;
+}
+
+impl Held for int {
+    type In = Bits;
+
+    fn held(&self) -> Bits {
+        Bits { n: 1 }
+    }
+}
+
+trait Given {
+    type In: Source<Out = Self>;
+
+    fn given(&self) -> Self::In;
+}
+
+impl Given for int {
+    type In = Bits;
+
+    fn given(&self) -> Bits {
+        Bits { n: 1 }
+    }
+}
+
+fn held<T: Held>(t: T) -> Vec<T> {
+    t.held().make()
+}
+
+fn given<T: Given>(t: T) -> T {
+    t.given().next()
+}
+
+// The prelude's `Number`, which no refinement is.
+trait Counted: Number {}
+
+impl Counted for int {}
+
+fn counted<T: Counted>(t: T) -> T {
+    (-5).truncate::<T>()
+}
+
+// The bound on a type's own parameter, and the trait's method called on the refinement: a `Pos`
+// has the methods of its base as the base, so `p.with(1)` is `int`'s.
+struct Kept<T: Sub> {
+    t: T,
+}
+
+fn main() {
+    let p: Pos = 3;
+    made(p);                //~ E0402
+    shown(p);               //~ E0402
+    taken(p);               //~ E0402
+    deep(p);                //~ E0402
+    paired(p);              //~ E0402
+    held(p);                //~ E0402
+    given(p);               //~ E0402
+    counted(p);             //~ E0402
+    let k = Kept { t: p };  //~ E0402
+    let n: int = p.with(1);
+    let v = Full::new([5, 6]) ?! "two";
+    taken(v);  //~ E0402
+}

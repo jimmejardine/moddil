@@ -111,7 +111,11 @@ says the function takes them: they do not pass on to its callers, and a call pas
 that can fail is not marked for them. The function deals with them itself (a router answering
 each with a response), so a call of `f` in its body must handle them: letting them leave, with
 `?` or unmarked, is an error (E0502). An error set meets the bound when each of its members
-does, and a closure that cannot fail meets it too.
+does, and a closure that cannot fail meets it too (**type.never.1**). What runs is the method of
+the member called on, so a set meets no bound on a trait that is of more than that value: one,
+or a supertrait, with a function without `self`, a const, an associated type, or a method that
+names `Self` other than as `self` (`PartialEq`, whose `other` may be another member; `Clone`
+gives its own back, and is met), or a supertrait of `Self` (E0402).
 
 **expr.closure.effects.1** A closure's effects are met where it is written ([Effects](../effects.md)):
 by the `with`s around it there, and the enclosing function's own effects, not by those of the

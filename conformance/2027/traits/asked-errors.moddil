@@ -1,0 +1,201 @@
+// covers: item.impl.trait.1, item.trait.assoc.bound.1, type.dyn.1, type.never.1
+// covers: expr.closure.fails.2
+
+// What a bound says of a type holds of each type that meets it: no call in generic code is of a
+// method no impl has, or of another type's.
+
+trait Shown {
+    fn shown(&self) -> Vec<int>;
+}
+
+struct Plain {
+    a: int,
+}
+
+// An impl's method asks for no more than the trait's.
+trait Show {
+    fn show(&self) -> Vec<int>;
+    fn show_all<T>(&self, xs: &Vec<T>) -> int;
+    fn show_one<T: Shown>(&self, x: &T) -> Vec<int>;
+}
+
+impl Show for Plain {
+    fn show(&self) -> Vec<int>  //~ E0409
+        where Plain: Shown
+    {
+        self.shown()
+    }
+
+    fn show_all<T: Shown>(&self, xs: &Vec<T>) -> int {  //~ E0409
+        xs[0].shown().len()
+    }
+
+    fn show_one<T: Shown>(&self, x: &T) -> Vec<int> {
+        x.shown()
+    }
+}
+
+// An associated type is what its bound fixes it to.
+trait Source {
+    type Out;
+
+    fn next(&self) -> Self::Out;
+}
+
+impl Source for Plain {
+    type Out = int;
+
+    fn next(&self) -> int {
+        self.a
+    }
+}
+
+trait Feed {
+    type From: Source<Out = Vec<int>>;
+
+    fn from(&self) -> Self::From;
+}
+
+impl Feed for Plain {  //~ E0402
+    type From = Plain;
+
+    fn from(&self) -> Plain {
+        Plain { a: 1 }
+    }
+}
+
+// A `dyn` value's supertrait is of one type, so not of `Self`, which each value has its own of.
+struct Listed {
+    b: Vec<int>,
+}
+
+trait Same<T> {
+    fn same(&self, other: &T) -> int;
+}
+
+impl Same<Plain> for Plain {
+    fn same(&self, other: &Plain) -> int {
+        self.a + other.a
+    }
+}
+
+impl Same<Listed> for Listed {
+    fn same(&self, other: &Listed) -> int {
+        self.b.len() + other.b.len()
+    }
+}
+
+trait Alike: Same<Self> {}
+
+impl Alike for Plain {}
+
+impl Alike for Listed {}
+
+fn alike(x: &dyn Alike, y: &dyn Alike) -> int {  //~ E0605 E0605
+    x.same(y)
+}
+
+// An error set has the traits whose methods the value called on alone says which member's.
+#[derive(Debug, PartialEq)]
+struct Low {
+    a: int,
+}
+
+#[derive(Debug, PartialEq)]
+struct Gone {
+    b: Vec<int>,
+}
+
+trait Code {
+    fn code(&self) -> int;
+}
+
+impl Code for Low {
+    fn code(&self) -> int {
+        self.a
+    }
+}
+
+impl Code for Gone {
+    fn code(&self) -> int {
+        self.b.len()
+    }
+}
+
+trait Made {
+    fn made() -> int;
+}
+
+impl Made for Low {
+    fn made() -> int {
+        1
+    }
+}
+
+impl Made for Gone {
+    fn made() -> int {
+        2
+    }
+}
+
+impl Same<Low> for Low {
+    fn same(&self, other: &Low) -> int {
+        other.a
+    }
+}
+
+impl Same<Gone> for Gone {
+    fn same(&self, other: &Gone) -> int {
+        other.b.len()
+    }
+}
+
+trait Both: Same<Self> {}
+
+impl Both for Low {}
+
+impl Both for Gone {}
+
+fn code<E: Code>(a: Option<E>) -> int {
+    match a {
+        Some(a) => a.code(),
+        None    => 0,
+    }
+}
+
+fn equal<E: PartialEq>(a: Option<E>, b: Option<E>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        _                  => false,
+    }
+}
+
+fn made<E: Made>(a: Option<E>) -> int {
+    E::made()
+}
+
+fn both<E: Both>(a: Option<E>) -> int {
+    match a {
+        Some(a) => a.same(&a),
+        None    => 0,
+    }
+}
+
+fn sets() {
+    let a: Option<Low | Gone> = Some(Low { a: 1 });
+    code(a);
+    let (a, b): (Option<Low | Gone>, Option<Low | Gone>) = (Some(Low { a: 1 }), None);
+    equal(a, b);  //~ E0402
+    let a: Option<Low | Gone> = None;
+    made(a);  //~ E0402
+    let a: Option<Low | Gone> = None;
+    both(a);  //~ E0402
+}
+
+// `!` has no value to call a method on, and no function of its own.
+fn never() {
+    let a: Option<!> = None;
+    code(a);
+    let a: Option<!> = None;
+    made(a);  //~ E0402
+}

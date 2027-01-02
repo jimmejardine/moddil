@@ -226,6 +226,19 @@ impl ItemTree {
         {
             return None;
         }
+        // A supertrait that is of `Self` (`trait Sub: Same<Self>`) is another trait for each
+        // type: its methods take and give that type's values (`other: &T`).
+        let own = TraitRef {
+            trait_: t,
+            name: self.traits[t].name.as_str().into(),
+            args: (self.traits[t].generics.identity().into_iter().skip(1)).collect(),
+        };
+        let self_ty = Ty::Param(ParamId::SELF, "Self".into());
+        for s in crate::traits::with_supertraits(self, &self_ty, &own) {
+            if s.args.iter().any(names_self) {
+                return Some(format!("its supertrait `{s}` names `Self`"));
+            }
+        }
         for s in self.supertraits_of(t) {
             let def = &self.traits[s];
             // A `#[selectable]` method's hidden members do not keep a trait from `dyn`
@@ -252,7 +265,6 @@ impl ItemTree {
                 // Each impl's result is a type of its own (`type.impl.ret.3`).
                 let why = why
                     .or_else(|| matches!(f.ret, Ty::Opaque(_)).then_some("returns `impl Trait`"));
-                let names_self = |t: &Ty| t.any(&|x| matches!(x, Ty::Param(ParamId::SELF, _)));
                 let why = why.or_else(|| {
                     (f.params.iter().skip(1).any(|p| names_self(&p.ty)) || names_self(&f.ret))
                         .then_some("names `Self`")
@@ -263,6 +275,35 @@ impl ItemTree {
             }
         }
         None
+    }
+
+    /// Whether each function of trait `t` and of its supertraits is a method, called on a
+    /// value: none is called as the type's (`T::make()`), and no const is read of it.
+    pub(crate) fn called_by_value(&self, t: TraitId) -> bool {
+        (self.supertraits_of(t).into_iter())
+            .flat_map(|s| &self.traits[s].methods)
+            .all(|&m| self.fns[m].self_kind.is_some())
+    }
+
+    /// Whether trait `t` may be had by an error set whose members have it
+    /// (`expr.closure.fails.2`): each method of it and of its supertraits is the member's the
+    /// value called on is, so it names `Self` nowhere but as `self` (another `Self` could be
+    /// of another member), and no associated type is, which each member has its own of.
+    /// `Clone` gives back the member it was called on.
+    pub(crate) fn chosen_by_self(&self, t: TraitId) -> bool {
+        if self.lang(LangTrait::Clone) == Some(t) {
+            return true;
+        }
+        self.called_by_value(t)
+            && (self.supertraits_of(t).into_iter()).all(|s| {
+                let def = &self.traits[s];
+                def.assoc.is_empty()
+                    && def.methods.iter().all(|&m| {
+                        let f = &self.fns[m];
+                        let rest = f.params.iter().skip(1).map(|p| &p.ty);
+                        !rest.chain([&f.ret, &f.fails]).any(names_self)
+                    })
+            })
     }
 
     /// Trait `t` and its supertraits, transitively, each once.

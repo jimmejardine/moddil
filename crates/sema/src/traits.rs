@@ -214,6 +214,11 @@ pub struct Solver<'a> {
     /// inside the one before it; and whether one was itself inside.
     chain: Vec<AssocTy>,
     cyclic: bool,
+    /// What is being asked of types that have a trait by another's impls, each inside the one
+    /// before it ([`Solver::unmet`]), and whether one was asked inside itself, so that what
+    /// was found since holds only if it does.
+    implied: Vec<(Ty, TraitRef)>,
+    assumed: bool,
     /// What was found of a type with no inference variable in it: whether it implements a
     /// trait, and what an associated type of it is. Neither changes with what is inferred,
     /// and an adaptor over an adaptor (`it.map(f).map(g)`) asks each of the one inside many
@@ -336,6 +341,8 @@ impl<'a> Solver<'a> {
             assoc: std::collections::HashMap::new(),
             chain: Vec::new(),
             cyclic: false,
+            implied: Vec::new(),
+            assumed: false,
         }
     }
 
@@ -782,7 +789,7 @@ impl<'a> Solver<'a> {
             Answer::Maybe => false,
             _ => true,
         };
-        if closed && settled {
+        if closed && settled && !self.assumed {
             self.known.insert(key, a.clone());
         }
         a
@@ -805,7 +812,6 @@ impl<'a> Solver<'a> {
                  `{ty}::new(x.to::<{base}>()?)` converts to `{base}` and makes the `{ty}` of it"
             ));
         }
-        let no = self.tree.not_inherited(trait_ref.trait_)?;
         let base = self.tree.base(&ty);
         let saved = self.table.clone();
         let has = self.implements(&base, trait_ref) != Answer::No;
@@ -813,6 +819,14 @@ impl<'a> Solver<'a> {
         if !has {
             return None;
         }
+        let Some(no) = self.tree.not_inherited(trait_ref.trait_) else {
+            let unmet = self.unmet(&ty, trait_ref)?;
+            return Some(format!(
+                "`{ty}` does not inherit `{}` from `{base}`: `{}` asks for `{unmet}`, which \
+                 does not hold",
+                trait_ref.name, trait_ref.name
+            ));
+        };
         let of = &self.tree.traits[no.trait_].name;
         let func = &self.tree.fns[no.func].name;
         let through = if no.trait_ == trait_ref.trait_ {
@@ -939,7 +953,13 @@ impl<'a> Solver<'a> {
                 Some(Answer::Yes(Source::Builtin))
             }
             Ty::Infer(_) => Some(Answer::Maybe),
-            Ty::Error | Ty::Never => Some(Answer::Yes(Source::Builtin)),
+            Ty::Error => Some(Answer::Yes(Source::Builtin)),
+            // No value of `!` is there to call a method on; what a trait has without one
+            // (`T::make()`, `T::N`) would run nothing.
+            Ty::Never => Some(match self.tree.called_by_value(tr) {
+                true => Answer::Yes(Source::Builtin),
+                false => Answer::No,
+            }),
             // Refinements implement `Refined`, and nothing else does (`refine.trait.1`).
             // (A type parameter does if a bound says so, as below.)
             _ if self.is_lang(tr, LangTrait::Refined)
@@ -1000,8 +1020,107 @@ impl<'a> Solver<'a> {
         let base = self.tree.base(ty);
         match self.implements(&base, trait_ref) {
             Answer::No => None,
+            // But a trait that asks of its types what the refinement does not have: one whose
+            // supertrait is `Make<Self>`, for a base that is `Make` of the base.
+            _ if self.unmet(ty, trait_ref).is_some() => Some(Answer::No),
             a => Some(a),
         }
+    }
+
+    /// What a bound `ty: trait_ref` gives generic code besides itself that does not hold, as
+    /// shown, for a `ty` that has the trait by the impls of other types (a refinement's base,
+    /// an error set's members): those were asked it with `Self` their own. It is the trait's
+    /// supertraits, its associated types' bounds and what those fix, in any depth
+    /// ([`elaborate`]), and each of these traits' own bounds, which the bodies it gives its
+    /// functions rely on. Every conclusion of that kind asks this, so no instance is made of
+    /// generic code that calls a method no impl has.
+    fn unmet(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
+        let asked = (
+            self.table.resolve(ty),
+            trait_ref.map(&mut |t| self.table.resolve(t)),
+        );
+        // Asked inside itself (`type Next: Tr`, of a `Next` that is the type): it holds if
+        // the rest does.
+        if self.implied.contains(&asked) {
+            self.assumed = true;
+            return None;
+        }
+        let of = Pred {
+            ty: ty.clone(),
+            trait_ref: trait_ref.clone(),
+            assoc: Vec::new(),
+            control: 0,
+            from: Vec::new(),
+            range: moddil_syntax::TextRange::default(),
+        };
+        let mut preds = elaborate(self.tree, std::slice::from_ref(&of));
+        for p in preds.clone() {
+            let mut args = vec![p.ty.clone()];
+            args.extend(p.trait_ref.args.iter().cloned());
+            for b in &self.tree.traits[p.trait_ref.trait_].generics.preds {
+                preds.push(Pred {
+                    ty: b.ty.subst(&args),
+                    trait_ref: b.trait_ref.subst(&args),
+                    assoc: (b.assoc.iter())
+                        .map(|(k, t)| (*k, t.subst(&args)))
+                        .collect(),
+                    ..of.clone()
+                });
+            }
+        }
+        preds.retain(|p| p.ty != of.ty || p.trait_ref != of.trait_ref);
+        if preds.is_empty() {
+            return None;
+        }
+        self.implied.push(asked);
+        let saved = self.table.clone();
+        let unmet = preds.iter().find_map(|p| self.unheld(p));
+        self.table = saved;
+        self.implied.pop();
+        if self.implied.is_empty() {
+            self.assumed = false;
+        }
+        unmet
+    }
+
+    /// `p` as shown, if it does not hold: its type does not implement the trait, or has
+    /// another associated type than it fixes.
+    pub(crate) fn unheld(&mut self, p: &Pred) -> Option<String> {
+        let ty = self.deep(&p.ty);
+        let trait_ref = p.trait_ref.map(&mut |t| self.deep(t));
+        if ty.has_error() || trait_ref.args.iter().any(Ty::has_error) {
+            return None;
+        }
+        if self.implements(&ty, &trait_ref) == Answer::No {
+            return Some(format!("{ty}: {trait_ref}"));
+        }
+        p.assoc.iter().find_map(|(k, fixed)| {
+            let name = self.tree.traits[trait_ref.trait_].assoc[*k as usize]
+                .0
+                .clone();
+            let got = self.norm(&Ty::Assoc(Arc::new(AssocTy {
+                self_ty: ty.clone(),
+                trait_ref: trait_ref.clone(),
+                index: *k,
+                name: name.as_str().into(),
+            })));
+            let fixed = self.deep(fixed);
+            let same = matches!(got, Ty::Assoc(_)) || self.can_unify(&got, &fixed);
+            (!same).then(|| format!("{ty}: {}<{name} = {fixed}>", trait_ref.name))
+        })
+    }
+
+    /// Whether an associated type of trait `trait_ref` for `ty`, whose bound is `bound` (its
+    /// `Self` the trait's), is one the bound holds of: what is unmet of it, as shown.
+    pub(crate) fn unmet_bound(&mut self, args: &[Ty], ty: &Ty, bound: &Pred) -> Option<String> {
+        self.unheld(&Pred {
+            ty: ty.clone(),
+            trait_ref: bound.trait_ref.subst(args),
+            assoc: (bound.assoc.iter())
+                .map(|(k, t)| (*k, t.subst(args)))
+                .collect(),
+            ..bound.clone()
+        })
     }
 
     /// A closure implements the closure traits for its parameters' types; whether it may be
@@ -1107,7 +1226,14 @@ impl<'a> Solver<'a> {
         }
         // An error set meets a bound when each of its members does (`expr.closure.fails.2`).
         match ty {
-            Ty::Errors(ms) => Some(self.all_implement(ms, trait_ref)),
+            Ty::Errors(ms) => Some(match self.all_implement(ms, trait_ref) {
+                Answer::No => Answer::No,
+                // What runs is chosen by the error the method is called on, which is all the
+                // method may be told of `Self`.
+                _ if !self.tree.chosen_by_self(tr) => Answer::No,
+                _ if self.unmet(ty, trait_ref).is_some() => Answer::No,
+                a => a,
+            }),
             _ => None,
         }
     }

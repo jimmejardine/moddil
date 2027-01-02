@@ -71,14 +71,6 @@ generic error. So too for a set in a signature's types (`Option<E | Low>`). `err
   - a shared borrow is handed on inside another value: `Some(&*self)`, `[&*self]`, a capture;
   - a trait's default method is called, which is not the struct's own code.
 
-**P201. A refinement inherits a trait whose supertrait names `Self`** (`crates/sema`
-`traits.rs`; S). A segfault natively, in safe code: with `type Pos = int where self > 0;`, `trait
-Make<T> { fn make(&self) -> Vec<int>; }`, an impl of `Make<int>` for `int`, `trait Sub: Make<Self>
-{}` and `impl Sub for int {}`, a `fn f<T: Sub>(t: T) -> Vec<int> { t.make() }` takes a `Pos`.
-`by_refinement` says `Pos: Sub`, so `Pos: Make<Pos>`, which nothing implements. `not_inherited`
-reads the methods, not the supertraits' arguments. An instance with no impl should stop the
-compiler, not be compiled.
-
 **P202. `Simd<T, N>` in generic code takes any `T`** (`crates/sema` `resolve.rs`; S). A segfault
 natively, in safe code: `fn f<T: Copy>(p: [T; 4]) -> [T; 4] { let a = Simd::from_array(p); (a -
 a).to_array() }` of four `&Vec<int>` subtracts pointers and gives them as borrows. Of a refinement,
@@ -96,6 +88,16 @@ build. Read from what is accepted; no release executable was run.
 - `impl Number for My {}` of a program's own struct is accepted, and `5.truncate::<My>()` is then
   I0001, or a panic of the interpreter: the trait is the compiler's to implement.
 - `impl Owned for V {}` of a view is accepted, and has no effect.
+
+**P205. What a supertrait fixes of an associated type is left out** (`crates/sema`
+`collect/traits.rs`; S). `trait Tr: Source<Out = Vec<int>> {}` is accepted and is `trait Tr:
+Source {}`: an impl for a type whose `Out` is `int` is no error, and a `T: Tr`'s `T::Out` is not
+known to be `Vec<int>`. `trait_header` keeps the `TraitRef` of each bound and not its `assoc`.
+
+**P206. An error set is not cloned natively** (`crates/lower` `call.rs`; S). `fn f<E: Clone>(a:
+Option<E>) -> Option<E>` of an `Option<A | B>` runs in the interpreter, and natively is "native
+code cannot compile a trap without a site": `error_set_call` gives the member's method the place of
+the set for its result, where a member is written beside its id.
 
 ## Roadmap
 
@@ -434,7 +436,7 @@ the profiler L; [`toolchain.md`](toolchain.md))
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
 `refine.pure.1`, `ffi.refine.1`). Every way known for a value of a refined type to break its
-predicate in safe code is closed but P201 to P203, which a review found. The pass that removes
+predicate in safe code is closed but P202 and P203, which a review found. The pass that removes
 checks still does not trust a refined place by its type: that waits for those, and for a review
 that finds none.
 - The rules that refuse a trait are wider than they need be:
