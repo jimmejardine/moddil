@@ -701,7 +701,7 @@ impl<'a> Checker<'a> {
             opaque_hint: None,
             spawns: Vec::new(),
             self_opaque: None,
-            refined_results: HashMap::new(),
+            results: HashMap::new(),
             literals: Vec::new(),
             unit_pending: Vec::new(),
             out: Inference {
@@ -834,13 +834,18 @@ impl<'a> Checker<'a> {
         let made = |t: &Ty| {
             matches!(
                 t,
-                Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..) | Ty::Tuple(_) | Ty::Array(..)
+                Ty::Refined(..)
+                    | Ty::Adt(..)
+                    | Ty::Param(..)
+                    | Ty::Tuple(_)
+                    | Ty::Array(..)
+                    | Ty::Errors(_)
             )
         };
         if !is_test && (made(&ret) || matches!(&ret, Ty::Quantity(b, _) if made(b))) {
-            self.result_literals(root, &ret);
+            self.ends_as(root, &ret);
             for v in returned() {
-                self.result_literals(v, &ret);
+                self.ends_as(v, &ret);
             }
         }
         // The closures it gives as an `impl Fn…` result (`expr.closure.result.1`).
@@ -1106,8 +1111,9 @@ struct Checker<'a> {
     /// For a function returning `impl Trait`: the function, and the variable its hidden type is,
     /// which a call of itself gives (`type.impl.ret.4`).
     self_opaque: Option<(FnId, Ty)>,
-    /// The literals that may be a function's refined result, with the refined type.
-    refined_results: HashMap<ExprId, Ty>,
+    /// What a value may be that is written where a type is expected, through blocks and branches,
+    /// with that type ([`Checker::ends_as`]).
+    results: HashMap<ExprId, Ty>,
     /// The integer literals, with their values, to check against the types they get
     /// (`num.lit.1`).
     literals: Vec<(ExprId, IntValue)>,
@@ -1369,18 +1375,22 @@ impl Checker<'_> {
         {
             self.hints.sum.set(e, u);
         }
-        // What is built where a type holding an error set is expected takes its parts' types
-        // from it, so a member's error among them is widened to the set (`err.set.2`).
+        // What an expression ends in, in a block or a branch, is built as it would be itself
+        // (`err.set.2`).
         if matches!(
             self.body.exprs[e].kind,
-            ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_)
+            ExprKind::Block { .. }
+                | ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::With { .. }
+                | ExprKind::Try { catch: Some(_), .. }
         ) {
             let x = self.norm(expected);
-            if x.any(&|t| matches!(t, Ty::Errors(_))) {
-                self.hints.built.set(e, x);
+            if self.items.holds_set(&x) {
+                self.ends_as(e, &x);
             }
         }
-        self.built_refined(e, expected);
+        self.built_as(e, expected);
         let t = self.infer(e);
         self.meets(e, &t, expected, arg);
         t
@@ -1491,26 +1501,38 @@ impl Checker<'_> {
         }
     }
 
-    /// Marks the literals that `e`'s value may be (through blocks, `if` and `match`) as of
-    /// refined type `ty`.
-    fn result_literals(&mut self, e: ExprId, ty: &Ty) {
+    /// Marks what `e`'s value may be (through blocks, `if`, `match` and what ends like them) as
+    /// written where a `ty` is expected: a literal as of it, if it is a refined type, and what is
+    /// built as [`Checker::built_as`] has it.
+    fn ends_as(&mut self, e: ExprId, ty: &Ty) {
         match &self.body.exprs[e].kind {
-            ExprKind::Block { tail: Some(t), .. } => self.result_literals(*t, ty),
+            ExprKind::Block { tail: Some(t), .. } => self.ends_as(*t, ty),
             ExprKind::If { then, else_, .. } => {
                 let (then, else_) = (*then, *else_);
-                self.result_literals(then, ty);
+                self.ends_as(then, ty);
                 if let Some(x) = else_ {
-                    self.result_literals(x, ty);
+                    self.ends_as(x, ty);
                 }
             }
             ExprKind::Match { arms, .. } => {
                 let bodies: Vec<ExprId> = arms.iter().map(|a| a.body).collect();
                 for b in bodies {
-                    self.result_literals(b, ty);
+                    self.ends_as(b, ty);
+                }
+            }
+            ExprKind::With { body, .. } => self.ends_as(*body, ty),
+            ExprKind::Try {
+                body,
+                catch: Some(arms),
+            } => {
+                let bodies: Vec<ExprId> = arms.iter().map(|a| a.body).collect();
+                self.ends_as(*body, ty);
+                for b in bodies {
+                    self.ends_as(b, ty);
                 }
             }
             _ => {
-                self.refined_results.insert(e, ty.clone());
+                self.results.insert(e, ty.clone());
             }
         }
     }
@@ -1519,28 +1541,26 @@ impl Checker<'_> {
     /// its arguments) where an `expected` that holds a refinement is, its parts take their
     /// types from that: so a literal among them is a value of the refinement
     /// (`refine.lit.1`), asked when compiling as one that is inside nothing is. Not where the
-    /// value may be converted to what is expected (a `Box<dyn Fn(Pos)>`, an error set).
-    fn built_refined(&mut self, e: ExprId, expected: &Ty) {
-        if !matches!(
-            self.body.exprs[e].kind,
-            ExprKind::Adt { .. }
-                | ExprKind::Tuple(_)
-                | ExprKind::Array(_)
-                | ExprKind::Repeat(..)
-                | ExprKind::Call { .. }
-        ) {
-            return;
-        }
+    /// value may be converted to what is expected (a `Box<dyn Fn(Pos)>`, an error set). So do
+    /// they, but a call's, where what is expected holds an error set, itself or in a field of a
+    /// type it names: a member's error among them is widened to the set (`err.set.2`).
+    fn built_as(&mut self, e: ExprId, expected: &Ty) {
+        let call = match self.body.exprs[e].kind {
+            ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_) => false,
+            ExprKind::Repeat(..) | ExprKind::Call { .. } => true,
+            _ => return,
+        };
         let x = self.solver.deep(expected);
-        if x.any(&|t| matches!(t, Ty::Refined(..)))
-            && !x.any(&|t| matches!(t, Ty::Dyn(..) | Ty::Errors(_)))
-        {
+        let refined = x.any(&|t| matches!(t, Ty::Refined(..)))
+            && !x.any(&|t| matches!(t, Ty::Dyn(..) | Ty::Errors(_)));
+        if refined || !call && self.items.holds_set(&x) {
             self.hints.built.set(e, x);
         }
     }
 
     fn infer(&mut self, e: ExprId) -> Ty {
-        if let Some(ty) = self.refined_results.remove(&e) {
+        let wanted = self.results.remove(&e);
+        if let Some(ty) = wanted.clone() {
             if let Some(t) = self.refined_literal(e, &ty) {
                 return t;
             }
@@ -1552,10 +1572,17 @@ impl Checker<'_> {
             if let Some(t) = self.array_literal(e, &ty) {
                 return t;
             }
-            self.built_refined(e, &ty);
+            self.built_as(e, &ty);
         }
         let t = self.infer_inner(e);
         self.out.expr_types[index(e)] = t.clone();
+        // A member a branch ends in is the set there, as the other branches' are.
+        if let Some(set @ Ty::Errors(_)) = wanted
+            && self.norm(&t) != Ty::Never
+            && self.unsize(e, &t, &set)
+        {
+            return set;
+        }
         t
     }
 

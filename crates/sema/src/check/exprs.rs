@@ -482,11 +482,13 @@ impl Checker<'_> {
         args: &[Ty],
     ) -> Ty {
         let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
-        let ty = self.items.adts[adt].ty_with(adt, args);
+        let mut ty = self.items.adts[adt].ty_with(adt, args);
         if let Some(x) = self.hints.built.take(e)
             && self.solver.can_unify(&ty, &x)
         {
             self.solver.unify(&ty, &x);
+            // A field's error set (`E | B`) is of the types now known.
+            ty = self.solver.deep(&ty);
         }
         let types = self.items.field_types(&ty, variant);
         for &(i, value) in fields {

@@ -24,7 +24,19 @@ fn one<E>(e: E) with fail(E) {
 }
 
 fn held<E>(e: E) -> Option<E | Low> {
-    return Some(e);
+    Some(e)
+}
+
+struct Kept<E> {
+    error: E | Low,
+}
+
+fn kept<E>(e: E) -> Kept<E> {
+    Kept { error: e }
+}
+
+fn field() {
+    let k = kept(5);  //~ E0508
 }
 
 fn text() -> int {

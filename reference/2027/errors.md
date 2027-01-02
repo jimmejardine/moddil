@@ -43,7 +43,8 @@ and shown `A | B` (**err.set.2**).
 (`Result<T, A | B>`, `Vec<A | B>`). Its members are as `fail(…)`'s (E0508). A member, or a set of
 some of its members, is a value of the set, also as a part of what is built where a type
 holding the set is expected: a field of a struct or a variant (`Some(e)` as an `Option<A | B>`),
-an element of a tuple or an array. A type parameter, or a closure's `F::Fails`, is a member of a
+an element of a tuple or an array; and where a block, or a branch or arm of an `if`, `match` or
+`catch`, ends in it (`if c { Some(a) } else { Some(b) }`). A type parameter, or a closure's `F::Fails`, is a member of a
 set that lists it (`Some(e)`, for an `e` of type `EA`, as an `Option<EA | EB>`), whatever it
 stands for: a set's members are then the larger set's, a type listed twice is one member, and
 `!` adds none. A set is matched by its members' patterns: `T(p)`,

@@ -36,13 +36,6 @@ of another refinement that has its `Default` from its base (`type A = int where 
 = A where self >= 2;`), reading a text that leaves the field out traps: making the `A` breaks it,
 before the `B` is tried. It should be a `DecodeError`, as for a refinement of a plain type.
 
-**P197. An error is not widened in what a block, an `if` or a `match` ends in** (`crates/sema`;
-S). `fn f() -> Option<A | B> { Some(A) }` is E0201, as is `Some(A)` at the end of a branch of an
-`if` or an arm of a `match`, where `return Some(A);` and `let x: Option<A | B> = Some(A);` are
-widened (`err.set.2`); so is `Kept { error: A }` for a generic `struct Kept<E> { error: E | B }`,
-also in a `let`. The type expected reaches what is built (`hints.built` in `check/mod.rs`) only
-where it is checked against it itself, and only if the type names a set, not its fields' types.
-
 **P198. Dropping a hundred thousand `Vec`s takes half a minute** (`crates/rt`; S). Natively on
 Windows: a `Vec<Vec<int>>` of 200,000, half of them empty, walked by value (`for v in a { }`)
 takes 83 s. A `HashMap` does so as it grows (`for bucket in old`), so the insert that takes one
@@ -58,10 +51,10 @@ known to be `Vec<int>`. `trait_header` keeps the `TraitRef` of each bound and no
 **P212. A generic body cannot hold an error set of a type and its refinement** (`crates/layout`
 `error_id`, `crates/interp` `value.rs`; S). Given `fn two<A, B>(a: A, b: B, k: bool) -> int with
 fail(A | B)`, a generic body that calls it and handles its errors, of a `Pos` (`type Pos = int
-where self > 0;`) and an `int`, is I0001 natively and in WASM ("an error set two of whose members
-have one id"), and the interpreter takes each error as the first of the two. A refinement's id is
-its base's, as what the base's functions fail with is the refinement's as it is (`refine.base.2`):
-where that is given, its id would have to be written again.
+where self > 0;`) and an `int`, stops natively and in WASM at "native code cannot compile an error
+set two of whose members have one id", and the interpreter takes each error as the first of the two.
+A refinement's id is its base's, as what the base's functions fail with is the refinement's as it is
+(`refine.base.2`): where that is given, its id would have to be written again.
 
 ## Roadmap
 

@@ -1,0 +1,103 @@
+// covers: err.set.2
+
+// A member's error is widened in what is built at the end of a block, a branch or an arm, as it
+// is where the type is expected itself, and in a field of a generic struct that holds the set.
+
+#[derive(Debug)]
+struct A {
+    n: int,
+}
+
+#[derive(Debug)]
+struct B;
+
+fn tail(n: int) -> Option<A | B> {
+    Some(A { n })
+}
+
+fn branches(n: int) -> Option<A | B> {
+    if n == 0 { Some(B) } else if n == 1 { None } else { Some(A { n }) }
+}
+
+fn arms(n: int) -> Result<int, A | B> {
+    match n {
+        0 => Err(B),
+        1 => Ok(1),
+        n => {
+            let m = n + 1;
+            Err(A { n: m })
+        }
+    }
+}
+
+fn caught(n: int) -> (int, Option<A | B>) {
+    try {
+        if n > 0 { fail(A { n }) }
+        (n, Some(B))
+    } catch {
+        A(a) => (n, Some(a)),
+    }
+}
+
+test "a function's result" {
+    let s = fmt"{tail(1):?} {branches(0):?} {branches(1):?} {branches(2):?}";
+    s  // => "Some(A { n: 1 }) Some(B) None Some(A { n: 2 })"
+}
+
+test "an arm's, and a `catch`'s" {
+    let s = fmt"{arms(0):?} {arms(1):?} {arms(2):?} {caught(0):?} {caught(3):?}";
+    s  // => "Err(B) Ok(1) Err(A { n: 3 }) (0, Some(B)) (3, Some(A { n: 3 }))"
+}
+
+test "a `let`'s and an argument's" {
+    let c = true;
+    let x: Option<A | B> = if c { Some(A { n: 4 }) } else { Some(B) };
+    let y: [Option<A | B>; 2] = { [Some(B), Some(A { n: 5 })] };
+    let shown = |e: Option<A | B>| fmt"{e:?}";
+    let s = fmt"{x:?} {y:?} {shown(match c { true => Some(B), false => Some(A { n: 6 }) })}";
+    s  // => "Some(A { n: 4 }) [Some(B), Some(A { n: 5 })] Some(B)"
+}
+
+#[derive(Debug)]
+struct Kept<E> {
+    error: E | B,
+    times: int,
+}
+
+fn kept(n: int) -> Kept<A> {
+    Kept { error: A { n }, times: 1 }
+}
+
+fn any<E>(e: E) -> Kept<E> {
+    Kept { error: e, times: 2 }
+}
+
+test "a field of a generic struct" {
+    let a: Kept<A> = Kept { error: B, times: 3 };
+    let b: (int, Kept<A>) = (1, Kept { error: A { n: 9 }, times: 4 });
+    let s = fmt"{kept(7).error:?} {any(A { n: 8 }).error:?} {a.error:?} {b.1.error:?}";
+    s  // => "A { n: 7 } A { n: 8 } B A { n: 9 }"
+}
+
+type Problem = A | B;
+
+fn problem(n: int) -> Problem {
+    if n == 0 {
+        B
+    } else {
+        match n {
+            1 => A { n: 10 },
+            _ => {
+                let p: Problem = B;
+                p
+            }
+        }
+    }
+}
+
+test "a member that a branch ends in" {
+    let k = 2;
+    let p: A | B = if k == 1 { B } else { A { n: k } };
+    let s = fmt"{problem(0):?} {problem(1):?} {problem(2):?} {p:?}";
+    s  // => "B A { n: 10 } B A { n: 2 }"
+}

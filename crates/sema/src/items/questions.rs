@@ -399,6 +399,18 @@ impl ItemTree {
             })
     }
 
+    /// Whether `ty` holds an error set: itself, in its type arguments, or in a field of a struct or
+    /// enum it names (`Kept<E>`, whose `error` is an `E | B`).
+    pub(crate) fn holds_set(&self, ty: &Ty) -> bool {
+        let set = |t: &Ty| matches!(t, Ty::Errors(_));
+        ty.any(&|t| match t {
+            Ty::Adt(a, ..) => {
+                (self.adts[*a].variants.iter()).any(|v| v.fields.iter().any(|f| f.ty.any(&set)))
+            }
+            t => set(t),
+        })
+    }
+
     /// Gives `f` the members of each error set in `ty`, and in the types of the fields of what it
     /// names with type arguments (`Kept<E>`, whose `error` is an `E | B`), but those within `seen`.
     pub(crate) fn error_sets(&self, ty: &Ty, seen: &mut Vec<Ty>, f: &mut dyn FnMut(&[Ty])) {
