@@ -6,7 +6,7 @@ use cranelift_codegen::ir::{InstructionData, Opcode, Type, Value, types};
 use moddil_mir::CompileError;
 use wasm_encoder::{Instruction as I, MemArg};
 
-use super::Translator;
+use super::code::Code;
 
 fn mem(offset: u64) -> MemArg {
     MemArg {
@@ -17,7 +17,7 @@ fn mem(offset: u64) -> MemArg {
     }
 }
 
-impl Translator<'_> {
+impl Code<'_> {
     /// Instruction `op`, whose value or operand is a vector.
     pub(super) fn vector_inst(
         &mut self,
@@ -71,14 +71,8 @@ impl Translator<'_> {
             (Opcode::Shuffle, InstructionData::Shuffle { imm, .. }) => {
                 self.get(args[0])?;
                 self.get(args[1])?;
-                let bytes = self
-                    .func
-                    .dfg
-                    .immediates
-                    .get(imm)
-                    .ok_or("a shuffle's lanes")?;
                 let mut lanes = [0u8; 16];
-                lanes.copy_from_slice(bytes.as_slice());
+                lanes.copy_from_slice(self.immediate(imm).ok_or("a shuffle's lanes")?);
                 self.e(I::I8x16Shuffle(lanes));
             }
             (Opcode::VhighBits, _) => {

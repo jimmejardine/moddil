@@ -811,14 +811,6 @@ L, the others M; `alloc.view.1`)
     not say which value still holds the memory;
   - a message names a field by its number (`p.0` for `p.a`).
 
-**P165. Types that hold too much, and the files they fill** (`crates/mir`, `crates/wasm`;
-each M). Found by the codebase review of
-January 2027. A type whose methods all read and write one large set of fields has no part that can
-be read or tested alone. Each is divided into components with private state and a narrow interface,
-not into files of the same `impl`.
-- `impl Translator` (`crates/wasm` `clif.rs`): a function's code and its locals, its frame, and
-  the control flow are in one type, with the numbers' and the vectors' operators.
-
 **P194. `moddil-llvm` still builds Cranelift** (`crates/ffi`, `crates/interp`; M). Nothing of
 LLVM's crate names it, but `moddil-ffi` makes the interpreter's calls into C with Cranelift's
 JIT, and the crates above it (`moddil-interp`, `moddil-check`, `moddil-backend`) bring it. The

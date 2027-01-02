@@ -304,7 +304,7 @@
 "crates/test-support/src/lib.rs": "alloc",
 "crates/test-support/src/run.rs": "",
 "crates/wasm/src/cfg.rs": "alloc",
-"crates/wasm/src/clif_simd.rs": "simd units",
+"crates/wasm/src/clif/simd.rs": "simd units",
 "crates/wasm/src/compile.rs": "alloc comptime simd",
 "crates/wasm/src/js.rs": "alloc",
 "crates/wasm/src/module.rs": "alloc",

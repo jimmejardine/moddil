@@ -14,8 +14,10 @@ host, and run in Node or a browser.
 ## Where to start reading
 
 - `compile` and `compile_main` in `src/compile.rs`.
-- `src/clif.rs`: a Cranelift function to WebAssembly. `src/cfg.rs`: its control flow, structured
-  from the dominator tree.
+- `src/clif.rs`: a Cranelift function to WebAssembly: its calls, its exceptions and its blocks.
+  `src/clif/code.rs`: the code written and the locals its values are in, which the operators
+  (`src/clif/numbers.rs`, `src/clif/simd.rs`) add to. `src/clif/frame.rs`: its frame on the
+  shadow stack. `src/cfg.rs`: its control flow, structured from the dominator tree.
 - `src/module.rs`: the module. `src/package.rs`: the files of a package.
 - `src/js/` and `src/host.cjs`: the JavaScript host, a module a subject, joined by `src/js.rs`. `src/run.rs`: a run in Node.
 
