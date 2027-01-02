@@ -1,0 +1,22 @@
+// covers: refine.base.2, comptime.static.1
+
+// A base's const that is no value of the refinement, read by what is computed when compiling.
+
+type Pos = int where self > 0;
+
+trait Zero {
+    const ZERO: Self;
+}
+
+impl Zero for int {
+    const ZERO: int = 0;
+}
+
+const P: Pos = Pos::ZERO;  //~ E1004
+
+fn block() -> Pos {
+    const { Pos::ZERO }  //~ E1004
+}
+
+// The base's own is no error.
+const Z: int = int::ZERO;

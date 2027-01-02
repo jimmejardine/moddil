@@ -1386,17 +1386,20 @@ fn a_refinement_does_not_inherit_what_could_give_out_a_base_value() {
         "trait Mk { fn mk() -> Self; } impl Mk for Pos { fn mk() -> Pos { 1 } } \
          trait Tr { fn first(&self) -> int where Self: Mk { 1 } } impl Tr for int {}",
     );
-    // A const that holds one; one that holds none is the base's.
-    refused("trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }");
+    // A const that holds one, which is asked where it is read, if the check reaches it there.
+    inherited("trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }");
     refused(
+        "trait Tr { const MK: Option<Rc<Self>>; } impl Tr for int { const MK: Option<Rc<int>> = None; }",
+    );
+    inherited(
         "trait Tr { const PAIR: (Self, int); } impl Tr for int { const PAIR: (int, int) = (0, 0); }",
     );
     inherited("trait Tr { const BITS: int; } impl Tr for int { const BITS: int = 64; }");
     // Named with the type, the function is not the refinement's.
     err(
         "type Pos = int where self > 0;\n\
-         trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }\n\
-         fn f() -> Pos { Pos::ZERO }",
+         trait Tr { fn mk() -> Rc<Self>; } impl Tr for int { fn mk() -> Rc<int> { 1.to_rc() } }\n\
+         fn f() { Pos::mk(); }",
         &[("E0403", 3)],
     );
 }

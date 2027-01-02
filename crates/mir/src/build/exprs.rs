@@ -290,7 +290,7 @@ impl Builder<'_> {
                 expr,
             } if self.static_const(expr).is_some() => {
                 let c = self.static_const(expr).expect("a const");
-                self.cfg.assign(dest, Rvalue::StaticRef(c));
+                self.static_ref(dest, c, self.range(expr));
             }
             // `&s[a..b]` of text: the prelude's `between` (`text.pos.1`).
             ExprKind::Ref { expr, .. }
@@ -1471,6 +1471,20 @@ impl Builder<'_> {
             }
         };
         frozen.then_some(c)
+    }
+
+    /// Assigns `dest` a borrow of the static value of const item `c`. One of a trait a refinement
+    /// has from its base is the base's, and is asked as what a function of the trait makes is
+    /// (`refine.base.2`).
+    pub(super) fn static_ref(&mut self, dest: Local, c: Callee, range: TextRange) {
+        let inherited = self.inherited(&c, &mut []);
+        self.cfg.assign(dest, Rvalue::StaticRef(c));
+        if let Some(this) = inherited
+            && let Some(declared) = &this.result
+        {
+            let value = Place::local(dest).deref();
+            self.kept_in(&this, value, declared, range, &mut Vec::new());
+        }
     }
 
     /// The call of a const item `e` is, with its type arguments, if it is one.

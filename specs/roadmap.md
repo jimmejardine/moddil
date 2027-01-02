@@ -398,8 +398,6 @@ not trust a refined place by its type. What is left, in this order:
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
 - **The rules that refuse a trait** are wider than they need be:
-  - a trait with a const that holds `Self` is refused, where the const's value could be asked
-    the predicate when compiling, as a literal is;
   - a base that holds a `dyn` value, a closure or a raw pointer is refused (E1105) whatever
     the predicate reads.
 - Small faults the second review found:

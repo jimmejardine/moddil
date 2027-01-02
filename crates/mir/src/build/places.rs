@@ -219,7 +219,7 @@ impl Builder<'_> {
         // (`comptime.static.1`, `comptime.block.2`).
         if let Some(c) = self.frozen_const(e) {
             let t = self.temp(Ty::reference(false, self.ty(e)));
-            self.cfg.assign(t, Rvalue::StaticRef(c));
+            self.static_ref(t, c, self.range(e));
             return Place::local(t).deref();
         }
         if let Some(item) = self.frozen_block(e) {

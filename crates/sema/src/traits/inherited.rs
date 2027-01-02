@@ -71,7 +71,6 @@ impl Solver<'_> {
             Unasked::Bound => {
                 "has a bound that names `Self`, which the base's function would not run with"
             }
-            Unasked::Const => "is a const that holds a value, which is not checked",
             Unasked::Apart => {
                 "is declared with an associated type that is another for the refinement, and the \
                  base's function takes or makes the base's"

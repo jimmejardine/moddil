@@ -102,8 +102,8 @@ An impl of the refinement's own gives it the trait. They are
 - a trait with a function that takes a `&mut` borrow of a type that holds `Self` inside a
   parameter given by value (`fn opt(x: Option<&mut Self>)`, `(&mut Self, int)`,
   `Vec<&mut Self>`): the value that held the borrow is the function's by the time it returns;
-- a trait with a function whose result, error or `&mut` argument holds a `Self` where the
-  check of **refine.base.2** does not go: behind a raw pointer (an `Rc<Self>`), in a
+- a trait with a function whose result, error or `&mut` argument, or a const whose type, holds a
+  `Self` where the check of **refine.base.2** does not go: behind a raw pointer (an `Rc<Self>`), in a
   closure's, a `dyn` value's or a function pointer's types (`Box<dyn Fn() -> Self>`), an
   `impl Trait`, a packed struct, or a type that holds itself with the same type arguments
   (`Node<Self>` with a `next`). The prelude's `ToRc` is had all the same: its `Rc` holds the
@@ -123,9 +123,6 @@ An impl of the refinement's own gives it the trait. They are
   what the base has, and what it makes is asked. It is one if only the refinement meets it, by an
   impl of its own. `Self::Item`, an associated type of the trait itself, does not name `Self`: it is
   the base's;
-- a trait with an associated const whose type holds `Self` (`const ZERO: Self;`): its value is
-  the base's, which nothing asks `p` of. The refinement declares its own, in an impl of the
-  trait for it;
 - a trait a bound on which says of its types what does not hold of the refinement: a supertrait
   of `Self` (`trait Sub: Make<Self>`, for a base that is `Make` of the base and so a refinement
   that is not `Make` of itself), at any depth, or an associated type's bound that names `Self`
@@ -155,6 +152,10 @@ is the refinement, `Vec<X>`'s `clone` among it). Nor is an impl of the refinemen
 that returns: what it changed is asked before the error goes on, and so is the error, where
 the trait declares one that holds `Self` (`with fail(Wrap<Self>)`, or an error set with such a
 member). A call left by unwinding is checked as **refine.base.3** says.
+
+A const of the trait whose type holds `Self` (`const ZERO: Self;`) is the base's, and is asked as a
+result is, each time it is read: with a base's `ZERO` of `0`, `Pos::ZERO` traps, and is E1004 in
+what is computed when compiling (`const P: Pos = Pos::ZERO;`).
 
 A result the trait declares as a type that holds `Self`s is checked too, each `Self` in it
 where it is: in a tuple, an array, a struct's fields, the variant an enum holds (`Option<Self>`,

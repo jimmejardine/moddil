@@ -1,0 +1,113 @@
+// covers: refine.base.1, refine.base.2
+
+// A trait's const that holds `Self` is the base's for a refinement that has the trait from it,
+// and is asked where it is read.
+
+type Pos = int where self > 0;
+type Name = String where self.len() > 0;
+type Full<T> = Vec<T> where self.len() > 0;
+
+trait Bounds {
+    const LOW: Self;
+    const ONE: Self;
+    const BOTH: (Self, Option<Self>);
+    const ALL: &[Self];
+    fn low() -> Self {
+        Self::LOW  //~ trap
+    }
+}
+
+impl Bounds for int {
+    const LOW: int = 0;
+    const ONE: int = 1;
+    const BOTH: (int, Option<int>) = (2, Some(-2));
+    const ALL: &[int] = &[3, 0];
+}
+
+fn one<T: Bounds>() -> T {
+    T::ONE
+}
+
+fn lowest<T: Bounds>() -> T {
+    T::LOW  //~ trap
+}
+
+fn lent<T: Bounds>() -> &T {
+    &T::LOW  //~ trap
+}
+
+fn first<T: Bounds>() -> T {
+    T::BOTH.0  //~ trap
+}
+
+fn count<T: Bounds>() -> int {
+    T::ALL.len()  //~ trap
+}
+
+test "one that holds" {
+    one::<Pos>()  // => 1
+    ;
+    let p: Pos = Pos::ONE;
+    p  // => 1
+}
+
+test "one that does not" {
+    lowest::<int>()  // => 0
+    ;
+    lowest::<Pos>();
+}
+
+test "named by the type" {
+    let p: Pos = Pos::LOW;  //~ trap
+}
+
+test "borrowed" {
+    lent::<Pos>();
+}
+
+test "in a tuple" {
+    first::<int>()  // => 2
+    ;
+    first::<Pos>();
+}
+
+test "in a slice" {
+    count::<int>()  // => 2
+    ;
+    count::<Pos>();
+}
+
+test "by a function of the trait" {
+    Pos::low();
+}
+
+// One that is not `Copy`, and one of a generic refinement.
+trait Empty {
+    const EMPTY: Self;
+}
+
+impl Empty for String {
+    const EMPTY: String = String::new();
+}
+
+impl<T> Empty for Vec<T> {
+    const EMPTY: Vec<T> = [];
+}
+
+fn empty<T: Empty>() -> T {
+    T::EMPTY  //~ trap
+}
+
+fn no_items<T>() -> Full<T> {
+    empty::<Full<T>>()
+}
+
+test "text" {
+    empty::<String>()  // => ""
+    ;
+    empty::<Name>();
+}
+
+test "a generic refinement" {
+    no_items::<int>();
+}

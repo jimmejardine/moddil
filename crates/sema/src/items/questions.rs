@@ -799,9 +799,6 @@ impl ItemTree {
         let holds = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _)));
         let inside = |t: &Ty| t.any(&|t| matches!(t, Ty::Ref(true, to) if holds(to)));
         let sig = &self.fns[m];
-        if sig.is_const_item() {
-            return holds(&sig.ret).then_some(Unasked::Const);
-        }
         // Its own bounds, after the trait's: one that names `Self` beside a type parameter of
         // the function is met by what its caller gives for that, which the base's function is
         // not run with. (One that names `Self` alone is asked of the base: [`crate::Solver`].)

@@ -5,7 +5,7 @@
 // closure or a `dyn` value that takes one, a channel's end, a cell, an
 // `Rc`; where a bound of the function's own names `Self` beside what its caller gives, or asks of
 // `Self` what the base does not have, so that the base's function could not run with what meets
-// it; or where the trait has a const that holds one.
+// it; or where a const of the trait holds one the check does not reach.
 
 use core::cell::UnsafeCell;
 
@@ -130,16 +130,9 @@ trait Needs {
     }
 }
 
-// A const that holds one.
-trait Zero {
-    const ZERO: Self;
-}
-
-trait Pair {
-    const PAIR: (Self, Self);
-    fn left() -> Self {
-        Self::PAIR.0
-    }
+// A const that holds one where it could not be asked.
+trait Hides {
+    const MADE: Option<Box<dyn Fn() -> Self>>;
 }
 
 impl Calls for int {
@@ -292,17 +285,11 @@ impl Collects for int {
 
 impl Needs for int {}
 
-impl Zero for int {
-    const ZERO: int = 0;
+impl Hides for int {
+    const MADE: Option<Box<dyn Fn() -> int>> = None;
 }
 
-impl Pair for int {
-    const PAIR: (int, int) = (0, 0);
-}
-
-fn zero<T: Zero>() -> T {
-    T::ZERO
-}
+fn hides<T: Hides>() {}
 
 fn calls<T: Calls>() {}
 
@@ -335,12 +322,9 @@ fn main() with suspend {
     Pos::fill(&mut out);               //~ E0403
     let made: Vec<Pos> = Pos::coll();  //~ E0403
     let n = Pos::first(&p);            //~ E0403
-    let z: Pos = Pos::ZERO;            //~ E0403
-    let y: Pos = zero();               //~ E0402
-    let pair: (Pos, Pos) = Pos::PAIR;  //~ E0403
-    let left = Pos::left();            //~ E0403
+    hides::<Pos>();                    //~ E0402
     // The base has them all, and a method of one is the base's of the value as its base.
     int::with(|q: int| {});
     let w: Q = p.conv();
-    let x: int = int::ZERO + zero::<int>();
+    hides::<int>();
 }

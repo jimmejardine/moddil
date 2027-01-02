@@ -503,8 +503,6 @@ pub(crate) enum Unasked {
     /// meets it for the refinement and not for the base, whose function runs; or names `Self`
     /// alone (`where Self: Default`), and the base does not meet it.
     Bound,
-    /// It is an associated const that holds one: the base's value, which nothing asks.
-    Const,
     /// A type it is declared with is not the same for the refinement as for the base, whose
     /// function it is: an associated type of a supertrait the refinement has an impl of its
     /// own of, or of a type made of `Self` (`<Vec<Self> as Tr>::Out`).
