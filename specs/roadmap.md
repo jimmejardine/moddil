@@ -816,10 +816,6 @@ L, the others M; `alloc.view.1`)
 January 2027. A type whose methods all read and write one large set of fields has no part that can
 be read or tested alone. Each is divided into components with private state and a narrow interface,
 not into files of the same `impl`.
-- The type checker's `Checker` (`crates/sema` `check/mod.rs`) has 39 fields. Left in it: a
-  closure's state (`closures`, `closure_control`, `closure_calls`, `checking_closures`,
-  `result_closures`, `stored`, `stored_anons`), and the requirements left for the end
-  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`).
 - The ownership checker's `Checker` (`crates/ownership` `borrowck.rs`, 22 fields) has its loans, its
   liveness and its states apart, and its rules are still one `impl` of 2,500 lines: what a
   call lends and keeps, and what leaves the body, each ask only some of it.

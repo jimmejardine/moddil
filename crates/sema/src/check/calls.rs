@@ -187,7 +187,7 @@ impl Checker<'_> {
         // A unit parameter bounded by a dimension takes a unit of it (`unit.param.3`).
         for (p, a) in sig.generics.params.iter().zip(args) {
             if let Some(d) = &p.dim {
-                self.dim_reqs.push((a.clone(), d.clone(), range));
+                self.requires.dimension(a.clone(), d.clone(), range);
             }
         }
         for p in sig.generics.preds.clone() {
@@ -216,7 +216,7 @@ impl Checker<'_> {
                     index: *i,
                     name: name.as_str().into(),
                 }));
-                self.assoc_eqs.push((a, fixed.subst(args), range));
+                self.requires.fix(a, fixed.subst(args), range);
             }
             self.require_bound(&p, args, range);
         }
@@ -695,7 +695,7 @@ impl Checker<'_> {
         if let Some(p) = params.first() {
             self.solver.unify(p, &t);
         }
-        self.settle_assoc_eqs();
+        self.settle_fixed();
         self.fallible_call(e, func, &targs, range);
         self.norm(&ret)
     }
@@ -772,7 +772,7 @@ impl Checker<'_> {
         let targs = target.args().to_vec();
         self.out.calls.insert(e, target);
         self.args(e, range, func, &params, args);
-        self.settle_assoc_eqs();
+        self.settle_fixed();
         // After the arguments, since a closure argument's errors are the call's.
         self.fallible_call(e, func, &targs, range);
         self.norm(&ret)
@@ -1027,7 +1027,7 @@ impl Checker<'_> {
         self.out.calls.insert(e, target);
         let func = pick.func;
         self.args(e, range, func, params.get(1..).unwrap_or(&[]), args);
-        self.settle_assoc_eqs();
+        self.settle_fixed();
         self.fallible_call(e, func, &targs, range);
         self.norm(&ret)
     }

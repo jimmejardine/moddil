@@ -1,89 +1,15 @@
-//! What checking a body leaves for its end, when its types are known: the trait bounds it
-//! found ([`Obligations`]), the checks that need resolved types ([`DeferredChecks`]), and the
-//! final pass that replaces each inference variable by what it was bound to.
+//! What checking a body leaves for its end, when its types are known: the checks that need resolved
+//! types ([`DeferredChecks`]), and the final pass that replaces each inference variable by what it
+//! was bound to.
 
 use moddil_syntax::TextRange;
 
+use super::requirements::Obligation;
 use super::{Inference, index};
 use crate::hir::{Arm, Body, ExprId, LocalId, PatId};
 use crate::items::ItemTree;
-use crate::traits::{Answer, Solver};
-use crate::ty::TraitRef;
-use crate::{Code, Diagnostic, TraitId, Ty, exhaust};
-
-/// A bound a type must meet, found while checking.
-pub(super) struct Obligation {
-    pub(super) ty: Ty,
-    pub(super) trait_ref: TraitRef,
-    pub(super) range: TextRange,
-}
-
-/// The bounds found while checking, solved at the end.
-#[derive(Default)]
-pub(super) struct Obligations(Vec<Obligation>);
-
-impl Obligations {
-    pub(super) fn push(&mut self, o: Obligation) {
-        self.0.push(o);
-    }
-
-    /// The trait arguments of the first bound on `ty` (a variable) of a trait `pick` picks: what
-    /// a closure passed for a type parameter is expected to take.
-    pub(super) fn closure_args(
-        &self,
-        solver: &mut Solver,
-        ty: &Ty,
-        pick: impl Fn(TraitId) -> bool,
-    ) -> Option<Ty> {
-        if !matches!(ty, Ty::Infer(_)) {
-            return None;
-        }
-        self.0
-            .iter()
-            .find(|o| pick(o.trait_ref.trait_) && solver.norm(&o.ty) == *ty)
-            .and_then(|o| o.trait_ref.args.first().cloned())
-    }
-
-    /// Solves what can be solved, until nothing changes: the errors for bounds that do not
-    /// hold, and the bounds still ambiguous.
-    pub(super) fn solve(self, solver: &mut Solver) -> (Vec<Diagnostic>, Vec<Obligation>) {
-        let mut errors = Vec::new();
-        let mut pending = self.0;
-        loop {
-            let before = pending.len();
-            let mut still = Vec::new();
-            for o in pending {
-                let ty = solver.deep(&o.ty);
-                let tr = o.trait_ref.map(&mut |t| solver.deep(t));
-                match solver.implements(&ty, &tr) {
-                    Answer::Yes(_) => {}
-                    Answer::No => {
-                        if !ty.has_error() {
-                            let why = match solver.why_not_inherited(&ty, &tr) {
-                                Some(why) => format!(" ({why})"),
-                                None => String::new(),
-                            };
-                            errors.push(Diagnostic::error(
-                                Code::E0402,
-                                o.range,
-                                format!(
-                                    "`{}` does not implement `{tr}`{why}",
-                                    solver.tree.named(&ty)
-                                ),
-                            ));
-                        }
-                    }
-                    Answer::Maybe => still.push(o),
-                }
-            }
-            pending = still;
-            if pending.len() == before || pending.is_empty() {
-                break;
-            }
-        }
-        (errors, pending)
-    }
-}
+use crate::traits::Solver;
+use crate::{Code, Diagnostic, Ty, exhaust};
 
 /// A check that needs the body's types resolved first.
 pub(super) enum Deferred {

@@ -57,7 +57,7 @@ impl Checker<'_> {
     /// Each unit given for a unit parameter bounded by a dimension is of it (`unit.param.3`):
     /// a parameter of the function being checked in it is of the dimension that bounds it.
     pub(super) fn check_dim_reqs(&mut self) {
-        for (t, want, range) in std::mem::take(&mut self.dim_reqs) {
+        for (t, want, range) in self.requires.take_dimensions() {
             let Ty::Units(u) = self.solver.deep(&t) else {
                 continue;
             };

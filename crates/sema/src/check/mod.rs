@@ -5,8 +5,9 @@
 //!
 //! [`Checker`] infers types as it walks the body, by topic: [`exprs`], [`blocks`], [`patterns`],
 //! [`operators`] and [`calls`]. What needs the body's types resolved is recorded on the way and
-//! run by [`finish`]: the trait bounds found, the deferred checks (exhaustiveness,
-//! irrefutability, copying out of a borrow), and the pass that resolves every recorded type.
+//! settled at its end: what the types must be ([`requirements`]), the closures written and called
+//! ([`written`]), and the deferred checks (exhaustiveness, irrefutability, copying out of a
+//! borrow; [`finish`]), with the pass that resolves every recorded type.
 
 use crate::items::{LangTrait, LangType};
 use moddil_syntax::ast::IntValue;
@@ -20,9 +21,7 @@ use crate::hir::{Body, ExprId, ExprKind, LocalId, PatId};
 use crate::lower::body;
 use crate::traits::{Adjust, Solver};
 use crate::ty::{AssocTy, TraitRef};
-use crate::{
-    AdtId, Answer, Code, Db, Diagnostic, FnId, Item, ItemTree, ModuleId, Owner, TraitId, Ty,
-};
+use crate::{AdtId, Answer, Code, Db, Diagnostic, FnId, Item, ItemTree, ModuleId, Owner, Ty};
 
 mod blocks;
 mod bounds;
@@ -44,14 +43,16 @@ mod patterns;
 pub(crate) mod placement;
 mod quantities;
 mod raised;
+mod requirements;
 mod scope;
 pub(crate) mod units;
+mod written;
 
 use bounds::ClosureBounds;
 pub use closures::{Capture, CaptureMode};
 pub use derefs::Derefs;
 pub use errors::Propagated;
-use finish::{Deferred, DeferredChecks, Obligation, Obligations};
+use finish::{Deferred, DeferredChecks};
 use hints::Hints;
 pub use lent::own_structs;
 pub(crate) use needs::show_effect;
@@ -59,7 +60,9 @@ pub use needs::{Effects, Evidence, FnEffects, effects};
 use needs::{EvidenceMap, Mode, inferred};
 pub use quantities::Quantities;
 use raised::{FailCx, Raised};
+use requirements::Requirements;
 use scope::EffectScope;
+use written::Written;
 
 /// What a call passes for one of its function's parameters, when its arguments are not simply
 /// the parameters in order (`expr.call.named.1`).
@@ -676,7 +679,8 @@ impl<'a> Checker<'a> {
             fn_ret: ret.clone(),
             ret_range: sig.and_then(|(s, _)| s.ret_range),
             loops: Vec::new(),
-            obligations: Obligations::default(),
+            requires: Requirements::default(),
+            written: Written::default(),
             deferred: DeferredChecks::default(),
             own_units: Vec::new(),
             late: HashSet::new(),
@@ -692,22 +696,12 @@ impl<'a> Checker<'a> {
             fx_read: Vec::new(),
             owner,
             owner_args: sig.map_or_else(Vec::new, |(s, _)| s.generics.identity()),
-            closures: Vec::new(),
-            closure_calls: Vec::new(),
-            stored: Vec::new(),
             lending: HashSet::new(),
             met: Vec::new(),
             opaque_hint: None,
             spawns: Vec::new(),
-            result_closures: HashSet::new(),
             self_opaque: None,
-            kind_reqs: Vec::new(),
-            copy_reqs: Vec::new(),
-            assoc_eqs: Vec::new(),
-            dim_reqs: Vec::new(),
             refined_results: HashMap::new(),
-            anon_fails: Vec::new(),
-            stored_anons: HashSet::new(),
             literals: Vec::new(),
             unit_pending: Vec::new(),
             out: Inference {
@@ -737,7 +731,7 @@ impl<'a> Checker<'a> {
                     index: *k,
                     name: name.as_str().into(),
                 }));
-                self.assoc_eqs.push((a, fixed.clone(), range));
+                self.requires.fix(a, fixed.clone(), range);
             }
             self.require(h.clone(), p.trait_ref.clone(), range);
         }
@@ -856,7 +850,7 @@ impl<'a> Checker<'a> {
             for v in returned() {
                 result_closure(body, v, &mut found);
             }
-            self.result_closures.extend(found);
+            self.written.add_results(found);
         }
         let t = self.infer(root);
         // A function named where the result is a function pointer is its address
@@ -1076,7 +1070,10 @@ struct Checker<'a> {
     fn_ret: Ty,
     ret_range: Option<TextRange>,
     loops: Vec<LoopCx>,
-    obligations: Obligations,
+    /// What the body requires of the types being inferred.
+    requires: Requirements,
+    /// The closures the body writes and calls.
+    written: Written,
     deferred: DeferredChecks,
     /// The holes written with their own unit (`{x:[_]}`, `unit.fmt.2`), and their types.
     own_units: Vec<(ExprId, Ty)>,
@@ -1096,13 +1093,6 @@ struct Checker<'a> {
     owner: Item,
     /// Its type parameters, as types.
     owner_args: Vec<Ty>,
-    /// The closures checked so far, innermost first.
-    closures: Vec<ExprId>,
-    /// The calls of closures: the call, its callee, the callee's type and its arguments' tuple.
-    closure_calls: Vec<(ExprId, ExprId, Ty, Ty)>,
-    /// The closures kept in a `Box<dyn Fn…>`, with that `dyn` type and where: they own what
-    /// they capture (`expr.closure.stored.1`).
-    stored: Vec<(Ty, Ty, TextRange)>,
     /// The calls of `next` of the `for` loops over a lender (`expr.for.lend.1`).
     lending: HashSet<ExprId>,
     /// The bounds met in the body, for what the closures they are met by may keep.
@@ -1113,30 +1103,11 @@ struct Checker<'a> {
     /// Each `s.spawn(f)` of a scope: the call, the scope, and the task's closure, checked once
     /// the closures' captures are known (`task.with.1`).
     spawns: Vec<(ExprId, ExprId, ExprId)>,
-    /// The closures the body gives as its value or returns, when that is an `impl Fn…`.
-    result_closures: HashSet<ExprId>,
     /// For a function returning `impl Trait`: the function, and the variable its hidden type is,
     /// which a call of itself gives (`type.impl.ret.4`).
     self_opaque: Option<(FnId, Ty)>,
-    /// The closure traits bounds need (`F: Fn(…)`), checked once closures' kinds are known.
-    kind_reqs: Vec<(Ty, TraitId, TextRange)>,
-    /// The traits asked of types, asked again of closures once their captures are known: a
-    /// closure is `Copy`, `Clone` or `Owned` by what it captures (`expr.closure.copy.1`,
-    /// `alloc.owned.1`), and so has a trait an impl gives each type that is one.
-    copy_reqs: Vec<(Ty, TraitRef, TextRange)>,
-    /// Bounds' fixed associated types (`Output = R`) still to settle: the associated type, the
-    /// type it must be, and where.
-    assoc_eqs: Vec<(Ty, Ty, TextRange)>,
-    /// The units given for unit parameters bounded by a dimension (`unit.param.3`), each with
-    /// the dimension and where: checked once units are inferred.
-    dim_reqs: Vec<(Ty, crate::units::Dim, TextRange)>,
     /// The literals that may be a function's refined result, with the refined type.
     refined_results: HashMap<ExprId, Ty>,
-    /// Anonymous impls' methods, and the errors their trait's methods allow.
-    anon_fails: Vec<(ExprId, Ty)>,
-    /// The anonymous impls kept in a `Box<dyn Trait>`, which own what they capture
-    /// (`expr.anon-impl.2`).
-    stored_anons: HashSet<ExprId>,
     /// The integer literals, with their values, to check against the types they get
     /// (`num.lit.1`).
     literals: Vec<(ExprId, IntValue)>,
@@ -1179,7 +1150,7 @@ impl Checker<'_> {
         match t {
             Ty::Assoc(a) if self.solver.deep(&a.self_ty).has_infer() => {
                 let v = self.fresh();
-                self.assoc_eqs.push((t.clone(), v.clone(), range));
+                self.requires.fix(t.clone(), v.clone(), range);
                 v
             }
             t => t.map(&mut |x| self.open_assoc(x, range)),
@@ -1688,22 +1659,14 @@ impl Checker<'_> {
     }
 
     fn oblige(&mut self, ty: Ty, trait_ref: TraitRef, range: TextRange) {
-        if matches!(
-            self.closure_trait(trait_ref.trait_),
-            Some(crate::ty::ClosureKind::Fn | crate::ty::ClosureKind::FnMut)
-        ) {
-            self.kind_reqs.push((ty.clone(), trait_ref.trait_, range));
-        }
-        // Asked again of a closure once its captures are known: `Copy`, `Clone` and `Owned`
-        // are had by what it holds, and so is a trait an impl gives every type that is one.
-        if self.closure_trait(trait_ref.trait_).is_none() {
-            self.copy_reqs.push((ty.clone(), trait_ref.clone(), range));
-        }
-        self.obligations.push(Obligation {
-            ty,
-            trait_ref,
-            range,
-        });
+        let closure = self.closure_trait(trait_ref.trait_);
+        self.requires.bound(ty, trait_ref, range, closure);
+    }
+
+    /// Settles the associated types the bounds fix, those whose types are known.
+    fn settle_fixed(&mut self) {
+        let errors = self.requires.settle_fixed(&mut self.solver);
+        self.out.diagnostics.extend(errors);
     }
 
     /// Checks the bounds recorded, resolves every type (reporting those that could not be
@@ -1711,13 +1674,13 @@ impl Checker<'_> {
     fn finish(&mut self) {
         // An associated type known by now gives a literal its type before literals default
         // (`M::One(2)` for an `M<E>`, whose field is `E::Bits`).
-        self.settle_assoc_eqs();
+        self.settle_fixed();
         // A literal nothing gives a type to is an `int` or an `f64` (`num.lit.1`).
         self.solver.table.default_literals();
-        self.settle_assoc_eqs();
+        self.settle_fixed();
         // A closure whose body never gives a value (`|| escape 7`, `|| loop { … }`) gives `()`
         // where nothing else says what it gives (`expr.closure.diverge.1`).
-        for &c in &self.closures.clone() {
+        for c in self.written.closures().to_vec() {
             let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
                 continue;
             };
@@ -1731,7 +1694,7 @@ impl Checker<'_> {
                 self.solver.unify(&t.ret, &Ty::Unit);
             }
         }
-        let (errors, pending) = std::mem::take(&mut self.obligations).solve(&mut self.solver);
+        let (errors, pending) = self.requires.solve(&mut self.solver);
         self.out.diagnostics.extend(errors);
         self.check_dim_reqs();
         self.finish_own_units();

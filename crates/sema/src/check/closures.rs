@@ -19,7 +19,9 @@ use crate::{Callee, Code, FnId, TraitId, Ty};
 
 use super::needs::Evidence;
 use super::raised::FailCx;
+use super::written::ClosureCall;
 use super::{Checker, index};
+use crate::ItemTree;
 
 /// How a closure captures a local of the enclosing body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -114,7 +116,7 @@ impl Checker<'_> {
             };
         }
         let mut params = Vec::new();
-        if let Some(args) = self.obligations.closure_args(&mut self.solver, &h, |t| {
+        if let Some(args) = self.requires.closure_args(&mut self.solver, &h, |t| {
             self.items.lang(LangTrait::Fn) == Some(t)
                 || self.items.lang(LangTrait::FnMut) == Some(t)
                 || self.items.lang(LangTrait::FnOnce) == Some(t)
@@ -124,16 +126,7 @@ impl Checker<'_> {
                 _ => Vec::new(),
             };
         }
-        let mut ret = None;
-        for (a, b, _) in &self.assoc_eqs {
-            if let Ty::Assoc(x) = a
-                && x.name.as_ref() == "Output"
-                && matches!(h, Ty::Infer(_))
-                && self.solver.norm(&x.self_ty) == h
-            {
-                ret = Some(b.clone());
-            }
-        }
+        let ret = self.requires.closure_output(&mut self.solver, &h);
         if params.len() != n {
             params = Vec::new();
         }
@@ -152,7 +145,7 @@ impl Checker<'_> {
         // A closure the function returns as `impl Fn…` is a stored one (`expr.closure.result.1`).
         let mut returned = false;
         if let Some((_, d)) = self.opaque_hint.clone()
-            && self.result_closures.contains(&e)
+            && self.written.is_result(e)
         {
             hint = Some(d);
             returned = true;
@@ -231,7 +224,7 @@ impl Checker<'_> {
         self.ret = saved_ret;
         self.ret_range = saved_range;
         self.loops = saved_loops;
-        self.closures.push(e);
+        self.written.add(e);
         let made = Ty::Closure(Arc::new(ClosureTy {
             owner: self.owner,
             expr: index(e).fit::<u32>(),
@@ -242,8 +235,8 @@ impl Checker<'_> {
             kind: ClosureKind::Fn,
             captures: Arc::from([]),
         }));
-        if returned && let Some(d) = hint {
-            self.stored.push((made.clone(), d, self.range(e)));
+        if returned {
+            self.written.store(made.clone());
         }
         made
     }
@@ -275,7 +268,7 @@ impl Checker<'_> {
             self.hints.method.set(closure, (params, ret));
             self.hints.seen.set(closure, (seen, false));
             let t = self.infer(closure);
-            self.anon_fails.push((closure, fails));
+            self.written.add_method(closure, fails);
             out.push((func, t));
         }
         let made = Ty::Anon(Arc::new(crate::ty::AnonTy {
@@ -475,65 +468,13 @@ impl Checker<'_> {
                 );
             }
         }
-        self.closure_calls.push((e, callee, t, tuple));
+        self.written.add_call(ClosureCall {
+            call: e,
+            callee,
+            ty: t,
+            tuple,
+        });
         Some(self.norm(&ret))
-    }
-
-    /// Settles the bounds' fixed associated types (`F: FnOnce<…, Output = R>` makes the
-    /// closure's result `R`) once their types are known.
-    pub(super) fn settle_assoc_eqs(&mut self) {
-        let eqs = std::mem::take(&mut self.assoc_eqs);
-        let mut keep = Vec::new();
-        for (a, b, range) in eqs {
-            let n = self.norm(&a);
-            if let Ty::Assoc(x) = &n
-                && matches!(self.norm(&x.self_ty), Ty::Infer(_))
-            {
-                keep.push((a, b, range));
-                continue;
-            }
-            // A closure's errors fit a bound that names them when each is among them
-            // (`expr.closure.effects.2`); an effect variable takes them as they are.
-            if matches!(&a, Ty::Assoc(x) if x.name.as_ref() == "Fails") {
-                let b = self.solver.deep(&b);
-                let n = self.solver.deep(&n);
-                if !b.any(&|t| matches!(t, Ty::Infer(_))) {
-                    let allowed = b.members();
-                    let extra: Vec<String> = n
-                        .members()
-                        .iter()
-                        .filter(|m| !allowed.contains(m) && !m.has_error())
-                        .map(|m| format!("`{}`", self.show(m)))
-                        .collect();
-                    if !extra.is_empty() {
-                        let most = if b == Ty::Never {
-                            "it cannot fail".to_string()
-                        } else {
-                            format!("it fails with `{}` at most", self.show(&b))
-                        };
-                        self.report(
-                            Code::E0502,
-                            range,
-                            format!(
-                                "this closure can fail with {}, which its bound's effects do not \
-                                 list: {most}",
-                                extra.join(", ")
-                            ),
-                        );
-                    }
-                    continue;
-                }
-            }
-            if !self.solver.unify(&n, &b) {
-                let (n, b) = (self.show(&n), self.show(&b));
-                self.report(
-                    Code::E0201,
-                    range,
-                    format!("expected `{b}`, as the bound says, found `{n}`"),
-                );
-            }
-        }
-        self.assoc_eqs.extend(keep);
     }
 
     /// A stored closure's captures (`expr.closure.stored.1`): each local moved in (copied, if it
@@ -543,7 +484,7 @@ impl Checker<'_> {
     /// the result to the arguments it borrows.
     fn own_captures(&mut self, c: ExprId, captures: &mut [Capture]) {
         let range = self.range(c);
-        let returned = self.result_closures.contains(&c);
+        let returned = self.written.is_result(c);
         for cap in captures.iter_mut() {
             match cap {
                 Capture::Local(l, m) => {
@@ -650,17 +591,14 @@ impl Checker<'_> {
     /// Finds what each closure captures and so its kind, completes the closures' types, chooses
     /// the method each closure call runs, and checks the kinds the bounds need.
     pub(super) fn finish_closures(&mut self) {
-        if self.closures.is_empty() && self.closure_calls.is_empty() && self.kind_reqs.is_empty() {
-            // No closure is written here: none of the traits asked is asked of one.
-            let reqs = std::mem::take(&mut self.copy_reqs);
-            let of_closure = reqs.iter().any(|(t, _, _)| {
-                let t = self.solver.deep(t);
-                self.holds_closure(&t)
-            });
-            if !of_closure {
+        if self.written.is_empty() && !self.requires.asks_kinds() {
+            // No closure is written here: is one of the traits asked of one?
+            let items = self.items;
+            let asked =
+                (self.requires).asks_captured(&mut self.solver, |t| holds_closure(items, t));
+            if !asked {
                 return;
             }
-            self.copy_reqs = reqs;
         }
         self.finish_closures_inner();
         self.check_spawns();
@@ -694,13 +632,7 @@ impl Checker<'_> {
         let mut finals: HashMap<u32, Arc<ClosureTy>> = HashMap::new();
         let mut kinds: HashMap<ExprId, ClosureKind> = HashMap::new();
         // The closures kept in a box, which own what they capture (`expr.closure.stored.1`).
-        let stored: BTreeSet<u32> = std::mem::take(&mut self.stored)
-            .into_iter()
-            .filter_map(|(t, _, _)| match self.solver.deep(&t) {
-                Ty::Closure(c) => Some(c.expr),
-                _ => None,
-            })
-            .collect();
+        let stored = self.written.stored(&mut self.solver);
         // An anonymous impl's methods, which share one capture (`expr.anon-impl.2`).
         let mut anons: Vec<(ExprId, Vec<(FnId, ExprId)>)> = self
             .body
@@ -716,7 +648,7 @@ impl Checker<'_> {
             .collect();
         // The locals each of those methods may hold a copy of.
         let mut copies: HashMap<ExprId, BTreeSet<LocalId>> = HashMap::new();
-        for &c in &self.closures.clone() {
+        for c in self.written.closures().to_vec() {
             let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
                 continue;
             };
@@ -857,8 +789,14 @@ impl Checker<'_> {
 
     /// The method each closure call runs: by the closure's kind, or the strongest bound.
     fn find_closure_calls(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
-        for (e, callee, t, tuple) in std::mem::take(&mut self.closure_calls) {
-            let t = finalize(&self.solver.deep(&t), finals);
+        for ClosureCall {
+            call: e,
+            callee,
+            ty,
+            tuple,
+        } in self.written.take_calls()
+        {
+            let t = finalize(&self.solver.deep(&ty), finals);
             let tuple = super::finish::erase(&self.solver.deep(&tuple));
             let tuple = finalize(&tuple, finals);
             let kind = self.called_kind(&t);
@@ -906,7 +844,7 @@ impl Checker<'_> {
 
     /// An anonymous impl's methods fail only as the trait's do.
     fn check_anon_fails(&mut self) {
-        for (closure, allowed) in std::mem::take(&mut self.anon_fails) {
+        for (closure, allowed) in self.written.take_methods() {
             let Ty::Closure(c) = &self.out.expr_types[index(closure)] else {
                 continue;
             };
@@ -931,17 +869,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a value of type `t` may hold a closure.
-    fn holds_closure(&self, t: &Ty) -> bool {
-        (self.items).holds_where(t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
-    }
-
     /// `Copy`, `Clone` and `Owned` asked of a closure before its captures were known, asked
     /// again (`expr.closure.copy.1`, `alloc.owned.1`).
     fn ask_copies_again(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
-        for (t, trait_ref, range) in std::mem::take(&mut self.copy_reqs) {
+        for (t, trait_ref, range) in self.requires.take_captured() {
             let t = finalize(&self.solver.deep(&t), finals);
-            if !self.holds_closure(&t) {
+            if !holds_closure(self.items, &t) {
                 continue;
             }
             let tr = trait_ref.trait_;
@@ -997,7 +930,7 @@ impl Checker<'_> {
                     .zip(self.body.pats.iter())
                     .map(|(t, (_, p))| (t.clone(), p.range)),
             )
-            .filter(|(t, _)| self.holds_closure(t) && t.any(&|x| matches!(x, Ty::Adt(..))))
+            .filter(|(t, _)| holds_closure(self.items, t) && t.any(&|x| matches!(x, Ty::Adt(..))))
             .collect();
         let mut seen: Vec<Ty> = Vec::new();
         for (t, range) in at {
@@ -1018,7 +951,7 @@ impl Checker<'_> {
 
     /// The kinds the bounds need of the closures given for them.
     fn check_kinds(&mut self, finals: &HashMap<u32, Arc<ClosureTy>>) {
-        for (t, tr, range) in std::mem::take(&mut self.kind_reqs) {
+        for (t, tr, range) in self.requires.take_kinds() {
             let t = finalize(&self.solver.deep(&t), finals);
             let (Ty::Closure(c), Some(need)) = (&t, self.closure_trait(tr)) else {
                 continue;
@@ -1114,7 +1047,7 @@ impl Checker<'_> {
             })
             .collect();
         shared.extend(evidence.into_iter().map(Capture::Evidence));
-        if self.stored_anons.contains(&anon) {
+        if self.written.is_stored_anon(anon) {
             self.own_captures(anon, &mut shared);
         }
         let owned: BTreeSet<LocalId> = shared
@@ -1486,4 +1419,9 @@ fn children(k: &ExprKind) -> Vec<ExprId> {
         ExprKind::Binary(_, a, b) | ExprKind::Logic(_, a, b) => vec![*a, *b],
         _ => Vec::new(),
     }
+}
+
+/// Whether a value of type `t` may hold a closure.
+fn holds_closure(items: &ItemTree, t: &Ty) -> bool {
+    items.holds_where(t, &|x| matches!(x, Ty::Closure(_) | Ty::Anon(_)))
 }

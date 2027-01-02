@@ -100,14 +100,14 @@ impl Checker<'_> {
             Item::Fn(i) => items.closure_bounds(i),
             _ => Vec::new(),
         };
-        if self.closures.is_empty() && bounded.is_empty() {
+        if self.written.closures().is_empty() && bounded.is_empty() {
             return;
         }
         let owned = items.owned_by(&self.solver.env);
         // A closure written for no bound may keep what it is given, as its calls here see.
         let mut contracts: HashMap<ExprId, (Vec<Seen>, bool)> = HashMap::new();
         let mut at: HashMap<u32, ExprId> = HashMap::new();
-        for &c in &self.closures {
+        for &c in self.written.closures() {
             let Ty::Closure(t) = &self.out.expr_types[index(c)] else {
                 continue;
             };

@@ -427,7 +427,12 @@ impl Checker<'_> {
     /// (`task.runtime.1`, E0611).
     pub(super) fn check_runtime_installs(&mut self) {
         let main = matches!(self.owner, Item::Fn(f) if self.items.is_main(f));
-        let closures: Vec<TextRange> = self.closures.iter().map(|&c| self.range(c)).collect();
+        let closures: Vec<TextRange> = self
+            .written
+            .closures()
+            .iter()
+            .map(|&c| self.range(c))
+            .collect();
         for (k, (at, nested)) in self.scope.take_runtimes().into_iter().enumerate() {
             let why = if !main {
                 "a runtime is installed only by `main`, which chooses how the program's tasks run"
@@ -647,14 +652,14 @@ impl Checker<'_> {
                     .iter()
                     .find(|(id, _)| index(*id).fit::<u32>() == a.expr)
             {
-                self.stored_anons.insert(id);
+                self.written.store_anon(id);
             }
             if closure {
                 let args = tr.args.first().cloned().unwrap_or(Ty::Unit);
                 for (k, t) in fixed.iter() {
                     if *k < crate::ty::DYN_CONTROL {
                         let a = self.closure_assoc(&inner, &args, *k);
-                        self.assoc_eqs.push((a, t.clone(), range));
+                        self.requires.fix(a, t.clone(), range);
                     }
                 }
                 let d = self.norm(&ys[0]);
@@ -675,7 +680,7 @@ impl Checker<'_> {
                         );
                     }
                 }
-                self.stored.push((inner, d, range));
+                self.written.store(inner);
             }
             self.out.dyn_coercions.insert(e, x.clone());
             return true;
