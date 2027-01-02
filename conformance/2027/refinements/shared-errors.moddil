@@ -1,7 +1,7 @@
 // covers: refine.shared.1
 
-// A refinement's base holds nothing that changes with no `&mut` borrow of the value: its
-// predicate, true when the value was made, could turn false with nothing to ask it again.
+// A refinement's predicate reads nothing that changes with no `&mut` borrow of the value: true
+// when the value was made, it could turn false with nothing to ask it again.
 
 trait Alive {
     fn alive(&self) -> bool;
@@ -29,13 +29,44 @@ struct Link {
 type Live = Weak<int> where self.upgrade().is_some();  //~ E1105
 
 // One it holds, in a struct, a collection, a tuple or an `Rc`.
-type Linked = Link where self.n > 0;  //~ E1105
+type Linked = Link where self.to.upgrade().is_some();  //~ E1105
 
 type AllLive = Vec<Weak<int>> where self.len() > 0;  //~ E1105
 
-type Paired = (int, Weak<int>) where self.0 > 0;  //~ E1105
+type Paired = (int, Link) where self.0 > 0 && self.1.to.upgrade().is_some();  //~ E1105
 
 type Shared = Rc<Link> where self.n > 0;  //~ E1105
+
+// Nor does it use the value whole, which could read such a part.
+type Whole = Link where over(&self);  //~ E1105
+
+type Method = Link where self.over();  //~ E1105
+
+type Taken = Link where {  //~ E1105
+    let Link { n, .. } = &self;
+    *n > 0
+};
+
+type Named = Link where self.n > 0 && fmt"{self.n}".len() > 0;  //~ E1105
+
+// Nor read a field through an `Rc`, a `Box` or a borrow.
+#[derive(Debug)]
+struct Holder {
+    boxed: Box<Link>,
+    n: int,
+}
+
+type Boxed = Holder where self.boxed.n > 0;  //~ E1105
+
+const fn over(l: &Link) -> bool {
+    l.n > 0
+}
+
+impl Link {
+    const fn over(&self) -> bool {
+        self.n > 0
+    }
+}
 
 // An `Rc` of plain data is changed only through a `&mut` borrow of the one `Rc` there is.
 type Solo = Rc<String> where self.len() > 0;

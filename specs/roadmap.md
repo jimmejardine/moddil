@@ -397,9 +397,6 @@ not trust a refined place by its type. What is left, in this order:
 - **Trusting a refined place by its type**, and a struct's invariant, in the pass that removes
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
-- **The rules that refuse a trait** are wider than they need be:
-  - a base that holds a `dyn` value, a closure or a raw pointer is refused (E1105) whatever
-    the predicate reads.
 - Small faults the second review found:
   - text from outside that breaks a struct's invariant traps in `serde`, which no isolated scope
     takes, where one that breaks a refined field is a `DecodeError`: it should be one too, or a

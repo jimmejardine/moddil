@@ -1,0 +1,111 @@
+// covers: refine.shared.1
+
+// A refinement of a struct or a tuple that holds shared state, whose predicate reads only
+// other fields of it.
+
+#[derive(Debug)]
+struct Link {
+    to: Weak<int>,
+    n: int,
+    names: Vec<String>,
+}
+
+fn link(n: int) -> Link {
+    Link { to: n.to_rc().weak(), n, names: ["a".to_string()] }
+}
+
+type Linked = Link where self.n > 0 && self.names.len() > 0;
+type Paired = (int, Link) where self.0 > self.1.n;
+
+// A refinement of one, and one of a struct that holds one.
+type Far = Linked where self.n > 10;
+
+#[derive(Debug)]
+struct Route {
+    first: Linked,
+    hops: int,
+}
+
+type Long = Route where self.hops + self.first.n > 5;
+
+// A field whose type is known where the refinement is used.
+trait Good {
+    fn good(&self) -> bool;
+}
+
+impl Good for int {
+    fn good(&self) -> bool {
+        *self > 0
+    }
+}
+
+#[derive(Debug)]
+struct Both<T, U> {
+    a: T,
+    b: U,
+}
+
+type GoodFirst<T: Good, U> = Both<T, U> where self.a.good();
+
+// A closure it holds.
+struct Job {
+    run: Box<dyn Fn() -> int>,
+    times: int,
+}
+
+impl Debug for Job {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Job");
+    }
+}
+
+type Repeated = Job where self.times > 1;
+
+fn bare(links: &mut Vec<String>) {
+    links.clear();
+}
+
+test "made" {
+    let l = Linked::new(link(3)) ?! "one over 0";
+    l.to.upgrade().is_none()  // => true
+    ;
+    let p = Paired::new((4, link(3))) ?! "4 is over 3";
+    p.1.n  // => 3
+    ;
+    let g = GoodFirst::new(Both { a: 1, b: 2.to_rc().weak() }) ?! "1 is good";
+    g.a  // => 1
+    ;
+    let j = Repeated::new(Job { run: Box::new(|| 7), times: 2 }) ?! "2 is over 1";
+    (j.run)()  // => 7
+}
+
+test "refused" {
+    Linked::new(link(0)) ?! "0 is not over 0";  //~ trap
+}
+
+test "a field written" {
+    let mut l = Linked::new(link(3)) ?! "one over 0";
+    l.n = 0;  //~ trap
+}
+
+test "a field lent" {
+    let mut l = Linked::new(link(3)) ?! "one over 0";
+    bare(&mut l.names);  //~ trap
+}
+
+test "the field that is shared state" {
+    let mut l = Linked::new(link(3)) ?! "one over 0";
+    l.to = 9.to_rc().weak();
+    l.n  // => 3
+}
+
+test "a refinement of one" {
+    let l = Linked::new(link(3)) ?! "one over 0";
+    Far::new(l) ?! "3 is not over 10";  //~ trap
+}
+
+test "a struct that holds one" {
+    let first = Linked::new(link(3)) ?! "one over 0";
+    let mut r = Long::new(Route { first, hops: 4 }) ?! "7 is over 5";
+    r.first.n = 1;  //~ trap
+}

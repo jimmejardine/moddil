@@ -1082,6 +1082,10 @@ pub struct Refinement {
     /// the base is (`holds_ref`, where there is one), which is asked of a value a function of
     /// the base's trait made or changed (`refine.base.2`).
     pub check: FnId,
+    /// What the predicate reads of `self`, where it names it only to read fields: the names of
+    /// each such path (`self.at.0` is `at`, `0`). `None` if it uses `self` whole anywhere
+    /// (`refine.shared.1`).
+    pub reads: Option<Vec<Vec<String>>>,
 }
 
 /// One variant of an enum, or a struct's shape.

@@ -1877,8 +1877,8 @@ impl Checker<'_> {
                     range,
                     format!(
                         "`{x}` refines `{base}`, which holds what can change with no `&mut` \
-                         borrow of the value: its predicate could turn false with nothing to \
-                         check it"
+                         borrow of the value: its predicate, which does not read other fields \
+                         of it alone, could turn false with nothing to check it"
                     ),
                 );
             }

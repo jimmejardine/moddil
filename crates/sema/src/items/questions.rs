@@ -906,7 +906,7 @@ impl ItemTree {
     /// closure, an `impl Trait`). An `Rc` of what holds none of them does not: its value is
     /// changed only through a `&mut` borrow of the one `Rc` there is of it. A type parameter
     /// is not asked here.
-    pub fn shares_state(&self, ty: &Ty) -> bool {
+    fn shares_state(&self, ty: &Ty) -> bool {
         self.shares_state_in(ty, &mut Vec::new())
     }
 
@@ -934,7 +934,46 @@ impl ItemTree {
                 }
             })
             .collect();
-        self.shares_state(&def.ty.subst(&read))
+        self.predicate_shares_state(def, &def.ty.subst(&read))
+    }
+
+    /// Whether what the predicate of the refinement `def` reads of its base, `base`, is shared
+    /// state ([`ItemTree::shares_state`]): the base, or, where the predicate only reads fields
+    /// of `self`, those fields. `false` if `def` is no refinement.
+    pub(crate) fn predicate_shares_state(&self, def: &TypeDef, base: &Ty) -> bool {
+        match def.refinement.as_ref().map(|r| &r.reads) {
+            None => false,
+            Some(None) => self.shares_state(base),
+            Some(Some(paths)) => {
+                (paths.iter()).any(|path| self.shares_state(&self.part_read(base, path)))
+            }
+        }
+    }
+
+    /// The type of the part of a `ty` that the fields `path` name: as far as each is a field the
+    /// struct or tuple there holds by value. What a field of is not that (an `Rc`, whose field
+    /// is its value's; a borrow) is read whole.
+    fn part_read(&self, ty: &Ty, path: &[String]) -> Ty {
+        let mut at = ty.clone();
+        for name in path {
+            let of = self.plain(&at);
+            let next = match &of {
+                Ty::Tuple(ts) => name.parse::<usize>().ok().and_then(|i| ts.get(i).cloned()),
+                Ty::Adt(a, ..)
+                    if !self.adts[*a].is_enum
+                        && self.core_item("cell", "UnsafeCell") != Some(Def::Adt(*a)) =>
+                {
+                    let fields = self.adts[*a].variants.first().map(|v| &v.fields);
+                    fields
+                        .and_then(|fs| fs.iter().position(|f| f.name == *name))
+                        .and_then(|i| self.field_types(&of, 0).get(i).cloned())
+                }
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            at = next;
+        }
+        at
     }
 
     fn shares_state_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {

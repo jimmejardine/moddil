@@ -384,7 +384,7 @@ codes! {
     /// A check that cannot pass: what is known where it is reached refutes its condition, so
     /// it traps whenever it runs (`contract.certain.1`).
     E1104 = "a check that cannot pass",
-    /// A refinement whose base holds what can change with no `&mut` borrow of the value: its
+    /// A refinement whose predicate reads what can change with no `&mut` borrow of the value: its
     /// predicate could turn false with nothing to check it (`refine.shared.1`).
     E1105 = "a refinement of shared state",
     /// A type with no size of its own (`str`) used by value.

@@ -1462,8 +1462,12 @@ fn a_refinement_is_of_no_shared_state() {
         &[("E1105", 1)],
     );
     err(
-        "#[derive(Debug)] struct Link { to: Weak<int> }\ntype Linked = Rc<Link> where true;",
+        "#[derive(Debug)] struct Link { to: Weak<int>, n: int }\ntype Linked = Rc<Link> where self.n > 0;",
         &[("E1105", 2)],
+    );
+    // Where the predicate only reads other fields, it is of those.
+    ok(
+        "#[derive(Debug)] struct Link { to: Weak<int>, n: int }\ntype Linked = Link where self.n > 0;",
     );
     ok("type Solo = Rc<String> where self.len() > 0;");
     // A generic one, where its arguments are known: for a parameter with a bound.

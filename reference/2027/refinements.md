@@ -11,7 +11,7 @@ a function that borrows it is given `&self` (`where short(&self)`). `type X = T;
 functions (E1001). The base may itself be a refinement (`type Big = Pos where self > 1;`, for
 `type Pos = int where self > 0;`): a `Big` is a `Pos` for which `p` holds too, and wherever
 this chapter speaks of a refinement's base, a `Big`'s is `Pos` and, as `Pos` is used, `int`.
-The base holds nothing that changes without the value being changed (**refine.shared.1**), and
+`p` reads nothing that changes without the value being changed (**refine.shared.1**), and
 `p` is a matter of the value alone (**refine.pure.1**).
 
 **refine.pure.1** A predicate gives the same answer for the same value, whenever and wherever
@@ -262,11 +262,16 @@ be and not in a struct's field (E0309), and `X::new(r)` gives back a borrow from
 no longer than what `r` borrows (E0308). A refinement of a borrow is dereferenced as its base
 (`*s`).
 
-**refine.shared.1** A refinement's base holds nothing that can change without a `&mut` borrow
-of the value (E1105): no cell changed through a shared borrow (an `UnsafeCell`, and so a
+**refine.shared.1** A refinement's predicate reads nothing that can change without a `&mut`
+borrow of the value (E1105): no cell changed through a shared borrow (an `UnsafeCell`, and so a
 `Mutex` or an atomic), no `Weak` (dead once the last `Rc` is dropped), no end of a channel, no
 scope, no raw pointer, and no `dyn` value or closure, whose type could hold any of them; held
-by value, behind a borrow, or in an `Rc`. `p` held when the value was made, and nothing would
+by value, behind a borrow, or in an `Rc`. Where `p` uses `self` only to read fields of it, by name
+through structs and tuples held by value, it reads those: a `Link` that holds a `Weak<int>` is the
+base of `type Linked = Link where self.n > 0;`. Any other `self` is the whole base, which then
+holds none of them: one a method or a function is given, matched, or named in a string's hole. So
+`type Jobs = Vec<Box<dyn Job>> where self.len() > 0;` is an error, as what a method reads is not
+followed. `p` held when the value was made, and nothing would
 ask it again when such a part changed: `type Live = Weak<int> where self.upgrade().is_some();`
 is an error. An `Rc` of what holds none of them is allowed, its value being changed only
 through a `&mut` borrow of the one `Rc` there is of it. A generic refinement is asked where

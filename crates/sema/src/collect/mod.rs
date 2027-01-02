@@ -1289,10 +1289,10 @@ impl Collector<'_> {
                 }
             }
         }
-        // A refinement's base holds nothing that changes with no `&mut` borrow of the value
+        // What a predicate reads holds nothing that changes with no `&mut` borrow of the value
         // (`refine.shared.1`): a generic one's is asked again where `new` is called.
         for t in self.tree.types.since(from.types) {
-            if t.refinement.is_some() && t.ty != Ty::Error && self.tree.shares_state(&t.ty) {
+            if t.ty != Ty::Error && self.tree.predicate_shares_state(t, &t.ty) {
                 found.push((
                     t.src,
                     at(t),
@@ -1302,8 +1302,9 @@ impl Collector<'_> {
                         format!(
                             "`{}` refines `{}`, which holds what can change with no `&mut` \
                              borrow of the value (a cell, a `Weak`, a channel's end, a raw \
-                             pointer, a `dyn` value or a closure): its predicate could turn \
-                             false with nothing to check it",
+                             pointer, a `dyn` value or a closure): its predicate, which does \
+                             not read other fields of it alone, could turn false with nothing \
+                             to check it",
                             t.name, t.ty
                         ),
                     ),
@@ -1980,8 +1981,46 @@ impl Collector<'_> {
             new: holds.after(1),
             holds_ref,
             check,
+            reads: fields_read(pred.syntax()),
         });
     }
+}
+
+/// The paths of fields a refinement's predicate `pred` reads of `self`, if it does nothing else
+/// with it: every `self` in it is the start of one. A method called on `self`, `self` in a
+/// string's hole, or anything else not known to read a field alone is a use of the whole.
+fn fields_read(pred: &SyntaxNode) -> Option<Vec<Vec<String>>> {
+    let mut reads = Vec::new();
+    for token in pred.tokens() {
+        if token.kind() != K::SELF_KW {
+            // A string's holes are read from its text.
+            if token.kind() != K::IDENT && token.text().contains("self") {
+                return None;
+            }
+            continue;
+        }
+        let this = (token.parent().ancestors()).find(|n| n.kind() == K::PATH_EXPR)?;
+        if this.text().trim() != "self" {
+            return None;
+        }
+        let whole = this
+            .ancestors()
+            .skip(1)
+            .take_while(|n| n.kind() == K::FIELD_EXPR)
+            .last()?;
+        let text = whole.text().to_string();
+        let path: Vec<String> = (text.split('.').skip(1))
+            .map(|name| name.trim().to_string())
+            .collect();
+        let plain = |name: &String| {
+            !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        };
+        if !path.iter().all(plain) {
+            return None;
+        }
+        reads.push(path);
+    }
+    Some(reads)
 }
 
 impl Collector<'_> {

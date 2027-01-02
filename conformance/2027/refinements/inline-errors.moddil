@@ -55,4 +55,4 @@ struct Silent {
 
 fn silent(x: (Silent where self.n > 0)) {}  //~ E0402
 
-fn weak(x: (Weak<int> where true)) {}  //~ E1105
+fn weak(x: (Weak<int> where self.upgrade().is_some())) {}  //~ E1105
