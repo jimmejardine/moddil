@@ -140,7 +140,13 @@ impl Checker<'_> {
             }
             ExprKind::Repeat(value, n) => {
                 let (value, n) = (*value, n.clone());
-                let t = self.infer(value);
+                let t = match self.hints.built.take(e) {
+                    Some(Ty::Array(t, _)) => {
+                        self.check(value, &t);
+                        (*t).clone()
+                    }
+                    _ => self.infer(value),
+                };
                 let t = self.norm(&t);
                 // Each element is a copy of the one value, or a clone of it
                 // (`expr.array.repeat.1`).
@@ -924,8 +930,6 @@ impl Checker<'_> {
         Some(target)
     }
 
-    /// A literal where a refined type is expected (`refine.lit.1`): a value of the refinement,
-    /// which compiling checks.
     /// An integer literal where a `Wrapping<T>` is expected (`num.wrap.3`): a `T`, wrapped.
     pub(super) fn wrapped_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
         let target = self.norm(expected);
@@ -1036,6 +1040,8 @@ impl Checker<'_> {
         Some(ty)
     }
 
+    /// A literal where a refined type is expected (`refine.lit.1`): a value of the refinement,
+    /// which compiling checks.
     pub(super) fn refined_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
         let target = self.norm(expected);
         let Ty::Refined(..) = &target else {

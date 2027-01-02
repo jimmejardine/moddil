@@ -765,6 +765,13 @@ impl Checker<'_> {
             );
         }
         let (params, ret) = self.instantiate_sig(func, target.args(), range);
+        // `Box::new(3)` where a `Box<Pos>` is expected is given a `Pos` (`refine.lit.1`).
+        if let Some(x) = self.hints.built.take(e)
+            && matches!(ret, Ty::Adt(..))
+            && self.solver.can_unify(&ret, &x)
+        {
+            self.solver.unify(&ret, &x);
+        }
         self.needs_of_call(e, func, target.args(), range);
         let targs = target.args().to_vec();
         self.out.calls.insert(e, target);

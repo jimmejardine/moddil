@@ -271,7 +271,12 @@ same value as the base (`let n: int = p`). An own function may not be called `ne
 refinement's (`refine.new.1`; E0414).
 
 **refine.lit.1** A literal where an `X` is expected (a `let`'s type, a parameter, a function's
-result) is an `X`, and compiling checks that `p` holds for it (E1101).
+result) is an `X`, and compiling checks that `p` holds for it (E1101). So is one inside a value
+built where a type that holds an `X` is expected: an element of an array or a `Vec` (`let a: [Pos;
+2] = [1, 2];`), a part of a tuple, a field of a struct or a variant (`Some(3)` where an
+`Option<Pos>` is), and an argument of a call whose result is a struct or an enum and takes its
+type argument from it (`Box::new(3)` where a `Box<Pos>` is). Any other value there is an `X`
+already, or an error (E0201).
 
 **refine.inline.1** A refinement may be written in a type, in parentheses: `(u32 where self >= 1)`,
 in a parameter, a field, a result or a `let`'s type. It is a refinement of its own, without a

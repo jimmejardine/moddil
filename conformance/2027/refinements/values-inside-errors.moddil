@@ -1,0 +1,19 @@
+// covers: refine.lit.1
+
+// Only a literal is taken as a value of the refinement inside what is built: what is known when
+// the program runs is made one with `new`.
+
+type Pos = int where self > 0;
+
+fn given(n: int) -> (bool, Pos) {
+    (true, n)  //~ E0201
+}
+
+fn only_literals(n: int, v: Vec<int>, o: Option<int>) {
+    let a: [Pos; 2] = [1, n];          //~ E0201
+    let b: Option<Pos> = Some(n + 1);  //~ E0201
+    let c: Box<Pos> = Box::new(n);     //~ E0201
+    let d: (Pos, int) = (n, 1);        //~ E0201
+    let e: Option<Pos> = o;            //~ E0201
+    let f: [Pos; 2] = [n; 2];          //~ E0201
+}

@@ -908,7 +908,12 @@ impl<'a> Checker<'a> {
         };
         // A literal the function's refined result may be is taken as one (`refine.lit.1`), and
         // one its result's `FromDecimalLiteral` makes is made by it (`num.lit.3`).
-        let made = |t: &Ty| matches!(t, Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..));
+        let made = |t: &Ty| {
+            matches!(
+                t,
+                Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..) | Ty::Tuple(_) | Ty::Array(..)
+            )
+        };
         if !is_test && (made(&ret) || matches!(&ret, Ty::Quantity(b, _) if made(b))) {
             self.result_literals(root, &ret);
             for v in returned() {
@@ -1475,6 +1480,7 @@ impl Checker<'_> {
                 self.hints.built.set(e, x);
             }
         }
+        self.built_refined(e, expected);
         let t = self.infer(e);
         self.meets(e, &t, expected, arg);
         t
@@ -1609,6 +1615,30 @@ impl Checker<'_> {
         }
     }
 
+    /// If `e` builds a value (a struct, a variant, a tuple, an array, or what a call makes of
+    /// its arguments) where an `expected` that holds a refinement is, its parts take their
+    /// types from that: so a literal among them is a value of the refinement
+    /// (`refine.lit.1`), asked when compiling as one that is inside nothing is. Not where the
+    /// value may be converted to what is expected (a `Box<dyn Fn(Pos)>`, an error set).
+    fn built_refined(&mut self, e: ExprId, expected: &Ty) {
+        if !matches!(
+            self.body.exprs[e].kind,
+            ExprKind::Adt { .. }
+                | ExprKind::Tuple(_)
+                | ExprKind::Array(_)
+                | ExprKind::Repeat(..)
+                | ExprKind::Call { .. }
+        ) {
+            return;
+        }
+        let x = self.solver.deep(expected);
+        if x.any(&|t| matches!(t, Ty::Refined(..)))
+            && !x.any(&|t| matches!(t, Ty::Dyn(..) | Ty::Errors(_)))
+        {
+            self.hints.built.set(e, x);
+        }
+    }
+
     fn infer(&mut self, e: ExprId) -> Ty {
         if let Some(ty) = self.refined_results.remove(&e) {
             if let Some(t) = self.refined_literal(e, &ty) {
@@ -1622,6 +1652,7 @@ impl Checker<'_> {
             if let Some(t) = self.array_literal(e, &ty) {
                 return t;
             }
+            self.built_refined(e, &ty);
         }
         let t = self.infer_inner(e);
         self.out.expr_types[index(e)] = t.clone();

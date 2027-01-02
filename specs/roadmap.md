@@ -453,8 +453,6 @@ that finds none.
   - E0322 (a borrow that could outlive the check) stays conservative for a call through a
     trait or with bounded type parameters.
 - What a refined value cannot be used as, though its base can:
-  - a literal is taken as a refinement in a `Vec` (`let v: Vec<Pos> = [1, 2];`) but not in an
-    array, an `Option`, a `Box` or a tuple (`Some(3)`, `Box::new(3)`, `(1, h)`: E0201);
   - a closure's call is not a lending call (`g(&mut p)` is E0201);
   - a conversion to a refinement is E0402 (`Small::new(z.to::<u8>()?)`);
   - an inline refinement that holds `Self` in a trait's signature is E0102.

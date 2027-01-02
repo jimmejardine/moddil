@@ -20,8 +20,9 @@ pub(super) struct Hints {
     /// A closure that is such a method, or a selectable function's receiver: what its callers see
     /// of its parameters, and whether it is called once (`view.borrow.2`, `view.borrow.7`).
     pub seen: Hint<(Vec<Seen>, bool)>,
-    /// A struct, variant, tuple or array built where a type holding an error set is expected:
-    /// that type, from which its parts take theirs (`err.set.2`).
+    /// A struct, variant, tuple or array built where a type holding an error set is expected,
+    /// or, as a call's result may be too, one holding a refinement: that type, from which its
+    /// parts take theirs (`err.set.2`, `refine.lit.1`).
     pub built: Hint<Ty>,
     /// A sum or difference checked against a quantity type: that type's unit, which its operands
     /// are converted to (`unit.op.add.1`).
