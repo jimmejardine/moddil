@@ -44,8 +44,8 @@ pub(super) enum ScopeItem {
     /// function is left: it returns, fails or unwinds.
     Invariants,
     /// What the call being made was lent that must be asked a refinement's predicate when
-    /// the call is left ([`super::Builder::lent_asked`], by its index): held for the call
-    /// alone, so that unwinding from it (an `escape` through it, its task cancelled) asks as
+    /// the call is left ([`super::lending::Lending::ask_on_unwind`], by its index): held for the
+    /// call alone, so that unwinding from it (an `escape` through it, its task cancelled) asks as
     /// its return does (`refine.base.3`).
     Lent(u32),
     /// The value an assignment is about to store, while the old one is dropped

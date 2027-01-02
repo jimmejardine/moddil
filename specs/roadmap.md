@@ -816,8 +816,6 @@ each M). Found by the codebase review of
 January 2027. A type whose methods all read and write one large set of fields has no part that can
 be read or tested alone. Each is divided into components with private state and a narrow interface,
 not into files of the same `impl`.
-- `impl Builder` (`crates/mir` `build/`, 29 fields): what a refined value was lent as its base
-  (`lent_on`, `lent_asked`, `asking`, `placing`).
 - `impl Translator` (`crates/wasm` `clif.rs`): a function's code and its locals, its frame, and
   the control flow are in one type, with the numbers' and the vectors' operators.
 

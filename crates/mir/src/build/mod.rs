@@ -30,6 +30,7 @@ mod closures;
 mod errors;
 mod exprs;
 mod handlers;
+mod lending;
 mod own;
 mod patterns;
 mod places;
@@ -41,6 +42,7 @@ mod units;
 use cfg::Cfg;
 use errors::{OnError, RaisedTo};
 use handlers::Handlers;
+use lending::Lending;
 use scopes::{ScopeItem, Scopes};
 use shown::Shown;
 
@@ -523,19 +525,11 @@ struct Builder<'a> {
     fx: &'a moddil_sema::Effects,
     /// Where the handlers in scope are.
     handlers: Handlers,
-    /// For a local holding a view a call gave: the refined values that call was lent as less
-    /// than they are, which the view may still borrow (`refine.base.3`). They are asked their
-    /// predicates when something is written through it.
-    lent_on: HashMap<Local, Vec<(Ty, Place)>>,
+    /// The refined values lent as less than they are, which are to be asked again.
+    lending: Lending,
     /// The locals that are structs the function built holds, one of the structs' own impls
     /// ([`own`]).
     own: Vec<hir::LocalId>,
-    /// Set for the call built next, if it gives a place that is about to be written or lent
-    /// (`index_mut`, `deref_mut`): it is asked nothing itself.
-    placing: bool,
-    /// What each call was lent that is asked where the call is left by unwinding
-    /// ([`ScopeItem::Lent`]).
-    lent_asked: Vec<exprs::Asked>,
     /// What each assignment stores where its place's old value's destructor unwinds
     /// ([`ScopeItem::Refill`]).
     refills: Vec<exprs::Refill>,
@@ -600,10 +594,8 @@ impl<'a> Builder<'a> {
             handlers: Handlers::default(),
             uncoerced: None,
             unconverted: None,
-            lent_on: HashMap::new(),
-            placing: false,
+            lending: Lending::default(),
             own: Vec::new(),
-            lent_asked: Vec::new(),
             refills: Vec::new(),
             captured: HashMap::new(),
             in_closure: false,

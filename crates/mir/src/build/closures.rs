@@ -163,9 +163,7 @@ impl Builder<'_> {
                 }
             }
             let t = self.temp(Ty::tuple(tys));
-            if !lent.is_empty() {
-                self.lent_on.insert(t, lent);
-            }
+            self.lending.view_of(t, lent);
             self.cfg
                 .assign(t, Rvalue::Aggregate(AggregateKind::Tuple, ops));
             Operand::Move(Place::local(t))

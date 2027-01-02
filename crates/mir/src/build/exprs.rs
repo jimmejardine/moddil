@@ -9,6 +9,7 @@ use moddil_sema::{AdtId, Callee, Container, Evidence, FnId, Home, Item, ItemTree
 use moddil_sema::{LangTrait, LangType};
 use moddil_syntax::TextRange;
 
+use super::lending::Asked;
 use super::patterns::inside;
 use super::places::Found;
 use super::scopes::{LoopCx, ScopeItem};
@@ -20,7 +21,7 @@ use crate::{
 
 /// What a call of a trait's function may leave that is not of its type (`refine.base.2`).
 #[derive(Clone)]
-struct Inherited {
+pub(super) struct Inherited {
     /// `Self`: a refinement that has the trait from its base, or a type that may be one.
     ty: Ty,
     /// What the function may change: a place lent by `&mut`, of the type the trait declares
@@ -32,17 +33,6 @@ struct Inherited {
     error: Option<Ty>,
     /// The call's type arguments, which the declared types are of.
     targs: Vec<Ty>,
-}
-
-/// What a call was lent, asked a refinement's predicate where the call is left by unwinding
-/// (`refine.base.3`).
-pub(super) struct Asked {
-    /// The call's source.
-    range: TextRange,
-    /// The refined values lent as their bases, each with its type.
-    lent: Vec<(Ty, Place)>,
-    /// What a function of the base's trait may have changed (`refine.base.2`).
-    inherited: Option<Inherited>,
 }
 
 /// What an assignment stores, and where (`expr.assign.2`).
@@ -1066,7 +1056,7 @@ impl Builder<'_> {
         self.cfg.assign(b, Rvalue::Ref(mutable, place));
         let r = self.temp(Ty::reference(mutable, target.clone()));
         let range = self.range(e);
-        self.placing = mutable;
+        self.lending.gives_place(mutable);
         self.call_into(
             None,
             callee,
@@ -2101,7 +2091,7 @@ impl Builder<'_> {
         let mut args = args;
         let inherited = self.inherited(&callee, &mut args);
         let mut lent = self.lent_as_base(&callee, &mut args);
-        let placing = std::mem::take(&mut self.placing);
+        let placing = self.lending.takes_place();
         let fails = self.fx.fns[callee.func()].fails.subst(callee.args());
         let fails = self.solver.deep(&fails);
         let edge = self.error_edge(e, &fails);
@@ -2123,12 +2113,12 @@ impl Builder<'_> {
             && !self.cfg.cleanup
             && (!lent.is_empty() || inherited.as_ref().is_some_and(|i| !i.changed.is_empty()));
         if asked {
-            self.lent_asked.push(Asked {
+            let k = self.lending.ask_on_unwind(Asked {
                 range,
                 lent: lent.clone(),
                 inherited: inherited.clone(),
             });
-            (self.scopes).push(ScopeItem::Lent(self.lent_asked.len().fit::<u32>() - 1));
+            self.scopes.push(ScopeItem::Lent(k));
             self.cfg.node = self.scopes.node();
         }
         let target = self.cfg.new_block();
@@ -2195,9 +2185,7 @@ impl Builder<'_> {
                         .map(|(of, _)| (this.ty.clone(), of)),
                 );
             }
-            if !lent.is_empty() {
-                self.lent_on.insert(dest_taint.local, lent);
-            }
+            self.lending.view_of(dest_taint.local, lent);
             return;
         }
         if let Some(this) = inherited {
@@ -2212,14 +2200,14 @@ impl Builder<'_> {
         self.kept_each(lent, range);
     }
 
-    /// Asks what call `k` of [`Builder::lent_asked`] was lent: its cleanup, where the call is
-    /// left by unwinding.
+    /// Asks what the call [`super::lending::Lending::ask_on_unwind`] numbered `k` was lent: its
+    /// cleanup, where the call is left by unwinding.
     pub(super) fn ask_lent(&mut self, k: u32) {
         let Asked {
             range,
             lent,
             inherited,
-        } = &self.lent_asked[k as usize];
+        } = self.lending.asked(k);
         let (range, lent, inherited) = (*range, lent.clone(), inherited.clone());
         if let Some(this) = &inherited {
             for (of, declared) in &this.changed {
@@ -2269,9 +2257,7 @@ impl Builder<'_> {
                 None => {
                     // A view given whole (`it.for_each(f)`, `it` an iterator over a refined
                     // value's parts) lends what it was lent.
-                    if let Some(on) = self.lent_on.get(&local) {
-                        lent.extend(on.iter().cloned());
-                    }
+                    lent.extend(self.lending.through(local).iter().cloned());
                     let ty = self.cfg.place_ty(items, &Place::local(local));
                     let Ty::Ref(true, inner) = self.solver.deep(&ty) else {
                         continue;
@@ -2298,9 +2284,7 @@ impl Builder<'_> {
             // And what it is a part of, which the call changes in place (`p.items.push(x)`,
             // `grow(&mut p.items)`).
             lent.extend(self.holders(&of, false));
-            if let Some(on) = self.lent_on.get(&of.local) {
-                lent.extend(on.iter().cloned());
-            }
+            lent.extend(self.lending.through(of.local).iter().cloned());
         }
         lent
     }
@@ -2311,9 +2295,7 @@ impl Builder<'_> {
     /// `contract.invariant.1`).
     fn written_in_place(&mut self, place: &Place, range: TextRange) {
         let mut lent = self.holders(place, false);
-        if let Some(on) = self.lent_on.get(&place.local) {
-            lent.extend(on.iter().cloned());
-        }
+        lent.extend(self.lending.through(place.local).iter().cloned());
         self.kept_each(lent, range);
     }
 
