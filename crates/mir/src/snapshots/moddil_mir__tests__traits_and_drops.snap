@@ -37,20 +37,23 @@ fn first(_1: T, _2: T) -> T {
     // _2: y
 
     bb0: {
-        // unwind -> bb6
+        // unwind -> bb8
         _0 = move _1;
+        // unwind -> bb6
         drop(_2) -> bb1;
     }
 
     bb1: {
         // unwind -> bb6
         StorageDead(_2);
+        // unwind -> bb4
         drop(_1) -> bb2;
     }
 
     bb2: {
-        // unwind -> bb6
+        // unwind -> bb4
         StorageDead(_1);
+        // unwind -> bb8
         return;
     }
 
@@ -59,17 +62,24 @@ fn first(_1: T, _2: T) -> T {
     }
 
     bb4 (cleanup): {
-        drop(_1) -> bb5;
+        drop(_0) -> bb5;
     }
 
     bb5 (cleanup): { goto -> bb3; }
 
     bb6 (cleanup): {
         // unwind -> bb4
-        drop(_2) -> bb7;
+        drop(_1) -> bb7;
     }
 
     bb7 (cleanup): { goto -> bb4; }
+
+    bb8 (cleanup): {
+        // unwind -> bb6
+        drop(_2) -> bb9;
+    }
+
+    bb9 (cleanup): { goto -> bb6; }
 }
 
 fn f(_1: G) -> int {
@@ -105,6 +115,7 @@ fn f(_1: G) -> int {
     bb2: {
         // unwind -> bb24
         _7 = G(const 2);
+        // unwind -> bb26
         drop(_5) -> bb3;
     }
 
@@ -126,25 +137,27 @@ fn f(_1: G) -> int {
     bb5: {
         // unwind -> bb22
         _0 = const 0;
+        // unwind -> bb16
         drop(_5) -> bb6;
     }
 
     bb6: {
-        // unwind -> bb22
+        // unwind -> bb16
         StorageDead(_5);
+        // unwind -> bb10
         drop(_3) -> bb7;
     }
 
     bb7: {
-        // unwind -> bb22
-        StorageDead(_3);
         // unwind -> bb10
+        StorageDead(_3);
+        // unwind -> bb9
         drop(_1) -> bb8;
     }
 
     bb8: {
-        // unwind -> bb10
         StorageDead(_1);
+        // unwind -> bb10
         return;
     }
 
@@ -206,6 +219,12 @@ fn f(_1: G) -> int {
     }
 
     bb25 (cleanup): { goto -> bb22; }
+
+    bb26 (cleanup): {
+        // unwind -> bb24
+        _5 = move _7;
+        goto -> bb24;
+    }
 }
 
 fn <G as Drop>::drop(_1: G) -> () {
@@ -214,12 +233,13 @@ fn <G as Drop>::drop(_1: G) -> () {
     bb0: {
         // unwind -> bb3
         _0 = const ();
+        // unwind -> bb2
         drop_fields(_1) -> bb1;
     }
 
     bb1: {
-        // unwind -> bb3
         StorageDead(_1);
+        // unwind -> bb3
         return;
     }
 

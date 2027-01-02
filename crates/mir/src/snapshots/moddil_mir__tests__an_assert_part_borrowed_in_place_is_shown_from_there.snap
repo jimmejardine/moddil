@@ -52,13 +52,12 @@ fn "t"() -> () {
     bb4: {
         // unwind -> bb11
         _1 = const ();
+        // unwind -> bb6
         drop(_3) -> bb5;
     }
 
     bb5: {
-        // unwind -> bb11
         StorageDead(_3);
-        // unwind -> bb6
         _0 = const ();
         return;
     }

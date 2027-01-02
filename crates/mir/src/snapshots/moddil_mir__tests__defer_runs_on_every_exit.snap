@@ -32,6 +32,7 @@ fn f(_1: bool) -> int {
     bb1: {
         // unwind -> bb8
         _0 = _3;
+        // unwind -> bb3
         _8 = AddOverflows(_3, const 1);
         assert(!_8, overflow) @ 48..54;
         _3 = Add(_3, const 1);
@@ -39,17 +40,16 @@ fn f(_1: bool) -> int {
         _6 = const ();
         StorageDead(_3);
         StorageDead(_1);
+        // unwind -> bb8
         return;
     }
 
     bb2: {
-        // unwind -> bb8
         _11 = AddOverflows(_3, const 1);
         assert(!_11, overflow) @ 48..54;
         _3 = Add(_3, const 1);
         _10 = const ();
         _9 = const ();
-        // unwind -> bb3
         _0 = _3;
         StorageDead(_3);
         StorageDead(_1);

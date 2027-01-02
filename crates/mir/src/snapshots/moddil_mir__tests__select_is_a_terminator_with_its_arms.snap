@@ -29,7 +29,7 @@ fn picks(_1: &Receiver<int>, _2: Sender<int>) -> int fails Closed {
     let _24: ();
 
     bb0: {
-        // unwind -> bb16
+        // unwind -> bb17
         _3 = &_1;
         StorageDead(_4);
         StorageDead(_5);
@@ -47,56 +47,56 @@ fn picks(_1: &Receiver<int>, _2: Sender<int>) -> int fails Closed {
     }
 
     bb1: {
-        // unwind -> bb16
+        // unwind -> bb17
         _17 = Eq(_16, const 0);
         switch(_17) -> [true: bb4, false: bb3];
     }
 
     bb2: {
-        // unwind -> bb16
+        // unwind -> bb17
         StorageDead(_19);
         // unwind -> bb14
         drop(_2) -> bb13;
     }
 
     bb3: {
-        // unwind -> bb16
+        // unwind -> bb17
         _20 = Eq(_16, const 1);
         switch(_20) -> [true: bb7, false: bb6];
     }
 
     bb4: {
-        // unwind -> bb16
+        // unwind -> bb17
         _18 = move _4;
         _19 = _18;
         _0 = Option<T>::unwrap_or::<int>(_19, const 0) -> bb5 @ 105..119;
     }
 
     bb5: {
-        // unwind -> bb16
+        // unwind -> bb17
         goto -> bb2;
     }
 
     bb6: {
-        // unwind -> bb16
+        // unwind -> bb17
         _23 = Eq(_16, const 2);
         switch(_23) -> [true: bb12, false: bb11];
     }
 
     bb7: {
-        // unwind -> bb16
+        // unwind -> bb17
         switch(_12) -> [true: bb9, false: bb8];
     }
 
     bb8: {
-        // unwind -> bb16
+        // unwind -> bb17
         _22 = move _10;
         _0 = const 2;
         goto -> bb2;
     }
 
     bb9: {
-        // unwind -> bb16
+        // unwind -> bb17
         _21 = move _11;
         StorageDead(_19);
         // unwind -> bb14
@@ -110,12 +110,12 @@ fn picks(_1: &Receiver<int>, _2: Sender<int>) -> int fails Closed {
     }
 
     bb11: {
-        // unwind -> bb16
+        // unwind -> bb17
         unreachable;
     }
 
     bb12: {
-        // unwind -> bb16
+        // unwind -> bb17
         _24 = move _13;
         _0 = const 3;
         goto -> bb2;
@@ -132,14 +132,15 @@ fn picks(_1: &Receiver<int>, _2: Sender<int>) -> int fails Closed {
     }
 
     bb15 (cleanup): { goto -> bb14; }
+    bb16 (cleanup): { goto -> bb15; }
 
-    bb16 (cleanup): {
-        drop(_2) -> bb17;
+    bb17 (cleanup): {
+        drop(_2) -> bb18;
     }
 
-    bb17 (cleanup): { goto -> bb15; }
+    bb18 (cleanup): { goto -> bb16; }
 
-    bb18 (cleanup): {
+    bb19 (cleanup): {
         unreachable;
     }
 }

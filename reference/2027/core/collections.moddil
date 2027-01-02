@@ -112,10 +112,13 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
             fresh.push(Vec::new());
         }
         let old = replace(&mut self.buckets, fresh);
+        // Counted again as they move, for where hashing a key traps.
+        self.len = 0;
         for bucket in old {
             for (k, v) in bucket {
                 let s = self.slot(&k);
                 self.buckets[s].push((k, v));
+                self.len += 1;
             }
         }
     }
@@ -143,10 +146,13 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
             fresh.push_within_capacity(Vec::try_with_capacity(counts[i])?);
         }
         let old = replace(&mut self.buckets, fresh);
+        // Counted again as they move, for where hashing a key traps.
+        self.len = 0;
         for bucket in old {
             for (k, v) in bucket {
                 let s = self.slot(&k);
                 self.buckets[s].push_within_capacity((k, v));
+                self.len += 1;
             }
         }
     }
@@ -236,8 +242,9 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         let mut i = 0;
         while i < bucket.len() {
             if bucket[i].0 == *k {
-                let (_, v) = bucket.remove(i);
+                let e = bucket.remove(i);
                 self.len -= 1;
+                let (_, v) = e;
                 return Some(v);
             }
             i += 1;

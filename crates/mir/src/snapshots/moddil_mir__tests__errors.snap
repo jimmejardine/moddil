@@ -35,6 +35,7 @@ fn check(_1: int) -> int fails E {
     }
 
     bb4 (cleanup): { goto -> bb3; }
+    bb5 (cleanup): { goto -> bb4; }
 }
 
 fn twice(_1: int) -> int fails E {
@@ -51,12 +52,12 @@ fn twice(_1: int) -> int fails E {
     let _11: (); // in cleanup
 
     bb0: {
-        // unwind -> bb8
+        // unwind -> bb9
         _2 = check(_1) -> bb1, error _3 -> bb2 @ 157..165;
     }
 
     bb1: {
-        // unwind -> bb8
+        // unwind -> bb9
         _7 = MulOverflows(_2, const 2);
         assert(!_7, overflow) @ 157..170;
         _0 = Mul(_2, const 2);
@@ -66,9 +67,10 @@ fn twice(_1: int) -> int fails E {
     }
 
     bb2: {
-        // unwind -> bb8
+        // unwind -> bb9
         Trace(Pass);
         _4 = move _3;
+        // unwind -> bb4
         Trace(Enter);
         assert(const true, assertion failed) @ 141..153;
         _6 = const ();
@@ -77,9 +79,9 @@ fn twice(_1: int) -> int fails E {
     }
 
     bb3: {
-        // unwind -> bb8
         Trace(Leave);
         StorageDead(_1);
+        // unwind -> bb9
         fail(move _4);
     }
 
@@ -88,31 +90,32 @@ fn twice(_1: int) -> int fails E {
     }
 
     bb5 (cleanup): { goto -> bb4; }
+    bb6 (cleanup): { goto -> bb5; }
 
-    bb6 (cleanup): {
+    bb7 (cleanup): {
         Trace(Enter);
         assert(const true, assertion failed) @ 141..153;
         _9 = const ();
         _8 = const ();
-        goto -> bb7;
-    }
-
-    bb7 (cleanup): {
-        Trace(Leave);
-        goto -> bb5;
+        goto -> bb8;
     }
 
     bb8 (cleanup): {
+        Trace(Leave);
+        goto -> bb6;
+    }
+
+    bb9 (cleanup): {
         Trace(Enter);
         assert(const true, assertion failed) @ 141..153;
         _11 = const ();
         _10 = const ();
-        goto -> bb9;
+        goto -> bb10;
     }
 
-    bb9 (cleanup): {
+    bb10 (cleanup): {
         Trace(Leave);
-        goto -> bb5;
+        goto -> bb6;
     }
 }
 
@@ -154,9 +157,10 @@ fn safe(_1: int) -> int {
     }
 
     bb5: {
-        // unwind -> bb10
+        // unwind -> bb12
         Trace(Clear);
         _0 = _5.0;
+        // unwind -> bb7
         _7 = __catch_end() -> bb6 @ 0..0;
     }
 
@@ -170,10 +174,12 @@ fn safe(_1: int) -> int {
 
     bb8 (cleanup): { goto -> bb7; }
     bb9 (cleanup): { goto -> bb8; }
+    bb10 (cleanup): { goto -> bb9; }
+    bb11 (cleanup): { goto -> bb9; }
 
-    bb10 (cleanup): {
-        _9 = __catch_end() -> bb11 @ 0..0;
+    bb12 (cleanup): {
+        _9 = __catch_end() -> bb13 @ 0..0;
     }
 
-    bb11 (cleanup): { goto -> bb9; }
+    bb13 (cleanup): { goto -> bb11; }
 }

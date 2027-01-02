@@ -302,18 +302,10 @@ impl Pass<'_> {
     /// calls of `none`, one after another, and what it held follows them.
     fn begin(&mut self, none: FnId, types: &[(Ty, Vec<(usize, Site)>)], spares: &[(Local, Ty)]) {
         let first = self.body.blocks[0].clone();
-        let (span, node) = (
-            first
-                .spans
-                .first()
-                .copied()
-                .unwrap_or(first.terminator_span),
-            first
-                .nodes
-                .first()
-                .copied()
-                .unwrap_or(first.terminator_node),
-        );
+        let span = (first.spans.first().copied()).unwrap_or(first.terminator_span);
+        // Before the drop flags are made, so past every cleanup that reads one: unwinding out of
+        // the calls (they never do) would go on in the caller, as out of the frees'.
+        let node = (self.body.cleanups.len().checked_sub(1)).map_or(0, Fit::fit::<u32>);
         // The blocks in the order they run: the entry, one for each spare after the first,
         // then the entry's own code.
         let n = spares.len();

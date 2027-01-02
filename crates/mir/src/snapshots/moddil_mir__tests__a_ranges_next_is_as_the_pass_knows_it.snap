@@ -26,6 +26,14 @@ fn <I as IntoIterator>::into_iter(_1: Range) -> Range {
     bb4 (cleanup): {
         unreachable;
     }
+
+    bb5 (cleanup): {
+        unreachable;
+    }
+
+    bb6 (cleanup): {
+        unreachable;
+    }
 }
 
 fn <Range as Iterator>::next(_1: &mut Range) -> Option<int> {

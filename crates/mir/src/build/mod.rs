@@ -507,8 +507,12 @@ struct Builder<'a> {
     locals: Vec<Option<Local>>,
     /// What the `assert`s being built show if they fail.
     shown: Shown,
-    /// Where an error raised now goes, innermost last.
-    raised_to: Vec<RaisedTo>,
+    /// Where an error raised now goes, innermost last, and what holds it on its way, an index of
+    /// `raised`.
+    raised_to: Vec<(RaisedTo, u32)>,
+    /// For each [`ScopeItem::Raised`]: the locals that hold the errors raised to it, while the
+    /// scopes they leave are undone.
+    raised: Vec<Vec<Local>>,
     /// For a call marked with `?` or `?!`: what happens to its error.
     on_error: HashMap<ExprId, OnError>,
     /// Where each parameter a function's source names is, in order: the locals from `_1`.
@@ -532,6 +536,9 @@ struct Builder<'a> {
     /// What each call was lent that is asked where the call is left by unwinding
     /// ([`ScopeItem::Lent`]).
     lent_asked: Vec<exprs::Asked>,
+    /// What each assignment stores where its place's old value's destructor unwinds
+    /// ([`ScopeItem::Refill`]).
+    refills: Vec<exprs::Refill>,
     /// In a closure's body: where each local of the enclosing body it captures is.
     captured: HashMap<hir::LocalId, Place>,
     /// Whether the body built is a closure's, whose returns check none of its function's
@@ -571,7 +578,7 @@ impl<'a> Builder<'a> {
         let program = owner.program(db);
         let items = moddil_sema::item_tree(db, program);
         let opaque_moves = opaque_moves(db, owner, hir, types, preds);
-        Builder {
+        let mut builder = Builder {
             opaque_moves,
             base: owner.item(db).owner(),
             hir,
@@ -583,7 +590,8 @@ impl<'a> Builder<'a> {
             scopes: Scopes::new(),
             locals: vec![None; hir.locals.len()],
             shown: Shown::default(),
-            raised_to: vec![RaisedTo::Out],
+            raised_to: Vec::new(),
+            raised: Vec::new(),
             on_error: HashMap::new(),
             selectables: selectables(db, program, hir, types),
             params: Vec::new(),
@@ -596,12 +604,20 @@ impl<'a> Builder<'a> {
             placing: false,
             own: Vec::new(),
             lent_asked: Vec::new(),
+            refills: Vec::new(),
             captured: HashMap::new(),
             in_closure: false,
             db,
             program,
             trait_olds: None,
+        };
+        // First, so held past everything the function holds.
+        let returned = builder.cfg.local_ty(Local::RETURN);
+        if builder.needs_drop(&returned) {
+            builder.scopes.push(ScopeItem::Returned);
         }
+        builder.hold_raised(RaisedTo::Out);
+        builder
     }
 }
 
@@ -726,11 +742,12 @@ impl Builder<'_> {
     /// statement.
     fn drop_temps(&mut self, mark: usize) {
         let temps = self.scopes.take_temps(mark);
-        self.cfg.node = self.scopes.node();
-        for t in temps {
+        for (t, held) in temps {
+            self.cfg.node = held;
             let ty = self.cfg.local_ty(t);
             self.drop_place(Place::local(t), &ty, false);
         }
+        self.cfg.node = self.scopes.node();
     }
 
     /// The MIR local of HIR local `l`, declared on first use in the innermost scope.
@@ -754,9 +771,13 @@ impl Builder<'_> {
 
     /// Emits the code for leaving every scope deeper than `depth`: runs their `defer` blocks
     /// (and, if they are left with an error, their `errdefer` blocks), drops their values and
-    /// ends their locals' storage, in the order [`Scopes::unwind`] gives.
+    /// ends their locals' storage, in the order [`Scopes::unwind`] gives. Unwinding from what
+    /// undoes an item (a destructor that traps) goes on with what is left.
     fn leave_scopes_as(&mut self, depth: usize, error: bool) {
-        for item in self.scopes.unwind(depth) {
+        let all = self.cfg.node;
+        for (item, left) in self.scopes.unwind(depth) {
+            let outer = self.scopes.set_base(left);
+            self.cfg.node = left;
             match item {
                 ScopeItem::Local(l) => {
                     let ty = self.cfg.local_ty(l);
@@ -779,7 +800,13 @@ impl Builder<'_> {
                 ScopeItem::Defer(body) => self.run_defer(body),
                 ScopeItem::ErrDefer(body) if error => self.run_errdefer(body),
                 // (A call that returned or failed asked what it was lent where it did.)
-                ScopeItem::ErrDefer(_) | ScopeItem::Lent(_) => {}
+                // (Nothing leaves an assignment as it drops the old value but unwinding.)
+                // (What is returned or raised is what leaves.)
+                ScopeItem::ErrDefer(_)
+                | ScopeItem::Lent(_)
+                | ScopeItem::Refill(_)
+                | ScopeItem::Returned
+                | ScopeItem::Raised(_) => {}
                 // Leaving with an error checks none (`contract.ensures.1`).
                 ScopeItem::Ensures if error => {}
                 ScopeItem::Ensures => self.ensures(),
@@ -790,7 +817,9 @@ impl Builder<'_> {
                 ScopeItem::MeterPop => self.pop_prelude("__meter_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
+            self.scopes.end_base(outer);
         }
+        self.cfg.node = all;
     }
 
     fn ty(&self, e: ExprId) -> Ty {
@@ -1165,7 +1194,13 @@ impl Builder<'_> {
             let parent = &parent;
             // Unwinding checks no postcondition unless a closure can `escape` to the
             // function: the node's cleanup is its parent's.
-            if matches!(item, Some(ScopeItem::Ensures)) && self.cfg.escape().is_none() {
+            // And no error raised to here holds anything if there is none.
+            let nothing = match item {
+                Some(ScopeItem::Ensures) => self.cfg.escape().is_none(),
+                Some(ScopeItem::Raised(k)) => self.raised[k as usize].is_empty(),
+                _ => false,
+            };
+            if nothing {
                 blocks.push(blocks[*parent as usize]);
                 n += 1;
                 continue;
@@ -1174,7 +1209,7 @@ impl Builder<'_> {
             self.cfg.continue_in(start);
             // Unwinding from inside this cleanup (a `defer` joining a cancelled task) leaves it
             // and goes on with the rest: its parent's (`task.cancel.2`).
-            self.scopes.set_base(*parent);
+            let outer = self.scopes.set_base(*parent);
             self.cfg.node = *parent;
             match item.expect("an item") {
                 // The escape slot is read by the last cleanup, which returns what it holds
@@ -1226,6 +1261,17 @@ impl Builder<'_> {
                     }
                 }
                 ScopeItem::Lent(k) => self.ask_lent(k),
+                ScopeItem::Refill(k) => self.refill(k),
+                ScopeItem::Returned => {
+                    let ty = self.cfg.local_ty(Local::RETURN);
+                    self.drop_place(Place::local(Local::RETURN), &ty, false);
+                }
+                ScopeItem::Raised(k) => {
+                    for e in self.raised[k as usize].clone() {
+                        let ty = self.cfg.local_ty(e);
+                        self.drop_place(Place::local(e), &ty, false);
+                    }
+                }
                 ScopeItem::Invariants => self.own_invariants(),
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
@@ -1233,7 +1279,7 @@ impl Builder<'_> {
                 ScopeItem::MeterPop => self.pop_prelude("__meter_pop"),
                 ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
-            self.scopes.end_base();
+            self.scopes.end_base(outer);
             // Parents come before their children, so the parent's block is known.
             self.cfg
                 .terminate(Terminator::Goto(blocks[*parent as usize]));

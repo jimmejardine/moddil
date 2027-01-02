@@ -554,28 +554,20 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
         drop_again(b, at, None);
     });
     assert_eq!(rules, [Rule::DropInit]);
-    // If the drop of what the field held unwinds, the field holds nothing: the cleanup
-    // drops it by its flag, not whatever the flag says.
+    // If the drop of what the field held unwinds, the cleanup puts the new value in the field,
+    // which the drop of the whole then drops.
     let rules = broken("refit", Phase::ForTarget, |b| {
-        let part: Vec<Local> = (b.flags.iter())
-            .filter(|(_, place)| !place.projection.is_empty())
-            .map(|(flag, _)| *flag)
-            .collect();
-        let mut tested = 0;
+        let mut filled = 0;
         for block in b.blocks.iter_mut().filter(|block| block.cleanup) {
-            if let Terminator::SwitchBool { cond, then, .. } = &block.terminator
-                && part
-                    .iter()
-                    .any(|f| *cond == Operand::Copy(Place::local(*f)))
-            {
-                block.terminator = Terminator::Goto(*then);
-                tested += 1;
+            let fills = |s: &Statement| matches!(s, Statement::Assign(place, _) if !place.projection.is_empty());
+            while let Some(at) = block.statements.iter().position(fills) {
+                block.statements.remove(at);
+                block.spans.remove(at);
+                block.nodes.remove(at);
+                filled += 1;
             }
         }
-        assert!(
-            tested > 0,
-            "the field's drop in the cleanup is behind its flag"
-        );
+        assert!(filled > 0, "the cleanup fills the field");
     });
     assert_eq!(rules, [Rule::DropInit]);
     // An array a pattern took apart holds no value: a drop of it would drop its elements

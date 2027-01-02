@@ -47,6 +47,11 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   of it, all found by one walk of the changed place (`Builder::holders`)
   (`conformance/2027/contracts/invariants-own.moddil`,
   `conformance/2027/contracts/invariants-arrays.moddil`).
+- Where a destructor or a `defer` block unwinds as scopes are left, what is left to undo is all
+  that is undone: each item of a scope is built with the node of what the scope holds after it
+  (`Builder::leave_scopes_as`, `Scopes::unwind`), what leaves with the scope is held by
+  `ScopeItem::Returned` or `ScopeItem::Raised`, and an assignment's place by `ScopeItem::Refill`
+  (`conformance/2027/ownership/assign-traps`, `conformance/2027/ownership/drop-traps`).
 - What the ownership checker accepts and refuses is `conformance/2027/borrows` and
   `conformance/2027/ownership`.
 
@@ -152,8 +157,7 @@ validated.
 runs it, so that no runner keeps track of what was moved:
 
 - It follows each local whose type may need dropping, and each part of one (a path of fields
-  and variants) that is moved out of or dropped by itself (an assignment to a field drops
-  what the field held), through the body: a move empties a place, an assignment or a call's
+  and variants) that is moved out of, through the body: a move empties a place, an assignment or a call's
   result fills it and its parts, a drop empties it. Unwinding may begin at any statement or
   terminator: from a `Drop` itself with its place emptied, so what a destructor that traps
   took is not dropped again (`own.drop.trap.1`).

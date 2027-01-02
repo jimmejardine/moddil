@@ -215,4 +215,8 @@ fn failing(_1: int) -> int fails Missing {
     bb5 (cleanup): {
         unreachable;
     }
+
+    bb6 (cleanup): {
+        unreachable;
+    }
 }

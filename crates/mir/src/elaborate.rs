@@ -5,8 +5,7 @@
 //! [`elaborate`] decides that here, once, so that no runner keeps track of it:
 //!
 //! - It follows each **tracked place** through the body: every local whose type may need
-//!   dropping, and every part of one (a path of fields and variants) that is moved out of or
-//!   dropped by itself. A
+//!   dropping, and every part of one (a path of fields and variants) that is moved out of. A
 //!   move empties the place, an assignment (a call's result or error too) fills it and its
 //!   parts, a drop empties it and its parts. Unwinding may begin at any statement and at any
 //!   terminator (from a `Drop` itself, with its place emptied: what a destructor that unwinds
@@ -214,20 +213,10 @@ impl Pass<'_> {
                 parts.push(p.clone());
             }
         };
+        // (Not a part that is dropped by itself, as an assignment to a field drops what the field
+        // held: where its destructor unwinds, the cleanup that begins there puts the new value in
+        // the part before anything else, `expr.assign.2`.)
         body.each_operand(&mut note);
-        // And each part that is dropped by itself (an assignment to a field drops what the
-        // field held): if its destructor unwinds, the part holds nothing, and what it is a
-        // part of is dropped without it.
-        for block in &body.blocks {
-            if let Terminator::Drop { place, .. } = &block.terminator
-                && !place.projection.is_empty()
-                && is_path(place)
-                && !parts.contains(place)
-                && self.droppable(&body.place_ty(self.items, place))
-            {
-                parts.push(place.clone());
-            }
-        }
         for p in parts {
             if !self.of_local[p.local.index()].is_empty() {
                 self.add(p);

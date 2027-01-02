@@ -666,7 +666,7 @@ impl<T> Vec<T> {
 struct __Places<U> {
     // Its length is the number of places, so that they are its to point into, though those not
     // marked in `made` hold nothing: nobody reads it while that is so, and `drop` leaves it
-    // with no elements for the buffer's own drop.
+    // with the values made as its only elements, for the buffer's own drop.
     buf: Buf<U>,
     // Which places hold a value.
     made: Vec<bool>,
@@ -689,24 +689,29 @@ impl<U> __Places<U> {
     }
 }
 
-// What is left when a call failed, trapped or was cancelled: the values made are dropped, each
-// once, and the places that hold none are not touched.
+// What is left when a call failed, trapped or was cancelled: the values made are moved together
+// to the front, for the buffer to drop each once, also where the destructor of one traps.
 impl<U> Drop for __Places<U> {
     fn drop(mut self) {
         let n = self.made.len();
+        let mut kept = 0;
         let mut i = 0;
         while i < n {
             if self.made[i] {
-                let place: *mut U = &mut self.buf.as_mut_slice()[i];
-                // Sound: a marked place holds a value (`parallel_map`), and the buffer is left
-                // with no elements below, so its own drop drops none again.
-                unsafe("a place that is marked holds a value") {
-                    core::ptr::drop_in_place(place);
+                if kept != i {
+                    let src: *const U = &self.buf.as_slice()[i];
+                    let dst: *mut U = &mut self.buf.as_mut_slice()[kept];
+                    // Sound: a marked place holds a value (`parallel_map`), and the one it goes
+                    // to, before it, holds none: it is not marked, or its value went already.
+                    unsafe("src holds a value, and dst holds none") {
+                        core::ptr::write(dst, core::ptr::read(src));
+                    }
                 }
+                kept += 1;
             }
             i += 1;
         }
-        self.buf.__set_len(0);
+        self.buf.__set_len(kept);
     }
 }
 

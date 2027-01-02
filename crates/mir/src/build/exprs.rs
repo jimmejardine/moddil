@@ -45,6 +45,18 @@ pub(super) struct Asked {
     inherited: Option<Inherited>,
 }
 
+/// What an assignment stores, and where (`expr.assign.2`).
+#[derive(Clone)]
+pub(super) struct Refill {
+    place: Place,
+    /// The new value, evaluated.
+    value: Local,
+    /// The place's type.
+    ty: Ty,
+    /// The assignment's source.
+    range: TextRange,
+}
+
 impl Builder<'_> {
     /// Evaluates `e` and stores its value in `dest`. A part of an `assert`'s condition is
     /// evaluated into its own local first, and marked as evaluated.
@@ -884,6 +896,26 @@ impl Builder<'_> {
         self.cfg.terminate_into(Terminator::Goto(join), join);
     }
 
+    /// The value of `value`, of type `ty`, stored in `place`.
+    fn store(&mut self, value: Local, place: &Place, ty: &Ty) {
+        let op = self.use_place(Place::local(value), ty);
+        self.cfg.assign(place.clone(), Rvalue::Use(op));
+    }
+
+    /// Unwinding from the destructor of the value a place held, in assignment `k`: the new value
+    /// is stored as if it had returned, and what the place is a part of is asked again, as what
+    /// takes the trap (an isolated scope) or runs as the task unwinds (a `defer`) finds it.
+    pub(super) fn refill(&mut self, k: u32) {
+        let Refill {
+            place,
+            value,
+            ty,
+            range,
+        } = self.refills[k as usize].clone();
+        self.store(value, &place, &ty);
+        self.written_in_place(&place, range);
+    }
+
     /// `target = value` or `target op= value` (expression `e`): the place is given its new
     /// value, then the structs it is a field of check their invariants; the expression's value
     /// is `()`.
@@ -904,10 +936,23 @@ impl Builder<'_> {
                 let t = self.temp(self.value_ty(value));
                 self.eval_into(t, value);
                 let place = self.place(target);
-                // The old value is dropped before the new one is stored.
-                self.drop_place(place.clone(), &ty, false);
-                let op = self.use_place(Place::local(t), &ty);
-                self.cfg.assign(place.clone(), Rvalue::Use(op));
+                // The old value is dropped before the new one is stored, which unwinding from
+                // its destructor does too (`expr.assign.2`).
+                if self.needs_drop(&ty) {
+                    self.refills.push(Refill {
+                        place: place.clone(),
+                        value: t,
+                        ty: ty.clone(),
+                        range,
+                    });
+                    let item = ScopeItem::Refill(self.refills.len().fit::<u32>() - 1);
+                    self.scopes.push(item);
+                    self.cfg.node = self.scopes.node();
+                    self.drop_place(place.clone(), &ty, false);
+                    self.scopes.pop();
+                    self.cfg.node = self.scopes.node();
+                }
+                self.store(t, &place, &ty);
                 place
             }
             // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.

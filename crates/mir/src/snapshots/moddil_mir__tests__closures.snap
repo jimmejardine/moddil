@@ -11,33 +11,37 @@ fn each(_1: impl FnMut(int)) -> () fails impl FnMut(int)::Fails {
     let _6: impl FnMut(int)::Fails;
 
     bb0: {
-        // unwind -> bb6
+        // unwind -> bb8
         _3 = &mut _1;
         _4 = (const 1,);
         _2 = FnMut::call_mut::<impl FnMut(int), (int,)>(move _3, move _4) -> bb1, error _5 -> bb2 @ 30..34;
     }
 
     bb1: {
-        // unwind -> bb6
+        // unwind -> bb8
         _0 = const ();
+        // unwind -> bb6
         drop(_1) -> bb4;
     }
 
     bb2: {
-        // unwind -> bb6
+        // unwind -> bb8
         _6 = move _5;
+        // unwind -> bb6
         drop(_1) -> bb3;
     }
 
     bb3: {
         // unwind -> bb6
         StorageDead(_1);
+        // unwind -> bb8
         fail(move _6);
     }
 
     bb4: {
         // unwind -> bb6
         StorageDead(_1);
+        // unwind -> bb8
         return;
     }
 
@@ -46,10 +50,17 @@ fn each(_1: impl FnMut(int)) -> () fails impl FnMut(int)::Fails {
     }
 
     bb6 (cleanup): {
-        drop(_1) -> bb7;
+        drop(_6) -> bb7;
     }
 
     bb7 (cleanup): { goto -> bb5; }
+
+    bb8 (cleanup): {
+        // unwind -> bb6
+        drop(_1) -> bb9;
+    }
+
+    bb9 (cleanup): { goto -> bb6; }
 }
 
 fn g() -> int {

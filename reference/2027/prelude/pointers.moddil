@@ -258,10 +258,13 @@ pub(mod) fn rc_drop_value<T>(p: *mut RcBox<T>) {
 // The last owner has gone: drops the value, and lets go of the owners' weak count, unless the
 // allocation is queued to its owner (`queued`), which then does.
 pub(mod) fn rc_dispose_unless<T>(p: *mut RcBox<T>, queued: bool) {
-    rc_drop_value(p);
-    if !queued {
-        rc_release(p);
+    // Also where the value's destructor traps.
+    defer {
+        if !queued {
+            rc_release(p);
+        }
     }
+    rc_drop_value(p);
 }
 
 // The last owner has gone: drops the value, and lets go of the owners' weak count.

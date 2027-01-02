@@ -1,0 +1,353 @@
+// covers: expr.assign.2, own.drop.trap.1
+
+use core::cell::UnsafeCell;
+use core::collections::HashMap;
+
+/// A value of `Made`, which counts its drop there; a `bad` one traps when dropped, after it.
+struct Noisy {
+    id: int,
+    bad: bool,
+    drops: *mut [int; 32],
+    text: Vec<int>,
+}
+
+impl Drop for Noisy {
+    fn drop(self) {
+        // What it holds is its own still: it was not dropped before.
+        assert(self.text.len() == 3 && self.text[2] == self.id);
+        unsafe("drops points to counts that outlive the value") {
+            (*self.drops)[self.id] += 1;
+        }
+        assert(!self.bad);
+    }
+}
+
+/// The values a test makes: how many, and how often each was dropped.
+struct Made {
+    n: UnsafeCell<int>,
+    drops: UnsafeCell<[int; 32]>,
+}
+
+impl Made {
+    fn new() -> Made {
+        Made { n: UnsafeCell::new(0), drops: UnsafeCell::new([0; 32]) }
+    }
+
+    fn make(&self, bad: bool) -> Noisy {
+        let id = unsafe("only this borrow of the cell is used") {
+            *self.n.get() += 1;
+            *self.n.get() - 1
+        };
+        Noisy { id, bad, drops: self.drops.get(), text: [id, id, id] }
+    }
+
+    fn good(&self) -> Noisy {
+        self.make(false)
+    }
+
+    fn bad(&self) -> Noisy {
+        self.make(true)
+    }
+
+    /// Whether each value made was dropped once.
+    fn each_once(&self) -> bool {
+        unsafe("no value is being dropped") {
+            let (n, drops) = (*self.n.get(), &*self.drops.get());
+            drops.iter().enumerate().all(|(i, d)| *d == if i < n { 1 } else { 0 })
+        }
+    }
+}
+
+/// Whether `f` trapped.
+fn trapped(f: impl FnOnce() -> ()) -> bool {
+    let r = try { scope(|_| f(), isolate: true)? };
+    r.is_err()
+}
+
+fn put(to: &mut Noisy, x: Noisy) {
+    *to = x;
+}
+
+struct Pair {
+    a: Noisy,
+    b: Noisy,
+}
+
+/// Its own destructor runs too, whatever its field's did.
+struct Holder {
+    x: Noisy,
+    done: *mut int,
+}
+
+impl Drop for Holder {
+    fn drop(self) {
+        unsafe("done points to a count that outlives the value") {
+            *self.done += 1;
+        }
+    }
+}
+
+test "a local holds the value assigned, where what it held traps" {
+    let made = Made::new();
+    let mut id = -1;
+    {
+        let mut x = made.bad();
+        assert(trapped(|| {
+            x = made.good();
+        }));
+        id = x.id;
+    }
+    (id, made.each_once())  // => (1, true)
+}
+
+test "so does a place reached through a borrow" {
+    let made = Made::new();
+    let mut id = -1;
+    {
+        let mut x = made.bad();
+        assert(trapped(|| put(&mut x, made.good())));
+        id = x.id;
+    }
+    (id, made.each_once())  // => (1, true)
+}
+
+test "a field, an element and what a box holds" {
+    let made = Made::new();
+    let mut ids = (-1, -1, -1);
+    {
+        let mut p = Pair { a: made.bad(), b: made.good() };
+        let mut v: Vec<Noisy> = [made.good(), made.bad(), made.good()];
+        let mut b = Box::new(made.bad());
+        assert(trapped(|| {
+            p.a = made.good();
+        }));
+        assert(trapped(|| {
+            v[1] = made.good();
+        }));
+        assert(trapped(|| {
+            *b = made.good();
+        }));
+        ids = (p.a.id, v[1].id, b.id);
+    }
+    (ids, made.each_once())  // => ((6, 7, 8), true)
+}
+
+test "an option set to `None`" {
+    let made = Made::new();
+    let mut none = false;
+    {
+        let mut x = Some(made.bad());
+        assert(trapped(|| {
+            x = None;
+        }));
+        none = x.is_none();
+    }
+    (none, made.each_once())  // => (true, true)
+}
+
+test "a field of a value that has a destructor" {
+    let made = Made::new();
+    let mut done = 0;
+    let at: *mut int = &mut done;
+    assert(trapped(|| {
+        let mut h = Holder { x: made.bad(), done: at };
+        h.x = made.good();
+    }));
+    (done, made.each_once())  // => (1, true)
+}
+
+test "the value assigned is dropped with the block the trap leaves" {
+    let made = Made::new();
+    assert(trapped(|| {
+        let mut x = made.bad();
+        let y = made.good();
+        x = made.good();
+    }));
+    made.each_once()  // => true
+}
+
+test "what a block gives is dropped, where leaving the block traps" {
+    let made = Made::new();
+    let give = || {
+        let b = made.bad();
+        made.good()
+    };
+    assert(trapped(|| {
+        give();
+    }));
+    made.each_once()  // => true
+}
+
+struct Failed {
+    x: Noisy,
+}
+
+fn fails(made: &Made) -> int with fail(Failed) {
+    let b = made.bad();
+    fail(Failed { x: made.good() });
+}
+
+test "so is an error on its way out, and a `return`ed value" {
+    let made = Made::new();
+    let back = || {
+        let b = made.bad();
+        return made.good();
+    };
+    assert(trapped(|| {
+        let r = try { fails(&made)? } catch {
+            _ => 0,
+        };
+    }));
+    assert(trapped(|| {
+        back();
+    }));
+    made.each_once()  // => true
+}
+
+test "a block's `defer`s run once, where a destructor traps as it is left" {
+    let made = Made::new();
+    let mut runs = 0;
+    assert(trapped(|| {
+        defer {
+            runs += 1;
+        }
+        let b = made.bad();
+        defer {
+            runs += 10;
+        }
+        let a = made.good();
+    }));
+    (runs, made.each_once())  // => (11, true)
+}
+
+// What the prelude's own containers hold is dropped once, and counted as it is.
+test "a vec cut short" {
+    let made = Made::new();
+    let mut lens = (0, 0);
+    {
+        let mut v: Vec<Noisy> = Vec::new();
+        for i in 0..5 {
+            v.push(made.make(i == 2));
+        }
+        assert(trapped(|| v.truncate(1)));
+        lens.0 = v.len();
+        v.clear();
+        lens.1 = v.len();
+    }
+    (lens, made.each_once())  // => ((2, 0), true)
+}
+
+struct Key {
+    n: Noisy,
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        self.n.id == other.n.id
+    }
+}
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_int(self.n.id);
+    }
+}
+
+test "a map's entry, whose key traps" {
+    let made = Made::new();
+    let mut len = 0;
+    {
+        let mut m = HashMap::new();
+        m.insert(Key { n: made.bad() }, made.good());
+        m.insert(Key { n: made.good() }, made.good());
+        let mut same = made.good();
+        let id = replace(&mut same.id, 0);
+        let k = Key { n: same };
+        assert(trapped(|| {
+            m.remove(&k);
+        }));
+        len = m.len();
+        let Key { n: same } = k;
+        let mut same = same;
+        same.id = id;
+    }
+    (len, made.each_once())  // => (1, true)
+}
+
+struct Odd {
+    n: int,
+}
+
+test "what a `parallel_map` made before a call failed" {
+    let made = Made::new();
+    let items = [0, 1, 2, 3, 4, 5];
+    assert(trapped(|| {
+        let r = try {
+            items.parallel_map(|x| {
+                if *x == 4 {
+                    fail(Odd { n: 1 });
+                }
+                made.make(*x == 1)
+            })?
+        };
+        assert(r.is_ok());
+    }));
+    made.each_once()  // => true
+}
+
+test "what the last owner of an `Rc` drops" {
+    let made = Made::new();
+    let mut id = -1;
+    {
+        let mut x = made.bad().to_rc();
+        assert(trapped(|| {
+            x = made.good().to_rc();
+        }));
+        id = x.id;
+    }
+    (id, made.each_once())  // => (1, true)
+}
+
+struct Small {
+    n: Noisy,
+    k: int,
+    invariant k < 5,
+}
+
+test "the invariants of what holds the place are asked" {
+    let made = Made::new();
+    let mut id = -1;
+    {
+        let mut s = Small { n: made.bad(), k: 1 };
+        assert(trapped(|| {
+            s.n = made.good();
+        }));
+        id = s.n.id;
+    }
+    (id, made.each_once())  // => (1, true)
+}
+
+struct Loud {
+    id: int,
+}
+
+impl Drop for Loud {
+    fn drop(self) {
+        assert(self.id != 1);
+    }
+}
+
+struct Never2 {
+    x: Loud,
+    invariant x.id != 2,
+}
+
+// The value assigned breaks the invariant: nothing takes that trap.
+test "one that does not hold of the value assigned ends the program" {
+    let mut s = Never2 { x: Loud { id: 1 } };
+    trapped(|| {
+        s.x = Loud { id: 2 };  //~ trap
+    });
+}

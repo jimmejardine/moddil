@@ -292,6 +292,22 @@ fn unwinding_runs_errdefers_and_abandons_linear_values() {
     ));
 }
 
+/// An assignment stores the new value where the old one's destructor unwinds too
+/// (`expr.assign.2`), and asks what it is a part of again: unwinding finds the place whole, and the
+/// struct it is a field of is dropped by its own destructor.
+#[test]
+fn an_assignment_s_place_is_filled_where_the_old_value_s_destructor_unwinds() {
+    insta::assert_snapshot!(dump_for(
+        "struct G { n: int }\n\
+         impl Drop for G { fn drop(self) {} }\n\
+         struct Pair { a: G, b: G }\n\
+         impl Drop for Pair { fn drop(self) {} }\n\
+         fn through(p: &mut G, g: G) { *p = g; }\n\
+         fn field(g: G, h: G) { let mut x = Pair { a: g, b: h }; x.b = G { n: 1 }; }",
+        Some(moddil_syntax::target::Target::host())
+    ));
+}
+
 /// What drop elaboration makes of a body ([`mir_for`]): a drop by a flag where a path moved
 /// the value away, part by part where a part was, and none where the value is always gone.
 #[test]
@@ -371,10 +387,11 @@ fn an_instance_drops_what_its_types_need() {
         (drops > 0, body.flags.len())
     };
     assert_eq!(drops(Ty::Int), (false, 0));
-    assert_eq!(drops(items.adts[g].ty_with(g, Vec::new())), (true, 1));
+    // One for `x`, one for what `any` returns, which unwinding from the drop of `x` drops.
+    assert_eq!(drops(items.adts[g].ty_with(g, Vec::new())), (true, 2));
     // The body every instance shares drops for whatever `T` is.
     let shared = mono.body(Item::Fn(FnId::new(any))).expect("no errors");
-    assert_eq!(shared.flags.len(), 1);
+    assert_eq!(shared.flags.len(), 2);
 }
 
 /// A call of a method no impl has for the type an instance calls it for is named by the walk

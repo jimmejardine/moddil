@@ -106,6 +106,7 @@ fn maybe(_1: G, _2: bool) -> () {
     bb2: {
         // unwind -> bb7
         StorageDead(_2);
+        // unwind -> bb6
         switch(_4) -> [true: bb3, false: bb5];
     }
 
@@ -146,44 +147,37 @@ fn part(_1: Pair, _2: bool) -> () {
     // _1: p
     // _2: c
     let _3: ();
-    let _4: bool; // drop flag of _1
-    let _5: bool; // drop flag of _1.0
+    let _4: bool; // drop flag of _1.0
 
     bb0: {
         // unwind -> bb9
         _4 = const true;
-        _5 = const true;
         _0 = const ();
         switch(_2) -> [true: bb1, false: bb2];
     }
 
     bb1: {
         // unwind -> bb9
-        _5 = const false;
+        _4 = const false;
         _3 = sink(move _1.0) -> bb6 @ 241..250;
     }
 
     bb2: {
         // unwind -> bb9
         StorageDead(_2);
-        _4 = const false;
+        // unwind -> bb8
         drop(_1.1) -> bb3;
     }
 
     bb3: {
-        // unwind -> bb9
-        switch(_5) -> [true: bb5, false: bb4];
+        switch(_4) -> [true: bb5, false: bb4];
     }
 
     bb4: {
-        // unwind -> bb9
-        _5 = const false;
         goto -> bb7;
     }
 
     bb5: {
-        // unwind -> bb9
-        _5 = const false;
         drop(_1.0) -> bb4;
     }
 
@@ -203,26 +197,22 @@ fn part(_1: Pair, _2: bool) -> () {
     }
 
     bb9 (cleanup): {
-        switch(_4) -> [true: bb11, false: bb10];
+        drop(_1.1) -> bb10;
     }
 
-    bb10 (cleanup): { goto -> bb14; }
-
-    bb11 (cleanup): {
-        drop(_1.1) -> bb12;
+    bb10 (cleanup): {
+        switch(_4) -> [true: bb12, false: bb11];
     }
+
+    bb11 (cleanup): { goto -> bb13; }
 
     bb12 (cleanup): {
-        switch(_5) -> [true: bb13, false: bb10];
+        drop(_1.0) -> bb11;
     }
 
-    bb13 (cleanup): {
-        drop(_1.0) -> bb10;
-    }
+    bb13 (cleanup): { goto -> bb8; }
 
-    bb14 (cleanup): { goto -> bb8; }
-
-    bb15 (cleanup): {
+    bb14 (cleanup): {
         unreachable;
     }
 }
@@ -230,37 +220,45 @@ fn part(_1: Pair, _2: bool) -> () {
 fn any(_1: T, _2: bool) -> Option<T> {
     // _1: x
     // _2: c
-    let _3: bool; // drop flag of _1
+    let _3: bool; // drop flag of _0
+    let _4: bool; // drop flag of _1
 
     bb0: {
-        // unwind -> bb7
-        _3 = const true;
+        // unwind -> bb10
+        _3 = const false;
+        _4 = const true;
         switch(_2) -> [true: bb1, false: bb4];
     }
 
     bb1: {
-        _3 = const false;
+        _4 = const false;
         _0 = Some(move _1);
+        _3 = const true;
+        // unwind -> bb7
         goto -> bb2;
     }
 
     bb2: {
-        // unwind -> bb7
+        // unwind -> bb10
         StorageDead(_2);
-        switch(_3) -> [true: bb3, false: bb5];
+        // unwind -> bb7
+        switch(_4) -> [true: bb3, false: bb5];
     }
 
     bb3: {
+        // unwind -> bb7
         drop(_1) -> bb5;
     }
 
     bb4: {
-        // unwind -> bb7
+        // unwind -> bb10
         _0 = None();
+        _3 = const true;
         goto -> bb2;
     }
 
     bb5: {
+        // unwind -> bb7
         StorageDead(_1);
         return;
     }
@@ -274,12 +272,24 @@ fn any(_1: T, _2: bool) -> Option<T> {
     }
 
     bb8 (cleanup): {
-        drop(_1) -> bb9;
+        drop(_0) -> bb9;
     }
 
     bb9 (cleanup): { goto -> bb6; }
 
     bb10 (cleanup): {
+        // unwind -> bb7
+        switch(_4) -> [true: bb11, false: bb12];
+    }
+
+    bb11 (cleanup): {
+        // unwind -> bb7
+        drop(_1) -> bb12;
+    }
+
+    bb12 (cleanup): { goto -> bb7; }
+
+    bb13 (cleanup): {
         unreachable;
     }
 }

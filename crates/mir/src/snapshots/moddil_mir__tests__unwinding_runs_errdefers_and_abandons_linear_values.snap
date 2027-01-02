@@ -57,13 +57,12 @@ fn f(_1: int) -> int {
         assert(!_7, overflow) @ 280..296;
         _0 = Add(_6, _5);
         StorageDead(_5);
+        // unwind -> bb5
         drop(_3) -> bb4;
     }
 
     bb4: {
-        // unwind -> bb16
         StorageDead(_3);
-        // unwind -> bb5
         StorageDead(_1);
         return;
     }
@@ -145,12 +144,13 @@ fn <Txn as Abandon>::abandon(_1: Txn) -> () {
         _2 = _3;
         _0 = const ();
         StorageDead(_2);
+        // unwind -> bb2
         drop(_1) -> bb1;
     }
 
     bb1: {
-        // unwind -> bb3
         StorageDead(_1);
+        // unwind -> bb3
         return;
     }
 
@@ -179,12 +179,13 @@ fn Txn::commit(_1: Txn) -> int {
         _2 = _3;
         _0 = _2;
         StorageDead(_2);
+        // unwind -> bb2
         drop(_1) -> bb1;
     }
 
     bb1: {
-        // unwind -> bb3
         StorageDead(_1);
+        // unwind -> bb3
         return;
     }
 

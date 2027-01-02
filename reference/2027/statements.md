@@ -32,9 +32,10 @@ if wide { size = 80; } else { size = 40; }
 **stmt.let.scope.1** A binding is in scope from the statement after its `let` to the end of the
 enclosing block, not in its own initialiser. A later `let` of the same name shadows it.
 
-**stmt.defer.1** `defer block` runs `block` when the enclosing block is left in any way but a
-trap: at its end, by `break`, `continue` or `return`, or with an error
-([Errors](errors.md)). The `defer` blocks of a block run last first, with its values dropped
+**stmt.defer.1** `defer block` runs `block` once, when the enclosing block is left: at its end, by
+`break`, `continue` or `return`, with an error ([Errors](errors.md)), or as its task unwinds
+([Concurrency](concurrency.md), **task.cancel.1**); a trap that ends the program runs none. The
+`defer` blocks of a block run last first, with its values dropped
 among them ([Ownership](ownership.md)). A `return` value is evaluated before them. The block has
 type `()` (E0201), cannot fail (E0501), and cannot leave itself with `return`, or with `break` or
 `continue` out of it (E0313).

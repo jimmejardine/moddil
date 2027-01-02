@@ -8,12 +8,13 @@ fn is(_1: Vec<int>) -> bool {
     bb0: {
         // unwind -> bb3
         _0 = const true;
+        // unwind -> bb2
         drop(_1) -> bb1;
     }
 
     bb1: {
-        // unwind -> bb3
         StorageDead(_1);
+        // unwind -> bb3
         return;
     }
 
@@ -72,13 +73,12 @@ fn "t"() -> () {
     bb4: {
         // unwind -> bb11
         _1 = const ();
+        // unwind -> bb6
         drop(_3) -> bb5;
     }
 
     bb5: {
-        // unwind -> bb11
         StorageDead(_3);
-        // unwind -> bb6
         _0 = const ();
         return;
     }
