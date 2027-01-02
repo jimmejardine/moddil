@@ -233,6 +233,9 @@ of the refinement: it is used again (E0303) once it has the field back, and givi
 is a write to a part, so it is asked its predicate. All its other fields are there by then, or that
 is E0303.
 
+**refine.drop.1** A refined value is dropped as its base's value is: the base's destructor runs,
+and then its fields'. A refinement has no destructor of its own (E0411).
+
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its
 `Debug` shows it, all `String`s. So the base must implement `Debug` (E0402).

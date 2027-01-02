@@ -581,6 +581,9 @@ impl<'db> Mono<'db> {
         if !self.holds_rc(ty) {
             return None;
         }
+        if matches!(ty, Ty::Refined(..)) {
+            return self.rebias(&self.items.plain(ty));
+        }
         if let Some(shared) = self.rc_of(ty) {
             let claim = crate::Helper::RcClaim.func(self.items)?;
             return Some(Rebias::Claim(Instance::new(Item::Fn(claim), vec![shared])));
@@ -601,10 +604,10 @@ impl<'db> Mono<'db> {
     fn end_of(&self, ty: &Ty) -> Option<(crate::Helper, Ty)> {
         use crate::Helper::{ReceiverHeld, ReceiverLent, SenderHeld, SenderLent};
         let (lent, end) = match ty {
-            Ty::Ref(_, t) => (true, &**t),
-            t => (false, t),
+            Ty::Ref(_, t) => (true, self.items.plain(t)),
+            t => (false, self.items.plain(t)),
         };
-        let Ty::Adt(a, _, args) = end else {
+        let Ty::Adt(a, _, args) = &end else {
             return None;
         };
         let held = if Some(*a) == self.items.lang(LangType::Sender) {
@@ -1069,10 +1072,12 @@ impl<'db> Mono<'db> {
 
     /// The destructor dropping a value of `ty` itself runs, if its type has one (its `Drop`'s,
     /// or a linear type's `abandon`), with its type arguments: a function's body, or a
-    /// built-in one ([`Intrinsic::DropHandle`]). It then drops the fields.
+    /// built-in one ([`Intrinsic::DropHandle`]). It then drops the fields. A refined type's is
+    /// its base's (`refine.drop.1`).
     pub fn destructor(&self, ty: &Ty) -> Option<(FnId, Vec<Ty>)> {
+        let ty = self.items.plain(ty);
         let drop = self.items.destructor_trait(ty.adt()?)?;
         let decl = self.items.traits[drop.trait_].methods[0];
-        Solver::new(self.items, &[]).impl_method(decl, ty, &drop)
+        Solver::new(self.items, &[]).impl_method(decl, &ty, &drop)
     }
 }

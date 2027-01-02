@@ -1638,6 +1638,7 @@ impl Collector<'_, '_> {
     /// [`Mono::code`]).
     fn drop_fields(&mut self, ty: &Ty) {
         let items = self.mono.items();
+        let ty = &items.plain(ty);
         let Ty::Adt(a, ..) = ty else { return };
         for v in 0..items.adts[*a].variants.len().max(1) {
             for field in items.field_types(ty, v.fit::<u32>()) {

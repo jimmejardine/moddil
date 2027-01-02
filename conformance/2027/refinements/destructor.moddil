@@ -1,0 +1,112 @@
+// covers: refine.drop.1
+
+/// A value whose destructor traps for an odd `n`, so that a test sees it ran.
+struct Loud {
+    n: int,
+}
+
+impl Drop for Loud {
+    fn drop(self) {
+        assert(self.n % 2 == 0);
+    }
+}
+
+impl Debug for Loud {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("loud");
+    }
+}
+
+type Known = Loud where self.n > 0;
+
+type Small = Known where self.n < 10;
+
+type Pair = (Loud, int) where self.1 > 0;
+
+type Some2 = Vec<Loud> where self.len() == 2;
+
+type Held<T> = Option<T> where self.is_some();
+
+enum Kept {
+    One(Known),
+}
+
+fn known(n: int) -> Known {
+    Known::new(Loud { n }) ?! "above 0"
+}
+
+/// Whether `f` ended by a trap, which only a destructor's is here.
+fn drops(f: impl FnOnce()) -> bool {
+    let r = try { scope(|_| f(), isolate: true)? };
+    r.is_err()
+}
+
+test "a refined value's destructor is its base's" {
+    drops(|| {
+        let k = known(1);
+    })  // => true
+    ;
+    drops(|| drop(known(1)))  // => true
+}
+
+test "so is a refinement of a refinement's" {
+    drops(|| {
+        let s = Small::new(known(1)) ?! "below 10";
+    })  // => true
+}
+
+test "a value with a part that has one" {
+    drops(|| {
+        let p = Pair::new((Loud { n: 1 }, 1)) ?! "above 0";
+    })  // => true
+    ;
+    drops(|| {
+        let v = Some2::new([Loud { n: 1 }, Loud { n: 2 }]) ?! "two";
+    })  // => true
+    ;
+    drops(|| {
+        let h = Held::new(Some(Loud { n: 1 })) ?! "some";
+    })  // => true
+}
+
+test "a refined value within another" {
+    drops(|| {
+        let v = [known(1)];
+    })  // => true
+    ;
+    drops(|| {
+        let b: Box<dyn Debug> = Box::new(known(1));
+    })  // => true
+    ;
+    drops(|| {
+        let r = known(1).to_rc();
+        let s = r.share();
+    })  // => true
+    ;
+    drops(|| {
+        let k = Kept::One(known(1));
+    })  // => true
+    ;
+    drops(|| {
+        let k = known(1);
+        let f = || {
+            let k = k;
+            k.n
+        };
+        f();
+    })  // => true
+}
+
+test "one assigned over" {
+    drops(|| {
+        let mut k = known(1);
+        k = known(2);
+    })  // => true
+}
+
+test "one used as its base is dropped once, as that" {
+    drops(|| {
+        let l: Loud = known(1);
+        drop(l);
+    })  // => true
+}

@@ -86,6 +86,8 @@ impl<'a> Dispatch<'a> {
 
     fn glue(&self, v: Value, ty: &Ty, own: bool, out: &mut Vec<DropCall>) {
         match (v, ty) {
+            // A refined value is dropped as its base's (`refine.drop.1`).
+            (v, Ty::Refined(..)) => self.glue(v, &self.items().plain(ty), own, out),
             // A `dyn` value is dropped as the type it is (`type.box.dyn.1`).
             (Value::Owned(o), _) => {
                 let (v, t) = *o;

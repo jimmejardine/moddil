@@ -1,4 +1,4 @@
-// covers: refine.1, refine.base.1, refine.new.1, refine.pat.1
+// covers: refine.1, refine.base.1, refine.new.1, refine.pat.1, refine.drop.1
 
 struct Opaque {
     x: int,
@@ -26,4 +26,16 @@ fn not_refined(n: int) -> int {
     match n {
         p: int => p,  //~ E0201
     }
+}
+
+#[derive(Debug)]
+struct Handle {
+    n: int,
+}
+
+type Open = Handle where self.n > 0;
+
+/// A refinement's destructor is its base's.
+impl Drop for Open {  //~ E0411
+    fn drop(self) {}
 }
